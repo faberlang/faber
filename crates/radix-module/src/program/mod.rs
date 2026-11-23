@@ -27,9 +27,10 @@ pub mod export_surface;
 /// Shared preparation and compilation APIs; contracts are owned by `compile`.
 pub use compile::{
     LibraryBindingsResolver, PreparedProgramModule, analyze_prepared_program_name, analyze_prepared_program_path,
-    compile_cli_input, compile_cli_input_with_library_bindings, compile_cli_input_with_locale_pack,
-    compile_cli_input_with_locale_pack_explicit, compile_cli_path, compile_cli_path_with_locale_pack,
-    compile_cli_source, compile_cli_source_with_locale_pack, compile_prepared_program_path, explicit_locale_pack,
+    compile_cli_input, compile_cli_input_with_host_workers, compile_cli_input_with_library_bindings,
+    compile_cli_input_with_locale_pack, compile_cli_input_with_locale_pack_explicit, compile_cli_path,
+    compile_cli_path_with_host_workers, compile_cli_path_with_locale_pack, compile_cli_source,
+    compile_cli_source_with_locale_pack, compile_prepared_program_path, explicit_locale_pack,
     package_identity_facts_for_path, prepare_program_module, prepare_program_module_for_name,
     provider_unit_for_peeled_target, provider_unit_for_target, resolve_package_mode, should_treat_as_package,
 };

@@ -1158,16 +1158,24 @@ fn successful_api_emission_proceeds_to_the_runtime_oracle() {
 
 #[cfg(unix)]
 #[test]
-fn external_cpu_thread_sweep_passes_each_count_and_fails_on_disagreement() {
+fn external_cpu_thread_sweep_emits_and_builds_each_count_without_run_argv_threads() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::tempdir().expect("external case");
     let input = dir.path().join("input.fab");
     std::fs::write(&input, "main {}\n").expect("write source");
+    // The stand-in logs every invocation so the test can tell the per-count
+    // emits and builds apart: `emit` receives `--threads N` as its fifth
+    // argument and bakes it into the emitted source, while the runner
+    // reference (`run --device cpu --threads N`) keeps the flag in its argv.
+    let probe = dir.path().join("probe.log");
     let faber = dir.path().join("fake-faber");
     std::fs::write(
         &faber,
-        "#!/bin/sh\nif [ \"$1\" = run ]; then printf '%s\\n' \"$5\"; else printf source; fi\n",
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = run ]; then printf '%s\\n' \"$5\"; else printf 'threads %s\\n' \"$5\"; fi\n",
+            probe.display()
+        ),
     )
     .expect("write emitter stand-in");
     std::fs::set_permissions(&faber, std::fs::Permissions::from_mode(0o755))
@@ -1186,13 +1194,27 @@ fn external_cpu_thread_sweep_passes_each_count_and_fails_on_disagreement() {
         stderr_contains: None,
         check_only: false,
     });
+    // `go` is an emitted host target, so the sweep must emit and build once
+    // per count; the target name stays unmapped so emission runs through the
+    // stand-in instead of the compiler API. The build copies the fresh emit
+    // into the file the run command reads, so a stale build cannot pass.
     let mut recipe = external_recipe();
+    recipe.emit = Some("go".to_owned());
     recipe.extension = Some("src".to_owned());
+    recipe.build = vec![
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        format!(
+            "printf 'build %s\\n' \"$(grep -o '[0-9][0-9]*' main.src)\" >> '{}'\ncp main.src built.src",
+            probe.display()
+        ),
+    ];
     recipe.run = vec![
         "/bin/sh".to_owned(),
         "-c".to_owned(),
-        "printf '%s\\n' \"$2\"".to_owned(),
+        "grep -o '[0-9][0-9]*' \"$1\"".to_owned(),
         "unused".to_owned(),
+        "built.src".to_owned(),
     ];
     let suite = dir.path();
     let mut build_ms = 0.0;
@@ -1215,10 +1237,39 @@ fn external_cpu_thread_sweep_passes_each_count_and_fails_on_disagreement() {
         row["reason"].as_str().unwrap().contains("thread count 2"),
         "{row}"
     );
+    let probe_lines = probe_invocations(&probe);
+    let emits: Vec<_> = probe_lines
+        .iter()
+        .filter(|line| line.starts_with("emit "))
+        .collect();
+    assert_eq!(emits.len(), 2, "{probe_lines:?}");
+    assert!(emits[0].contains("--threads 1"), "{}", emits[0]);
+    assert!(emits[1].contains("--threads 2"), "{}", emits[1]);
+    let builds: Vec<_> = probe_lines
+        .iter()
+        .filter(|line| line.starts_with("build "))
+        .collect();
+    assert_eq!(builds, ["build 1", "build 2"], "{probe_lines:?}");
     let argv = row["command"]["argv"].as_array().expect("run argv");
-    assert!(argv.iter().any(|argument| argument == "--threads"));
-    assert!(argv.iter().any(|argument| argument == "1"));
+    assert!(
+        !argv.iter().any(|argument| argument == "--threads"),
+        "{argv:?}"
+    );
+    assert!(
+        argv.iter().any(|argument| argument == "built.src"),
+        "{argv:?}"
+    );
+    let emit_argv = row["emit_command"]["argv"].as_array().expect("emit argv");
+    assert!(
+        emit_argv.iter().any(|argument| argument == "--threads"),
+        "{emit_argv:?}"
+    );
+    assert!(
+        emit_argv.iter().any(|argument| argument == "2"),
+        "{emit_argv:?}"
+    );
 
+    std::fs::remove_file(&probe).expect("clear probe log");
     recipe.run = vec!["printf".to_owned(), "wrong".to_owned()];
     let runner_disagreement = super::run_case(
         &test_case,
@@ -1244,6 +1295,36 @@ fn external_cpu_thread_sweep_passes_each_count_and_fails_on_disagreement() {
             .contains("thread count 1 disagrees with runner"),
         "{runner_disagreement}"
     );
+    let probe_lines = probe_invocations(&probe);
+    let emits: Vec<_> = probe_lines
+        .iter()
+        .filter(|line| line.starts_with("emit "))
+        .collect();
+    assert_eq!(emits.len(), 1, "{probe_lines:?}");
+    assert!(emits[0].contains("--threads 1"), "{}", emits[0]);
+    // The runner reference keeps `--threads` in its own argv.
+    let runner_runs: Vec<_> = probe_lines
+        .iter()
+        .filter(|line| line.starts_with("run "))
+        .collect();
+    assert_eq!(runner_runs.len(), 1, "{probe_lines:?}");
+    assert!(runner_runs[0].contains("--threads 1"), "{}", runner_runs[0]);
+    let argv = runner_disagreement["command"]["argv"]
+        .as_array()
+        .expect("run argv");
+    assert!(
+        !argv.iter().any(|argument| argument == "--threads"),
+        "{argv:?}"
+    );
+}
+
+#[cfg(unix)]
+fn probe_invocations(probe: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(probe)
+        .expect("probe log")
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 #[test]
@@ -1347,4 +1428,59 @@ fn release_recipe_passes_release_to_the_product_build() {
         assert_eq!(args[..3], ["build", "-t", "sample"], "{args:?}");
         assert_eq!(args.contains(&"--release"), release, "{args:?}");
     }
+}
+
+#[cfg(feature = "hir-go")]
+#[test]
+fn emit_worker_flag_bakes_a_fixed_host_worker_count_into_go() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let input = dir.path().join("workers.fab");
+    std::fs::write(&input, "main { print 1 }").expect("write source");
+
+    let with_count = radix::services::compile_cli_input_with_host_workers(
+        &[input.display().to_string()],
+        false,
+        radix::module::Target::HirGo,
+        None,
+        radix::module::codegen::OutputMode::Application,
+        None,
+        None,
+        radix::module::driver::HostWorkerCount::Fixed(std::num::NonZeroU32::new(3).expect("3")),
+    );
+    assert!(
+        with_count.success(),
+        "the fixed-count emit compiles: {:?}",
+        with_count.diagnostics
+    );
+    let code = radix::services::output_code(with_count.output.expect("go emit"));
+    assert!(
+        code.contains("var faberGeneratedWorkerCount = 3"),
+        "the fixed count must bake into the emitted Go program:\n{code}"
+    );
+    assert!(
+        !code.contains("runtime.NumCPU()"),
+        "a fixed count must not keep the runtime policy:\n{code}"
+    );
+
+    // Without the flag the emitted program keeps its existing worker policy:
+    // no worker-count line is appended at all.
+    let without_flag = radix::services::compile_cli_input_with_locale_pack(
+        &[input.display().to_string()],
+        false,
+        radix::module::Target::HirGo,
+        None,
+        radix::module::codegen::OutputMode::Application,
+        None,
+        None,
+    );
+    assert!(
+        without_flag.success(),
+        "the plain emit compiles: {:?}",
+        without_flag.diagnostics
+    );
+    let code = radix::services::output_code(without_flag.output.expect("go emit"));
+    assert!(
+        !code.contains("faberGeneratedWorkerCount"),
+        "the no-flag emit must keep the existing worker policy:\n{code}"
+    );
 }

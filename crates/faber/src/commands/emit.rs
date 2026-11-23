@@ -87,7 +87,9 @@ pub fn cmd_emit_faber(command: EmitCommand, format: bool, linter: bool) {
         faber_cli::exit_status::exit_usage();
     }
 
-    cmd_emit_with_locale(command, format, linter);
+    // The `faber` re-emission target is not an emitted host target, so dispatch
+    // has already refused `--threads` for it.
+    cmd_emit_with_locale(command, None, format, linter);
 }
 
 /// Emit a single-unit postcard FHIR artifact without entering package emission.
@@ -331,11 +333,29 @@ fn compile_wgsl_with_library_bindings(
 /// Compile the normal single-file emitter, including the import-analysis retry used by `emit`.
 fn compile_regular_single_file_emit(
     command: &EmitCommand,
+    threads: Option<u32>,
     code_pack: Option<&radix::module::locale::LocalePack>,
     locale_base: &radix::module::Config,
 ) -> radix::CompileResult {
+    // A fixed count bakes into the emitted host targets; the dispatch has
+    // already refused `--threads` for every other target. Without the flag the
+    // target keeps its existing worker policy, so this lane is unchanged.
+    let host_worker_count = threads
+        .and_then(std::num::NonZeroU32::new)
+        .map(radix::module::driver::HostWorkerCount::Fixed);
     let result = if command.target == radix::module::codegen::Target::MirWgsl {
         compile_wgsl_with_library_bindings(command, code_pack, locale_base)
+    } else if let Some(host_worker_count) = host_worker_count {
+        radix::services::compile_cli_input_with_host_workers(
+            &command.input,
+            command.package,
+            command.target,
+            code_pack,
+            command.output_mode,
+            command.module_name.as_deref(),
+            Some(locale_base),
+            host_worker_count,
+        )
     } else {
         radix::services::compile_cli_input_with_locale_pack(
             &command.input,
@@ -380,7 +400,12 @@ pub(super) fn emit_locale_base() -> radix::module::driver::Config {
 /// process through the corresponding CLI status helpers; no `Result` is returned to the caller.
 /// Optional formatter/linter failures are best effort: postprocessing warns and retains the last
 /// successful text rather than rejecting the compilation.
-pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
+pub fn cmd_emit_with_locale(
+    command: EmitCommand,
+    threads: Option<u32>,
+    format: bool,
+    linter: bool,
+) {
     if command.target == radix::Target::MirEvm && (format || linter) {
         eprintln!("error: evm emits binary bytecode; format and linter options are unsupported");
         faber_cli::exit_status::exit_usage();
@@ -428,7 +453,7 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
             diagnostics: vec![diagnostic],
         }
     } else {
-        compile_regular_single_file_emit(&command, code_pack.as_ref(), &locale_base)
+        compile_regular_single_file_emit(&command, threads, code_pack.as_ref(), &locale_base)
     };
 
     faber_cli::postprocess::print_diagnostics(

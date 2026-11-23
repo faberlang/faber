@@ -241,6 +241,37 @@ pub fn compile_cli_input_with_locale_pack(
         module_name,
         false,
         locale_base,
+        None,
+    )
+}
+
+/// [`compile_cli_input_with_locale_pack`] with a fixed host worker count baked
+/// into the emitted host targets (`python`, `c`, `swift`, `go`, `ts`).
+///
+/// Input selection, locale policy, and diagnostic behavior otherwise match the
+/// base helper. The count travels on the driver config; targets without a
+/// worker policy ignore it. Package inputs are still refused with `TOOL002`.
+#[must_use]
+pub fn compile_cli_input_with_host_workers(
+    input: &[String],
+    package: bool,
+    target: crate::codegen::Target,
+    code_pack: ReaderPackRef<'_>,
+    output_mode: crate::codegen::OutputMode,
+    module_name: Option<&str>,
+    locale_base: Option<&crate::driver::Config>,
+    host_worker_count: crate::driver::HostWorkerCount,
+) -> crate::CompileResult {
+    compile_cli_input_with_locale_pack_inner(
+        input,
+        package,
+        target,
+        code_pack,
+        output_mode,
+        module_name,
+        false,
+        locale_base,
+        Some(host_worker_count),
     )
 }
 
@@ -268,6 +299,7 @@ pub fn compile_cli_input_with_locale_pack_explicit(
         module_name,
         true,
         locale_base,
+        None,
     )
 }
 
@@ -336,6 +368,7 @@ pub fn compile_cli_input_with_library_bindings(
         module_name,
         false,
         locale_base,
+        None,
     ));
     match prepare_program_module_with_bindings(&path, &source, &session, Some(library_bindings)) {
         Ok(prepared) => crate::driver::compile(
@@ -362,6 +395,7 @@ fn compile_cli_input_with_locale_pack_inner(
     module_name: Option<&str>,
     explicit: bool,
     locale_base: Option<&crate::driver::Config>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> crate::CompileResult {
     if input.is_empty() || input[0] == "-" {
         if package {
@@ -381,6 +415,7 @@ fn compile_cli_input_with_locale_pack_inner(
             module_name,
             explicit,
             locale_base,
+            host_worker_count,
         );
     }
 
@@ -394,6 +429,7 @@ fn compile_cli_input_with_locale_pack_inner(
         module_name,
         explicit,
         locale_base,
+        host_worker_count,
     )
 }
 
@@ -427,7 +463,46 @@ pub fn compile_cli_path_with_locale_pack(
     output_mode: crate::codegen::OutputMode,
     module_name: Option<&str>,
 ) -> crate::CompileResult {
-    compile_cli_path_with_locale_pack_inner(path, package, target, code_pack, output_mode, module_name, false, None)
+    compile_cli_path_with_locale_pack_inner(
+        path,
+        package,
+        target,
+        code_pack,
+        output_mode,
+        module_name,
+        false,
+        None,
+        None,
+    )
+}
+
+/// [`compile_cli_path_with_locale_pack`] with a fixed host worker count baked
+/// into the emitted host targets (`python`, `c`, `swift`, `go`, `ts`).
+///
+/// Input, locale, and diagnostic behavior otherwise match the base helper; the
+/// count travels on the driver config and targets without a worker policy
+/// ignore it. Package inputs are still refused with `TOOL002`.
+#[must_use]
+pub fn compile_cli_path_with_host_workers(
+    path: &Path,
+    package: bool,
+    target: crate::codegen::Target,
+    code_pack: ReaderPackRef<'_>,
+    output_mode: crate::codegen::OutputMode,
+    module_name: Option<&str>,
+    host_worker_count: crate::driver::HostWorkerCount,
+) -> crate::CompileResult {
+    compile_cli_path_with_locale_pack_inner(
+        path,
+        package,
+        target,
+        code_pack,
+        output_mode,
+        module_name,
+        false,
+        None,
+        Some(host_worker_count),
+    )
 }
 
 /// Reject package policy before I/O, then prepare a real file for the module driver.
@@ -440,6 +515,7 @@ fn compile_cli_path_with_locale_pack_inner(
     module_name: Option<&str>,
     explicit: bool,
     locale_base: Option<&crate::driver::Config>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> crate::CompileResult {
     if package || should_treat_as_package(path) {
         return package_reject(
@@ -469,6 +545,7 @@ fn compile_cli_path_with_locale_pack_inner(
         module_name,
         explicit,
         locale_base,
+        host_worker_count,
     ));
     let mut result = compile_prepared_program_path(&session, path, &source);
 
@@ -511,7 +588,17 @@ pub fn compile_cli_source_with_locale_pack(
     output_mode: crate::codegen::OutputMode,
     module_name: Option<&str>,
 ) -> crate::CompileResult {
-    compile_cli_source_with_locale_pack_inner(name, source, target, code_pack, output_mode, module_name, false, None)
+    compile_cli_source_with_locale_pack_inner(
+        name,
+        source,
+        target,
+        code_pack,
+        output_mode,
+        module_name,
+        false,
+        None,
+        None,
+    )
 }
 
 /// Enter `Compiler::compile_str` without inferring imports from the diagnostic name.
@@ -524,8 +611,18 @@ fn compile_cli_source_with_locale_pack_inner(
     module_name: Option<&str>,
     explicit: bool,
     locale_base: Option<&crate::driver::Config>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> crate::CompileResult {
-    compiler_for_target(target, code_pack, output_mode, module_name, explicit, locale_base).compile_str(name, source)
+    compiler_for_target(
+        target,
+        code_pack,
+        output_mode,
+        module_name,
+        explicit,
+        locale_base,
+        host_worker_count,
+    )
+    .compile_str(name, source)
 }
 
 /// Give the in-memory route the same target and reader configuration as the path route.
@@ -536,6 +633,7 @@ fn compiler_for_target(
     module_name: Option<&str>,
     explicit: bool,
     locale_base: Option<&crate::driver::Config>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> crate::Compiler {
     crate::Compiler::new(config_for_target(
         target,
@@ -544,6 +642,7 @@ fn compiler_for_target(
         module_name,
         explicit,
         locale_base,
+        host_worker_count,
     ))
 }
 
@@ -558,6 +657,7 @@ fn config_for_target(
     module_name: Option<&str>,
     explicit: bool,
     locale_base: Option<&crate::driver::Config>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> crate::driver::Config {
     let mut config = crate::driver::Config::default()
         .with_target(target)
@@ -577,6 +677,12 @@ fn config_for_target(
     }
     let config = match module_name {
         Some(name) => config.with_module_name(Some(name.to_owned())),
+        None => config,
+    };
+    // A fixed count bakes into the emitted host targets; the config default
+    // stands whenever the caller passes none.
+    let config = match host_worker_count {
+        Some(count) => config.with_host_worker_count(count),
         None => config,
     };
     match code_pack {

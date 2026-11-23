@@ -1019,12 +1019,14 @@ fn single_file_rust_runtime_plan(
 ///
 /// The registry supplies compiler identity and user-facing names; product feature names and
 /// private target enum variants are deliberately not repeated here.
-fn emitted_host_target(target: Target) -> bool {
+/// Whether the target is one of the emitters that bake a host worker count
+/// into the generated program (`python`, `c`, `swift`, `go`, `ts`). The build
+/// and emit commands use this to gate their `--threads` flag.
+pub fn emitted_host_target(target: Target) -> bool {
     ["python", "c", "swift", "go", "ts"]
         .into_iter()
         .any(|name| super::target_gate::target_for_cli_spelling(name) == Some(target))
 }
-
 fn resolve_build_target(command: &radix::services::BuildCommand, input_path: &Path) -> Target {
     // A declared `[build] target` wins over the default. An omitted one does not fall back to the
     // portable FHIR identity that checking uses: a binary package builds a native executable
@@ -2017,7 +2019,12 @@ fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<Lowe
 /// and output-write failures terminate in their respective exit classes. The caller owns the
 /// general compiled-in target gate; this handler additionally gates its Metal and reflection
 /// integrations. No partial compiler result is returned, but prior file writes are not rolled back.
-pub fn cmd_emit_package(command: radix::services::EmitCommand, format: bool, linter: bool) {
+pub fn cmd_emit_package(
+    command: radix::services::EmitCommand,
+    threads: Option<u32>,
+    format: bool,
+    linter: bool,
+) {
     if command.target == Target::MirEvm {
         eprintln!(
             "error: evm supports experimental single-file emit only; package emit is unsupported"
@@ -2074,6 +2081,11 @@ pub fn cmd_emit_package(command: radix::services::EmitCommand, format: bool, lin
         command.target,
         command.locale.as_deref(),
         command.diagnostics_locale.as_deref(),
+        // A fixed count bakes into the emitted host targets; the dispatch has
+        // already refused `--threads` for every other target.
+        threads
+            .and_then(std::num::NonZeroU32::new)
+            .map(radix::module::driver::HostWorkerCount::Fixed),
     );
 
     crate::postprocess::print_diagnostics(
@@ -2411,6 +2423,7 @@ pub fn compile_package_input(
     target: Target,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
+    host_worker_count: Option<radix::module::driver::HostWorkerCount>,
 ) -> (CompileResult, Option<radix::module::locale::LocalePack>) {
     if input.is_empty() || input[0] == "-" {
         eprintln!("error: package compilation requires a path input");
@@ -2431,6 +2444,10 @@ pub fn compile_package_input(
             let diag = super::attach_path_diagnostic_context(diag);
             fail_with_diagnostic(&diag)
         }
+    };
+    let config = match host_worker_count {
+        Some(count) => config.with_host_worker_count(count),
+        None => config,
     };
     // The package emitter owns target routing, including the `clif` object and
     // `sexp` merged-program lanes that have no plan-driven package assembly.

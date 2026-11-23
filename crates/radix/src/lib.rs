@@ -186,9 +186,10 @@ pub mod services {
     /// The optional library-bindings resolver is caller-supplied policy, not a compiler-owned
     /// package-store lookup. All compile helpers return output/diagnostics, without process exit.
     pub use radix_module::program::{
-        LibraryBindingsResolver, compile_cli_input, compile_cli_input_with_library_bindings,
-        compile_cli_input_with_locale_pack, compile_cli_input_with_locale_pack_explicit,
-        compile_cli_path, compile_cli_path_with_locale_pack, compile_cli_source,
+        LibraryBindingsResolver, compile_cli_input, compile_cli_input_with_host_workers,
+        compile_cli_input_with_library_bindings, compile_cli_input_with_locale_pack,
+        compile_cli_input_with_locale_pack_explicit, compile_cli_path,
+        compile_cli_path_with_host_workers, compile_cli_path_with_locale_pack, compile_cli_source,
         compile_cli_source_with_locale_pack, resolve_package_mode, should_treat_as_package,
     };
     /// Requests, result carriers, and service functions owned by [`radix_module::services`].

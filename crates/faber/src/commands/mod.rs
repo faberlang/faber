@@ -576,6 +576,14 @@ fn dispatch(command: Command) {
             if !package::target_gate::target_compiled_in(emit_command.target) {
                 package::target_gate::exit_target_not_in_this_build(emit_command.target);
             }
+            // Emitted host targets bake the worker count into the artifact; every other emit
+            // target has no worker policy to select, so the flag has nowhere to land.
+            if args.threads.is_some() && !package::emitted_host_target(emit_command.target) {
+                eprintln!(
+                    "error: `emit --threads` is valid only for emitted host targets `python`, `c`, `swift`, `go` or `ts`"
+                );
+                exit_status::exit_usage();
+            }
             if emit_command.target == radix::module::codegen::Target::HirFhir {
                 if fhir_package_input {
                     eprintln!(
@@ -601,7 +609,7 @@ fn dispatch(command: Command) {
                     &emit_command.input,
                     emit_command.package,
                 );
-                package::cmd_emit_package(emit_command, args.format, args.linter);
+                package::cmd_emit_package(emit_command, args.threads, args.format, args.linter);
             } else {
                 reject_reader_locale_without_package(
                     emit_command.locale.as_deref(),
@@ -609,7 +617,7 @@ fn dispatch(command: Command) {
                     emit_command.package,
                 );
                 configure_embedded_library_fallback_if_needed(true);
-                emit::cmd_emit_with_locale(emit_command, args.format, args.linter);
+                emit::cmd_emit_with_locale(emit_command, args.threads, args.format, args.linter);
             }
         }
         Command::Convert(args) => cmd_convert(&convert::ConvertCommand {
@@ -875,6 +883,7 @@ pub(crate) fn check_target_refusals(
             target,
             command.locale.as_deref(),
             command.diagnostics_locale.as_deref(),
+            None,
         )
         .0
     } else {

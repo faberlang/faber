@@ -65,6 +65,13 @@ pub struct EmitArgs {
     #[arg(long)]
     pub reflection: bool,
 
+    /// Worker count baked into emitted host targets. With no explicit value,
+    /// the generated program keeps its existing worker policy (the manifest
+    /// `[device] threads` on package routes, otherwise half of the available
+    /// cores at runtime, minimum one).
+    #[arg(long = "threads", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub threads: Option<u32>,
+
     /// Optional artifact destination. `Some` requests a file instead of stdout, for both ordinary
     /// output and reflection JSON; `None` leaves the selected output on stdout.
     #[arg(short = 'o', long = "output")]

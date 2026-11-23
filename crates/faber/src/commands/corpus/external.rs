@@ -656,7 +656,22 @@ fn run_case(
     // through the same recipe build (and run) as a single-file emit.
     let mut package_linked = false;
     let mut package_modules: Vec<PathBuf> = Vec::new();
-    let (emitted_code, emit_ms, emit_command) = if package_build {
+    // Emitted host targets bake the worker count into the artifact, so a CPU
+    // thread sweep emits and rebuilds once per count instead of appending
+    // `--threads` to the run command. Only a file lane reaches that loop: a
+    // package build emits and links once for the whole case.
+    let thread_sweep = matches!(mode, "external")
+        && !package_build
+        && case.target.threads.is_some()
+        && recipe
+            .emit
+            .as_deref()
+            .is_some_and(|spelling| matches!(spelling, "python" | "c" | "swift" | "go" | "ts"));
+    let (emitted_code, emit_ms, emit_command) = if thread_sweep {
+        // The run loop below emits per count with the count fixed; nothing has
+        // been emitted yet.
+        (String::new(), 0.0, Value::Null)
+    } else if package_build {
         let mut build_args = vec![
             faber.display().to_string(),
             "build".to_owned(),
@@ -881,17 +896,6 @@ fn run_case(
         row["timing_ms"]["emit"] = json!(emit_ms);
         return row;
     }
-    let emitted_code = if target == "go" && !emitted_code.contains("func main()") {
-        // Go links no runnable artifact from a package without `main`, and
-        // corpus sources are frequently library-shaped; give Go an empty one
-        // so the recipe build still produces something to run.
-        format!("{emitted_code}\nfunc main() {{}}\n")
-    } else if target == "c" {
-        c_check_only_library_entry(case, faber, &emitted_code)
-    } else {
-        emitted_code
-    };
-    let emitted_bytes = object_bytes.unwrap_or_else(|| emitted_code.clone().into_bytes());
     let paths = Paths {
         suite,
         workspace,
@@ -900,44 +904,57 @@ fn run_case(
         source: &source,
         artifact: &artifact,
     };
-    if !package_linked && let Err(error) = prepare_files(recipe, &paths, &emitted_bytes) {
-        return result(case, target, "fail", "setup", Some(error), None, started);
-    }
     let mut row = result(case, target, "fail", "build", None, None, started);
     row["emit_command"] = emit_command;
     row["timing_ms"]["emit"] = json!(emit_ms);
-    if package_linked {
-        // The package build above already emitted and linked the artifact.
-    } else if !recipe.build.is_empty() {
-        let building = Instant::now();
-        let build = run_command(&recipe.build, &paths, &case_dir, None, case.setup_timeout());
-        let build_ms = ms(building);
-        *build_total_ms += build_ms;
-        row["timing_ms"]["build"] = json!(build_ms);
-        let (argv, output) = match build {
-            Ok(item) => item,
-            Err(reason) => {
+    if !thread_sweep {
+        let emitted_code = if target == "go" && !emitted_code.contains("func main()") {
+            // Go links no runnable artifact from a package without `main`, and
+            // corpus sources are frequently library-shaped; give Go an empty one
+            // so the recipe build still produces something to run.
+            format!("{emitted_code}\nfunc main() {{}}\n")
+        } else if target == "c" {
+            c_check_only_library_entry(case, faber, &emitted_code)
+        } else {
+            emitted_code
+        };
+        let emitted_bytes = object_bytes.unwrap_or_else(|| emitted_code.clone().into_bytes());
+        if !package_linked && let Err(error) = prepare_files(recipe, &paths, &emitted_bytes) {
+            return result(case, target, "fail", "setup", Some(error), None, started);
+        }
+        if package_linked {
+            // The package build above already emitted and linked the artifact.
+        } else if !recipe.build.is_empty() {
+            let building = Instant::now();
+            let build = run_command(&recipe.build, &paths, &case_dir, None, case.setup_timeout());
+            let build_ms = ms(building);
+            *build_total_ms += build_ms;
+            row["timing_ms"]["build"] = json!(build_ms);
+            let (argv, output) = match build {
+                Ok(item) => item,
+                Err(reason) => {
+                    row["reason"] = json!(reason);
+                    lower_library_detour(case, faber, &mut row, true);
+                    return row;
+                }
+            };
+            row["build_command"] = json!({"argv":argv,"cwd":case_dir});
+            if !output.status.success() {
+                let (status, reason) = judge_phase(case, "build", &output);
+                row["status"] = json!(status);
                 row["reason"] = json!(reason);
+                row["exit"] = json!(output.status.code());
                 lower_library_detour(case, faber, &mut row, true);
                 return row;
             }
-        };
-        row["build_command"] = json!({"argv":argv,"cwd":case_dir});
-        if !output.status.success() {
-            let (status, reason) = judge_phase(case, "build", &output);
+        }
+        if mode == "build" {
+            let (status, reason) = ("pass", Value::Null);
             row["status"] = json!(status);
-            row["reason"] = json!(reason);
-            row["exit"] = json!(output.status.code());
-            lower_library_detour(case, faber, &mut row, true);
+            row["phase"] = json!("build");
+            row["reason"] = reason;
             return row;
         }
-    }
-    if mode == "build" {
-        let (status, reason) = ("pass", Value::Null);
-        row["status"] = json!(status);
-        row["phase"] = json!("build");
-        row["reason"] = reason;
-        return row;
     }
     row["phase"] = json!("run");
     // A linked package artifact is a binary, not a source file the recipe's
@@ -958,6 +975,24 @@ fn run_case(
     let running = Instant::now();
     let mut runs = Vec::with_capacity(thread_counts.len());
     for threads in thread_counts {
+        if let Some(threads) = threads
+            && thread_sweep
+        {
+            // The artifact bakes this count, so emit and rebuild in place
+            // before the run; the run command itself carries no `--threads`.
+            match emit_build_for_thread_count(case, target, recipe, faber, &paths, threads, started)
+            {
+                Ok((emit_ms, build_ms, emit_record)) => {
+                    row["emit_command"] = emit_record;
+                    row["timing_ms"]["emit"] = json!(emit_ms);
+                    if !recipe.build.is_empty() {
+                        row["timing_ms"]["build"] = json!(build_ms);
+                        *build_total_ms += build_ms;
+                    }
+                }
+                Err(failed) => return failed,
+            }
+        }
         let file_output = match super::FileOutputs::prepare(case) {
             Ok(outputs) => outputs,
             Err(reason) => {
@@ -966,7 +1001,9 @@ fn run_case(
             }
         };
         let mut command_recipe = run_recipe.clone();
-        if let Some(threads) = threads {
+        if let Some(threads) = threads
+            && !thread_sweep
+        {
             command_recipe.push("--threads".to_owned());
             command_recipe.push(threads.to_string());
         }
@@ -1101,6 +1138,163 @@ fn run_case(
     lower_library_detour(case, faber, &mut row, true);
     row["timing_ms"]["compare"] = json!(ms(comparing));
     row
+}
+
+/// Emit and rebuild one thread-sweep count for an emitted host target.
+///
+/// The count is fixed on the emit itself — `--threads N` on `faber emit` for
+/// the CLI route, the in-process API compile for the API route — so the
+/// artifact carries the worker policy and the caller's run command needs no
+/// flag. The emitted source is staged in place and the recipe build reruns
+/// before that run. `Ok` carries the emit/build timings and the emit command
+/// record for the row; `Err` is a finished failure row.
+#[allow(clippy::too_many_arguments)]
+fn emit_build_for_thread_count(
+    case: &Case,
+    target: &str,
+    recipe: &SuiteTarget,
+    faber: &Path,
+    paths: &Paths<'_>,
+    threads: u32,
+    started: Instant,
+) -> Result<(f64, f64, Value), Value> {
+    let case_dir = paths.case_dir;
+    let workers = std::num::NonZeroU32::new(threads)
+        .map(radix::module::driver::HostWorkerCount::Fixed)
+        .unwrap_or(radix::module::driver::HostWorkerCount::RuntimeDefault);
+    let (emitted_code, emit_ms, emit_record) = match external_target(target) {
+        Some(api_target) => {
+            let emitting = Instant::now();
+            let compilation = radix::services::compile_cli_path_with_host_workers(
+                &case.input,
+                false,
+                api_target,
+                None,
+                radix::module::codegen::OutputMode::Application,
+                None,
+                workers,
+            );
+            let emit_ms = ms(emitting);
+            let diagnostics = emit_diagnostic_summaries(&compilation.diagnostics);
+            let Some(output) = compilation.output else {
+                let (status, reason) = judge_api_emit_failure(case, &diagnostics);
+                let mut row = result(case, target, status, "emit", reason, None, started);
+                row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
+                row["timing_ms"]["emit"] = json!(emit_ms);
+                lower_library_detour(case, faber, &mut row, true);
+                return Err(row);
+            };
+            let code = radix::services::output_code(output);
+            (
+                code,
+                emit_ms,
+                json!({"api_target":api_target.as_str(),"input":case.input}),
+            )
+        }
+        None => {
+            let emit_args = vec![
+                faber.display().to_string(),
+                "emit".to_owned(),
+                "-t".to_owned(),
+                recipe.emit.as_deref().unwrap_or("").to_owned(),
+                "--threads".to_owned(),
+                threads.to_string(),
+                case.input.display().to_string(),
+            ];
+            let emitting = Instant::now();
+            let emitted = run_bounded(
+                Command::new(faber)
+                    .args(&emit_args[1..])
+                    .current_dir(case_dir),
+                Stdio::null(),
+                case.setup_timeout(),
+            );
+            let emit_ms = ms(emitting);
+            let output = match emitted {
+                Ok(output) => output,
+                Err(error) => {
+                    let mut row = result(
+                        case,
+                        target,
+                        "fail",
+                        "emit",
+                        Some(error.describe("Faber")),
+                        Some(&emit_args),
+                        started,
+                    );
+                    lower_library_detour(case, faber, &mut row, true);
+                    return Err(row);
+                }
+            };
+            if !output.status.success() {
+                let (status, reason) = judge_phase(case, "emit", &output);
+                let mut row = result(
+                    case,
+                    target,
+                    status,
+                    "emit",
+                    reason,
+                    Some(&emit_args),
+                    started,
+                );
+                row["exit"] = json!(output.status.code());
+                row["timing_ms"]["emit"] = json!(emit_ms);
+                lower_library_detour(case, faber, &mut row, true);
+                return Err(row);
+            }
+            let code = String::from_utf8_lossy(&output.stdout).into_owned();
+            (code, emit_ms, json!({"argv":emit_args,"cwd":case_dir}))
+        }
+    };
+    let emitted_code = if target == "go" && !emitted_code.contains("func main()") {
+        // Same entry rule as the single-emit lane: Go links no runnable
+        // artifact from a package without `main`.
+        format!("{emitted_code}\nfunc main() {{}}\n")
+    } else if target == "c" {
+        c_check_only_library_entry(case, faber, &emitted_code)
+    } else {
+        emitted_code
+    };
+    if let Err(error) = prepare_files(recipe, paths, emitted_code.as_bytes()) {
+        return Err(result(
+            case,
+            target,
+            "fail",
+            "setup",
+            Some(error),
+            None,
+            started,
+        ));
+    }
+    if recipe.build.is_empty() {
+        return Ok((emit_ms, 0.0, emit_record));
+    }
+    let building = Instant::now();
+    let build = run_command(&recipe.build, paths, case_dir, None, case.setup_timeout());
+    let build_ms = ms(building);
+    let (argv, output) = match build {
+        Ok(item) => item,
+        Err(reason) => {
+            let mut row = result(case, target, "fail", "build", Some(reason), None, started);
+            row["emit_command"] = emit_record;
+            row["timing_ms"]["emit"] = json!(emit_ms);
+            row["timing_ms"]["build"] = json!(build_ms);
+            lower_library_detour(case, faber, &mut row, true);
+            return Err(row);
+        }
+    };
+    if !output.status.success() {
+        let (status, reason) = judge_phase(case, "build", &output);
+        let mut row = result(case, target, status, "build", reason, Some(&argv), started);
+        row["emit_command"] = emit_record;
+        row["build_command"] = json!({"argv":argv,"cwd":case_dir});
+        row["exit"] = json!(output.status.code());
+        row["timing_ms"]["emit"] = json!(emit_ms);
+        row["timing_ms"]["build"] = json!(build_ms);
+        lower_library_detour(case, faber, &mut row, true);
+        return Err(row);
+    }
+    Ok((emit_ms, build_ms, emit_record))
 }
 
 fn record_run_error(case: &Case, error: RecipeCommandError, row: &mut Value) {
