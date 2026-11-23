@@ -462,7 +462,43 @@ impl<'a, 'm> Lane<'a, 'm> {
                         },
                     );
                 }
-                Param::Constants { .. } => return Err(not_yet("a KIR constants block parameter")),
+                Param::Constants { slots, .. } => {
+                    let bytes = i64::try_from(slots.len())
+                        .ok()
+                        .and_then(|slots| slots.checked_mul(8))
+                        .ok_or_else(|| impossible("a constants block larger than 2^63 bytes"))?;
+                    self.require_len(row.read, row.len, bytes);
+                    for constant in slots {
+                        let offset = self
+                            .stage
+                            .kernel
+                            .constant_offset(constant)
+                            .ok_or_else(|| internal("a constants slot outside the block"))?;
+                        let offset = i32::try_from(offset)
+                            // target: a Cranelift load offset is 32-bit
+                            .map_err(|_| impossible("a constants block past 2^31 bytes"))?;
+                        let flags = MemFlagsData::new();
+                        let first = self.b.ins().load(types::I32, flags, row.read, offset);
+                        let end = self.b.ins().load(types::I32, flags, row.read, offset + 4);
+                        let first = self.b.ins().uextend(types::I64, first);
+                        let end = self.b.ins().uextend(types::I64, end);
+                        let pair = Val {
+                            ty: Type::Vector {
+                                elem: ScalarType::U32,
+                                width: VectorWidth::W2,
+                            },
+                            parts: vec![first, end],
+                        };
+                        match constant {
+                            radix_kir::param::ConstantSlot::Window(window) => {
+                                self.ranges.insert(window.clone(), pair);
+                            }
+                            radix_kir::param::ConstantSlot::SlabOrigin { buffer } => {
+                                self.slab_origins.insert(buffer.clone(), pair);
+                            }
+                        }
+                    }
+                }
             }
         }
         for name in scratch_names {

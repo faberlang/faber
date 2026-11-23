@@ -102,9 +102,15 @@ pub(super) fn native(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) 
                 bytes.extend(stride.to_le_bytes());
                 (bytes, false, None)
             }
-            BindingSource::Param(Param::Constants { .. }) => {
-                panic!("Cranelift lane tests do not bind KIR constants blocks")
-            }
+            BindingSource::Param(Param::Constants { name, .. }) => (
+                memory
+                    .constant_blocks
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default(),
+                false,
+                None,
+            ),
             // A stage that reports a fault site binds the record; the body never touches it
             // (the native boundary writes it from the status).
             BindingSource::FaultRecord => (vec![0u8; 16], false, None),
@@ -1710,4 +1716,91 @@ fn fence_and_atomics_execute_cleanly() {
     let got_hi = i64::from_le_bytes(result.buffers["hi"][..8].try_into().unwrap());
     assert_eq!(got_sum, 10);
     assert_eq!(got_hi, 13);
+}
+
+#[test]
+fn one_constants_block_matches_the_per_parameter_form() {
+    use radix_kir::ir::Expr;
+    use radix_kir::param::ConstantSlot;
+
+    fn program(block: bool) -> Program {
+        let mut k = KernelBuilder::new("constants");
+        k.lane_domain();
+        for name in ["a", "b", "c"] {
+            k.buffer(name, ScalarType::U32, Access::Read);
+        }
+        let out_window = k.buffer("out_window", ScalarType::U32, Access::Write);
+        let out_a = k.buffer("out_a", ScalarType::U32, Access::Write);
+        let out_b = k.buffer("out_b", ScalarType::U32, Access::Write);
+        let out_c = k.buffer("out_c", ScalarType::U32, Access::Write);
+        if block {
+            k.param(Param::Constants {
+                name: "cfg".into(),
+                slots: vec![
+                    ConstantSlot::Window("window".into()),
+                    ConstantSlot::SlabOrigin { buffer: "a".into() },
+                    ConstantSlot::SlabOrigin { buffer: "b".into() },
+                    ConstantSlot::SlabOrigin { buffer: "c".into() },
+                ],
+            });
+        } else {
+            k.range("window");
+            k.slab_origin("a");
+            k.slab_origin("b");
+            k.slab_origin("c");
+        }
+        let vectors = [
+            (out_window, Expr::RangeOf("window".into())),
+            (out_a, Expr::SlabOriginOf("a".into())),
+            (out_b, Expr::SlabOriginOf("b".into())),
+            (out_c, Expr::SlabOriginOf("c".into())),
+        ];
+        for (buffer, vector) in vectors {
+            k.store(
+                buffer.at(thread_x()),
+                Expr::Extract {
+                    vector: Box::new(vector),
+                    lane: 0,
+                },
+            );
+        }
+        one_stage(k.finish(), grid(4))
+    }
+
+    let packed: Vec<u8> = [5u32, 7, 11, 13, 17, 19, 23, 29]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let block = program(true);
+    let per_parameter = program(false);
+    let outputs = |memory: Memory| {
+        let mut memory = memory;
+        for name in ["a", "b", "c", "out_window", "out_a", "out_b", "out_c"] {
+            memory = memory.with_buffer(name, Buffer::zeroed(ScalarType::U32, 4));
+        }
+        memory
+    };
+    let block_memory = outputs(Memory::new()).with_constants("cfg", packed);
+    let parameter_memory = outputs(Memory::new())
+        .with_range("window", 5, 7)
+        .with_slab_origin("a", 11, 13)
+        .with_slab_origin("b", 17, 19)
+        .with_slab_origin("c", 23, 29);
+    assert_matches_oracle(&block, &block_memory, &whole(&block));
+    assert_matches_oracle(&per_parameter, &parameter_memory, &whole(&per_parameter));
+    let got = native(&block, &block_memory, &whole(&block));
+    let expected = native(&per_parameter, &parameter_memory, &whole(&per_parameter));
+    assert_eq!(got.buffers, expected.buffers);
+    for (name, value) in [
+        ("out_window", 5u32),
+        ("out_a", 11),
+        ("out_b", 17),
+        ("out_c", 23),
+    ] {
+        let words: Vec<u32> = got.buffers[name]
+            .chunks(4)
+            .map(|word| u32::from_le_bytes(word.try_into().expect("four bytes")))
+            .collect();
+        assert_eq!(words, [value; 4], "{name}");
+    }
 }
