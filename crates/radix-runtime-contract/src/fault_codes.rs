@@ -28,6 +28,13 @@ pub struct FaultCode {
 /// never edit it and never reuse it, even if the variant is removed — a stored
 /// or printed code must keep naming the fault it named when it was issued.
 /// Removed variants move their code to [`RETIRED_CODES`].
+///
+/// The built-in failure families proposed in
+/// `docs/design/built-in-error-codes.md` are deliberately **not** registered:
+/// the note is awaiting operator approval, and a number is fixed once it
+/// reaches main. Their variants are declared in `runtime/faults.fab` and
+/// named by `Trap::fault_identity`; their rows are issued from this space,
+/// in creation order after the last row, only when that approval lands.
 // One row per code; without this rustfmt expands each entry to five lines.
 #[rustfmt::skip]
 pub const FAULT_CODES: &[FaultCode] = &[

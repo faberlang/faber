@@ -457,3 +457,207 @@ fn only_mori_and_a_failed_adfirma_use_the_abort_prefix() {
     assert_eq!(unhandled.prefix(), TRAP_LINE_PREFIX);
     assert_eq!(unhandled.line(), "error: negative input");
 }
+
+/// Every `Trap` a fault family names, with its declared identity.
+fn familied_traps() -> Vec<(&'static str, Trap, (&'static str, &'static str))> {
+    vec![
+        (
+            "divide by zero",
+            Trap::NumerusDivisionByZero,
+            ("ArithmeticaFault", "DivideByZero"),
+        ),
+        (
+            "overflow",
+            Trap::NumerusOverflow,
+            ("ArithmeticaFault", "Overflow"),
+        ),
+        (
+            "modulus divide by zero",
+            Trap::ModulusDivisionByZero,
+            ("ArithmeticaFault", "ModulusDivideByZero"),
+        ),
+        (
+            "negative shift count",
+            Trap::NegativeShiftCount,
+            ("ArithmeticaFault", "NegativeShiftCount"),
+        ),
+        (
+            "shift count too large",
+            Trap::ShiftCountTooLarge,
+            ("ArithmeticaFault", "ShiftCountTooLarge"),
+        ),
+        (
+            "negative exponent",
+            Trap::NegativeExponent,
+            ("ArithmeticaFault", "NegativeExponent"),
+        ),
+        (
+            "negative index",
+            Trap::NegativeIndex,
+            ("IndexFault", "NegativeIndex"),
+        ),
+        (
+            "list index out of bounds",
+            Trap::ListIndexOutOfBounds,
+            ("IndexFault", "ListIndexOutOfBounds"),
+        ),
+        (
+            "list window out of bounds",
+            Trap::ListWindowOutOfBounds {
+                start: 3,
+                end: 7,
+                len: 5,
+            },
+            ("IndexFault", "ListWindowOutOfBounds"),
+        ),
+        (
+            "text index out of bounds",
+            Trap::TextIndexOutOfBounds,
+            ("IndexFault", "TextIndexOutOfBounds"),
+        ),
+        (
+            "text window out of bounds",
+            Trap::TextWindowOutOfBounds {
+                start: 2,
+                end: 9,
+                len: 4,
+            },
+            ("IndexFault", "TextWindowOutOfBounds"),
+        ),
+        (
+            "bytes index out of bounds",
+            Trap::BytesIndexOutOfBounds,
+            ("IndexFault", "BytesIndexOutOfBounds"),
+        ),
+        (
+            "map missing key",
+            Trap::MapMissingKey,
+            ("MapFault", "MissingKey"),
+        ),
+        (
+            "map changed during iteration",
+            Trap::MapChangedDuringIteration,
+            ("MapFault", "ChangedDuringIteration"),
+        ),
+        (
+            "bounded push at capacity",
+            Trap::BoundedCollectionPushAtCapacity,
+            ("MapFault", "PushAtCapacity"),
+        ),
+        ("range step", Trap::RangeStep, ("RangeFault", "RangeStep")),
+        (
+            "interval step",
+            Trap::IntervalStep,
+            ("RangeFault", "IntervalStep"),
+        ),
+        (
+            "interval bounds monotonic",
+            Trap::IntervalBoundsMonotonic,
+            ("RangeFault", "IntervalBoundsMonotonic"),
+        ),
+        (
+            "interval clamp empty",
+            Trap::IntervalClampEmpty,
+            ("RangeFault", "IntervalClampEmpty"),
+        ),
+        (
+            "conversion failed",
+            Trap::Conversion(ConversionTrap::failed("textus", "i32")),
+            ("ConversioFault", "Failed"),
+        ),
+        (
+            "conversion out of range",
+            Trap::Conversion(ConversionTrap::out_of_range("textus", "i32")),
+            ("ConversioFault", "OutOfRange"),
+        ),
+    ]
+}
+
+#[test]
+fn every_family_failure_carries_its_declared_identity() {
+    // The identity is the declared (family, variant) pair. The registry
+    // carries no rows for the built-in families yet — they are issued only
+    // when the operator approves `docs/design/built-in-error-codes.md`, and
+    // a number is fixed once it reaches main — so no failure has a code.
+    for (what, trap, identity) in familied_traps() {
+        assert_eq!(trap.fault_identity(), Some(identity), "{what}");
+        assert_eq!(trap.fault_code(), None, "{what}");
+    }
+}
+
+/// The `(family, variant)` pairs declared in `runtime/faults.fab`, parsed
+/// the way `scripta/check-fault-registry.py` parses a fault file: `#`
+/// comments stripped, a `union <Name> {` header, an identifier at
+/// union-member depth opening a variant, payload braces nesting past it.
+fn declared_fault_pairs() -> Vec<(String, String)> {
+    let mut declared = Vec::new();
+    let mut family: Option<String> = None;
+    let mut depth = 0usize;
+    for line in include_str!("../../../runtime/faults.fab").lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        match family {
+            None => {
+                let Some(rest) = line.trim_start().strip_prefix("union ") else {
+                    continue;
+                };
+                let Some(brace) = rest.find('{') else {
+                    continue;
+                };
+                family = Some(rest[..brace].trim().to_owned());
+                depth = 1;
+            }
+            Some(_) => {
+                let at_union_member = depth == 1;
+                depth += line.matches('{').count();
+                depth -= line.matches('}').count();
+                if !at_union_member {
+                    continue;
+                }
+                let trimmed = line.trim_start();
+                if trimmed.starts_with('}') {
+                    family = None;
+                    depth = 0;
+                    continue;
+                }
+                let name: String = trimmed
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                assert!(!name.is_empty(), "runtime/faults.fab: no variant on {line}");
+                declared.push((family.clone().expect("family at member depth"), name));
+            }
+        }
+    }
+    declared
+}
+
+#[test]
+fn runtime_faults_declares_exactly_the_familied_pairs() {
+    // While the proposed unions file carries no registry rows the stage-1
+    // gate does not audit it, so this test pins it to the identities `Trap`
+    // names: a pair on either side alone is drift.
+    let mut declared = declared_fault_pairs();
+    declared.sort();
+    let mut familied: Vec<(String, String)> = familied_traps()
+        .into_iter()
+        .map(|(_, _, (family, variant))| (family.to_owned(), variant.to_owned()))
+        .collect();
+    familied.sort();
+    assert_eq!(declared, familied);
+}
+
+#[test]
+fn only_the_uncatchable_and_unfamilied_kinds_lack_a_fault_identity() {
+    let without = [
+        Trap::Mori("boom".to_owned()),
+        Trap::FailedAssertion(None),
+        Trap::UnhandledFailable("negative input".to_owned()),
+        Trap::UnwrapOfNihil,
+    ];
+    for trap in without {
+        assert_eq!(trap.fault_identity(), None, "{trap:?}");
+        assert_eq!(trap.fault_code(), None, "{trap:?}");
+    }
+}

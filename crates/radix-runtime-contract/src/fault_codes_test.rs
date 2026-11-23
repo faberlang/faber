@@ -21,6 +21,34 @@ const IO_FAULT_VARIANTS: &[&str] = &[
     "Cancelled",
 ];
 
+/// The built-in families proposed in `docs/design/built-in-error-codes.md`
+/// and declared in `runtime/faults.fab`, with the variants `Trap` names. No
+/// row may exist for any of them: a number is fixed once it reaches main, so
+/// the rows are issued only when the operator approves the note.
+const BUILTIN_FAULT_PAIRS: &[(&str, &str)] = &[
+    ("ConversioFault", "Failed"),
+    ("ConversioFault", "OutOfRange"),
+    ("IndexFault", "NegativeIndex"),
+    ("IndexFault", "ListIndexOutOfBounds"),
+    ("IndexFault", "ListWindowOutOfBounds"),
+    ("IndexFault", "TextIndexOutOfBounds"),
+    ("IndexFault", "TextWindowOutOfBounds"),
+    ("IndexFault", "BytesIndexOutOfBounds"),
+    ("MapFault", "MissingKey"),
+    ("MapFault", "ChangedDuringIteration"),
+    ("MapFault", "PushAtCapacity"),
+    ("RangeFault", "RangeStep"),
+    ("RangeFault", "IntervalStep"),
+    ("RangeFault", "IntervalBoundsMonotonic"),
+    ("RangeFault", "IntervalClampEmpty"),
+    ("ArithmeticaFault", "DivideByZero"),
+    ("ArithmeticaFault", "Overflow"),
+    ("ArithmeticaFault", "ModulusDivideByZero"),
+    ("ArithmeticaFault", "NegativeShiftCount"),
+    ("ArithmeticaFault", "ShiftCountTooLarge"),
+    ("ArithmeticaFault", "NegativeExponent"),
+];
+
 fn code_number(code: &str) -> u32 {
     code.strip_prefix("ERR")
         .and_then(|digits| digits.parse().ok())
@@ -109,6 +137,24 @@ fn fault_codes_every_iofault_variant_has_a_code() {
             "IoFault/{variant} is not registered in declaration order"
         );
     }
+}
+
+#[test]
+fn fault_codes_proposed_builtin_families_are_not_registered_yet() {
+    for (family, variant) in BUILTIN_FAULT_PAIRS {
+        assert_eq!(
+            fault_code(family, variant),
+            None,
+            "{family}/{variant} is registered before the operator approves \
+             docs/design/built-in-error-codes.md"
+        );
+    }
+    let highest = FAULT_CODES
+        .iter()
+        .map(|entry| code_number(entry.code))
+        .max()
+        .expect("registry is not empty");
+    assert_eq!(highest, 15, "the registry ends at the IoFault rows");
 }
 
 /// The C runtime repeats the registry as a static table; drift on either side

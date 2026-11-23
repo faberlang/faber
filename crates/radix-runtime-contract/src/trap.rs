@@ -622,6 +622,16 @@ impl ConversionTrap {
             Self::OutOfRange { from, to } => text::conversion_out_of_range(from, to),
         }
     }
+
+    /// The declared fault identity: the `ConversioFault` variant the
+    /// failure delivers, with `from`/`to` as its declared payload fields.
+    #[must_use]
+    pub fn fault_identity(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Failed { .. } => ("ConversioFault", "Failed"),
+            Self::OutOfRange { .. } => ("ConversioFault", "OutOfRange"),
+        }
+    }
 }
 
 impl Trap {
@@ -677,6 +687,53 @@ impl Trap {
     #[must_use]
     pub fn line(&self) -> String {
         format!("{}{}", self.prefix(), self.text())
+    }
+
+    /// The fault identity of the failure: the `(family, variant)` pair as
+    /// declared in `runtime/faults.fab` (the family unions proposed in
+    /// `docs/design/built-in-error-codes.md`). `None` for the failures no
+    /// family names: the fatal `mori`, a failed `adfirma`, an unhandled
+    /// failable call, and `UnwrapOfNihil`.
+    #[must_use]
+    pub fn fault_identity(&self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Conversion(conversion) => Some(conversion.fault_identity()),
+            Self::NumerusDivisionByZero => Some(("ArithmeticaFault", "DivideByZero")),
+            Self::NumerusOverflow => Some(("ArithmeticaFault", "Overflow")),
+            Self::ShiftCountTooLarge => Some(("ArithmeticaFault", "ShiftCountTooLarge")),
+            Self::ModulusDivisionByZero => Some(("ArithmeticaFault", "ModulusDivideByZero")),
+            Self::NegativeShiftCount => Some(("ArithmeticaFault", "NegativeShiftCount")),
+            Self::NegativeExponent => Some(("ArithmeticaFault", "NegativeExponent")),
+            Self::NegativeIndex => Some(("IndexFault", "NegativeIndex")),
+            Self::ListIndexOutOfBounds => Some(("IndexFault", "ListIndexOutOfBounds")),
+            Self::ListWindowOutOfBounds { .. } => Some(("IndexFault", "ListWindowOutOfBounds")),
+            Self::TextIndexOutOfBounds => Some(("IndexFault", "TextIndexOutOfBounds")),
+            Self::TextWindowOutOfBounds { .. } => Some(("IndexFault", "TextWindowOutOfBounds")),
+            Self::BytesIndexOutOfBounds => Some(("IndexFault", "BytesIndexOutOfBounds")),
+            Self::MapMissingKey => Some(("MapFault", "MissingKey")),
+            Self::MapChangedDuringIteration => Some(("MapFault", "ChangedDuringIteration")),
+            Self::BoundedCollectionPushAtCapacity => Some(("MapFault", "PushAtCapacity")),
+            Self::RangeStep => Some(("RangeFault", "RangeStep")),
+            Self::IntervalStep => Some(("RangeFault", "IntervalStep")),
+            Self::IntervalBoundsMonotonic => Some(("RangeFault", "IntervalBoundsMonotonic")),
+            Self::IntervalClampEmpty => Some(("RangeFault", "IntervalClampEmpty")),
+            Self::UnwrapOfNihil
+            | Self::FailedAssertion(_)
+            | Self::UnhandledFailable(_)
+            | Self::Mori(_) => None,
+        }
+    }
+
+    /// The stable `ERRnnn` code of the failure, looked up in the registry
+    /// ([`fault_identity`]). `None` for every `Trap` today: the registry
+    /// carries no built-in family rows yet — a number is fixed once it
+    /// reaches main, so the rows are issued only when the operator approves
+    /// the design note. The lookup stands so the surfaces that will consume
+    /// the code need no rework when the rows land.
+    #[must_use]
+    pub fn fault_code(&self) -> Option<&'static str> {
+        let (family, variant) = self.fault_identity()?;
+        crate::fault_codes::fault_code(family, variant)
     }
 }
 

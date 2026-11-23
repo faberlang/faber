@@ -45,6 +45,7 @@ use super::*;
 use crate::value::round_float_at_slot;
 use handroll::Magnus;
 use radix_codegen_shared::hints::{self, EndianHint};
+use radix_runtime_contract::trap::ConversionTrap;
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::IndexExpr;
 use radix_types::exact_rational::ExactRational;
@@ -1001,10 +1002,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     Ok(Value::Float(round_float_at_slot(v, width)))
                 }
                 Ok(v) => Ok(Value::Float(v)),
-                Err(_) => self.recover_or_fail(
+                Err(_) => self.recover_or_fail_conversion(
                     recovery,
                     span,
-                    trap_text::conversion_failed("textus", "fractus"),
+                    &ConversionTrap::failed("textus", "fractus"),
                 ),
             },
             // `int ↦ f32` rounds once, nearest-even, straight from the

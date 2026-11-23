@@ -47,6 +47,7 @@
 )]
 
 use super::*;
+use radix_runtime_contract::trap::ConversionTrap;
 use radix_runtime_contract::trap::text as trap_text;
 
 fn resolved_key_type(
@@ -1559,6 +1560,24 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             self.eval_recovery(recovery, span)
         } else {
             Err(RunnerError::conversion(span, message))
+        }
+    }
+
+    /// `recover_or_fail` for a conversion whose declared built-in fault
+    /// identity (`ConversionTrap::fault_identity`, the `runtime/faults.fab`
+    /// pair) the structured record carries alongside the unchanged prose.
+    /// The caught value and the uncaught report are byte-identical to the
+    /// plain-text path; only the failure's facts gain the identity.
+    pub(crate) fn recover_or_fail_conversion(
+        &mut self,
+        recovery: Option<&MirOperand>,
+        span: Span,
+        trap: &ConversionTrap,
+    ) -> Result<Value, RunnerError> {
+        if let Some(recovery) = recovery {
+            self.eval_recovery(recovery, span)
+        } else {
+            Err(RunnerError::conversion(span, trap.text()).with_conversion_fault_identity(trap))
         }
     }
 }

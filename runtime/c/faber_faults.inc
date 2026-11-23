@@ -42,6 +42,9 @@ static const struct {
     {"IoFault", "Unset", "ERR013"},
     {"IoFault", "Unavailable", "ERR014"},
     {"IoFault", "Cancelled", "ERR015"},
+    /* The built-in failure families (runtime/faults.fab, proposed in
+       docs/design/built-in-error-codes.md) carry no rows yet: their ERR codes
+       are issued only when the operator approves that note. */
 };
 
 /* The code registered for an exact (family, variant) pair, NULL otherwise. */

@@ -30,6 +30,7 @@ use handroll::{Magnus, Radix};
 use radix_codegen_shared::hints::{self, EndianHint};
 use radix_lexer::{Span, Symbol};
 use radix_mir::MirOperand;
+use radix_runtime_contract::trap::ConversionTrap;
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{NumericWidth, Primitive, Type, TypeId, effective_width};
 
@@ -138,10 +139,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 };
                 match Magnus::parse_radix(&text, radix) {
                     Ok(exact) => Ok(from_magnus(exact)),
-                    Err(_) => self.recover_or_fail(
+                    Err(_) => self.recover_or_fail_conversion(
                         recovery,
                         span,
-                        trap_text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED,
+                        &ConversionTrap::failed("textus", "numerus"),
                     ),
                 }
             }
