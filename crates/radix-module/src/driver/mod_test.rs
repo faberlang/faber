@@ -329,6 +329,88 @@ functio loss() → numerus {
 
 #[cfg(feature = "mir-wasm")]
 #[test]
+fn wasm_source_runtime_tensor_extent_refusal_has_named_issue() {
+    let source = r#"
+fn make(int n) → int {
+    let size N ← n
+    let tensor<f32, [size N]> a ← tf32[size N] {}
+    return 0
+}
+"#;
+
+    let result = compile(
+        &crate::test_support::test_session(Target::MirWasm),
+        "runtime-extent.fab",
+        source,
+        ModuleCompileRequest::default(),
+    );
+
+    assert!(result.output.is_none(), "unsupported runtime extent must fail closed");
+    assert!(
+        result.diagnostics.iter().any(|diag| {
+            diag.args
+                .contains(&DiagnosticArg::new("issue", "mir_wasm_tensor_runtime_extent_unsupported"))
+        }),
+        "expected the named runtime-extent refusal, got: {:?}",
+        result.diagnostics
+    );
+}
+
+#[cfg(feature = "mir-wasm")]
+const RECORD_ERROR_SOURCE: &str = r#"
+class Fault {
+    let string why
+}
+
+fn first_sum<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b) → f32 ⇥ Fault {
+    if a.length() ≡ 0 {
+        throw Fault { why = "empty" }
+    }
+
+    return a[[0]] + b[[0]]
+}
+
+fn outer(int n) → f32 ⇥ Fault {
+    let size N ← n
+    let tensor<f32, [size N]> a ← tf32[size N] {}
+    let tensor<f32, [size N]> b ← tf32[size N] {}
+    return first_sum(a, b)
+}
+
+main {
+    do {
+        print outer(3)
+        print outer(0)
+    }
+    catch err {
+        print err.why
+    }
+}
+"#;
+
+#[cfg(feature = "mir-wasm")]
+#[test]
+fn wasm_record_error_source_refusal_has_named_issue() {
+    let result = compile(
+        &crate::test_support::test_session(Target::MirWasm),
+        "record-error.fab",
+        RECORD_ERROR_SOURCE,
+        ModuleCompileRequest::default(),
+    );
+
+    assert!(result.output.is_none(), "record-error must fail closed on wasm");
+    assert!(
+        result.diagnostics.iter().any(|diag| {
+            diag.args
+                .contains(&DiagnosticArg::new("issue", "mir_wasm_tensor_runtime_extent_unsupported"))
+        }),
+        "expected the named record-error refusal, got: {:?}",
+        result.diagnostics
+    );
+}
+
+#[cfg(feature = "mir-wasm")]
+#[test]
 fn sqrt_lane_hir_direct_allows_explicit_mir_backed_target() {
     let source = r#"
 @ radix lane "hir-direct"
