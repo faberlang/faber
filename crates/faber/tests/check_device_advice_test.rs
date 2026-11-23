@@ -54,12 +54,14 @@ fn library_recipes_are_advised_as_not_splitting_across_metal_partitions() {
     );
     assert_eq!(code, Some(0), "advice never fails the check:\n{stderr}");
     let rows = advice(&stderr);
-    assert_eq!(rows.len(), 3, "{stderr}");
-    for (kernel, entry) in [
-        ("residual_add", "k0"),
-        ("gemv", "k1"),
-        ("softmax_rows", "k2"),
-    ] {
+    // `gemv` and `softmax_rows` have no advice row: a spanned Metal image
+    // launches through KIR and takes each kernel's span from its class
+    // programs (4a160b2d86), so those row programs split. `rope_lane` is a
+    // lane grid Metal's KIR declines and no emitter binds a lane range for it,
+    // so it is serialized; b7a5dd4f20 deleted that expectation without
+    // changing the product.
+    assert_eq!(rows.len(), 2, "{stderr}");
+    for (kernel, entry) in [("residual_add", "k0"), ("rope_lane", "k5")] {
         assert!(
             rows.iter()
                 .any(|row| row.starts_with("info[INFO001:not_split]")
@@ -147,11 +149,14 @@ fn a_metal_check_prints_no_sync_audit() {
 
 /// The placement table (need, S4) names every multi-element buffer of
 /// the KIR launch image. A split lane grid's write-only output is a slab
-/// candidate when the image states its slab origin; it is cut along axis 0 and
-/// stays a replica while it fits the per-partition budget. Any binding that
-/// needs the buffer whole keeps it a replica and names the forcing binding:
-/// here `t` is written by the lane grid `fill_lane` but read and written whole
-/// by the single-lane kernel `bump`, so it is forced by that binding.
+/// candidate when the image states its slab origin; since cc4c190cdd the plan
+/// keeps a candidate a replica while its full replica fits the smallest
+/// partition's budget, and an unknown budget also keeps it a replica, named as
+/// such; inspection opens no device, so `u` is a replica with the unknown
+/// budget named. Any binding that needs the buffer whole keeps it a
+/// replica and names the forcing binding: here `t` is written by the lane grid
+/// `fill_lane` but read and written whole by the single-lane kernel `bump`, so
+/// it is forced by that binding.
 #[test]
 fn a_cuda_check_prints_the_placement_table() {
     let (stderr, code) = faber_check(
@@ -172,7 +177,7 @@ fn a_cuda_check_prints_the_placement_table() {
             "a: replica",
             "o: replica",
             "t: replica, forced_by bump (binding 1, single-lane)",
-            "u: slab axis 0 align 1 (replica while within per-partition budget)",
+            "u: replica, budget unknown",
             "w: replica",
             "x: replica",
         ],
