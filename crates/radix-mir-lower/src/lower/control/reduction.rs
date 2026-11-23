@@ -896,6 +896,29 @@ impl FunctionBuilder<'_> {
                     self.terminate_current(MirTerminatorKind::Goto(ready), span);
                 }
                 self.switch_to(ready);
+            } else if self.is_device_lowering() {
+                // A device body reads its element through one linear place projection; the host
+                // index list (`TensorGet`) has no device form.
+                let mut linear = MirOperand::Place(MirPlace::local(coordinates[0]));
+                for axis in 1..coordinates.len() {
+                    let scaled = self.assign_temp(
+                        MirValueKind::Binary { op: MirBinOp::Mul, lhs: linear, rhs: bounds[axis].clone() },
+                        integer,
+                        span,
+                    );
+                    linear = self.assign_temp(
+                        MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: scaled,
+                            rhs: MirOperand::Place(MirPlace::local(coordinates[axis])),
+                        },
+                        integer,
+                        span,
+                    );
+                }
+                let mut cell = source.clone();
+                cell.projections.push(MirProjection::Index(linear));
+                self.assign(MirPlace::local(element_local), MirOperand::Place(cell), element_ty, span);
             } else {
                 let indices = self.reduction_indices(
                     coordinates

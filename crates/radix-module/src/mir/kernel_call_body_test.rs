@@ -344,6 +344,65 @@ main {
 }
 "#;
 
+/// A call body reads its source through a linear place projection, not the host
+/// `TensorGet` index list: that is the form a device lane lowering takes.
+#[test]
+fn a_grid_reduction_call_body_reads_its_source_through_a_linear_place() {
+    use radix_mir::{MirCollectionOp, MirOperand, MirProjection, MirValueKind};
+    inspect(PUBLIC_PEAK_LAUNCHED_AND_CALLED_WITHOUT_A_LANE, |lowered| {
+        let functions = &lowered.validated.program().functions;
+        let call_bodies: Vec<_> = functions
+            .iter()
+            .filter(|function| {
+                lowered
+                    .device_function_metadata
+                    .get(&function.id)
+                    .is_some_and(|row| row.origin == MirFunctionOrigin::KernelCallBody)
+            })
+            .collect();
+        assert_eq!(call_bodies.len(), 1, "one call body: {call_bodies:#?}");
+        let body = call_bodies[0];
+        let collection_read = body
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(
+                            &call.intrinsic,
+                            MirIntrinsic::Collection(MirCollectionOp::TensorGet | MirCollectionOp::TensorSet)
+                        )
+                )
+            });
+        assert!(
+            !collection_read,
+            "a device call body must not use the host index list: {body:#?}"
+        );
+        let indexed_read = body
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign { value, .. }
+                        if matches!(
+                            &value.kind,
+                            MirValueKind::Operand(MirOperand::Place(place))
+                                if place.projections.iter().any(|projection| matches!(
+                                    projection,
+                                    MirProjection::Index(_) | MirProjection::ProvenIndex(_)
+                                ))
+                        )
+                )
+            });
+        assert!(indexed_read, "the call body reads the source by index: {body:#?}");
+    })
+    .unwrap_or_else(|errors| panic!("the call body must lower: {errors:?}"));
+}
+
 /// An optional result has no one-cell grid form, so the launch keeps the sequential body
 /// and a device caller composes it without sharing or clashing lanes.
 #[test]
