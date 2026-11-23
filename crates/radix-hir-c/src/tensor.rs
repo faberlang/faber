@@ -8,10 +8,11 @@ use crate::Emitter;
 use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
-use crate::ty::{Elem, IntWidth, TensorElem, Ty};
+use crate::ty::{Elem, IntWidth, TensorElem, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirArrayElement, HirBinOp, HirCallArg, HirExpression, HirExpressionKind};
 use radix_intrinsics::IntrinsicMirKind;
+use radix_lexer::Symbol;
 use radix_types::{BitsWidth, IndexExpr, IndexId, MirCollectionOp, RuntimeExtentId, Type, TypeId};
 use std::fmt::Write as _;
 
@@ -84,6 +85,218 @@ impl Emitter<'_> {
             IndexExpr::Infer(_) => Err(not_yet("tensor shape inferred extent without a C value")),
             IndexExpr::Unspecified => Err(not_yet("tensor shape unspecified extent")),
         }
+    }
+
+    /// Route C tensor conversions by source and target carrier classes.
+    ///
+    /// A `None` result leaves ordinary non-tensor conversions to the general dispatcher.
+    /// Every tensor-related pair either selects a concrete route or returns its own named
+    /// refusal; matrix targets remain dispatched by `matrix_conversion` before this router.
+    pub(crate) fn tensor_conversion(
+        &mut self,
+        source: &HirExpression,
+        target: TypeId,
+        _params: &[Symbol],
+        _recovery: Option<&HirExpression>,
+    ) -> Result<Option<Operand>, CodegenError> {
+        let source_class = source.ty.and_then(|ty| classify(self.types, ty).ok());
+        let target_class = classify(self.types, target).ok();
+        let nested_literal = matches!(
+            &source.kind,
+            HirExpressionKind::Array(elements)
+                if elements.iter().any(|element| matches!(element,
+                    HirArrayElement::Expr(row) if matches!(row.kind, HirExpressionKind::Array(_))))
+        );
+        match (source_class, target_class, nested_literal) {
+            (Some(Ty::Matrix(element, rows, columns)), Some(Ty::Tensor(target_elem)), _) => self
+                .matrix_to_tensor(source, target, element, rows, columns, target_elem)
+                .map(Some),
+            (_, Some(Ty::Tensor(element)), true) => self
+                .tensor_from_nested_array(source, target, element)
+                .map(Some),
+            (Some(Ty::List(_)), Some(Ty::Tensor(element)), false) => {
+                self.tensor_from_list(source, target, element).map(Some)
+            }
+            (Some(Ty::Tensor(_)), Some(Ty::Tensor(_)), _) => Err(not_yet(
+                "tensor-to-tensor conversion outside representation identity",
+            )),
+            (Some(Ty::Vector(_, _)), Some(Ty::Tensor(_)), _) => Err(not_yet(
+                "vector-to-tensor conversion outside the C carrier subset",
+            )),
+            (_, Some(Ty::Tensor(_)), false) => {
+                Err(not_yet("tensor conversion from this source carrier"))
+            }
+            (Some(Ty::Tensor(_)), _, _) => Err(not_yet("tensor conversion to this target carrier")),
+            _ => Ok(None),
+        }
+    }
+
+    /// Flatten a nested rectangular array literal in row-major source order into a tensor.
+    fn tensor_from_nested_array(
+        &mut self,
+        source: &HirExpression,
+        target: TypeId,
+        elem: TensorElem,
+    ) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Array(rows) = &source.kind else {
+            return Err(not_yet("nested array-to-tensor source is not a literal"));
+        };
+        let dimensions = literal_tensor_dimensions(self.types, target)?;
+        let [expected_rows, expected_columns] = dimensions.as_slice() else {
+            return Err(not_yet("nested array-to-tensor target is not rank two"));
+        };
+        let rows_expected = usize::try_from(*expected_rows)
+            .map_err(|_| impossible("tensor dimension outside the C shape range"))?;
+        let columns_expected = usize::try_from(*expected_columns)
+            .map_err(|_| impossible("tensor dimension outside the C shape range"))?;
+        if rows.len() != rows_expected {
+            return Err(unsupported("nested array-to-tensor row count mismatch"));
+        }
+        let mut cells = Vec::with_capacity(rows_expected.saturating_mul(columns_expected));
+        for row in rows {
+            let HirArrayElement::Expr(row) = row else {
+                return Err(not_yet("nested array-to-tensor spread row"));
+            };
+            let HirExpressionKind::Array(row) = &row.kind else {
+                return Err(not_yet("nested array-to-tensor non-literal row"));
+            };
+            if row.len() != columns_expected {
+                return Err(unsupported("nested array-to-tensor row width mismatch"));
+            }
+            for cell in row {
+                let HirArrayElement::Expr(cell) = cell else {
+                    return Err(not_yet("nested array-to-tensor spread cell"));
+                };
+                cells.push(self.tensor_element(cell, elem)?);
+            }
+        }
+        if cells.is_empty() {
+            return Err(not_yet("empty nested array-to-tensor literal"));
+        }
+        let prelude = self.sequence(&mut cells)?;
+        let values = cells
+            .iter()
+            .map(|cell| cell.text.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let shape = dimensions
+            .iter()
+            .map(|dimension| format!("INT64_C({dimension})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.support.need(Helper::Tensor(elem.family()));
+        self.need_class(Ty::Tensor(elem));
+        let length = cells.len();
+        Ok(Operand::new(
+            wrap(
+                &prelude,
+                &format!(
+                    "faber_tensor_{}_from(INT64_C({length}), (const {}[]){{{values}}}, 2, (int64_t[]){{{shape}}})",
+                    elem.marker(),
+                    elem.c_type()
+                ),
+            ),
+            Value::Tensor(elem),
+        )
+        .with_effect(cells.iter().any(|cell| cell.effect)))
+    }
+
+    /// Materialize a fixed matrix's row-major cells in a tensor with the same static shape.
+    fn matrix_to_tensor(
+        &mut self,
+        source: &HirExpression,
+        target: TypeId,
+        source_elem: TensorElem,
+        rows: u8,
+        columns: u8,
+        target_elem: TensorElem,
+    ) -> Result<Operand, CodegenError> {
+        if source_elem != target_elem {
+            return Err(not_yet(
+                "matrix-to-tensor conversion with element conversion",
+            ));
+        }
+        let dimensions = literal_tensor_dimensions(self.types, target)?;
+        if dimensions.as_slice() != [i64::from(rows), i64::from(columns)] {
+            return Err(not_yet("matrix-to-tensor target shape differs from source"));
+        }
+        let mut matrix = self.expr(source)?;
+        if matrix.value != Value::Matrix(source_elem, rows, columns) {
+            return Err(unsupported("matrix-to-tensor source carrier mismatch"));
+        }
+        let effect = matrix.effect;
+        let prelude = self.bind(&mut matrix)?;
+        self.support.need(Helper::Tensor(target_elem.family()));
+        self.need_class(Ty::Tensor(target_elem));
+        let length = usize::from(rows) * usize::from(columns);
+        let shape = format!("(int64_t[]){{INT64_C({rows}), INT64_C({columns})}}");
+        let text = format!(
+            "faber_tensor_{}_from(INT64_C({length}), {}->cells, 2, {shape})",
+            target_elem.marker(),
+            matrix.text
+        );
+        Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(target_elem)).with_effect(effect))
+    }
+
+    /// Render a statically shaped floating tensor as the runner's nested row-major list text.
+    pub(crate) fn tensor_show(
+        &mut self,
+        value: &Operand,
+        type_id: Option<TypeId>,
+    ) -> Result<String, CodegenError> {
+        let Value::Tensor(element @ (TensorElem::Float | TensorElem::Float32)) = value.value else {
+            return Err(not_yet("showing a tensor outside floating elements"));
+        };
+        let Some(type_id) = type_id else {
+            return Err(not_yet("showing a tensor without a resolved shape"));
+        };
+        let dimensions = literal_tensor_dimensions(self.types, type_id)?;
+        let cell_count = dimensions.iter().try_fold(1usize, |count, dimension| {
+            usize::try_from(*dimension)
+                .ok()
+                .and_then(|extent| count.checked_mul(extent))
+        });
+        if cell_count.is_none_or(|count| count > 256) {
+            return Err(not_yet("showing a tensor above the fixed text carrier"));
+        }
+        let open = self.text_literal("[")?;
+        let close = self.text_literal("]")?;
+        let comma = self.text_literal(", ")?;
+        let mut parts = Vec::new();
+        let mut offset = 0usize;
+        append_tensor_text_parts(
+            0,
+            &dimensions,
+            &mut offset,
+            &open,
+            &close,
+            &comma,
+            element,
+            &value.text,
+            &mut parts,
+        )?;
+        let mut tensor = value.clone();
+        let prelude = self.bind(&mut tensor)?;
+        // Replace the original text in each cell expression with the single bound carrier.
+        for part in &mut parts {
+            *part = part.replace(&value.text, &tensor.text);
+        }
+        self.support.need(Helper::Arena);
+        self.support.need(Helper::FloatText);
+        self.support.need(Helper::Tensor(element.family()));
+        self.need_class(Ty::Tensor(element));
+        let mut args = Vec::with_capacity(parts.len() + 1);
+        args.push(format!("{}", parts.len()));
+        args.extend(parts);
+        let text = format!(
+            "(__extension__ ({{ {prelude}faber_text faber_s{} = faber_join(faber_a, {}, {}); faber_s{}; }}))",
+            self.temps,
+            args[0],
+            args[1..].join(", "),
+            self.temps
+        );
+        self.temps += 1;
+        Ok(text)
     }
 
     /// Copy a flat unbounded numeric list into a tensor with a literal shape.
@@ -741,6 +954,76 @@ impl Emitter<'_> {
         }
         Ok(value)
     }
+}
+
+/// Append static punctuation and row-major cells for a statically shaped tensor display.
+fn append_tensor_text_parts(
+    axis: usize,
+    dimensions: &[i64],
+    offset: &mut usize,
+    open: &str,
+    close: &str,
+    comma: &str,
+    element: TensorElem,
+    tensor: &str,
+    parts: &mut Vec<String>,
+) -> Result<(), CodegenError> {
+    parts.push(open.to_owned());
+    let extent = usize::try_from(dimensions[axis])
+        .map_err(|_| impossible("negative literal tensor dimension while showing"))?;
+    for index in 0..extent {
+        if index != 0 {
+            parts.push(comma.to_owned());
+        }
+        if axis + 1 == dimensions.len() {
+            let function = if element == TensorElem::Float32 {
+                "faber_float_text_f32"
+            } else {
+                "faber_float_text"
+            };
+            parts.push(format!(
+                "{function}(faber_a, ({tensor}).storage->data[{}])",
+                *offset
+            ));
+            *offset += 1;
+        } else {
+            append_tensor_text_parts(
+                axis + 1,
+                dimensions,
+                offset,
+                open,
+                close,
+                comma,
+                element,
+                tensor,
+                parts,
+            )?;
+        }
+    }
+    parts.push(close.to_owned());
+    Ok(())
+}
+
+/// Read a literal tensor extent tuple for conversions that materialize a static C carrier.
+fn literal_tensor_dimensions(
+    types: &radix_types::TypeTable,
+    target: TypeId,
+) -> Result<Vec<i64>, CodegenError> {
+    let Some(shape) = tensor_shape_id(types, target) else {
+        return Err(not_yet("tensor conversion target without a tensor shape"));
+    };
+    let IndexExpr::Tuple(axes) = types.get_index(shape) else {
+        return Err(not_yet("tensor conversion target with a non-tuple shape"));
+    };
+    axes.iter()
+        .map(|axis| {
+            let IndexExpr::Literal(dimension) = types.get_index(*axis) else {
+                return Err(not_yet("tensor conversion target with a non-literal shape"));
+            };
+            i64::try_from(*dimension)
+                .map_err(|_| impossible("tensor dimension outside the C shape range"))
+        })
+        .collect()
 }
 
 /// The static rank of the tensor type, peeling aliases and access wrappers.

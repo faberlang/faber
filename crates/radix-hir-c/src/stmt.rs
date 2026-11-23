@@ -2122,7 +2122,7 @@ impl Emitter<'_> {
                     Value::Map(..) => return Err(not_yet("printing a map")),
                     Value::Regex => ("%s", self.show(&value)?),
                     Value::Match => return Err(not_yet("printing a regex match value")),
-                    Value::Tensor(_) => return Err(not_yet("printing a tensor")),
+                    Value::Tensor(_) => ("%s", self.tensor_show(&value, arg.ty)?),
                     Value::Vector(element, width) => {
                         ("%s", self.vector_show(&value, element, width)?)
                     }

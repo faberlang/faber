@@ -121,15 +121,102 @@ impl Emitter<'_> {
         columns: u8,
     ) -> Result<Operand, CodegenError> {
         if let HirExpressionKind::Array(elements) = &source.kind {
-            self.matrix_literal(elements, element, rows, columns)
-        } else {
-            let value = self.expr(source)?;
-            if value.value == Value::Matrix(element, rows, columns) {
-                Ok(value)
-            } else {
-                Err(not_yet("conversion to matrix from this value"))
-            }
+            return self.matrix_literal(elements, element, rows, columns);
         }
+        if let Some(Ty::Tensor(source_element)) =
+            source.ty.map(|ty| classify(self.types, ty)).transpose()?
+        {
+            return self.tensor_to_matrix(source, source_element, element, rows, columns);
+        }
+        let value = self.expr(source)?;
+        if value.value == Value::Matrix(element, rows, columns) {
+            Ok(value)
+        } else {
+            Err(not_yet("conversion to matrix from this value"))
+        }
+    }
+
+    /// Lower the checked scalar-coordinate matrix bracket read `m[[r, c]]`.
+    pub(crate) fn matrix_index_read(
+        &mut self,
+        base: &HirExpression,
+        index: &HirExpression,
+        element: TensorElem,
+        rows: u8,
+        columns: u8,
+    ) -> Result<Operand, CodegenError> {
+        let matrix = self.expr(base)?;
+        if matrix.value != Value::Matrix(element, rows, columns) {
+            return Err(unsupported("matrix bracket read from another carrier"));
+        }
+        let HirExpressionKind::Array(coordinates) = &index.kind else {
+            return Err(not_yet("matrix bracket read without a coordinate tuple"));
+        };
+        let [HirArrayElement::Expr(row), HirArrayElement::Expr(column)] = coordinates.as_slice()
+        else {
+            return Err(not_yet(
+                "matrix bracket read outside two scalar coordinates",
+            ));
+        };
+        let row = self.expr(row)?;
+        let row = self.fit(row)?;
+        let column = self.expr(column)?;
+        let column = self.fit(column)?;
+        if row.value != Value::Int || column.value != Value::Int {
+            return Err(unsupported(
+                "matrix bracket coordinate that is not an integer",
+            ));
+        }
+        let effect = matrix.effect || row.effect || column.effect;
+        let mut operands = [matrix, row, column];
+        let prelude = self.sequence(&mut operands)?;
+        let [matrix, row, column] = operands;
+        self.support.need(Helper::Trap);
+        let route = "faber_trap(\"tensor accipe invalid index\");";
+        let text = format!(
+            "(__extension__ ({{ if ({} < 0 || {} >= INT64_C({rows}) || {} < 0 || {} >= INT64_C({columns})) {{ {route} }} ({})->cells[(size_t){} * {columns} + (size_t){}]; }}))",
+            row.text, row.text, column.text, column.text, matrix.text, row.text, column.text
+        );
+        Ok(Operand::new(wrap(&prelude, &text), Value::from(element.ty())).with_effect(effect))
+    }
+
+    /// Materialize a rank-two tensor into a fixed matrix after checking its live shape.
+    fn tensor_to_matrix(
+        &mut self,
+        source: &HirExpression,
+        source_element: TensorElem,
+        element: TensorElem,
+        rows: u8,
+        columns: u8,
+    ) -> Result<Operand, CodegenError> {
+        if source_element != element {
+            return Err(not_yet(
+                "tensor-to-matrix conversion with element conversion",
+            ));
+        }
+        let mut tensor = self.expr(source)?;
+        if tensor.value != Value::Tensor(source_element) {
+            return Err(unsupported("tensor-to-matrix source carrier mismatch"));
+        }
+        let effect = tensor.effect;
+        let prelude = self.bind(&mut tensor)?;
+        self.support.need(Helper::Tensor(source_element.family()));
+        self.need_class(Ty::Tensor(source_element));
+        let payload = self.text_literal("tensor to matrix conversion failed")?;
+        let route = self.fault_route(&payload);
+        let mut cells = Vec::with_capacity(usize::from(rows) * usize::from(columns));
+        for index in 0..usize::from(rows) * usize::from(columns) {
+            cells.push(Operand::new(
+                format!("({}).storage->data[{index}]", tensor.text),
+                Value::from(element.ty()),
+            ));
+        }
+        let matrix = self.allocate_matrix(element, rows, columns, cells)?;
+        let checked = format!(
+            "(__extension__ ({{ if (({}).storage == NULL || ({}).storage->rank != 2 || ({}).storage->shape[0] != INT64_C({rows}) || ({}).storage->shape[1] != INT64_C({columns})) {{ {route} }} {}; }}))",
+            tensor.text, tensor.text, tensor.text, tensor.text, matrix.text
+        );
+        Ok(Operand::new(wrap(&prelude, &checked), matrix.value).with_effect(effect))
     }
 
     fn allocate_matrix(

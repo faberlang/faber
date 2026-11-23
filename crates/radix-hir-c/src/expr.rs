@@ -635,6 +635,11 @@ impl Emitter<'_> {
                 {
                     return self.vector_read(base, index, element, width);
                 }
+                if let Some(Ty::Matrix(element, rows, columns)) =
+                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                {
+                    return self.matrix_index_read(base, index, element, rows, columns);
+                }
                 match crate::map::map_class(self.types, base.ty) {
                     Some((k, v)) => self.map_read(base, index, k, v),
                     None => self.list_read(base, index),

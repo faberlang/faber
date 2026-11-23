@@ -381,18 +381,8 @@ impl Emitter<'_> {
         if let Ty::Matrix(element, rows, columns) = classify(self.type_view(), target)? {
             return self.matrix_conversion(source, element, rows, columns);
         }
-        let source_is_tensor = source
-            .ty
-            .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(_))));
-        let target_is_tensor = matches!(classify(self.type_view(), target), Ok(Ty::Tensor(_)));
-        if target_is_tensor && !source_is_tensor {
-            let Ty::Tensor(elem) = classify(self.type_view(), target)? else {
-                return Err(not_yet("tensor conversion target"));
-            };
-            return self.tensor_from_list(source, target, elem);
-        }
-        if source_is_tensor || target_is_tensor {
-            return Err(not_yet("tensor conversion outside the C carrier subset"));
+        if let Some(value) = self.tensor_conversion(source, target, params, recovery)? {
+            return Ok(value);
         }
         if let Ok(Ty::Vector(element, width)) = classify(self.type_view(), target) {
             return self.vector_conversion(source, (element, width), params, recovery);

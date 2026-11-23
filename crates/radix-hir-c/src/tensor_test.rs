@@ -5,6 +5,25 @@ use crate::test_support::{rejected_construct, rejected_shaped_lift, run_c_code, 
 use crate::ty::{IntWidth, TensorElem};
 
 #[test]
+fn nested_array_tensor_matrix_conversions_and_matrix_reads_run() {
+    let code = crate::test_support::program(
+        "tensor_matrix_routes.fab",
+        &crate::test_support::inline(
+            "main {\n    let tensor<f32, [2, 2]> source ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>\n    let matrix<f32, [2, 2]> matrix_value ← source ↦ matrix<f32, [2, 2]>\n    let tensor<f32, [2, 2]> roundtrip ← matrix_value ↦ tensor<f32, [2, 2]>\n    print roundtrip\n    print matrix_value[[1, 0]]\n    print roundtrip[[0, 1]]\n}",
+        ),
+    );
+    assert_eq!(run_c_code(&code), "[[1.0, 2.0], [3.0, 4.0]]\n3.0\n2.0\n");
+}
+
+#[test]
+fn matrix_bracket_read_traps_on_a_computed_out_of_bounds_coordinate() {
+    let stderr = run_c_failure(
+        "main {\n    let matrix<f32, [2, 2]> value ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n    let int row ← 5\n    print value[[row, 0]]\n}",
+    );
+    assert_eq!(stderr, "error: tensor accipe invalid index\n");
+}
+
+#[test]
 fn a_size_generic_call_runs_when_its_argument_extents_agree() {
     let code = crate::test_support::program(
         "size_generic_agree.fab",
