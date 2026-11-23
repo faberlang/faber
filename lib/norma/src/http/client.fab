@@ -505,14 +505,10 @@ fn is_scheme(string scheme) → bool {
 
     if not is_alpha(scheme.slice(0, 1) ⊥ "") then return false
 
-    mut int i ← 1
-
-    while i ≺ scheme.length() {
-        let string c ← scheme.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ scheme.length() let i {
+        let string c ← scheme.slice(i, i + 1)
 
         if not is_alpha(c) and not is_digit(c) and c ≢ "+" and c ≢ "-" and c ≢ "." then return false
-
-        i ← i + 1
     }
 
     return true
@@ -565,12 +561,8 @@ fn host_of(string hostport) → string {
     if hostport.length() ≡ 0 then return ""
 
     if (hostport.slice(0, 1) ⊥ "") ≡ "[" {
-        mut int i ← 1
-
-        while i ≺ hostport.length() {
-            if (hostport.slice(i, i + 1) ⊥ "") ≡ "]" then return hostport.slice(1, i) ⊥ ""
-
-            i ← i + 1
+        for range 0 ‥ hostport.length() let i {
+            if i ≻ 0 and (hostport.slice(i, i + 1)) ≡ "]" then return hostport.slice(1, i)
         }
 
         return ""
@@ -628,13 +620,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
 
     if digits.length() ≡ 0 then return null
 
-    mut int i ← 0
-
-    while i ≺ digits.length() {
-        if not is_digit(digits.slice(i, i + 1) ⊥ "") then return null
-
-        i ← i + 1
-    }
+    if not is_digits(digits) then return null
 
     do {
         let int n ↤ digits
@@ -756,6 +742,14 @@ fn is_alpha(string c) → bool {
 
 fn is_digit(string c) → bool {
     return "0123456789".contains(c)
+}
+
+fn is_digits(string s) → bool {
+    for range 0 ‥ s.length() let i {
+        if not is_digit(s.slice(i, i + 1)) then return false
+    }
+
+    return true
 }
 
 +++ faber test
