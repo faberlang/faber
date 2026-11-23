@@ -1318,6 +1318,190 @@ fn generate_go_from_analyzed(
     Err(unavailable_target_error(Target::HirGo))
 }
 
+/// Swift package-member runtime requirements shared across analyzed units.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SwiftPackageMemberNeeds {
+    pub foundation: bool,
+    pub darwin: bool,
+    pub regex_runtime: bool,
+    pub decimal: bool,
+    pub exact_int: bool,
+    pub sync_generator: bool,
+    pub float_display: bool,
+    pub bits: bool,
+    pub at: bool,
+    pub trap: bool,
+    pub valor: bool,
+    pub format: bool,
+    pub json: bool,
+    pub try_bang: bool,
+    pub faber_runtime: bool,
+    pub ref_box: bool,
+    pub runtime_error: bool,
+    pub primitive_throws: bool,
+}
+
+/// Package-member source and the union of requirements discovered for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwiftPackageMemberOutput {
+    pub code: String,
+    pub needs: SwiftPackageMemberNeeds,
+}
+
+/// Emit a Swift package member inside a caseless namespace enum.
+///
+/// `alias_namespaces` is keyed by the source import binding (alias when present,
+/// otherwise the imported name); import binding identities are recovered from HIR.
+#[cfg(feature = "hir-swift")]
+pub fn generate_swift_package_member_from_analyzed(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+    namespace: &str,
+    alias_namespaces: &std::collections::HashMap<String, String>,
+    helper_seed: &SwiftPackageMemberNeeds,
+) -> Result<SwiftPackageMemberOutput, CodegenError> {
+    let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
+    generator.set_display_tokens(display_tokens_for_module(analysis));
+    generator.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
+    generator.set_word_routes(&analysis.tensor_edge_policies().word_routes);
+    generator.set_failable_facts(&failable_facts(analysis.function_facts()));
+    generator.set_output_mode(swift::OutputMode::PackageMember, Some(namespace));
+
+    let routes = swift_alias_routes(hir, analysis.interner(), alias_namespaces);
+    generator.set_alias_namespaces(&routes);
+
+    let (needs, helpers) = package_member_seed(helper_seed);
+    generator.set_runtime_helper_seed(&needs, helpers);
+    let output = generator.generate(hir, analysis.types(), analysis.interner())?;
+    Ok(SwiftPackageMemberOutput {
+        code: output.code,
+        needs: package_member_requirements(&output.needs, &output.runtime_helpers),
+    })
+}
+
+/// Preserve the package-member adapter signature when Swift emission is disabled.
+#[cfg(not(feature = "hir-swift"))]
+pub fn generate_swift_package_member_from_analyzed(
+    _analysis: &dyn CodegenAnalysis,
+    _hir: &HirModule,
+    _namespace: &str,
+    _alias_namespaces: &std::collections::HashMap<String, String>,
+    _helper_seed: &SwiftPackageMemberNeeds,
+) -> Result<SwiftPackageMemberOutput, CodegenError> {
+    Err(unavailable_target_error(Target::HirSwift))
+}
+
+#[cfg(feature = "hir-swift")]
+fn swift_alias_routes(
+    hir: &HirModule,
+    interner: &Interner,
+    alias_namespaces: &std::collections::HashMap<String, String>,
+) -> std::collections::HashMap<crate::hir::DefId, String> {
+    let mut routes = std::collections::HashMap::new();
+    for item in &hir.items {
+        let crate::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.selective {
+            continue;
+        }
+        for import_item in &import.items {
+            let binding = import_item.alias.unwrap_or(import_item.name);
+            if let Some(target) = alias_namespaces.get(interner.resolve(binding)) {
+                routes.insert(import_item.def_id, target.clone());
+            }
+        }
+    }
+    routes
+}
+
+/// Emit a package entry unit with the unioned runtime requirements and sibling namespace routes.
+#[cfg(feature = "hir-swift")]
+pub fn generate_swift_package_entry_from_analyzed(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+    alias_namespaces: &std::collections::HashMap<String, String>,
+    helper_seed: &SwiftPackageMemberNeeds,
+) -> Result<SwiftPackageMemberOutput, CodegenError> {
+    let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
+    generator.set_display_tokens(display_tokens_for_module(analysis));
+    generator.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
+    generator.set_word_routes(&analysis.tensor_edge_policies().word_routes);
+    generator.set_failable_facts(&failable_facts(analysis.function_facts()));
+    generator.set_output_mode(swift::OutputMode::Application, None);
+    generator.set_package_imports_elided(true);
+    generator.set_alias_namespaces(&swift_alias_routes(hir, analysis.interner(), alias_namespaces));
+    let (needs, helpers) = package_member_seed(helper_seed);
+    generator.set_runtime_helper_seed(&needs, helpers);
+    let output = generator.generate(hir, analysis.types(), analysis.interner())?;
+    Ok(SwiftPackageMemberOutput {
+        code: output.code,
+        needs: package_member_requirements(&output.needs, &output.runtime_helpers),
+    })
+}
+
+/// Preserve the package-entry adapter signature when Swift emission is disabled.
+#[cfg(not(feature = "hir-swift"))]
+pub fn generate_swift_package_entry_from_analyzed(
+    _analysis: &dyn CodegenAnalysis,
+    _hir: &HirModule,
+    _alias_namespaces: &std::collections::HashMap<String, String>,
+    _helper_seed: &SwiftPackageMemberNeeds,
+) -> Result<SwiftPackageMemberOutput, CodegenError> {
+    Err(unavailable_target_error(Target::HirSwift))
+}
+
+#[cfg(feature = "hir-swift")]
+fn package_member_seed(seed: &SwiftPackageMemberNeeds) -> (swift::SwiftNeeds, swift::RuntimeHelpers) {
+    let mut needs = swift::SwiftNeeds::default();
+    needs.imports.foundation = seed.foundation;
+    needs.imports.darwin = seed.darwin;
+    needs.imports.regex_runtime = seed.regex_runtime;
+    needs.helpers.decimal = seed.decimal;
+    needs.helpers.exact_int = seed.exact_int;
+    needs.helpers.sync_generator = seed.sync_generator;
+    let helpers = swift::RuntimeHelpers {
+        formatting: swift::RuntimeFormattingHelpers {
+            uses_float_display: seed.float_display,
+            uses_bits_helper: seed.bits,
+            uses_at_helper: seed.at,
+        },
+        support: swift::RuntimeSupportHelpers { uses_trap_helpers: seed.trap, uses_valor: seed.valor },
+        uses_format_helper: seed.format,
+        uses_json: seed.json,
+        uses_try_bang: seed.try_bang,
+        uses_faber_runtime: seed.faber_runtime,
+        uses_ref_box: seed.ref_box,
+        uses_runtime_error: seed.runtime_error,
+        has_primitive_throws: seed.primitive_throws,
+    };
+    (needs, helpers)
+}
+
+#[cfg(feature = "hir-swift")]
+fn package_member_requirements(needs: &swift::SwiftNeeds, helpers: &swift::RuntimeHelpers) -> SwiftPackageMemberNeeds {
+    SwiftPackageMemberNeeds {
+        foundation: needs.imports.foundation,
+        darwin: needs.imports.darwin,
+        regex_runtime: needs.imports.regex_runtime,
+        decimal: needs.helpers.decimal,
+        exact_int: needs.helpers.exact_int,
+        sync_generator: needs.helpers.sync_generator,
+        float_display: helpers.formatting.uses_float_display,
+        bits: helpers.formatting.uses_bits_helper,
+        at: helpers.formatting.uses_at_helper,
+        trap: helpers.support.uses_trap_helpers,
+        valor: helpers.support.uses_valor,
+        format: helpers.uses_format_helper,
+        json: helpers.uses_json,
+        try_bang: helpers.uses_try_bang,
+        faber_runtime: helpers.uses_faber_runtime,
+        ref_box: helpers.uses_ref_box,
+        runtime_error: helpers.uses_runtime_error,
+        primitive_throws: helpers.has_primitive_throws,
+    }
+}
+
 /// Install Swift effect/ordering/display facts and translate the shared output mode.
 /// The optional module name is passed through unchanged; the leaf owns its rendering.
 #[cfg(feature = "hir-swift")]
