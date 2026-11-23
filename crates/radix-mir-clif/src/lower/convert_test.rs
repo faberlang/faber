@@ -818,6 +818,11 @@ fn unbounded_numeric_conversions_cover_float_decimal_and_identity_rows() {
     assert!(f.supported(inf, float));
     assert!(f.supported(inf, narrow_float));
     assert!(f.supported(inf, text));
+    // An unbounded integer reduces into a wrapping cell and clamps into a saturating one.
+    let wrapping = f.modular(NumericWidth::U8);
+    let saturating = f.saturating(NumericWidth::U8);
+    assert!(f.supported(inf, wrapping));
+    assert!(f.supported(inf, saturating));
 }
 
 static INF_TEXT_INPUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

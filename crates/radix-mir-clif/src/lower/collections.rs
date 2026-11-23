@@ -480,13 +480,18 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Absolute, Rep::Int) => {
                 self.collection_absolute_int(destination, handle)
             }
+            (MirCollectionOp::Absolute, Rep::Inf) => {
+                self.collection_absolute_inf(destination, handle)
+            }
             (MirCollectionOp::Absolute, Rep::Float) => {
                 self.collection_absolute_float(destination, handle)
             }
             (MirCollectionOp::Signum, Rep::Int) => self.collection_signum_int(destination, handle),
-            (MirCollectionOp::Minimum | MirCollectionOp::Maximum, Rep::Int | Rep::Float) => {
-                self.collection_minimum_scalar(destination, op, args, handle, rep)
-            }
+            (MirCollectionOp::Signum, Rep::Inf) => self.collection_sign_inf(destination, handle),
+            (
+                MirCollectionOp::Minimum | MirCollectionOp::Maximum,
+                Rep::Int | Rep::Float | Rep::Inf,
+            ) => self.collection_minimum_scalar(destination, op, args, handle, rep),
             (MirCollectionOp::Compare, Rep::Int | Rep::Float | Rep::Text) => {
                 self.collection_compare_scalar(destination, args, handle, rep)
             }
@@ -849,6 +854,54 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, result)
     }
 
+    /// Negate a negative unbounded integer, leaving a nonnegative one as it is.
+    pub(super) fn collection_absolute_inf(
+        &mut self,
+        destination: Option<&MirPlace>,
+        handle: Value,
+    ) -> Lowered<()> {
+        let result = {
+            let negative = self
+                .call_runtime(&abi::INF_NEGATIVE, &[handle])?
+                .ok_or_else(|| Decline::new("inf sign result"))?;
+            let zero = self.builder.ins().iconst(types::I8, 0);
+            let is_negative = self.builder.ins().icmp(IntCC::NotEqual, negative, zero);
+            let flipped = self
+                .call_runtime(&abi::INF_NEG, &[handle])?
+                .ok_or_else(|| Decline::new("inf negation result"))?;
+            (
+                Some(self.builder.ins().select(is_negative, flipped, handle)),
+                Rep::Inf,
+            )
+        };
+
+        self.finish_collection(destination, result)
+    }
+
+    /// The runtime's three-way inf order is already -1, 0 or 1.
+    pub(super) fn collection_sign_inf(
+        &mut self,
+        destination: Option<&MirPlace>,
+        handle: Value,
+    ) -> Lowered<()> {
+        let result = {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let zero = self
+                .call_runtime(&abi::INF_INT, &[zero])?
+                .ok_or_else(|| Decline::new("inf zero result"))?;
+            let order = self
+                .call_runtime(&abi::INF_COMPARE, &[handle, zero])?
+                .ok_or_else(|| Decline::new("inf sign result"))?;
+            let order = self.builder.ins().sextend(types::I64, order);
+            let sign = self
+                .call_runtime(&abi::INF_INT, &[order])?
+                .ok_or_else(|| Decline::new("inf signum result"))?;
+            (Some(sign), Rep::Inf)
+        };
+
+        self.finish_collection(destination, result)
+    }
+
     /// Signed comparison flags produce -1/0/1.
     pub(super) fn collection_signum_int(
         &mut self,
@@ -889,6 +942,20 @@ impl FunctionLower<'_, '_> {
             }
             let smallest = op == MirCollectionOp::Minimum;
             let picked = match (rep, smallest) {
+                // The unbounded runtime's three-way order selects the exact operand.
+                (Rep::Inf, _) => {
+                    let order = self
+                        .call_runtime(&abi::INF_COMPARE, &[handle, other])?
+                        .ok_or_else(|| Decline::new("inf order result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    let cc = if smallest {
+                        IntCC::SignedGreaterThan
+                    } else {
+                        IntCC::SignedLessThan
+                    };
+                    let take_other = self.builder.ins().icmp(cc, order, zero);
+                    self.builder.ins().select(take_other, other, handle)
+                }
                 // No `smin`/`smax` on `I128` in Cranelift's x86-64 backend.
                 (Rep::Int, _) if self.is_wide(handle) => {
                     let cc = if smallest {

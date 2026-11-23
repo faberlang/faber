@@ -2035,11 +2035,13 @@ impl FunctionLower<'_, '_> {
                     matches!(
                         resolve(self.state.input.types, ty.semantic_id()),
                         Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                            | Type::ModularWord(NumericWidth::U64)
+                            | Type::SaturatingWord(NumericWidth::U64)
                     )
                 });
-            let u64_argument = u64_parameter
-                && (self.u64_sized_operand(arg)
-                    || matches!(arg, MirOperand::Constant(MirConstant::UInt(_))));
+            // A 64-bit word parameter always crosses as its bit pattern: its exact value may be
+            // above `i64::MAX`, whether the argument is a literal, a temp or a local.
+            let u64_argument = u64_parameter;
             // U64 arguments cross the native ABI as bit patterns; the callee zero-extends on
             // reads that need their exact mathematical value.
             let (value, have) = if u64_argument

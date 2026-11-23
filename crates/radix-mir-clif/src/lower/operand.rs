@@ -296,6 +296,13 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("decimal approximate conversion"))
             }
             Rep::Int => Ok(self.builder.ins().fcvt_from_sint(types::F64, value)),
+            // Fuzzy equality against a float converts the inf side through the runtime's
+            // binary64 rounding, the same conversion `inf ↦ fractus` uses.
+            Rep::Inf => {
+                let code = self.builder.ins().iconst(types::I32, 0);
+                self.call_runtime(&abi::INF_FLOAT, &[value, code])?
+                    .ok_or_else(|| Decline::new("inf approximate conversion"))
+            }
             _ => Err(Decline::new("approximate operand")),
         }
     }

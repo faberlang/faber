@@ -350,6 +350,24 @@ impl FunctionLower<'_, '_> {
             };
             return self.numeric_comparison_result(op, order);
         }
+        // A wide integer beside a decimal is exact beyond the `i64` carrier; compare it through
+        // the unbounded runtime rather than narrowing it.
+        if arithmetic.is_none()
+            && ((lhs.1 == Rep::Int && self.is_wide(lhs.0))
+                || (rhs.1 == Rep::Int && self.is_wide(rhs.0)))
+        {
+            let lhs = if lhs.1 == Rep::Int {
+                (self.inf_operand(lhs.0, lhs.1)?, Rep::Inf)
+            } else {
+                lhs
+            };
+            let rhs = if rhs.1 == Rep::Int {
+                (self.inf_operand(rhs.0, rhs.1)?, Rep::Inf)
+            } else {
+                rhs
+            };
+            return self.inf_dec_compare(op, lhs, rhs);
+        }
         let a = self.decimal_operand(lhs.0, lhs.1, arithmetic.is_some())?;
         let b = self.decimal_operand(rhs.0, rhs.1, arithmetic.is_some())?;
         if let Some(code) = arithmetic {
@@ -390,6 +408,22 @@ impl FunctionLower<'_, '_> {
                 &abi::INF_FLOAT_COMPARE,
             )
         } else if rhs.1 == Rep::Inf {
+            (
+                self.inf_operand(rhs.0, rhs.1)?,
+                lhs.0,
+                true,
+                &abi::INF_FLOAT_COMPARE,
+            )
+        } else if lhs.1 == Rep::Int && self.is_wide(lhs.0) {
+            // An exact `u64` above `i64::MAX` has no signed carrier; compare it through the
+            // unbounded runtime instead of narrowing it away.
+            (
+                self.inf_operand(lhs.0, lhs.1)?,
+                rhs.0,
+                false,
+                &abi::INF_FLOAT_COMPARE,
+            )
+        } else if rhs.1 == Rep::Int && self.is_wide(rhs.0) {
             (
                 self.inf_operand(rhs.0, rhs.1)?,
                 lhs.0,

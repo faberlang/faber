@@ -332,7 +332,11 @@ pub(crate) fn numeric_conversion(
             IntPolicy::Trap => carrier_exact(to),
             IntPolicy::Wrap | IntPolicy::Saturate => true,
         },
-        (Num::Inf | Num::Bool | Num::Char, Num::Int(to)) => to.policy == IntPolicy::Trap,
+        (Num::Inf, Num::Int(to)) => {
+            to.policy == IntPolicy::Trap
+                || (matches!(to.policy, IntPolicy::Wrap | IntPolicy::Saturate) && !to.ranged)
+        }
+        (Num::Bool | Num::Char, Num::Int(to)) => to.policy == IntPolicy::Trap,
         // Decimal, open-data, instant and unbounded-integer targets take an
         // integer only when its trapping cell fits the carrier.
         (Num::Int(from), Num::Dec | Num::Dyn | Num::Ins(_)) => {
@@ -3933,6 +3937,9 @@ impl FunctionLower<'_, '_> {
         to: IntKind,
         wide: bool,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        if matches!(to.policy, IntPolicy::Wrap | IntPolicy::Saturate) {
+            return self.convert_inf_word(value, to, wide);
+        }
         Ok({
             let (integer, status) = if to.width == NumericWidth::U64 {
                 let integer = self
@@ -3958,6 +3965,83 @@ impl FunctionLower<'_, '_> {
             let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
             (integer, Some((failed, Failure::Code(status))))
         })
+    }
+
+    /// Reduce or clamp an unbounded integer into a word target; neither policy fails.
+    ///
+    /// A wrapping target keeps the low `width` bits of the exact value (the floor remainder
+    /// modulo `2^width`), then applies the signed or unsigned cell reduction. A saturating
+    /// target compares against the cell bounds and picks the nearer one by sign.
+    fn convert_inf_word(
+        &mut self,
+        value: Value,
+        to: IntKind,
+        wide: bool,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        let integer = match to.policy {
+            IntPolicy::Wrap => {
+                let modulus = 1_i128 << int_bits(to.width);
+                let modulus = self.wide_const(modulus);
+                let (low, high) = self.split_wide(modulus);
+                let modulus = self
+                    .call_runtime(&abi::INF_WIDE, &[low, high])?
+                    .ok_or_else(|| Decline::new("inf modulus result"))?;
+                let code = self.builder.ins().iconst(types::I32, 4);
+                let reduced = self
+                    .call_runtime(&abi::INF_BINARY, &[value, modulus, code])?
+                    .ok_or_else(|| Decline::new("inf wrapping result"))?;
+                let integer = self
+                    .call_runtime(&abi::INF_TO_U64, &[reduced])?
+                    .ok_or_else(|| Decline::new("inf unsigned integer result"))?;
+                let carrier = IntKind {
+                    policy: IntPolicy::Trap,
+                    width: NumericWidth::U64,
+                    low: 0,
+                    high: i64::MAX,
+                    ranged: false,
+                };
+                self.int_to_int(carrier, to, integer)?.0
+            }
+            IntPolicy::Saturate => {
+                let negative = self
+                    .call_runtime(&abi::INF_NEGATIVE, &[value])?
+                    .ok_or_else(|| Decline::new("inf sign result"))?;
+                let zero_i8 = self.builder.ins().iconst(types::I8, 0);
+                let is_negative = self.builder.ins().icmp(IntCC::NotEqual, negative, zero_i8);
+                if to.width == NumericWidth::U64 {
+                    let integer = self
+                        .call_runtime(&abi::INF_TO_U64, &[value])?
+                        .ok_or_else(|| Decline::new("inf unsigned integer result"))?;
+                    let status = self.parse_status()?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    let out_of_range = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                    let low = self.builder.ins().iconst(types::I64, 0);
+                    let high = self.builder.ins().iconst(types::I64, -1);
+                    let bound = self.builder.ins().select(is_negative, low, high);
+                    self.builder.ins().select(out_of_range, bound, integer)
+                } else {
+                    let low = self.builder.ins().iconst(types::I64, to.low);
+                    let high = self.builder.ins().iconst(types::I64, to.high);
+                    let integer = self
+                        .call_runtime(&abi::INF_TO_INT, &[value, low, high])?
+                        .ok_or_else(|| Decline::new("inf integer result"))?;
+                    let status = self.parse_status()?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    let out_of_range = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                    let low = self.builder.ins().iconst(types::I64, to.low);
+                    let high = self.builder.ins().iconst(types::I64, to.high);
+                    let bound = self.builder.ins().select(is_negative, low, high);
+                    self.builder.ins().select(out_of_range, bound, integer)
+                }
+            }
+            IntPolicy::Trap => return Err(Decline::new("inf trapping conversion")),
+        };
+        let integer = if wide {
+            self.builder.ins().uextend(types::I128, integer)
+        } else {
+            integer
+        };
+        Ok((integer, None))
     }
 
     /// Box an unbounded integer as open data through its dedicated runtime representation.
