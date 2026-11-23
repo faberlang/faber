@@ -11,7 +11,8 @@ resumes instead of repeating.
 Placeholders in --launch: {brief} {unit} {log} {cwd} {slot}.
 
 Exit status: 0 when every unit finished or was skipped, 3 when units failed,
-4 when the deadline left units pending.
+4 when the deadline left units pending, 5 when the driver was interrupted by
+SIGTERM or SIGINT (state stays on disk for the next start to resume).
 """
 
 from __future__ import annotations

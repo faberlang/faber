@@ -9,9 +9,12 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import signal as signals
+import subprocess
 import sys
 import tempfile
+import time
 from datetime import timedelta
 from pathlib import Path
 from unittest import mock
@@ -137,11 +140,83 @@ def deadline_lets_a_lane_finish_inside_the_grace() -> None:
         assert "grace expired" not in log, log
 
 
+def interrupt_leaves_state_for_resume() -> None:
+    """SIGTERM leaves running units on disk, and the next start requeues them."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        briefs = queue(root, 1)
+        log_path = root / "roll.log"
+        command = [
+            sys.executable, str(SCRIPT),
+            "--queue", str(briefs),
+            "--state", str(root / "state.json"),
+            "--log", str(log_path),
+            "--lane-root", str(root / "lanes"),
+            "--concurrency", "1",
+            "--deadline", "23:59",
+            "--grace", "1",
+            "--interval", "0.05",
+            "--launch", "sleep 30 # {brief}",
+        ]
+        proc = subprocess.Popen(command, cwd=str(root),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pid = None
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                if log_path.exists():
+                    match = re.search(r"start slot=1 attempt=1 pid=(\d+)",
+                                      log_path.read_text())
+                    if match:
+                        pid = int(match.group(1))
+                        break
+                time.sleep(0.05)
+            assert pid is not None, "driver never started the lane"
+            proc.send_signal(signals.SIGTERM)
+            status = proc.wait(timeout=15)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            if pid is not None:
+                try:
+                    os.killpg(pid, signals.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+        assert status == 5, f"expected an interrupted driver, got {status}"
+        unit = state_of(root)["units"]["01-unit1"]
+        assert unit["status"] == "running", unit
+        log = log_path.read_text()
+        assert "interrupted; leaving state on disk for resume" in log, log
+
+        gone = False
+        for _ in range(100):
+            try:
+                os.killpg(pid, 0)
+            except ProcessLookupError:
+                gone = True
+                break
+            time.sleep(0.05)
+        assert gone, f"lane process group {pid} survived the interrupt"
+
+        assert driver(root, briefs, "true # {brief}", "--dry-run").run() == 0
+        assert "would start" in log_path.read_text(), log_path.read_text()
+        assert state_of(root)["units"]["01-unit1"]["status"] == "running"
+
+        status = driver(root, briefs, "true # {brief}").run()
+        assert status == 0, status
+        unit = state_of(root)["units"]["01-unit1"]
+        assert unit["status"] == "done", unit
+        assert unit["attempts"] == 2, unit
+
+
 def main() -> int:
     checks = (
         dry_run_leaves_state_alone,
         deadline_reaps_then_stops_the_lanes,
         deadline_lets_a_lane_finish_inside_the_grace,
+        interrupt_leaves_state_for_resume,
     )
     for check in checks:
         check()

@@ -132,6 +132,11 @@ and without touching `state.json`: it seeds and requeues in memory only, so it
 is safe to run against a driver that is still working its lanes. Do it first,
 every time. A unit whose brief is missing is a fatal queue error, not a skip.
 
+`--lane-root` is the parent of each unit's `{cwd}` (default `lanes`, resolved
+against the driver's working directory). `--max-attempts` is how many launches a
+unit gets (default 1): a unit stopped by the deadline returns to `pending` until
+its attempts are spent, then becomes `failed`.
+
 At `--deadline` the driver stops launching but does not exit on top of live
 lanes: it keeps reaping until they finish or `--grace` runs out, then sends
 `SIGTERM` to each remaining process group (`SIGKILL` after 10 s) and records the
@@ -142,6 +147,19 @@ driver itself is the other case: it leaves the state on disk, so the next start
 requeues every unit that was still running and the restart resumes rather than
 repeats. The driver creates `{cwd}` and nothing else — the template clones if the
 shape calls for a clone.
+
+The driver's exit status tells you how the run ended:
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Every unit finished or was skipped |
+| 3 | Units failed |
+| 4 | The deadline left units pending |
+| 5 | The driver was interrupted (SIGTERM or SIGINT), state left on disk to resume |
+
+Check the driver itself with `python3 skills/parallel/scripts/roll-test.py`:
+dry-run purity, deadline reaping and grace drain, and the interrupt path that
+leaves state for the next start.
 
 Before the first real launch:
 
