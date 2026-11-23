@@ -1331,6 +1331,29 @@ pub(crate) fn kir_not_yet(receipt: &super::device::DispatcherReceipt) -> Vec<Kir
         .collect()
 }
 
+/// Credit each printed KIR stage entry to the source of the unit that owns it.
+///
+/// A KIR unit prints its own stage symbols (`{entry}.combine` and so on), and the runtime records
+/// spans under those printed names rather than the image's entry spellings. The owning unit is
+/// read from the caller's map, never inferred from the stage spelling.
+pub(crate) fn add_stage_sources<'a, S>(
+    sources: &mut std::collections::BTreeMap<String, String>,
+    units: impl Iterator<Item = (&'a String, S)>,
+) where
+    S: Iterator<Item = &'a str>,
+{
+    for (unit, stages) in units {
+        let Some(source) = sources.get(unit).cloned() else {
+            continue;
+        };
+        for stage in stages {
+            sources
+                .entry(stage.to_owned())
+                .or_insert_with(|| source.clone());
+        }
+    }
+}
+
 /// Shared live dispatcher plus setup clocks for exactly one coherent lowered unit.
 ///
 /// The runner's residency hook shares this ownership; image-build and module-compile clocks are
@@ -1438,7 +1461,7 @@ pub(crate) fn session_dispatcher(
             })?;
     let image_build_ns = elapsed_nanoseconds(image_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
-    let image_entry_sources = image.entry_sources.clone();
+    let mut image_entry_sources = image.entry_sources.clone();
     if image.kernels.is_empty() {
         // Name each refused kernel's width at its source line when the entry
         // is readable, so a target refusal is by name and never a narrowing.
@@ -1597,6 +1620,17 @@ on the CPU device",
                 .finish_cpu(&kir_units.units)
                 .map_err(|message| vec![mir_diag(input, message)])?;
             kir_units.modules = modules;
+            add_stage_sources(
+                &mut image_entry_sources,
+                kir_units.units.iter().map(|(unit, printed)| {
+                    (
+                        unit,
+                        printed.classes.iter().flat_map(|(record, _)| {
+                            record.stages.iter().map(|stage| stage.entry.as_str())
+                        }),
+                    )
+                }),
+            );
             kir_units.cpu_image = Some(std::sync::Arc::clone(cpu));
             cpu.install_kir(table)
                 .map_err(|message| vec![mir_diag(input, message)])?;
@@ -1709,6 +1743,17 @@ on the CPU device",
             super::device::refuse_unlaunched_kir_owned(&mut kir_units, &units, &kir_owned);
         }
         (kir_units.modules, kir_units.isolated) = sink.finish();
+        add_stage_sources(
+            &mut image_entry_sources,
+            kir_units.units.iter().map(|(unit, printed)| {
+                (
+                    unit,
+                    printed.classes.iter().flat_map(|(record, _)| {
+                        record.stages.iter().map(|stage| stage.entry.as_str())
+                    }),
+                )
+            }),
+        );
         Some(kir_units)
     } else {
         None
