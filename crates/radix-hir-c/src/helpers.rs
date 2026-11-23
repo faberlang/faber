@@ -61,6 +61,8 @@ pub(crate) enum Helper {
     TensorSum(TensorElem),
     /// Canonical blockwise binary32/binary64 grid reductions and their worker dispatch.
     GridReduce,
+    /// Host lane-launch chunk pool, per-chunk write logs and their publication.
+    LaneLaunch,
     /// Checked exact integer addition.
     Add,
     /// Checked exact integer subtraction.
@@ -206,7 +208,8 @@ impl Helper {
             | Helper::Tensor(_)
             | Helper::TensorArith(_)
             | Helper::TensorSum(_)
-            | Helper::GridReduce => false,
+            | Helper::GridReduce
+            | Helper::LaneLaunch => false,
         }
     }
 }
@@ -309,6 +312,9 @@ impl Support {
         }
         if self.helpers.contains(&Helper::GridReduce) {
             out.push_str("#include \"faber_grid_reduce.h\"\n");
+        }
+        if self.helpers.contains(&Helper::LaneLaunch) {
+            out.push_str("#include \"faber_lane_launch.h\"\n");
         }
         if self.helpers.contains(&Helper::Magnus) {
             out.push_str("#include \"faber_magnus.h\"\n");

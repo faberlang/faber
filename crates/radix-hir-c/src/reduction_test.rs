@@ -198,3 +198,26 @@ fn grid_runtime_boundary_and_visit_count_regressions() {
         ""
     );
 }
+
+#[test]
+fn lane_launch_runtime_chunk_pool_and_independence_regressions() {
+    assert_eq!(
+        crate::test_support::run_c_code(include_str!(
+            "../../../runtime/c/tests/lane_launch_test.c"
+        )),
+        ""
+    );
+}
+
+#[test]
+fn lane_launch_requests_its_runtime_header_once() {
+    let mut support = crate::helpers::Support::default();
+    support.need(crate::helpers::Helper::LaneLaunch);
+    let text = support.text(false);
+    assert_eq!(
+        text.matches("#include \"faber_lane_launch.h\"").count(),
+        1,
+        "{text}"
+    );
+    assert!(!support.uses_arena());
+}
