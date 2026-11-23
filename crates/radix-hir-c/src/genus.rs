@@ -591,9 +591,10 @@ impl Emitter<'_> {
     /// so callers must supply unique declaration IDs and collect each declaration once.
     ///
     /// # Errors
-    /// Rejects generics, non-ignorable annotations, constants without values, unsupported field
-    /// types, and optional markers without a supported optional representation. On error the
-    /// pass may have claimed names or requirements; the caller must abort rather than retry it.
+    /// Rejects a generic genus without an instance, an instance missing from the table,
+    /// non-ignorable annotations, constants without values, unsupported field types, and
+    /// optional markers without a supported optional representation. On error the pass may have
+    /// claimed names or requirements; the caller must abort rather than retry it.
     ///
     /// # Panics
     /// Panics if a declared field type or resolved symbol lies outside its matching arena.
@@ -609,7 +610,10 @@ impl Emitter<'_> {
         let name = self.names.resolve_symbol(genus.name).to_owned();
         let (layout_id, layout_name, subst) = match instance {
             Some((synthetic, subst)) => {
-                let number = self.instances.number(synthetic).unwrap_or(0);
+                let number = self
+                    .instances
+                    .number(synthetic)
+                    .ok_or_else(|| unsupported("generic genus instance without a table entry"))?;
                 (synthetic, format!("{name}_{number}"), Some(subst))
             }
             None => (def_id, name.clone(), None),
