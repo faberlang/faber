@@ -3881,10 +3881,11 @@ impl Emitter<'_> {
     ///
     /// Lists of non-genus elements and enums use the list family's shallow copy helper; class lists
     /// generate a per-element deep copy through each class's helper. Standalone classes request a
-    /// generated field-copy helper. Other carriers pass through unchanged, including optionals,
-    /// sets, and maps: this is not a recursive clone of every pointer representation. The source
-    /// occurs once in generated calls, and its effect flag is preserved; allocation alone does not
-    /// add a sequencing flag.
+    /// generated field-copy helper. Tensors allocate fresh storage through their family's copy
+    /// helper: the source keeps its cells and reference. Other carriers pass through unchanged,
+    /// including optionals, sets, and maps: this is not a recursive clone of every pointer
+    /// representation. The source occurs once in generated calls, and its effect flag is
+    /// preserved; allocation alone does not add a sequencing flag.
     ///
     /// # Errors
     /// Rejects unregistered genera and unsupported list family suffixes.
@@ -3939,6 +3940,13 @@ impl Emitter<'_> {
                 self.copies.push(def_id);
                 let text = format!("{c_name}_copy(faber_a, {})", value.text);
                 Ok(Operand::new(text, Value::Genus(def_id)).with_effect(effect))
+            }
+            // A tensor handle is a reference-counted storage view, so a copy duplicates
+            // the cells and shape into fresh storage through the family's helper.
+            Value::Tensor(elem) => {
+                self.support.need(Helper::Tensor(elem.family()));
+                let text = format!("faber_tensor_{}_copy({})", elem.marker(), value.text);
+                Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
             }
             _ => Ok(value),
         }

@@ -162,3 +162,79 @@ fn integer_tensor_scalar_arithmetic_uses_the_shared_lift_refusal() {
     );
     assert_eq!(op, "*");
 }
+
+#[test]
+fn a_copy_bind_is_written_without_touching_the_source_cells() {
+    let code = crate::test_support::program(
+        "tensor_copy_bind.fab",
+        &crate::test_support::inline(
+            "main {\n    mut tf32[2] original ← empty\n    original[[0]] ← 1.0\n    original[[1]] ← 2.0\n    mut tf32[2] copied ← copy original\n    copied[[0]] ← 9.0\n    print original[[0]]\n    print original[[1]]\n    print copied[[0]]\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_tensor_f32_copy("),
+        "the copy bind must allocate fresh tensor storage:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "1.0\n2.0\n9.0\n");
+}
+
+#[test]
+fn a_copy_argument_gives_the_callee_fresh_storage_it_may_write() {
+    let code = crate::test_support::program(
+        "tensor_copy_argument.fab",
+        &crate::test_support::inline(
+            "fn scribble(copy tf32[2] t) → f32 {\n    t[[0]] ← 7.5\n    return t[[1]]\n}\nmain {\n    mut tf32[2] g ← empty\n    g[[0]] ← 1.0\n    g[[1]] ← 2.0\n    print scribble(copy g)\n    print g[[0]]\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_tensor_f32_copy("),
+        "a copy argument must duplicate the tensor before the callee aliases it:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "2.0\n1.0\n");
+}
+
+#[test]
+fn tensor_flatten_prints_the_row_major_list_the_reference_route_prints() {
+    let code = crate::test_support::program(
+        "tensor_flatten.fab",
+        &crate::test_support::inline(
+            "main {\n    mut tf32[2, 3] m ← empty\n    m[[0, 0]] ← 1.0\n    m[[0, 1]] ← 2.0\n    m[[0, 2]] ← 3.0\n    m[[1, 0]] ← 4.0\n    m[[1, 1]] ← 5.0\n    m[[1, 2]] ← 6.0\n    print m.flatten()\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_list_f32_push"),
+        "flatten must produce the f32 list family in carrier order:\n{code}"
+    );
+    // The output must equal the default route's `print m.flatten()`.
+    assert_eq!(run_c_code(&code), "[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n");
+}
+
+#[test]
+fn integer_tensor_flatten_uses_the_matching_int64_list_family() {
+    let code = crate::test_support::program(
+        "tensor_flatten_i64.fab",
+        &crate::test_support::inline(
+            "main {\n    mut ti64[2, 2] t ← empty\n    t[[0, 0]] ← 1\n    t[[0, 1]] ← 2\n    t[[1, 0]] ← 3\n    t[[1, 1]] ← 4\n    print t.flatten()\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_list_i64_push"),
+        "an int tensor flattens into the i64 list family:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[1, 2, 3, 4]\n");
+}
+
+#[test]
+fn flatten_of_a_fresh_tensor_releases_it_after_copying_the_cells() {
+    let code = crate::test_support::program(
+        "tensor_flatten_fresh.fab",
+        &crate::test_support::inline(
+            "main {\n    mut tf32[2] m ← empty\n    m[[0]] ← 1.5\n    m[[1]] ← -2.5\n    let list<f32> flat ← (m + m).flatten()\n    print flat\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_tensor_f32_release(&"),
+        "a fresh receiver must be released once its cells are in the list:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[3.0, -5.0]\n");
+}

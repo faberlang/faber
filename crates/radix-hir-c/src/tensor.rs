@@ -291,7 +291,7 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
     }
 
-    /// Lower the catalogued count, `accipe`, and `ponde` tensor methods.
+    /// Lower the catalogued count, `accipe`, `ponde`, and `flatten` tensor methods.
     /// All other tensor methods retain the explicit C-carrier refusal.
     pub(crate) fn tensor_method(
         &mut self,
@@ -358,6 +358,46 @@ impl Emitter<'_> {
                     Value::Float,
                 )
                 .with_effect(tensor.effect))
+            }
+            // `planata`/`flatten`: the flat carrier already holds the row-major
+            // cell order, so the list copies that order element by element.
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorFlatten) if args.is_empty() => {
+                let list_elem = match elem {
+                    TensorElem::Bool => {
+                        return Err(not_yet("boolean tensor flatten has no list carrier"));
+                    }
+                    TensorElem::Int => Elem::Int,
+                    TensorElem::Float => Elem::Float,
+                    TensorElem::Float32 => Elem::Float32,
+                    TensorElem::Sized(width) => Elem::Sized(width),
+                    TensorElem::Modular(width) => Elem::Modular(width),
+                    TensorElem::Bits(width) => Elem::Bits(width),
+                };
+                self.support
+                    .need(Helper::List(list_elem, crate::helpers::ListOp::New));
+                self.support
+                    .need(Helper::List(list_elem, crate::helpers::ListOp::Push));
+                let release = u8::from(is_fresh_tensor(receiver));
+                let source = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let out = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let length = format!("faber_n{}", self.temps);
+                let index = format!("faber_i{}", self.temps);
+                self.temps += 1;
+                let marker = elem.marker();
+                let suffix = self.elem_suffix(list_elem)?;
+                let expr = tensor.text.clone();
+                let text = format!(
+                    "(__extension__ ({{ faber_tensor_{marker} {source} = ({expr}); \
+                     int64_t {length} = faber_tensor_{marker}_length({source}); \
+                     faber_list_{suffix} *{out} = faber_list_{suffix}_new(faber_a, {length}); \
+                     for (int64_t {index} = 0; {index} < {length}; {index}++) {{ \
+                     faber_list_{suffix}_push(faber_a, {out}, faber_tensor_{marker}_flat_at({source}, {index})); }} \
+                     if (({release}u) != 0u) {{ faber_tensor_{marker}_release(&{source}); }} \
+                     {out}; }}))"
+                );
+                Ok(Operand::new(text, Value::List(list_elem)).with_effect(tensor.effect))
             }
             _ => Err(not_yet("tensor method outside the C carrier subset")),
         }

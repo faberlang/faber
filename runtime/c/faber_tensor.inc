@@ -131,6 +131,21 @@
             data_length, data, rank, shape, false);                                   \
         return result;                                                                \
     }                                                                                 \
+    /* A fresh handle over copied cells and shape: the source storage keeps its        \
+     * reference, so the copy is released without touching the source. A null          \
+     * handle copies to null, as retain does. */                                        \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_copy(                \
+        faber_tensor_##NAME tensor) {                                                  \
+        faber_tensor_##NAME result;                                                   \
+        if (tensor.storage == NULL) {                                                 \
+            result.storage = NULL;                                                    \
+            return result;                                                            \
+        }                                                                             \
+        result.storage = faber_tensor_##NAME##_storage_new(                           \
+            (int64_t)tensor.storage->data_length, tensor.storage->data,               \
+            (int64_t)tensor.storage->rank, tensor.storage->shape, false);             \
+        return result;                                                                \
+    }                                                                                 \
     FABER_TENSOR_INLINE int64_t faber_tensor_##NAME##_length(                         \
         faber_tensor_##NAME tensor) {                                                 \
         return tensor.storage == NULL ? 0 : (int64_t)tensor.storage->length;           \
