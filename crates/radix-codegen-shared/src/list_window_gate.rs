@@ -42,13 +42,8 @@ fn target_admits_list_window(target: Target) -> bool {
 fn target_admits_byte_window(target: Target) -> bool {
     matches!(
         target,
-        Target::HirRust
-            | Target::HirGo
-            | Target::HirTypeScript
-            | Target::HirSwift
-            | Target::HirPython
-            | Target::HirC
-    )
+        Target::HirRust | Target::HirGo | Target::HirTypeScript | Target::HirPython | Target::HirC
+    ) || target.as_str() == "swift"
 }
 
 /// The type behind aliases and access markers.

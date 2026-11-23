@@ -190,14 +190,16 @@ fn inf_value_flow_still_lowers_to_mir() {
     );
 }
 
-/// Swift still fails closed on the unbounded integer with a named diagnostic.
+/// The admitted Swift value-flow, fields, list and display subset of `inf` lowers cleanly.
 #[cfg(feature = "hir-swift")]
 #[test]
-fn the_swift_backend_fails_closed_with_a_named_diagnostic() {
+fn the_swift_backend_lowers_the_inf_value_flow_fixture() {
     let result = compile_for_target_and_get_result_la(INF_FILE, Target::HirSwift);
-    let diagnostic = expect(&result.diagnostics, "CODEGEN001", "inf_target_unsupported");
-    assert_eq!(arg_of(diagnostic, "type"), Some("inf"));
-    assert_eq!(arg_of(diagnostic, "target"), Some("HirSwift"));
+    assert!(
+        result.diagnostics.is_empty(),
+        "Swift INF_FILE diagnostics: {:?}",
+        result.diagnostics
+    );
 }
 
 /// Haskell carries `inf` as native arbitrary-precision `Integer`.
