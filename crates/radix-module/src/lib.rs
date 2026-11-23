@@ -78,7 +78,7 @@ pub mod kernel;
 pub mod lexer;
 /// Direct live-cursor provenance queries over coherent typed HIR.
 pub mod live_tuus_cursor;
-#[cfg(feature = "mir-llvm")]
+#[cfg(feature = "llvm-tools")]
 /// LLVM tool discovery, assembly verification, and native linking subprocesses.
 pub mod llvm_host;
 /// Reader-pack schemas, loaders, validated projections, and diagnostic templates.

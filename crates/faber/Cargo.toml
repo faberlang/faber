@@ -51,6 +51,7 @@ radix-mir-fmir = { path = "../radix-mir-fmir" }
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 # DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-llvm`.
 # The KIR printer for NVIDIA PTX: no LLVM at build or run time; pulled only by `kir-ptx`.
+# The KIR printer for LLVM IR (AMDGCN, NVPTX); pulled only by `kir-amdgcn`.
 radix-mir-interpreter = { path = "../radix-mir-interpreter", optional = true }
 # gpu-reset C1-e: the in-process device seam (`package::host_factory`) opens
 # radix-device-core's DeviceRegistry fail-closed. No hosts path dependency —
@@ -106,11 +107,12 @@ radix-semantic = { path = "../radix-semantic" }
 [features]
 default = ["run", "prebuilt-clif-runtime"]
 prebuilt-clif-runtime = []
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "run"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "kir-amdgcn", "mir-clif", "run"]
 hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]
 hir-c = ["radix/hir-c"]
 hir-fhir = ["radix/hir-fhir"]
 mir-fmir = ["radix/mir-fmir"]
+kir-amdgcn = ["radix/llvm-tools"]
 mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif"]
 run = ["mir-clif", "dep:proba"]
 interpreter = ["run", "radix/interpreter", "dep:radix-mir-interpreter"]

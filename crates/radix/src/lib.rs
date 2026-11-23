@@ -45,7 +45,7 @@ pub mod module {
     };
     /// External LLVM tool discovery from `radix_module::llvm_host`.
     /// These helpers can launch tools; they are not the LLVM IR emitter.
-    #[cfg(feature = "mir-llvm")]
+    #[cfg(feature = "llvm-tools")]
     pub use radix_module::llvm_host;
     /// MIR models, validation, lowering, and feature-selected consumers in `radix_module::mir`.
     /// Execution-shaped MIR follows analyzed HIR, not the raw HIR inspection route.

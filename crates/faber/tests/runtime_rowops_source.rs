@@ -218,7 +218,10 @@ fn matches_reference(have: f64, want: f64) -> bool {
     have.is_finite() && want.is_finite() && (have - want).abs() <= ATOL + RTOL * want.abs()
 }
 
-#[cfg(any(all(target_os = "macos", feature = "mir-metal"), feature = "mir-llvm"))]
+#[cfg(any(
+    all(target_os = "macos", feature = "mir-metal"),
+    feature = "kir-amdgcn"
+))]
 fn compare(device: &str) {
     let directory = TempDir::new("faber-runtime-rowops", device);
     write_package(&directory);
@@ -313,7 +316,7 @@ fn metal_runtime_rowops_source_matches_reference() {
     compare("metal");
 }
 
-#[cfg(feature = "mir-llvm")]
+#[cfg(feature = "kir-amdgcn")]
 #[test]
 fn cuda_runtime_rowops_source_matches_reference() {
     use radix_device_cuda::{CudaDriver, CudaErrorClass, SystemCudaDriver};
