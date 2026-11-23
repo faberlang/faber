@@ -517,17 +517,74 @@ impl FunctionLower<'_, '_> {
         if let (Some(destination), Some(rep)) = (destination, result_rep) {
             // A tuple result is the bridge's runtime list of cells (a backward companion's
             // gradients); the destination slot holds that list handle as any tuple does.
+            let cell = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(result_index)
+                    .map_err(|_| Decline::new("device call result width"))?,
+            );
+            if rep == Rep::Opt {
+                let payload_ty = self
+                    .state
+                    .input
+                    .types
+                    .nullable_inner(callee.return_ty.semantic_id())
+                    .map(MirType::semantic)
+                    .ok_or_else(|| Decline::not_yet("device call optional result layout"))?;
+                let payload_rep = rep_of(self.state.input.types, payload_ty)?;
+                if !matches!(payload_rep, Rep::Int | Rep::Float | Rep::Bool) {
+                    return Err(Decline::not_yet("device call optional scalar result"));
+                }
+                let tag = self
+                    .call_runtime(&abi::LIST_TAG, &[results, cell])?
+                    .expect("list tag returns a tag");
+                let opt_tag = self.builder.ins().iconst(types::I32, abi::TAG_OPT);
+                let unit_tag = self.builder.ins().iconst(types::I32, abi::TAG_UNIT);
+                let already_optional = self.builder.ins().icmp(IntCC::Equal, tag, opt_tag);
+                let is_unit = self.builder.ins().icmp(IntCC::Equal, tag, unit_tag);
+                let done = self.builder.create_block();
+                self.builder.append_block_param(done, types::I64);
+                let tagged = self.builder.create_block();
+                let untagged = self.builder.create_block();
+                self.builder
+                    .ins()
+                    .brif(already_optional, tagged, &[], untagged, &[]);
+                self.builder.switch_to_block(tagged);
+                let bits = self
+                    .call_runtime(&abi::LIST_GET, &[results, cell])?
+                    .expect("list get returns bits");
+                self.builder
+                    .ins()
+                    .jump(done, &[super::BlockArg::Value(bits)]);
+                self.builder.switch_to_block(untagged);
+                let absent = self.builder.create_block();
+                let present = self.builder.create_block();
+                self.builder.ins().brif(is_unit, absent, &[], present, &[]);
+                self.builder.switch_to_block(absent);
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                self.builder
+                    .ins()
+                    .jump(done, &[super::BlockArg::Value(zero)]);
+                self.builder.switch_to_block(present);
+                let bits = self
+                    .call_runtime(&abi::LIST_GET, &[results, cell])?
+                    .expect("list get returns bits");
+                let payload = self.element_value(bits, payload_rep);
+                let some = self.wrap_some(payload, payload_rep)?;
+                self.builder
+                    .ins()
+                    .jump(done, &[super::BlockArg::Value(some)]);
+                self.builder.switch_to_block(done);
+                let value = self.builder.block_params(done)[0];
+                let (variable, _) = self.place_slot(destination)?;
+                self.define_slot(variable, value);
+                return Ok(());
+            }
             if !matches!(
                 rep,
                 Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Tuple
             ) {
                 return Err(Decline::not_yet("device call result representation"));
             }
-            let cell = self.builder.ins().iconst(
-                types::I64,
-                i64::try_from(result_index)
-                    .map_err(|_| Decline::new("device call result width"))?,
-            );
             let bits = self
                 .call_runtime(&abi::LIST_GET, &[results, cell])?
                 .expect("list get returns bits");

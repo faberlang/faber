@@ -65,12 +65,18 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let device_form = form != MirFilumForm::Declared;
+        let grid = form == MirFilumForm::Grid;
         let Some(result_ty) = expr.ty else {
             self.errors
                 .push(MirError::missing_type(expr.span, "filum reduce result type"));
             return None;
         };
-        let result_mir_ty = MirType::semantic(result_ty);
+        let kernel_result_ty = if grid && matches!(op, Op::ArgMax | Op::ArgMin) {
+            self.types.nullable_inner(result_ty).unwrap_or(result_ty)
+        } else {
+            result_ty
+        };
+        let result_mir_ty = MirType::semantic(kernel_result_ty);
         let (group_payload, group_args) = match group {
             Some(group) => {
                 let (group_payload, group_args) =

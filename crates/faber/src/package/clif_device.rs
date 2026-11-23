@@ -1976,6 +1976,7 @@ fn aggregate_tensor_roots(
 /// the lowering only marshals the cells the bridge defines.
 fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i64) {
     match value {
+        Value::Nil => (abi::TAG_OPT as i32, 0),
         Value::Int(bits) => (abi::TAG_INT as i32, *bits),
         Value::UInt(bits) => (abi::TAG_INT as i32, i64::from_ne_bytes(bits.to_ne_bytes())),
         Value::Float(bits) => (

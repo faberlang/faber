@@ -43,17 +43,17 @@ use super::{
     ERR_KERNEL_IO_ELEMENT_MISMATCH, ERR_KERNEL_PARAM_RETURN_MISMATCH,
     ERR_KERNEL_RESOURCE_BINDING_OVERFLOW, ERR_KERNEL_RESULT_TUPLE_REQUIRED,
     ERR_KERNEL_RESULT_TUPLE_REQUIRES_INPUT, ERR_KERNEL_TENSOR_EXTENT_OPERAND,
-    ERR_KERNEL_TENSOR_EXTENT_U32, ERR_OPTIONAL_RESULT_NOT_YET, MirAbiError, MirKernelBuiltin,
-    MirKernelBuiltinInput, MirKernelBuiltinUsage, MirKernelDispatchSize, MirKernelResource,
-    MirKernelResourceAccess, MirKernelResourceKind, MirKernelResourceRole, MirKernelResultLayout,
-    MirKernelSignature, MirWorkgroupSize, RUNTIME_SHAPED_ELEMENT_COUNT, StorageBufferLimitRecord,
-    apply_collection_op_contract, buffer_element_count, buffer_element_type,
-    builtin_input_for_index_param, builtin_inputs_for_lane_params, called_builtins_for_function,
-    collection_op_contract, combined_builtin_dependencies, device_view_element_count,
-    device_view_element_count_or_runtime, device_view_element_type, dispatch_size_for_1d_elements,
-    genus_param_layout, is_vacuum, kernel_element_byte_width, kernel_has_collection_op,
-    param_source_name, reject_kernel_matrix_abi, require_same_element_type, require_u32_index,
-    result_tuple_count, storage_buffer_limit_error, vector_param_layout,
+    ERR_KERNEL_TENSOR_EXTENT_U32, MirAbiError, MirKernelBuiltin, MirKernelBuiltinInput,
+    MirKernelBuiltinUsage, MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess,
+    MirKernelResourceKind, MirKernelResourceRole, MirKernelSignature, MirWorkgroupSize,
+    RUNTIME_SHAPED_ELEMENT_COUNT, StorageBufferLimitRecord, apply_collection_op_contract,
+    buffer_element_count, buffer_element_type, builtin_input_for_index_param,
+    builtin_inputs_for_lane_params, called_builtins_for_function, collection_op_contract,
+    combined_builtin_dependencies, device_view_element_count, device_view_element_count_or_runtime,
+    device_view_element_type, dispatch_size_for_1d_elements, genus_param_layout, is_vacuum,
+    kernel_element_byte_width, kernel_has_collection_op, param_source_name,
+    reject_kernel_matrix_abi, require_same_element_type, require_u32_index, result_tuple_count,
+    storage_buffer_limit_error, vector_param_layout,
 };
 
 /// Shared inputs for indexed-view construction after outputs and builtins are classified.
@@ -2222,18 +2222,6 @@ impl MirKernelSignature {
         let Some((thread, _)) = grid_reduce_node(function) else {
             return Ok(None);
         };
-        // An optional scalar result needs presence carried back to the host. The layout names
-        // the facts, but no KIR recipe, backend or dispatcher consumes it yet, so the form is
-        // refused by name rather than admitted without a path that launches it.
-        if MirKernelResultLayout::for_grid_reduce(function, validation)?
-            .is_some_and(MirKernelResultLayout::is_optional)
-        {
-            return Err(MirAbiError::with_detail(
-                "a whole-grid reduction returning an optional scalar has no device result form yet",
-                ERR_OPTIONAL_RESULT_NOT_YET,
-                "return",
-            ));
-        }
         let result_ty = validation.types.get(function.return_ty.semantic_id());
         if let Some(group) = thread.group.as_ref() {
             let Type::Tensor(_, result_shape) = result_ty else {

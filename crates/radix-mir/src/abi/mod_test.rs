@@ -2800,7 +2800,7 @@ fn an_optional_return_outside_a_grid_reduction_is_refused_by_name() {
 }
 
 #[test]
-fn an_optional_grid_reduce_result_is_refused_by_name_until_its_result_form_exists() {
+fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
     let mut types = TypeTable::new();
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
@@ -2837,10 +2837,10 @@ fn an_optional_grid_reduce_result_is_refused_by_name_until_its_result_form_exist
     });
     function.blocks[0].terminator.kind =
         MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))));
-    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
-        .expect_err("an optional grid reduction result has no device form yet");
-
-    assert_eq!(error.issue, "mir_optional_grid_reduce_result_not_yet");
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("an optional scalar grid result uses its payload ABI");
+    assert_eq!(signature.output.element_count, 1);
+    assert_eq!(signature.output.element_ty, index);
 }
 
 #[test]

@@ -65,11 +65,10 @@ pub struct MirKernelResultLayout {
 /// whole-grid reduction; an optional tensor or aggregate has no such cell.
 pub const ERR_OPTIONAL_RESULT_NOT_SCALAR: &str = "mir_optional_result_not_scalar";
 
-/// Named refusal for an optional whole-grid reduction result whose device form is not lowered.
+/// Named refusal for a target consumer that cannot lower an optional whole-grid reduction result.
 ///
-/// The layout is derivable ([`MirKernelResultLayout::for_grid_reduce`]), but no KIR recipe,
-/// backend or dispatcher carries presence and the value back to the host yet, so the signature
-/// refuses the form instead of admitting a kernel nothing can launch.
+/// The shared ABI admits the scalar payload layout and derives presence from source extent; a
+/// target that cannot read that payload or honor the empty-source `none` result refuses by name.
 pub const ERR_OPTIONAL_RESULT_NOT_YET: &str = "mir_optional_grid_reduce_result_not_yet";
 
 impl MirKernelResultLayout {
