@@ -120,6 +120,12 @@ fn a_captured_mutable_list_cell_appends_through_the_pointer() {
 }
 
 #[test]
+fn a_captured_list_cell_passes_as_a_mut_argument() {
+    let source = "fn note_length(mut list<int> xs) → void {\n    xs.append(xs.length())\n}\nmain {\n    mut list<int> seen ← []\n    let () → void note ← () → void ∴ do {\n        note_length(mut seen)\n        note_length(mut seen)\n    }\n    note()\n    print seen\n}";
+    assert_eq!(run_c(source), "[0, 1]\n");
+}
+
+#[test]
 fn a_closure_over_a_mutable_loop_binder_is_refused_by_name() {
     assert_eq!(
         rejected(

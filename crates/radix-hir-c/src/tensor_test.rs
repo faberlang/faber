@@ -20,6 +20,47 @@ fn a_size_generic_call_runs_when_its_argument_extents_agree() {
 }
 
 #[test]
+fn a_failable_size_generic_call_recovers_a_genus_error() {
+    let source = r#"class Fault {
+    let string why
+}
+
+fn first_sum<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b) → f32 ⇥ Fault {
+    if a.length() ≡ 0 {
+        throw Fault { why = "empty" }
+    }
+
+    return a[[0]] + b[[0]]
+}
+
+fn outer(int n) → f32 ⇥ Fault {
+    let size N ← n
+    let tensor<f32, [size N]> a ← tf32[size N] {}
+    let tensor<f32, [size N]> b ← tf32[size N] {}
+    return first_sum(a, b)
+}
+
+main {
+    do {
+        print outer(3)
+        print outer(0)
+    }
+    catch err {
+        print err.why
+    }
+}"#;
+    let code = crate::test_support::program(
+        "failable_size_generic_genus_error.fab",
+        &crate::test_support::inline(source),
+    );
+    assert!(
+        code.contains("tensor runtime shape mismatch"),
+        "the shape guard must remain on the failable call path:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "0.0\nempty\n");
+}
+
+#[test]
 fn a_size_generic_call_fails_the_run_when_its_argument_extents_disagree() {
     let stderr = run_c_failure(
         "fn first_sum<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b) → f32 {\n    return a[[0]] + b[[0]]\n}\nfn runtime_extent(int value) → int {\n    return value\n}\nmain {\n    let int n ← runtime_extent(2)\n    let int m ← runtime_extent(3)\n    let size N ← n\n    let size M ← m\n    let tensor<f32, [size N]> a ← tf32[size N] {}\n    let tensor<f32, [size M]> b ← tf32[size M] {}\n    print first_sum(a, b)\n}",
