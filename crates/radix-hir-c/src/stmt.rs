@@ -575,6 +575,9 @@ impl Emitter<'_> {
         let place = self.expr(sink)?;
         let (call, prelude) = match place.value {
             Value::List(elem) => {
+                if matches!(elem, crate::ty::Elem::Tensor(_)) {
+                    return Err(not_yet("sink into a list of tensors"));
+                }
                 let item = self.element(item, elem)?;
                 let mut operands = [place, item];
                 let prelude = self.sequence(&mut operands)?;
@@ -1218,6 +1221,9 @@ impl Emitter<'_> {
         let Value::List(elem) = list.value else {
             return Err(not_yet("iteration over a value that is not a list or text"));
         };
+        if matches!(elem, crate::ty::Elem::Tensor(_)) {
+            return Err(not_yet("iteration over a list of tensors"));
+        }
         let Some(kind) = self.names.binding_kind(binding) else {
             return Err(unsupported(
                 "loop binding the name catalog does not classify",

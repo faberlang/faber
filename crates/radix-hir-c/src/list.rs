@@ -331,6 +331,9 @@ impl Emitter<'_> {
         elements: &[HirArrayElement],
         elem: Elem,
     ) -> Result<Operand, CodegenError> {
+        if matches!(elem, Elem::Tensor(_)) {
+            return Err(not_yet("spread construction of a list of tensors"));
+        }
         let suffix = self.elem_suffix(elem)?;
         self.support.need(Helper::List(elem, ListOp::New));
         self.support.need(Helper::List(elem, ListOp::Push));
@@ -432,6 +435,17 @@ impl Emitter<'_> {
             // A raw-bits literal may still be exact; settle it into the
             // unsigned carrier at its declared width before the list store.
             Elem::Bits(width) => self.store_value(operand, Ty::Bits(width))?,
+            // The list cell is a by-value handle that shares the source
+            // tensor's storage, so the store takes its own reference. A read
+            // returns a handle without retaining.
+            Elem::Tensor(element) => {
+                let retain = format!(
+                    "faber_tensor_{}_retain({})",
+                    element.family().marker(),
+                    operand.text
+                );
+                Operand::new(retain, operand.value).with_effect(operand.effect)
+            }
             _ => operand,
         };
         if operand.value != Value::from(elem.ty()) {
@@ -460,6 +474,9 @@ impl Emitter<'_> {
             return Err(not_yet("index access on a value that is not a list"));
         };
         if matches!(index.kind, HirExpressionKind::Intervallum { .. }) {
+            if matches!(elem, Elem::Tensor(_)) {
+                return Err(not_yet("list window on a list of tensors"));
+            }
             return self.list_window(list, elem, index);
         }
         let position = self.expr(index)?;
@@ -875,6 +892,14 @@ impl Emitter<'_> {
             return Err(not_yet(
                 "regex match list method outside length and emptiness",
             ));
+        }
+        if matches!(elem, Elem::Tensor(_))
+            && !matches!(
+                entry.mir_kind,
+                IntrinsicMirKind::Collection(MirCollectionOp::Length | MirCollectionOp::IsEmpty)
+            )
+        {
+            return Err(not_yet("list method outside tensor-element storage"));
         }
         if matches!(elem, Elem::Genus(_))
             && !matches!(
@@ -1902,6 +1927,9 @@ impl Emitter<'_> {
         }
         if elem == Elem::OptionalInt {
             return Err(not_yet("display of a list of optionals"));
+        }
+        if matches!(elem, Elem::Tensor(_)) {
+            return Err(not_yet("display of a list of tensors"));
         }
         if elem == Elem::Inf {
             self.support.need(Helper::Magnus);

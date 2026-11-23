@@ -164,6 +164,81 @@ fn integer_tensor_scalar_arithmetic_uses_the_shared_lift_refusal() {
 }
 
 #[test]
+fn tensor_element_lists_construct_read_store_and_survive_a_source_rebind() {
+    let body = "main {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n    let list<f32> other ← [4.0, 3.0, 2.0, 1.0]\n    let list<f32> nines ← [9.0, 9.0, 9.0, 9.0]\n    mut tf32[2, 2] g ← flat ↦ tensor<f32, [2, 2]>\n    let tf32[2, 2] fresh ← other ↦ tensor<f32, [2, 2]>\n    mut list<tf32[2, 2]> xs ← [g, fresh]\n    print xs.length()\n    print xs[0][[0, 0]], xs[0][[1, 1]]\n    xs[1] ← g\n    print xs[1][[0, 0]], xs[1][[1, 1]]\n    xs ← [fresh]\n    print xs.length()\n    print xs[0][[0, 0]], xs[0][[1, 1]]\n    g ← nines ↦ tensor<f32, [2, 2]>\n    print xs[0][[0, 0]], xs[0][[1, 1]]\n    print g[[0, 0]], g[[1, 1]]\n}";
+    let code = crate::test_support::program(
+        "tensor_element_list.fab",
+        &crate::test_support::inline(body),
+    );
+    assert!(
+        code.contains("FABER_LIST_FAMILY(tensor_f32, faber_tensor_f32, ((faber_tensor_f32){0}))"),
+        "the tensor list family stores the by-value handle:\n{code}"
+    );
+    assert!(
+        code.contains("faber_tensor_f32_retain("),
+        "an element store retains the tensor storage:\n{code}"
+    );
+    // The default `faber run` route prints the same lines for this source.
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "2\n1.0 4.0\n1.0 4.0\n1\n4.0 1.0\n4.0 1.0\n9.0 9.0\n"
+    );
+}
+
+#[test]
+fn tensor_element_lists_refuse_other_operations_by_name() {
+    let list = "main {\n    let list<f32> flat ← [1.0, 2.0]\n    let tf32[1, 2] g ← flat ↦ tensor<f32, [1, 2]>\n    let list<tf32[1, 2]> xs ← [g]\n";
+    let display = rejected_construct(
+        "tensor_list_display.fab",
+        &format!("{list}    print xs\n}}"),
+    );
+    assert!(
+        display.contains("display of a list of tensors"),
+        "{display}"
+    );
+    // A tensor member reaches the tensor lift guard before the list route.
+    let membership = rejected_construct(
+        "tensor_list_membership.fab",
+        &format!("{list}    print g ∈ xs\n}}"),
+    );
+    assert!(
+        membership.contains("tensor lift of a scalar outside the element family"),
+        "{membership}"
+    );
+    let first = rejected_construct(
+        "tensor_list_first.fab",
+        &format!("{list}    print xs.first()\n}}"),
+    );
+    assert!(
+        first.contains("list method outside tensor-element storage"),
+        "{first}"
+    );
+    let window = rejected_construct(
+        "tensor_list_window.fab",
+        &format!("{list}    print xs[0‥1].length()\n}}"),
+    );
+    assert!(
+        window.contains("list window on a list of tensors"),
+        "{window}"
+    );
+    let spread = rejected_construct(
+        "tensor_list_spread.fab",
+        &format!("{list}    let list<tf32[1, 2]> ys ← [g, spread xs]\n    print ys.length()\n}}"),
+    );
+    assert!(
+        spread.contains("spread construction of a list of tensors"),
+        "{spread}"
+    );
+    let nested = rejected_construct(
+        "tensor_list_nested.fab",
+        &format!(
+            "{list}    let list<list<tf32[1, 2]>> nested ← [xs]\n    print nested.length()\n}}"
+        ),
+    );
+    assert!(nested.contains("list of lists of tensors"), "{nested}");
+}
+
+#[test]
 fn a_copy_bind_is_written_without_touching_the_source_cells() {
     let code = crate::test_support::program(
         "tensor_copy_bind.fab",

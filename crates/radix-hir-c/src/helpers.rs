@@ -274,6 +274,27 @@ impl Support {
         self.helpers.iter().any(|helper| helper.allocates())
     }
 
+    /// The distinct tensor list families any recorded list facility names, in
+    /// the set's deterministic order and one row per C family: checked and
+    /// modular word tensors share a carrier, so their rows collapse.
+    pub(crate) fn tensor_list_families(&self) -> Vec<Elem> {
+        let mut families: Vec<Elem> = self
+            .helpers
+            .iter()
+            .filter_map(|helper| match helper {
+                Helper::List(elem @ Elem::Tensor(_), _) => Some(*elem),
+                _ => None,
+            })
+            .map(|elem| match elem {
+                Elem::Tensor(element) => Elem::Tensor(element.family()),
+                other => other,
+            })
+            .collect();
+        families.sort();
+        families.dedup();
+        families
+    }
+
     /// The distinct nested-list element families any recorded list facility
     /// names, in the set's deterministic order. A nested family instantiates
     /// its own template over the inner family's pointer, so the declarations

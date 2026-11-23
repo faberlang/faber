@@ -2713,6 +2713,9 @@ impl Emitter<'_> {
         if matches!(list_elem, Elem::Nested(_)) {
             return Err(not_yet("membership on a nested list"));
         }
+        if matches!(list_elem, Elem::Tensor(_)) {
+            return Err(not_yet("membership on a list of tensors"));
+        }
         if list_elem == Elem::OptionalInt {
             return Err(not_yet("membership on a list of optionals"));
         }
@@ -3894,6 +3897,11 @@ impl Emitter<'_> {
         match value.value {
             Value::List(elem) => {
                 self.support.need(Helper::Arena);
+                if matches!(elem, Elem::Tensor(_)) {
+                    // The runner's copy boundary duplicates every tensor in
+                    // the list; the shallow list copy would alias instead.
+                    return Err(not_yet("copy of a list of tensors"));
+                }
                 if let Elem::Genus(def_id) = elem {
                     let Some(genus) = self.genera.get(&def_id) else {
                         return Err(unsupported("copy of a genus outside the program"));

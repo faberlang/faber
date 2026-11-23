@@ -359,6 +359,9 @@ impl Emitter<'_> {
             }
             Elem::Bits(width) => crate::ty::int_width_of_bits(width).c_type().to_owned(),
             Elem::OptionalInt => "faber_opt_i64".to_owned(),
+            // The cell is the family's by-value handle struct, so a list
+            // element shares storage with the tensor it was built from.
+            Elem::Tensor(element) => format!("faber_tensor_{}", element.family().marker()),
             Elem::Genus(def_id) => {
                 let genus = self
                     .genera
@@ -395,6 +398,8 @@ impl Emitter<'_> {
             }
             Elem::Bits(width) => width.faber_marker().to_owned(),
             Elem::OptionalInt => "opt_i64".to_owned(),
+            // Keep tensor families apart from same-width scalar cells.
+            Elem::Tensor(element) => format!("tensor_{}", element.family().marker()),
             Elem::Genus(def_id) => self
                 .genera
                 .get(&def_id)
@@ -417,9 +422,12 @@ impl Emitter<'_> {
         Ok(format!("faber_list_{} *", self.elem_suffix(elem)?))
     }
 
-    /// Instantiate the nested-list families this translation unit uses.
+    /// Instantiate the tensor and nested-list families this translation unit uses.
     ///
-    /// A nested list cell stores a pointer to the inner family, so the outer
+    /// A tensor list cell is the family's by-value handle struct, whose typed
+    /// zero is the null handle; the tensor family is declared by the support
+    /// text before this point. A nested list cell stores a pointer to the inner
+    /// family, so the outer
     /// family is the same template over that pointer, with NULL as the typed
     /// zero of a spare cell. The cell keeps the genus elements' shape: a
     /// `faber_elem_<family>` typedef carries the pointer, so a compound
@@ -431,6 +439,17 @@ impl Emitter<'_> {
         let mut out = String::new();
         if self.support.has_magnus_list_family() {
             out.push_str("FABER_LIST_FAMILY(magnus, faber_magnus, ((faber_magnus){0}))\n");
+        }
+        // A tensor list stores the family's by-value handle. Its spare cells
+        // hold the null handle, and the tensor family itself is emitted by the
+        // support text before this point.
+        for family in self.support.tensor_list_families() {
+            let Elem::Tensor(element) = family else {
+                continue;
+            };
+            let suffix = format!("tensor_{}", element.family().marker());
+            let cell = format!("faber_tensor_{}", element.family().marker());
+            writeln!(out, "FABER_LIST_FAMILY({suffix}, {cell}, (({cell}){{0}}))").ok();
         }
         for family in self.support.nested_list_families() {
             let Elem::Nested(packed) = family else {

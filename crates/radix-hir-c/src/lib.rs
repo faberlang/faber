@@ -1231,6 +1231,12 @@ impl Emitter<'_> {
                 if elem == crate::ty::Elem::Inf {
                     self.support.need(crate::helpers::Helper::Magnus);
                 }
+                // A tensor list's cell is that family's handle struct, so the
+                // family declaration must precede the list family.
+                if let Elem::Tensor(element) = elem {
+                    self.support
+                        .need(crate::helpers::Helper::Tensor(element.family()));
+                }
             }
             Ty::Vector(elem, width) => {
                 self.vectors.insert((elem.family(), width));

@@ -411,6 +411,11 @@ pub(crate) enum Elem {
     OptionalInt,
     /// A concrete genus is stored as a pointer to its existing arena object.
     Genus(DefId),
+    /// A tensor handle stored by value: the cell is the family's
+    /// `faber_tensor_<T>` struct, whose storage pointer is shared with the
+    /// tensor it was built from. A store retains that storage; a read returns
+    /// an ordinary handle that aliases it.
+    Tensor(TensorElem),
     /// A nested list cell stores a pointer to the inner list family
     /// (`faber_list_<inner> *`); the outer family is a fresh instantiation of
     /// the same template over that pointer. The scalar families live in the
@@ -451,6 +456,7 @@ impl Ord for Elem {
             Self::Bits(_) => 8,
             Self::OptionalInt => 9,
             Self::Genus(_) => 10,
+            Self::Tensor(_) => 14,
             // A nested family sorts after every base family, and two nested
             // families order by their packed payloads: the sort key must stay
             // distinct from a base tag even when the payload is zero, or a
@@ -464,6 +470,7 @@ impl Ord for Elem {
                 | (Self::Modular(left), Self::Modular(right))
                 | (Self::Saturating(left), Self::Saturating(right)) => left.cmp(right),
                 (Self::Bits(left), Self::Bits(right)) => left.cmp(right),
+                (Self::Tensor(left), Self::Tensor(right)) => left.cmp(right),
                 (Self::Genus(left), Self::Genus(right)) => left.0.cmp(&right.0),
                 _ => Ordering::Equal,
             },
@@ -490,6 +497,7 @@ impl Elem {
             Elem::Bits(width) => Ty::Bits(width),
             Elem::OptionalInt => Ty::Opt(Inner::Int),
             Elem::Genus(def_id) => Ty::Genus(def_id),
+            Elem::Tensor(element) => Ty::Tensor(element),
             // `pack` writes only the byte patterns `unpack` decodes, so every
             // stored payload decodes; the fallback keeps this mapping total
             // over a pattern no constructor writes.
@@ -517,6 +525,7 @@ impl Elem {
             Self::Bits(_) => 8,
             Self::OptionalInt => 9,
             Self::Genus(_) => 10,
+            Self::Tensor(_) => 14,
             Self::Nested(_) => Self::NESTED_BYTE,
         }
     }
@@ -529,6 +538,7 @@ impl Elem {
             }
             Self::Bits(width) => u32::from(*width as u8),
             Self::Genus(def_id) => def_id.0,
+            Self::Tensor(element) => element.code(),
             _ => 0,
         }
     }
@@ -594,6 +604,7 @@ impl Elem {
             11 => Elem::Decimal,
             12 => Elem::Match,
             13 => Elem::Inf,
+            14 => Elem::Tensor(TensorElem::from_code(payload)?),
             _ => return None,
         };
         Some(base)
@@ -872,7 +883,16 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
                 // A list of lists stores the inner family's pointer; the
                 // inner list keeps its own carrier (a bounded inner list is
                 // fixed, so its push traps at capacity).
-                Ty::List(elem) => Ok(Ty::List(Elem::nested(elem)?)),
+                Ty::List(elem) => {
+                    // A nested cell is a pointer to the inner list family; a
+                    // tensor inner family would need its own handle declaration
+                    // and a store that retains, which this carrier does not
+                    // instantiate. Refuse rather than emit a missing family.
+                    if matches!(elem, Elem::Tensor(_)) {
+                        return Err(not_yet("list of lists of tensors"));
+                    }
+                    Ok(Ty::List(Elem::nested(elem)?))
+                }
                 Ty::Record(_) => Err(not_yet("list of structural records")),
                 // A sized element keeps its store rule: every element store
                 // is the range-checked sized store, never a widened element.
@@ -883,7 +903,9 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
                 Ty::None => Err(not_yet("list of none")),
                 Ty::Set(_) => Err(not_yet("list of sets")),
                 Ty::Map(..) => Err(not_yet("list of maps")),
-                Ty::Tensor(_) => Err(not_yet("list of tensors")),
+                // A tensor element is the by-value family handle: the cell
+                // shares the source tensor's storage and a store retains it.
+                Ty::Tensor(element) => Ok(Ty::List(Elem::Tensor(element))),
                 Ty::Vector(..) => Err(not_yet("list of vectors")),
                 Ty::Matrix(..) => Err(not_yet("list of matrices")),
                 Ty::Func(_) => Err(not_yet("list of function values")),
@@ -1292,6 +1314,52 @@ impl TensorElem {
             Self::Float32 => "float",
             Self::Sized(width) | Self::Modular(width) => width.c_type(),
             Self::Bits(width) => int_width_of_bits(width).c_type(),
+        }
+    }
+
+    /// Encode this family into a list element's packed payload.
+    ///
+    /// The encoding keeps checked/modular/raw-bit widths distinct, so a
+    /// decoded `Elem::Tensor` names the same read class it was built from.
+    fn code(self) -> u32 {
+        let width_code = |width: IntWidth| match width {
+            IntWidth::I8 => 0,
+            IntWidth::I16 => 1,
+            IntWidth::I32 => 2,
+            IntWidth::U8 => 3,
+            IntWidth::U16 => 4,
+            IntWidth::U32 => 5,
+            IntWidth::U64 => 6,
+        };
+        let bits_code = |width: BitsWidth| match width {
+            BitsWidth::B8 => 0,
+            BitsWidth::B16 => 1,
+            BitsWidth::B32 => 2,
+            BitsWidth::B64 => 3,
+        };
+        match self {
+            Self::Bool => 0,
+            Self::Int => 1,
+            Self::Float => 2,
+            Self::Float32 => 3,
+            Self::Sized(width) => 4 + width_code(width),
+            Self::Modular(width) => 11 + width_code(width),
+            Self::Bits(width) => 18 + bits_code(width),
+        }
+    }
+
+    /// Decode a payload [`Self::code`] wrote. `None` on a byte pattern no
+    /// constructor in this module writes.
+    fn from_code(raw: u32) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Bool),
+            1 => Some(Self::Int),
+            2 => Some(Self::Float),
+            3 => Some(Self::Float32),
+            4..=10 => Elem::width_from(raw - 4).map(Self::Sized),
+            11..=17 => Elem::width_from(raw - 11).map(Self::Modular),
+            18..=21 => Elem::bits_from(raw - 18).map(Self::Bits),
+            _ => None,
         }
     }
 }
