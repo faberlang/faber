@@ -15,9 +15,10 @@
 //!
 //! Expression queries combine declared/value ranges with symbolic paths, live lengths, size
 //! parameters, min/max, positive-divisor remainder, literal shifts, and finite addition or
-//! multiplication over flow-refined operands. Declared/value-range endpoints and finite binary
-//! arithmetic use the inclusive `[-2^62, 2^62]` envelope; symbolic literal shifts instead use
-//! checked `i128` arithmetic. This is a precision limit, not a language integer-width rule.
+//! multiplication over flow-refined operands. Literal declared/value-range endpoints and finite
+//! binary arithmetic use the inclusive `[-2^62, 2^62]` envelope; witness-ended declared ranges
+//! and symbolic literal shifts instead use checked `i128` arithmetic. This is a precision limit,
+//! not a language integer-width rule.
 //! Each side retains one endpoint, favoring an absolute lower floor and a symbolic upper
 //! relation for the access consumers. Unknown forms yield an unbounded interval or `None`,
 //! never an invented bound or a diagnostic.
@@ -33,7 +34,9 @@ use radix_hir::{HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirRange
 use radix_intrinsics::{IntrinsicReceiver, IntrinsicReturnKind};
 
 use super::control::{FactKey, LeafRefinement};
-use super::flow_range::{AxisIdentity, BoundKey, Endpoint, FactValue, IntRange, axis_bound};
+use super::flow_range::{
+    AxisIdentity, BoundKey, Endpoint, FactValue, IntRange, axis_bound, witness_endpoint,
+};
 
 use super::{DefId, IndexExpr, IndexId, Primitive, Symbol, Type, TypeChecker, TypeId};
 
@@ -385,7 +388,7 @@ impl TypeChecker<'_> {
         // combined in by `range_of_expr`. Its own binding key is the weakest
         // upper relation, so adding it here would crowd out that literal
         // ceiling and hide a proof against an extent.
-        if self.ranged_cell_bounds(binding.ty).is_some() {
+        if self.declared_cell_bounds(binding.ty).is_some() {
             return fact;
         }
         let own = Endpoint::new(BoundKey::Binding(def_id), false);
@@ -407,14 +410,15 @@ impl TypeChecker<'_> {
         if !self.is_integer_expr(expr) {
             return IntRange::default();
         }
-        let (abs_lo, abs_hi) = self
-            .declared_cell_range(expr)
-            .or_else(|| self.value_range(expr, self.value_type(expr)))
-            .map_or((None, None), |(lo, hi)| (finite(lo), finite(hi)));
-        let absolute = IntRange {
-            lo: abs_lo.map(|value| Endpoint::new(BoundKey::Const(value), false)),
-            hi: abs_hi.map(|value| Endpoint::new(BoundKey::Const(value), false)),
-        };
+        let absolute = self.declared_cell_range(expr).unwrap_or_else(|| {
+            let (lo, hi) = self
+                .value_range(expr, self.value_type(expr))
+                .map_or((None, None), |(lo, hi)| (finite(lo), finite(hi)));
+            IntRange {
+                lo: lo.map(|value| Endpoint::new(BoundKey::Const(value), false)),
+                hi: hi.map(|value| Endpoint::new(BoundKey::Const(value), false)),
+            }
+        });
         let symbolic = self.symbolic_range(expr);
         IntRange {
             lo: pick_lower(symbolic.lo.into_iter().chain(absolute.lo)),
@@ -424,21 +428,31 @@ impl TypeChecker<'_> {
     }
 
     /// A read of a ranged cell lies in its declared range, whatever policy the
-    /// cell applies at a store.
-    fn declared_cell_range(&self, expr: &HirExpression) -> Option<(i128, i128)> {
+    /// cell applies at a store. A witness-ended cell keeps its symbolic ends:
+    /// a half-open high end is the strict relation against its axis witness.
+    fn declared_cell_range(&self, expr: &HirExpression) -> Option<IntRange> {
         let HirExpressionKind::Path(def_id) = &expr.kind else {
             return None;
         };
-        self.ranged_cell_bounds(self.lookup_binding(*def_id)?.ty)
+        self.declared_cell_bounds(self.lookup_binding(*def_id)?.ty)
     }
 
-    /// The declared inclusive interval of a ranged integer cell, peeling an
-    /// alias or access marker. Other carriers have no declared cell range.
-    fn ranged_cell_bounds(&self, ty: TypeId) -> Option<(i128, i128)> {
+    /// The declared interval of a ranged integer cell, peeling an alias or
+    /// access marker. Literal ends are constant endpoints; witness ends are
+    /// axis identities, with the inclusive high end normalized to its strict
+    /// axis relation. Other carriers have no declared cell range.
+    fn declared_cell_bounds(&self, ty: TypeId) -> Option<IntRange> {
         let ty = self.resolve_inferred_type(ty);
         let ty = self.types.peel_access_marker(ty).1;
         match self.types.get(ty) {
-            Type::RangedInt { lo, hi, .. } => Some((*lo, *hi)),
+            Type::RangedInt { lo, hi, .. } => Some(IntRange {
+                lo: finite(*lo).map(|value| Endpoint::new(BoundKey::Const(value), false)),
+                hi: finite(*hi).map(|value| Endpoint::new(BoundKey::Const(value), false)),
+            }),
+            Type::WitnessRangedInt { lo, hi, .. } => Some(IntRange {
+                lo: witness_endpoint(self.types, *lo, false),
+                hi: witness_endpoint(self.types, *hi, true),
+            }),
             _ => None,
         }
     }

@@ -758,3 +758,23 @@ functio read(tensor<f32, [8]> table, exactus<i32, 0 ‥ 16> row) → f32 {
 ";
     assert_eq!(proofs(too_wide), vec![false]);
 }
+
+#[test]
+fn a_witness_ranged_cell_index_ending_at_its_own_axis_is_proven() {
+    let source = r"
+functio fetch<magnitudo A>(exactus<i32, 0 ‥ A> row, tensor<f32, [A, 16]> table) → f32 {
+    redde table[[row, 1]]
+}
+";
+    assert_eq!(proofs(source), vec![true]);
+}
+
+#[test]
+fn a_witness_ranged_cell_index_ending_at_another_axis_is_checked() {
+    let source = r"
+functio fetch<magnitudo B, magnitudo A>(exactus<i32, 0 ‥ B> row, tensor<f32, [A, 16]> table) → f32 {
+    redde table[[row, 1]]
+}
+";
+    assert_eq!(proofs(source), vec![false]);
+}

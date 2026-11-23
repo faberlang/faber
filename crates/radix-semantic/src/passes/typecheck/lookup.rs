@@ -343,7 +343,7 @@ impl TypeChecker<'_> {
 
     /// Recognize integer carriers after resolving aliases/inference and peeling access markers.
     ///
-    /// Includes sized `numerus`, policy words, and ranged integers; does not
+    /// Includes sized `numerus`, policy words, and both ranged integer forms; does not
     /// distinguish decimal widths from other sized numerics. Raw bits are excluded.
     pub fn is_integer(&self, ty: TypeId) -> bool {
         let (_, payload) = self
@@ -356,6 +356,7 @@ impl TypeChecker<'_> {
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }
+                | Type::WitnessRangedInt { .. }
         )
     }
 

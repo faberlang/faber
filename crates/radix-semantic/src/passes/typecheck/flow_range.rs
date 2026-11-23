@@ -680,6 +680,27 @@ pub(super) fn axis_bound(
     }
 }
 
+/// Convert one inclusive end of a witness-ended range to an interval endpoint.
+///
+/// A half-open `lo ‥ A` end is stored as the inclusive `A - 1`; a high side
+/// therefore becomes the strict relation `value < A` when the base is symbolic.
+/// Every other end stays the inclusive `value ≤ term` (or `value ≥ term` for a
+/// low end). This is a read-only view: it does not canonicalize or intern.
+pub(super) fn witness_endpoint(types: &TypeTable, index: IndexId, high: bool) -> Option<Endpoint> {
+    if high
+        && let IndexExpr::Affine { base, offset } = types.get_index(index)
+        && *offset == -1
+        && let AxisTerm::Symbolic(base) = axis_term(types, *base)?
+    {
+        return Some(Endpoint::new(BoundKey::Axis(base), true));
+    }
+    let key = match axis_term(types, index)? {
+        AxisTerm::Const(value) => BoundKey::Const(value),
+        AxisTerm::Symbolic(identity) => BoundKey::Axis(identity),
+    };
+    Some(Endpoint::new(key, false))
+}
+
 /// Intermediate axis result, separating foldable literals from structural symbolic identity.
 enum AxisTerm {
     /// A non-negative extent folded with checked arithmetic.
