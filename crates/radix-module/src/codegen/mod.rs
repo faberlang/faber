@@ -196,6 +196,10 @@ mod swift_record_hole_test;
 mod approx_integer_run_test;
 
 #[cfg(all(test, feature = "hir-swift"))]
+#[path = "swift_shape_boundary_run_test.rs"]
+mod swift_shape_boundary_run_test;
+
+#[cfg(all(test, feature = "hir-swift"))]
 #[path = "swift_keyword_names_run_test.rs"]
 mod swift_keyword_names_run_test;
 
@@ -1536,11 +1540,59 @@ fn generate_swift_from_analyzed(
     module_name: Option<&str>,
     host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
+    /// Copy call/function shape relations and runtime size witnesses into the Swift leaf.
+    /// Keep the adapter under the entry point's existing availability gate.
+    #[must_use]
+    fn swift_shape_obligations(obligations: &crate::semantic::ShapeObligationTable) -> swift::SwiftShapeObligations {
+        use swift::{RuntimeSizeBinding, ShapeRelation, ShapeRelationBoundary, SwiftShapeObligations};
+
+        fn relation(row: &crate::semantic::ShapeRelation) -> ShapeRelation {
+            ShapeRelation {
+                left: row.left,
+                right: row.right,
+                span: row.span,
+                boundary: match row.boundary {
+                    crate::semantic::ShapeRelationBoundary::Call => ShapeRelationBoundary::Call,
+                    crate::semantic::ShapeRelationBoundary::FunctionEntry => ShapeRelationBoundary::FunctionEntry,
+                    crate::semantic::ShapeRelationBoundary::FunctionReturn
+                    | crate::semantic::ShapeRelationBoundary::Store => ShapeRelationBoundary::FunctionReturn,
+                },
+            }
+        }
+        fn binding(row: &crate::semantic::RuntimeSizeBinding) -> RuntimeSizeBinding {
+            RuntimeSizeBinding { parameter: row.parameter, witness: row.witness, span: row.span }
+        }
+
+        SwiftShapeObligations {
+            calls: obligations
+                .calls
+                .iter()
+                .map(|(id, rows)| (*id, rows.iter().map(relation).collect()))
+                .collect(),
+            call_size_bindings: obligations
+                .call_size_bindings
+                .iter()
+                .map(|(id, rows)| (*id, rows.iter().map(binding).collect()))
+                .collect(),
+            functions: obligations
+                .functions
+                .iter()
+                .map(|(id, rows)| (*id, rows.iter().map(relation).collect()))
+                .collect(),
+            function_size_bindings: obligations
+                .function_size_bindings
+                .iter()
+                .map(|(id, rows)| (*id, rows.iter().map(binding).collect()))
+                .collect(),
+        }
+    }
+
     let mut r#gen = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     r#gen.set_word_routes(&analysis.tensor_edge_policies().word_routes);
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
+    r#gen.set_shape_obligations(swift_shape_obligations(analysis.shape_obligations()));
     r#gen.set_output_mode(
         match output_mode {
             OutputMode::Application => swift::OutputMode::Application,
