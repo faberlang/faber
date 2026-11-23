@@ -32,6 +32,7 @@ mod lane_index;
 mod launch;
 mod reflection;
 mod resource;
+mod result;
 mod signature;
 #[cfg(test)]
 #[path = "mod_test.rs"]
@@ -60,6 +61,8 @@ pub use launch::*;
 /// Kernel resource, layout, count, and grid facts, including the runtime-count sentinel;
 /// owned by `resource.rs`.
 pub use resource::*;
+/// Kernel result layout and its presence carrier; owned by `result.rs`.
+pub use result::*;
 /// Kernel form recognition and parameter-copy alias analysis; owned by `signature.rs`.
 pub use signature::{ParameterAliases, grid_reduce_helper_tensors};
 /// Signature assembly details shared within MIR, not additional public entry recognition APIs.

@@ -1940,6 +1940,7 @@ impl MirKernelSignature {
     ) -> Result<Self, MirAbiError> {
         // Diagnose unsupported matrices before arity matching can obscure the actual cause.
         reject_kernel_matrix_abi(function, validation)?;
+        reject_optional_result_outside_grid_reduction(function, validation)?;
 
         // In-place lane storage must remain one physical slot. Other structured result forms
         // precede generic buffers: in particular, tuples must be split into distinct output
@@ -3947,4 +3948,32 @@ fn body_has_tensor_elementwise(function: &MirFunction) -> bool {
             }
             _ => false,
         })
+}
+
+/// Named refusal for an optional kernel result on a body that is not a whole-grid reduction.
+///
+/// Presence of an optional scalar comes from the reduction's source extent, so a
+/// body with no grid-reduction node has nothing to derive it from.
+pub(crate) const ERR_OPTIONAL_RESULT_OUTSIDE_GRID_REDUCE: &str =
+    "mir_optional_result_outside_grid_reduce";
+
+/// Require an optional kernel return to belong to a whole-grid reduction.
+///
+/// Success only means the body has a grid-reduction node or the return is not
+/// optional; it is not ABI admission for the optional result itself.
+fn reject_optional_result_outside_grid_reduction(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+) -> Result<(), MirAbiError> {
+    if grid_reduce_node(function).is_some() {
+        return Ok(());
+    }
+    if !crate::abi::is_optional_result(&validation.types, function.return_ty.semantic_id()) {
+        return Ok(());
+    }
+    Err(MirAbiError::with_detail(
+        "an optional kernel return needs a whole-grid reduction to carry presence",
+        ERR_OPTIONAL_RESULT_OUTSIDE_GRID_REDUCE,
+        "return",
+    ))
 }

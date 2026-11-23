@@ -2763,3 +2763,18 @@ fn constant_text_fault_sites_accept_ascii_without_runtime_text_storage() {
         );
     }
 }
+
+#[test]
+fn an_optional_return_outside_a_grid_reduction_is_refused_by_name() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let none = types.primitive(Primitive::Nihil);
+    let optional = types.intern(Type::Union(vec![f32, none]));
+    let validation = MirValidationContext::new(&types);
+    let mut function = scalar_kernel_function(MirType::semantic(f32));
+    function.return_ty = MirType::semantic(optional);
+    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect_err("an optional scalar return needs a grid reduction");
+
+    assert_eq!(error.issue, "mir_optional_result_outside_grid_reduce");
+}
