@@ -53,6 +53,6 @@ fn checked_kernel_exits_and_tensor_views_match_the_corpus() {
         )
         .expect("JSON summary");
         assert_eq!(summary["passed"], 1, "{case}: {summary}");
-        assert_eq!(summary["expected_failures"], 0, "{case}: {summary}");
+        assert_eq!(summary["refused"], 0, "{case}: {summary}");
     }
 }
