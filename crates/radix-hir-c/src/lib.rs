@@ -664,6 +664,7 @@ impl CCodegen<'_> {
             copies: Vec::new(),
             generics: FxHashSet::default(),
             generic_functions: FxHashMap::default(),
+            size_param_axes: FxHashMap::default(),
             generic_instances: Vec::new(),
             generic_instance_names: FxHashMap::default(),
             variants: FxHashMap::default(),
@@ -783,6 +784,9 @@ pub(crate) struct Emitter<'a> {
     generics: FxHashSet<DefId>,
     /// Generic declarations available for supported concrete call-site specialization.
     generic_functions: FxHashMap<DefId, HirFunction>,
+    /// Per size-generic function, the `(argument, axis)` places that bind each
+    /// size parameter; a call compares their run-time extents before it runs.
+    size_param_axes: FxHashMap<DefId, Vec<Vec<(usize, usize)>>>,
     /// Prototypes and bodies of concrete generic instances discovered while writing calls.
     generic_instances: Vec<GenericInstance>,
     /// First generated C symbol for each declaration and concrete call type.

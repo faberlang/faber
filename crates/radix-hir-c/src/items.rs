@@ -496,11 +496,21 @@ impl Emitter<'_> {
                 // runs the entry block only, and `faber test` is another route.
                 HirItemKind::Function(function) if function.test.is_some() => {}
                 // A generic function has no C body until a supported direct
-                // call instantiates it. Uncalled declarations contribute no text;
-                // unsupported called shapes are refused at their call sites.
+                // call instantiates it. A function whose parameters are all
+                // compile-time sizes has one erased body: extents come from its
+                // tensor arguments, so the declaration is emitted like any other.
                 HirItemKind::Function(function) if !function.type_params.is_empty() => {
-                    self.generics.insert(item.def_id);
-                    self.generic_functions.insert(item.def_id, (**function).clone());
+                    if all_size_params(function) {
+                        self.signature(item.def_id, function, None, true)?;
+                        self.size_param_axes.insert(
+                            item.def_id,
+                            size_param_axes(function, self.types),
+                        );
+                        functions.push((item.def_id, &**function));
+                    } else {
+                        self.generics.insert(item.def_id);
+                        self.generic_functions.insert(item.def_id, (**function).clone());
+                    }
                 }
                 HirItemKind::Function(function) => {
                     let raw = self.names.resolve_symbol(function.name);
@@ -524,7 +534,7 @@ impl Emitter<'_> {
                     {
                         continue;
                     }
-                    self.signature(item.def_id, function, None)?;
+                    self.signature(item.def_id, function, None, false)?;
                     functions.push((item.def_id, &**function));
                 }
                 // Constants wait for every signature: a value built with a
@@ -541,7 +551,7 @@ impl Emitter<'_> {
                 | HirItemKind::Schema(_) => {}
                 HirItemKind::Struct(genus) => {
                     for method in &genus.methods {
-                        self.signature(method.def_id, &method.func, Some(item.def_id))?;
+                        self.signature(method.def_id, &method.func, Some(item.def_id), false)?;
                         functions.push((method.def_id, &method.func));
                     }
                 }
@@ -777,8 +787,9 @@ impl Emitter<'_> {
         def_id: DefId,
         function: &HirFunction,
         receiver: Option<DefId>,
+        size_generic: bool,
     ) -> Result<(), CodegenError> {
-        if !function.type_params.is_empty() {
+        if !function.type_params.is_empty() && !(size_generic && all_size_params(function)) {
             return Err(not_yet("generic function"));
         }
         if function.is_generator {
@@ -1211,6 +1222,47 @@ impl Emitter<'_> {
         }
         Ok((params, param_names))
     }
+}
+
+/// Whether every generic parameter is a compile-time size, so one erased C
+/// body can serve every call and extents come from tensor arguments.
+fn all_size_params(function: &HirFunction) -> bool {
+    !function.type_params.is_empty()
+        && function
+            .type_params
+            .iter()
+            .all(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+}
+
+/// Per size parameter, the `(argument, axis)` places whose tensor type names it.
+/// A call compares the run-time extents at those places before it runs the callee.
+fn size_param_axes(function: &HirFunction, types: &TypeTable) -> Vec<Vec<(usize, usize)>> {
+    function
+        .type_params
+        .iter()
+        .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+        .map(|param| {
+            let mut places = Vec::new();
+            for (argument, parameter) in function.params.iter().enumerate() {
+                let Some(shape) = crate::tensor::tensor_shape_id(types, parameter.ty) else {
+                    continue;
+                };
+                let axes = match types.get_index(shape) {
+                    radix_types::IndexExpr::Tuple(axes) => axes.clone(),
+                    _ => vec![shape],
+                };
+                for (axis, extent) in axes.into_iter().enumerate() {
+                    if matches!(
+                        types.get_index(extent),
+                        radix_types::IndexExpr::Param(name) if *name == param.name
+                    ) {
+                        places.push((argument, axis));
+                    }
+                }
+            }
+            places
+        })
+        .collect()
 }
 
 /// Follow aliases to reject void, none, and never as error-channel payloads.

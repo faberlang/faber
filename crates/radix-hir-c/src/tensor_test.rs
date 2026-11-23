@@ -5,6 +5,32 @@ use crate::test_support::{rejected_construct, rejected_shaped_lift, run_c_code, 
 use crate::ty::{IntWidth, TensorElem};
 
 #[test]
+fn a_size_generic_call_runs_when_its_argument_extents_agree() {
+    let code = crate::test_support::program(
+        "size_generic_agree.fab",
+        &crate::test_support::inline(
+            "fn first_sum<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b) → f32 {\n    return a[[0]] + b[[0]]\n}\nmain {\n    let int n ← 3\n    let size N ← n\n    let tensor<f32, [size N]> a ← tf32[size N] {}\n    let tensor<f32, [size N]> b ← tf32[size N] {}\n    print first_sum(a, b)\n}",
+        ),
+    );
+    assert!(
+        code.contains("tensor runtime shape mismatch"),
+        "the call must compare the argument extents:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "0.0\n");
+}
+
+#[test]
+fn a_size_generic_call_fails_the_run_when_its_argument_extents_disagree() {
+    let stderr = run_c_failure(
+        "fn first_sum<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b) → f32 {\n    return a[[0]] + b[[0]]\n}\nfn runtime_extent(int value) → int {\n    return value\n}\nmain {\n    let int n ← runtime_extent(2)\n    let int m ← runtime_extent(3)\n    let size N ← n\n    let size M ← m\n    let tensor<f32, [size N]> a ← tf32[size N] {}\n    let tensor<f32, [size M]> b ← tf32[size M] {}\n    print first_sum(a, b)\n}",
+    );
+    assert_eq!(
+        stderr, "error: tensor runtime shape mismatch: 2 != 3\n",
+        "the guard must report the differing extents"
+    );
+}
+
+#[test]
 fn runtime_size_lift_constructs_empty_and_filled_tensors_with_a_guarded_extent() {
     let code = crate::test_support::program(
         "tensor_runtime_extent.fab",

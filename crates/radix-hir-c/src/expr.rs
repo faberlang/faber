@@ -1554,6 +1554,7 @@ impl Emitter<'_> {
             None,
             None,
             args,
+            None,
         )
     }
 
@@ -1831,8 +1832,17 @@ impl Emitter<'_> {
         if receiver.is_some() != function.receiver.is_some() {
             return Err(unsupported("method called without a receiver"));
         }
+        let size_axes = self.size_param_axes.get(&def_id).cloned();
         self.emit_call(
-            &name, &params, &pointees, &omissions, ret, err, receiver, args,
+            &name,
+            &params,
+            &pointees,
+            &omissions,
+            ret,
+            err,
+            receiver,
+            args,
+            size_axes.as_deref(),
         )
     }
 
@@ -1924,7 +1934,7 @@ impl Emitter<'_> {
             self.used_imports.push(used);
         }
         self.emit_call(
-            &c_name, &params, &pointees, &omissions, ret, None, None, args,
+            &c_name, &params, &pointees, &omissions, ret, None, None, args, None,
         )
     }
 
@@ -1950,11 +1960,13 @@ impl Emitter<'_> {
         err: Option<Ty>,
         receiver: Option<Operand>,
         args: &[radix_hir::HirCallArg],
+        size_axes: Option<&[Vec<(usize, usize)>]>,
     ) -> Result<Operand, CodegenError> {
         if args.len() > params.len() {
             return Err(unsupported("call with omitted or extra arguments"));
         }
         let mut operands = Vec::with_capacity(params.len() + 1);
+        let size_offset = usize::from(receiver.is_some());
         operands.extend(receiver);
         for (index, param) in params.iter().enumerate() {
             // What fills this argument slot: a given argument, the
@@ -1979,7 +1991,9 @@ impl Emitter<'_> {
             let pointer = pointees.get(index).copied().unwrap_or(false);
             operands.push(self.invoke_argument(*param, pointer, expr, marker)?);
         }
-        let prelude = self.sequence(&mut operands)?;
+        let (bindings, guard) = self.size_guard(size_axes, params, &mut operands, size_offset)?;
+        let prelude = format!("{bindings}{}", self.sequence(&mut operands)?);
+        let prelude = format!("{prelude}{guard}");
         let channel = err.map(|_| {
             let name = format!("faber_t{}", self.temps);
             self.temps += 1;
@@ -2036,6 +2050,75 @@ impl Emitter<'_> {
             text
         };
         Ok(Operand::new(text, value).with_effect(true))
+    }
+
+    /// Emit the run-time extent comparison a size-generic call makes before it runs.
+    ///
+    /// Each size parameter's `(argument, axis)` places come from the callee declaration;
+    /// every place is bound to a temporary first, so an argument expression is evaluated
+    /// once. Extents then read the argument tensor's carrier shape. A disagreeing call
+    /// traps with the runner's shape-mismatch words. The returned binding text precedes
+    /// ordinary call sequencing, and the guard text follows it.
+    fn size_guard(
+        &mut self,
+        size_axes: Option<&[Vec<(usize, usize)>]>,
+        params: &[Ty],
+        operands: &mut [Operand],
+        offset: usize,
+    ) -> Result<(String, String), CodegenError> {
+        let Some(groups) = size_axes else {
+            return Ok((String::new(), String::new()));
+        };
+        let mut indices: Vec<usize> = groups
+            .iter()
+            .flat_map(|group| group.iter().map(|(index, _)| *index))
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        let mut bindings = String::new();
+        for index in indices {
+            let Some(operand) = operands.get_mut(offset + index) else {
+                return Err(unsupported("size parameter bound by an omitted argument"));
+            };
+            if operand.constant.is_none() && operand.value != Value::Void {
+                bindings.push_str(&self.bind(operand)?);
+            }
+        }
+        let mut guard = String::new();
+        for group in groups {
+            if group.len() < 2 {
+                continue;
+            }
+            let mut extents = Vec::with_capacity(group.len());
+            for (index, axis) in group {
+                let Some(operand) = operands.get(offset + *index) else {
+                    return Err(unsupported("size parameter bound by an omitted argument"));
+                };
+                let Some(Ty::Tensor(elem)) = params.get(*index) else {
+                    return Err(not_yet("size parameter bound by a non-tensor argument"));
+                };
+                self.support.need(Helper::Tensor(elem.family()));
+                extents.push(format!(
+                    "faber_tensor_{}_shape({})[{}]",
+                    elem.marker(),
+                    operand.text,
+                    axis
+                ));
+            }
+            let cell = format!("faber_g{}", self.temps);
+            self.temps += 1;
+            guard.push_str(&format!("int64_t {cell} = {}; ", extents[0]));
+            for other in &extents[1..] {
+                self.support.need(Helper::Trap);
+                guard.push_str(&format!(
+                    "if ({cell} != {other}) {{ char faber_reason[128]; \
+                     (void)snprintf(faber_reason, sizeof faber_reason, \
+                     \"tensor runtime shape mismatch: %\" PRId64 \" != %\" PRId64, \
+                     {cell}, {other}); faber_trap(faber_reason); }} "
+                ));
+            }
+        }
+        Ok((bindings, guard))
     }
 
     /// Lower one argument to a parameter's carrier or address representation.
