@@ -691,21 +691,16 @@ pub(crate) fn tensor_bytes_conversion(
     })
 }
 
-/// A byte image read as a dense tensor: the element's bridge kind code and whether the element is
-/// wider than a byte and therefore needs a byte-order hint.
+/// A byte image conversion plan: dense scalar cells or fixed-layout record rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BytesTensor {
-    /// Dense backing kind code, from [`abi::device`].
-    kind: i64,
-    /// More than one byte per element: the conversion must name `Le` or `Be`.
-    wide: bool,
+pub(crate) enum BytesTensor {
+    Dense { kind: i64, wide: bool },
+    Record { element: TypeId },
 }
 
 /// Plan `list<b8> ↦ tensor<E, dims>`: the bytes of the list are the tensor's row-major elements.
-///
-/// Only a dense element with a bridge carrier takes this route (`f32`, `f64`, `i32`, `i64`, `u8`,
-/// `u32`, `u64`, and the small `i8`, `i16`, `u16`); booleans and records stay declined by name. The source
-/// is any byte list: unbounded, bounded, or the opaque byte type.
+/// Record rows use the interpreter's fixed MIR layout and are little-endian only.
+/// The source is any byte list: unbounded, bounded, or the opaque byte type.
 pub(crate) fn bytes_tensor_conversion(
     table: &TypeTable,
     source: TypeId,
@@ -718,6 +713,9 @@ pub(crate) fn bytes_tensor_conversion(
     let Type::Tensor(element, _) = resolve(table, target) else {
         return None;
     };
+    if matches!(resolve(table, *element), Type::Struct(_)) {
+        return Some(BytesTensor::Record { element: *element });
+    }
     // The small integer widths have no dense kind of their own: the bridge decodes them into
     // the widened `i64` backing under their own codes.
     let kind = match resolve(table, *element) {
@@ -726,7 +724,7 @@ pub(crate) fn bytes_tensor_conversion(
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => abi::device::TENSOR_KIND_U16,
         _ => super::dense_kind_code(table, *element)?,
     };
-    (kind != abi::device::DENSE_KIND_BOOL).then_some(BytesTensor {
+    (kind != abi::device::DENSE_KIND_BOOL).then_some(BytesTensor::Dense {
         kind,
         wide: !matches!(
             kind,
@@ -1815,20 +1813,39 @@ impl FunctionLower<'_, '_> {
         if rep != Rep::List {
             return Err(Decline::new("tensor from bytes source"));
         }
-        let big = if plan.wide {
-            self.byte_order_flag(conversion, "tensor from bytes without a byte order")?
-        } else {
-            0
+        let big = match plan {
+            BytesTensor::Dense { wide: true, .. } => {
+                self.byte_order_flag(conversion, "tensor from bytes without a byte order")?
+            }
+            BytesTensor::Dense { wide: false, .. } => 0,
+            BytesTensor::Record { .. } => {
+                let order =
+                    self.byte_order_flag(conversion, "record tensor from bytes needs Le")?;
+                if order != 0 {
+                    return Err(Decline::new("record tensor from bytes needs Le"));
+                }
+                0
+            }
         };
         let extents = self.tensor_extents(conversion.target_ty, shape, "tensor from bytes")?;
-        let kind = self.builder.ins().iconst(types::I64, plan.kind);
-        let flags = self.builder.ins().iconst(types::I32, big);
-        let handle = self
-            .call_runtime(
-                &abi::device::TENSOR_FROM_BYTES,
-                &[bytes, extents, kind, flags],
-            )?
-            .ok_or_else(|| Decline::new("tensor from bytes result"))?;
+        let handle = match plan {
+            BytesTensor::Dense { kind, .. } => {
+                let kind = self.builder.ins().iconst(types::I64, kind);
+                let flags = self.builder.ins().iconst(types::I32, big);
+                self.call_runtime(
+                    &abi::device::TENSOR_FROM_BYTES,
+                    &[bytes, extents, kind, flags],
+                )?
+            }
+            BytesTensor::Record { element } => {
+                let element = self.builder.ins().iconst(types::I64, i64::from(element.0));
+                self.call_runtime(
+                    &abi::device::TENSOR_FROM_RECORD_BYTES,
+                    &[bytes, extents, element],
+                )?
+            }
+        }
+        .ok_or_else(|| Decline::new("tensor from bytes result"))?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
         let converted = self.finish_conversion(

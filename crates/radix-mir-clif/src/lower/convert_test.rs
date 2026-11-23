@@ -1547,6 +1547,23 @@ fn flat_matrix_to_tensor_preserves_elements_and_uses_target_extents() {
 }
 
 #[test]
+fn record_byte_tensor_conversion_is_boxed_and_booleans_stay_declined() {
+    let mut table = TypeTable::new();
+    let shape = table.intern_index(radix_types::IndexExpr::Literal(2));
+    let byte = table.bits(BitsWidth::B8);
+    let bytes = table.array(byte);
+    let record = table.intern(Type::Struct(radix_hir::DefId(7)));
+    let tensor = table.intern(Type::Tensor(record, shape));
+    assert_eq!(
+        super::bytes_tensor_conversion(&table, bytes, tensor),
+        Some(super::BytesTensor::Record { element: record })
+    );
+    let boolean = table.primitive(Primitive::Bivalens);
+    let boolean_tensor = table.intern(Type::Tensor(boolean, shape));
+    assert!(super::bytes_tensor_conversion(&table, bytes, boolean_tensor).is_none());
+}
+
+#[test]
 fn text_tensors_use_boxed_storage_not_a_numeric_byte_decoder() {
     let mut table = TypeTable::new();
     let text = table.primitive(Primitive::Textus);

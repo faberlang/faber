@@ -2079,8 +2079,16 @@ pub mod device {
     /// backing. An absent element crosses as the none optional, a present one as its
     /// inner carrier cell.
     pub const TENSOR_KIND_OPT: i64 = 13;
+    /// Boxed owned record rows with a fixed MIR layout; created only from little-endian bytes.
+    pub const TENSOR_KIND_RECORD: i64 = 14;
 
-    /// Create one tensor of the given element kind, filled from one tagged cell:
+    /// Decode fixed-layout little-endian record rows: (byte list, shape list, semantic element type id).
+    pub const TENSOR_FROM_RECORD_BYTES: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_from_record_bytes",
+        params: &[Ptr, Ptr, I64],
+        ret: Some(I64),
+    };
+
     /// (fill tag, fill bits, shape list handle of `TAG_INT` cells, element kind) -> handle.
     /// The handle is nonzero and owned by the bridge registry until generated code drops its
     /// last reference (see [`FRAME_ENTER`] and [`TENSOR_PIN`]).
@@ -2602,6 +2610,7 @@ pub mod device {
             TENSOR_FILL.name,
             TENSOR_EMPTY.name,
             TENSOR_FROM_BYTES.name,
+            TENSOR_FROM_RECORD_BYTES.name,
             TENSOR_FROM_FLAT.name,
             TENSOR_FROM_FLAT_LANES.name,
             TENSOR_NARROW_CHECKED.name,

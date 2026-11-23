@@ -399,7 +399,8 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
                 || dense_vector_lanes(table, *element).is_some()
-                || optional_tensor_kind_code(table, *element).is_some() =>
+                || optional_tensor_kind_code(table, *element).is_some()
+                || record_tensor_kind_code(table, *element).is_some() =>
         {
             Ok(Rep::Tensor)
         }
@@ -451,6 +452,10 @@ pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64
         }
         _ => dense_kind_code(table, element),
     }
+}
+
+pub(crate) fn record_tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
+    matches!(resolve(table, element), Type::Struct(_)).then_some(abi::device::TENSOR_KIND_RECORD)
 }
 
 /// Bridge storage code for an optional tensor element (`T ∪ none` whose inner carrier

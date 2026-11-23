@@ -28,6 +28,7 @@ use std::cell::RefCell;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use faber_rt_clif::{Arena, List};
@@ -38,7 +39,7 @@ use radix_mir::{
     MirFunctionId, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation, MirType,
 };
 use radix_mir_clif::abi::{self, device};
-use radix_mir_values::dense::DenseKind;
+use radix_mir_values::dense::{DenseKind, DenseStorage, RecordLayout};
 use radix_mir_values::kernel_dispatch::KernelDispatcher;
 use radix_mir_values::tensor_edge::{
     BuiltinEdgePolicy, RunnerTensorEdgeDescriptor, TensorEdgeResolution,
@@ -712,9 +713,12 @@ fn run_bound_clif_jit_on_device(
         Route::Explicit { .. } => None,
         Route::Default { stats_reporter, .. } => stats_reporter.clone(),
     };
+    let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
     let specs = DispatchValueSpecs {
         genus: genus_cell_specs(validated, &targets),
         vectors: vector_param_specs(validated, &targets),
+        record_layouts,
+        record_cells,
     };
     install(
         Rc::clone(&dispatcher.dispatcher),
@@ -1054,7 +1058,9 @@ fn run_bound_host_tensors(
     {
         eprintln!("debug: engine: clif-jit (default, host tensor bridge)");
     }
-    install_host_tensors(
+    install_host_tensors_with_record_specs(
+        validated,
+        interner,
         args.to_vec(),
         input.to_path_buf(),
         route.rendering().clone(),
@@ -1193,7 +1199,13 @@ fn emit_test_case(
     };
     let Some((input, lowered, workers)) = session_kernels else {
         // Host tensors over the bridge with no session; a kernel call stays a named refusal.
-        install_host_tensors(Vec::new(), PathBuf::new(), rendering);
+        install_host_tensors_with_record_specs(
+            validated,
+            interner,
+            Vec::new(),
+            PathBuf::new(),
+            rendering,
+        );
         return radix_mir_clif::emit_jit_function(
             validated,
             interner,
@@ -1237,9 +1249,12 @@ fn emit_test_case(
         dispatch_targets: targets.clone(),
         declined,
     };
+    let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
     let specs = DispatchValueSpecs {
         genus: genus_cell_specs(validated, &targets),
         vectors: vector_param_specs(validated, &targets),
+        record_layouts,
+        record_cells,
     };
     install(
         Rc::clone(&dispatcher.dispatcher),
@@ -1340,6 +1355,22 @@ struct DispatchValueSpecs {
     genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
     /// By-value register-vector parameters keyed by function id and non-lane parameter position.
     vectors: std::collections::BTreeMap<u32, Vec<Option<VectorParamSpec>>>,
+    /// Fixed record layouts keyed by semantic type id, plus cell schemas keyed by definition.
+    record_layouts: handroll::FxHashMap<radix_types::TypeId, Arc<RecordLayout>>,
+    record_cells: handroll::FxHashMap<radix::module::hir::DefId, RecordCellSpec>,
+}
+
+#[derive(Clone)]
+struct RecordCellSpec {
+    def: radix::module::hir::DefId,
+    name: String,
+    fields: Vec<(radix::module::lexer::Symbol, String, FieldCell)>,
+}
+
+#[derive(Clone, Copy)]
+enum FieldCell {
+    Scalar(i32),
+    Array { lane_tag: i32, len: usize },
 }
 
 /// The ABI cell tag a struct field's carrier uses, mirroring the generator's `cell_tag`:
@@ -1369,6 +1400,88 @@ fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
 /// Collect the by-value struct parameters of every dispatch target. A struct whose fields are
 /// not all scalar cells is omitted (no spec), which the bridge reports by name if a call
 /// actually marshals it.
+fn record_tensor_specs(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+) -> (
+    handroll::FxHashMap<radix_types::TypeId, Arc<RecordLayout>>,
+    handroll::FxHashMap<radix::module::hir::DefId, RecordCellSpec>,
+) {
+    use radix_types::{IndexExpr, Type};
+    let context = validated.validation();
+    let table = context.types.as_table();
+    let mut layouts = handroll::FxHashMap::default();
+    let mut cells = handroll::FxHashMap::default();
+    for ty in table.types() {
+        let Type::Tensor(element, _) = ty else {
+            continue;
+        };
+        let mut resolved = *element;
+        while let Type::Alias(_, inner) = table.get(resolved) {
+            resolved = *inner;
+        }
+        if !matches!(table.get(resolved), Type::Struct(_)) {
+            continue;
+        }
+        let Ok(layout) = RecordLayout::resolve(*element, context) else {
+            continue;
+        };
+        let def = layout.def();
+        let Some(order) = context.struct_field_order.get(&def) else {
+            continue;
+        };
+        let Some(fields) = context.struct_fields.get(&def) else {
+            continue;
+        };
+        let mut cell_fields = Vec::with_capacity(order.len());
+        let mut valid = true;
+        for &field in order {
+            let Some(&field_ty) = fields.get(&field) else {
+                valid = false;
+                break;
+            };
+            let mut value_ty = field_ty.semantic_id();
+            while let Type::Alias(_, inner) = table.get(value_ty) {
+                value_ty = *inner;
+            }
+            let field_cell = match table.get(value_ty) {
+                Type::BoundedArray { element, capacity } => {
+                    let len = match table.get_index(*capacity) {
+                        IndexExpr::Literal(count) => usize::try_from(*count).ok(),
+                        _ => None,
+                    };
+                    len.zip(genus_field_tag(MirType::semantic(*element), table))
+                        .map(|(len, lane_tag)| FieldCell::Array { lane_tag, len })
+                }
+                _ => genus_field_tag(field_ty, table).map(FieldCell::Scalar),
+            };
+            let Some(field_cell) = field_cell else {
+                valid = false;
+                break;
+            };
+            cell_fields.push((field, interner.resolve(field).to_owned(), field_cell));
+        }
+        if !valid || cell_fields.len() != order.len() {
+            continue;
+        }
+        let name = context
+            .display_names
+            .get(&def)
+            .cloned()
+            .unwrap_or_else(|| format!("def{}", def.0));
+        cells.insert(
+            def,
+            RecordCellSpec {
+                def,
+                name,
+                fields: cell_fields,
+            },
+        );
+        layouts.insert(*element, Arc::new(layout));
+    }
+    (layouts, cells)
+}
+
 fn genus_cell_specs(
     validated: &radix_mir::ValidatedMir<'_>,
     targets: &handroll::FxHashSet<radix_mir::MirFunctionId>,
@@ -1490,6 +1603,29 @@ fn install(
     );
 }
 
+fn install_host_tensors_with_record_specs(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    args: Vec<String>,
+    input: PathBuf,
+    rendering: FailureRendering,
+) {
+    let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
+    install_bridge(
+        None,
+        args,
+        false,
+        input,
+        rendering,
+        None,
+        DispatchValueSpecs {
+            record_layouts,
+            record_cells,
+            ..DispatchValueSpecs::default()
+        },
+    );
+}
+
 /// Install a tensor bridge with no device session; kernel-free tensor work is host execution.
 fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRendering) {
     install_bridge(
@@ -1568,6 +1704,10 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (
             device::TENSOR_FROM_BYTES.name,
             tensor_from_bytes as *const u8,
+        ),
+        (
+            device::TENSOR_FROM_RECORD_BYTES.name,
+            tensor_from_record_bytes as *const u8,
         ),
         (device::TENSOR_FROM_FLAT.name, tensor_from_flat as *const u8),
         (
@@ -1832,6 +1972,48 @@ fn genus_struct_value(arena: &Arena, spec: &GenusCellSpec, record_bits: i64) -> 
     Value::Struct(spec.def, Rc::new(RefCell::new(fields)))
 }
 
+fn record_tensor_struct_value(
+    arena: &Arena,
+    state: &BridgeState,
+    spec: &RecordCellSpec,
+    record_bits: i64,
+) -> Value {
+    let record = record_bits as *mut faber_rt_clif::Record;
+    let mut fields = handroll::FxHashMap::default();
+    for (position, (name, _, cell)) in spec.fields.iter().enumerate() {
+        let bits = unsafe {
+            faber_rt_clif::__faber_clif_v1_record_get(
+                arena as *const Arena,
+                record,
+                i64::try_from(position)
+                    .unwrap_or_else(|_| trap(arena, "device bridge record field index")),
+            )
+        };
+        let value = match cell {
+            FieldCell::Scalar(tag) => cell_value(arena, state, *tag, bits),
+            FieldCell::Array { lane_tag, len } => {
+                let list = bits as *mut List;
+                let values = unsafe { list_cells(arena, list) };
+                if values.len() != *len {
+                    trap(arena, "device bridge record array length");
+                }
+                let values = values
+                    .into_iter()
+                    .map(|(tag, bits)| {
+                        if tag != *lane_tag {
+                            trap(arena, "device bridge record array lane tag");
+                        }
+                        cell_value(arena, state, tag, bits)
+                    })
+                    .collect();
+                Value::Array(Rc::new(RefCell::new(values)))
+            }
+        };
+        fields.insert(*name, value);
+    }
+    Value::Struct(spec.def, Rc::new(RefCell::new(fields)))
+}
+
 /// Read one `[length][bytes]`-headed text cell as an owned string.
 ///
 /// # Safety-free variant of the runtime's own reader: the handle layout is the ABI contract
@@ -2015,6 +2197,54 @@ fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i6
             let handle = tensor_handle(state, tensor);
             (abi::TAG_TENSOR as i32, handle)
         }
+        Value::Struct(def, fields) => {
+            let Some(spec) = state.value_specs.record_cells.get(def).cloned() else {
+                trap(arena, "device bridge record cell layout");
+            };
+            let name = text_cell(spec.name.as_bytes()) as *const u8;
+            let record = unsafe {
+                faber_rt_clif::__faber_clif_v1_record_new(arena as *const Arena, name, 0)
+            };
+            for (position, (field, field_name, cell)) in spec.fields.iter().enumerate() {
+                let Some(value) = fields.borrow().get(field).cloned() else {
+                    trap(arena, "device bridge record field");
+                };
+                let (tag, bits) = match cell {
+                    FieldCell::Scalar(_) => value_cell(arena, state, &value),
+                    FieldCell::Array { lane_tag, len } => {
+                        let Value::Array(items) = value else {
+                            trap(arena, "device bridge record array field");
+                        };
+                        let items = items.borrow();
+                        if items.len() != *len {
+                            trap(arena, "device bridge record array length");
+                        }
+                        let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+                        for item in items.iter() {
+                            let (tag, bits) = value_cell(arena, state, item);
+                            if tag != *lane_tag {
+                                trap(arena, "device bridge record array lane tag");
+                            }
+                            unsafe { push_cell(arena, list, tag, bits) };
+                        }
+                        (abi::TAG_LIST as i32, list as i64)
+                    }
+                };
+                let field_text = text_cell(field_name.as_bytes()) as *const u8;
+                unsafe {
+                    faber_rt_clif::__faber_clif_v1_record_set(
+                        arena as *const Arena,
+                        record,
+                        i64::try_from(position)
+                            .unwrap_or_else(|_| trap(arena, "device bridge record field index")),
+                        field_text,
+                        tag,
+                        bits,
+                    )
+                };
+            }
+            (abi::TAG_STRUCT as i32, record as i64)
+        }
         // A tuple result (a backward companion's gradients) crosses as a runtime list of
         // cells, the representation generated code gives a tuple. Its tensors are not pinned:
         // tuple slots publish their list pointers as aggregate roots, and collection traces those
@@ -2158,6 +2388,59 @@ unsafe extern "C" fn tensor_from_bytes(
                 trap(arena, "tensor shape has unrepresentable strides")
             }
         }
+    })
+}
+
+/// Decode fixed-layout little-endian record rows. Invalid byte counts return the zero handle so
+/// generated conversion code can take its normal recovery path.
+///
+/// # Safety
+/// `bytes` and `shape` are live runtime list handles.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_from_record_bytes(
+    arena: *const Arena,
+    bytes: *mut List,
+    shape: *mut List,
+    element_type: i64,
+) -> i64 {
+    let arena = unsafe { &*arena };
+    let shape = extents_from_list(arena, shape);
+    let image: Vec<u8> = unsafe { list_cells(arena, bytes) }
+        .into_iter()
+        .map(|(_, bits)| {
+            u8::try_from(bits).unwrap_or_else(|_| trap(arena, "list<b8> element is not a byte"))
+        })
+        .collect();
+    with_bridge(arena, move |state| {
+        let Ok(element_type) = u32::try_from(element_type) else {
+            return 0;
+        };
+        let Some(layout) = state
+            .value_specs
+            .record_layouts
+            .get(&radix_types::TypeId(element_type))
+            .cloned()
+        else {
+            trap(arena, "device bridge record tensor layout");
+        };
+        let size = layout.size();
+        let rows = shape.iter().try_fold(1_usize, |acc, dim| {
+            usize::try_from(*dim)
+                .ok()
+                .and_then(|dim| acc.checked_mul(dim))
+        });
+        let expected = rows.and_then(|rows| rows.checked_mul(size));
+        if size == 0 || !image.len().is_multiple_of(size) || expected != Some(image.len()) {
+            return 0;
+        }
+        collect_if_due(arena, state, &[]);
+        let Some(storage) = DenseStorage::from_record_bytes(layout, image) else {
+            return 0;
+        };
+        let Some(tensor) = TensorValue::try_contiguous_typed(storage, shape) else {
+            return 0;
+        };
+        tensor_handle(state, &Rc::new(RefCell::new(tensor)))
     })
 }
 
@@ -2656,11 +2939,33 @@ unsafe extern "C" fn tensor_set(
     let index = shape_from_list(arena, index, ERR_PONDE_INVALID_INDEX);
     with_bridge(arena, move |state| {
         let tensor = lookup_tensor(arena, state, handle);
-        let value = cell_value(arena, state, value_tag, value_bits);
-        let borrow = tensor.borrow();
-        let Some(offset) = tensor_flat_offset(&borrow.shape, &index) else {
-            trap(arena, ERR_PONDE_INVALID_INDEX);
+        let (offset, record_def) = {
+            let borrow = tensor.borrow();
+            let Some(offset) = tensor_flat_offset(&borrow.shape, &index) else {
+                trap(arena, ERR_PONDE_INVALID_INDEX);
+            };
+            let def = if borrow.data.record_size().is_some() {
+                match borrow.value_at(offset) {
+                    Some(Value::Struct(def, _)) => Some(def),
+                    _ => trap(arena, "device bridge record tensor cell"),
+                }
+            } else {
+                None
+            };
+            (offset, def)
         };
+        let value = if let Some(def) = record_def {
+            if value_tag != abi::TAG_STRUCT as i32 {
+                trap(arena, "device bridge record cell tag");
+            }
+            let Some(spec) = state.value_specs.record_cells.get(&def).cloned() else {
+                trap(arena, "device bridge record cell layout");
+            };
+            record_tensor_struct_value(arena, state, &spec, value_bits)
+        } else {
+            cell_value(arena, state, value_tag, value_bits)
+        };
+        let borrow = tensor.borrow();
         if borrow.set_value_at(offset, value).is_none() {
             match borrow.take_residency_error() {
                 Some(error) => fail_run(arena, state, &error),

@@ -733,6 +733,69 @@ fn interval_materialization_builds_a_tensor_through_the_jit_device_bridge() {
 }
 
 #[test]
+fn tensor_fill_declines_record_elements_but_keeps_scalar_fill_supported() {
+    fn fill_program(types: &mut TypeTable, element: radix_types::TypeId) -> MirProgram {
+        let extent = types.intern_index(IndexExpr::Literal(2));
+        let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
+        let element = MirType::semantic(element);
+        let vacuum = ty(types, Primitive::Vacuum);
+        single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, element)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                None,
+                vacuum,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        })
+    }
+
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let mut record_types = TypeTable::new();
+    let record = record_types.intern(Type::Struct(radix_hir::DefId(42)));
+    let record_program = fill_program(&mut record_types, record);
+    let record_input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &record_program,
+        types: &record_types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: Some(&route),
+    };
+    let refusal = lower_program(&record_input).expect_err("record tensor fill must be refused");
+    assert_eq!(refusal.shape, "tensor fill record element");
+
+    let mut scalar_types = TypeTable::new();
+    let scalar = scalar_types.primitive(Primitive::Numerus);
+    let scalar_program = fill_program(&mut scalar_types, scalar);
+    let scalar_input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &scalar_program,
+        types: &scalar_types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: Some(&route),
+    };
+    let object = lower_program(&scalar_input).expect("scalar tensor fill remains supported");
+    assert!(names(&object, crate::abi::device::TENSOR_FILL.name));
+}
+
+#[test]
 fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     let mut types = TypeTable::new();
     let element_id = types.primitive(Primitive::Fractus);

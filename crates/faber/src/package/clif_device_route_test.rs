@@ -95,3 +95,150 @@ fn jit_device_stats_report_image_entry_sources() {
         Some("integra")
     );
 }
+
+#[test]
+fn record_tensor_field_store_writes_back_owned_rows() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        use radix::module::lexer::{Interner, Span};
+        use radix_mir::{
+            MirBlock, MirBlockId, MirFunction, MirFunctionId, MirLocalId, MirParam, MirParamMode,
+            MirProgram, MirTerminator, MirTerminatorKind, MirValidationContext, ValidatedMir,
+        };
+        use radix_types::{DefId, IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+
+        let mut types = TypeTable::new();
+        let integer16 = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+        let integer8 = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+        let four = types.intern_index(IndexExpr::Literal(4));
+        let array = types.bounded_array(integer8, four);
+        let def = DefId(9812);
+        let record_ty = types.intern(Type::Struct(def));
+        let two = types.intern_index(IndexExpr::Literal(2));
+        let tensor_type = types.intern(Type::Tensor(record_ty, two));
+        let void = types.primitive(Primitive::Vacuum);
+        let mut interner = Interner::new();
+        let n = interner.intern("n");
+        let values = interner.intern("values");
+        let mut context = MirValidationContext::new(&types);
+        context.struct_fields.insert(
+            def,
+            handroll::FxHashMap::from_iter([
+                (n, MirType::semantic(integer16)),
+                (values, MirType::semantic(array)),
+            ]),
+        );
+        context.struct_field_order.insert(def, vec![n, values]);
+        let function = MirFunctionId(0);
+        let program = MirProgram {
+            functions: vec![MirFunction {
+                id: function,
+                source: None,
+                name: None,
+                params: vec![MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: MirType::semantic(tensor_type),
+                    mode: MirParamMode::Owned,
+                    span: Span::default(),
+                }],
+                locals: vec![],
+                temps: vec![],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(None),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                }],
+                return_ty: MirType::semantic(void),
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
+                span: Span::default(),
+            }],
+        };
+        let validated = ValidatedMir::new(program, context).expect("valid record tensor MIR");
+        let (record_layouts, record_cells) = record_tensor_specs(&validated, &interner);
+        assert!(
+            record_layouts.contains_key(&record_ty),
+            "record layout metadata was not resolved"
+        );
+        assert!(
+            record_cells.contains_key(&def),
+            "record cell schema was not resolved"
+        );
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("record-tensor-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        BRIDGE.with(|bridge| {
+            let mut bridge = bridge.borrow_mut();
+            let state = bridge.as_mut().expect("bridge installed");
+            state.value_specs.record_layouts = record_layouts;
+            state.value_specs.record_cells = record_cells;
+        });
+
+        let bytes = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let row0 = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let row1 = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        unsafe {
+            for byte in [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7, 8] {
+                push_cell(arena, bytes, abi::TAG_INT as i32, byte);
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 2);
+            push_cell(arena, row0, abi::TAG_INT as i32, 0);
+            push_cell(arena, row1, abi::TAG_INT as i32, 1);
+            let tensor = tensor_from_record_bytes(arena, bytes, shape, i64::from(record_ty.0));
+            assert_ne!(tensor, 0);
+            let record_handle = tensor_get(arena, tensor, row1);
+            let record = record_handle as *mut faber_rt_clif::Record;
+            let name = text_cell(b"n") as *const u8;
+            faber_rt_clif::__faber_clif_v1_record_set(
+                arena,
+                record,
+                0,
+                name,
+                abi::TAG_INT as i32,
+                99,
+            );
+            tensor_set(arena, tensor, row1, abi::TAG_STRUCT as i32, record_handle);
+            let updated = tensor_get(arena, tensor, row1) as *mut faber_rt_clif::Record;
+            assert_eq!(
+                faber_rt_clif::__faber_clif_v1_record_get(arena, updated, 0),
+                99
+            );
+            let array_bits = faber_rt_clif::__faber_clif_v1_record_get(arena, updated, 1);
+            let array_values = list_cells(arena, array_bits as *mut List)
+                .into_iter()
+                .map(|(_, bits)| bits)
+                .collect::<Vec<_>>();
+            assert_eq!(array_values, [5, 6, 7, 8]);
+            let untouched = tensor_get(arena, tensor, row0) as *mut faber_rt_clif::Record;
+            assert_eq!(
+                faber_rt_clif::__faber_clif_v1_record_get(arena, untouched, 0),
+                1
+            );
+
+            let short = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            for byte in [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7] {
+                push_cell(arena, short, abi::TAG_INT as i32, byte);
+            }
+            assert_eq!(
+                tensor_from_record_bytes(arena, short, shape, i64::from(record_ty.0)),
+                0
+            );
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

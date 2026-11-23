@@ -4,8 +4,8 @@ use super::{
     MirLiftOp, MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection,
     MirRuntimeCall, MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol,
     Type, TypeId, TypeTable, Value, abi, convert, dense_vector_lanes, lift,
-    optional_tensor_kind_code, rep_of, resolve, tensor_kind_code, tensor_store_kind_code,
-    trap_text, types,
+    optional_tensor_kind_code, record_tensor_kind_code, rep_of, resolve, tensor_kind_code,
+    tensor_store_kind_code, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -2988,6 +2988,9 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::not_yet("tensor fill broadcast or vector element"));
                 }
                 let element = self.tensor_element_type(receiver)?;
+                if record_tensor_kind_code(self.state.input.types, element).is_some() {
+                    return Err(Decline::not_yet("tensor fill record element"));
+                }
                 let element_ty = MirType::semantic(element);
                 let (value, rep) = self.element_operand(fill, element_ty)?;
                 let (tag, bits) =
