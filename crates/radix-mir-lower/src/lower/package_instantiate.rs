@@ -1240,8 +1240,8 @@ impl PackageInstantiate<'_> {
             if !is_hidden_formal {
                 continue;
             }
-            let carrier = match size_args.get(index) {
-                Some(argument) => match self.explicit_size_of(*argument)? {
+            let carrier = if let Some(argument) = size_args.get(index) {
+                match self.explicit_size_of(*argument)? {
                     radix_types::ExplicitSize::Natural(value) => {
                         MirOperand::Constant(radix_mir::MirConstant::Int(i64::try_from(value).ok()?))
                     }
@@ -1268,16 +1268,15 @@ impl PackageInstantiate<'_> {
                             })?;
                         MirOperand::Place(MirPlace::local(local))
                     }
-                },
-                None => {
-                    let Some(bound) = shape_bindings.get(&param.name).copied() else {
-                        continue;
-                    };
-                    let Some(value) = super::monomorphize::literal_size_product(self.types, bound) else {
-                        continue;
-                    };
-                    MirOperand::Constant(radix_mir::MirConstant::Int(i64::try_from(value).ok()?))
                 }
+            } else {
+                let Some(bound) = shape_bindings.get(&param.name).copied() else {
+                    continue;
+                };
+                let Some(value) = super::monomorphize::literal_size_product(self.types, bound) else {
+                    continue;
+                };
+                MirOperand::Constant(radix_mir::MirConstant::Int(i64::try_from(value).ok()?))
             };
             carriers.push((*parameter, carrier));
         }

@@ -1,5 +1,5 @@
 //! Collection receiver methods: tensor `limes` and rope, list elementwise,
-//! negation and `ordina`, glyph products and collection ops, vector outer product, and SiLU.
+//! negation and `ordina`, glyph products and collection ops, vector outer product, and `SiLU`.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;

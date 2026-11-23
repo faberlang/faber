@@ -124,13 +124,13 @@ impl FunctionBuilder<'_> {
                 );
                 let receiver = self.lower_expr_value(sink)?;
                 let item = self.lower_expr_value(item)?;
-                return self.lower_dying_failable_call(
+                return Some(self.lower_dying_failable_call(
                     MirCallee::Function(helper),
                     vec![receiver, item],
                     vacuum,
                     textus,
                     span,
-                );
+                ));
             }
             Type::BoundedArray { .. } => {
                 let receiver_ty = MirType::semantic(self.method_receiver_payload_id(sink_ty));
@@ -139,13 +139,13 @@ impl FunctionBuilder<'_> {
                 let helper = self.push_bounded_append_helper(receiver_ty, item_ty, vacuum, textus, span);
                 let receiver = self.lower_expr_value(sink)?;
                 let item = self.lower_expr_value(item)?;
-                return self.lower_dying_failable_call(
+                return Some(self.lower_dying_failable_call(
                     MirCallee::Function(helper),
                     vec![receiver, item],
                     vacuum,
                     textus,
                     span,
-                );
+                ));
             }
             _ => {}
         }
@@ -181,7 +181,7 @@ impl FunctionBuilder<'_> {
         let receiver = self.lower_expr_value(sink)?;
         let item = self.lower_expr_value(item)?;
         let call_ty = self.expr_ty(expr)?;
-        self.lower_dying_failable_call(MirCallee::definition(def_id), vec![receiver, item], call_ty, err_ty, span)
+        Some(self.lower_dying_failable_call(MirCallee::definition(def_id), vec![receiver, item], call_ty, err_ty, span))
     }
 
     /// Install a deeper raw-error trap around a call so its failure panics, not an enclosing
@@ -196,7 +196,7 @@ impl FunctionBuilder<'_> {
         ty: MirType,
         err_ty: MirType,
         span: Span,
-    ) -> Option<MirOperand> {
+    ) -> MirOperand {
         let error_temp = self.push_temp(err_ty, span);
         let fail_block = self.fresh_block(span);
         let join = self.fresh_block(span);
@@ -227,7 +227,7 @@ impl FunctionBuilder<'_> {
         } else {
             self.seal_unreachable(join, span);
         }
-        Some(MirOperand::Constant(MirConstant::Unit))
+        MirOperand::Constant(MirConstant::Unit)
     }
 
     /// End this path with a panic carrying the failure operand, followed by `Unreachable`.

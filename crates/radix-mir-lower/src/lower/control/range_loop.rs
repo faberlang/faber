@@ -579,15 +579,16 @@ impl FunctionBuilder<'_> {
     ) -> RangeFacts {
         let step = match step {
             None => StepFact::Default,
-            Some(step) => radix_semantic::passes::const_int_value(step)
-                .map(StepFact::Literal)
-                .unwrap_or_else(|| {
+            Some(step) => radix_semantic::passes::const_int_value(step).map_or_else(
+                || {
                     if self.lane_positive_size_parameter(step) {
                         StepFact::ProvenPositive
                     } else {
                         StepFact::Unknown
                     }
-                }),
+                },
+                StepFact::Literal,
+            ),
         };
         let ascends = match (
             radix_semantic::passes::const_int_value(start),
@@ -619,7 +620,7 @@ impl FunctionBuilder<'_> {
                     return parameter.is_some_and(|parameter| self.lane_positive_size_params.contains(&parameter));
                 }
                 HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Conversio { source: operand, .. } => {
-                    source = operand
+                    source = operand;
                 }
                 _ => return false,
             }
@@ -1137,6 +1138,7 @@ impl RangeFacts {
 
 /// One walk's condition block and its two successors, for
 /// `FunctionBuilder::lower_range_admission`.
+#[derive(Clone, Copy)]
 pub(super) struct RangeAdmission {
     pub(super) cond_id: MirBlockId,
     pub(super) index: MirLocalId,

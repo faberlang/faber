@@ -86,7 +86,7 @@ impl FunctionBuilder<'_> {
             None => (None, Vec::new()),
         };
         let grouped_scalar_op = group.is_some() && matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
-        if !filum_reduce_result_form(&self.types, result_ty, form, grouped_scalar_op) {
+        if !filum_reduce_result_form(self.types, result_ty, form, grouped_scalar_op) {
             self.errors
                 .push(MirError::not_yet(expr.span, "filum reduce before numeric scalar MIR lowering"));
             return None;

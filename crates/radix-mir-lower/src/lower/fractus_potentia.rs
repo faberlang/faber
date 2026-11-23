@@ -328,23 +328,23 @@ impl FunctionBuilder<'_> {
         } else {
             ty
         };
-        let calculation_a = if widened {
+        let widened_base = if widened {
             self.pow_convert(a.clone(), ty, calculation_ty, span)
         } else {
             a
         };
-        let calculation_y = if widened {
+        let widened_exponent = if widened {
             self.pow_convert(y.clone(), ty, calculation_ty, span)
         } else {
             y
         };
 
         let log = self.assign_temp(
-            MirValueKind::Unary { op: MirUnOp::Log, operand: calculation_a },
+            MirValueKind::Unary { op: MirUnOp::Log, operand: widened_base },
             calculation_ty,
             span,
         );
-        let t = self.binary_temp(MirBinOp::Mul, calculation_y, log, calculation_ty, span);
+        let t = self.binary_temp(MirBinOp::Mul, widened_exponent, log, calculation_ty, span);
         let direct = self.fresh_block(span);
         let large = self.fresh_block(span);
         let split = self.fresh_block(span);

@@ -179,7 +179,7 @@ impl FunctionBuilder<'_> {
             }
         };
         let first = selection.expression;
-        let returned_reduction = self.returned_ungrouped_reduction(body, first);
+        let returned_reduction = Self::returned_ungrouped_reduction(body, first);
         if self.returned_reduction_has_no_grid_form(first, returned_reduction, role) {
             return;
         }
@@ -210,7 +210,7 @@ impl FunctionBuilder<'_> {
     ///
     /// A grouped reduction and a reduction that is stored rather than returned are not judged
     /// here.
-    fn returned_ungrouped_reduction(&self, body: &HirBlock, region: &HirExpression) -> bool {
+    fn returned_ungrouped_reduction(body: &HirBlock, region: &HirExpression) -> bool {
         use radix_hir::HirStatementKind;
         let returned = body
             .statements

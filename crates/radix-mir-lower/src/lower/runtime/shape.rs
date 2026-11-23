@@ -545,7 +545,7 @@ fn tensor_field_axis_parameter(types: &TypeTable, mut ty: TypeId, axis: u32) -> 
             Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
             Type::Tensor(_, shape) => {
                 let index = match types.get_index(*shape) {
-                    IndexExpr::Tuple(axes) => *axes.get(usize::try_from(axis).ok()?)?,
+                    IndexExpr::Tuple(members) => *members.get(usize::try_from(axis).ok()?)?,
                     _ if axis == 0 => *shape,
                     _ => return None,
                 };
