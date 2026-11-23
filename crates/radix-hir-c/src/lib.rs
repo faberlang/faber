@@ -631,6 +631,9 @@ impl CCodegen<'_> {
             radix_codegen_shared::unsupported::Target::HirC,
             |expr| c_supports_shaped_lift(types, self.names.interner(), expr),
         )?;
+        // Boxing a captured `mut` local changes its declaration, so the decision is made
+        // before any body (and therefore any declaration) is emitted.
+        let captured_cells = closure::closure_captured_defs(hir);
         Emitter {
             names: &self.names,
             types,
@@ -671,6 +674,7 @@ impl CCodegen<'_> {
             thunks: Vec::new(),
             thunk_names: FxHashMap::default(),
             mutable_defs: FxHashSet::default(),
+            captured_cells,
             text_literals: Vec::new(),
             text_literal_index: FxHashMap::default(),
             modular_mode: crate::expr::ModularMode::PreserveWide,
@@ -787,10 +791,10 @@ pub(crate) struct Emitter<'a> {
     variants: FxHashMap<DefId, (DefId, usize)>,
     /// Enumerations whose structural equality function was asked for.
     equals: Vec<DefId>,
-    /// `ref`/`mut` scalar parameters: the C storage is a pointer to the
-    /// caller's cell, so a body read and a body store go through it, and a
-    /// matching call-site marker passes the caller's address. Definition ids
-    /// are unique, so the set never needs clearing.
+    /// `ref`/`mut` scalar parameters and arena-boxed captured bindings: the C
+    /// storage is a pointer to the cell, so a body read and a body store go
+    /// through it, and a matching call-site marker passes the caller's address.
+    /// Definition ids are unique, so the set never needs clearing.
     ref_params: FxHashSet<DefId>,
     /// Non-capturing closures discovered while writing bodies, each waiting for
     /// its synthesized top-level C function (`closure::PendingClosure`).
@@ -799,9 +803,13 @@ pub(crate) struct Emitter<'a> {
     thunks: Vec<(String, String)>,
     /// The thunk already synthesized for each named function used as a value.
     thunk_names: FxHashMap<DefId, String>,
-    /// Locals declared `mut`: a closure copies its captures, so it refuses these. Definition ids
-    /// are unique, so the set never needs clearing.
+    /// Locals declared `mut`: a closure only shares these through an arena cell, so the
+    /// unconverted mutable capture (a loop binder) is refused. Definition ids are unique,
+    /// so the set never needs clearing.
     mutable_defs: FxHashSet<DefId>,
+    /// `mut` locals some closure captures, collected before any body is emitted. Their C
+    /// declaration is an arena-allocated pointer cell and they join `ref_params`.
+    captured_cells: FxHashSet<DefId>,
     /// Text literals interned as they are met: the escaped C source, the
     /// byte count, and the code-point count of each.
     text_literals: Vec<(String, i64, i64)>,

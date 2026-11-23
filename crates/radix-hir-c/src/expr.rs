@@ -429,11 +429,10 @@ impl Emitter<'_> {
                 let HirExpressionKind::Path(def_id) = &target.kind else {
                     return Ok(value);
                 };
-                let Some(local) = self.locals.get(def_id) else {
+                let Some((name, class)) = self.local_place(*def_id) else {
                     // The enclosing declaration binds it; no store here.
                     return Ok(value);
                 };
-                let (name, class) = (local.name.clone(), local.ty);
                 let value = self.settle(value, class)?;
                 if value.value != Value::from(class) {
                     return Err(unsupported("value stored without a store check"));
@@ -1569,10 +1568,7 @@ impl Emitter<'_> {
             return Err(not_yet("call through a value"));
         };
         // A call through a function-value local is an indirect call.
-        if let Some(local) = self.locals.get(def_id)
-            && let Ty::Func(id) = local.ty
-        {
-            let name = local.name.clone();
+        if let Some((name, Ty::Func(id))) = self.local_place(*def_id) {
             return self.call_function_value(&name, id, args);
         }
         if self.variant(*def_id).is_some() {
@@ -2753,31 +2749,35 @@ impl Emitter<'_> {
     }
 
     /// Read a registered local, parameter, module constant, or unit enumeration variant.
-    /// Scalar borrowing parameters are dereferenced; known immutable integer constants
-    /// retain their fold fact. Function paths are handled separately by `path_expression`.
-    /// An optional read here keeps the optional cell representation; only `path_expression`
-    /// applies guard-based payload narrowing. Reading records no support requirements.
+    /// Scalar borrowing parameters and arena-boxed captured bindings are dereferenced;
+    /// known immutable integer constants retain their fold fact. Function paths are handled
+    /// separately by `path_expression`. An optional read here keeps the optional cell
+    /// representation; only `path_expression` applies guard-based payload narrowing. Reading
+    /// records no support requirements.
     ///
     /// # Errors
     /// Rejects definitions absent from both local and unit-variant tables.
     pub(crate) fn path(&self, def_id: radix_hir::DefId) -> Result<Operand, CodegenError> {
-        match self.locals.get(&def_id) {
-            Some(local) => {
-                // A `ref`/`mut` scalar parameter is a pointer to the caller's
-                // cell; a read goes through it.
-                let cell = if self.ref_params.contains(&def_id) {
-                    format!("(*{})", local.name)
-                } else {
-                    local.name.clone()
-                };
-                let mut operand = Self::cell_read(&cell, local.ty);
-                operand.constant = local.constant;
-                Ok(operand)
-            }
-            None => self
-                .unit_variant(def_id)
-                .ok_or_else(|| not_yet("reference to a name that is not a local")),
+        if let Some((cell, ty)) = self.local_place(def_id) {
+            let mut operand = Self::cell_read(&cell, ty);
+            operand.constant = self.locals.get(&def_id).and_then(|local| local.constant);
+            return Ok(operand);
         }
+        self.unit_variant(def_id)
+            .ok_or_else(|| not_yet("reference to a name that is not a local"))
+    }
+
+    /// The C place for a registered local: `(*name)` when its storage is a pointer to the
+    /// cell (a scalar `ref`/`mut` parameter or an arena-boxed captured binding), else the
+    /// name itself. Returns `None` for a definition that is not a registered local.
+    pub(crate) fn local_place(&self, def_id: radix_hir::DefId) -> Option<(String, Ty)> {
+        let local = self.locals.get(&def_id)?;
+        let place = if self.ref_params.contains(&def_id) {
+            format!("(*{})", local.name)
+        } else {
+            local.name.clone()
+        };
+        Some((place, local.ty))
     }
 
     /// A read of a cell of class `ty`, written `cell` in C. A sized integer

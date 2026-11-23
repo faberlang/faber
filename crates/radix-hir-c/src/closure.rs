@@ -19,8 +19,10 @@
 //! takes the hidden arena (when enabled), then the environment, then the source parameters.
 //! A closure that reads enclosing immutable bindings copies them, at creation, into an
 //! arena-allocated environment struct; its body starts by copying them back into locals of the same
-//! names, so the body is emitted exactly as if it had declared them. A closure over a mutable binding
-//! or a reference parameter is refused by name, since copying would diverge from a shared cell.
+//! names, so the body is emitted exactly as if it had declared them. A `mut` local that some closure
+//! captures is arena-boxed before its declaration is written, and the closure captures that pointer
+//! cell, so an escaping closure keeps the binding alive and every write aliases it. A captured
+//! mutable loop binder or reference parameter is refused by name, since there is no cell to share.
 //! A named function used as a value goes through a thunk that takes and ignores the environment.
 //! Missing types and unsupported parameter, result, or body forms return `CodegenError`.
 //! A successful queue operation establishes a representable signature and passes the reference
@@ -40,8 +42,8 @@ use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
-    DefId, HirExpression, HirExpressionKind, HirLocal, HirParam, HirParamMode, HirStatement,
-    HirStatementKind,
+    DefId, HirExpression, HirExpressionKind, HirLocal, HirModule, HirParam, HirParamMode,
+    HirStatement, HirStatementKind,
 };
 
 /// Owned inputs for one deferred file-scope function definition.
@@ -83,6 +85,70 @@ pub(crate) struct Capture {
     pub(crate) ty: Ty,
     /// Folded value of an immutable integer, kept so the body folds as the enclosing code does.
     pub(crate) constant: Option<i128>,
+    /// Whether the environment field holds the pointer to the enclosing binding's arena cell
+    /// rather than a copy of its value. A by-cell capture is shared with the enclosing code.
+    pub(crate) by_cell: bool,
+}
+
+/// Collect the `mut` locals that any closure in the module captures.
+///
+/// Boxing a captured binding changes its declaration into an arena-allocated pointer cell, and C
+/// needs that decision before the declaration is written: a declaration at the top of the
+/// enclosing body cannot be revisited when a later closure expression turns out to capture it.
+/// This pre-scan runs [`FreeVars`] over each `Clausura`'s parameters and body, keeps
+/// `referenced − declared` definitions that name a `mut` local, and keeps walking so a nested
+/// closure contributes its own captures. Loop binders are not `HirLocal` declarations and so
+/// never enter this set; a captured reference parameter is refused where the capture is emitted.
+pub(crate) fn closure_captured_defs(hir: &HirModule) -> FxHashSet<DefId> {
+    let mut mutables = MutableLocals::default();
+    mutables.visit_program(hir);
+    let mut captures = CapturedLocals {
+        mutables: &mutables.defs,
+        defs: FxHashSet::default(),
+    };
+    captures.visit_program(hir);
+    captures.defs
+}
+
+/// `mut` local declarations anywhere in the module, with no scope tracking.
+#[derive(Default)]
+struct MutableLocals {
+    defs: FxHashSet<DefId>,
+}
+
+impl HirVisitor for MutableLocals {
+    /// Record a mutable declaration before walking its initializer.
+    fn visit_local(&mut self, local: &HirLocal) {
+        if local.mutable {
+            self.defs.insert(local.def_id);
+        }
+        walk_local(self, local);
+    }
+}
+
+/// Per-closure free variable sets restricted to the module's mutable locals.
+struct CapturedLocals<'a> {
+    mutables: &'a FxHashSet<DefId>,
+    defs: FxHashSet<DefId>,
+}
+
+impl HirVisitor for CapturedLocals<'_> {
+    /// Collect one closure's captures, then keep walking so nested closures are seen too.
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Clausura(params, _, _, body) = &expr.kind {
+            let mut free = FreeVars::default();
+            for param in params {
+                free.declared.insert(param.def_id);
+            }
+            free.visit_expr(body);
+            for def_id in &free.referenced {
+                if !free.declared.contains(def_id) && self.mutables.contains(def_id) {
+                    self.defs.insert(*def_id);
+                }
+            }
+        }
+        walk_expr(self, expr);
+    }
 }
 
 impl Emitter<'_> {
@@ -260,9 +326,11 @@ impl Emitter<'_> {
     /// that resolves to a binding of the enclosing code is a capture. Bindings the walk does not
     /// see declared but that are not enclosing locals (loop variables inside the body, for
     /// instance) resolve to nothing here and are left to the body's own emission.
+    /// A `mut` local the pre-scan boxed, and a cell a nested closure already inherited,
+    /// are captured by pointer (`Capture::by_cell`), never copied.
     ///
     /// # Errors
-    /// Rejects a captured mutable binding or reference parameter by name.
+    /// Rejects a captured mutable loop binder, or a reference parameter, by name.
     fn closure_captures(
         &self,
         params: &[HirParam],
@@ -287,17 +355,24 @@ impl Emitter<'_> {
             let Some(local) = self.locals.get(&def_id) else {
                 continue;
             };
-            if self.mutable_defs.contains(&def_id) {
-                return Err(not_yet("closure capturing a mutable binding"));
-            }
-            if self.ref_params.contains(&def_id) {
-                return Err(not_yet("closure capturing a reference parameter"));
+            // A boxed `mut` local, or a cell a nested closure already inherited as a
+            // pointer, is shared: the environment takes the pointer, never a copy.
+            let by_cell = self.captured_cells.contains(&def_id)
+                || (self.mutable_defs.contains(&def_id) && self.ref_params.contains(&def_id));
+            if !by_cell {
+                if self.mutable_defs.contains(&def_id) {
+                    return Err(not_yet("closure capturing a mutable binding"));
+                }
+                if self.ref_params.contains(&def_id) {
+                    return Err(not_yet("closure capturing a reference parameter"));
+                }
             }
             captures.push(Capture {
                 def_id,
                 name: local.name.clone(),
                 ty: local.ty,
-                constant: local.constant,
+                constant: if by_cell { None } else { local.constant },
+                by_cell,
             });
         }
         Ok(captures)
@@ -454,14 +529,23 @@ impl Emitter<'_> {
         for (index, capture) in pending.captures.iter().enumerate() {
             self.need_class(capture.ty);
             let name = self.scope.claim(&capture.name);
-            env_struct.push_str(&format!(
-                "    {};\n",
-                self.declare(capture.ty, &format!("c{index}"), true)?
-            ));
-            env_prelude.push_str(&format!(
-                "    {} = faber_e->c{index};\n",
-                self.declare(capture.ty, &name, false)?
-            ));
+            // A by-cell capture stores the pointer to the enclosing cell, so the field and the
+            // prelude local are both `T *` and body reads go through the pointer.
+            if capture.by_cell {
+                self.ref_params.insert(capture.def_id);
+                let c_type = self.c_type(capture.ty)?;
+                env_struct.push_str(&format!("    {c_type} *c{index};\n"));
+                env_prelude.push_str(&format!("    {c_type} *{name} = faber_e->c{index};\n"));
+            } else {
+                env_struct.push_str(&format!(
+                    "    {};\n",
+                    self.declare(capture.ty, &format!("c{index}"), true)?
+                ));
+                env_prelude.push_str(&format!(
+                    "    {} = faber_e->c{index};\n",
+                    self.declare(capture.ty, &name, false)?
+                ));
+            }
             names.push(name.clone());
             self.locals.insert(
                 capture.def_id,

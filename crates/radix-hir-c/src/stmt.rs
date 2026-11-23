@@ -272,9 +272,23 @@ impl Emitter<'_> {
             };
             let raw = self.names.resolve_symbol(local.name);
             let name = self.scope.claim(&prefixed_binding_name(kind, raw));
-            let line = format!("{};", self.declare(class, &name, true)?);
+            // A captured `mut` local is an arena cell, so an escaping closure keeps it
+            // alive and every read and store goes through the pointer.
+            let cell = self.captured_cells.contains(&local.def_id);
+            let line = if cell {
+                self.support.need(Helper::Arena);
+                let c_type = self
+                    .c_type(class)
+                    .map_err(|_| not_yet("closure capturing a mutable binding of this class"))?;
+                format!("{c_type} *{name} = faber_alloc(faber_a, sizeof *{name});")
+            } else {
+                format!("{};", self.declare(class, &name, true)?)
+            };
             self.line(out, &line);
             self.mutable_defs.insert(local.def_id);
+            if cell {
+                self.ref_params.insert(local.def_id);
+            }
             self.locals.insert(
                 local.def_id,
                 Local {
@@ -305,14 +319,30 @@ impl Emitter<'_> {
         };
         let raw = self.names.resolve_symbol(local.name);
         let name = self.scope.claim(&prefixed_binding_name(kind, raw));
-        let line = format!(
-            "{} = {};",
-            self.declare(class, &name, local.mutable)?,
-            value.text
-        );
+        // A captured `mut` local is an arena cell, declared and then stored through.
+        let cell = local.mutable && self.captured_cells.contains(&local.def_id);
+        let line = if cell {
+            self.support.need(Helper::Arena);
+            let c_type = self
+                .c_type(class)
+                .map_err(|_| not_yet("closure capturing a mutable binding of this class"))?;
+            format!(
+                "{c_type} *{name} = faber_alloc(faber_a, sizeof *{name}); *{name} = {};",
+                value.text
+            )
+        } else {
+            format!(
+                "{} = {};",
+                self.declare(class, &name, local.mutable)?,
+                value.text
+            )
+        };
         self.line(out, &line);
         if local.mutable {
             self.mutable_defs.insert(local.def_id);
+            if cell {
+                self.ref_params.insert(local.def_id);
+            }
         }
         let constant = if local.mutable { None } else { value.constant };
         self.locals.insert(
@@ -828,8 +858,9 @@ impl Emitter<'_> {
     /// Bare/sized integers use exact arithmetic and checked storage; modular and
     /// saturating words use wide arithmetic followed by their own store policy.
     /// Other places and noninteger classes are refused instead of using C `++`.
-    /// The recorded local identifier is used directly; unlike `assign`, this path
-    /// does not dereference scalar reference parameters or check mutability itself.
+    /// The place comes from `local_place`, so a scalar reference parameter and a captured
+    /// binding's arena cell are written through their pointer; unlike `assign`, this path
+    /// does not check mutability itself.
     fn inc_dec(
         &mut self,
         out: &mut String,
@@ -840,17 +871,16 @@ impl Emitter<'_> {
                 "increment or decrement of a place that is not a local",
             ));
         };
-        let Some(local) = self.locals.get(def_id) else {
+        let Some((name, class)) = self.local_place(*def_id) else {
             return Err(not_yet(
                 "increment or decrement of a name that is not a local",
             ));
         };
-        let name = local.name.clone();
         let Ok(written) = self.names.resolve_def(*def_id) else {
             return Err(unsupported("increment of a name the catalog does not hold"));
         };
         let inc = inc_dec.op == radix_hir::HirIncDecOp::Inc;
-        match local.ty {
+        match class {
             Ty::Int => {
                 let (helper, call) = if inc {
                     (Helper::Add, "faber_add")
@@ -885,7 +915,7 @@ impl Emitter<'_> {
                 } else {
                     "faber_sub_wide"
                 };
-                let kind = if matches!(local.ty, Ty::Modular(_)) {
+                let kind = if matches!(class, Ty::Modular(_)) {
                     "wrapping"
                 } else {
                     "saturating"
@@ -1852,19 +1882,14 @@ impl Emitter<'_> {
         let HirExpressionKind::Path(def_id) = &place.kind else {
             return Err(not_yet("assignment to a place that is not a local"));
         };
-        let Some(local) = self.locals.get(def_id) else {
+        let Some((name, class)) = self.local_place(*def_id) else {
             return Err(not_yet("assignment to a name that is not a local"));
         };
-        let (name, class) = (local.name.clone(), local.ty);
         let value = self.expr(value)?;
         let value = self.store_value(value, class)?;
-        // A `ref`/`mut` scalar parameter stores through the caller's pointer.
-        let target = if self.ref_params.contains(def_id) {
-            format!("(*{name})")
-        } else {
-            name
-        };
-        self.line(out, &format!("{target} = {};", value.text));
+        // `local_place` already dereferences a `ref`/`mut` scalar parameter or a
+        // captured binding's arena cell, so the store goes to the caller's cell.
+        self.line(out, &format!("{name} = {};", value.text));
         Ok(())
     }
 
@@ -1890,20 +1915,14 @@ impl Emitter<'_> {
                 "conversion assignment to a place that is not a local",
             ));
         };
-        let Some(local) = self.locals.get(def_id) else {
+        let Some((name, class)) = self.local_place(*def_id) else {
             return Err(not_yet("assignment to a name that is not a local"));
         };
-        let (name, class) = (local.name.clone(), local.ty);
         let value = self.settle(value, class)?;
         if value.value != Value::from(class) {
             return Err(unsupported("value stored without a store check"));
         }
-        let target = if self.ref_params.contains(def_id) {
-            format!("(*{name})")
-        } else {
-            name
-        };
-        self.line(out, &format!("{target} = {};", value.text));
+        self.line(out, &format!("{name} = {};", value.text));
         Ok(())
     }
 

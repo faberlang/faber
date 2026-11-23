@@ -1,6 +1,7 @@
 //! Closures: a synthesized top-level function per closure, whose value is a `faber_fn`
 //! (code plus environment). A closure over immutable enclosing bindings copies them into an
-//! environment; one over a mutable binding is refused by name.
+//! environment; a closure over a `mut` local shares an arena-boxed cell, while a captured loop
+//! binder or reference parameter is refused by name.
 
 use crate::test_support::{emitted, program, rejected, run_c};
 
@@ -54,12 +55,81 @@ fn a_composed_closure_captures_both_function_values() {
 }
 
 #[test]
-fn a_closure_over_a_mutable_binding_is_refused_by_name() {
+fn an_outer_write_to_a_captured_cell_is_seen_inside() {
+    let source = "main {\n    mut int n ← 1\n    let () → int peek ← () → int ∴ n\n    n ← 5\n    print peek()\n}";
+    let code = program("outer-write-cell.fab", &crate::test_support::inline(source));
+    assert!(
+        code.contains("int64_t *l_n = faber_alloc(faber_a, sizeof *l_n);"),
+        "{code}"
+    );
+    assert_eq!(run_c(source), "5\n");
+}
+
+#[test]
+fn a_write_to_a_captured_cell_is_seen_outside() {
+    let source = "main {\n    mut int n ← 0\n    let () → void bump ← () → void ∴ do {\n        n ← n + 1\n    }\n    bump()\n    bump()\n    print n\n}";
+    assert_eq!(run_c(source), "2\n");
+}
+
+#[test]
+fn an_escaping_counter_keeps_its_cell_alive() {
+    let source = "fn counter() → () → int {\n    mut int c ← 0\n    return () → int ∴ do {\n        c ← c + 1\n        return c\n    }\n}\nmain {\n    let () → int k ← counter()\n    let () → int j ← counter()\n    print k()\n    print k()\n    print j()\n}";
+    assert_eq!(run_c(source), "1\n2\n1\n");
+}
+
+#[test]
+fn a_captured_cell_passes_as_a_mut_argument() {
+    let source = "fn add_one(mut int n) → void {\n    n ← n + 1\n}\nmain {\n    mut int total ← 10\n    let () → int step ← () → int ∴ do {\n        add_one(mut total)\n        return total\n    }\n    print step()\n    print step()\n    print total\n}";
+    assert_eq!(run_c(source), "11\n12\n12\n");
+}
+
+#[test]
+fn a_captured_genus_cell_keeps_its_field_writes() {
+    let source = "class Counter {\n    mut int n\n}\nmain {\n    mut Counter c ← Counter { n = 0 }\n    let () → int bump ← () → int ∴ do {\n        c.n ← c.n + 1\n        return c.n\n    }\n    print bump()\n    print bump()\n    print c.n\n}";
+    assert_eq!(run_c(source), "1\n2\n2\n");
+}
+
+#[test]
+fn a_nested_closure_shares_the_same_cell() {
+    let source = "main {\n    mut int n ← 1\n    let () → int step ← () → int ∴ do {\n        let () → void bump ← () → void ∴ do {\n            n ← n + 1\n        }\n        bump()\n        return n\n    }\n    print step()\n    print step()\n    print n\n}";
+    assert_eq!(run_c(source), "2\n3\n3\n");
+}
+
+#[test]
+fn an_increment_of_a_captured_cell_writes_through_the_pointer() {
+    let source = "main {\n    mut int n ← 0\n    let () → void up ← () → void ∴ do {\n        n↑\n    }\n    up()\n    print n\n}";
+    assert_eq!(run_c(source), "1\n");
+}
+
+#[test]
+fn two_closures_share_one_captured_cell() {
+    let source = "main {\n    mut int n ← 0\n    let () → void up ← () → void ∴ do {\n        n ← n + 1\n    }\n    let () → int read ← () → int ∴ n\n    up()\n    up()\n    print read()\n}";
+    assert_eq!(run_c(source), "2\n");
+}
+
+#[test]
+fn a_captured_mutable_list_cell_appends_through_the_pointer() {
+    let source = "main {\n    mut list<int> xs ← []\n    let () → void add ← () → void ∴ do {\n        xs.append(7)\n    }\n    add()\n    add()\n    print xs\n}";
+    assert_eq!(run_c(source), "[7, 7]\n");
+}
+
+#[test]
+fn a_closure_over_a_mutable_loop_binder_is_refused_by_name() {
     assert_eq!(
         rejected(
-            "main {\n    mut int n ← 3\n    let (int) → int add ← int x ∴ x + n\n    n ← 4\n    print add(1)\n}"
+            "main {\n    let list<int> xs ← [1, 2, 3]\n    for from xs let mut x {\n        let (int) → int bump ← int n → int ∴ n + x\n        print bump(10)\n    }\n}"
         ),
         "closure capturing a mutable binding"
+    );
+}
+
+#[test]
+fn a_closure_over_a_reference_parameter_is_refused_by_name() {
+    assert_eq!(
+        rejected(
+            "fn keep(ref int n) → () → void {\n    return () → void ∴ do {\n        print n\n    }\n}\nmain {\n    mut int x ← 1\n    let () → void show ← keep(ref x)\n    show()\n}"
+        ),
+        "closure capturing a reference parameter"
     );
 }
 
