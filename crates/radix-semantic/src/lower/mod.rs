@@ -1479,7 +1479,7 @@ pub fn lower(request: LowerRequest<'_>) -> (LoweredProgram, Vec<LowerError>) {
         &hir,
         &mut presentation,
         &lowerer.local_variant_path_indices,
-        &lowerer.types,
+        lowerer.types,
     );
     (LoweredProgram { hir, presentation }, errors)
 }

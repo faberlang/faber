@@ -1621,8 +1621,6 @@ struct CallableLoweringConfig<'input> {
     error_ty: Option<MirType>,
     parent_function_id: MirFunctionId,
     device_role: Option<MirDeviceRole>,
-    /// Whether the callable is a public kernel entry: one the host can launch as a grid.
-    public_entry: bool,
     /// How this lowering's invocation supplies the grid a returned whole-grid reduction needs.
     lane_role: lane_form::LaneFormRole,
     target: CallableLoweringTarget<'input>,
@@ -1932,15 +1930,7 @@ impl<'a> MirLowerer<'a> {
             returned_grid_reduction,
         } = self.lower_callable_body(
             body_ctx,
-            &CallableLoweringConfig {
-                error_ty,
-                parent_function_id,
-                device_role,
-                public_entry: is_public_entry(annotations, self.interner),
-                lane_role,
-                target,
-                def_id,
-            },
+            &CallableLoweringConfig { error_ty, parent_function_id, device_role, lane_role, target, def_id },
         );
         // A launched body whose grid result is a whole-grid reduction needs a second, sequential
         // lowering for any device caller, because the grid does not compose into another kernel's

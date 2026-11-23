@@ -122,7 +122,6 @@ impl MirLowerer<'_> {
                     error_ty: None,
                     parent_function_id: variant,
                     device_role: Some(MirDeviceRole::Fragment),
-                    public_entry: false,
                     lane_role: lane_form::LaneFormRole::Call,
                     target: CallableLoweringTarget::Function(&variant_body),
                     def_id,
