@@ -133,10 +133,33 @@ impl FunctionBuilder<'_> {
             Some(recovery) => Some(self.lower_conversio_recovery(recovery, expr.span)?),
             None => None,
         };
+        // Explicit runtime conversions have the same recoverable error edge as failable calls.
+        // Give that edge the active capture's checker-selected error type, then let the common
+        // failable-call router choose the innermost trap/handler by lexical depth.
+        if lowered_recovery.is_none()
+            && implicit.is_none()
+            && let Some(trap) = self.take_innermost_trap()
+        {
+            let error_ty = self.conversio_capture_error_ty(&trap, expr.span)?;
+            let param_tys: Vec<MirType> = std::iter::once(conversion_source_ty)
+                .chain(shape.as_ref().map(|(_, ty)| *ty))
+                .collect();
+            let (helper, default_args) =
+                self.push_conversio_helper(&param_tys, target, params, ty, error_ty, &struct_defaults, expr.span)?;
+            let args: Vec<MirOperand> = std::iter::once(source)
+                .chain(shape.map(|(operand, _)| operand))
+                .chain(default_args)
+                .collect();
+            return Some(self.lower_failable_call(MirCallee::Function(helper), args, ty, error_ty, None, expr.span));
+        }
         // Implicit stores trap; only authored conversions take this recoverable handler route.
         if lowered_recovery.is_none()
             && implicit.is_none()
-            && let Some(handler) = self.handlers.last().cloned()
+            && let Some(handler) = self.handlers.last().cloned().filter(|handler| {
+                self.traps
+                    .last()
+                    .is_none_or(|trap| handler.depth > trap.depth)
+            })
         {
             return self.lower_handled_conversio(HandledConversio {
                 source,
@@ -555,6 +578,38 @@ impl FunctionBuilder<'_> {
             self.collect_type_struct_defaults(field_ty, seen, defaults, span)?;
         }
         Some(())
+    }
+
+    /// Resolve the error payload type selected by an active capture boundary.
+    /// Tagged `trap` obtains its thrown slot from the checker-built `trapped<R, T>` carrier;
+    /// raw-error capture uses the destination's declared type.
+    fn conversio_capture_error_ty(&mut self, trap: &TrapContext, span: Span) -> Option<MirType> {
+        let error_ty = match &trap.carrier {
+            TrapCarrier::Tagged { ty, .. } => match self.types.get(ty.semantic_id()) {
+                Type::Applied(_, args) => match args.get(1) {
+                    Some(AppliedArg::Type(error_ty)) => Some(MirType::semantic(*error_ty)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            TrapCarrier::RawError => match trap.destination.base {
+                MirPlaceBase::Local(local) => self
+                    .locals
+                    .iter()
+                    .find(|decl| decl.id == local)
+                    .map(|decl| decl.ty),
+                MirPlaceBase::Temp(temp) => self
+                    .temps
+                    .iter()
+                    .find(|decl| decl.id == temp)
+                    .map(|decl| decl.ty),
+            },
+        };
+        error_ty.or_else(|| {
+            self.errors
+                .push(MirError::missing_type(span, "conversion capture error payload"));
+            None
+        })
     }
 
     /// Call a conversion helper using the selected handler's error place and continuation.

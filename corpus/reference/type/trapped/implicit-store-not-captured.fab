@@ -1,0 +1,26 @@
++++ toml
+term = "trapped explicit conversion"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "additive_expr", "capta_expr"]
+category = "error"
+summary = "An implicit narrowing store remains a fatal trap even inside trap { ... }; it does not enter the recoverable error channel."
+no_expected = "traps-by-design"
+related = ["trapped", "trapping"]
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "does not fit in `i8`"
+
++++ faber
+# An authored `↦` is recoverable by trap; an implicit store is not. The
+# conversion is evaluated only at the declaration store, and trap does not
+# intercept the store's fatal width check.
+main {
+    let tensor<i16, [2]> a ← [100, 100] ↦ tensor<i16, [2]>
+    let _ result ← trap {
+        let ti8[2] stored ← a + a
+        stored
+    }
+    print "unreachable"
+}

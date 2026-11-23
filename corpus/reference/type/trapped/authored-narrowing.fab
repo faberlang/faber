@@ -1,0 +1,74 @@
++++ toml
+term = "trapped explicit narrowing"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "additive_expr", "capta_expr", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "pattern_binding", "literal"]
+category = "error"
+canonical = false
+summary = "Explicit scalar and tensor narrowings inside trap capture failures as thrown and preserve fitting results as returned."
+related = ["trapped", "trapping"]
+locale = "en"
+
++++ faber
+main {
+    let int big ← 200
+    let _ scalar_thrown ← trap {
+        big ↦ i8
+    }
+
+    match scalar_thrown {
+        case returned let value {
+            print "scalar returned"
+        }
+        case thrown let err {
+            print "scalar thrown"
+        }
+    }
+
+    let int small ← 12
+    let _ scalar_returned ← trap {
+        small ↦ i8
+    }
+
+    match scalar_returned {
+        case returned let value {
+            print "scalar returned"
+        }
+        case thrown let err {
+            print "scalar thrown"
+        }
+    }
+
+    let tensor<i16, [2]> wide ← [100, 100] ↦ tensor<i16, [2]>
+    let _ tensor_thrown ← trap {
+        (wide + wide) ↦ tensor<i8, [2]>
+    }
+
+    match tensor_thrown {
+        case returned let value {
+            print "tensor returned"
+        }
+        case thrown let err {
+            print "tensor thrown"
+        }
+    }
+
+    let tensor<i16, [2]> narrow ← [1, 2] ↦ tensor<i16, [2]>
+    let _ tensor_returned ← trap {
+        (narrow + narrow) ↦ tensor<i8, [2]>
+    }
+
+    match tensor_returned {
+        case returned let value {
+            print "tensor returned"
+        }
+        case thrown let err {
+            print "tensor thrown"
+        }
+    }
+}
+
++++ text stdout
+scalar thrown
+scalar returned
+tensor thrown
+tensor returned

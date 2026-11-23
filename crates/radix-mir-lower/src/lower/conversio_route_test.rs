@@ -191,6 +191,94 @@ fn int_to_enum_miss_routes_the_payload_through_the_declared_error_channel() {
     assert!(builder.current_is_open());
 }
 
+/// A failed authored numeric conversion becomes a failable helper whose error type is
+/// the `trapped<R, T>` thrown slot, and its `TryCall` edge writes the tagged error result.
+#[test]
+fn explicit_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
+    let mut types = TypeTable::new();
+    let source_ty = types.primitive(Primitive::Numerus);
+    let target_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8));
+    let error_ty = types.primitive(Primitive::Textus);
+    let trapped_def = DefId(80);
+    let trapped_base = types.intern(Type::Enum(trapped_def));
+    let trapped_ty = types.intern(Type::Applied(
+        trapped_base,
+        vec![
+            radix_types::AppliedArg::Type(target_ty),
+            radix_types::AppliedArg::Type(error_ty),
+        ],
+    ));
+    let thrown_variant = DefId(82);
+    let mut builder = route_builder(&types, &[]);
+    let thrown_field = Symbol(0);
+    builder.context.variant_fields = Arc::new(FxHashMap::from_iter([(thrown_variant, vec![thrown_field])]));
+    builder.capture_depth += 1;
+    let handler_error_place = MirPlace::temp(builder.push_temp(MirType::semantic(error_ty), Span::default()));
+    let handler_error_block = builder.fresh_block(Span::default());
+    builder.handlers.push(HandlerContext {
+        error_place: handler_error_place.clone(),
+        error_ty: MirType::semantic(error_ty),
+        error_block: handler_error_block,
+        resource_locals: Vec::new(),
+        resource_temps: Vec::new(),
+        depth: builder.capture_depth,
+    });
+    let destination = MirPlace::temp(builder.push_temp(MirType::semantic(trapped_ty), Span::default()));
+    let join_block = builder.fresh_block(Span::default());
+    builder.capture_depth += 1;
+    builder.traps.push(TrapContext {
+        destination,
+        join_block,
+        error_paths: false,
+        depth: builder.capture_depth,
+        carrier: TrapCarrier::Tagged { ty: MirType::semantic(trapped_ty), returned_variant: DefId(81), thrown_variant },
+        resource_depth: 0,
+    });
+    let source = typed_shell(HirId(1), source_ty, HirExpressionKind::Literal(HirLiteral::Int(200)));
+    let expr = typed_shell(HirId(2), target_ty, HirExpressionKind::Literal(HirLiteral::Int(0)));
+
+    let result = builder.lower_conversio(&source, target_ty, &[], None, None, &expr);
+
+    assert!(result.is_some(), "the conversion helper call must yield its success result");
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    assert_eq!(builder.synthetic_functions.len(), 1);
+    assert_eq!(builder.synthetic_functions[0].error_ty, Some(MirType::semantic(error_ty)));
+    assert!(
+        builder.blocks.iter().any(|block| {
+            matches!(
+                block.terminator.as_ref().map(|terminator| &terminator.kind),
+                Some(MirTerminatorKind::TryCall { callee: MirCallee::Function(id), .. })
+                    if *id == builder.synthetic_functions[0].id
+            )
+        }),
+        "the conversion helper must use the common recoverable-call edge"
+    );
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Construct { aggregate, .. }
+                        if matches!(aggregate.kind, MirAggregateKind::EnumVariant(variant) if variant == thrown_variant)
+                )
+            }),
+        "the captured error must construct the thrown variant"
+    );
+    assert!(assigned_operands(&builder, &handler_error_place).is_empty());
+    assert!(
+        !builder.blocks.iter().any(|block| {
+            matches!(
+                block.terminator.as_ref().map(|terminator| &terminator.kind),
+                Some(MirTerminatorKind::TryCall { error_block, .. }) if *error_block == handler_error_block
+            )
+        }),
+        "the deeper trap must own the failure rather than the outer handler"
+    );
+}
+
 /// A miss with neither `⊥`, a channel, a handler, nor a trap: the miss edge
 /// panics at runtime with the payload and seals itself unreachable.
 #[test]
