@@ -1510,7 +1510,7 @@ impl Lowerer<'_> {
         // wins in `size_value`.
         let mut local_size_indices: FxHashMap<radix_hir::DefId, IndexId> = FxHashMap::default();
         for scope in local_scopes {
-            for (_, def_id) in scope {
+            for def_id in scope.values() {
                 if size_witness_locals.contains(def_id) {
                     local_size_indices.entry(*def_id).or_insert_with(|| {
                         self.types.intern_index(IndexExpr::Runtime(

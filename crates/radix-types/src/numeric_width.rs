@@ -990,6 +990,10 @@ pub fn lower_ranged_word_with_sizes(
     report: &mut dyn FnMut(WidthLowerIssue),
 ) -> Option<TypeId> {
     use radix_syntax::{GenericArgExpr, RangeBoundExpr, RangeKind};
+    enum End {
+        Literal(RangeEnd),
+        Witness { base: IndexId, offset: i128 },
+    }
     if !has_range_arg(params) {
         return None;
     }
@@ -1029,10 +1033,6 @@ pub fn lower_ranged_word_with_sizes(
         }
         Err(_) => return Some(fail(shape_issue, types)),
     };
-    enum End {
-        Literal(RangeEnd),
-        Witness { base: IndexId, offset: i128 },
-    }
     let mut end = |bound: &RangeBoundExpr| -> Result<End, WidthLowerIssue> {
         match bound {
             RangeBoundExpr::Literal { value, .. } => Ok(End::Literal(RangeEnd::Value(*value))),
