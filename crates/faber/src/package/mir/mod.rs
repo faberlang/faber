@@ -825,6 +825,8 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_values::Host + ?Sized>(
     collect_stats: bool,
 ) -> Result<DeviceSessionRun, DeviceSessionFailure> {
     let device = (opened.device.class(), *opened.device.capabilities());
+    let min_budget_bytes = opened.min_budget_bytes();
+    let partition_count = opened.partition_count();
     let session = radix_device_core::session::DeviceSession::from_opened(opened)
         .map_err(|error| vec![super::host_factory::host_error_diagnostic(&error)])?;
     let admit_ns = elapsed_nanoseconds(admission_started.elapsed())
@@ -838,6 +840,8 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_values::Host + ?Sized>(
         trace_kernels: false,
         device,
         deterministic_kernels: false,
+        min_budget_bytes,
+        partition_count,
     };
     run_package_with_admitted_session(config, input, admitted, host, collect_stats)
 }
@@ -1066,6 +1070,11 @@ pub(crate) struct AdmittedDeviceSession {
         radix_device_core::backend::DeviceClass,
         radix_device_core::discovery::DeviceCapabilities,
     ),
+    /// The smallest partition budget of the opened device, in bytes; zero when the device
+    /// reports none. The placement policy reads this instead of live session statistics.
+    min_budget_bytes: u64,
+    /// The number of partitions the opened device spans (at least one).
+    partition_count: usize,
     /// Whether the program's kernels are deterministic (`--deterministic`
     /// or `[device] deterministic = true`): bit-reproducible on this target.
     /// Off, they are checked within the tolerance bound.
@@ -1145,6 +1154,8 @@ pub(crate) fn open_device_session(
         DeviceClass::Cpu => DeviceImageBackend::Cpu,
     };
     let device = (opened.device.class(), *opened.device.capabilities());
+    let min_budget_bytes = opened.min_budget_bytes();
+    let partition_count = opened.partition_count();
     let session =
         DeviceSession::from_opened(opened).map_err(|error| vec![host_error_diagnostic(&error)])?;
     let admit_ns = elapsed_nanoseconds(admit_start.elapsed())
@@ -1157,6 +1168,8 @@ pub(crate) fn open_device_session(
         trace_kernels: false,
         device,
         deterministic_kernels: false,
+        min_budget_bytes,
+        partition_count,
     })
 }
 
@@ -1383,6 +1396,8 @@ pub(crate) fn session_dispatcher(
         backend,
         device,
         deterministic_kernels,
+        min_budget_bytes,
+        partition_count,
         ..
     } = admitted;
     let image_start = Instant::now();
@@ -1511,6 +1526,10 @@ on the CPU device",
             &image,
             super::device::SlabRole::launchable,
             Some(&radix_kir::Target::nvptx_sm80()),
+            super::device::PlacementLimits {
+                min_budget: (min_budget_bytes > 0).then_some(min_budget_bytes),
+                partitions: partition_count as u64,
+            },
         )
     });
     let interner = validated
