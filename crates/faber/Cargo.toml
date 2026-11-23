@@ -21,6 +21,10 @@ name = "integration"
 path = "tests/main.rs"
 
 [[test]]
+name = "corpus_cli"
+path = "tests/corpus_cli.rs"
+
+[[test]]
 name = "hygiene"
 path = "tests/hygiene.rs"
 

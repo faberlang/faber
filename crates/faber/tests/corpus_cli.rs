@@ -665,7 +665,11 @@ fn corpus_rust_known_failure_becoming_green_requires_reclassification() {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn corpus_rust_reports_a_rejection_as_its_own_outcome() {
-    let suite = probe_suite(&runtime_recipe("rust"), "[expect]\ncheck_only = true\n");
+    let recipe = format!(
+        "\n[targets.rust]\nruntime = {}\n",
+        toml::Value::String(rust_runtime().display().to_string())
+    );
+    let suite = probe_suite(&recipe, "[expect]\ncheck_only = true\n");
     let source =
         format!("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\n{REJECTED}");
     fs::write(suite.path().join("cases/probe/main.fab"), source)
@@ -1031,7 +1035,6 @@ fn runtime_recipe(target: &str) -> String {
 
 #[cfg(feature = "hir-rust")]
 #[test]
-#[ignore = "toolchain test: spawns cargo, cc, rustc, rustfmt, xcrun; run with scripta/toolchain-tests"]
 fn canonical_nullable_list_type_test_executes_formatted_rust_and_checks_stdout() {
     let recipe = format!(
         "\n[targets.canonical]\nruntime = {}\n",
