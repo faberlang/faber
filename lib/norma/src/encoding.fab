@@ -99,13 +99,10 @@ fn base64(list<b8> data) → string {
 
 @ private
 fn alphabet_index(string c) → int ∪ none {
-    mut int i ← 0
     let string table ← alphabet()
 
-    while i ≺ 64 {
-        if (table.slice(i, i + 1) ⊥ "") ≡ c then return i
-
-        i ← i + 1
+    for range 0 ‥ table.length() let i {
+        if (table.slice(i, i + 1)) ≡ c then return i
     }
 
     return null

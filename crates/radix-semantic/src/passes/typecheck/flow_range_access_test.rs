@@ -378,4 +378,12 @@ fn a_while_walk_with_only_the_upper_bound_keeps_the_handler() {
     ));
 }
 
+#[test]
+fn a_loop_over_a_let_bound_text_proves_its_slice() {
+    accepted(&int_fn(
+        "textus c",
+        "    sit textus table ← \"abcdef\"\n    itera ab 0‥table.longitudo() sit i {\n        n ← n + table.sectio(i, i + 1).longitudo()\n    }",
+    ));
+}
+
 // ── the map read is unchanged ─────────────────────────────────────────────

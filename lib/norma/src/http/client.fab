@@ -521,11 +521,10 @@ fn is_scheme(string scheme) → bool {
 fn authority_end(string rest) → int {
     if rest.length() ≡ 0 then return -1
 
-    mut int i ← 0
     mut bool v6 ← false
 
-    while i ≺ rest.length() {
-        let string c ← rest.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ rest.length() let i {
+        let string c ← rest.slice(i, i + 1)
 
         if c ≡ "[" {
             v6 ← true
@@ -534,8 +533,6 @@ fn authority_end(string rest) → int {
             v6 ← false
         }
         elif not v6 and (c ≡ "/" or c ≡ "?" or c ≡ "#") then return i
-
-        i ← i + 1
     }
 
     return rest.length()
@@ -543,11 +540,10 @@ fn authority_end(string rest) → int {
 
 fn strip_userinfo(string authority) → string {
     mut int at ← -1
-    mut int i ← 0
     mut bool v6 ← false
 
-    while i ≺ authority.length() {
-        let string c ← authority.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ authority.length() let i {
+        let string c ← authority.slice(i, i + 1)
 
         if c ≡ "[" {
             v6 ← true
@@ -558,8 +554,6 @@ fn strip_userinfo(string authority) → string {
         elif c ≡ "@" and not v6 {
             at ← i
         }
-
-        i ← i + 1
     }
 
     if at ≺ 0 then return authority
@@ -710,10 +704,8 @@ fn remainder_path(string remainder) → string {
 }
 
 fn remainder_query(string remainder) → string {
-    mut int i ← 0
-
-    while i ≺ remainder.length() {
-        let string c ← remainder.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ remainder.length() let i {
+        let string c ← remainder.slice(i, i + 1)
 
         if c ≡ "#" then return ""
 
@@ -729,8 +721,6 @@ fn remainder_query(string remainder) → string {
 
             return remainder.slice(start, remainder.length()) ⊥ ""
         }
-
-        i ← i + 1
     }
 
     return ""

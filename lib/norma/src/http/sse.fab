@@ -143,16 +143,11 @@ fn parse(string wire) → list<Event> ⇥ string {
 fn data_lines(string data) → list<string> {
     mut list<string> lines ← []
     mut int start ← 0
-    mut int i ← 0
 
-    while i ≺ data.length() {
-        if (data.slice(i, i + 1) ⊥ "") ≡ "\n" {
+    for range 0 ‥ data.length() let i {
+        if (data.slice(i, i + 1)) ≡ "\n" {
             lines.append(data.slice(start, i) ⊥ "")
-            i ← i + 1
-            start ← i
-        }
-        else {
-            i ← i + 1
+            start ← i + 1
         }
     }
 

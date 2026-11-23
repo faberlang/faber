@@ -44,10 +44,8 @@ fn target_path(string target) → string {
 }
 
 fn target_query(string target) → string {
-    mut int i ← 0
-
-    while i ≺ target.length() {
-        let string c ← target.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ target.length() let i {
+        let string c ← target.slice(i, i + 1)
 
         if c ≡ "#" then return ""
 
@@ -63,8 +61,6 @@ fn target_query(string target) → string {
 
             return target.slice(start, target.length()) ⊥ ""
         }
-
-        i ← i + 1
     }
 
     return ""
