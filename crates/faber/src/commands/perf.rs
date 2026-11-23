@@ -45,6 +45,25 @@
 //! The manifest loader, directory walker, bounded process-group runner, and JSONL writer are
 //! shared with `faber corpus`; timing, the comparison table, and performance-specific ratio
 //! summaries are owned by `faber perf`.
+//!
+//! `--require-host <label>` preflights every selected scenario before any scenario effect: AC
+//! power, the 1-minute load average within `--max-load`, a release compiler profile, a clean Git
+//! tree, and — when a selected variant declares `device = "metal"` — Metal availability, probed
+//! by running the smallest selected package through `faber run --device metal` (where
+//! `E_DEVICE_UNAVAILABLE` or exit status 2 means unavailable). The first failing cause writes one
+//! `{"verdict":"not-attempted","host":<label>,"cause":...}` JSONL row per selected scenario to
+//! `--json` and fails the command; without the flag, behavior is unchanged.
+//!
+//! `--report <files...>` reads schema 2 and not-attempted receipt rows and renders a Markdown gap
+//! report instead of running anything: one row per case x tier (the baseline plus each twin) x
+//! host, ratio = Faber median / tier median, bands <=1.25 parity, <=2 near, <=5 gap, >5 far, and a
+//! dominant term — cold excess (first rep minus the median window), launch-bound share (per-rep
+//! time at or below one 10 us device-launch-latency floor per recorded window; omitted without
+//! window receipts), or throughput (the rest) — chosen as the largest. Rows sort by dominant
+//! seconds so launch-bound cases rank within the launch-bound block; scenario 09-placement
+//! reports each variant over the same host's p1; a `08-a2-full | blocked` row always prints;
+//! not-attempted rows are carried through. The report exits 0 whatever the ratios are and exits
+//! nonzero when a row has check=fail or verdict=not-attempted.
 
 use super::corpus::shared::{self, ChildError, directory_entries, parse_toml, run_bounded};
 use crate::cli::PerfArgs;
@@ -427,6 +446,9 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
     if !args.compare.is_empty() {
         return run_compare_receipts(&args.compare[0], &args.compare[1]);
     }
+    if !args.report.is_empty() {
+        return run_report(args);
+    }
     let directory = args
         .directory
         .as_ref()
@@ -460,57 +482,22 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
     let power = power_state();
     let host = host_name();
     let load_average = host_load_average();
-    if let Some(gate) = args.max_load {
-        if let Some(&load_1m) = load_average.first() {
-            if load_1m > gate {
-                return Err(format!(
-                    "refuse: 1-minute load average {load_1m:.2} exceeds --max-load {gate:.2}"
-                ));
-            }
-        }
-    }
+    let scenarios = select_scenarios(&manifests, args.variant.as_deref(), &args.size)?;
+    pre_run_refusal(args, &scenarios, power, &load_average, &compiler, git_dirty)?;
     let mut results = Vec::new();
     let mut json_rows: Vec<serde_json::Value> = Vec::new();
-    for manifest_path in manifests {
-        let scenario_root = manifest_path
-            .parent()
-            .ok_or_else(|| format!("invalid manifest path {}", manifest_path.display()))?;
-        let text = fs::read_to_string(&manifest_path)
-            .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
-        let manifest = parse_manifest(&text)
-            .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
-        let size = manifest
-            .sizes
-            .get(&args.size)
-            .ok_or_else(|| format!("{} has no size {:?}", manifest_path.display(), args.size))?;
-        let selected: Vec<_> = manifest
-            .variant
-            .iter()
-            .filter(|variant| {
-                args.variant
-                    .as_ref()
-                    .is_none_or(|name| &variant.name == name)
-            })
-            .collect();
-        if selected.is_empty() {
-            if args.variant.is_some() {
-                continue;
-            }
-            return Err(format!(
-                "{} has no selected variant",
-                manifest_path.display()
-            ));
-        }
+    for scenario in &scenarios {
+        let selected: Vec<_> = scenario.selected.iter().collect();
         let scenario_results = run_scenario(
-            scenario_root,
-            &manifest,
+            &scenario.scenario_root,
+            &scenario.manifest,
             &selected,
             &args.size,
-            size,
+            &scenario.size,
             args.reps
-                .map_or(manifest.timing.repetitions, |value| value as usize),
+                .map_or(scenario.manifest.timing.repetitions, |value| value as usize),
             args.warmup
-                .map_or(manifest.timing.warmups, |value| value as usize),
+                .map_or(scenario.manifest.timing.warmups, |value| value as usize),
             &commit,
             git_dirty,
             &compiler,
@@ -543,6 +530,247 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
         return Err("one or more output checks failed".to_owned());
     }
     Ok(())
+}
+
+/// One discovered scenario manifest with its size table entry and the variants selected for this
+/// run; shared by the preflight gate and the run loop so both see the same scenario set.
+struct SelectedScenario {
+    manifest_path: PathBuf,
+    scenario_root: PathBuf,
+    manifest: Manifest,
+    size_name: String,
+    size: Size,
+    selected: Vec<Variant>,
+}
+
+impl SelectedScenario {
+    /// The scenario's report and receipt name: its directory's file name, as `run_scenario` uses.
+    fn name(&self) -> String {
+        self.scenario_root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn variant_package(&self, variant: &Variant) -> PathBuf {
+        self.scenario_root
+            .join(&self.manifest.cases_dir)
+            .join(&variant.directory)
+    }
+}
+
+/// Parse every discovered manifest and apply `--variant` selection before any scenario runs, so a
+/// preflight refusal can name one row per selected scenario.
+fn select_scenarios(
+    manifests: &[PathBuf],
+    variant_filter: Option<&str>,
+    size_name: &str,
+) -> Result<Vec<SelectedScenario>, String> {
+    let mut scenarios = Vec::new();
+    for manifest_path in manifests {
+        let scenario_root = manifest_path
+            .parent()
+            .ok_or_else(|| format!("invalid manifest path {}", manifest_path.display()))?
+            .to_path_buf();
+        let text = fs::read_to_string(manifest_path)
+            .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
+        let manifest = parse_manifest(&text)
+            .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
+        let size = manifest
+            .sizes
+            .get(size_name)
+            .ok_or_else(|| format!("{} has no size {:?}", manifest_path.display(), size_name))?
+            .clone();
+        let selected: Vec<Variant> = manifest
+            .variant
+            .iter()
+            .filter(|variant| variant_filter.is_none_or(|name| variant.name == name))
+            .cloned()
+            .collect();
+        if selected.is_empty() {
+            if variant_filter.is_some() {
+                continue;
+            }
+            return Err(format!(
+                "{} has no selected variant",
+                manifest_path.display()
+            ));
+        }
+        scenarios.push(SelectedScenario {
+            manifest_path: manifest_path.clone(),
+            scenario_root,
+            manifest,
+            size_name: size_name.to_owned(),
+            size,
+            selected,
+        });
+    }
+    Ok(scenarios)
+}
+
+/// The pre-run refusal both modes share, applied after scenario selection. With `--require-host`
+/// the preflight owns every cause, the load gate included, so a failing check writes one
+/// `not-attempted` row per selected scenario before the command fails; without the flag only the
+/// bare `--max-load` gate refuses. The probes are parameters so a test can drive the ordering
+/// with a load above the gate without the real power, load and compiler probes.
+fn pre_run_refusal(
+    args: &PerfArgs,
+    scenarios: &[SelectedScenario],
+    power: &'static str,
+    load_average: &[f64],
+    compiler: &CompilerIdentity,
+    git_dirty: bool,
+) -> Result<(), String> {
+    if let Some(label) = args.require_host.as_deref() {
+        return preflight_or_rows(
+            args,
+            scenarios,
+            label,
+            power,
+            load_average,
+            compiler,
+            git_dirty,
+        );
+    }
+    refuse_above_load_gate(args.max_load, load_average)
+}
+
+/// The bare `--max-load` gate without `--require-host`; under the flag the same cause is reported
+/// by the preflight through `not-attempted` rows instead of a refusal before any rows exist.
+fn refuse_above_load_gate(gate: Option<f64>, load_average: &[f64]) -> Result<(), String> {
+    if let Some(gate) = gate {
+        if let Some(&load_1m) = load_average.first() {
+            if load_1m > gate {
+                return Err(format!(
+                    "refuse: 1-minute load average {load_1m:.2} exceeds --max-load {gate:.2}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Preflight the declared host before any scenario effect; on the first failing cause, write one
+/// `not-attempted` row per selected scenario to `--json` and fail the command. Without a failing
+/// cause the run proceeds unchanged.
+fn preflight_or_rows(
+    args: &PerfArgs,
+    scenarios: &[SelectedScenario],
+    label: &str,
+    power: &'static str,
+    load_average: &[f64],
+    compiler: &CompilerIdentity,
+    git_dirty: bool,
+) -> Result<(), String> {
+    let Some(cause) = preflight_cause(args, scenarios, power, load_average, compiler, git_dirty)
+    else {
+        return Ok(());
+    };
+    if let Some(path) = &args.json {
+        let rows: Vec<serde_json::Value> = scenarios
+            .iter()
+            .map(|scenario| not_attempted_row(scenario, label, &cause))
+            .collect();
+        shared::write_jsonl(path, &rows)?;
+    }
+    Err(format!("require-host {label} preflight failed: {cause}"))
+}
+
+/// The first failing preflight cause, in the order AC power, load gate, release compiler, clean
+/// tree, Metal availability for selected `device = "metal"` variants.
+fn preflight_cause(
+    args: &PerfArgs,
+    scenarios: &[SelectedScenario],
+    power: &'static str,
+    load_average: &[f64],
+    compiler: &CompilerIdentity,
+    git_dirty: bool,
+) -> Option<String> {
+    if power != "ac" {
+        return Some(format!("power state is {power}, expected ac"));
+    }
+    if let Some(gate) = args.max_load {
+        if let Some(&load_1m) = load_average.first() {
+            if load_1m > gate {
+                return Some(format!(
+                    "refuse: 1-minute load average {load_1m:.2} exceeds --max-load {gate:.2}"
+                ));
+            }
+        }
+    }
+    if compiler.profile != "release" {
+        return Some(format!(
+            "compiler profile is {}, expected release",
+            compiler.profile
+        ));
+    }
+    if git_dirty {
+        return Some("git tree is dirty".to_owned());
+    }
+    metal_probe_cause(scenarios)
+}
+
+/// Probe Metal by running the smallest selected `device = "metal"` package through the running
+/// executable's `run --device metal`; `E_DEVICE_UNAVAILABLE` or exit status 2 means unavailable.
+fn metal_probe_cause(scenarios: &[SelectedScenario]) -> Option<String> {
+    let candidate = scenarios
+        .iter()
+        .flat_map(|scenario| {
+            scenario
+                .selected
+                .iter()
+                .filter(|variant| variant.device == "metal")
+                .map(move |variant| (scenario, variant))
+        })
+        .min_by_key(|(scenario, variant)| scenario.variant_package(variant).as_os_str().len())?;
+    let (scenario, variant) = candidate;
+    let package = scenario.variant_package(variant);
+    let Some(exe) = std::env::current_exe().ok() else {
+        return Some("metal probe could not locate the running executable".to_owned());
+    };
+    let Ok(output) = Command::new(exe)
+        .args(["run", "--device", "metal"])
+        .arg(&package)
+        .output()
+    else {
+        return Some(format!(
+            "metal probe of {} could not start",
+            package.display()
+        ));
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.code() == Some(2)
+        || output.status.code() == Some(faber_cli::exit_status::UNAVAILABLE)
+        || stderr.contains("E_DEVICE_UNAVAILABLE")
+    {
+        return Some(format!(
+            "metal is unavailable: probe of {} exited {}",
+            package.display(),
+            output.status
+        ));
+    }
+    if !output.status.success() {
+        return Some(format!(
+            "metal probe of {} failed ({})",
+            package.display(),
+            output.status
+        ));
+    }
+    None
+}
+
+/// The receipt row a refused scenario leaves behind: the declared host label and the first
+/// failing preflight cause, with nothing measured.
+fn not_attempted_row(scenario: &SelectedScenario, label: &str, cause: &str) -> serde_json::Value {
+    serde_json::json!({
+        "schema": 2,
+        "scenario": scenario.name(),
+        "size": scenario.size_name,
+        "verdict": "not-attempted",
+        "host": label,
+        "cause": cause,
+    })
 }
 
 fn run_remote_perf(
@@ -2252,6 +2480,265 @@ fn run_compare_receipts(base_path: &Path, cand_path: &Path) -> Result<(), String
     } else {
         Err("candidate discarded (no row cleared the 10% gain floor without regression)".to_owned())
     }
+}
+
+/// One rendered gap-report row: a case x tier x host comparison with its band and dominant term.
+#[derive(Clone, Debug, PartialEq)]
+struct ReportRow {
+    case: String,
+    variant: String,
+    tier: String,
+    host: String,
+    ratio: Option<f64>,
+    band: &'static str,
+    dominant: &'static str,
+    dominant_seconds: f64,
+}
+
+/// A carried-through receipt row whose scenario never ran.
+#[derive(Clone, Debug, PartialEq)]
+struct NotAttemptedLine {
+    scenario: String,
+    host: String,
+    cause: String,
+}
+
+/// Per-window device-launch-latency floor for the launch-bound dominant term: the per-rep time
+/// explainable by launch latency is capped at one floor per recorded window.
+const LAUNCH_FLOOR_SECONDS: f64 = 10e-6;
+
+/// Band labels for a tier ratio: <=1.25 parity, <=2 near, <=5 gap, >5 far.
+fn band_for(ratio: f64) -> &'static str {
+    if ratio <= 1.25 {
+        "parity"
+    } else if ratio <= 2.0 {
+        "near"
+    } else if ratio <= 5.0 {
+        "gap"
+    } else {
+        "far"
+    }
+}
+
+/// The largest dominant-term candidate for one schema 2 receipt row: cold excess (first rep minus
+/// the median window), the launch-bound share (per-rep time at or below one launch-latency floor
+/// per recorded window; omitted without window receipts), and throughput (the rest). Ties keep
+/// the earlier throughput reading.
+fn dominant_term(row: &serde_json::Value) -> (&'static str, f64) {
+    let median_seconds = row
+        .get("median_seconds")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0);
+    let windows: Vec<f64> = row
+        .get("windows_seconds")
+        .and_then(serde_json::Value::as_array)
+        .map(|reps| {
+            reps.iter()
+                .filter_map(serde_json::Value::as_array)
+                .flat_map(|windows| windows.iter().filter_map(serde_json::Value::as_f64))
+                .collect()
+        })
+        .unwrap_or_default();
+    let first_reps: Vec<f64> = row
+        .get("first_rep_seconds")
+        .and_then(serde_json::Value::as_array)
+        .map(|reps| reps.iter().filter_map(serde_json::Value::as_f64).collect())
+        .unwrap_or_default();
+    let cold = if first_reps.is_empty() {
+        0.0
+    } else {
+        let window_median = if windows.is_empty() {
+            0.0
+        } else {
+            median(&windows)
+        };
+        (median(&first_reps) - window_median).max(0.0)
+    };
+    let launch = if windows.is_empty() {
+        0.0
+    } else {
+        median_seconds
+            .min(LAUNCH_FLOOR_SECONDS * windows.len() as f64)
+            .max(0.0)
+    };
+    let throughput = (median_seconds - launch).max(0.0);
+    let mut best: (&'static str, f64) = ("throughput", throughput);
+    if !windows.is_empty() && launch > best.1 {
+        best = ("launch-bound", launch);
+    }
+    if cold > best.1 {
+        best = ("cold", cold);
+    }
+    best
+}
+
+fn row_str<'a>(row: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    row.get(key).and_then(serde_json::Value::as_str)
+}
+
+/// Group receipt rows into report rows: one per case x tier (the baseline plus each twin named in
+/// the `ratios` map) x host, each 09-placement variant over the same host's p1, and the carried
+/// not-attempted lines. Returns the rows sorted by dominant seconds (so launch-bound cases rank
+/// within the launch-bound block), the carried lines, and whether any row failed a check or never
+/// ran.
+fn build_report(receipts: &[serde_json::Value]) -> (Vec<ReportRow>, Vec<NotAttemptedLine>, bool) {
+    let mut p1_medians: BTreeMap<(String, String), f64> = BTreeMap::new();
+    for row in receipts {
+        let Some(scenario) = row_str(row, "scenario") else {
+            continue;
+        };
+        if !scenario.starts_with("09-placement") || row_str(row, "variant") != Some("p1") {
+            continue;
+        }
+        if let (Some(host), Some(median)) = (
+            row_str(row, "host"),
+            row.get("median_seconds")
+                .and_then(serde_json::Value::as_f64),
+        ) {
+            p1_medians.insert((scenario.to_owned(), host.to_owned()), median);
+        }
+    }
+    let mut rows = Vec::new();
+    let mut not_attempted = Vec::new();
+    let mut failed = false;
+    for row in receipts {
+        if row_str(row, "verdict") == Some("not-attempted") {
+            not_attempted.push(NotAttemptedLine {
+                scenario: row_str(row, "scenario").unwrap_or("?").to_owned(),
+                host: row_str(row, "host").unwrap_or("?").to_owned(),
+                cause: row_str(row, "cause").unwrap_or("unspecified").to_owned(),
+            });
+            failed = true;
+            continue;
+        }
+        let Some(scenario) = row_str(row, "scenario") else {
+            continue;
+        };
+        if row_str(row, "check") == Some("fail") {
+            failed = true;
+        }
+        let host = row_str(row, "host").unwrap_or("?");
+        let variant = row_str(row, "variant").unwrap_or("?");
+        let (dominant, dominant_seconds) = dominant_term(row);
+        if scenario.starts_with("09-placement") {
+            let ratio = p1_medians
+                .get(&(scenario.to_owned(), host.to_owned()))
+                .and_then(|&p1| {
+                    row.get("median_seconds")
+                        .and_then(serde_json::Value::as_f64)
+                        .map(|median| median / p1)
+                });
+            rows.push(ReportRow {
+                case: scenario.to_owned(),
+                variant: variant.to_owned(),
+                tier: "p1".to_owned(),
+                host: host.to_owned(),
+                ratio,
+                band: ratio.map_or("-", band_for),
+                dominant,
+                dominant_seconds,
+            });
+            continue;
+        }
+        let mut tiers = vec![(
+            "baseline".to_owned(),
+            row.get("ratio_to_baseline")
+                .and_then(serde_json::Value::as_f64),
+        )];
+        if let Some(ratios) = row.get("ratios").and_then(serde_json::Value::as_object) {
+            for (twin, ratio) in ratios {
+                tiers.push((twin.clone(), ratio.as_f64()));
+            }
+        }
+        for (tier, ratio) in tiers {
+            let Some(ratio) = ratio else {
+                continue;
+            };
+            rows.push(ReportRow {
+                case: scenario.to_owned(),
+                variant: variant.to_owned(),
+                tier,
+                host: host.to_owned(),
+                ratio: Some(ratio),
+                band: band_for(ratio),
+                dominant,
+                dominant_seconds,
+            });
+        }
+    }
+    rows.sort_by(|a, b| {
+        b.dominant_seconds
+            .partial_cmp(&a.dominant_seconds)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.case.cmp(&b.case))
+            .then_with(|| a.variant.cmp(&b.variant))
+            .then_with(|| a.tier.cmp(&b.tier))
+            .then_with(|| a.host.cmp(&b.host))
+    });
+    (rows, not_attempted, failed)
+}
+
+/// Render the gap report: the always-present `08-a2-full | blocked` row, the sorted comparison
+/// rows, and one NOT ATTEMPTED line per carried receipt row.
+fn render_report(rows: &[ReportRow], not_attempted: &[NotAttemptedLine]) -> String {
+    let mut report = String::from(
+        "# perf gap report\n\nRatio = Faber median / tier median; bands: <=1.25 parity, \
+         <=2 near, <=5 gap, >5 far. Dominant term: cold excess (first rep minus median window), \
+         launch-bound share (per-rep time at or below the device-launch-latency floor), or \
+         throughput (the rest).\n\n| case | variant | tier | host | ratio | band | dominant |\n\
+         | --- | --- | --- | --- | ---: | :---: | :--- |\n",
+    );
+    report.push_str("| 08-a2-full | - | - | - | - | blocked | - |\n");
+    for row in rows {
+        let ratio = row
+            .ratio
+            .map_or_else(|| "-".to_owned(), |ratio| format!("{ratio:.3}"));
+        report.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} |\n",
+            row.case, row.variant, row.tier, row.host, ratio, row.band, row.dominant
+        ));
+    }
+    for line in not_attempted {
+        report.push_str(&format!(
+            "\nNOT ATTEMPTED {} on host {}: {}\n",
+            line.scenario, line.host, line.cause
+        ));
+    }
+    report
+}
+
+/// `--report <files...>`: read schema 2 and not-attempted receipt rows, render the gap report to
+/// stdout or `--out`, and fail when a row has check=fail or verdict=not-attempted. Ratios never
+/// affect the exit status.
+fn run_report(args: &PerfArgs) -> Result<(), String> {
+    let mut receipts = Vec::new();
+    for path in &args.report {
+        let text =
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        for (index, line) in text.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let row: serde_json::Value = serde_json::from_str(line).map_err(|error| {
+                format!("{}:{}: invalid JSONL: {error}", path.display(), index + 1)
+            })?;
+            receipts.push(row);
+        }
+    }
+    let (rows, not_attempted, failed) = build_report(&receipts);
+    let markdown = render_report(&rows, &not_attempted);
+    if let Some(out) = &args.out {
+        if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+        fs::write(out, markdown).map_err(|error| format!("{}: {error}", out.display()))?;
+    } else {
+        print!("{markdown}");
+    }
+    if failed {
+        return Err("report has a check=fail or not-attempted row".to_owned());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

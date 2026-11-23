@@ -1,5 +1,7 @@
 use super::{
-    ScenarioResult, TwinResult, interleaved_order, parse_manifest, percentile, render_table,
+    CompilerIdentity, ScenarioResult, SelectedScenario, Size, TwinResult, band_for,
+    interleaved_order, not_attempted_row, parse_manifest, percentile, pre_run_refusal,
+    preflight_cause, preflight_or_rows, refuse_above_load_gate, render_table, run_report,
     variant_passed,
 };
 use clap::Parser;
@@ -221,6 +223,9 @@ fn every_documented_performance_scenario_has_a_valid_manifest() {
     for entry in std::fs::read_dir(&bench_gpu).expect("corpus/bench-gpu directory") {
         let scenario = entry.expect("scenario entry").path();
         if !scenario.is_dir() {
+            continue;
+        }
+        if scenario.file_name().is_some_and(|name| name == "receipts") {
             continue;
         }
         let manifest_path = scenario.join("case.toml");
@@ -719,4 +724,509 @@ fn twin_output_failing_the_check_fails_the_scenario() {
     let json = serde_json::to_value(super::json_row(&result, "metal")).expect("twin JSON row");
     assert_eq!(json["check"], "fail");
     assert_eq!(json["twins"][0]["check"], "fail");
+}
+
+fn perf_args(argv: &[&str]) -> crate::cli::PerfArgs {
+    let cli = crate::cli::Cli::try_parse_from(std::iter::once("faber").chain(argv.iter().copied()))
+        .expect("perf arguments");
+    let Some(crate::cli::Command::Perf(args)) = cli.command else {
+        panic!("expected perf arguments");
+    };
+    args
+}
+
+fn release_identity() -> CompilerIdentity {
+    CompilerIdentity {
+        path: "/bin/faber".to_owned(),
+        sha256: "0".repeat(64),
+        profile: "release",
+    }
+}
+
+fn selected_scenario(name: &str) -> SelectedScenario {
+    let manifest = parse_manifest(VALID).expect("scenario manifest");
+    SelectedScenario {
+        manifest_path: std::path::PathBuf::from(format!("/{name}/case.toml")),
+        scenario_root: std::path::PathBuf::from(format!("/{name}")),
+        manifest,
+        size_name: "medium".to_owned(),
+        size: Size {
+            parameters: "2".to_owned(),
+        },
+        selected: Vec::new(),
+    }
+}
+
+fn receipt_row(
+    scenario: &str,
+    variant: &str,
+    median: f64,
+    ratio_to_baseline: Option<f64>,
+    twin_ratios: &[(&str, f64)],
+) -> serde_json::Value {
+    let ratios: serde_json::Map<String, serde_json::Value> = twin_ratios
+        .iter()
+        .map(|(name, ratio)| (name.to_string(), serde_json::json!(ratio)))
+        .collect();
+    serde_json::json!({
+        "schema": 2,
+        "scenario": scenario,
+        "variant": variant,
+        "device": "cpu",
+        "size": "medium",
+        "median_seconds": median,
+        "ratio_to_baseline": ratio_to_baseline,
+        "ratios": ratios,
+        "twins": [],
+        "check": "pass",
+        "host": "studio",
+        "windows_seconds": [[median]],
+        "first_rep_seconds": [null],
+    })
+}
+
+fn write_receipts(temp: &tempfile::TempDir, rows: &[serde_json::Value]) -> std::path::PathBuf {
+    let path = temp.path().join("receipts.jsonl");
+    let text = rows
+        .iter()
+        .map(|row| serde_json::to_string(row).expect("receipt row"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&path, text + "\n").expect("receipts file");
+    path
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ParsedRow {
+    case: String,
+    variant: String,
+    tier: String,
+    host: String,
+    ratio: Option<f64>,
+    band: String,
+    dominant: String,
+}
+
+fn parse_report_rows(markdown: &str) -> Vec<ParsedRow> {
+    markdown
+        .lines()
+        .filter(|line| {
+            line.starts_with("| ") && !line.contains("---") && !line.contains("| case |")
+        })
+        .map(|line| {
+            let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+            assert_eq!(cells.len(), 7, "report row cells: {line}");
+            ParsedRow {
+                case: cells[0].to_owned(),
+                variant: cells[1].to_owned(),
+                tier: cells[2].to_owned(),
+                host: cells[3].to_owned(),
+                ratio: cells[4].parse::<f64>().ok(),
+                band: cells[5].to_owned(),
+                dominant: cells[6].to_owned(),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn cli_parses_require_host_report_and_out() {
+    let args = perf_args(&[
+        "perf",
+        "corpus/bench-gpu",
+        "--require-host",
+        "mini-m1",
+        "--max-load",
+        "2",
+        "--json",
+        "rows.jsonl",
+    ]);
+    assert_eq!(args.require_host.as_deref(), Some("mini-m1"));
+    let report_args = perf_args(&["perf", "--report", "a.jsonl", "b.jsonl", "--out", "g.md"]);
+    assert_eq!(report_args.report.len(), 2);
+    assert_eq!(report_args.out, Some(std::path::PathBuf::from("g.md")));
+    assert_eq!(report_args.directory, None);
+    assert!(
+        crate::cli::Cli::try_parse_from(["faber", "perf", "--out", "g.md"]).is_err(),
+        "--out requires --report"
+    );
+    assert!(
+        crate::cli::Cli::try_parse_from(["faber", "perf", "dir", "--report", "a.jsonl"]).is_err(),
+        "--report conflicts with a directory"
+    );
+    assert!(
+        crate::cli::Cli::try_parse_from([
+            "faber",
+            "perf",
+            "--report",
+            "a.jsonl",
+            "--require-host",
+            "studio"
+        ])
+        .is_err(),
+        "--report conflicts with --require-host"
+    );
+}
+
+#[test]
+fn report_bands_at_boundaries() {
+    assert_eq!(band_for(1.25), "parity");
+    assert_eq!(band_for(1.250001), "near");
+    assert_eq!(band_for(2.0), "near");
+    assert_eq!(band_for(2.000001), "gap");
+    assert_eq!(band_for(5.0), "gap");
+    assert_eq!(band_for(5.000001), "far");
+}
+
+#[test]
+fn report_renders_baseline_and_twin_tiers_and_a_slow_ratio_exits_zero() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let receipts = write_receipts(
+        &temp,
+        &[receipt_row(
+            "01-elementwise",
+            "tensor",
+            2.0,
+            Some(10.0),
+            &[("torch_mps", 4.0)],
+        )],
+    );
+    let out = temp.path().join("report.md");
+    let args = perf_args(&[
+        "perf",
+        "--report",
+        receipts.to_str().expect("utf8 path"),
+        "--out",
+        out.to_str().expect("utf8 path"),
+    ]);
+    assert!(
+        run_report(&args).is_ok(),
+        "a slow ratio never affects the report exit status"
+    );
+    let rows = parse_report_rows(&std::fs::read_to_string(&out).expect("report file"));
+    let baseline = rows
+        .iter()
+        .find(|row| row.tier == "baseline")
+        .expect("baseline tier row");
+    assert_eq!(baseline.case, "01-elementwise");
+    assert_eq!(baseline.ratio, Some(10.0));
+    assert_eq!(baseline.band, "far");
+    let twin = rows
+        .iter()
+        .find(|row| row.tier == "torch_mps")
+        .expect("twin tier row");
+    assert_eq!(twin.ratio, Some(4.0));
+    assert_eq!(twin.band, "gap");
+}
+
+#[test]
+fn report_fail_row_exits_nonzero() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let mut row = receipt_row("01-elementwise", "tensor", 1.0, Some(1.0), &[]);
+    row["check"] = serde_json::json!("fail");
+    let receipts = write_receipts(&temp, &[row]);
+    let args = perf_args(&["perf", "--report", receipts.to_str().expect("utf8 path")]);
+    assert!(run_report(&args).is_err(), "a check=fail row must fail");
+}
+
+#[test]
+fn report_not_attempted_row_is_carried_through_and_exits_nonzero() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let row = serde_json::json!({
+        "schema": 2,
+        "scenario": "01-elementwise",
+        "size": "medium",
+        "verdict": "not-attempted",
+        "host": "studio",
+        "cause": "power state is battery, expected ac",
+    });
+    let receipts = write_receipts(&temp, &[row]);
+    let out = temp.path().join("report.md");
+    let args = perf_args(&[
+        "perf",
+        "--report",
+        receipts.to_str().expect("utf8 path"),
+        "--out",
+        out.to_str().expect("utf8 path"),
+    ]);
+    assert!(
+        run_report(&args).is_err(),
+        "a not-attempted row must fail the report"
+    );
+    let markdown = std::fs::read_to_string(&out).expect("report file");
+    assert!(markdown.contains("NOT ATTEMPTED 01-elementwise on host studio"));
+    assert!(markdown.contains("power state is battery, expected ac"));
+}
+
+#[test]
+fn report_always_lists_case_08_blocked() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let receipts = write_receipts(&temp, &[]);
+    let out = temp.path().join("report.md");
+    let args = perf_args(&[
+        "perf",
+        "--report",
+        receipts.to_str().expect("utf8 path"),
+        "--out",
+        out.to_str().expect("utf8 path"),
+    ]);
+    assert!(run_report(&args).is_ok());
+    let rows = parse_report_rows(&std::fs::read_to_string(&out).expect("report file"));
+    let blocked = rows
+        .iter()
+        .find(|row| row.case == "08-a2-full")
+        .expect("blocked row");
+    assert_eq!(blocked.band, "blocked");
+}
+
+#[test]
+fn report_placement_rows_are_relative_to_p1() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let receipts = write_receipts(
+        &temp,
+        &[
+            receipt_row("09-placement", "p1", 1.0, None, &[]),
+            receipt_row("09-placement", "p8", 2.0, None, &[]),
+            receipt_row("09-placement", "p32", 4.5, None, &[]),
+        ],
+    );
+    let out = temp.path().join("report.md");
+    let args = perf_args(&[
+        "perf",
+        "--report",
+        receipts.to_str().expect("utf8 path"),
+        "--out",
+        out.to_str().expect("utf8 path"),
+    ]);
+    assert!(run_report(&args).is_ok());
+    let rows = parse_report_rows(&std::fs::read_to_string(&out).expect("report file"));
+    let ratio = |variant: &str| -> (f64, &str) {
+        let row = rows
+            .iter()
+            .find(|row| row.variant == variant)
+            .unwrap_or_else(|| panic!("{variant} row"));
+        assert_eq!(row.case, "09-placement");
+        assert_eq!(row.tier, "p1");
+        (row.ratio.expect("ratio"), row.band.as_str())
+    };
+    assert_eq!(ratio("p1"), (1.0, "parity"));
+    assert_eq!(ratio("p8"), (2.0, "near"));
+    assert_eq!(ratio("p32"), (4.5, "gap"));
+}
+
+#[test]
+fn report_launch_bound_rows_sort_with_case_07_ranking_within_it() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let mut gemv = receipt_row("07-gemv", "metal", 0.0001, Some(0.00005), &[]);
+    gemv["windows_seconds"] = serde_json::json!([vec![0.000005_f64; 20]]);
+    let elementwise = receipt_row("01-elementwise", "tensor", 0.5, Some(0.4), &[]);
+    let receipts = write_receipts(&temp, &[gemv, elementwise]);
+    let out = temp.path().join("report.md");
+    let args = perf_args(&[
+        "perf",
+        "--report",
+        receipts.to_str().expect("utf8 path"),
+        "--out",
+        out.to_str().expect("utf8 path"),
+    ]);
+    assert!(run_report(&args).is_ok());
+    let rows = parse_report_rows(&std::fs::read_to_string(&out).expect("report file"));
+    let launch_bound: Vec<&ParsedRow> = rows
+        .iter()
+        .filter(|row| row.dominant == "launch-bound")
+        .collect();
+    assert!(
+        !launch_bound.is_empty() && launch_bound.iter().all(|row| row.case == "07-gemv"),
+        "case 07 ranks within the launch-bound rows"
+    );
+    let position = |row: &ParsedRow| rows.iter().position(|candidate| candidate == row);
+    let throughput = rows
+        .iter()
+        .find(|row| row.case == "01-elementwise")
+        .expect("throughput row");
+    assert_eq!(throughput.dominant, "throughput");
+    assert!(
+        position(throughput) < position(launch_bound[0]),
+        "rows sort by dominant seconds, throughput first"
+    );
+}
+
+#[test]
+fn preflight_names_the_first_failing_cause_in_order() {
+    let args = perf_args(&[
+        "perf",
+        "corpus/bench-gpu",
+        "--require-host",
+        "studio",
+        "--max-load",
+        "2",
+    ]);
+    let scenarios = vec![selected_scenario("01-elementwise")];
+    let debug_identity = CompilerIdentity {
+        path: "/bin/faber".to_owned(),
+        sha256: "0".repeat(64),
+        profile: "debug",
+    };
+    assert_eq!(
+        preflight_cause(
+            &args,
+            &scenarios,
+            "battery",
+            &[9.0],
+            &release_identity(),
+            true
+        ),
+        Some("power state is battery, expected ac".to_owned())
+    );
+    assert_eq!(
+        preflight_cause(&args, &scenarios, "ac", &[3.0], &debug_identity, true),
+        Some("refuse: 1-minute load average 3.00 exceeds --max-load 2.00".to_owned())
+    );
+    assert_eq!(
+        preflight_cause(&args, &scenarios, "ac", &[1.0], &debug_identity, true),
+        Some("compiler profile is debug, expected release".to_owned())
+    );
+    assert_eq!(
+        preflight_cause(&args, &scenarios, "ac", &[1.0], &release_identity(), true),
+        Some("git tree is dirty".to_owned())
+    );
+    assert_eq!(
+        preflight_cause(&args, &scenarios, "ac", &[1.0], &release_identity(), false),
+        None,
+        "a clean cpu-only host with AC power, load within the gate, and a release compiler passes"
+    );
+}
+
+#[test]
+fn preflight_writes_one_not_attempted_row_per_scenario_and_fails() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let json = temp.path().join("rows.jsonl");
+    let args = perf_args(&[
+        "perf",
+        "corpus/bench-gpu",
+        "--require-host",
+        "studio",
+        "--json",
+        json.to_str().expect("utf8 path"),
+    ]);
+    let scenarios = vec![
+        selected_scenario("01-elementwise"),
+        selected_scenario("02-reduce"),
+    ];
+    let result = preflight_or_rows(
+        &args,
+        &scenarios,
+        "studio",
+        "battery",
+        &[1.0],
+        &release_identity(),
+        false,
+    );
+    assert!(result.is_err(), "a failed preflight must fail the command");
+    let text = std::fs::read_to_string(&json).expect("not-attempted rows");
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSONL row"))
+        .collect();
+    assert_eq!(rows.len(), 2, "one row per selected scenario");
+    for (row, scenario) in rows.iter().zip([&"01-elementwise", &"02-reduce"]) {
+        assert_eq!(row["verdict"], "not-attempted");
+        assert_eq!(row["host"], "studio");
+        assert_eq!(row["cause"], "power state is battery, expected ac");
+        assert_eq!(row["scenario"], *scenario);
+    }
+    let clean = temp.path().join("clean.jsonl");
+    let clean_args = perf_args(&[
+        "perf",
+        "corpus/bench-gpu",
+        "--require-host",
+        "studio",
+        "--json",
+        clean.to_str().expect("utf8 path"),
+    ]);
+    assert!(
+        preflight_or_rows(
+            &clean_args,
+            &scenarios,
+            "studio",
+            "ac",
+            &[1.0],
+            &release_identity(),
+            false,
+        )
+        .is_ok()
+    );
+    assert!(!clean.exists(), "a passing preflight writes no rows");
+}
+
+#[test]
+fn require_host_with_load_above_the_gate_writes_rows_instead_of_refusing_early() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let json = temp.path().join("rows.jsonl");
+    let args = perf_args(&[
+        "perf",
+        "corpus/bench-gpu",
+        "--require-host",
+        "studio",
+        "--max-load",
+        "2",
+        "--json",
+        json.to_str().expect("utf8 path"),
+    ]);
+    let scenarios = vec![selected_scenario("01-elementwise")];
+    let result = pre_run_refusal(&args, &scenarios, "ac", &[9.0], &release_identity(), false);
+    let error = result.expect_err("a load above the gate must fail the command");
+    assert_eq!(
+        error,
+        "require-host studio preflight failed: refuse: 1-minute load average 9.00 exceeds --max-load 2.00"
+    );
+    let text = std::fs::read_to_string(&json).expect("not-attempted rows before the refusal");
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSONL row"))
+        .collect();
+    assert_eq!(rows.len(), 1, "one row per selected scenario");
+    assert_eq!(rows[0]["verdict"], "not-attempted");
+    assert_eq!(rows[0]["host"], "studio");
+    assert_eq!(
+        rows[0]["cause"],
+        "refuse: 1-minute load average 9.00 exceeds --max-load 2.00"
+    );
+}
+
+#[test]
+fn bare_max_load_gate_refuses_without_writing_rows() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let json = temp.path().join("rows.jsonl");
+    let args = perf_args(&[
+        "perf",
+        "corpus/bench-gpu",
+        "--max-load",
+        "2",
+        "--json",
+        json.to_str().expect("utf8 path"),
+    ]);
+    let scenarios = vec![selected_scenario("01-elementwise")];
+    let result = pre_run_refusal(&args, &scenarios, "ac", &[3.0], &release_identity(), false);
+    assert_eq!(
+        result.expect_err("the bare gate must fail the command"),
+        "refuse: 1-minute load average 3.00 exceeds --max-load 2.00"
+    );
+    assert!(!json.exists(), "the bare gate writes no rows");
+    assert!(refuse_above_load_gate(None, &[9.0]).is_ok());
+    assert!(refuse_above_load_gate(Some(2.0), &[1.0]).is_ok());
+    assert!(
+        refuse_above_load_gate(Some(2.0), &[]).is_ok(),
+        "no load reading never refuses"
+    );
+}
+
+#[test]
+fn not_attempted_row_names_the_declared_host_and_cause() {
+    let scenario = selected_scenario("01-elementwise");
+    let row = not_attempted_row(&scenario, "mini-m1", "git tree is dirty");
+    assert_eq!(row["verdict"], "not-attempted");
+    assert_eq!(row["host"], "mini-m1");
+    assert_eq!(row["cause"], "git tree is dirty");
+    assert_eq!(row["scenario"], "01-elementwise");
 }

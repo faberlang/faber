@@ -764,8 +764,8 @@ pub struct BuildArgs {
 /// validates only the selected size/repetition values, not the manifest or package paths.
 #[derive(clap::Args, Debug)]
 pub struct PerfArgs {
-    /// Scenario directory, corpus suite directory, or single `.fab` file (required unless `--compare` is used)
-    #[arg(value_name = "DIR", required_unless_present = "compare")]
+    /// Scenario directory, corpus suite directory, or single `.fab` file (required unless `--compare` or `--report` is used)
+    #[arg(value_name = "DIR", required_unless_present_any = ["compare", "report"])]
     pub directory: Option<PathBuf>,
 
     /// Named size from each selected scenario's manifest
@@ -807,6 +807,26 @@ pub struct PerfArgs {
     /// Refuse the run above this 1-minute load average
     #[arg(long)]
     pub max_load: Option<f64>,
+
+    /// Declared host label; preflight every scenario against it before running: AC power, load
+    /// within --max-load, a release compiler, a clean tree, and Metal availability for any
+    /// selected device=metal variant. Any failure writes one `not-attempted` row per selected
+    /// scenario to --json, names the first failing cause, and exits nonzero
+    #[arg(long, value_name = "LABEL", conflicts_with_all = ["compare", "report"])]
+    pub require_host: Option<String>,
+
+    /// Render a gap report from receipt JSONL files instead of running scenarios
+    #[arg(
+        long,
+        value_name = "FILES...",
+        num_args = 1..,
+        conflicts_with_all = ["directory", "compare", "require_host"]
+    )]
+    pub report: Vec<PathBuf>,
+
+    /// Write the gap report to this Markdown file instead of stdout (requires --report)
+    #[arg(long, value_name = "FILE", requires = "report")]
+    pub out: Option<PathBuf>,
 
     /// Compare two performance receipt JSON files (`--compare <BASE> <CAND>`)
     #[arg(long, num_args = 2, value_names = ["BASE", "CAND"], conflicts_with = "directory")]
