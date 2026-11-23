@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Focused checks for the rolling driver: dry-run purity and the stop clock.
+"""Focused checks for the rolling driver: dry-run purity, the stop clock and
+the interrupt path.
 
     python3 skills/parallel/scripts/roll-test.py
 """

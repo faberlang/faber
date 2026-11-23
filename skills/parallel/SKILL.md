@@ -142,7 +142,7 @@ lanes: it keeps reaping until they finish or `--grace` runs out, then sends
 `SIGTERM` to each remaining process group (`SIGKILL` after 10 s) and records the
 unit as `pending` for the next attempt, or `failed` once its attempts are spent.
 A driver that just exited would leave those lanes running detached, still marked
-`running`, and the next start would requeue and relaunch them. `SIGTERM` on the
+`running`, and the next start would requeue and relaunch them. `SIGTERM` or `SIGINT` on the
 driver itself is the other case: it leaves the state on disk, so the next start
 requeues every unit that was still running and the restart resumes rather than
 repeats. The driver creates `{cwd}` and nothing else — the template clones if the
@@ -209,6 +209,6 @@ judgement.
 | File | What it is |
 | ---- | ---------- |
 | `scripts/roll.py` | Rolling driver: queue, cap, launcher template, deadline, resume |
-| `scripts/roll-test.py` | Driver checks: dry-run purity, stop-time reaping and termination |
+| `scripts/roll-test.py` | Driver checks: dry-run purity, stop-time reaping and grace drain, and the interrupt path that leaves state for the next start |
 | `scripts/lane-brief.md` | Lane brief template: goal, files, rules, proof, clock, hand-in |
 | `scripts/review-brief.md` | Reviewer brief template: diff, claims, verdict format |
