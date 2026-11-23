@@ -45,7 +45,7 @@ one.
 
 | Shape | Isolation | Use when | Cost |
 | ----- | --------- | -------- | ---- |
-| **Pool** — one clone (or worktree) per lane | The lane owns a whole checkout; it may build, test, commit and be thrown away | Units need to build, test or commit; a shared tree would contend | Disk and clone time per lane; a reconcile step |
+| **Pool** — one clone (or worktree) per lane | The lane owns a whole checkout; it may build and test there, and be thrown away | Units need to build or test; a shared tree would contend | Disk and clone time per lane; a reconcile step |
 | **Shared checkout, blind units** | One tree, many writers, each told exactly which files are its own | Units are edits to disjoint files, or read-only audits, with no build | Nothing to reconcile; one careless unit corrupts the tree |
 | **Reader/writer** | Many readers, one writer; the writer applies every change | Units produce proposals (diffs, findings, translations) that one agent must judge | The writer is a bottleneck and a single point of failure |
 
@@ -126,6 +126,14 @@ number). The template does the isolation, not the driver: in the pool shape it
 clones into `{cwd}` before the harness starts, in the shared-checkout shape it
 reads the brief where it is. `--slot-delay` spaces launches out; slot creation
 is serial, so leave it non-zero wherever creating a lane costs something.
+`--interval` is the poll period in seconds (default 5); lower it when lanes turn
+over faster than that.
+
+`roll.py` is a reference implementation, not a requirement. If the harness can
+start a subagent but not a shell command, keep the four properties the law
+needs — the queue on disk (rule 5), the concurrency cap, the rolling start
+(rule 4) and the stop clock (rule 6) — and build them in whatever the harness
+offers; the placeholders above are only how this driver carries them.
 
 `--dry-run` prints the launch order and the slot plan without starting anything
 and without touching `state.json`: it seeds and requeues in memory only, so it
@@ -160,8 +168,8 @@ The driver's exit status tells you how the run ended:
 | 5 | The driver was interrupted (SIGTERM or SIGINT), state left on disk to resume |
 
 Check the driver itself with `python3 skills/parallel/scripts/roll-test.py`:
-dry-run purity, deadline reaping and grace drain, the attempt budget and the
-interrupt path that leaves state for the next start.
+dry-run purity, deadline reaping and grace drain, the attempt budget, the
+interrupt path that leaves state for the next start, and the launch template.
 
 Before the first real launch:
 
@@ -211,6 +219,6 @@ judgement.
 | File | What it is |
 | ---- | ---------- |
 | `scripts/roll.py` | Rolling driver: queue, cap, launcher template, deadline, resume |
-| `scripts/roll-test.py` | Driver checks: dry-run purity, stop-time reaping and grace drain, the attempt budget, and the interrupt path that leaves state for the next start |
+| `scripts/roll-test.py` | Driver checks: dry-run purity, stop-time reaping and grace drain, the attempt budget, the interrupt path that leaves state for the next start, and the launch template |
 | `scripts/lane-brief.md` | Lane brief template: goal, files, rules, proof, clock, hand-in |
 | `scripts/review-brief.md` | Reviewer brief template: diff, claims, verdict format |
