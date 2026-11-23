@@ -144,6 +144,49 @@ fn emit_wgsl_text_on_single_fab_file_succeeds() {
     );
 }
 
+/// A private kernel no host function launches is not a device entry, so the
+/// Metal device program builds no kernels. The text artifact refuses by name
+/// instead of printing an empty library that silently omits the kernel.
+#[cfg(feature = "mir-metal")]
+#[test]
+fn emit_metal_text_refuses_a_program_with_no_admitted_kernel() {
+    let dir = temp_dir("emit-metal-text-no-kernel");
+    let entry = dir.join("main.fab");
+    fs::write(
+        &entry,
+        "+++\nlocale = \"en\"\n+++\n@ kernel\nfn scale(f32 x, f32 factor) → f32 {\n    return x * factor\n}\n",
+    )
+    .expect("write source");
+
+    let (stdout, stderr, ok) = run_faber_in(
+        &dir,
+        &[
+            "emit",
+            "-t",
+            "metal-text",
+            entry.to_str().expect("entry path"),
+        ],
+    );
+    assert!(
+        !ok,
+        "metal-text must refuse a program with no device kernel, stdout:\n{stdout}"
+    );
+    let text = format!("{stdout}{stderr}");
+    let labels: Vec<&str> = text
+        .lines()
+        .filter_map(|line| {
+            let start = line.find("error[")? + "error[".len();
+            let close = line[start..].find(']')? + start;
+            Some(&line[start..close])
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        vec!["PKG001"],
+        "expected a named refusal, stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
 #[cfg(feature = "hir-rust")]
 #[test]
 fn emit_rust_selective_imports_include_their_modules() {
