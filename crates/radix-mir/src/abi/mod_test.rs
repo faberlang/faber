@@ -2798,3 +2798,60 @@ fn an_optional_return_outside_a_grid_reduction_is_refused_by_name() {
 
     assert_eq!(error.issue, "mir_optional_result_outside_grid_reduce");
 }
+
+#[test]
+fn an_optional_grid_reduce_result_is_refused_by_name_until_its_result_form_exists() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let none = types.primitive(Primitive::Nihil);
+    let optional = types.intern(Type::Union(vec![i32_ty, none]));
+    let source = MirType::semantic(f32_ty);
+    let index = MirType::semantic(i32_ty);
+    let validation = MirValidationContext::new(&types);
+    let mut function = scalar_kernel_function(source);
+    function.return_ty = MirType::semantic(optional);
+    function.blocks[0].statements.push(MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::FilumReduce(crate::MirFilumReduceOp {
+                    op: crate::MirReduceOp::ArgMax,
+                    form: crate::MirFilumForm::Grid,
+                    filum_binder: None,
+                    term_binder: MirLocalId(1),
+                    term_binder_name: None,
+                    coordinates: Vec::new(),
+                    lane_width: 256,
+                    term_body: Vec::new(),
+                    term_captures: None,
+                    term_result: MirLocalId(1),
+                    term_ty: source,
+                    group: None,
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                return_ty: index,
+            },
+        },
+        span: Span::default(),
+    });
+    function.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))));
+    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect_err("an optional grid reduction result has no device form yet");
+
+    assert_eq!(error.issue, "mir_optional_grid_reduce_result_not_yet");
+}
+
+#[test]
+fn a_body_without_a_grid_reduction_has_no_kernel_result_layout() {
+    let mut types = TypeTable::new();
+    let value = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let validation = MirValidationContext::new(&types);
+    let function = scalar_kernel_function(MirType::semantic(value));
+
+    assert_eq!(
+        MirKernelResultLayout::for_grid_reduce(&function, &validation),
+        Ok(None)
+    );
+}

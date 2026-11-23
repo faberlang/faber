@@ -59,6 +59,19 @@ pub struct MirKernelResultLayout {
     pub presence: Option<ResultPresence>,
 }
 
+/// Named refusal for an optional result whose payload is not an admitted kernel scalar.
+///
+/// Presence is derived from the source extent, which only picks a scalar out of a
+/// whole-grid reduction; an optional tensor or aggregate has no such cell.
+pub const ERR_OPTIONAL_RESULT_NOT_SCALAR: &str = "mir_optional_result_not_scalar";
+
+/// Named refusal for an optional whole-grid reduction result whose device form is not lowered.
+///
+/// The layout is derivable ([`MirKernelResultLayout::for_grid_reduce`]), but no KIR recipe,
+/// backend or dispatcher carries presence and the value back to the host yet, so the signature
+/// refuses the form instead of admitting a kernel nothing can launch.
+pub const ERR_OPTIONAL_RESULT_NOT_YET: &str = "mir_optional_grid_reduce_result_not_yet";
+
 impl MirKernelResultLayout {
     /// Layout for an unconditional scalar result.
     #[must_use]
@@ -86,6 +99,64 @@ impl MirKernelResultLayout {
     #[must_use]
     pub const fn is_optional(self) -> bool {
         self.presence.is_some()
+    }
+
+    /// Derive the result layout of an ungrouped whole-grid reduction returning `result_ty`.
+    ///
+    /// `Ok(None)` for a return that is not a scalar result: a tensor of buckets, the vacuum
+    /// result of a reduction that stores through a `mut` parameter, or a scalar layout the
+    /// kernel ABI does not admit. An optional scalar result is `T ∪ nihil` whose payload is an
+    /// admitted kernel scalar; its presence comes from the source extent, so no device cell is
+    /// needed. An optional payload that is not a scalar is refused by name.
+    ///
+    /// This resolves type and layout facts only; it admits no launch and reads no device.
+    ///
+    /// # Errors
+    /// Returns [`ERR_OPTIONAL_RESULT_NOT_SCALAR`] when the result is optional but its payload
+    /// has no admitted kernel scalar layout.
+    pub fn for_result_type(
+        result_ty: MirType,
+        validation: &crate::MirValidationContext<'_>,
+    ) -> Result<Option<Self>, crate::MirAbiError> {
+        let admitted_scalar = |ty: MirType| {
+            matches!(
+                validation.layouts.layout_for_type(ty).map(|layout| layout.kind),
+                Ok(crate::MirLayoutKind::Scalar(scalar))
+                    if crate::tensor_type::is_kernel_element_layout(scalar)
+            )
+        };
+        let Some(payload) = validation.types.nullable_inner(result_ty.semantic_id()) else {
+            return Ok(admitted_scalar(result_ty).then(|| Self::scalar(result_ty)));
+        };
+        let payload = MirType::semantic(payload);
+        if !admitted_scalar(payload) {
+            return Err(crate::MirAbiError::with_detail(
+                "an optional kernel result must be a scalar",
+                ERR_OPTIONAL_RESULT_NOT_SCALAR,
+                "return",
+            ));
+        }
+        Ok(Some(Self::optional(payload, ResultPresence::SourceExtent)))
+    }
+
+    /// Derive the result layout of a whole-grid reduction kernel.
+    ///
+    /// `Ok(None)` when the body has no grid-reduction node, or when the reduction is grouped:
+    /// a grouped reduction returns a tensor of buckets rather than a kernel scalar result.
+    ///
+    /// # Errors
+    /// As [`Self::for_result_type`].
+    pub fn for_grid_reduce(
+        function: &crate::MirFunction,
+        validation: &crate::MirValidationContext<'_>,
+    ) -> Result<Option<Self>, crate::MirAbiError> {
+        let Some((thread, _)) = super::grid_reduce_node(function) else {
+            return Ok(None);
+        };
+        if thread.group.is_some() {
+            return Ok(None);
+        }
+        Self::for_result_type(function.return_ty, validation)
     }
 }
 
