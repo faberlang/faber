@@ -537,8 +537,8 @@ pub(crate) fn reflect_kernel_resource(
         .map_err(|error| MirAbiError::new(error.message))?;
     // Only a genus parameter's carried size is handled specially above. Other kinds, including
     // scratch, retain their plan metadata in `kind` while this path sizes the semantic cell.
-    // A packed vector's scalar layout describes a lane, but buffer sizing must include every lane.
-    // Width three is not represented by this packed ABI because its alignment introduces padding.
+    // Packed vectors include every lane in the cell size; register alignment
+    // is not a storage stride (f32×3 is 12 bytes, not 16).
     let mut lanes_per_cell = 1u16;
     // A record element's byte width is the resolved struct size, not a scalar
     // width; `element_layout` is the raw-byte placeholder (`U8`), as for a
@@ -547,7 +547,7 @@ pub(crate) fn reflect_kernel_resource(
     let mut record_byte_width = None;
     let element_layout = match layout.kind {
         MirLayoutKind::Scalar(element_layout) => element_layout,
-        MirLayoutKind::DeviceVector(vector) if matches!(vector.width, 2 | 4) => {
+        MirLayoutKind::DeviceVector(vector) if matches!(vector.width, 2..=4) => {
             lanes_per_cell = u16::from(vector.width);
             vector.element
         }

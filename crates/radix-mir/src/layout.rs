@@ -180,15 +180,15 @@ pub struct MirAggregateLayout {
 }
 
 /// Element of a device view: a scalar cell, one packed vector per cell
-/// (`tensor<vector<f32, size 4>, [H, W]>`), or a genus record per cell. The vector
-/// arm admits only widths whose size equals their alignment (2 and 4); width 3
-/// fails closed at layout time because MSL `float3` has a 16-byte stride.
+/// (`tensor<vector<f32, size 3>, [H, W]>` occupies 12 bytes per cell), or a
+/// genus record per cell. Vector storage uses `width × lane bytes` with the
+/// lane's natural alignment; register ABI alignment is a separate fact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirDeviceViewElement {
     /// One scalar cell per element.
     Scalar(MirScalarLayout),
-    /// One packed register vector per cell; only widths whose size equals
-    /// their alignment (2 and 4) are admitted — see the resolver arm.
+    /// One packed vector cell; storage is `width × lane bytes` and naturally
+    /// aligned to the lane size, independent of register ABI alignment.
     Vector(MirDeviceVectorLayout),
     /// The element is a genus record; its byte size, alignment and field
     /// offsets come only from `resolve_struct_layout`. Device byte order is
@@ -289,15 +289,46 @@ pub enum MirTensorStrideLayout {
 }
 
 /// A by-value register vector: `width` lanes of one scalar element.
+/// `align` is register-ABI alignment only; it does not describe storage
+/// buffers, whose packed size and alignment are exposed separately below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirDeviceVectorLayout {
     /// The lane type.
     pub element: MirScalarLayout,
     /// Lane count.
     pub width: u8,
-    /// Register alignment in bytes: width 3 carries a 16-byte ABI alignment,
-    /// other widths the natural packed size (see `device_vector_align`).
+    /// Register ABI alignment in bytes (16 for width three); storage consumers
+    /// must use [`Self::storage_bytes`] and [`Self::storage_align`].
     pub align: u8,
+}
+
+impl MirDeviceVectorLayout {
+    /// Packed storage size in bytes (`width × lane bytes`); an `f32×3` cell
+    /// occupies 12 bytes even though its register alignment is 16.
+    #[must_use]
+    pub fn storage_bytes(self) -> u16 {
+        u16::from(self.width) * u16::from(self.storage_align())
+    }
+
+    /// Natural lane alignment in bytes for packed storage, distinct from the
+    /// register-only [`Self::align`].
+    #[must_use]
+    pub fn storage_align(self) -> u8 {
+        match self.element {
+            MirScalarLayout::Bool | MirScalarLayout::I8 | MirScalarLayout::U8 => 1,
+            MirScalarLayout::I16
+            | MirScalarLayout::U16
+            | MirScalarLayout::F16
+            | MirScalarLayout::Bf16 => 2,
+            MirScalarLayout::I32 | MirScalarLayout::U32 | MirScalarLayout::F32 => 4,
+            MirScalarLayout::I64
+            | MirScalarLayout::U64
+            | MirScalarLayout::F64
+            | MirScalarLayout::D64 => 8,
+            MirScalarLayout::I128 => 16,
+            MirScalarLayout::Magnus => 0,
+        }
+    }
 }
 
 /// A by-value register matrix: `rows` × `columns` cells of one scalar
@@ -1173,9 +1204,9 @@ fn sparsa_layout_kind(
 }
 
 /// A tensor whose element is admissible for a device view — a scalar, a
-/// width-2/4 register vector, or a physically laid-out genus struct — and
-/// whose shape resolves to a rank becomes a device view row; every other
-/// tensor is a runtime-carried aggregate with no physical fact.
+/// packed width-2/3/4 vector with four-byte lanes, or a physically laid-out
+/// genus struct — and whose shape resolves to a rank becomes a device view row;
+/// every other tensor is a runtime-carried aggregate with no physical fact.
 fn tensor_layout_kind(
     types: &TypeTable,
     element: TypeId,
@@ -1188,15 +1219,15 @@ fn tensor_layout_kind(
         let element = match element {
             MirLayoutKind::Scalar(scalar) => MirDeviceViewElement::Scalar(scalar),
             MirLayoutKind::DeviceVector(vector) => {
-                // WHY: width 3 has size 12 but stride/alignment 16 (MSL `float3`);
-                // size/stride conflation is a known trap, so only widths whose
-                // size equals their alignment are admitted.
-                if !matches!(vector.width, 2 | 4) {
+                // Device views are packed, unlike the register ABI: width-three
+                // vectors are supported only for four-byte lanes (12-byte f32 cells).
+                if !matches!(vector.width, 2..=4)
+                    || (vector.width == 3 && vector.element.size_bits() != 32)
+                {
                     return LayoutResolution::MissingFact(
                         format!(
-                            "tensor of vector<_, {}> has no device-view layout: only widths 2 and 4 \
-                             (size == alignment) are admitted; vec3 stride/packing is undecided",
-                            vector.width
+                            "tensor of vector<{}, {}> has no device-view layout: packed width 3 requires a four-byte lane; supported widths are 2, 3 (four-byte lanes), and 4",
+                            vector.element.spelling(), vector.width
                         ),
                         vec![
                             ("reason", "vector_width_unsupported".to_owned()),

@@ -408,6 +408,26 @@ fn mutable_multi_input_scalar_return_keeps_state_readwrite_and_other_inputs_read
 }
 
 #[test]
+fn vec3_f32_tensor_resource_reflection_uses_twelve_bytes_per_element() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let width3 = types.intern_index(IndexExpr::Literal(3));
+    let vector_ty = types.vector_with_width(f32_ty, width3);
+    let extent = types.intern_index(IndexExpr::Literal(4));
+    let tensor_ty = MirType::semantic(types.tensor_with_shape(vector_ty, extent));
+    let validation = validation_with_device_tensor_layouts(&types);
+    let function = scalar_kernel_function(tensor_ty);
+    let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect("tensor<vector<f32, 3>> is a device resource");
+    let reflection = MirKernelReflection::from_signature("vec3", &signature, &validation)
+        .expect("vec3 resource reflects");
+    let resource = &reflection.resources[0];
+    assert_eq!(resource.element_byte_width, 12);
+    assert_eq!(resource.element_count, 4);
+    assert_eq!(resource.buffer_byte_len, 48);
+}
+
+#[test]
 fn single_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
     let mut types = TypeTable::new();
     let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);

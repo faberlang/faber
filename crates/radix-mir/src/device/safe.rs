@@ -747,7 +747,7 @@ impl<'a> DeviceSafeClassifier<'a> {
                 self.record_layout(format!("kernel device view element {}", element.spelling()));
             }
         } else if let MirDeviceViewElement::Vector(vector) = view.element
-            && (!is_device_view_vector(vector.width) || !is_device_vector_element(vector.element))
+            && (!is_device_view_vector(vector) || !is_device_vector_element(vector.element))
         {
             self.record_layout(format!(
                 "kernel vector-element device view width {} element {}",
@@ -1674,10 +1674,10 @@ fn classify_device_function_slots(
         );
 }
 
-/// Packed view elements admit widths two and four, whose packed size matches their alignment. Width
-/// three remains excluded here even though register vectors can admit it.
-fn is_device_view_vector(width: u8) -> bool {
-    matches!(width, 2 | 4)
+/// Packed device-view vectors admit widths two, three and four; the layout resolver
+/// separately restricts width three to four-byte lanes.
+fn is_device_view_vector(vector: crate::MirDeviceVectorLayout) -> bool {
+    matches!(vector.width, 2..=4) && (vector.width != 3 || vector.element.size_bits() == 32)
 }
 
 /// Scalar element set for explicit register vectors, distinct from standalone scalar admission.

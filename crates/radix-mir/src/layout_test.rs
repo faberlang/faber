@@ -853,9 +853,9 @@ fn policy_float_cells_share_the_bare_float_scalar_layout() {
     }
 }
 
-// G15-1: vector-element tensors get a device-view layout whose element is the
-// `DeviceVector` layout. Only widths with size == alignment (2 and 4) are
-// admitted; width 3 fails closed with a named reason (MSL `float3` stride).
+// G15-1: vector-element tensors use packed cell storage. Width 3 is admitted
+// for four-byte lanes (12-byte f32 cells), distinct from its 16-byte register
+// alignment; unsupported width-3 lane types fail closed by name.
 
 fn vector_element_tensor(types: &mut TypeTable, width: u64) -> radix_types::TypeId {
     let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
@@ -908,24 +908,45 @@ fn vector_element_tensor_width2_is_admitted() {
 }
 
 #[test]
-fn vector_element_tensor_width3_fails_closed_with_named_reason() {
+fn vector_element_tensor_width3_is_packed_and_admitted() {
     let mut types = TypeTable::new();
     let tensor = vector_element_tensor(&mut types, 3);
     let table = MirLayoutTable::from_types(&types);
+    let layout = table
+        .layout_for_type(MirType::semantic(tensor))
+        .expect("f32 vec3 tensor layout fact");
+    let MirLayoutKind::DeviceView(view) = layout.kind else {
+        panic!("expected DeviceView, got {:?}", layout.kind);
+    };
+    let MirDeviceViewElement::Vector(vector) = view.element else {
+        panic!("expected vector element, got {:?}", view.element);
+    };
+    assert_eq!(vector.width, 3);
+    assert_eq!(vector.storage_bytes(), 12);
+    assert_eq!(vector.storage_align(), 4);
+    assert_eq!(vector.align, 16);
+}
+
+#[test]
+fn vector_element_tensor_width3_refuses_non_four_byte_lane_by_name() {
+    let mut types = TypeTable::new();
+    let f64_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F64);
+    let width = types.intern_index(IndexExpr::Literal(3));
+    let vector_ty = types.intern(Type::Vector(f64_ty, width));
+    let dim = types.intern_index(IndexExpr::Literal(8));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dim, dim]));
+    let tensor = types.tensor_with_shape(vector_ty, shape);
+    let table = MirLayoutTable::from_types(&types);
     let error = table
         .layout_for_type(MirType::semantic(tensor))
-        .expect_err("vec3-element tensor must fail closed");
+        .expect_err("f64 vec3 tensor has no packed view layout");
     assert_eq!(error.issue, "mir_layout_missing_type_fact");
     assert!(
         error
             .args
-            .contains(&("reason", "vector_width_unsupported".to_owned())),
-        "unexpected reason: {error:?}"
+            .contains(&("reason", "vector_width_unsupported".to_owned()))
     );
-    assert!(
-        error.args.contains(&("width", "3".to_owned())),
-        "the refused width is named: {error:?}"
-    );
+    assert!(error.args.contains(&("width", "3".to_owned())));
 }
 
 #[test]
