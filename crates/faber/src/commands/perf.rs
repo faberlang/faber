@@ -32,9 +32,14 @@
 //! measured repetition executes baseline and selected variants in fresh processes in a rotating
 //! interleaved order. Warm-ups are discarded. Every generated output, including warm-ups and the
 //! reference, is checked outside its timed interval. Check failures are reported in the table and
-//! make the command fail; timing values are observations and never gate success. JSON output is
-//! JSONL, one row per variant, and carries all samples, summary statistics, commit, host, and start
-//! load. The manifest loader, directory walker, bounded process-group runner, and JSONL writer are
+//! make the command fail; timing values are observations and never gate success. JSONL schema 2
+//! rows retain the existing fields and add raw per-process `windows_seconds`,
+//! `baseline_windows_seconds`, and `first_rep_seconds`, baseline timing status, compiler
+//! path/SHA-256/profile, Git head/dirty status, and power state. With `protocol = "window_ns"`,
+//! samples are the median of reported windows; a Faber variant or timed baseline without windows
+//! fails by name. An untimed baseline (such as a silent oracle) has no samples or ratio. Window
+//! protocols never fall back to external wall time; `protocol = "wall"` measures process wall time.
+//! The manifest loader, directory walker, bounded process-group runner, and JSONL writer are
 //! shared with `faber corpus`; timing, the comparison table, and performance-specific ratio
 //! summaries are owned by `faber perf`.
 
@@ -147,6 +152,26 @@ struct Timing {
     repetitions: usize,
 }
 
+#[derive(Clone, Debug, Default)]
+struct WindowSample {
+    first_rep_s: Option<f64>,
+    windows_s: Vec<f64>,
+}
+
+#[derive(Clone, Debug)]
+struct ProcessSample {
+    seconds: f64,
+    windows_s: Vec<f64>,
+    first_rep_s: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
+struct CompilerIdentity {
+    path: String,
+    sha256: String,
+    profile: &'static str,
+}
+
 #[derive(Clone, Debug)]
 struct ScenarioResult {
     name: String,
@@ -154,27 +179,55 @@ struct ScenarioResult {
     size: String,
     baseline_samples: Vec<f64>,
     samples: Vec<f64>,
+    windows_seconds: Vec<Vec<f64>>,
+    baseline_windows_seconds: Vec<Vec<f64>>,
+    first_rep_seconds: Vec<Option<f64>>,
+    baseline_timed: bool,
     passed: bool,
     commit: String,
+    git_dirty: bool,
+    compiler: CompilerIdentity,
+    power: &'static str,
     host: String,
     load_average: Vec<f64>,
 }
 
 #[derive(Serialize)]
+struct CompilerJson<'a> {
+    path: &'a str,
+    sha256: &'a str,
+    profile: &'a str,
+}
+
+#[derive(Serialize)]
+struct GitJson<'a> {
+    head: &'a str,
+    dirty: bool,
+}
+
+#[derive(Serialize)]
 struct JsonRow<'a> {
+    schema: u32,
     scenario: &'a str,
     variant: &'a str,
     device: &'a str,
     size: &'a str,
     baseline_samples_seconds: &'a [f64],
     samples_seconds: &'a [f64],
-    baseline_median_seconds: f64,
+    windows_seconds: &'a [Vec<f64>],
+    baseline_windows_seconds: &'a [Vec<f64>],
+    first_rep_seconds: &'a [Option<f64>],
+    baseline_timed: bool,
+    baseline_median_seconds: Option<f64>,
     median_seconds: f64,
     p10_seconds: f64,
     p90_seconds: f64,
-    ratio_to_baseline: f64,
+    ratio_to_baseline: Option<f64>,
     check: &'static str,
     commit: &'a str,
+    git: GitJson<'a>,
+    compiler: CompilerJson<'a>,
+    power: &'a str,
     host: &'a str,
     load_average_at_start: &'a [f64],
 }
@@ -339,6 +392,11 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
         ));
     }
     let commit = git_value(&root, &["rev-parse", "HEAD"]).unwrap_or_else(|_| "unknown".to_owned());
+    let git_dirty = git_value(&root, &["status", "--porcelain"])
+        .map(|status| !status.is_empty())
+        .unwrap_or(false);
+    let compiler = compiler_identity()?;
+    let power = power_state();
     let host = host_name();
     let load_average = host_load_average();
     if let Some(gate) = args.max_load {
@@ -393,6 +451,9 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
             args.warmup
                 .map_or(manifest.timing.warmups, |value| value as usize),
             &commit,
+            git_dirty,
+            &compiler,
+            power,
             &host,
             &load_average,
             &root,
@@ -525,6 +586,9 @@ fn run_scenario(
     repetitions: usize,
     warmups: usize,
     commit: &str,
+    git_dirty: bool,
+    compiler_identity: &CompilerIdentity,
+    power: &'static str,
     host: &str,
     load_average: &[f64],
     repo_root: &Path,
@@ -625,8 +689,9 @@ fn run_scenario(
         }
     }
 
-    // One untimed baseline run establishes the independent reference file. Its output is also checked.
-    run_one(
+    // One untimed baseline run establishes the independent reference file. In window mode it
+    // also determines whether this baseline provides usable timing receipts at all.
+    let baseline_reference_sample = run_one(
         "baseline",
         &manifest.baseline.run,
         &manifest.protocol,
@@ -639,6 +704,7 @@ fn run_scenario(
         repo_root,
         false,
     )?;
+    let baseline_timed = baseline_is_timed(&manifest.protocol, baseline_reference_sample.as_ref());
     let baseline_reference = scratch.path().join("reference-checked.out");
     fs::copy(&reference_path, &baseline_reference).map_err(|error| error.to_string())?;
     let mut baseline_checks_ok = check_one(
@@ -657,7 +723,16 @@ fn run_scenario(
         .map(|(variant, _)| (variant.name.clone(), true))
         .collect();
     let mut baseline_samples = Vec::with_capacity(repetitions);
+    let mut baseline_windows_seconds = Vec::with_capacity(repetitions);
     let mut variant_samples: BTreeMap<String, Vec<f64>> = built
+        .iter()
+        .map(|(variant, _)| (variant.name.clone(), Vec::with_capacity(repetitions)))
+        .collect();
+    let mut variant_windows: BTreeMap<String, Vec<Vec<f64>>> = built
+        .iter()
+        .map(|(variant, _)| (variant.name.clone(), Vec::with_capacity(repetitions)))
+        .collect();
+    let mut variant_first_rep: BTreeMap<String, Vec<Option<f64>>> = built
         .iter()
         .map(|(variant, _)| (variant.name.clone(), Vec::with_capacity(repetitions)))
         .collect();
@@ -673,7 +748,7 @@ fn run_scenario(
             let output_path = scratch
                 .path()
                 .join(format!("run-{index}-{participant}.out"));
-            let elapsed = if is_baseline {
+            let sample = if is_baseline {
                 run_one(
                     "baseline",
                     &manifest.baseline.run,
@@ -685,14 +760,14 @@ fn run_scenario(
                     size_name,
                     &size.parameters,
                     repo_root,
-                    true,
+                    baseline_timed,
                 )?
             } else {
                 let (variant, artifact_path) = built
                     .iter()
                     .find(|(variant, _)| variant.name == participant)
                     .ok_or_else(|| format!("unknown participant {participant}"))?;
-                run_variant(
+                Some(run_variant(
                     &compiler,
                     variant,
                     artifact_path,
@@ -701,7 +776,7 @@ fn run_scenario(
                     &output_path,
                     scenario_root,
                     scratch.path(),
-                )?
+                )?)
             };
             let passed = check_one(
                 &manifest.check.command,
@@ -721,12 +796,33 @@ fn run_scenario(
             }
             if index >= warmups {
                 if is_baseline {
-                    baseline_samples.push(elapsed);
+                    if baseline_timed {
+                        let sample = sample.ok_or_else(|| {
+                            "baseline produced no timed sample after establishing timing".to_owned()
+                        })?;
+                        baseline_samples.push(sample.seconds);
+                        if manifest.protocol == "window_ns" {
+                            baseline_windows_seconds.push(sample.windows_s);
+                        }
+                    }
                 } else {
+                    let sample = sample.ok_or_else(|| {
+                        format!("variant {participant} produced no process sample")
+                    })?;
                     variant_samples
                         .get_mut(&participant)
                         .ok_or_else(|| "missing variant samples".to_owned())?
-                        .push(elapsed);
+                        .push(sample.seconds);
+                    if manifest.protocol == "window_ns" {
+                        variant_windows
+                            .get_mut(&participant)
+                            .ok_or_else(|| "missing variant windows".to_owned())?
+                            .push(sample.windows_s);
+                        variant_first_rep
+                            .get_mut(&participant)
+                            .ok_or_else(|| "missing variant first-rep samples".to_owned())?
+                            .push(sample.first_rep_s);
+                    }
                 }
             }
         }
@@ -743,13 +839,24 @@ fn run_scenario(
             size: size_name.to_owned(),
             baseline_samples: baseline_samples.clone(),
             samples: variant_samples.remove(&variant.name).unwrap_or_default(),
+            windows_seconds: variant_windows.remove(&variant.name).unwrap_or_default(),
+            baseline_windows_seconds: baseline_windows_seconds.clone(),
+            first_rep_seconds: variant_first_rep.remove(&variant.name).unwrap_or_default(),
+            baseline_timed,
             passed: baseline_checks_ok && variant_checks.remove(&variant.name).unwrap_or(false),
             commit: commit.to_owned(),
+            git_dirty,
+            compiler: compiler_identity.clone(),
+            power,
             host: host.to_owned(),
             load_average: load_average.to_vec(),
         });
     }
     Ok(results)
+}
+
+fn baseline_is_timed(protocol: &str, initial_sample: Option<&ProcessSample>) -> bool {
+    protocol != "window_ns" || initial_sample.is_some()
 }
 
 fn generate_input(
@@ -773,32 +880,42 @@ fn generate_input(
     Ok(())
 }
 
-fn extract_window_seconds(stdout: &[u8]) -> Option<f64> {
+fn extract_windows(stdout: &[u8]) -> Option<WindowSample> {
     let text = String::from_utf8_lossy(stdout);
-    let mut windows_ns = Vec::new();
+    let mut sample = WindowSample::default();
+    let mut json_windows = Vec::new();
     for line in text.lines() {
         let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("gpu-perf: window_ns ") {
+        if let Some(rest) = trimmed.strip_prefix("gpu-perf: first_rep_ns ") {
             if let Ok(ns) = rest.trim().parse::<f64>() {
-                windows_ns.push(ns / 1_000_000_000.0);
+                if ns.is_finite() && ns >= 0.0 {
+                    sample.first_rep_s = Some(ns / 1_000_000_000.0);
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("gpu-perf: window_ns ") {
+            if let Ok(ns) = rest.trim().parse::<f64>() {
+                if ns.is_finite() && ns >= 0.0 {
+                    sample.windows_s.push(ns / 1_000_000_000.0);
+                }
             }
         } else if let Some(rest) = trimmed.strip_prefix("gpu-perf: result ") {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(rest.trim()) {
-                if let Some(arr) = val.get("windows_ns").and_then(serde_json::Value::as_array) {
-                    for item in arr {
-                        if let Some(ns) = item.as_f64() {
-                            windows_ns.push(ns / 1_000_000_000.0);
-                        }
-                    }
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(rest.trim()) {
+                if let Some(windows) = value
+                    .get("windows_ns")
+                    .and_then(serde_json::Value::as_array)
+                {
+                    json_windows.extend(windows.iter().filter_map(|item| {
+                        let ns = item.as_f64()?;
+                        (ns.is_finite() && ns >= 0.0).then_some(ns / 1_000_000_000.0)
+                    }));
                 }
             }
         }
     }
-    if windows_ns.is_empty() {
-        None
-    } else {
-        Some(median(&windows_ns))
+    if !json_windows.is_empty() {
+        sample.windows_s = json_windows;
     }
+    (sample.first_rep_s.is_some() || !sample.windows_s.is_empty()).then_some(sample)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -814,7 +931,7 @@ fn run_one(
     parameters: &str,
     root: &Path,
     timed: bool,
-) -> Result<f64, String> {
+) -> Result<Option<ProcessSample>, String> {
     let started = Instant::now();
     let child = execute_shell_raw(
         template, scenario, scratch, input, output, output, size_name, parameters, root,
@@ -827,15 +944,26 @@ fn run_one(
             output.display()
         ));
     }
-    let elapsed = if protocol == "window_ns" {
+    if protocol == "window_ns" {
         let file_bytes = fs::read(output).unwrap_or_default();
-        extract_window_seconds(&child.stdout)
-            .or_else(|| extract_window_seconds(&file_bytes))
-            .unwrap_or(wall_elapsed)
-    } else {
-        wall_elapsed
-    };
-    if timed { Ok(elapsed) } else { Ok(0.0) }
+        let windows = extract_windows(&child.stdout).or_else(|| extract_windows(&file_bytes));
+        let Some(windows) = windows.filter(|sample| !sample.windows_s.is_empty()) else {
+            if timed {
+                return Err(format!("{label} produced no gpu-perf window_ns samples"));
+            }
+            return Ok(None);
+        };
+        return Ok(Some(ProcessSample {
+            seconds: median(&windows.windows_s),
+            windows_s: windows.windows_s,
+            first_rep_s: windows.first_rep_s,
+        }));
+    }
+    Ok(Some(ProcessSample {
+        seconds: wall_elapsed,
+        windows_s: Vec::new(),
+        first_rep_s: None,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -848,7 +976,7 @@ fn run_variant(
     output: &Path,
     scenario: &Path,
     scratch: &Path,
-) -> Result<f64, String> {
+) -> Result<ProcessSample, String> {
     let raw_args = fs::read_to_string(input).map_err(|error| error.to_string())?;
     let sanitized_args: Vec<String> = raw_args
         .replace("{output}", &output.to_string_lossy())
@@ -899,12 +1027,26 @@ fn run_variant(
     if !output.is_file() {
         fs::write(output, &result.stdout).map_err(|error| error.to_string())?;
     }
-    let elapsed = if protocol == "window_ns" {
-        extract_window_seconds(&result.stdout).unwrap_or(wall_elapsed)
-    } else {
-        wall_elapsed
-    };
-    Ok(elapsed)
+    if protocol == "window_ns" {
+        let windows = extract_windows(&result.stdout)
+            .filter(|sample| !sample.windows_s.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "variant {} produced no gpu-perf window_ns samples",
+                    variant.name
+                )
+            })?;
+        return Ok(ProcessSample {
+            seconds: median(&windows.windows_s),
+            windows_s: windows.windows_s,
+            first_rep_s: windows.first_rep_s,
+        });
+    }
+    Ok(ProcessSample {
+        seconds: wall_elapsed,
+        windows_s: Vec::new(),
+        first_rep_s: None,
+    })
 }
 
 fn check_one(
@@ -1131,39 +1273,60 @@ fn render_table(results: &[ScenarioResult]) -> String {
         "Ratio = Faber variant median / baseline median; above 1 means Faber is slower.\n| Scenario / variant | Median (s) | p10 (s) | p90 (s) | Ratio | Check |\n| --- | ---: | ---: | ---: | ---: | :---: |\n",
     );
     for result in results {
-        let base = median(&result.baseline_samples);
+        let base = median_option(&result.baseline_samples);
         let mid = median(&result.samples);
+        let ratio_text =
+            base.map_or_else(|| "-".to_owned(), |seconds| format!("{:.3}", mid / seconds));
         table.push_str(&format!(
-            "| {}/{} | {:.6} | {:.6} | {:.6} | {:.3} | {} |\n",
+            "| {}/{} | {:.6} | {:.6} | {:.6} | {} | {} |\n",
             result.name,
             result.variant,
             mid,
             percentile(&result.samples, 0.1),
             percentile(&result.samples, 0.9),
-            mid / base,
+            ratio_text,
             if result.passed { "PASS" } else { "FAIL" }
         ));
     }
     table
 }
 
+fn median_option(values: &[f64]) -> Option<f64> {
+    (!values.is_empty()).then(|| median(values))
+}
+
 fn json_row<'a>(result: &'a ScenarioResult, device: &'a str) -> JsonRow<'a> {
-    let baseline_median = median(&result.baseline_samples);
+    let baseline_median = median_option(&result.baseline_samples);
     let variant_median = median(&result.samples);
     JsonRow {
+        schema: 2,
         scenario: &result.name,
         variant: &result.variant,
         device,
         size: &result.size,
         baseline_samples_seconds: &result.baseline_samples,
         samples_seconds: &result.samples,
+        windows_seconds: &result.windows_seconds,
+        baseline_windows_seconds: &result.baseline_windows_seconds,
+        first_rep_seconds: &result.first_rep_seconds,
+        baseline_timed: result.baseline_timed,
         baseline_median_seconds: baseline_median,
         median_seconds: variant_median,
         p10_seconds: percentile(&result.samples, 0.1),
         p90_seconds: percentile(&result.samples, 0.9),
-        ratio_to_baseline: variant_median / baseline_median,
+        ratio_to_baseline: baseline_median.map(|baseline| variant_median / baseline),
         check: if result.passed { "pass" } else { "fail" },
         commit: &result.commit,
+        git: GitJson {
+            head: &result.commit,
+            dirty: result.git_dirty,
+        },
+        compiler: CompilerJson {
+            path: &result.compiler.path,
+            sha256: &result.compiler.sha256,
+            profile: result.compiler.profile,
+        },
+        power: result.power,
         host: &result.host,
         load_average_at_start: &result.load_average,
     }
@@ -1179,6 +1342,45 @@ fn git_value(root: &Path, args: &[&str]) -> Result<String, String> {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn compiler_identity() -> Result<CompilerIdentity, String> {
+    let path = std::env::current_exe().map_err(|error| error.to_string())?;
+    let bytes =
+        fs::read(&path).map_err(|error| format!("read compiler {}: {error}", path.display()))?;
+    Ok(CompilerIdentity {
+        path: path.to_string_lossy().into_owned(),
+        sha256: handroll::sha256_hex(bytes),
+        profile: if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+    })
+}
+
+fn power_state() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(output) = Command::new("pmset").args(["-g", "batt"]).output() else {
+            return "unknown";
+        };
+        if !output.status.success() {
+            return "unknown";
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        if text.contains("AC Power") {
+            "ac"
+        } else if text.contains("Battery Power") {
+            "battery"
+        } else {
+            "unknown"
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "unknown"
+    }
 }
 
 fn host_name() -> String {

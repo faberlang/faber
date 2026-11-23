@@ -201,8 +201,13 @@ repetitions = 3
     assert_eq!(manifest.variant[0].mode, "run-device");
 
     let stdout = b"gpu-perf: first_rep_ns 500000\ngpu-perf: window_ns 200000000\ngpu-perf: window_ns 400000000\n";
-    let window_s = super::extract_window_seconds(stdout).expect("window_ns parsed");
-    assert!((window_s - 0.3).abs() < 1e-9);
+    let sample = super::extract_windows(stdout).expect("window_ns parsed");
+    assert_eq!(sample.windows_s.len(), 2);
+    assert_eq!(sample.first_rep_s, Some(0.0005));
+    assert!((super::median(&sample.windows_s) - 0.3).abs() < 1e-9);
+    let json_receipt = br#"gpu-perf: result {"windows_ns":[100000000,200000000]}"#;
+    let parsed_json = super::extract_windows(json_receipt).expect("JSON result parsed");
+    assert_eq!(parsed_json.windows_s, [0.1, 0.2]);
 }
 
 #[test]
@@ -305,6 +310,145 @@ fn fake_processes_run_in_rotating_interleaved_order() {
     );
 }
 
+#[cfg(unix)]
+fn fake_variant(
+    temp: &tempfile::TempDir,
+    name: &str,
+    script: &str,
+) -> (super::Variant, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let artifact = temp.path().join(name);
+    std::fs::write(&artifact, format!("#!/bin/sh\n{script}\n")).expect("fake executable");
+    let mut permissions = std::fs::metadata(&artifact)
+        .expect("fake metadata")
+        .permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&artifact, permissions).expect("make fake executable");
+    (
+        super::Variant {
+            name: name.to_owned(),
+            directory: std::path::PathBuf::from("fake"),
+            build_flags: Vec::new(),
+            device: "cpu".to_owned(),
+            mode: "build-rust".to_owned(),
+        },
+        artifact,
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn window_protocol_keeps_all_fake_process_windows_and_first_rep() {
+    let temp = tempfile::tempdir().expect("fake variant directory");
+    let script = "printf 'gpu-perf: first_rep_ns 1234000\\n'; i=1; while [ $i -le 10 ]; do printf 'gpu-perf: window_ns %s\\n' $((i * 100000000)); i=$((i + 1)); done";
+    let (variant, artifact) = fake_variant(&temp, "fake-windows", script);
+    let input = temp.path().join("input");
+    let output = temp.path().join("output");
+    std::fs::write(&input, "").expect("input");
+    let sample = super::run_variant(
+        &std::env::current_exe().expect("test executable"),
+        &variant,
+        &artifact,
+        "window_ns",
+        &input,
+        &output,
+        temp.path(),
+        temp.path(),
+    )
+    .expect("variant windows");
+    assert_eq!(sample.windows_s.len(), 10);
+    assert_eq!(sample.first_rep_s, Some(0.001234));
+    assert!((sample.seconds - 0.55).abs() < 1e-9);
+}
+
+#[cfg(unix)]
+#[test]
+fn window_protocol_rejects_fake_variant_without_windows() {
+    let temp = tempfile::tempdir().expect("fake variant directory");
+    let (variant, artifact) = fake_variant(&temp, "silent-variant", "printf 'no receipt\\n'");
+    let input = temp.path().join("input");
+    let output = temp.path().join("output");
+    std::fs::write(&input, "").expect("input");
+    let result = super::run_variant(
+        &std::env::current_exe().expect("test executable"),
+        &variant,
+        &artifact,
+        "window_ns",
+        &input,
+        &output,
+        temp.path(),
+        temp.path(),
+    );
+    assert!(result.is_err());
+    assert!(
+        result
+            .expect_err("no window receipt must fail")
+            .contains("silent-variant")
+    );
+}
+
+#[test]
+fn window_protocol_allows_silent_untimed_baseline_without_wall_sample() {
+    let temp = tempfile::tempdir().expect("fake baseline directory");
+    let input = temp.path().join("input");
+    let output = temp.path().join("oracle.out");
+    std::fs::write(&input, "").expect("input");
+    let sample = super::run_one(
+        "oracle",
+        "printf 'oracle\\n' > {output}",
+        "window_ns",
+        temp.path(),
+        temp.path(),
+        &input,
+        &output,
+        "smoke",
+        "1",
+        temp.path(),
+        false,
+    )
+    .expect("silent oracle baseline is allowed");
+    assert!(sample.is_none());
+    assert!(!super::baseline_is_timed("window_ns", sample.as_ref()));
+    let timed_output = temp.path().join("timed.out");
+    let timed_result = super::run_one(
+        "baseline",
+        "printf 'oracle\\n' > {output}",
+        "window_ns",
+        temp.path(),
+        temp.path(),
+        &input,
+        &timed_output,
+        "smoke",
+        "1",
+        temp.path(),
+        true,
+    );
+    assert!(timed_result.is_err());
+
+    let row = ScenarioResult {
+        name: "placement".to_owned(),
+        variant: "metal".to_owned(),
+        size: "smoke".to_owned(),
+        baseline_samples: Vec::new(),
+        samples: vec![0.25],
+        windows_seconds: vec![vec![0.2, 0.3]],
+        baseline_windows_seconds: Vec::new(),
+        first_rep_seconds: vec![Some(0.01)],
+        baseline_timed: false,
+        passed: true,
+        commit: "head".to_owned(),
+        git_dirty: false,
+        compiler: super::compiler_identity().expect("compiler identity"),
+        power: super::power_state(),
+        host: "test".to_owned(),
+        load_average: Vec::new(),
+    };
+    let json = serde_json::to_value(super::json_row(&row, "metal")).expect("untimed JSON row");
+    assert_eq!(json["baseline_timed"], false);
+    assert_eq!(json["baseline_samples_seconds"], serde_json::json!([]));
+    assert!(json["ratio_to_baseline"].is_null());
+}
+
 #[test]
 fn percentile_and_table_report_ratio_and_check_verdict() {
     let result = ScenarioResult {
@@ -313,8 +457,15 @@ fn percentile_and_table_report_ratio_and_check_verdict() {
         size: "smoke".to_owned(),
         baseline_samples: vec![2.0, 4.0, 6.0],
         samples: vec![4.0, 8.0, 12.0],
+        windows_seconds: Vec::new(),
+        baseline_windows_seconds: Vec::new(),
+        first_rep_seconds: Vec::new(),
+        baseline_timed: true,
         passed: false,
         commit: "abc".to_owned(),
+        git_dirty: true,
+        compiler: super::compiler_identity().expect("compiler identity"),
+        power: super::power_state(),
         host: "studio".to_owned(),
         load_average: vec![1.0, 2.0, 3.0],
     };
@@ -351,13 +502,31 @@ fn jsonl_rows_retain_host_load_and_all_measurements() {
         size: "smoke".to_owned(),
         baseline_samples: vec![1.0, 2.0],
         samples: vec![2.0, 3.0],
+        windows_seconds: vec![vec![2.0, 3.0]],
+        baseline_windows_seconds: vec![vec![1.0, 2.0]],
+        first_rep_seconds: vec![Some(0.1)],
+        baseline_timed: true,
         passed: true,
         commit: "commit".to_owned(),
+        git_dirty: true,
+        compiler: super::compiler_identity().expect("compiler identity"),
+        power: super::power_state(),
         host: "host".to_owned(),
         load_average: vec![0.5, 1.0, 1.5],
     };
     let json = serde_json::to_value(super::json_row(&row, "cpu")).expect("JSON row");
     assert_eq!(json["samples_seconds"], serde_json::json!([2.0, 3.0]));
+    assert_eq!(json["windows_seconds"], serde_json::json!([[2.0, 3.0]]));
+    assert_eq!(
+        json["baseline_windows_seconds"],
+        serde_json::json!([[1.0, 2.0]])
+    );
+    assert_eq!(json["first_rep_seconds"], serde_json::json!([0.1]));
+    assert_eq!(json["schema"], 2);
+    assert_eq!(json["git"]["dirty"], true);
+    let compiler_hash = json["compiler"]["sha256"].as_str().unwrap();
+    assert_eq!(compiler_hash.len(), 64);
+    assert!(compiler_hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
     assert_eq!(json["commit"], "commit");
     assert_eq!(json["host"], "host");
     assert_eq!(
