@@ -4757,17 +4757,18 @@ impl FunctionLower<'_, '_> {
     /// Emit a cold failure branch and continue in a fresh block when `failed` is false.
     ///
     /// A text error channel returns failure status, a zero normal result when needed, and the
-    /// message handle; an `ignotum` channel returns the same text boxed as open data. No error
-    /// channel calls the conversion trap and emits a terminal CLIF trap as a backstop. Any other
-    /// channel type ends the run with the interpreter's internal error when the failure happens.
-    /// This return path currently omits the mutable-parameter write-back used by MIR terminators.
-    /// Message materialization/import failures decline; arena setup must already have run.
+    /// message handle; an `ignotum` channel returns the same text boxed as open data. A unit error
+    /// channel returns failure with zero payload bits. No error channel calls the conversion trap
+    /// and emits a terminal CLIF trap as a backstop. Any other channel type ends the run with the
+    /// interpreter's internal error when the failure happens. Text-channel returns keep their
+    /// existing write-back behavior; open-data and unit error returns use `error_return`. Message
+    /// materialization/import failures decline; arena setup must already have run.
     fn raise(&mut self, failed: Value, failure: Failure) -> Lowered<()> {
-        // Only a text-compatible channel carries a conversion failure. Any other channel type
-        // ends the run as an internal error, as the interpreter does when the failure reaches
-        // such a function; `ignotum` is the open-data channel that carries the failure text.
+        // Only text-compatible channels and unit payloads carry conversion failures. Any other
+        // channel type ends the run as an internal error, as the interpreter does when the
+        // failure reaches such a function; `ignotum` carries the failure text.
         if let Some(rep) = self.error_rep
-            && (!matches!(rep, Rep::Text | Rep::Opt)
+            && (!matches!(rep, Rep::Text | Rep::Opt | Rep::Unit)
                 || (rep == Rep::Opt && self.error_channel != Some(super::ErrorChannel::OpenData)))
         {
             return self.trap_if(failed, trap_text::RECOVERABLE_FAILURE_CHANNEL);
@@ -4777,54 +4778,58 @@ impl FunctionLower<'_, '_> {
         let next = self.builder.create_block();
         self.builder.ins().brif(failed, raise, &[], next, &[]);
         self.builder.switch_to_block(raise);
-        let message = match failure {
-            Failure::Static(text) => self.text_literal(text.as_bytes())?,
-            Failure::Owned(text) => self.text_literal(text.as_bytes())?,
-            Failure::Message(text) => text,
-            Failure::Call(symbol) => self
-                .call_runtime(symbol, &[])?
-                .ok_or_else(|| Decline::new("conversion message result"))?,
-            Failure::Code(code) => self
-                .call_runtime(&abi::CONVERT_MESSAGE, &[code])?
-                .ok_or_else(|| Decline::new("conversion message result"))?,
-        };
-        match self.error_rep {
-            Some(Rep::Text) => {
-                let mut results = vec![self.builder.ins().iconst(types::I8, 1)];
-                let ret_rep = self.ret_rep;
-                if let Some(zero) = self.zero(ret_rep) {
-                    results.push(zero);
+        if self.error_rep == Some(Rep::Unit) {
+            self.error_return_unit()?;
+        } else {
+            let message = match failure {
+                Failure::Static(text) => self.text_literal(text.as_bytes())?,
+                Failure::Owned(text) => self.text_literal(text.as_bytes())?,
+                Failure::Message(text) => text,
+                Failure::Call(symbol) => self
+                    .call_runtime(symbol, &[])?
+                    .ok_or_else(|| Decline::new("conversion message result"))?,
+                Failure::Code(code) => self
+                    .call_runtime(&abi::CONVERT_MESSAGE, &[code])?
+                    .ok_or_else(|| Decline::new("conversion message result"))?,
+            };
+            match self.error_rep {
+                Some(Rep::Text) => {
+                    let mut results = vec![self.builder.ins().iconst(types::I8, 1)];
+                    let ret_rep = self.ret_rep;
+                    if let Some(zero) = self.zero(ret_rep) {
+                        results.push(zero);
+                    }
+                    results.push(message);
+                    self.leave_function_frame()?;
+                    self.builder.ins().return_(&results);
                 }
-                results.push(message);
-                self.leave_function_frame()?;
-                self.builder.ins().return_(&results);
+                Some(Rep::Opt) => {
+                    // The `ignotum` channel carries the same failure text, as an open-data value.
+                    let tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
+                    let bits = self.element_bits(message, Rep::Text);
+                    let boxed = self
+                        .call_runtime(&abi::DYN_BOX, &[tag, bits])?
+                        .ok_or_else(|| Decline::new("open data failure payload"))?;
+                    self.error_return(boxed, Rep::Opt)?;
+                }
+                None => {
+                    let length = self
+                        .call_runtime(&abi::TEXT_LEN, &[message])?
+                        .ok_or_else(|| Decline::new("text length result"))?;
+                    let bytes = self.builder.ins().iadd_imm_s(
+                        message,
+                        i64::try_from(abi::TEXT_HEADER)
+                            .map_err(|_| Decline::new("text header offset"))?,
+                    );
+                    let reference = self.runtime_ref(&abi::TRAP_CONVERSION)?;
+                    self.builder.ins().call(
+                        reference,
+                        &[self.arena.expect("arena entry parameter"), bytes, length],
+                    );
+                    self.builder.ins().trap(TrapCode::unwrap_user(1));
+                }
+                Some(_) => return Err(Decline::not_yet("conversion failure channel type")),
             }
-            Some(Rep::Opt) => {
-                // The `ignotum` channel carries the same failure text, as an open-data value.
-                let tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
-                let bits = self.element_bits(message, Rep::Text);
-                let boxed = self
-                    .call_runtime(&abi::DYN_BOX, &[tag, bits])?
-                    .ok_or_else(|| Decline::new("open data failure payload"))?;
-                self.error_return(boxed, Rep::Opt)?;
-            }
-            None => {
-                let length = self
-                    .call_runtime(&abi::TEXT_LEN, &[message])?
-                    .ok_or_else(|| Decline::new("text length result"))?;
-                let bytes = self.builder.ins().iadd_imm_s(
-                    message,
-                    i64::try_from(abi::TEXT_HEADER)
-                        .map_err(|_| Decline::new("text header offset"))?,
-                );
-                let reference = self.runtime_ref(&abi::TRAP_CONVERSION)?;
-                self.builder.ins().call(
-                    reference,
-                    &[self.arena.expect("arena entry parameter"), bytes, length],
-                );
-                self.builder.ins().trap(TrapCode::unwrap_user(1));
-            }
-            Some(_) => return Err(Decline::not_yet("conversion failure channel type")),
         }
         self.builder.switch_to_block(next);
         Ok(())

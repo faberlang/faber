@@ -2118,10 +2118,14 @@ extern "C" fn text_length_stub(_arena: *const std::ffi::c_void, text: *const u8)
     i64::try_from(unsafe { *text.cast::<i64>() }).unwrap_or(0)
 }
 
-/// A `tensor<i16,[2]>` -> `tensor<i8,[2]>` conversion inside a `textus` channel, called through a
-/// `TryCall` so a non-failable entry can read the error continuation's payload. The callee takes no
-/// parameters: the source handle is the program's operand, standing in for any host tensor.
-fn checked_tensor_narrowing_program(handle: i64) -> (MirProgram, TypeTable, Interner) {
+/// A `tensor<i16,[2]>` -> `tensor<i8,[2]>` conversion in a text or unit error channel, called
+/// through a `TryCall` so a non-failable entry can observe the success/error continuation. The
+/// callee takes no parameters: the source handle is the program's operand, standing in for any
+/// host tensor.
+fn checked_tensor_narrowing_program(
+    handle: i64,
+    unit_error: bool,
+) -> (MirProgram, TypeTable, Interner) {
     use radix_types::IndexExpr;
 
     let mut types = TypeTable::new();
@@ -2129,11 +2133,16 @@ fn checked_tensor_narrowing_program(handle: i64) -> (MirProgram, TypeTable, Inte
     let i8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
     let number = types.primitive(Primitive::Numerus);
     let text = types.primitive(Primitive::Textus);
+    let error = if unit_error {
+        types.primitive(Primitive::Vacuum)
+    } else {
+        text
+    };
     let two = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![two]));
     let source = MirType::semantic(types.intern(Type::Tensor(i16_ty, shape)));
     let target = MirType::semantic(types.intern(Type::Tensor(i8_ty, shape)));
-    let text_ty = MirType::semantic(text);
+    let error_ty = MirType::semantic(error);
     let number_ty = MirType::semantic(number);
 
     let callee = MirFunction {
@@ -2180,7 +2189,7 @@ fn checked_tensor_narrowing_program(handle: i64) -> (MirProgram, TypeTable, Inte
             span: Span::default(),
         }],
         return_ty: target,
-        error_ty: Some(text_ty),
+        error_ty: Some(error_ty),
         is_async: false,
         is_generator: false,
         shader_stage: None,
@@ -2214,7 +2223,7 @@ fn checked_tensor_narrowing_program(handle: i64) -> (MirProgram, TypeTable, Inte
             MirLocal {
                 id: MirLocalId(1),
                 name: None,
-                ty: text_ty,
+                ty: error_ty,
                 mutable: false,
                 span: Span::default(),
             },
@@ -2257,7 +2266,11 @@ fn checked_tensor_narrowing_program(handle: i64) -> (MirProgram, TypeTable, Inte
             },
             MirBlock {
                 id: MirBlockId(2),
-                statements: vec![length(MirLocalId(1))],
+                statements: if unit_error {
+                    Vec::new()
+                } else {
+                    vec![length(MirLocalId(1))]
+                },
                 terminator: MirTerminator {
                     kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
                         1,
@@ -2285,7 +2298,11 @@ fn checked_tensor_narrowing_program(handle: i64) -> (MirProgram, TypeTable, Inte
 }
 
 fn run_checked_tensor_narrowing(handle: i64) -> i32 {
-    let (program, types, interner) = checked_tensor_narrowing_program(handle);
+    run_checked_tensor_narrowing_with_error(handle, false)
+}
+
+fn run_checked_tensor_narrowing_with_error(handle: i64, unit_error: bool) -> i32 {
+    let (program, types, interner) = checked_tensor_narrowing_program(handle, unit_error);
     let structs = StructMeta::default();
     let input = ProgramInput {
         structs: &structs,
@@ -2403,5 +2420,42 @@ fn textus_channel_tensor_narrowing_raises_the_out_of_range_message_on_jit() {
         NARROW_CHECKED_CALLS.load(Ordering::SeqCst),
         1,
         "the fitting conversion also uses the checked entry"
+    );
+}
+
+#[test]
+fn unit_channel_tensor_narrowing_returns_a_zero_payload_on_jit() {
+    use std::sync::atomic::Ordering;
+
+    NARROW_CHECKED_CALLS.store(0, Ordering::SeqCst);
+    NARROW_FAILURE_CALLS.store(0, Ordering::SeqCst);
+    NARROW_LENGTH_INPUT.store(0, Ordering::SeqCst);
+    assert_eq!(
+        run_checked_tensor_narrowing_with_error(NARROW_OUT_OF_RANGE_HANDLE, true),
+        1,
+        "an out-of-range cell takes the unit-error continuation"
+    );
+    assert_eq!(
+        NARROW_CHECKED_CALLS.load(Ordering::SeqCst),
+        1,
+        "the unit error channel uses checked narrowing"
+    );
+    assert_eq!(
+        NARROW_FAILURE_CALLS.load(Ordering::SeqCst),
+        0,
+        "a unit error payload does not materialize unused error text"
+    );
+
+    NARROW_CHECKED_CALLS.store(0, Ordering::SeqCst);
+    NARROW_LENGTH_INPUT.store(0, Ordering::SeqCst);
+    assert_eq!(
+        run_checked_tensor_narrowing_with_error(NARROW_FITTING_HANDLE, true),
+        0,
+        "a fitting tensor takes the success continuation with a unit error type"
+    );
+    assert_eq!(
+        NARROW_LENGTH_INPUT.load(Ordering::SeqCst),
+        NARROW_FITTING_HANDLE + 1,
+        "the success continuation receives the narrowed tensor"
     );
 }

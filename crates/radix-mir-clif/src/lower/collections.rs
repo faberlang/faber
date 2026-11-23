@@ -347,6 +347,9 @@ impl FunctionLower<'_, '_> {
                 self.field_slot(aggregate.ty, *field)?.1
             };
             let (value, rep) = match supplied.iter().find(|item| item.name == *field) {
+                Some(_) if variant && rep_of(self.state.input.types, field_ty)? == Rep::Unit => {
+                    (self.builder.ins().iconst(types::I64, 0), Rep::Unit)
+                }
                 Some(item) => self.element_operand(&item.value, field_ty)?,
                 None if rep_of(self.state.input.types, field_ty)? == Rep::Opt => {
                     (self.builder.ins().iconst(types::I64, 0), Rep::Opt)

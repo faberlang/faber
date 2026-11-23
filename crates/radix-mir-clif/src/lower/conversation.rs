@@ -326,6 +326,19 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Return a unit-typed failure payload as zero bits; unit has no runtime value to encode.
+    pub(super) fn error_return_unit(&mut self) -> Lowered<()> {
+        self.write_back_pointer_params()?;
+        let mut results = vec![self.builder.ins().iconst(types::I8, 1)];
+        if let Some(zero) = self.zero(self.ret_rep) {
+            results.push(zero);
+        }
+        results.push(self.builder.ins().iconst(types::I64, 0));
+        self.leave_function_frame()?;
+        self.builder.ins().return_(&results);
+        Ok(())
+    }
+
     /// Write back parameters; return failed status, inactive result and error bits.
     pub(super) fn error_return(&mut self, value: Value, error_rep: Rep) -> Lowered<()> {
         let payload = self.element_bits(value, error_rep);

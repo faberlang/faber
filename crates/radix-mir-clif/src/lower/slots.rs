@@ -671,6 +671,7 @@ impl FunctionLower<'_, '_> {
             return Ok(abi::TAG_LEDGER);
         }
         Ok(match rep {
+            Rep::Unit => abi::TAG_UNIT,
             Rep::Float if rounds_f32(table, ty) => abi::TAG_FLOAT32,
             Rep::Tuple if matches!(resolve(table, ty.semantic_id()), Type::Tuple(_)) => {
                 abi::TAG_TUPLE

@@ -113,9 +113,9 @@ impl FunctionLower<'_, '_> {
         {
             let (handle, _) = self.scalar(argument)?;
             let kind = self.builder.ins().iconst(types::I64, kind);
-            // Only a channel `raise` accepts (text, or open data) can carry the narrowing's
-            // out-of-range message; every other function keeps the trapping conversion.
-            let checked = matches!(self.error_rep, Some(Rep::Text))
+            // Text/open-data channels carry the out-of-range message; a unit channel carries only
+            // failure status. Every other function keeps the trapping conversion.
+            let checked = matches!(self.error_rep, Some(Rep::Text | Rep::Unit))
                 || (self.error_rep == Some(Rep::Opt)
                     && self.error_channel == Some(super::ErrorChannel::OpenData));
             let result = if checked {
