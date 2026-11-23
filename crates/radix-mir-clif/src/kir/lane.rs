@@ -15,6 +15,7 @@ use cranelift_jit::JITModule;
 use cranelift_module::{Linkage, Module};
 use radix_kir::ir::{Place, VarId};
 use radix_kir::param::Param;
+use radix_kir::printer::kernel_stages_only;
 use radix_kir::printer::{Binding, BindingSource, PrintError, PrintedStage};
 use radix_kir::types::{ElemType, ScalarType, Type, VectorWidth};
 use radix_kir::{Program, Size, Stage};
@@ -103,6 +104,16 @@ pub(super) struct Lane<'a, 'm> {
 }
 
 /// Lower stage `index` of `program` into `module` under symbol `entry`.
+/// The named refusal for a routine stage, which the CPU lane lowering does
+/// not lower (Part 1 keeps every backend kernel-only).
+fn routine_stage_error(stage: &Stage) -> PrintError {
+    PrintError::RoutineStage {
+        stage: 0,
+        routine: stage.name().to_owned(),
+        printer: super::PRINTER,
+    }
+}
+
 pub(super) fn lower_stage(
     module: &mut JITModule,
     program: &Program,
@@ -110,6 +121,7 @@ pub(super) fn lower_stage(
     entry: &str,
 ) -> Result<Lowered, PrintError> {
     let stage = &program.stages[index];
+    kernel_stages_only(program, super::PRINTER)?;
     admit_stage(stage)?;
     let pointer = module.isa().pointer_type();
     let mut signature = module.make_signature();
@@ -176,10 +188,13 @@ fn stored_places(block: &radix_kir::ir::Block) -> Vec<Place> {
 /// The structural limits of the subset: no workgroup shared memory (a
 /// barrier-free lane grid has no use for it) and literal private array lengths.
 fn admit_stage(stage: &Stage) -> Result<(), PrintError> {
-    if !stage.kernel.shared.is_empty() {
+    let Some(kernel) = stage.kernel() else {
+        return Err(routine_stage_error(stage));
+    };
+    if !kernel.shared.is_empty() {
         return Err(not_yet("shared arrays"));
     }
-    for array in &stage.kernel.private {
+    for array in &kernel.private {
         let Size::Literal(len) = array.len else {
             return Err(not_yet("a private array whose length is not a literal"));
         };
@@ -259,7 +274,12 @@ impl<'a, 'm> Lane<'a, 'm> {
                 .iter()
                 .chain(&stage.launch.grid)
                 .all(|size| matches!(size, Size::Literal(1))),
-            own_cells: stored_places(&stage.kernel.body),
+            // `lower_stage` refuses routine stages, so this only runs for a
+            // kernel stage; the default keeps a defensive caller honest.
+            own_cells: stage
+                .kernel()
+                .map(|kernel| stored_places(&kernel.body))
+                .unwrap_or_default(),
             locals: HashMap::new(),
             breaks: Vec::new(),
             bindings: Vec::new(),
@@ -301,7 +321,11 @@ impl<'a, 'm> Lane<'a, 'm> {
 
         self.b.switch_to_block(body);
         self.init_private_arrays()?;
-        let kernel_body = &self.stage.kernel.body;
+        let Some(kernel) = self.stage.kernel() else {
+            // kernel_stages_only refused routine stages before lowering began.
+            return Err(internal("a routine stage has no kernel body to lower"));
+        };
+        let kernel_body = &kernel.body;
         self.block(kernel_body)?;
         self.b.ins().jump(self.advance, &[]);
 
@@ -320,7 +344,11 @@ impl<'a, 'm> Lane<'a, 'm> {
     /// each `PrivateArray` declared by the stage.
     fn init_private_arrays(&mut self) -> Result<(), PrintError> {
         let flags = MemFlagsData::new();
-        for array in &self.stage.kernel.private {
+        let Some(kernel) = self.stage.kernel() else {
+            // kernel_stages_only refused routine stages before lowering began.
+            return Err(internal("a routine stage has no kernel arrays"));
+        };
+        for array in &kernel.private {
             let Size::Literal(len) = array.len else {
                 return Err(not_yet("a private array whose length is not a literal"));
             };
@@ -375,7 +403,9 @@ impl<'a, 'm> Lane<'a, 'm> {
     /// Load the argument rows and bind the parameters. A short argument
     /// array or row is a fatal status before anything is dereferenced.
     fn prologue(&mut self, args: Value, args_len: Value) -> Result<(), PrintError> {
-        let kernel = &self.stage.kernel;
+        let Some(kernel) = self.stage.kernel() else {
+            return Err(routine_stage_error(self.stage));
+        };
         let mut rows = kernel.params.len();
         let scratch_names = kernel.scratch_names();
         rows += scratch_names.len();
@@ -471,8 +501,8 @@ impl<'a, 'm> Lane<'a, 'm> {
                     for constant in slots {
                         let offset = self
                             .stage
-                            .kernel
-                            .constant_offset(constant)
+                            .kernel()
+                            .and_then(|kernel| kernel.constant_offset(constant))
                             .ok_or_else(|| internal("a constants slot outside the block"))?;
                         let offset = i32::try_from(offset)
                             // target: a Cranelift load offset is 32-bit
@@ -521,7 +551,11 @@ impl<'a, 'm> Lane<'a, 'm> {
         }
         // A stage that reports a fault site binds the device fault record last. The body never
         // reads it: a status names the site, and the native boundary writes the record.
-        if self.stage.kernel.reports_site() {
+        if self
+            .stage
+            .kernel()
+            .is_some_and(|kernel| kernel.reports_site())
+        {
             let slot = u32::try_from(self.bindings.len())
                 // target: parameter slots are 32-bit
                 .map_err(|_| impossible("more than 2^32 parameters"))?;

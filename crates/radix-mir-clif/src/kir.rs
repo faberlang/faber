@@ -92,7 +92,9 @@
 use cranelift_codegen::Context;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Module, default_libcall_names};
-use radix_kir::printer::{Artifact, PrintError, Printed, PrintedStage, Printer, admit};
+use radix_kir::printer::{
+    Artifact, PrintError, Printed, PrintedStage, Printer, admit, kernel_stages_only,
+};
 use radix_kir::{Program, Target, TargetKind};
 use std::collections::BTreeSet;
 
@@ -166,13 +168,14 @@ impl Printer for ClifPrinter {
     /// code generation; [`compile_lane_stage`] is what runs.
     fn print(&self, program: &Program, target: &Target) -> Result<Printed, PrintError> {
         admit(program, target, self.kind(), PRINTER)?;
+        kernel_stages_only(program, PRINTER)?;
         let mut module = new_module()?;
         let mut taken = BTreeSet::new();
         let mut text =
             String::from("; Generated from KIR by the Cranelift printer. Do not edit.\n");
         let mut stages = Vec::new();
         for index in 0..program.stages.len() {
-            let entry = unique_entry(&program.stages[index].kernel.name, &mut taken);
+            let entry = unique_entry(program.stages[index].name(), &mut taken);
             let lowered = lane::lower_stage(&mut module, program, index, &entry)?;
             text.push('\n');
             text.push_str(&lowered.context.func.display().to_string());
@@ -220,6 +223,7 @@ pub fn compile_lane_stage(
     stage: usize,
 ) -> Result<KirLaneStage, PrintError> {
     admit(program, target, TargetKind::Cranelift, PRINTER)?;
+    kernel_stages_only(program, PRINTER)?;
     if stage >= program.stages.len() {
         return Err(internal(format!("stage {stage}, which the program lacks")));
     }
@@ -228,7 +232,7 @@ pub fn compile_lane_stage(
     let mut taken = BTreeSet::new();
     let mut entry = String::new();
     for earlier in &program.stages[..=stage] {
-        entry = unique_entry(&earlier.kernel.name, &mut taken);
+        entry = unique_entry(earlier.name(), &mut taken);
     }
     let mut lowered = lane::lower_stage(&mut module, program, stage, &entry)?;
     module
