@@ -525,14 +525,13 @@ pub fn generate_from_analyzed_with_host(
                 r#gen.set_gpu_builtins(&ts_gpu_builtins(analysis.gpu_builtins()));
                 r#gen.set_intrinsic_surface(&ts_surface);
                 r#gen.set_host_environment(host_environment);
+                if let Some(count) = host_worker_count {
+                    r#gen.set_host_worker_count(count);
+                }
                 r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
                 register_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
                 let output = r#gen.generate(hir, analysis.types(), &module_interner)?;
-                let code = match host_worker_count {
-                    Some(count) => ts::with_host_worker_count_for(output.code, count, host_environment),
-                    None => output.code,
-                };
-                Ok(crate::Output::TypeScript(crate::TypeScriptOutput { code }))
+                Ok(crate::Output::TypeScript(crate::TypeScriptOutput { code: output.code }))
             }
             #[cfg(not(feature = "hir-ts"))]
             {
@@ -2133,12 +2132,12 @@ pub fn generate_ts_cli(
         reject_leaf_routes_in_hir(hir, interner, Target::HirTypeScript)?;
         let ir = cli_ir::to_cli_ir(cli_program);
         let hir = hir.without_unavailable_declarations(interner);
-        let output = ts::TsCodegen::new(&hir, types, interner).generate_cli(&hir, types, interner, &ir)?;
-        let code = match host_worker_count {
-            Some(count) => ts::with_host_worker_count(output.code, count),
-            None => output.code,
-        };
-        Ok(crate::TypeScriptOutput { code })
+        let mut generator = ts::TsCodegen::new(&hir, types, interner);
+        if let Some(count) = host_worker_count {
+            generator.set_host_worker_count(count);
+        }
+        let output = generator.generate_cli(&hir, types, interner, &ir)?;
+        Ok(crate::TypeScriptOutput { code: output.code })
     }
     #[cfg(not(feature = "hir-ts"))]
     {
