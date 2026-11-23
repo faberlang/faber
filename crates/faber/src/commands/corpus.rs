@@ -760,7 +760,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
     // The default `interpreter` target is the one lane executed in this module
     // rather than dispatched to a submodule.
     let mut passed = 0;
-    let mut refused = 0;
+    let mut refusals = RefusalTally::default();
     let mut not_applicable = 0;
     let mut failed = 0;
     // Independent children benefit from bounded parallelism; cap the fan-out at four to avoid
@@ -802,7 +802,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
     for (index, mut result) in rows {
         match result["status"].as_str() {
             Some("pass") => passed += 1,
-            Some("refused") => refused += 1,
+            Some("refused") => refusals.record(&mut result),
             Some("not-applicable") => not_applicable += 1,
             _ => failed += 1,
         }
@@ -815,13 +815,17 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
             }
         }
     }
+    let refused = refusals.total();
     let status = summary_status(passed, refused, failed);
     // Keep a grep-friendly `failed: <n>` total for human logs on stderr without contaminating
     // the machine-readable JSON-lines stream on stdout.
     eprintln!(
-        "corpus {} summary: {} case(s): {passed} passed, {refused} refused, {not_applicable} not-applicable, failed: {failed} [{status}]",
+        "corpus {} summary: {} case(s): {passed} passed, {refused} refused ({} designed, {} not-yet, {} never), {not_applicable} not-applicable, failed: {failed} [{status}]",
         args.target,
-        suite.cases.len()
+        suite.cases.len(),
+        refusals.designed(),
+        refusals.not_yet(),
+        refusals.never(),
     );
     match json_line(&json!({
         "schema": 1,
@@ -830,6 +834,9 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         "cases": suite.cases.len(),
         "passed": passed,
         "refused": refused,
+        "refused_designed": refusals.designed(),
+        "refused_not_yet": refusals.not_yet(),
+        "refused_never": refusals.never(),
         "not_applicable": not_applicable,
         "failed": failed,
         "status": status,
@@ -2212,22 +2219,24 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     } else {
         None
     };
-    let (mut status, mut reason) = match (&library, outcome) {
-        (Some((_, lowered)), Judged::Pass) => judge_lower_pass(lowered),
+    let (mut status, mut reason, refusal) = match (&library, outcome) {
+        (Some((_, lowered)), Judged::Pass) => {
+            let (status, reason) = judge_lower_pass(lowered);
+            (status, reason, None)
+        }
         (Some((_, lowered)), Judged::Rejects) => {
-            let (status, reason) = judge_case_output(case, expected_stdout.as_ref(), lowered);
-            (status, reason)
+            judge_case_output(case, expected_stdout.as_ref(), lowered)
         }
-        (None, Judged::Pass) => judge_pass(
-            case,
-            expected_stdout.as_ref(),
-            expected_stderr.as_ref(),
-            &output,
-        ),
-        (None, Judged::Rejects) => {
-            let (status, reason) = judge_case_output(case, expected_stdout.as_ref(), &output);
-            (status, reason)
+        (None, Judged::Pass) => {
+            let (status, reason) = judge_pass(
+                case,
+                expected_stdout.as_ref(),
+                expected_stderr.as_ref(),
+                &output,
+            );
+            (status, reason, None)
         }
+        (None, Judged::Rejects) => judge_case_output(case, expected_stdout.as_ref(), &output),
     };
     let mut failure_threads = *first_threads;
     let (judged, judged_reason) = file_output.judge(case, status, reason);
@@ -2252,17 +2261,23 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             ));
             break;
         }
-        let (candidate_status, candidate_reason) = match (&library, outcome) {
-            (Some((_, lowered)), Judged::Pass) => judge_lower_pass(lowered),
+        let (candidate_status, candidate_reason, _candidate_refusal) = match (&library, outcome) {
+            (Some((_, lowered)), Judged::Pass) => {
+                let (status, reason) = judge_lower_pass(lowered);
+                (status, reason, None)
+            }
             (Some((_, lowered)), Judged::Rejects) => {
                 judge_case_output(case, expected_stdout.as_ref(), lowered)
             }
-            (None, Judged::Pass) => judge_pass(
-                case,
-                expected_stdout.as_ref(),
-                expected_stderr.as_ref(),
-                candidate,
-            ),
+            (None, Judged::Pass) => {
+                let (status, reason) = judge_pass(
+                    case,
+                    expected_stdout.as_ref(),
+                    expected_stderr.as_ref(),
+                    candidate,
+                );
+                (status, reason, None)
+            }
             (None, Judged::Rejects) => judge_case_output(case, expected_stdout.as_ref(), candidate),
         };
         let (candidate_status, candidate_reason) =
@@ -2293,6 +2308,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         row["thread_count"] = json!(failure_threads);
         row["thread_counts"] = json!(case.target.threads);
     }
+    stamp_refusal(&mut row, refusal);
     if let Some((lower_args, lowered)) = &library {
         let mut lower_argv = vec![faber.display().to_string()];
         lower_argv.extend(lower_args.iter().cloned());
@@ -2487,7 +2503,7 @@ fn judge_pass(
 /// through the `rejects` label (`rejected`). `None` when the case carries no such oracle, leaving
 /// the caller's own judge in charge. Tokens are searched in stderr and stdout concatenated, the
 /// same combined view the grammar harness checks, because lanes differ in where diagnostics land.
-fn judge_reject_tokens(case: &Case, output: &Output) -> Option<(&'static str, Option<String>)> {
+fn judge_reject_tokens(case: &Case, output: &Output) -> Option<Verdict> {
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stderr),
@@ -2505,7 +2521,7 @@ pub(super) fn judge_reject_diagnostic_tokens(
     tokens: &[String],
     succeeded: bool,
     diagnostics: &str,
-) -> Option<(&'static str, Option<String>)> {
+) -> Option<Verdict> {
     if tokens.is_empty() {
         return None;
     }
@@ -2513,6 +2529,7 @@ pub(super) fn judge_reject_diagnostic_tokens(
         return Some((
             "fail",
             Some("diagnostics oracle expected a rejection, but compilation succeeded".to_owned()),
+            None,
         ));
     }
     let missing: Vec<&str> = tokens
@@ -2527,9 +2544,14 @@ pub(super) fn judge_reject_diagnostic_tokens(
                 "reject diagnostic token(s) missing: {}",
                 missing.join(", ")
             )),
+            None,
         ));
     }
-    Some(("refused", Some(tokens.join(", "))))
+    Some((
+        "refused",
+        Some(tokens.join(", ")),
+        Some(RefusalClass::Designed),
+    ))
 }
 
 /// Judge a reject oracle against diagnostics already summarized by an in-process compiler path.
@@ -2538,7 +2560,7 @@ fn judge_reject_diagnostics(
     succeeded: bool,
     diagnostics: &str,
     stderr: &str,
-) -> Option<(&'static str, Option<String>)> {
+) -> Option<Verdict> {
     let judged =
         judge_reject_diagnostic_tokens(&case.target.reject_tokens, succeeded, diagnostics)?;
     if judged.0 == "refused"
@@ -2551,23 +2573,123 @@ fn judge_reject_diagnostics(
         return Some((
             "fail",
             Some(format!("reject stderr fragment missing: {fragment}")),
+            None,
         ));
     }
     Some(judged)
+}
+
+/// Why a `refused` row was refused, for the corpus summary.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum RefusalClass {
+    /// The case's own reject oracle expected this diagnostic.
+    Designed,
+    /// A capability the compiler has not implemented yet: its issue ends in `_not_yet`.
+    NotYet,
+    /// A capability that is never supported on this target.
+    Never,
+}
+
+impl RefusalClass {
+    fn from_issue(issue: &str) -> Self {
+        if issue.ends_with("_not_yet") {
+            Self::NotYet
+        } else {
+            Self::Never
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Designed => "designed",
+            Self::NotYet => "not-yet",
+            Self::Never => "never",
+        }
+    }
+
+    fn parse(label: &str) -> Option<Self> {
+        Some(match label {
+            "designed" => Self::Designed,
+            "not-yet" => Self::NotYet,
+            "never" => Self::Never,
+            _ => return None,
+        })
+    }
+}
+
+/// A judge's verdict: the row status and reason, plus the refusal class when the status is
+/// `refused`. The class rides out of the judge so summaries never have to re-parse the reason
+/// prose to recover it.
+pub(super) type Verdict = (&'static str, Option<String>, Option<RefusalClass>);
+
+/// Counts refused rows by class and stamps each refused row with its `refusal` label.
+#[derive(Default)]
+pub(super) struct RefusalTally {
+    designed: usize,
+    not_yet: usize,
+    never: usize,
+}
+
+impl RefusalTally {
+    /// Stamp a refused row with its class and count it; leave any other row untouched.
+    pub(super) fn record(&mut self, row: &mut Value) {
+        if row["status"].as_str() != Some("refused") {
+            return;
+        }
+        let class = row["refusal"]
+            .as_str()
+            .and_then(RefusalClass::parse)
+            .unwrap_or(RefusalClass::Never);
+        row["refusal"] = json!(class.label());
+        match class {
+            RefusalClass::Designed => self.designed += 1,
+            RefusalClass::NotYet => self.not_yet += 1,
+            RefusalClass::Never => self.never += 1,
+        }
+    }
+
+    pub(super) fn total(&self) -> usize {
+        self.designed + self.not_yet + self.never
+    }
+
+    pub(super) fn designed(&self) -> usize {
+        self.designed
+    }
+
+    pub(super) fn not_yet(&self) -> usize {
+        self.not_yet
+    }
+
+    pub(super) fn never(&self) -> usize {
+        self.never
+    }
+}
+
+/// Carry a verdict's refusal class onto the row it produced.
+pub(super) fn stamp_refusal(row: &mut Value, class: Option<RefusalClass>) {
+    if row["status"].as_str() == Some("refused") {
+        row["refusal"] = json!(class.unwrap_or(RefusalClass::Never).label());
+    }
 }
 
 /// Recognize declared target/engine capability diagnostics, never a runtime divergence.
 /// Generic code-generation failures and source errors are not capability refusals. The package
 /// and codegen envelopes (`PKG001`, `CODEGEN001`, `CODEGEN002`) name the same declarations on
 /// different compiler paths, so a named issue is a refusal under any of them. A target absent
-/// from this build is one of those declarations: the case was not judged, not failed.
-pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<String> {
+/// from this build is one of those declarations: the case was not judged, not failed. An issue
+/// ending in `_not_yet` under any uppercase-alphanumeric code is a not-yet refusal by convention.
+/// The returned class is `NotYet` for that suffix and `Never` for every other named refusal.
+pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<(String, RefusalClass)> {
     diagnostics
         .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-')))
         .find(|token| {
             let Some((code, issue)) = token.trim_end_matches(':').split_once(':') else {
                 return false;
             };
+            let uppercase_alphanumeric = !code.is_empty()
+                && code
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
             matches!(
                 (code, issue),
                 ("ENGINE001" | "ENGINE002", "refused")
@@ -2591,21 +2713,30 @@ pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<String> {
                     || issue == "cli_codegen_rust_only"
                     || issue == "clif-subset"
                     || issue == "clif-policy"))
+                || (uppercase_alphanumeric && issue.ends_with("_not_yet"))
         })
-        .map(|token| token.trim_end_matches(':').to_owned())
+        .map(|token| {
+            let token = token.trim_end_matches(':');
+            let issue = token.split_once(':').map_or(token, |(_, issue)| issue);
+            (token.to_owned(), RefusalClass::from_issue(issue))
+        })
 }
 
-fn judge_compile_failure(case: &Case, diagnostics: &str) -> (&'static str, Option<String>) {
+fn judge_compile_failure(case: &Case, diagnostics: &str) -> Verdict {
     if let Some(judged) = judge_reject_diagnostics(case, false, diagnostics, diagnostics) {
         return judged;
     }
     if let Some(judged) = judge_compile_reject_expectation(case, diagnostics) {
         return judged;
     }
-    if let Some(name) = named_capability_refusal(diagnostics) {
-        ("refused", Some(format!("{name}: {diagnostics}")))
+    if let Some((name, class)) = named_capability_refusal(diagnostics) {
+        (
+            "refused",
+            Some(format!("{name}: {diagnostics}")),
+            Some(class),
+        )
     } else {
-        ("fail", Some(diagnostics.to_owned()))
+        ("fail", Some(diagnostics.to_owned()), None)
     }
 }
 
@@ -2613,10 +2744,7 @@ fn judge_compile_failure(case: &Case, diagnostics: &str) -> (&'static str, Optio
 /// stderr fragment its refusal must carry. A compiler failure is already nonzero, so a matching
 /// fragment meets that case, which passes instead of counting as an unexplained failure. This
 /// does not manufacture an oracle: a case without both expectations still fails.
-fn judge_compile_reject_expectation(
-    case: &Case,
-    diagnostics: &str,
-) -> Option<(&'static str, Option<String>)> {
+fn judge_compile_reject_expectation(case: &Case, diagnostics: &str) -> Option<Verdict> {
     let expected = case.expected().ok()?;
     if !expected.exit_nonzero {
         return None;
@@ -2628,16 +2756,13 @@ fn judge_compile_reject_expectation(
             Some(format!(
                 "compile-time rejection matched the case oracle: {fragment}"
             )),
+            None,
         )
     })
 }
 
 /// Judge a case-owned diagnostic oracle, otherwise compare the ordinary output oracle.
-fn judge_case_output(
-    case: &Case,
-    expected_stdout: Option<&Golden>,
-    output: &Output,
-) -> (&'static str, Option<String>) {
+fn judge_case_output(case: &Case, expected_stdout: Option<&Golden>, output: &Output) -> Verdict {
     if let Some(judged) = judge_reject_tokens(case, output) {
         return judged;
     }
@@ -2646,7 +2771,8 @@ fn judge_case_output(
         .as_ref()
         .and_then(|item| item.stderr.as_ref())
         .map(Fixture::read);
-    judge_pass(case, expected_stdout, stderr.as_ref(), output)
+    let (status, reason) = judge_pass(case, expected_stdout, stderr.as_ref(), output);
+    (status, reason, None)
 }
 
 pub(in crate::commands::corpus) fn judge_run_timeout(

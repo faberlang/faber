@@ -178,7 +178,7 @@ fn a_refusal_fails_a_passing_case_and_keeps_a_rejects_pin_rejected() {
         "",
         "error[TST001:clif_policy] target declines shape\ncompilation failed\n",
     );
-    let (status, reason) = judge_refusal(&base_case(), Judged::Pass, &output);
+    let (status, reason, _) = judge_refusal(&base_case(), Judged::Pass, &output);
     assert_eq!(
         status, "fail",
         "an arbitrary compiler error is not a capability declaration"
@@ -188,7 +188,11 @@ fn a_refusal_fails_a_passing_case_and_keeps_a_rejects_pin_rejected() {
     reject.target.reject_tokens = vec!["TST001:clif_policy".to_owned()];
     assert_eq!(
         judge_refusal(&reject, Judged::Rejects, &output),
-        ("refused", Some("TST001:clif_policy".to_owned()))
+        (
+            "refused",
+            Some("TST001:clif_policy".to_owned()),
+            Some(super::super::RefusalClass::Designed)
+        )
     );
     let changed = exited(
         65,
@@ -199,9 +203,27 @@ fn a_refusal_fails_a_passing_case_and_keeps_a_rejects_pin_rejected() {
 }
 
 #[test]
+fn a_device_unsupported_not_yet_diagnostic_is_refused_at_compile() {
+    let output = exited(
+        69,
+        "",
+        "error[PKG001:E_DEVICE_UNSUPPORTED_not_yet] device lacks float64\n",
+    );
+    assert!(refused_at_compile(&output));
+    let (status, reason, refusal) = judge_refusal(&base_case(), Judged::Pass, &output);
+    assert_eq!(status, "refused");
+    assert!(
+        reason
+            .expect("refusal")
+            .contains("E_DEVICE_UNSUPPORTED_not_yet")
+    );
+    assert_eq!(refusal, Some(super::super::RefusalClass::NotYet));
+}
+
+#[test]
 fn a_refusal_where_the_run_was_pinned_fails() {
     let output = exited(65, "", "compilation failed\n");
-    let (status, reason) = judge_refusal(&base_case(), Judged::Pass, &output);
+    let (status, reason, _) = judge_refusal(&base_case(), Judged::Pass, &output);
     assert_eq!(status, "fail");
     assert!(
         reason
@@ -213,8 +235,9 @@ fn a_refusal_where_the_run_was_pinned_fails() {
         "",
         "error[ENGINE002:refused] kernel k requires an interpreted lane\n",
     );
-    let (status, reason) = judge_refusal(&base_case(), Judged::Pass, &named);
+    let (status, reason, refusal) = judge_refusal(&base_case(), Judged::Pass, &named);
     assert_eq!(status, "refused");
+    assert_eq!(refusal, Some(super::super::RefusalClass::Never));
     assert!(reason.expect("named refusal").contains("ENGINE002:refused"));
 }
 
@@ -237,8 +260,9 @@ fn a_compile_time_rejection_matching_the_case_oracle_passes() {
         "error[SEM010:itera_lockstep_length_mismatch] analysis /d/main.fab\n\
          message: lockstep sources have different lengths\ncompilation failed\n",
     );
-    let (status, reason) = judge_refusal(&case, Judged::Pass, &output);
+    let (status, reason, refusal) = judge_refusal(&case, Judged::Pass, &output);
     assert_eq!(status, "pass");
+    assert_eq!(refusal, None);
     assert!(
         reason
             .as_deref()

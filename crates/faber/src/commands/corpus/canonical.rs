@@ -134,8 +134,8 @@ pub(super) fn execute(
                 continue;
             }
         };
-        if let Some((status, reason)) = super::judge_reject_tokens(case, &emitted) {
-            rows[index] = Some(row(
+        if let Some((status, reason, refusal)) = super::judge_reject_tokens(case, &emitted) {
+            let mut value = row(
                 case,
                 status,
                 "emit",
@@ -145,15 +145,17 @@ pub(super) fn execute(
                 emit_ms,
                 0.0,
                 case_started,
-            ));
+            );
+            super::stamp_refusal(&mut value, refusal);
+            rows[index] = Some(value);
             continue;
         }
         if case.target.phase.as_deref() == Some("emit") {
             // Pinned at the emit phase: judged from the emit alone, and never
             // becomes a member — the formatting and lint bars do not apply to
             // a case whose tested behavior is the compiler's answer.
-            let (status, reason) = judge_emit(case, outcome, &emitted);
-            rows[index] = Some(row(
+            let (status, reason, refusal) = judge_emit(case, outcome, &emitted);
+            let mut value = row(
                 case,
                 status,
                 "emit",
@@ -163,7 +165,9 @@ pub(super) fn execute(
                 emit_ms,
                 0.0,
                 case_started,
-            ));
+            );
+            super::stamp_refusal(&mut value, refusal);
+            rows[index] = Some(value);
             continue;
         }
         if !emitted.status.success() {
@@ -172,8 +176,8 @@ pub(super) fn execute(
                 String::from_utf8_lossy(&emitted.stderr),
                 String::from_utf8_lossy(&emitted.stdout)
             );
-            let (status, reason) = super::judge_compile_failure(case, &diagnostics);
-            rows[index] = Some(row(
+            let (status, reason, refusal) = super::judge_compile_failure(case, &diagnostics);
+            let mut value = row(
                 case,
                 status,
                 "emit",
@@ -183,7 +187,9 @@ pub(super) fn execute(
                 emit_ms,
                 0.0,
                 case_started,
-            ));
+            );
+            super::stamp_refusal(&mut value, refusal);
+            rows[index] = Some(value);
             continue;
         }
         let name = format!("canonical_case_{index:04}");
@@ -508,7 +514,7 @@ pub(super) fn execute(
         rows[job.index] = Some(value);
     }
     let mut passed = 0;
-    let mut refused = 0;
+    let mut refusals = super::RefusalTally::default();
     let mut failed = 0;
     let mut not_applicable = 0;
     for (index, row) in rows.into_iter().enumerate() {
@@ -521,17 +527,20 @@ pub(super) fn execute(
         value["fingerprint"] = json!(cases[index].fingerprint());
         match value["status"].as_str() {
             Some("pass") => passed += 1,
-            Some("refused") => refused += 1,
+            Some("refused") => refusals.record(&mut value),
             Some("not-applicable") => not_applicable += 1,
             _ => failed += 1,
         }
         println!("{value}");
     }
+    let refused = refusals.total();
     let status = summary_status(passed, refused, failed);
     println!(
         "{}",
         json!({"schema":1,"type":"summary","target":"canonical",
         "cases":cases.len(),"passed":passed,"refused":refused,
+        "refused_designed":refusals.designed(),"refused_not_yet":refusals.not_yet(),
+        "refused_never":refusals.never(),
         "not_applicable":not_applicable,"failed":failed,"status":status,
         "lint":{"command":lint_command,"exit":lint_exit,"cargo_invocations":usize::from(!members.is_empty())},
         "timing_ms":{"discover":discover_ms,"lint":lint_ms,"total":ms(started)}})
@@ -553,7 +562,7 @@ fn judge_format(_case: &Case, output: &Output) -> Option<(&'static str, Option<S
 }
 
 /// Judge emission without any per-target outcome lookup.
-fn judge_emit(case: &Case, _outcome: Judged, emitted: &Output) -> (&'static str, Option<String>) {
+fn judge_emit(case: &Case, _outcome: Judged, emitted: &Output) -> super::Verdict {
     super::external::judge_phase(case, "emit", emitted)
 }
 

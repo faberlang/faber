@@ -102,7 +102,7 @@ fn executable(messages: &[u8], name: &str, workspace: &Path) -> Option<PathBuf> 
 
 /// Run without rewriting the formatted source, comparing all supplied runtime oracles.
 fn run_member(job: &Job<'_>, binary: &Path) -> Value {
-    let (status, reason, exit, run_ms, compare_ms) =
+    let (status, reason, refusal, exit, run_ms, compare_ms) =
         super::super::rust::run_binary(job.case, binary);
     let mut argv = vec![binary.display().to_string()];
     argv.extend(job.case.args.iter().cloned());
@@ -117,6 +117,7 @@ fn run_member(job: &Job<'_>, binary: &Path) -> Value {
         job.format_ms,
         job.started,
     );
+    super::super::stamp_refusal(&mut value, refusal);
     value["timing_ms"]["run"] = json!(run_ms);
     value["timing_ms"]["compare"] = json!(compare_ms);
     value

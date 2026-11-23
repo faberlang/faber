@@ -189,7 +189,7 @@ pub(super) fn execute(
     };
     let prepare_ms = ms(preparation);
     let mut passed = 0;
-    let mut refused = 0;
+    let mut refusals = super::RefusalTally::default();
     let mut not_applicable = 0;
     let mut failed = 0;
     let mut build_ms = 0.0;
@@ -235,26 +235,32 @@ pub(super) fn execute(
         row["fingerprint"] = json!(cases[index].fingerprint());
         match row["status"].as_str() {
             Some("pass") => passed += 1,
-            Some("refused") => refused += 1,
+            Some("refused") => refusals.record(&mut row),
             Some("not-applicable") => not_applicable += 1,
             _ => failed += 1,
         }
         println!("{row}");
     }
+    let refused = refusals.total();
     let status = summary_status(passed, refused, failed);
     // WHY: harnesses and unit proofs grep leg logs for `failed: <n>`; the
     // compact JSON summary cannot carry that literal. stdout is a JSON-lines
     // stream that parsers consume line by line, so the human summary goes to
     // stderr and stdout stays pure JSON.
     eprintln!(
-        "corpus {target} summary: {} case(s): {passed} passed, {refused} refused, {not_applicable} not-applicable, failed: {failed} [{status}]",
-        cases.len()
+        "corpus {target} summary: {} case(s): {passed} passed, {refused} refused ({} designed, {} not-yet, {} never), {not_applicable} not-applicable, failed: {failed} [{status}]",
+        cases.len(),
+        refusals.designed(),
+        refusals.not_yet(),
+        refusals.never(),
     );
     println!(
         "{}",
         json!({
             "schema":1,"type":"summary","target":target,"cases":cases.len(),
             "passed":passed,"refused":refused,
+            "refused_designed":refusals.designed(),"refused_not_yet":refusals.not_yet(),
+            "refused_never":refusals.never(),
             "not_applicable":not_applicable,"failed":failed,
             "workers":workers,
             "status":status,
@@ -288,12 +294,12 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
     let second_session =
         Session::new(Config::default().with_resolved_locale_pack(emit_pack.clone()));
     let mut passed = 0;
-    let mut refused = 0;
+    let mut refusals = super::RefusalTally::default();
     let mut not_applicable = 0;
     let mut failed = 0;
     for case in cases {
         let case_started = Instant::now();
-        let (status, phase, reason) = if case.target.outcome.judged().is_some() {
+        let (status, phase, reason, refusal) = if case.target.outcome.judged().is_some() {
             let source = fs::read_to_string(&case.input);
             let first = source.as_ref().map(|source| {
                 reemit_faber(
@@ -368,7 +374,7 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
             } else {
                 None
             };
-            let (status, reason) = canonical_rejection
+            let (status, reason, refusal) = canonical_rejection
                 .or_else(|| {
                     super::judge_reject_diagnostic_tokens(
                         &case.target.reject_tokens,
@@ -378,27 +384,30 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                 })
                 .unwrap_or_else(|| match failure {
                     Some(reason) => super::judge_compile_failure(case, &reason),
-                    None => ("pass", None),
+                    None => ("pass", None, None),
                 });
             match status {
                 "pass" => passed += 1,
-                "refused" => refused += 1,
+                "refused" => {}
                 _ => failed += 1,
             }
-            (status, Some("emit"), reason)
+            (status, Some("emit"), reason, refusal)
         } else {
             not_applicable += 1;
-            ("not-applicable", None, case.target.reason.clone())
+            ("not-applicable", None, case.target.reason.clone(), None)
         };
-        println!(
-            "{}",
-            json!({
-                "schema":1,"type":"case","case":case.id,"fingerprint":case.fingerprint(),"target":target,
-                "status":status,"phase":phase,"reason":reason,
-                "timing_ms":{"emit":ms(case_started),"total":ms(case_started)}
-            })
-        );
+        let mut value = json!({
+            "schema":1,"type":"case","case":case.id,"fingerprint":case.fingerprint(),"target":target,
+            "status":status,"phase":phase,"reason":reason,
+            "timing_ms":{"emit":ms(case_started),"total":ms(case_started)}
+        });
+        super::stamp_refusal(&mut value, refusal);
+        if value["status"].as_str() == Some("refused") {
+            refusals.record(&mut value);
+        }
+        println!("{value}");
     }
+    let refused = refusals.total();
     let group_declared_noop = !cases.is_empty()
         && cases.iter().all(|case| {
             case.target.group_declared_noop && matches!(case.target.outcome, Outcome::NotApplicable)
@@ -415,6 +424,8 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
         json!({
             "schema":1,"type":"summary","target":target,"cases":cases.len(),
             "passed":passed,"refused":refused,
+            "refused_designed":refusals.designed(),"refused_not_yet":refusals.not_yet(),
+            "refused_never":refusals.never(),
             "not_applicable":not_applicable,"failed":failed,
             "workers":1,
             "status":status,
@@ -608,16 +619,9 @@ fn run_case(
                     String::from_utf8_lossy(&output.stderr),
                     String::from_utf8_lossy(&output.stdout)
                 );
-                let (status, reason) = judge_api_emit_failure(case, &check_diagnostics);
-                let mut row = result(
-                    case,
-                    target,
-                    status,
-                    "emit",
-                    reason,
-                    Some(&check_args),
-                    started,
-                );
+                let verdict = judge_api_emit_failure(case, &check_diagnostics);
+                let mut row =
+                    judged_result(case, target, verdict, "emit", Some(&check_args), started);
                 row["emit"] = json!({"input":case.input,"diagnostics_check":true});
                 row["timing_ms"]["emit"] = json!(ms(emitting));
                 return row;
@@ -715,13 +719,12 @@ fn run_case(
         let printed =
             printed_artifact(&output).map(|path| classify_package_product(path, extension));
         if !output.status.success() || !case.target.reject_tokens.is_empty() {
-            let (status, reason) = judge_phase(case, judged_phase, &output);
-            let mut row = result(
+            let verdict = judge_phase(case, judged_phase, &output);
+            let mut row = judged_result(
                 case,
                 target,
-                status,
+                verdict,
                 judged_phase,
-                reason,
                 Some(&build_args),
                 started,
             );
@@ -794,8 +797,8 @@ fn run_case(
                 radix::services::output_code(output)
             }
             None => {
-                let (status, reason) = judge_api_emit_failure(case, &diagnostics);
-                let mut row = result(case, target, status, "emit", reason, None, started);
+                let verdict = judge_api_emit_failure(case, &diagnostics);
+                let mut row = judged_result(case, target, verdict, "emit", None, started);
                 row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
                 row["timing_ms"]["emit"] = json!(emit_ms);
                 lower_library_detour(case, faber, &mut row, true);
@@ -803,8 +806,8 @@ fn run_case(
             }
         };
         if mode == "emit" || !case.target.reject_tokens.is_empty() {
-            let (status, reason) = judge_api_emit_success(case);
-            let mut row = result(case, target, status, "emit", reason, None, started);
+            let verdict = judge_api_emit_success(case);
+            let mut row = judged_result(case, target, verdict, "emit", None, started);
             row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
             row["timing_ms"]["emit"] = json!(emit_ms);
             return row;
@@ -854,16 +857,8 @@ fn run_case(
             }
         };
         if mode == "emit" || !case.target.reject_tokens.is_empty() || !output.status.success() {
-            let (status, reason) = judge_phase(case, "emit", &output);
-            let mut row = result(
-                case,
-                target,
-                status,
-                "emit",
-                reason,
-                Some(&emit_args),
-                started,
-            );
+            let verdict = judge_phase(case, "emit", &output);
+            let mut row = judged_result(case, target, verdict, "emit", Some(&emit_args), started);
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
             lower_library_detour(case, faber, &mut row, true);
@@ -940,9 +935,10 @@ fn run_case(
             };
             row["build_command"] = json!({"argv":argv,"cwd":case_dir});
             if !output.status.success() {
-                let (status, reason) = judge_phase(case, "build", &output);
+                let (status, reason, refusal) = judge_phase(case, "build", &output);
                 row["status"] = json!(status);
                 row["reason"] = json!(reason);
+                super::stamp_refusal(&mut row, refusal);
                 row["exit"] = json!(output.status.code());
                 lower_library_detour(case, faber, &mut row, true);
                 return row;
@@ -1101,7 +1097,7 @@ fn run_case(
     row["command"] = json!({"argv":argv,"cwd":case_dir});
     row["exit"] = json!(output.status.code());
     let comparing = Instant::now();
-    let (mut status, mut reason) = judge_phase(case, "run", output);
+    let (mut status, mut reason, mut refusal) = judge_phase(case, "run", output);
     let (judged, judged_reason) = file_output.judge(case, status, reason);
     status = judged;
     reason = judged_reason;
@@ -1124,11 +1120,13 @@ fn run_case(
             ));
             break;
         }
-        let (candidate_status, candidate_reason) = judge_phase(case, "run", candidate);
+        let (candidate_status, candidate_reason, candidate_refusal) =
+            judge_phase(case, "run", candidate);
         let (candidate_status, candidate_reason) =
             candidate_files.judge(case, candidate_status, candidate_reason);
         if candidate_status != "pass" {
             status = candidate_status;
+            refusal = candidate_refusal;
             failure_threads = Some(*threads);
             reason = Some(format!(
                 "thread count {threads}: {}",
@@ -1139,6 +1137,7 @@ fn run_case(
     }
     row["status"] = json!(status);
     row["reason"] = json!(reason);
+    super::stamp_refusal(&mut row, refusal);
     if case.target.threads.is_some() {
         row["thread_count"] = json!(failure_threads);
         row["thread_counts"] = json!(case.target.threads);
@@ -1185,8 +1184,8 @@ fn emit_build_for_thread_count(
             let emit_ms = ms(emitting);
             let diagnostics = emit_diagnostic_summaries(&compilation.diagnostics);
             let Some(output) = compilation.output else {
-                let (status, reason) = judge_api_emit_failure(case, &diagnostics);
-                let mut row = result(case, target, status, "emit", reason, None, started);
+                let verdict = judge_api_emit_failure(case, &diagnostics);
+                let mut row = judged_result(case, target, verdict, "emit", None, started);
                 row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
                 row["timing_ms"]["emit"] = json!(emit_ms);
                 lower_library_detour(case, faber, &mut row, true);
@@ -1235,16 +1234,9 @@ fn emit_build_for_thread_count(
                 }
             };
             if !output.status.success() {
-                let (status, reason) = judge_phase(case, "emit", &output);
-                let mut row = result(
-                    case,
-                    target,
-                    status,
-                    "emit",
-                    reason,
-                    Some(&emit_args),
-                    started,
-                );
+                let verdict = judge_phase(case, "emit", &output);
+                let mut row =
+                    judged_result(case, target, verdict, "emit", Some(&emit_args), started);
                 row["exit"] = json!(output.status.code());
                 row["timing_ms"]["emit"] = json!(emit_ms);
                 lower_library_detour(case, faber, &mut row, true);
@@ -1292,8 +1284,8 @@ fn emit_build_for_thread_count(
         }
     };
     if !output.status.success() {
-        let (status, reason) = judge_phase(case, "build", &output);
-        let mut row = result(case, target, status, "build", reason, Some(&argv), started);
+        let verdict = judge_phase(case, "build", &output);
+        let mut row = judged_result(case, target, verdict, "build", Some(&argv), started);
         row["emit_command"] = emit_record;
         row["build_command"] = json!({"argv":argv,"cwd":case_dir});
         row["exit"] = json!(output.status.code());
@@ -1563,9 +1555,10 @@ fn build_package_modules(
         };
         commands.push(json!({"argv":argv,"cwd":set.case_dir}));
         if !output.status.success() {
-            let (status, reason) = judge_phase(case, "build", &output);
+            let (status, reason, refusal) = judge_phase(case, "build", &output);
             row["status"] = json!(status);
             row["reason"] = json!(reason);
+            super::stamp_refusal(&mut row, refusal);
             row["exit"] = json!(output.status.code());
             row["build_command"] = json!(commands);
             return row;
@@ -1599,26 +1592,23 @@ fn external_target(target: &str) -> Option<radix::module::Target> {
 }
 
 /// Judge compiler failure by the case diagnostic oracle or a named target capability.
-fn judge_api_emit_failure(case: &Case, diagnostics: &str) -> (&'static str, Option<String>) {
+fn judge_api_emit_failure(case: &Case, diagnostics: &str) -> super::Verdict {
     super::judge_compile_failure(case, diagnostics)
 }
 
 /// A successful emit satisfies this phase unless the case requires rejection.
-fn judge_api_emit_success(case: &Case) -> (&'static str, Option<String>) {
-    super::judge_reject_diagnostics(case, true, "", "").unwrap_or(("pass", None))
+fn judge_api_emit_success(case: &Case) -> super::Verdict {
+    super::judge_reject_diagnostics(case, true, "", "").unwrap_or(("pass", None, None))
 }
 
 /// Compare runtime output, or report a compile/build step without a target outcome pin.
-pub(super) fn judge_phase(
-    case: &Case,
-    phase: &str,
-    output: &Output,
-) -> (&'static str, Option<String>) {
+pub(super) fn judge_phase(case: &Case, phase: &str, output: &Output) -> super::Verdict {
     if phase == "run" {
         if let Some(judged) = super::judge_reject_tokens(case, output) {
             return judged;
         }
-        return judge_run_output(case, output);
+        let (status, reason) = judge_run_output(case, output);
+        return (status, reason, None);
     }
     let diagnostics = format!(
         "{}{}",
@@ -1627,11 +1617,12 @@ pub(super) fn judge_phase(
     );
     // A case whose own oracle names this refusal still judges the token it asked for; every
     // other case was stopped before its program or expected rejection could be observed.
-    if let Some(name) = super::named_capability_refusal(&diagnostics) {
+    if let Some((name, class)) = super::named_capability_refusal(&diagnostics) {
         if !case.target.reject_tokens.iter().any(|token| token == &name) {
             return (
                 "refused",
                 Some(format!("{phase} failed: {name}: {diagnostics}")),
+                Some(class),
             );
         }
     }
@@ -1639,12 +1630,12 @@ pub(super) fn judge_phase(
         return judged;
     }
     if output.status.success() {
-        return ("pass", None);
+        return ("pass", None, None);
     }
     if phase == "emit" {
         super::judge_compile_failure(case, &diagnostics)
     } else {
-        ("fail", Some(format!("{phase} failed: {diagnostics}")))
+        ("fail", Some(format!("{phase} failed: {diagnostics}")), None)
     }
 }
 
@@ -1745,6 +1736,21 @@ fn result(
         "status":status,"phase":phase,"reason":reason,
         "command":argv.map(|argv| json!({"argv":argv,"cwd":case.dir})),
         "timing_ms":{"total":ms(started)}})
+}
+
+/// Build a row from a judge verdict, carrying a refused verdict's class onto it.
+fn judged_result(
+    case: &Case,
+    target: &str,
+    verdict: super::Verdict,
+    phase: &str,
+    argv: Option<&Vec<String>>,
+    started: Instant,
+) -> Value {
+    let (status, reason, refusal) = verdict;
+    let mut row = result(case, target, status, phase, reason, argv, started);
+    super::stamp_refusal(&mut row, refusal);
+    row
 }
 
 /// Stage one case's directory before the recipe commands run: write the

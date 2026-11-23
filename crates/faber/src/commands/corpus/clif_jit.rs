@@ -51,7 +51,7 @@ pub(super) fn execute(
     started: Instant,
 ) {
     let mut passed = 0;
-    let mut refused = 0;
+    let mut refusals = super::RefusalTally::default();
     let mut not_applicable = 0;
     let mut failed = 0;
     // Each child owns its compiler/runtime state. Limit resource contention without letting
@@ -91,20 +91,24 @@ pub(super) fn execute(
     for (index, mut result) in rows {
         match result["status"].as_str() {
             Some("pass") => passed += 1,
-            Some("refused") => refused += 1,
+            Some("refused") => refusals.record(&mut result),
             Some("not-applicable") => not_applicable += 1,
             _ => failed += 1,
         }
         result["fingerprint"] = json!(cases[index].fingerprint());
         println!("{result}");
     }
+    let refused = refusals.total();
     let status = summary_status(passed, refused, failed);
     // WHY: same contract as the runner lane — harnesses and unit proofs grep
     // leg logs for `failed: <n>`, so the human summary goes to stderr and
     // stdout stays a pure JSON-lines stream.
     eprintln!(
-        "corpus clif-jit summary: {} case(s): {passed} passed, {refused} refused, {not_applicable} not-applicable, failed: {failed} [{status}]",
-        cases.len()
+        "corpus clif-jit summary: {} case(s): {passed} passed, {refused} refused ({} designed, {} not-yet, {} never), {not_applicable} not-applicable, failed: {failed} [{status}]",
+        cases.len(),
+        refusals.designed(),
+        refusals.not_yet(),
+        refusals.never(),
     );
     println!(
         "{}",
@@ -116,6 +120,9 @@ pub(super) fn execute(
             "cases": cases.len(),
             "passed": passed,
             "refused": refused,
+            "refused_designed": refusals.designed(),
+            "refused_not_yet": refusals.not_yet(),
+            "refused_never": refusals.never(),
             "not_applicable": not_applicable,
             "failed": failed,
             "status": status,
@@ -169,7 +176,8 @@ fn refused_at_compile(output: &Output) -> bool {
         engine_refusal |= output.status.code() == Some(69)
             && (line.starts_with("error[ENGINE001:refused]")
                 || line.starts_with("error[ENGINE002:refused]")
-                || line.starts_with("error[PKG001:E_DEVICE_UNSUPPORTED]"));
+                || line.starts_with("error[PKG001:E_DEVICE_UNSUPPORTED]")
+                || line.starts_with("error[PKG001:E_DEVICE_UNSUPPORTED_not_yet]"));
         last_line = Some(line);
     }
     engine_refusal || last_line.is_some_and(|line| line.trim() == REFUSAL_SENTINEL)
@@ -284,21 +292,20 @@ fn run_case_on(case: &Case, faber: &Path, device: &str) -> Value {
     };
     let run_ms = ms(running);
     let comparing = Instant::now();
-    let (status, reason) = if refused_at_compile(&output) {
+    let (status, reason, refusal) = if refused_at_compile(&output) {
         judge_refusal(case, outcome, &output)
     } else {
         match outcome {
-            Judged::Pass => super::judge_pass(
-                case,
-                expected_stdout.as_ref(),
-                expected_stderr.as_ref(),
-                &output,
-            ),
-            Judged::Rejects => {
-                let (status, reason) =
-                    super::judge_case_output(case, expected_stdout.as_ref(), &output);
-                (status, reason)
+            Judged::Pass => {
+                let (status, reason) = super::judge_pass(
+                    case,
+                    expected_stdout.as_ref(),
+                    expected_stderr.as_ref(),
+                    &output,
+                );
+                (status, reason, None)
             }
+            Judged::Rejects => super::judge_case_output(case, expected_stdout.as_ref(), &output),
         }
     };
     let (status, reason) = file_output.judge(case, status, reason);
@@ -314,6 +321,7 @@ fn run_case_on(case: &Case, faber: &Path, device: &str) -> Value {
         "exit": output.status.code(),
         "timing_ms": {"read": read_ms, "run": run_ms, "compare": compare_ms, "total": ms(started)}
     });
+    super::stamp_refusal(&mut row, refusal);
     // Only ordinary cases can take the library detour; a rejection oracle must be judged itself.
     // This lane's own child already carries the compiler's no-entry evidence, so the detour does
     // not need a second runner execution to identify a library-shaped input.
@@ -333,7 +341,7 @@ fn run_case_on(case: &Case, faber: &Path, device: &str) -> Value {
 
 /// Report a named capability refusal or judge the case diagnostic oracle; unnamed failures fail.
 /// A compile-phase rejection that the case's own exit and stderr oracle describes passes.
-fn judge_refusal(case: &Case, _outcome: Judged, output: &Output) -> (&'static str, Option<String>) {
+fn judge_refusal(case: &Case, _outcome: Judged, output: &Output) -> super::Verdict {
     if let Some(judged) = super::judge_reject_tokens(case, output) {
         return judged;
     }

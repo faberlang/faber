@@ -90,7 +90,7 @@ fn corpus_known_stderr_mismatch_pin_requires_the_missing_warning_output() {
     };
     assert_eq!(
         judge_case_output(&pinned, None, &no_warning),
-        ("fail", Some("stderr mismatch".to_owned()))
+        ("fail", Some("stderr mismatch".to_owned()), None)
     );
 
     let warning_present = Output {
@@ -100,7 +100,7 @@ fn corpus_known_stderr_mismatch_pin_requires_the_missing_warning_output() {
     };
     assert_eq!(
         judge_case_output(&pinned, None, &warning_present),
-        ("pass", None)
+        ("pass", None, None)
     );
 }
 
@@ -888,7 +888,11 @@ fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
         };
         assert_eq!(
             super::judge_reject_tokens(case, &refusal),
-            Some(("refused", Some(token.to_owned()))),
+            Some((
+                "refused",
+                Some(token.to_owned()),
+                Some(super::RefusalClass::Designed)
+            )),
             "{target}: the reference diagnostic is judged before the expected phase"
         );
 
@@ -1070,16 +1074,17 @@ fn a_header_reject_oracle_judges_by_its_tokens() {
     };
     use super::judge_reject_tokens;
     // Refused with every token, on either stream: the rejection is the oracle.
-    let (status, reason) = judge_reject_tokens(
+    let (status, reason, refusal) = judge_reject_tokens(
         &reject,
         &output(1, "", "error[SEM005:x]\nerror[SEM010:y]\n"),
     )
     .expect("judged");
+    assert_eq!(refusal, Some(super::RefusalClass::Designed));
     assert_eq!(
         (status, reason.as_deref()),
         ("refused", Some("SEM005:x, SEM010:y"))
     );
-    let (status, reason) =
+    let (status, reason, _) =
         judge_reject_tokens(&reject, &output(1, "error[SEM005:x] error[SEM010:y]", ""))
             .expect("judged");
     assert_eq!(
@@ -1093,7 +1098,7 @@ fn a_header_reject_oracle_judges_by_its_tokens() {
             .0,
         "fail"
     );
-    let (status, reason) =
+    let (status, reason, _) =
         judge_reject_tokens(&reject, &output(1, "", "error[SEM005:x]\n")).expect("judged");
     assert_eq!(status, "fail");
     assert_eq!(
@@ -1129,17 +1134,18 @@ fn a_header_reject_oracle_also_pins_an_optional_rendered_stderr_reason() {
         stderr: stderr.as_bytes().to_vec(),
     };
 
-    let (status, reason) = super::judge_reject_tokens(
+    let (status, reason, refusal) = super::judge_reject_tokens(
         &reject,
         &output("error[SEM010:filum_independence_unproven]\nmessage: cannot prove thread iteration independence: outer_local_mutation\n"),
     )
     .expect("diagnostic oracle applies");
+    assert_eq!(refusal, Some(super::RefusalClass::Designed));
     assert_eq!(
         (status, reason.as_deref()),
         ("refused", Some("SEM010:filum_independence_unproven"))
     );
 
-    let (status, reason) = super::judge_reject_tokens(
+    let (status, reason, _) = super::judge_reject_tokens(
         &reject,
         &output("error[SEM010:filum_independence_unproven]\nmessage: cannot prove thread iteration independence: a_different_reason\n"),
     )
@@ -1157,8 +1163,9 @@ fn a_package_envelope_capability_issue_is_a_named_refusal() {
         let diagnostics = format!(
             "error[PKG001:{issue}] codegen /p/main.fab\nmessage: code generation failed: declined\n"
         );
-        let (status, reason) = super::judge_compile_failure(&case(&[]), &diagnostics);
+        let (status, reason, refusal) = super::judge_compile_failure(&case(&[]), &diagnostics);
         assert_eq!(status, "refused", "{issue}");
+        assert_eq!(refusal, Some(super::RefusalClass::Never), "{issue}");
         assert!(
             reason
                 .as_deref()
@@ -1167,11 +1174,58 @@ fn a_package_envelope_capability_issue_is_a_named_refusal() {
         );
     }
     // A package failure that names no capability stays an unexplained failure.
-    let (status, _) = super::judge_compile_failure(
+    let (status, _, _) = super::judge_compile_failure(
         &case(&[]),
         "error[PKG001:unknown_library_module] tool /p/main.fab\nmessage: unknown module\n",
     );
     assert_eq!(status, "fail");
+}
+
+#[test]
+fn refusal_classes_distinguish_designed_not_yet_and_never() {
+    // A not-yet feature refuses under any uppercase-alphanumeric code when its issue says so.
+    let not_yet = "error[CODEGEN001:clif_x_not_yet] codegen /p/main.fab\nmessage: declined\n";
+    let (status, _, refusal) = super::judge_compile_failure(&case(&[]), not_yet);
+    assert_eq!(status, "refused");
+    assert_eq!(refusal, Some(super::RefusalClass::NotYet));
+
+    // A named target-bound refusal has no not-yet suffix: it will never run on that target.
+    let never = "error[SEM017:import_target_bound] analysis /p/main.fab\nmessage: declined\n";
+    let (status, _, refusal) = super::judge_compile_failure(&case(&[]), never);
+    assert_eq!(status, "refused");
+    assert_eq!(refusal, Some(super::RefusalClass::Never));
+
+    // The case's own reject oracle is a designed refusal.
+    let mut reject = case(&[]);
+    reject.target.reject_tokens = vec!["SEM005:x".to_owned()];
+    let (status, _, refusal) = super::judge_compile_failure(&reject, "error[SEM005:x]\n");
+    assert_eq!(status, "refused");
+    assert_eq!(refusal, Some(super::RefusalClass::Designed));
+}
+
+#[test]
+fn refusal_tally_counts_classes_and_stamps_the_row() {
+    let mut tally = super::RefusalTally::default();
+    let mut rows = [
+        ("refused", Some(super::RefusalClass::Designed)),
+        ("refused", Some(super::RefusalClass::NotYet)),
+        ("refused", Some(super::RefusalClass::Never)),
+        ("pass", None),
+    ];
+    for (status, class) in &mut rows {
+        let mut row = serde_json::json!({"status": status});
+        super::stamp_refusal(&mut row, *class);
+        tally.record(&mut row);
+        if *status == "refused" {
+            assert_eq!(row["refusal"], class.expect("refused row").label());
+        } else {
+            assert!(row.get("refusal").is_none());
+        }
+    }
+    assert_eq!(tally.total(), 3);
+    assert_eq!(tally.designed(), 1);
+    assert_eq!(tally.not_yet(), 1);
+    assert_eq!(tally.never(), 1);
 }
 
 #[test]
@@ -1187,8 +1241,9 @@ fn a_compile_time_rejection_matching_the_case_oracle_passes() {
         check_only: false,
     });
     let diagnostics = "error[SEM010:itera_lockstep_length_mismatch] analysis /p/main.fab\nmessage: lockstep sources have different lengths\n";
-    let (status, reason) = super::judge_compile_failure(&reject, diagnostics);
+    let (status, reason, refusal) = super::judge_compile_failure(&reject, diagnostics);
     assert_eq!(status, "pass");
+    assert_eq!(refusal, None);
     assert!(
         reason
             .as_deref()

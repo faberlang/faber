@@ -113,12 +113,20 @@ fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
     let refusal = exited(65, "error[SEM001:unknown_identifier] unknown identifier\n");
     assert_eq!(
         super::judge_api_emit_failure(&external.cases[0], "error[SEM001:unknown_identifier]"),
-        ("refused", Some("SEM001:unknown_identifier".to_owned())),
+        (
+            "refused",
+            Some("SEM001:unknown_identifier".to_owned()),
+            Some(super::super::RefusalClass::Designed)
+        ),
         "the external API judge honors the resolved header oracle"
     );
     assert_eq!(
         judge_reject_tokens(&rust.cases[0], &refusal),
-        Some(("refused", Some("SEM001:unknown_identifier".to_owned()))),
+        Some((
+            "refused",
+            Some("SEM001:unknown_identifier".to_owned()),
+            Some(super::super::RefusalClass::Designed)
+        )),
         "the rust emit judge honors the same header oracle"
     );
 }
@@ -179,7 +187,10 @@ fn external_timeout_pin_holds_for_a_loop_and_becomes_stale_when_it_finishes() {
         stderr_contains: None,
         check_only: true,
     });
-    assert_eq!(super::judge_phase(&pinned, "run", &output), ("pass", None));
+    assert_eq!(
+        super::judge_phase(&pinned, "run", &output),
+        ("pass", None, None)
+    );
 
     let no_timeout = RecipeCommandError {
         reason: "timeout: test did not finish within 1s".to_owned(),
@@ -269,12 +280,12 @@ fn emit_and_build_modes_do_not_claim_to_judge_runtime_output() {
                 phase,
                 &run_output(0, "source, not runtime output", "")
             ),
-            ("pass", None)
+            ("pass", None, None)
         );
     }
     assert_eq!(
         super::judge_phase(&case, "run", &run_output(0, "wrong\n", "")),
-        ("fail", Some("stdout mismatch".to_owned()))
+        ("fail", Some("stdout mismatch".to_owned()), None)
     );
 }
 
@@ -292,7 +303,8 @@ fn build_phase_judges_a_named_target_refusal_as_refused() {
             "refused",
             Some(format!(
                 "build failed: PKG001:target_not_in_this_build: {diagnostics}"
-            ))
+            )),
+            Some(super::super::RefusalClass::Never)
         )
     );
     assert_eq!(
@@ -301,7 +313,11 @@ fn build_phase_judges_a_named_target_refusal_as_refused() {
             "build",
             &run_output(1, "", "plain tool failure")
         ),
-        ("fail", Some("build failed: plain tool failure".to_owned()))
+        (
+            "fail",
+            Some("build failed: plain tool failure".to_owned()),
+            None
+        )
     );
     let mut rejects = case(Outcome::Rejects, None);
     rejects.target.rejects = true;
@@ -312,7 +328,8 @@ fn build_phase_judges_a_named_target_refusal_as_refused() {
             "refused",
             Some(format!(
                 "build failed: PKG001:target_not_in_this_build: {diagnostics}"
-            ))
+            )),
+            Some(super::super::RefusalClass::Never)
         ),
         "a target absent from the build stopped the case before its expected rejection"
     );
@@ -491,9 +508,10 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
     let mut rejects = case(Outcome::Rejects, Some("emit"));
     rejects.target.rejects = true;
     rejects.target.reject_tokens = vec![lookup_key.clone()];
-    let (status, reason) = super::judge_api_emit_failure(&rejects, &summary);
+    let (status, reason, refusal) = super::judge_api_emit_failure(&rejects, &summary);
     assert_eq!(status, "refused");
     assert_eq!(reason.as_deref(), Some(lookup_key.as_str()));
+    assert_eq!(refusal, Some(super::super::RefusalClass::Designed));
 
     let mut unpinned = case(Outcome::Rejects, Some("emit"));
     unpinned.target.rejects = true;
@@ -506,7 +524,7 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
         .with_arg("issue", "leaf_unsupported_on_target");
     let summary = super::emit_diagnostic_summary(&capability);
     assert_eq!(
-        super::super::named_capability_refusal(&summary),
+        super::super::named_capability_refusal(&summary).map(|(name, _)| name),
         capability.lookup_key()
     );
     assert_eq!(
@@ -534,7 +552,7 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
             .with_arg("issue", issue);
         let summary = super::emit_diagnostic_summary(&named);
         assert_eq!(
-            super::super::named_capability_refusal(&summary),
+            super::super::named_capability_refusal(&summary).map(|(name, _)| name),
             named.lookup_key(),
             "{code}:{issue}"
         );
@@ -544,6 +562,22 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
             "{code}:{issue}"
         );
     }
+    // The not-yet suffix makes the same device refusal a not-yet capability, not a failure.
+    let not_yet = radix::Diagnostic::error("device lacks float64")
+        .with_code("PKG001")
+        .with_arg("issue", "E_DEVICE_UNSUPPORTED_not_yet");
+    let summary = super::emit_diagnostic_summary(&not_yet);
+    assert_eq!(
+        super::super::named_capability_refusal(&summary),
+        Some((
+            not_yet.lookup_key().expect("lookup key"),
+            super::super::RefusalClass::NotYet
+        ))
+    );
+    let (status, _, refusal) = super::judge_api_emit_failure(&case(Outcome::Pass, None), &summary);
+    assert_eq!(status, "refused");
+    assert_eq!(refusal, Some(super::super::RefusalClass::NotYet));
+
     let unnamed = radix::Diagnostic::error("backend bug")
         .with_code("CODEGEN001")
         .with_arg("issue", "unsupported_mir_shape");
