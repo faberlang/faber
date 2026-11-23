@@ -117,6 +117,8 @@ mod reduction_test;
 #[cfg(test)]
 mod reject_test;
 #[cfg(test)]
+mod set_membership_test;
+#[cfg(test)]
 mod sized_test;
 #[cfg(test)]
 mod tensor_test;

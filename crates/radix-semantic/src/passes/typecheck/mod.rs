@@ -2020,6 +2020,10 @@ mod inf_typing_test;
 mod inf_widen_test;
 
 #[cfg(test)]
+#[path = "membership_member_widen_test.rs"]
+mod membership_member_widen_test;
+
+#[cfg(test)]
 #[path = "conversion_extra_width_argument_test.rs"]
 mod conversion_extra_width_argument_test;
 

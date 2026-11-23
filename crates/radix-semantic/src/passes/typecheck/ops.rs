@@ -2987,7 +2987,7 @@ impl TypeChecker<'_> {
             } else {
                 HirBinOp::Between
             };
-            self.check_membership_rhs(lhs_ty, rhs_ty, lhs.span, rhs.span);
+            self.check_membership_rhs(lhs, rhs_ty, lhs.span, rhs.span);
         }
         self.bool_type()
     }
@@ -3006,21 +3006,26 @@ impl TypeChecker<'_> {
     /// counts as unresolved, but an error element/key is left to earlier diagnostics.
     /// This probe is not a recursive search for holes in nested types.
     ///
+    /// A checked integer member narrower than an integer element/key is retyped to the
+    /// slot before unification (`widen_narrow_integer_member`), so the member HIR leaves
+    /// this analysis at the collection's carrier.
+    ///
     /// # Errors
     ///
     /// Text carriers (bounded or not) use `membership_over_text`; other unsupported
     /// carriers use `membership_requires_collection`. Unresolved probed types use
     /// `membership_operand_unresolved`. Right-side rejections append a `TypeMismatch`
     /// issue at `rhs_span` with the original right type as `found`; element/key
-    /// unification diagnoses at `lhs_span`. No success flag is returned and no source
-    /// expression is rewritten by this helper.
+    /// unification diagnoses at `lhs_span`. No success flag is returned; apart from the
+    /// narrowed-integer widening, no source expression is rewritten by this helper.
     pub(super) fn check_membership_rhs(
         &mut self,
-        lhs_ty: TypeId,
+        lhs: &mut HirExpression,
         rhs_ty: TypeId,
         lhs_span: radix_lexer::Span,
         rhs_span: radix_lexer::Span,
     ) {
+        let lhs_ty = lhs.ty.unwrap_or(self.error_type);
         let (_, payload) = self
             .types
             .peel_access_marker(self.resolve_inferred_type(rhs_ty));
@@ -3049,9 +3054,11 @@ impl TypeChecker<'_> {
             | Type::Set(elem)
             | Type::BoundedArray { element: elem, .. }
             | Type::RangedArray { element: elem, .. } => {
+                let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, elem);
                 self.unify_assign_issue(lhs_ty, elem, lhs_span, MEMBERSHIP_OPERAND_TYPE_MISMATCH);
             }
             Type::Map(key, _) | Type::Ledger(key, _) => {
+                let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, key);
                 self.unify_assign_issue(lhs_ty, key, lhs_span, MEMBERSHIP_OPERAND_TYPE_MISMATCH);
             }
             Type::Primitive(Primitive::Textus | Primitive::Ascii)
@@ -3062,6 +3069,49 @@ impl TypeChecker<'_> {
             }
             _ => self.reject_membership_operand(MEMBERSHIP_REQUIRES_COLLECTION, rhs_ty, rhs_span),
         }
+    }
+
+    /// Retype a narrowed integer member to the collection's integer element or key slot.
+    ///
+    /// The range rule types integer expressions such as `seed % 400009` at their smallest
+    /// width, while a collection's membership call is built at the element carrier, so a
+    /// plain same-family integer member narrower than an integer slot is retyped to the
+    /// slot when the widening is lossless. Assignment already admits that pair, and the
+    /// member HIR then carries the slot type, so lowering and every backend read the
+    /// carrier the collection stores. Float and decimal slots, policy-family members,
+    /// and non-lossless crossings keep the authored type and are diagnosed by the
+    /// unification below. Sets the member's checked type to the slot and returns the
+    /// type to unify: the slot when retyped, otherwise the supplied `lhs_ty`.
+    fn widen_narrow_integer_member(
+        &mut self,
+        lhs: &mut HirExpression,
+        lhs_ty: TypeId,
+        slot: TypeId,
+    ) -> TypeId {
+        let member = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(lhs_ty))
+            .1;
+        let slot_resolved = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(slot))
+            .1;
+        let (Some(member_shape), Some(slot_shape)) = (
+            self.numeric_shape(member),
+            self.numeric_shape(slot_resolved),
+        ) else {
+            return lhs_ty;
+        };
+        if member_shape.prim != Primitive::Numerus
+            || slot_shape.prim != Primitive::Numerus
+            || member_shape.family != slot_shape.family
+            || member_shape.width == slot_shape.width
+            || !NumericWidth::is_widening_assignable(member_shape.width, slot_shape.width)
+        {
+            return lhs_ty;
+        }
+        lhs.ty = Some(slot);
+        slot
     }
 
     /// Report a rejected membership right operand with its type as `found`.
