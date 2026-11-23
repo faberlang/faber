@@ -292,6 +292,13 @@ fn a_stored_tensor_list_element_keeps_the_storage_of_a_rebound_source() {
 }
 
 #[test]
+fn a_literal_tensor_list_element_keeps_the_storage_of_a_rebound_source() {
+    let body = "main {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n    let list<f32> nines ← [9.0, 9.0, 9.0, 9.0]\n    mut tf32[2, 2] g ← flat ↦ tensor<f32, [2, 2]>\n    mut list<tf32[2, 2]> xs ← [g]\n    g ← nines ↦ tensor<f32, [2, 2]>\n    print xs[0][[0, 0]], xs[0][[1, 1]]\n    print g[[0, 0]], g[[1, 1]]\n}";
+    // The default `faber run` route prints the same lines for this source.
+    assert_eq!(crate::test_support::run_c(body), "1.0 4.0\n9.0 9.0\n");
+}
+
+#[test]
 fn a_copy_bind_is_written_without_touching_the_source_cells() {
     let code = crate::test_support::program(
         "tensor_copy_bind.fab",
