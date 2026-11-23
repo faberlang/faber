@@ -113,6 +113,157 @@ locale = "en"
     assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
 }
 
+// The CPU partitions share one store, so these runs prove lane-grid execution and completed
+// partition coverage, not slab allocation or cross-partition gathers.
+#[test]
+fn cpu_two_lane_kernels_match_one_partition_with_uneven_workgroups() {
+    two_lane_kernels_match_one_partition(129);
+}
+
+#[test]
+fn cpu_two_lane_kernels_match_one_partition_with_an_idle_partition() {
+    two_lane_kernels_match_one_partition(1);
+}
+
+fn two_lane_kernels_match_one_partition(cells: u64) {
+    let directory = tempfile::tempdir().expect("create two-kernel package");
+    let source_dir = directory.path().join("src");
+    fs::create_dir_all(&source_dir).expect("create source directory");
+    fs::write(
+        directory.path().join("faber.toml"),
+        r#"[package]
+name = "cpu-slab-read"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write package manifest");
+    fs::write(
+        source_dir.join("main.fab"),
+        format!(
+            r#"@ public
+kernel produce(tf32[{cells}] domain, mut tf32[{cells}] stage) → void {{
+    for from domain at [i] thread lane let ? {{
+        stage[[i]] ← (i ↦ f32) + 1.0
+    }}
+}}
+
+@ public
+kernel consume(tf32[{cells}] stage, mut tf32[{cells}] output) → void {{
+    for from stage at [i] thread lane let value {{
+        output[[i]] ← value * 2.0
+    }}
+}}
+
+main {{
+    let tf32[{cells}] domain ← tf32[{cells}] {{}}
+    mut tf32[{cells}] stage ← tf32[{cells}] {{}}
+    mut tf32[{cells}] output ← tf32[{cells}] {{}}
+    produce(domain, mut stage)
+    consume(stage, mut output)
+    print output
+}}
+"#
+        ),
+    )
+    .expect("write two-kernel source");
+    let run = |partitions: &str| {
+        let stats = directory.path().join(format!("stats-{partitions}.json"));
+        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+            .args([
+                "run",
+                "--device",
+                "cpu",
+                "--partitions",
+                partitions,
+                "--stats-file",
+            ])
+            .arg(&stats)
+            .arg(directory.path())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run CPU package");
+        (output, stats)
+    };
+    let (unspanned, _) = run("1");
+    assert!(
+        unspanned.status.success(),
+        "stdout={:?} stderr={:?}",
+        String::from_utf8_lossy(&unspanned.stdout),
+        String::from_utf8_lossy(&unspanned.stderr)
+    );
+    let (spanned, stats) = run("2");
+    assert!(
+        spanned.status.success(),
+        "stdout={:?} stderr={:?}",
+        String::from_utf8_lossy(&spanned.stdout),
+        String::from_utf8_lossy(&spanned.stderr)
+    );
+    // Stats receipts contain timings, so compare the program-owned tensor output line.
+    let program_output = |stdout: &[u8]| {
+        String::from_utf8_lossy(stdout)
+            .lines()
+            .last()
+            .expect("tensor output")
+            .to_owned()
+    };
+    assert_eq!(
+        program_output(&spanned.stdout),
+        program_output(&unspanned.stdout)
+    );
+    let expected = (1..=cells)
+        .map(|i| format!("{}.0", i * 2))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert_eq!(program_output(&spanned.stdout), format!("[{expected}]"));
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 2, "{kir}");
+    assert!(
+        launches
+            .iter()
+            .all(|launch| launch["calls"] == 1 && launch["target"] == "cranelift"),
+        "{kir}"
+    );
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+    let cpu = &artifact["device"]["runtime"]["cpu_partitions"];
+    assert_eq!(cpu["partitions"], 2, "{cpu}");
+    assert_eq!(cpu["memory_model"], "shared-store", "{cpu}");
+    let coverage = cpu["launches"].as_array().expect("CPU launch coverage");
+    assert_eq!(coverage.len(), 2, "{cpu}");
+    assert_ne!(coverage[0]["entry"], coverage[1]["entry"], "{cpu}");
+    let groups = cells.div_ceil(64);
+    for launch in coverage {
+        assert_eq!(launch["workgroups"], groups, "{launch}");
+        assert_eq!(launch["complete"], true, "{launch}");
+        assert_eq!(launch["faulted"], false, "{launch}");
+        let partitions = launch["partitions"].as_array().expect("partition coverage");
+        assert_eq!(partitions.len(), if groups > 1 { 2 } else { 1 }, "{launch}");
+        let mut next = 0;
+        for (index, partition) in partitions.iter().enumerate() {
+            assert_eq!(partition["partition"], index, "{launch}");
+            assert_eq!(partition["completed"], partition["scheduled"], "{launch}");
+            let range = partition["completed"].as_array().expect("completed range");
+            assert_eq!(range[0], next, "{launch}");
+            next = range[1].as_u64().expect("completed end");
+            assert!(
+                next > range[0].as_u64().expect("completed start"),
+                "{launch}"
+            );
+        }
+        assert_eq!(next, groups, "{launch}");
+    }
+}
+
 /// A kernel in a wrapping integer word launches through KIR and gives the reference hash: the
 /// ring product of two 32-bit words is reduced at the store, so the result is the wrapped word.
 #[test]
