@@ -17,9 +17,9 @@
 //! is no I/O or diagnostic emission here; downstream semantic validation lives in
 //! `crate::device_semantics`.
 
-use crate::device_semantics::LosslessMirCompanionEntry;
 use handroll::FxHashMap;
 use radix_hir::DefId;
+use radix_types::TypeId;
 
 /// Owned relation table keyed by the primal function's semantic [`DefId`].
 ///
@@ -274,5 +274,78 @@ impl MirCompanionDerivativeKind {
         match self {
             Self::ReverseModeVjp => "reverse-mode-vjp",
         }
+    }
+}
+
+/// One selected differentiable input of the primal, identifying its companion gradient slot.
+///
+/// `param` belongs to the primal's definition namespace and `ty` to the accompanying type arena.
+/// Semantic validation rejects repeated parameter positions within a relation but does not
+/// resolve the parameter, compare its type with a signature, or check the gradient slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MirCompanionSelectedInput {
+    /// The primal parameter this input is.
+    pub param: DefId,
+    /// Zero-based parameter position in the primal signature; bounds are not checked here.
+    pub position: u32,
+    /// The primal parameter's type.
+    pub ty: TypeId,
+    /// Zero-based companion result-tuple slot carrying this input's gradient.
+    /// Slot uniqueness and bounds are producer obligations, not checked by semantic validation.
+    pub gradient_slot: u32,
+}
+
+/// One selected primal output and the type of the gradient supplied for it.
+///
+/// Type IDs must use the same arena; the semantic gate compares them for equality without
+/// resolving them. Output positions must be unique within a relation, but bounds are unchecked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MirCompanionSelectedOutput {
+    /// Zero-based primal result-tuple position; scalar selection conventions are producer-owned.
+    pub position: u32,
+    /// The output's type.
+    pub ty: TypeId,
+    /// Upstream gradient type in the same type arena; semantic validation requires equality
+    /// with `ty` by `TypeId`, without resolving either type.
+    pub upstream_gradient_ty: TypeId,
+}
+
+/// Carried primal/derivative relation with selected inputs, outputs, and gradient-slot identity.
+///
+/// Definition and type IDs must use the accompanying MIR/semantic namespaces. This record
+/// neither generates a derivative nor proves either function has a body. The semantic gate
+/// requires distinct primal/companion IDs, unique positions within each selection list, equal
+/// primal-output and upstream-gradient type IDs, and at least one selected input or output.
+///
+/// [`Self::identity_key`] is `(primal, derivative kind)`, not a hash of all relation contents.
+/// Duplicate keys are rejected even for equal rows; differing rows report their first conflicting
+/// field. The producer's [`crate::device::MirCompanionMap`] is stricter: it permits only one row
+/// per primal. An empty relation list is valid for forward-only programs. Actual signature
+/// bounds, gradient-slot uniqueness, and graph references to undeclared companions are not
+/// established by this record or the semantic relation check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LosslessMirCompanionEntry {
+    /// The differentiable primal function.
+    pub primal: DefId,
+    /// The generated companion function.
+    pub companion: DefId,
+    /// Derivative kind of the companion.
+    pub derivative: MirCompanionDerivativeKind,
+    /// The primal is an explicitly device-resident forward kernel.
+    pub device_resident: bool,
+    /// The selected differentiable inputs (gradient-to-primal identity).
+    pub selected_inputs: Vec<MirCompanionSelectedInput>,
+    /// The selected primal outputs.
+    pub selected_outputs: Vec<MirCompanionSelectedOutput>,
+}
+
+impl LosslessMirCompanionEntry {
+    /// Return the semantic gate's duplicate-detection key: primal definition and derivative kind.
+    ///
+    /// Selections, residency, and companion ID are compared only after keys match; equal keys
+    /// therefore do not imply equal relation rows. No name or symbol lookup is involved.
+    #[must_use]
+    pub fn identity_key(&self) -> (DefId, MirCompanionDerivativeKind) {
+        (self.primal, self.derivative)
     }
 }

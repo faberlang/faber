@@ -36,9 +36,10 @@ use crate::device_program::{
     build_device_program,
 };
 use crate::device_semantics::{DeviceEffectBoundaryKind, DeviceLegalityFacts};
+use crate::names::unique_kernel_entry_name;
 use crate::{
-    MirBlockId, MirCallee, MirConstant, MirFunction, MirFunctionId, MirOperand, MirProgram,
-    MirStatementKind, ValidatedMir,
+    MirBlockId, MirCallee, MirConstant, MirFunctionId, MirOperand, MirProgram, MirStatementKind,
+    ValidatedMir,
 };
 use radix_lexer::Interner;
 use serde::{Deserialize, Serialize};
@@ -548,36 +549,6 @@ pub fn derive_partition_record_with_metadata(
 #[cfg(test)]
 #[path = "host_partition_test.rs"]
 mod tests;
-
-/// Return the source spelling of a kernel name, or `kernel{id}` for an unnamed function.
-///
-/// `interner` must be the arena that owns `function.name`; no membership or name uniqueness check
-/// is performed. This human-readable helper is distinct from [`unique_kernel_entry_name`].
-///
-/// # Panics
-///
-/// Panics if a present name symbol is out of bounds in `interner`.
-#[must_use]
-pub fn kernel_entry_name(function: &MirFunction, interner: &Interner) -> String {
-    function.name.map_or_else(
-        || format!("kernel{}", function.id.0),
-        |symbol| interner.resolve(symbol).to_owned(),
-    )
-}
-
-/// Return the compiler entry spelling `k{id}` for one MIR function.
-///
-/// Uniqueness relies solely on unique function IDs in the caller's program; the `program` and
-/// `interner` parameters are unused. The spelling is deterministic for that ID, not a promise of
-/// stable identity across builds. Decomposed subchain entry suffixes are not represented here.
-#[must_use]
-pub fn unique_kernel_entry_name(
-    _program: &MirProgram,
-    function: &MirFunction,
-    _interner: &Interner,
-) -> String {
-    format!("k{}", function.id.0)
-}
 
 /// Resolve the function IDs explicitly represented by a callee.
 ///

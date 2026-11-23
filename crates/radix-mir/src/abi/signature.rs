@@ -3675,7 +3675,7 @@ impl MirKernelSignature {
         // `minimum` / `floor` / `sqrt` operations are not recipes.
         if crate::collection_ops::collection_ops_for_function(function)
             .into_iter()
-            .any(crate::device_program_plans::is_recipe_op)
+            .any(crate::collection_recipe_ops::is_recipe_op)
         {
             return false;
         }
@@ -3944,7 +3944,7 @@ fn body_has_tensor_elementwise(function: &MirFunction) -> bool {
         .any(|statement| match &statement.kind {
             MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
                 MirIntrinsic::Collection(op) => {
-                    crate::device_program_plans::is_elementwise_collection_op(*op)
+                    crate::collection_recipe_ops::is_elementwise_collection_op(*op)
                 }
                 MirIntrinsic::TensorLift(_) => true,
                 _ => false,

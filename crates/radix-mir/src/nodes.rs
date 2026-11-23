@@ -1508,10 +1508,10 @@ pub enum MirIntrinsic {
     ///
     /// [`MirFilumForm::Declared`] is the ungrouped `sum`: the plan
     /// pass resolves it to
-    /// [`crate::kernel_plan::CollectionKernelPlan::DistributedSum`].
+    /// `crate::kernel_plan::CollectionKernelPlan::DistributedSum`.
     /// [`MirFilumForm::Grid`] is the whole-grid reduction lane region
     /// declaration: the plan pass resolves it to
-    /// [`crate::kernel_plan::CollectionKernelPlan::GridReduce`].
+    /// `crate::kernel_plan::CollectionKernelPlan::GridReduce`.
     /// [`MirFilumForm::Nested`] is the reduction inside the body of a lane
     /// region; it validates like `Grid` but resolves
     /// to no plan here — later lowering owns it.

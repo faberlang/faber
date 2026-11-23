@@ -23,6 +23,20 @@
 //! (`MirValidationError`, `MirLayoutError`, ...), never a panic on malformed
 //! programs; validation is the gate that keeps malformed MIR away from the
 //! consumers above.
+//!
+//! # Planner family and resident vocabulary
+//!
+//! The GPU planner family moves to `radix-kir-lower`: [`kernel_plan`],
+//! [`device_program`], [`device_program_plans`], [`device_plan_compiler`],
+//! [`device_plan_ingress`], [`device_semantics`], [`kernel_decomposition`],
+//! [`elementwise_plan`], [`static_shape_fold`], [`host_partition`],
+//! [`boundary_abi`], [`artifact_completeness`], and [`distributed`]. The vocabulary the
+//! ABI and MIR model depend on stays here: [`shared_gemv`], [`collection_recipe_ops`],
+//! [`device::result_aggregation`], [`shape_fold_error`], and the kernel entry names in
+//! [`names`]. The planner constants in `kernel_plan` and the transformer recipe-shape
+//! helpers in `kernel_plan::build` still have to move into that vocabulary. That split is the
+//! intended exception to "radix-mir holds no GPU planning": the planners move, their admission
+//! vocabulary stays with the ABI that constructs signatures from it.
 
 #![allow(clippy::struct_excessive_bools)] // structural: ABI structs model hardware flags
 
@@ -32,6 +46,7 @@ pub mod artifact_completeness;
 pub mod boundary_abi;
 pub mod capability;
 mod collection_ops;
+pub mod collection_recipe_ops;
 pub mod control;
 pub mod cost_analysis;
 pub mod device;
@@ -67,6 +82,8 @@ pub mod rank2_reduction_readiness;
 pub mod resident_transpose;
 pub mod result_use;
 pub mod shader_contract;
+/// Static-shape rewrite refusal vocabulary; owned by `shape_fold_error.rs`.
+pub mod shape_fold_error;
 /// Shared-input GEMV admission and launch facts.
 pub mod shared_gemv;
 pub mod static_shape_fold;
@@ -218,11 +235,11 @@ pub use generic::{
     function_contains_shape_size, instantiate_existing_generic_type, rewrite_function_constants,
     substitute_shape_size_constants, type_contains_param,
 };
-// Host/device partitioning and kernel entry naming.
+// Host/device partitioning and kernel entry naming (the names live in `names`).
 pub use host_partition::{
-    HostPartition, HostPartitionError, derive_host_partition,
-    derive_partition_record_with_metadata, kernel_entry_name, unique_kernel_entry_name,
+    HostPartition, HostPartitionError, derive_host_partition, derive_partition_record_with_metadata,
 };
+pub use names::{kernel_entry_name, unique_kernel_entry_name};
 // Inference blocker/non-claim status rows (product reporting).
 pub use inference_blocker_matrix::{
     InferenceBlockerKind, InferenceBlockerRow, InferenceBlockerStatus, InferenceNonClaim,

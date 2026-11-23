@@ -26,13 +26,9 @@
 //! the metadata's `entry_role` when selecting entries. The target-entry lowerability classifier
 //! relaxes host-owned tensor layouts; it neither selects entries nor transfers storage.
 
-/// Lossless relation rows and derivative selections owned by `crate::device_semantics`.
-pub use crate::device_semantics::{
-    LosslessMirCompanionEntry, MirCompanionSelectedInput, MirCompanionSelectedOutput,
-};
-
 mod companion;
 mod fragments;
+mod result_aggregation;
 mod roles;
 mod safe;
 
@@ -43,6 +39,8 @@ pub use fragments::{
     FragmentSurvivor, FragmentSurvivorKind, NUCLEUM_FRAGMENT_SURVIVED,
     first_surviving_fragment_call, reject_nucleum_fragment_survivors, surviving_nucleum_fragments,
 };
+/// Structural result-aggregation recognition and its slot sets; owned by `result_aggregation`.
+pub use result_aggregation::*;
 /// Device roles, metadata contexts, and HIR/imported-entry role selection, defined in `roles`.
 pub use roles::*;
 /// Conservative lowerability classifiers for ordinary and target-entry policy, defined in `safe`.

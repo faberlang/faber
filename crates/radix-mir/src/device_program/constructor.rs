@@ -20,8 +20,7 @@
 //! without that validation. Neither outcome establishes backend support or device-effect legality.
 //!
 //! Failures return [`DeviceProgramBuildError`], not partial output or emitted diagnostics. Inputs
-//! remain unchanged and construction performs no file or process I/O. `crate::host_partition`
-//! consumes the scheduling view; `crate::device_program::launch_geometry` resolves call-site
+//! remain unchanged and construction performs no file or process I/O. Host partitioning consumes the scheduling view; `crate::device_program::launch_geometry` resolves call-site
 //! geometry, and target consumers remain responsible for emission and execution.
 
 use super::host_wiring::{HostWiring, Slot, collect_host_wiring};
@@ -35,6 +34,7 @@ use crate::abi::{
     MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind, MirKernelResourceRole,
     MirKernelSignature, collection_op_contract,
 };
+use crate::device::LosslessMirCompanionEntry;
 use crate::device::{MirCompanionMap, MirDeviceFunctionMetadataMap};
 use crate::device_plan_compiler::LibraryOperation;
 use crate::device_program_plans::{
@@ -45,8 +45,8 @@ use crate::device_program_plans::{
 };
 use crate::device_semantics::{
     DependencyEdge, DeviceSemantics, InitializationFact, InitializationPolicy,
-    LaunchOrderDependency, LosslessMirCompanionEntry, ObservationFact, SemanticValue,
-    SemanticValueId, SemanticValueOrigin, ValueBinding, ValueGeneration,
+    LaunchOrderDependency, ObservationFact, SemanticValue, SemanticValueId, SemanticValueOrigin,
+    ValueBinding, ValueGeneration,
 };
 use crate::kernel_decomposition::decompose_kernel_function_split;
 use crate::kernel_plan::CollectionKernelPlan;
@@ -1205,7 +1205,7 @@ impl<'a> KernelBuilder<'a> {
         options: DeviceProgramBuildOptions,
     ) -> Result<(), DeviceProgramBuildError> {
         let base_entry =
-            crate::host_partition::unique_kernel_entry_name(self.program, function, self.interner);
+            crate::names::unique_kernel_entry_name(self.program, function, self.interner);
         // The source function's return-tuple field locals (in full-tuple
         // order) distinguish full-result updates from intermediate subchain outputs.
         let return_tuple_locals = tuple_return_locals(function).unwrap_or_default();

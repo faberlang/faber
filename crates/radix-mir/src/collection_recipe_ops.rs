@@ -64,7 +64,7 @@ pub(crate) fn is_elementwise_collection_op(op: MirCollectionOp) -> bool {
 ///
 /// This is the shared boundary predicate for the single-plan scan
 /// (`kernel_plan_for_function`) and the decomposition slice
-/// ([`crate::kernel_decomposition::decompose_kernel_function`]): every op
+/// (`crate::kernel_decomposition::decompose_kernel_function`): every op
 /// outside it is either an elementwise transform
 /// (`is_elementwise_collection_op`) or unplannable (a typed diagnostic).
 #[must_use]

@@ -42,7 +42,7 @@ use crate::control::{
     is_structured_scalar_loop_continue, is_structured_scalar_return_goto,
     is_structured_scalar_switch, is_structured_value_join_branch,
 };
-use crate::kernel_decomposition::ResultAggregationSlots;
+use crate::device::result_aggregation::ResultAggregationSlots;
 use crate::literal_indexed_access::{LiteralIndexedAccessPlan, MirSlot};
 use crate::visit::MirVisitor;
 use crate::{CapabilityGap, Lowerability};
@@ -1667,7 +1667,7 @@ fn classify_device_function_slots(
     classifier.literal_indexed_access =
         LiteralIndexedAccessPlan::for_function(function, classifier.types);
     classifier.result_aggregation_slots =
-        crate::kernel_decomposition::multi_output_result_aggregation_slots(
+        crate::device::result_aggregation::multi_output_result_aggregation_slots(
             function,
             classifier.types,
         );
@@ -1701,7 +1701,7 @@ fn is_admitted_tensor_unary_value(types: &TypeTable, value: &MirValue) -> bool {
     let MirValueKind::Unary { op, .. } = &value.kind else {
         return false;
     };
-    crate::device_program_plans::is_admitted_tensor_unary(*op)
+    crate::collection_recipe_ops::is_admitted_tensor_unary(*op)
         && matches!(types.get(value.ty.semantic_id()), Type::Tensor(_, _))
 }
 

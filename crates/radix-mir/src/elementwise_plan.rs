@@ -25,7 +25,7 @@
 //! table's equality cache while checking pure forwards. Invalid arena handles can panic through
 //! table accessors. Target emission and execution remain downstream responsibilities.
 
-use crate::device_program_plans::{
+use crate::collection_recipe_ops::{
     is_admitted_tensor_unary, is_elementwise_collection_op, is_recipe_op,
 };
 use crate::{

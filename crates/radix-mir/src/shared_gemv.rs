@@ -4,6 +4,10 @@
 //! parameters qualifies. No reads of outputs, views, aliases, extra computation,
 //! or run-time extents are moved across a launch boundary. Other bodies retain
 //! ordinary recipe decomposition. Bindings are original parameter positions.
+//!
+//! This module is ABI admission that [`crate::abi::MirKernelSignature`] construction depends on:
+//! `shared_input_gemv_plan` cannot be separated from the signature, so both stay in `radix-mir`
+//! while the GPU planners move to `radix-kir-lower`.
 
 use crate::abi::{
     MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind,

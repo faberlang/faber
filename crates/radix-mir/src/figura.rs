@@ -7,8 +7,8 @@
 //! text without changing arenas, emitting diagnostics, doing I/O, or launching processes. Invalid
 //! arena handles can panic; unresolved or invalid concrete dimensions instead return `None`.
 //!
-//! [`crate::list_tensor_conversion`], [`crate::static_shape_fold`],
-//! [`crate::literal_indexed_access`], and [`crate::cost_analysis`] consume dimensions, applying
+//! `crate::list_tensor_conversion`, `crate::static_shape_fold`,
+//! `crate::literal_indexed_access`, and `crate::cost_analysis` consume dimensions, applying
 //! their own conversion, indexing, or count rules. The formatter has no callers in this crate and
 //! is display-only, not a source serializer or an equality test for symbolic shapes.
 

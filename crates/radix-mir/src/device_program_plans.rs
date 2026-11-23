@@ -24,8 +24,8 @@
 //!
 //! # Source map
 //!
-//! - `mapping.rs` resolves whole-function plans and individual recipe operations; `recipes.rs`
-//!   owns operation admission and classification.
+//! - `mapping.rs` resolves whole-function plans and individual recipe operations;
+//!   [`crate::collection_recipe_ops`] owns operation admission and classification.
 //! - `subchain_resolution.rs` and `subchain_signatures.rs` recover a decomposed slice's plan and
 //!   binding surface using its source function as the cross-slice read context.
 //! - `carried_facts.rs` checks copies of plans and resources against freshly derived facts.
@@ -41,7 +41,6 @@ use std::fmt;
 mod carried_facts;
 mod launch;
 mod mapping;
-mod recipes;
 mod subchain_resolution;
 mod subchain_signatures;
 
@@ -51,12 +50,18 @@ pub use self::carried_facts::*;
 pub use self::launch::*;
 /// Whole-function and single-operation recipe derivation from typed MIR and ABI contracts.
 pub use self::mapping::*;
-/// Collection-operation admission and recipe-family classification.
-pub use self::recipes::*;
 /// Plan resolution and operand-shape readers for decomposition subchains.
 pub use self::subchain_resolution::*;
 /// Plan-shaped and emission-shaped ABI signatures for decomposition subchains.
 pub use self::subchain_signatures::*;
+/// Collection-operation admission and recipe-family classification, owned by
+/// [`crate::collection_recipe_ops`].
+pub use crate::collection_recipe_ops::{
+    is_admitted_tensor_unary, is_recipe_op, is_transformer_recipe_op,
+};
+pub(crate) use crate::collection_recipe_ops::{
+    is_contract_recipe_op, is_elementwise_collection_op,
+};
 
 /// A refusal to derive a plan or signature from the supplied typed kernel facts.
 ///

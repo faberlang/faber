@@ -41,7 +41,7 @@
 //! then feeds device-plan construction.
 
 use crate::abi::{LaneIndexProof, ParameterAliases};
-use crate::static_shape_fold::{ShapeFoldError, ShapeFoldKind};
+use crate::shape_fold_error::{ShapeFoldError, ShapeFoldKind};
 use crate::{
     MirAggregateFields, MirAggregateItem, MirBinOp, MirBuiltinEdgePolicy, MirCollectionOp,
     MirConstant, MirEdgePolicy, MirFunction, MirIntrinsic, MirLocalId, MirOperand, MirPlace,

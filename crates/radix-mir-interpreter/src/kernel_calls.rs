@@ -165,7 +165,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 &tensor.borrow(),
             )?);
         }
-        let entry = radix_mir::host_partition::kernel_entry_name(
+        let entry = radix_mir::names::kernel_entry_name(
             self.function_by_id(function_id, span)?,
             self.interner,
         );

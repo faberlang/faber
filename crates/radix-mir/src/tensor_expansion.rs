@@ -20,7 +20,7 @@
 //! equality memo. No diagnostics or I/O occur here.
 
 use crate::literal_indexed_access::MirSlot;
-use crate::static_shape_fold::{ShapeFoldError, ShapeFoldKind};
+use crate::shape_fold_error::{ShapeFoldError, ShapeFoldKind};
 use crate::{
     MirCollectionOp, MirFunction, MirIntrinsic, MirOperand, MirRuntimeCall, MirStatementKind,
     MirValidationContext, MirValueKind,
