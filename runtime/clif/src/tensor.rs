@@ -633,10 +633,13 @@ fn narrow_store(code: i64) -> Option<NarrowStore> {
 
 /// Read a runtime list of cells as one coordinate vector of nonnegative integers.
 ///
+/// `invalid_error` names the trap for a cell that is not a nonnegative integer. The
+/// caller owns that identity so a store reports the store's text and a read the read's.
+///
 /// # Safety
 ///
 /// `list` is a live runtime list handle for the call.
-unsafe fn index_list(list: *mut List) -> Vec<i64> {
+unsafe fn index_list(list: *mut List, invalid_error: &'static str) -> Vec<i64> {
     // SAFETY: live list handle for the call.
     unsafe { list_ref(list).items.as_slice() }
         .iter()
@@ -644,7 +647,7 @@ unsafe fn index_list(list: *mut List) -> Vec<i64> {
             if tag == TAG_INT && bits >= 0 {
                 bits
             } else {
-                exit_trap(ERR_ACCIPE_INVALID_INDEX, TrapKind::ProgramLogic)
+                exit_trap(invalid_error, TrapKind::ProgramLogic)
             }
         })
         .collect()
@@ -683,7 +686,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_create(
 ) -> i64 {
     let kind = kind_from_code(kind);
     // SAFETY: live shape list handle for the call.
-    let shape = unsafe { index_list(shape) };
+    let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
     if shape.iter().any(|&extent| extent < 0) {
         exit_trap(ERR_CREA_INVALID_SHAPE, TrapKind::ProgramLogic);
     }
@@ -717,7 +720,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_get(
     index: *mut List,
 ) -> i64 {
     // SAFETY: live index list handle and arena for the call.
-    let index = unsafe { index_list(index) };
+    let index = unsafe { index_list(index, ERR_ACCIPE_INVALID_INDEX) };
     let tensor = unsafe { host(arena) }.get(handle);
     let offset =
         tensor_flat_offset(&tensor.shape, &index).filter(|&offset| offset < tensor.logical_len());
@@ -765,7 +768,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_get_opt(
     index: *mut List,
 ) -> i64 {
     // SAFETY: live index list handle and arena for the call.
-    let index = unsafe { index_list(index) };
+    let index = unsafe { index_list(index, ERR_ACCIPE_INVALID_INDEX) };
     let tensor = unsafe { host(arena) }.get(handle);
     match tensor_flat_offset(&tensor.shape, &index) {
         Some(offset) if offset < tensor.cells.len() => {
@@ -789,8 +792,9 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set(
     value_tag: i32,
     value_bits: i64,
 ) {
-    // SAFETY: live index list handle and arena for the call.
-    let index = unsafe { index_list(index) };
+    // SAFETY: live index list handle and arena for the call. A negative coordinate is a
+    // store failure, so it traps with the store's text rather than the read's.
+    let index = unsafe { index_list(index, ERR_PONDE_INVALID_INDEX) };
     // A lane tensor stores one whole lane vector per element, by copy: the value
     // is a list of lane cells, and the stored cells never share its buffer.
     // SAFETY: live arena; the handle names a registry tensor.
@@ -1181,7 +1185,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
 ) -> i64 {
     let kind = kind_from_code(kind);
     // SAFETY: live list handles for the call.
-    let shape = unsafe { index_list(shape) };
+    let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
     let cells = unsafe { cells_of(bytes) };
     let mut image = Vec::with_capacity(cells.len());
     for (_, bits) in cells {
@@ -1890,7 +1894,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_create_lanes(
         )
     };
     // SAFETY: live list handles for the call.
-    let shape = unsafe { index_list(shape) };
+    let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
     // SAFETY: live list handle for the call.
     let lane_cells = unsafe { cells_of(fill) };
     if lane_cells.len() != lanes {

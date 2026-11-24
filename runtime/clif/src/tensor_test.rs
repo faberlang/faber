@@ -468,6 +468,54 @@ fn tensor_linear_index_rejects_out_of_bounds() {
 }
 
 #[test]
+fn tensor_negative_coordinate_keeps_the_operations_trap_text() {
+    const CHILD: &str = "FABER_TEST_TENSOR_NEGATIVE_COORDINATE";
+    if let Ok(operation) = std::env::var(CHILD) {
+        let arena = arena();
+        let tensor = f64_tensor(arena, 0.0, &[2, 2]);
+        let coordinate = shape_list(arena, &[0, -1]);
+        // SAFETY: live arena, tensor and coordinate list; the ABI rejects this coordinate.
+        unsafe {
+            if operation == "set" {
+                __faber_clif_v1_tensor_set(
+                    arena,
+                    tensor,
+                    coordinate,
+                    TAG_FLOAT,
+                    9.0_f64.to_bits() as i64,
+                );
+            } else {
+                __faber_clif_v1_tensor_get(arena, tensor, coordinate);
+            }
+        }
+        panic!("negative coordinate returned");
+    }
+    for (operation, expected) in [
+        ("get", "error: tensor accipe invalid index\n"),
+        ("set", "error: tensor ponde invalid index\n"),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tensor::tests::tensor_negative_coordinate_keeps_the_operations_trap_text",
+            ])
+            .env(CHILD, operation)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(70),
+            "negative coordinate {operation}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            expected,
+            "negative coordinate {operation}"
+        );
+    }
+}
+
+#[test]
 fn tensor_extrema_preserve_empty_identities_and_ignore_nan_like_the_runner() {
     let arena = arena();
     let empty = f64_tensor(arena, 0.0, &[0]);
