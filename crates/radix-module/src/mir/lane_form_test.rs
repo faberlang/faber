@@ -393,6 +393,24 @@ fn sum_inside(tensor<f32, [6]> src, mut tensor<f32, [6]> out) → void {
 main {}
 ";
 
+/// One lane writing all six columns of its own row in straight-line code:
+/// no inner loop, six repeated stores to the lane's own cells.
+const SIX_COMPONENTS: &str = r"
+@ kernel
+@ public
+fn components(tensor<f32, [4]> src, mut tensor<f32, [4, 6]> out) → void {
+    for from src at [s] thread lane let v {
+        out[[s, 0]] ← v
+        out[[s, 1]] ← v * 2.0
+        out[[s, 2]] ← v * 3.0
+        out[[s, 3]] ← v * 4.0
+        out[[s, 4]] ← v * 5.0
+        out[[s, 5]] ← v * 6.0
+    }
+}
+main {}
+";
+
 const SUM_AFTER: &str = r"
 @ kernel
 @ public
@@ -503,6 +521,22 @@ fn a_tail_inner_range_loop_lowers_as_an_ordinary_loop() {
         );
         assert!(dump.contains("_1[_3] = "), "the store writes the lane's own cell: {dump}");
     }
+}
+
+#[test]
+fn six_straight_line_component_stores_lower_to_one_lane_region() {
+    let (dump, modes) = lower(SIX_COMPONENTS, KernelLowering::Device)
+        .unwrap_or_else(|errors| panic!("straight-line stores to a lane's own row must lower: {errors:?}"));
+    assert_eq!(
+        modes,
+        [MirParamMode::Owned, MirParamMode::MutRef, MirParamMode::Lane],
+        "exactly one lane parameter: the region"
+    );
+    let stores = dump
+        .lines()
+        .filter(|line| line.contains("_1[") && line.contains("] = "))
+        .count();
+    assert_eq!(stores, 6, "six stores into the lane's own row: {dump}");
 }
 
 #[test]
