@@ -4,6 +4,7 @@ use super::{
     Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirDiagnosticKind, MirOperand, MirPlace,
     MirType, NumericWidth, Primitive, Rep, Type, TypeId, TypeTable, Value, abi, resolve, types,
 };
+use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
 
 /// Whether `ty` holds `value`/`json` data through lists, maps or options; such a value shows in
 /// the dynamic display (bare text, sorted map keys), as the runner's `dynamic_display_type`.
@@ -435,24 +436,55 @@ impl FunctionLower<'_, '_> {
         if !literal.is_empty() {
             parts.push(Part::Literal(literal));
         }
-        let mut accumulated: Option<Value> = None;
-        for part in parts {
-            let piece = match part {
-                Part::Literal(text) => self.text_literal(text.as_bytes())?,
-                Part::Argument(index) => rendered[index],
-            };
-            accumulated = Some(match accumulated {
-                None => piece,
-                Some(left) => self
-                    .call_runtime(&abi::TEXT_CONCAT, &[left, piece])?
-                    .ok_or_else(|| Decline::new("text concat result"))?,
-            });
+        let mut pieces: Vec<Value> = Vec::with_capacity(parts.len());
+        for part in &parts {
+            match part {
+                Part::Literal(text) => pieces.push(self.text_literal(text.as_bytes())?),
+                Part::Argument(index) => pieces.push(rendered[*index]),
+            }
         }
-        let result = match accumulated {
-            Some(value) => value,
-            None => self.text_literal(b"")?,
+        let result = match pieces.as_slice() {
+            [] => self.text_literal(b"")?,
+            [only] => *only,
+            many => self.join_text(many)?,
         };
         self.define_result(destination, Some(result), Rep::Text)
+    }
+
+    /// Join text handles into one new text with one runtime call: the handles go
+    /// into one stack array and `__faber_clif_v1_text_join` writes every piece
+    /// once into its final arena slot.
+    ///
+    /// WHY: a left fold of pair concats costs N−1 runtime calls and re-copies
+    /// the accumulated prefix per piece; one join is one call and N copies.
+    pub(super) fn join_text(&mut self, pieces: &[Value]) -> Lowered<Value> {
+        let pointer = self.state.pointer;
+        let width = usize::try_from(pointer.bytes())
+            .map_err(|_| Decline::new("text join pointer width"))?;
+        let extent = usize::checked_mul(pieces.len(), width)
+            .and_then(|bytes| u32::try_from(bytes).ok())
+            .ok_or_else(|| Decline::new("text join array extent"))?;
+        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            extent,
+            3,
+        ));
+        for (index, piece) in pieces.iter().enumerate() {
+            let offset = u32::try_from(index * width)
+                .ok()
+                .and_then(|offset| i32::try_from(offset).ok())
+                .ok_or_else(|| Decline::new("text join array extent"))?;
+            self.builder
+                .ins()
+                .stack_store(pointer, *piece, slot, offset);
+        }
+        let base = self.builder.ins().stack_addr(pointer, slot, 0);
+        let count = self.builder.ins().iconst(
+            types::I64,
+            i64::try_from(pieces.len()).map_err(|_| Decline::new("text join piece count"))?,
+        );
+        self.call_runtime(&abi::TEXT_JOIN, &[count, base])?
+            .ok_or_else(|| Decline::new("text join result"))
     }
 
     /// Whether a displayed operand shows in the dynamic (`value`/`json`) display: its static

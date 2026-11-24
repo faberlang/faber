@@ -67,7 +67,7 @@ use radix_runtime_contract::trap::{
     ABORT_LINE_PREFIX, TrapKind, abort_exit_status, exit_status, trap_line,
 };
 
-use crate::arena::{ArenaBuf, ArenaPointer};
+use crate::arena::{ArenaBuf, ArenaPointer, out_of_memory};
 
 #[cfg(test)]
 pub(crate) fn test_arena_ptr() -> *const Arena {
@@ -1999,7 +1999,50 @@ pub unsafe extern "C" fn __faber_clif_v1_text_concat(
     arena.put_text_parts(&[left, right])
 }
 
-/// Render an integer as text.
+/// Join counted text handles into one new text, writing every part once into
+/// its final arena slot. One call replaces a left fold of pair concatenations,
+/// which allocated a new text and re-copied the accumulated prefix per piece.
+///
+/// # Safety
+///
+/// `parts` addresses `count` well-formed text handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_join(
+    arena: *const Arena,
+    count: i64,
+    parts: *const *const u8,
+) -> *const u8 {
+    let count = usize::try_from(count).unwrap_or_else(|_| out_of_memory());
+    let handles = unsafe { std::slice::from_raw_parts(parts, count) };
+    let mut total = 0_usize;
+    for handle in handles {
+        let bytes = unsafe { text_bytes(*handle) };
+        total = total
+            .checked_add(bytes.len())
+            .unwrap_or_else(|| out_of_memory());
+    }
+    let arena = unsafe { &*arena };
+    let size = size_of::<i64>()
+        .checked_add(total)
+        .unwrap_or_else(|| out_of_memory());
+    let slot = arena.alloc_raw(size, align_of::<i64>());
+    // SAFETY: `slot` is aligned for the length header and spans the checked
+    // header-plus-parts extent; each handle is a distinct live text.
+    unsafe {
+        #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors i64 alignment
+        slot.cast::<i64>()
+            .write(i64::try_from(total).unwrap_or_else(|_| out_of_memory()));
+        let mut cursor = slot.add(size_of::<i64>());
+        for handle in handles {
+            let bytes = text_bytes(*handle);
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), cursor, bytes.len());
+            cursor = cursor.add(bytes.len());
+        }
+    }
+    slot
+}
+
+/// Render an integer as text, writing its digits straight into the arena slot.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_text_from_i64(arena: *const Arena, value: i64) -> *const u8 {
     let mut digits = [0u8; 20];
@@ -2017,11 +2060,8 @@ pub extern "C" fn __faber_clif_v1_text_from_i64(arena: *const Arena, value: i64)
         cursor -= 1;
         digits[cursor] = b'-';
     }
-    let text = &digits[cursor..];
-    let mut buffer = Vec::with_capacity(8 + text.len());
-    buffer.extend_from_slice(&i64::try_from(text.len()).unwrap_or(0).to_ne_bytes());
-    buffer.extend_from_slice(text);
-    arena.put_slice(buffer.as_slice()).cast::<u8>()
+    let arena = unsafe { &*arena };
+    arena.put_text(&digits[cursor..])
 }
 
 /// The only Unicode scalar of a text, if it holds exactly one.

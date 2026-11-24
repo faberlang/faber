@@ -2943,6 +2943,62 @@ fn format_string_newline_escape_emits_a_real_newline() {
 }
 
 #[test]
+fn format_string_joins_pieces_with_one_runtime_call() {
+    let types = TypeTable::new();
+    let text = ty(&types, Primitive::Textus);
+    let mut interner = Interner::new();
+    let template = interner.intern(r"a§b§c");
+    let left = interner.intern("salve");
+    let right = interner.intern("vale");
+    let slot = interner.intern("slot");
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, text)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::FormatString { template },
+            vec![
+                MirOperand::Constant(MirConstant::String(left)),
+                MirOperand::Constant(MirConstant::String(right)),
+            ],
+            Some(MirPlace::local(MirLocalId(0))),
+            text,
+        )],
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+            MirLocalId(0),
+        )))),
+        return_ty: text,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("format string lowers");
+
+    let names = |name: &str| {
+        object
+            .bytes
+            .windows(name.len())
+            .any(|window| window == name.as_bytes())
+    };
+    assert!(
+        names("__faber_clif_v1_text_join"),
+        "the pieces join in one runtime call"
+    );
+    assert!(
+        !names("__faber_clif_v1_text_concat"),
+        "no pair concat fold remains"
+    );
+}
+
+#[test]
 fn conversation_lower_text_materialization_lowers() {
     let (program, types, interner) = open_then_convert(Primitive::Textus);
     let lowered = emit_program(

@@ -45,7 +45,7 @@ pub(crate) const CHUNK_DATA: usize = 1 << 16;
 /// End the run when an allocation cannot be satisfied: the C route's trap
 /// text and the program-logic exit class.
 #[cold]
-fn out_of_memory() -> ! {
+pub(crate) fn out_of_memory() -> ! {
     crate::exit_trap(trap_text::OUT_OF_MEMORY, TrapKind::ProgramLogic)
 }
 
@@ -238,6 +238,10 @@ impl Arena {
     }
 
     /// Store one `Copy` slice and return its stable address as a fat pointer.
+    /// WHY: the text renderers write their buffers straight into arena slots
+    /// now, so non-test code no longer stages through `put_slice`; the
+    /// chunk-fill tests reach it through `ArenaPointer`.
+    #[allow(dead_code)]
     pub(crate) fn put_slice<T: Copy>(&self, items: &[T]) -> *mut [T] {
         if items.is_empty() {
             return std::ptr::slice_from_raw_parts_mut(
@@ -530,6 +534,7 @@ fn arena_ref(arena: *const Arena) -> &'static Arena {
 pub(crate) trait ArenaPointer {
     fn put<T>(self, value: T) -> *mut T;
     fn put_drop<T>(self, value: T) -> *mut T;
+    #[allow(dead_code)] // reached by the chunk-fill tests through the trait
     fn put_slice<T: Copy>(self, value: &[T]) -> *mut [T];
     fn put_text(self, value: &[u8]) -> *mut u8;
 }

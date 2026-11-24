@@ -629,6 +629,12 @@ pub const TEXT_CONCAT: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr],
     ret: Some(Ptr),
 };
+/// Join counted text handles into one new text: (count, parts) -> new text handle.
+pub const TEXT_JOIN: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_join",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
 /// Render an integer as text: value -> text handle.
 pub const TEXT_FROM_I64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_i64",
@@ -2994,6 +3000,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PRINT_BITS,
     TEXT_FROM_BITS,
     TEXT_CONCAT,
+    TEXT_JOIN,
     TEXT_FROM_I64,
     TEXT_FROM_F64,
     TEXT_FROM_BOOL,

@@ -755,6 +755,30 @@ fn text_concat_fills_one_arena_block_and_keeps_empty_operands_exact() {
 }
 
 #[test]
+fn text_join_writes_every_part_once_into_one_block() {
+    let arena = crate::test_arena_ptr();
+    let parts = [
+        text_new(arena, "vitae".as_bytes()),
+        text_new(arena, b"|"),
+        text_new(arena, b"17"),
+        text_new(arena, b""),
+        text_new(arena, " vale".as_bytes()),
+    ];
+    let before = unsafe { (*arena).allocations() };
+    let joined = unsafe { __faber_clif_v1_text_join(arena, 5, parts.as_ptr()) };
+    // The header and every part land in one arena block, and the parts are
+    // untouched.
+    assert_eq!(unsafe { (*arena).allocations() } - before, 1);
+    assert_eq!(unsafe { text_bytes(joined) }, "vitae|17 vale".as_bytes());
+    assert_eq!(unsafe { text_bytes(parts[0]) }, b"vitae");
+    // Zero parts join to the empty text; one part keeps its bytes.
+    let none = unsafe { __faber_clif_v1_text_join(arena, 0, parts.as_ptr()) };
+    assert_eq!(unsafe { text_bytes(none) }, b"");
+    let one = unsafe { __faber_clif_v1_text_join(arena, 1, parts.as_ptr()) };
+    assert_eq!(unsafe { text_bytes(one) }, b"vitae");
+}
+
+#[test]
 fn inf_bitwise_and_wide_conversions_remain_exact() {
     let arena = crate::test_arena_ptr();
     let integer = |digits: &str| unsafe {
