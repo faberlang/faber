@@ -44,6 +44,23 @@ fn i32_max_and_min_reduce_over_an_axis() {
 }
 
 #[test]
+fn float_max_and_min_reduce_over_an_axis() {
+    // Only the integer extrema were exercised; a float extremum folds through
+    // the runner's number-beats-NaN combine instead of the exact integer
+    // compare, so both float widths are checked here.
+    let body = "main {\n    let list<f32> flat ← [3.0, 1.0, 4.0, 1.0, 5.0, 9.0]\n    let tf32[2, 3] grid ← flat ↦ tensor<f32, [2, 3]>\n    let tf32[2] row_highs ← grid.max(axis 1)\n    let tf32[2] row_lows ← grid.min(axis 1)\n    print row_highs\n    print row_lows\n    let list<f64> wide ← [-2.5, 7.5, 0.0, -8.25, 4.5, 1.0]\n    let tf64[2, 3] grid64 ← wide ↦ tensor<f64, [2, 3]>\n    let tf64[3] column_highs ← grid64.max(axis 0)\n    print column_highs\n}";
+    assert_eq!(run_c(body), "[4.0, 9.0]\n[1.0, 1.0]\n[-2.5, 7.5, 1.0]\n");
+}
+
+#[test]
+fn float_axis_extrema_let_a_number_beat_nan() {
+    // The runner's extremum combine keeps a number over NaN, so a NaN cell
+    // must not poison the bucket: max picks 3.0 and min picks 1.0.
+    let body = "main {\n    let f32 zero ← 0.0\n    let f32 invalid ← zero / zero\n    let list<f32> mixed ← [invalid, 1.0, 3.0]\n    let tf32[1, 3] grid ← mixed ↦ tensor<f32, [1, 3]>\n    let tf32[1] high ← grid.max(axis 1)\n    let tf32[1] low ← grid.min(axis 1)\n    print high\n    print low\n}";
+    assert_eq!(run_c(body), "[3.0]\n[1.0]\n");
+}
+
+#[test]
 fn integer_axis_mean_prints_float_means_over_rows_and_columns() {
     let body = "main {\n    let list<i32> flat ← [1, 2, 3, 4, 5, 6]\n    let ti32[2, 3] grid ← flat ↦ tensor<i32, [2, 3]>\n    let tf64[2] rows ← grid.mean(axis 1)\n    print rows\n    let tf64[3] columns ← grid.mean(axis 0)\n    print columns\n}";
     assert_eq!(run_c(body), "[2.0, 5.0]\n[2.5, 3.5, 4.5]\n");

@@ -1246,12 +1246,13 @@ impl Emitter<'_> {
             return None;
         };
         self.functions
-            .get(&def_id)
+            .get(def_id)
             .is_some_and(|function| function.generator)
             .then_some((*def_id, args.clone()))
     }
 
     /// Emit a stack-owned sync-generator frame and advance it once per iteration.
+    #[allow(clippy::too_many_arguments)]
     fn itera_generator(
         &mut self,
         out: &mut String,
