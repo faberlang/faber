@@ -26,10 +26,12 @@
 # en/la carry it, translated packs budget the absent translation.
 # 2026-11-23: +2 each for CODEGEN001.issues.mir_wasm_read_all_unsupported_not_yet
 # (message + help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-23: +2 each for CODEGEN001.issues.mir_wasm_read_line_unsupported_not_yet
+# (message + help); en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 777
-hi = 778
-"th-TH" = 778
-vi = 779
-"zh-Hans" = 784
-"zh-Hant" = 786
+ar = 779
+hi = 780
+"th-TH" = 780
+vi = 781
+"zh-Hans" = 786
+"zh-Hant" = 788
