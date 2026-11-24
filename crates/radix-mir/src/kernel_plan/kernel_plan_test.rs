@@ -315,6 +315,27 @@ fn correct_barriers(workgroup_x: u32) -> Vec<BarrierPoint> {
 }
 
 #[test]
+fn launch_bound_reduction_derives_the_literal_partial_count() {
+    // The literal route derives its partials from the length and the chosen width.
+    let literal = reduction_plan_with_barriers(256, 4, correct_barriers(256));
+    assert_eq!(
+        ReductionPlan::partials_for_length(literal.length, literal.workgroup_x),
+        literal.partials,
+        "the launch-time derivation is the literal contract's own expression"
+    );
+    // A launch-bound plan carries the marker in both counts, because the length is only a
+    // launch-time extent; the derived count is a real count, never arithmetic on the marker.
+    let bound = ReductionPlan {
+        length: RUNTIME_SHAPED_ELEMENT_COUNT,
+        partials: RUNTIME_SHAPED_ELEMENT_COUNT,
+        ..literal
+    };
+    let derived = ReductionPlan::partials_for_length(1024, bound.workgroup_x);
+    assert_eq!(derived, 4, "4 workgroups of 256 lanes cover 1024 elements");
+    assert_ne!(derived, RUNTIME_SHAPED_ELEMENT_COUNT);
+}
+
+#[test]
 fn sum_reduction_plan_is_fully_populated() {
     let signature = reduction_signature(1024, 256, 4);
     let contract = CollectionOpContract::Reduction {

@@ -956,6 +956,20 @@ pub struct TransposePlan {
     pub batched: Option<u64>,
 }
 
+impl ReductionPlan {
+    /// The partial count the canonical grid produces for a launch-time `length`.
+    ///
+    /// A launch-bound plan cannot carry this count: the length is a launch-time extent, and the
+    /// runtime-shaped marker is not a count. This is the same derivation the literal contract
+    /// uses, `ceil(length / workgroup_x)`, so a launch-time count matches the literal plan at the
+    /// same length precisely when `workgroup_x` does. The caller supplies the width; the
+    /// launch-bound contract fixes it at the reduction maximum.
+    #[must_use]
+    pub fn partials_for_length(length: u64, workgroup_x: u32) -> u64 {
+        length.div_ceil(u64::from(workgroup_x))
+    }
+}
+
 /// Logical shared-memory buffer shape, independent of target declaration syntax.
 ///
 /// The validator multiplies slot count by element width with saturation and compares each buffer
