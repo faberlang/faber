@@ -57,13 +57,6 @@ nucleum error_maximus<magnitudo N>(tensor<f32, [N]> errores, varia tensor<f32, [
     } vel 0.0
 }
 
-@ publica
-nucleum gradus_totales<magnitudo N>(tensor<f32, [N]> gradus, varia tensor<f32, [1]> summa) → vacuum {
-    summa[0] ← reducta via summa ex gradus apud [i] filum lane sit g {
-        redde g
-    }
-}
-
 functio campus(varia tensor<f32, [33, 33, 3]> tabula) → vacuum {
     itera ab 0 ‥ 33 sit i {
         sit f64 r ← 2.0 + (i ↦ f64) / 16.0
@@ -117,8 +110,12 @@ incipit argumenta args {
         sit f32 m4 ← summa[0]
         error_maximus(errores_energiae, varia summa)
         sit f32 error ← summa[0]
-        gradus_totales(gradus_ultimi, varia summa)
-        sit f32 gradus ← summa[0]
+        varia i64 gradus ← 0
+
+        itera ex gradus_ultimi apud [i] sit g {
+            gradus ← gradus + (g ↦ i64 via Floor ⊥ 0)
+        }
+
         nota "summary,§,§,1000,§,§,§,§,§,§,§"(initium_gregis, args.particulae, m0, m1, m2, m3, m4, error, gradus)
 
         itera ab 0 ‥ 8 sit q {

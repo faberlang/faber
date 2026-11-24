@@ -63,8 +63,12 @@ incipit {
     sit f32 m4 ← summa[0]
     magna.error_maximus(errores_energiae, varia summa)
     sit f32 error ← summa[0]
-    magna.gradus_totales(gradus_ultimi, varia summa)
-    sit f32 gradus ← summa[0]
+    varia i64 gradus ← 0
+
+    itera ex gradus_ultimi apud [i] sit g {
+        gradus ← gradus + (g ↦ i64 via Floor ⊥ 0)
+    }
+
     nota "summary,§,§,1000,§,§,§,§,§,§,§"(0, N, m0, m1, m2, m3, m4, error, gradus)
 
     itera ab 0 ‥ 8 sit q {
@@ -74,7 +78,7 @@ incipit {
 }
 
 +++ text stdout
-summary,0,256,1000,36.0,96.0,84.0,2.0,38.0,0.0000030398369,99007.0
+summary,0,256,1000,36.0,96.0,84.0,2.0,38.0,0.0000030398369,99007
 sample,0,2.0,179.0,1.2141185,-2.3306015,0.95000064,-0.4840778,0.27930322,0.2592837,0.00000017881393
 sample,36,2.0,414.0,-1.1542609,-2.6234274,0.9924285,-0.12984793,0.34470657,0.21732381,0.0
 sample,72,4.0,58.0,3.7074468,-0.47233596,-0.68313015,0.38881606,-0.19342397,0.2373465,0.00000023841858
