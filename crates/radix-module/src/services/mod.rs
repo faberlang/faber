@@ -31,6 +31,7 @@ mod field_modifier_codemod;
 mod inspect;
 /// Internal formatting fragments shared by inspection routes.
 pub(crate) mod json;
+mod range_word_codemod;
 #[cfg(feature = "mir-core")]
 mod reflection;
 mod targets;
@@ -59,6 +60,8 @@ pub use inspect::{
 /// Fully analyzed, validated MIR dumps from `inspect`; no execution is requested.
 #[cfg(feature = "mir-core")]
 pub use inspect::{mir_output_for_source, mir_output_for_source_with_config};
+/// Byte-preserving zero-start loop-head rewrite from `range_word_codemod`.
+pub use range_word_codemod::{RangeWordCodemod, rewrite_zero_start_range_heads};
 /// Optional GPU reflection JSON projection; requires `mir-core` and an enabled Metal/WGSL output.
 /// Unsupported outputs return no payload rather than producing an empty reflection object.
 #[cfg(feature = "mir-core")]

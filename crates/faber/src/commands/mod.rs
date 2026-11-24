@@ -89,6 +89,7 @@ mod locale_lanes_test;
 mod mir_dump_test;
 mod model;
 mod perf;
+mod range_word_codemod;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "regex_literal_format_test.rs"]
 mod regex_literal_format_test;
@@ -141,6 +142,7 @@ use host::cmd_host;
 use init::cmd_init;
 use model::cmd_model;
 use perf::cmd_perf;
+use range_word_codemod::cmd_range_word_codemod;
 #[cfg(feature = "run")]
 use run::cmd_run;
 #[cfg(feature = "interpreter")]
@@ -652,6 +654,15 @@ fn dispatch(command: Command) {
         Command::FieldModifierCodemod(args) => {
             cmd_field_modifier_codemod(&field_modifier_codemod::FieldModifierCodemodCommand {
                 paths: args.paths,
+                check: args.check,
+                stdout: args.stdout,
+                write: args.write,
+            });
+        }
+        Command::RangeWordCodemod(args) => {
+            cmd_range_word_codemod(&range_word_codemod::RangeWordCodemodCommand {
+                paths: args.paths,
+                exclude: args.exclude,
                 check: args.check,
                 stdout: args.stdout,
                 write: args.write,

@@ -340,6 +340,12 @@ pub enum Command {
     #[command(name = "field-modifier-codemod")]
     FieldModifierCodemod(FieldModifierCodemodArgs),
 
+    /// Rewrite `range 0 ‥ n` loop heads to `exclusive n` in the reader
+    /// locale (span-based, every other byte unchanged; report-only unless
+    /// `--write` is given)
+    #[command(name = "range-word-codemod")]
+    RangeWordCodemod(RangeWordCodemodArgs),
+
     /// Script host introspection (kernel manifest)
     Host(crate::commands::host::HostArgs),
 
@@ -637,6 +643,30 @@ pub struct FacBatchCodemodArgs {
     /// Files or directories to codemod (default: current directory)
     #[arg(value_name = "PATH")]
     pub paths: Vec<PathBuf>,
+
+    /// Report files that would change without writing (the default; explicit spelling); exit 1 on drift
+    #[arg(long, conflicts_with_all = ["write", "stdout"])]
+    pub check: bool,
+
+    /// Print rewritten source instead of reporting (exactly one input file)
+    #[arg(long, conflicts_with_all = ["check", "write"])]
+    pub stdout: bool,
+
+    /// Rewrite changed files in place (default is report-only)
+    #[arg(long, conflicts_with_all = ["check", "stdout"])]
+    pub write: bool,
+}
+
+/// Span-based zero-start loop-head rewrite request; no HIR re-emission is implied.
+#[derive(clap::Args, Debug)]
+pub struct RangeWordCodemodArgs {
+    /// Files or directories to codemod (default: current directory)
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+
+    /// Drop this path (or every file beneath it) from the resolved inputs; repeatable
+    #[arg(long, value_name = "PATH")]
+    pub exclude: Vec<PathBuf>,
 
     /// Report files that would change without writing (the default; explicit spelling); exit 1 on drift
     #[arg(long, conflicts_with_all = ["write", "stdout"])]
