@@ -1,0 +1,37 @@
++++ toml
+term = "importa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "incipit_stmt", "nota_stmt", "literal", "expression"]
+category = "package"
+canonical = false
+summary = "Sibling module whose exported nested-list constant keeps its folded value across the file interface."
+syntax = "@ public const list<list<int>> <name> = [[<int>, <int>], [<int>, <int>]]"
+related = ["importa", "fixum", "publica"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# importa — Sibling module exporting a nested-list constant
+# =============================================================================
+#
+# What this teaches:
+#   • A nested list literal is part of a constant's portable interface value:
+#     an importer rebuilds the inner list at its own element type.
+#
+# See also: importa, fixum, publica
+# =============================================================================
+
+# importa matrix — sibling module for imported-constant-projection.fab
+#
+# EXPECTED OUTPUT:
+#   3 when run standalone.
+
+@ public
+const list<list<int>> GRID = [[1, 2], [3, 4]]
+
+main {
+    print GRID[1][0]
+}
+
++++ text stdout
+3

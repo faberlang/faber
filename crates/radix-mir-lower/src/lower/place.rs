@@ -1169,16 +1169,6 @@ impl FunctionBuilder<'_> {
     /// Returns `None` on expression/projection failure. Unbound paths are diagnosed as unsupported;
     /// value materialization requires an analyzed result type.
     pub(super) fn lower_projectable_place(&mut self, expr: &HirExpression) -> Option<MirPlace> {
-        if let HirExpressionKind::Path(def_id) = expr.kind
-            && self
-                .context
-                .imported_constant_bindings
-                .contains_key(&def_id)
-        {
-            let ty = self.expr_ty(expr)?;
-            let operand = self.lower_expr_value(expr)?;
-            return Some(self.materialize_operand_place(operand, ty, expr.span));
-        }
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
                 if let Some(place) = self.captured_bindings.get(def_id).cloned() {
@@ -1188,14 +1178,21 @@ impl FunctionBuilder<'_> {
                         .map(|(_, ty)| *ty);
                     return Some(self.adapt_narrowed_place(place, storage_ty, expr));
                 }
-                let Some(binding) = self.bindings.get(def_id).copied() else {
-                    self.errors.push(MirError::not_yet(
-                        expr.span,
-                        "projection base that does not resolve to a local value",
-                    ));
-                    return None;
-                };
-                Some(self.adapt_narrowed_place(MirPlace::local(binding.local), Some(binding.ty), expr))
+                if let Some(binding) = self.bindings.get(def_id).copied() {
+                    return Some(self.adapt_narrowed_place(MirPlace::local(binding.local), Some(binding.ty), expr));
+                }
+                // A base that reads as a value — a selective-import constant, a variant, a
+                // top-level constant, a size parameter — is materialized, so the projection
+                // runs on a place. The order is `lower_path`'s, not a second fallback chain.
+                if let Some(operand) = self.lower_unbound_path(*def_id, expr) {
+                    let ty = self.expr_ty(expr)?;
+                    return Some(self.materialize_operand_place(operand, ty, expr.span));
+                }
+                self.errors.push(MirError::not_yet(
+                    expr.span,
+                    "projection base that does not resolve to a local value",
+                ));
+                None
             }
             HirExpressionKind::Field(object, name) => {
                 // A folded imported module constant (`module.NAME`) has no

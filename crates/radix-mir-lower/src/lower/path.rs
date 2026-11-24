@@ -2,8 +2,8 @@
 
 use super::{
     DefId, FunctionBuilder, FxHashSet, HirExpression, HirLiteral, InterfaceConstValue, MirAggregateFields,
-    MirAggregateKind, MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirOperand, MirPlace,
-    MirShapeExpr, MirType, MirValueKind, Primitive, ShapeRelationBoundary, Span, Type, TypeId,
+    MirAggregateItem, MirAggregateKind, MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic,
+    MirOperand, MirPlace, MirShapeExpr, MirType, MirValueKind, Primitive, ShapeRelationBoundary, Span, Type, TypeId,
     index_contains_runtime_extent, symbolic_size_index,
 };
 
@@ -20,108 +20,10 @@ impl FunctionBuilder<'_> {
             return Some(MirOperand::Place(place));
         }
         let Some(binding) = self.bindings.get(&def_id).copied() else {
-            if let Some(value) = self
-                .context
-                .imported_constant_bindings
-                .get(&def_id)
-                .cloned()
-            {
-                return self.lower_imported_constant(&value, expr);
-            }
-            if self.context.variant_parents.contains_key(&def_id) {
-                let Some(field_names) = self.context.variant_fields.get(&def_id) else {
-                    self.errors
-                        .push(MirError::unsupported(expr.span, "enum variant path is missing field metadata"));
-                    return None;
-                };
-                if !field_names.is_empty() {
-                    self.errors.push(MirError::unsupported(
-                        expr.span,
-                        "payload enum variant path without constructor call",
-                    ));
-                    return None;
-                }
-                let ty = self.variant_value_ty(expr)?;
-                return Some(self.construct_temp(
-                    MirAggregateKind::EnumVariant(def_id),
-                    MirAggregateFields::Ordered(Vec::new()),
-                    ty,
-                    expr.span,
-                ));
-            }
-            if let Some(konst) = self.context.top_level_consts.get(&def_id).copied() {
-                let binding = self.lower_top_level_const_binding(def_id, konst, expr.span)?;
-                return Some(MirOperand::Place(MirPlace::local(binding.local)));
-            }
-            // Size parameters carry symbolic shape operands until instantiation, unless a
-            // runtime-axis witness supplies their value.
-            if let Some(name) = self.size_params.get(&def_id).copied()
-                && let Some(shape) = self
-                    .size_param_sources
-                    .get(&def_id)
-                    .copied()
-                    .or_else(|| symbolic_size_index(self.types, name))
-            {
-                if index_contains_runtime_extent(self.types, shape, &mut FxHashSet::default()) {
-                    let mut arguments = Vec::new();
-                    let expression = match self.lower_shape_expr(
-                        shape,
-                        &mut arguments,
-                        None,
-                        ShapeRelationBoundary::FunctionEntry,
-                        0,
-                    ) {
-                        Ok(expression) => expression,
-                        Err(message) => {
-                            self.errors.push(MirError::not_yet(expr.span, message));
-                            return None;
-                        }
-                    };
-                    // A device body reads the axis extent the launch already carries, as the loop
-                    // bounds do: no `f64` shape-size call.
-                    if self.is_device_lowering()
-                        && let MirShapeExpr::TensorAxis { argument, axis } = &expression
-                        && let Some(MirOperand::Place(tensor)) = usize::try_from(*argument)
-                            .ok()
-                            .and_then(|index| arguments.get(index))
-                    {
-                        let ty = self.expr_ty(expr)?;
-                        return Some(self.assign_temp(
-                            MirValueKind::TensorExtent { tensor: MirOperand::Place(tensor.clone()), axis: *axis },
-                            ty,
-                            expr.span,
-                        ));
-                    }
-                    let scalar = self.runtime_call_value(
-                        MirIntrinsic::TensorShapeSize(expression),
-                        arguments,
-                        MirType::semantic(self.types.primitive(Primitive::Fractus)),
-                        expr.span,
-                    );
-                    // The size name reads as an int, so convert the float shape-size operand
-                    // (same pattern as lower/runtime.rs rope shape arguments).
-                    let numerus = self.expr_ty(expr)?;
-                    return Some(self.runtime_call_value(
-                        MirIntrinsic::Convert(MirConversion {
-                            store: None,
-                            flavor: MirConversionFlavor::Runtime,
-                            source_ty: MirType::semantic(self.types.primitive(Primitive::Fractus)),
-                            target_ty: numerus,
-                            params: Vec::new(),
-                            recovery: None,
-                            recovery_block: None,
-                            struct_defaults: Vec::new(),
-                        }),
-                        vec![scalar],
-                        numerus,
-                        expr.span,
-                    ));
-                }
-                return Some(MirOperand::Constant(MirConstant::ShapeSize { shape, axis: None }));
-            }
-            if let Some(value) = self.lower_function_value(def_id, expr) {
+            if let Some(value) = self.lower_unbound_path(def_id, expr) {
                 return Some(value);
             }
+            // A call argument may name a parameter the provider signature supplies.
             if !self.context.function_params.contains_key(&def_id) {
                 self.errors
                     .push(MirError::not_yet(expr.span, "path that does not resolve to a local value"));
@@ -133,6 +35,113 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(place))
     }
 
+    /// Resolve a path with no local binding, in one order for every reader: a selective-import
+    /// constant, a variant constructor, a top-level constant, a size parameter, then a function
+    /// value.
+    ///
+    /// Shared by `lower_path` and `lower_projectable_place` so a projection base is resolved
+    /// exactly like a value read; callers own the refusal when no case matches.
+    pub(super) fn lower_unbound_path(&mut self, def_id: DefId, expr: &HirExpression) -> Option<MirOperand> {
+        if let Some(value) = self
+            .context
+            .imported_constant_bindings
+            .get(&def_id)
+            .cloned()
+        {
+            return self.lower_imported_constant(&value, expr);
+        }
+        if self.context.variant_parents.contains_key(&def_id) {
+            let Some(field_names) = self.context.variant_fields.get(&def_id) else {
+                self.errors
+                    .push(MirError::unsupported(expr.span, "enum variant path is missing field metadata"));
+                return None;
+            };
+            if !field_names.is_empty() {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "payload enum variant path without constructor call",
+                ));
+                return None;
+            }
+            let ty = self.variant_value_ty(expr)?;
+            return Some(self.construct_temp(
+                MirAggregateKind::EnumVariant(def_id),
+                MirAggregateFields::Ordered(Vec::new()),
+                ty,
+                expr.span,
+            ));
+        }
+        if let Some(konst) = self.context.top_level_consts.get(&def_id).copied() {
+            let binding = self.lower_top_level_const_binding(def_id, konst, expr.span)?;
+            return Some(MirOperand::Place(MirPlace::local(binding.local)));
+        }
+        // Size parameters carry symbolic shape operands until instantiation, unless a
+        // runtime-axis witness supplies their value.
+        if let Some(name) = self.size_params.get(&def_id).copied()
+            && let Some(shape) = self
+                .size_param_sources
+                .get(&def_id)
+                .copied()
+                .or_else(|| symbolic_size_index(self.types, name))
+        {
+            if index_contains_runtime_extent(self.types, shape, &mut FxHashSet::default()) {
+                let mut arguments = Vec::new();
+                let expression =
+                    match self.lower_shape_expr(shape, &mut arguments, None, ShapeRelationBoundary::FunctionEntry, 0) {
+                        Ok(expression) => expression,
+                        Err(message) => {
+                            self.errors.push(MirError::not_yet(expr.span, message));
+                            return None;
+                        }
+                    };
+                // A device body reads the axis extent the launch already carries, as the loop
+                // bounds do: no `f64` shape-size call.
+                if self.is_device_lowering()
+                    && let MirShapeExpr::TensorAxis { argument, axis } = &expression
+                    && let Some(MirOperand::Place(tensor)) = usize::try_from(*argument)
+                        .ok()
+                        .and_then(|index| arguments.get(index))
+                {
+                    let ty = self.expr_ty(expr)?;
+                    return Some(self.assign_temp(
+                        MirValueKind::TensorExtent { tensor: MirOperand::Place(tensor.clone()), axis: *axis },
+                        ty,
+                        expr.span,
+                    ));
+                }
+                let scalar = self.runtime_call_value(
+                    MirIntrinsic::TensorShapeSize(expression),
+                    arguments,
+                    MirType::semantic(self.types.primitive(Primitive::Fractus)),
+                    expr.span,
+                );
+                // The size name reads as an int, so convert the float shape-size operand
+                // (same pattern as lower/runtime.rs rope shape arguments).
+                let numerus = self.expr_ty(expr)?;
+                return Some(self.runtime_call_value(
+                    MirIntrinsic::Convert(MirConversion {
+                        store: None,
+                        flavor: MirConversionFlavor::Runtime,
+                        source_ty: MirType::semantic(self.types.primitive(Primitive::Fractus)),
+                        target_ty: numerus,
+                        params: Vec::new(),
+                        recovery: None,
+                        recovery_block: None,
+                        struct_defaults: Vec::new(),
+                    }),
+                    vec![scalar],
+                    numerus,
+                    expr.span,
+                ));
+            }
+            return Some(MirOperand::Constant(MirConstant::ShapeSize { shape, axis: None }));
+        }
+        if let Some(value) = self.lower_function_value(def_id, expr) {
+            return Some(value);
+        }
+        None
+    }
+
     /// Lower a folded imported constant to the constant its interface carries. Text values use
     /// the raw payload symbol installed with the interface; list constants are rebuilt in the
     /// importing function from their element values, the way a same-module list literal lowers.
@@ -142,21 +151,54 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if let InterfaceConstValue::List(items) = value {
-            let element_ty = match self.normalized_type(expr.ty?) {
-                Type::Array(element) => Some(*element),
-                _ => None,
+            let Type::Array(element) = *self.normalized_type(expr.ty?) else {
+                return None;
             };
+            let span = expr.span;
             let mut operands = Vec::with_capacity(items.len());
             for item in items {
-                operands.push(self.lower_imported_scalar(item, element_ty, expr.span)?);
+                operands.push(self.lower_imported_value(item, element, span)?);
             }
             return self.construct_array_from_operands(operands, expr);
         }
         self.lower_imported_scalar(value, expr.ty, expr.span)
     }
 
+    /// Lower one folded interface value at `ty`, recursing into nested lists.
+    ///
+    /// A flat element goes through `lower_imported_scalar`; a list element rebuilds an
+    /// array at the element type its parent's array carries, the way a nested list
+    /// literal lowers in the importing function.
+    pub(super) fn lower_imported_value(
+        &mut self,
+        value: &InterfaceConstValue,
+        ty: TypeId,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let InterfaceConstValue::List(items) = value else {
+            return self.lower_imported_scalar(value, Some(ty), span);
+        };
+        let Type::Array(element) = *self.normalized_type(ty) else {
+            return None;
+        };
+        let mut operands = Vec::with_capacity(items.len());
+        for item in items {
+            operands.push(self.lower_imported_value(item, element, span)?);
+        }
+        let fields = operands
+            .into_iter()
+            .map(MirAggregateItem::Operand)
+            .collect::<Vec<_>>();
+        Some(self.construct_temp(
+            MirAggregateKind::Array,
+            MirAggregateFields::Ordered(fields),
+            MirType::semantic(ty),
+            span,
+        ))
+    }
+
     /// Lower supported interface scalars; text requires its exact payload in the consumer interner,
-    /// while nested lists and out-of-range signed values return `None`.
+    /// while lists and out-of-range signed values return `None`.
     pub(super) fn lower_imported_scalar(
         &mut self,
         value: &InterfaceConstValue,

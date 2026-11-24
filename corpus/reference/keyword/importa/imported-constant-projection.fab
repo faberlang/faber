@@ -1,0 +1,45 @@
++++ toml
+term = "importa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "incipit_stmt", "nota_stmt", "member_suffix", "expression", "literal"]
+category = "package"
+canonical = false
+summary = "A sibling constant read crosses the file interface with its nested-list value, then projects through it."
+syntax = "let list<list<int>> <name> ← <namespace>.<CONST> | <name>[<int>][<int>]"
+related = ["importa", "imported-constant", "constantia", "tensor"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# importa — a sibling constant keeps its value, then projects through it
+# =============================================================================
+#
+# What this teaches:
+#   • An exported nested-list constant carries its folded value through the file
+#     interface, so the importer can rebuild and index it.
+#   • A projection base is resolved the same way as a value read: the constant
+#     is materialized, not refused as a missing local.
+#
+# Common mistakes:
+#   • Reading a member the sibling does not export — `import_module_private`.
+#
+# See also: importa, imported-constant, constantia
+# =============================================================================
+
+# importa imported-constant-projection — bind a sibling nested-list constant, index it
+#
+# Requires module layout: imported-constant-projection.fab imports
+# matrix.fab (GRID is [[1, 2], [3, 4]]) in package or module mode.
+#
+# EXPECTED OUTPUT:
+#   imported-constant-projection.expected (3)
+
+import from "./matrix"
+
+main {
+    let list<list<int>> grid ← matrix.GRID
+    print grid[1][0]
+}
+
++++ text stdout
+3

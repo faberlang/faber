@@ -157,10 +157,11 @@ pub fn fold_with_imports(
 /// installed, so unresolved constant references cannot be followed here.
 ///
 /// Returns a scalar or text payload, or a list whose elements each evaluate to a
-/// scalar or text, preserving element order. An empty literal list exports as
-/// an empty list. Returns `None` for evaluation/range failures, deferred values,
-/// other opaque literals, non-list collections, spreads, holes, or nested and
-/// non-scalar list elements. `None` means no portable value, not a null value;
+/// scalar or text, preserving element order. Nested list literals recurse, so
+/// list-of-list constants keep their value. An empty literal list exports as an
+/// empty list. Returns `None` for evaluation/range failures, deferred values,
+/// other opaque literals, non-list collections, spreads, holes, or non-scalar
+/// list elements. `None` means no portable value, not a null value;
 /// the owning interface may still carry the constant's type. Failure is
 /// intentionally silent: no diagnostics are returned by this probe.
 ///
@@ -202,9 +203,9 @@ fn scalar_value(value: Value) -> Option<InterfaceConstValue> {
     }
 }
 
-/// A list literal whose every element folds to a scalar or text, as the
-/// interface value of a list constant. Spreads, holes and non-scalar elements
-/// leave the constant value-less.
+/// A list literal whose every element folds to a scalar, text, or nested list, as
+/// the interface value of a list constant. Spreads, holes and other non-scalar
+/// elements leave the constant value-less.
 fn export_list(
     evaluator: &mut Evaluator<'_>,
     value: &HirExpression,
@@ -218,6 +219,12 @@ fn export_list(
         let HirArrayElement::Expr(inner) = element else {
             return None;
         };
+        // A nested list literal recurses: the interface value is recursive, and a
+        // consumer rebuilds the inner list at its own element type.
+        if matches!(inner.kind, HirExpressionKind::Array(_)) {
+            items.push(export_list(evaluator, inner, interner)?);
+            continue;
+        }
         let folded = evaluator
             .eval(inner, interner)
             .and_then(|folded| evaluator.fit_slot(folded, inner.ty, inner.span))
