@@ -367,7 +367,7 @@ is `en`; there is no Latin exception on any route (`RADIX_DEFAULT_CODE_LOCALE` i
 removed), so a Latin file must say `locale = "la"` in frontmatter or the package
 manifest. `format --stdin` and `convert --stdin` also default to `en`. Converting between locale
 surfaces is `faber convert <path> --to <LOCALE>` — not `format` (formatting
-reflows; converting translates the surface). Code locale and diagnostics
+reflows; converting translates the surface; both report only until `--write`). Code locale and diagnostics
 locale are separate; error-message language is not evidence of source locale.
 
 Read `references/locales.md` for pack structure, route-specific precedence,
@@ -392,7 +392,8 @@ Use these live routes:
 printf 'main { print "ok" }\n' | faber convert --stdin --to la
 faber convert source.fab --to la --stdout
 faber convert source.fab --from en --to la --stdout  # repair stale metadata
-faber convert src/ --to zh-Hans --check
+faber convert src/ --to zh-Hans             # report only
+faber convert src/ --to zh-Hans --write     # apply
 ```
 
 For `convert`, source selection is `--from` → that file's frontmatter → the
