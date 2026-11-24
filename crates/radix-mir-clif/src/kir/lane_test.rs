@@ -111,6 +111,11 @@ pub(super) fn native(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) 
                 false,
                 None,
             ),
+            // The Cranelift printer binds per-parameter and emits no
+            // constants block, so no stage under test carries one.
+            BindingSource::Constants(block) => {
+                panic!("unexpected constants block `{}`", block.name)
+            }
             // A stage that reports a fault site binds the record; the body never touches it
             // (the native boundary writes it from the status).
             BindingSource::FaultRecord => (vec![0u8; 16], false, None),
