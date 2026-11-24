@@ -230,10 +230,13 @@ fn rust_emits_the_lifted_forms() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_and_haskell_reject_the_lifted_forms() {
-    for target in [Target::HirSwift, Target::HirHaskell] {
-        for body in &LIFTED[1..] {
-            // Swift may stop earlier on the tensor type itself; it must still fail, never emit.
+fn swift_lowers_numeric_negation_while_haskell_rejects_the_lifted_forms() {
+    let swift_negation = "sit tensor<f32, [2]> r ← -a";
+    for body in LIFTED[1..].iter() {
+        for target in [Target::HirSwift, Target::HirHaskell] {
+            if target == Target::HirSwift && *body == swift_negation {
+                continue;
+            }
             let session = Session::new(
                 Config::default()
                     .with_latin_locale()
@@ -245,6 +248,15 @@ fn swift_and_haskell_reject_the_lifted_forms() {
             assert!(result.output.is_none(), "{target:?} `{body}` emitted code");
         }
     }
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::HirSwift)
+            .with_dev_locale_root(),
+    );
+    let source = format!("incipit {{\n{PRELUDE}{swift_negation}\n}}\n");
+    let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
+    assert!(result.output.is_some(), "Swift `{swift_negation}` did not emit");
 }
 
 #[cfg(feature = "hir-faber")]
