@@ -239,10 +239,10 @@ main {
         .flat_map(|function| &function.blocks)
         .flat_map(|block| &block.statements)
         .collect();
-    let (call, store) = statements
+    let (call, store, destination) = statements
         .iter()
         .find_map(|statement| {
-            let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+            let MirStatementKind::RuntimeCall { call, destination } = &statement.kind else {
                 return None;
             };
             let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
@@ -252,7 +252,7 @@ main {
                 .store
                 .as_ref()
                 .filter(|site| site.kind == radix_hir::HirStoreKind::Argument)?;
-            Some((call, store))
+            Some((call, store, destination))
         })
         .expect("the argument store Convert is emitted at the call site");
     assert_eq!(call.args.len(), 3, "the store Convert carries [value, lo, hi]");
@@ -303,6 +303,35 @@ main {
         store.slot.map(|slot| unit.interner.resolve(slot)),
         Some("row"),
         "the deferred store keeps the callee parameter's name"
+    );
+    let Some(MirPlace { base: radix_mir::MirPlaceBase::Temp(store_temp), .. }) = destination else {
+        panic!("the store Convert writes a temp, got {destination:?}");
+    };
+    let store_position = statements
+        .iter()
+        .position(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace { base: radix_mir::MirPlaceBase::Temp(candidate), .. }),
+                    ..
+                } if *candidate == *store_temp
+            )
+        })
+        .expect("the store Convert is a statement");
+    let call_position = statements
+        .iter()
+        .position(|statement| match &statement.kind {
+            MirStatementKind::Call { args, .. } => args.contains(&radix_mir::MirOperand::Temp(*store_temp)),
+            MirStatementKind::RuntimeCall { call, .. } => call
+                .args
+                .contains(&radix_mir::MirOperand::Temp(*store_temp)),
+            _ => false,
+        })
+        .expect("the rewritten argument reaches the callee call");
+    assert!(
+        store_position < call_position,
+        "the store Convert is emitted before the call that consumes it"
     );
 }
 
