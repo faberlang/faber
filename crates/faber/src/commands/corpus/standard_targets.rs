@@ -178,6 +178,7 @@ fn shell(runtime: Option<PathBuf>) -> SuiteTarget {
         files: BTreeMap::new(),
         links: BTreeMap::new(),
         stdout_lines: BTreeMap::new(),
+        emit_threads: false,
     }
 }
 
@@ -199,6 +200,7 @@ fn go_recipe(runtime: PathBuf) -> SuiteTarget {
     let mut recipe = shell(Some(runtime));
     recipe.emit = Some("go".to_owned());
     recipe.extension = Some("go".to_owned());
+    recipe.emit_threads = true;
     recipe.build = args(&["go", "build", "-buildvcs=false", "-o", "{artifact}", "."]);
     recipe.run = args(&["{artifact}"]);
     recipe.files.insert(
@@ -215,6 +217,7 @@ fn ts_recipe(runtime: PathBuf) -> SuiteTarget {
     let mut recipe = shell(Some(runtime));
     recipe.emit = Some("ts".to_owned());
     recipe.extension = Some("ts".to_owned());
+    recipe.emit_threads = true;
     recipe.build = args(&[
         "tsc",
         "--target",
@@ -240,6 +243,7 @@ fn swift_recipe(runtime: PathBuf) -> SuiteTarget {
     let mut recipe = shell(Some(runtime));
     recipe.emit = Some("swift".to_owned());
     recipe.extension = Some("swift".to_owned());
+    recipe.emit_threads = true;
     recipe.prepare = args(&[
         "swiftc",
         "-parse-as-library",
@@ -276,6 +280,7 @@ fn c_recipe(runtime: PathBuf) -> SuiteTarget {
     let mut recipe = shell(Some(runtime));
     recipe.emit = Some("c".to_owned());
     recipe.extension = Some("c".to_owned());
+    recipe.emit_threads = true;
     recipe.build = args(&[
         "cc",
         "-std=c11",
@@ -330,6 +335,7 @@ fn python_recipe() -> SuiteTarget {
     let mut recipe = shell(None);
     recipe.emit = Some("python".to_owned());
     recipe.extension = Some("py".to_owned());
+    recipe.emit_threads = true;
     recipe.interpreter_requirement =
         faber_cli::package::target_recipe::interpreter_requirement("python");
     if let Some(requirement) = recipe.interpreter_requirement {

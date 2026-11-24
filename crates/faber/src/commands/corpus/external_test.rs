@@ -1228,13 +1228,15 @@ fn external_cpu_thread_sweep_emits_and_builds_each_count_without_run_argv_thread
         stderr_contains: None,
         check_only: false,
     });
-    // `go` is an emitted host target, so the sweep must emit and build once
-    // per count; the target name stays unmapped so emission runs through the
-    // stand-in instead of the compiler API. The build copies the fresh emit
-    // into the file the run command reads, so a stale build cannot pass.
+    // The recipe flag, not the emit target's spelling, puts the sweep on the
+    // emit-time route: an unmapped target still emits and builds once per
+    // count because the recipe says its artifact bakes the worker count. The
+    // build copies the fresh emit into the file the run command reads, so a
+    // stale build cannot pass.
     let mut recipe = external_recipe();
-    recipe.emit = Some("go".to_owned());
+    recipe.emit = Some("custom".to_owned());
     recipe.extension = Some("src".to_owned());
+    recipe.emit_threads = true;
     recipe.build = vec![
         "/bin/sh".to_owned(),
         "-c".to_owned(),
@@ -1393,6 +1395,7 @@ fn external_package_thread_sweep_builds_once_per_count_without_run_argv_threads(
     let mut recipe = external_recipe();
     recipe.emit = Some("go".to_owned());
     recipe.extension = Some("src".to_owned());
+    recipe.emit_threads = true;
     recipe.build = vec![
         "/bin/sh".to_owned(),
         "-c".to_owned(),
@@ -1474,12 +1477,13 @@ fn external_cpu_thread_sweep_build_failure_keeps_the_failing_count_on_the_row() 
     test_case.dir = dir.path().to_path_buf();
     test_case.input = input;
     test_case.target.threads = Some(vec![1, 2]);
-    // `go` keeps the sweep on the emitted-host lane; the build fails before
-    // any run, so the failure row carries the sweep fields the success paths
-    // stamp: the failing count and the full sweep.
+    // The recipe's emit-time flag keeps the sweep on the emitted-host lane; the
+    // build fails before any run, so the failure row carries the sweep fields
+    // the success paths stamp: the failing count and the full sweep.
     let mut recipe = external_recipe();
     recipe.emit = Some("go".to_owned());
     recipe.extension = Some("src".to_owned());
+    recipe.emit_threads = true;
     recipe.build = vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 7".to_owned()];
     let suite = dir.path();
     let mut build_ms = 0.0;

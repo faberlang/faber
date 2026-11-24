@@ -227,6 +227,11 @@ struct SuiteTarget {
     /// timings that differ between machines, so the golden pins the stable text.
     #[serde(default)]
     stdout_lines: BTreeMap<String, String>,
+    /// The emitted program bakes its worker count into the artifact, so a CPU
+    /// thread sweep emits and rebuilds once per count with `--threads N` on the
+    /// emit command instead of appending the flag to the artifact's run argv.
+    #[serde(default)]
+    emit_threads: bool,
 }
 
 /// A suite after loading, for one selected target: the validated cases in

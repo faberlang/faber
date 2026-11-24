@@ -675,16 +675,12 @@ fn run_case(
     // through the same recipe build (and run) as a single-file emit.
     let mut package_linked = false;
     let mut package_modules: Vec<PathBuf> = Vec::new();
-    // Emitted host targets bake the worker count into the artifact, so a CPU
-    // thread sweep emits and rebuilds once per count instead of appending
+    // A recipe whose emitted program bakes the worker count into the artifact
+    // sweeps by emitting and rebuilding once per count instead of appending
     // `--threads` to the run command. A package build takes `--threads N` on the
     // build command itself and repeats for each count.
-    let thread_sweep = matches!(mode, "external")
-        && case.target.threads.is_some()
-        && recipe
-            .emit
-            .as_deref()
-            .is_some_and(|spelling| matches!(spelling, "python" | "c" | "swift" | "go" | "ts"));
+    let thread_sweep =
+        matches!(mode, "external") && case.target.threads.is_some() && recipe.emit_threads;
     let (emitted_code, emit_ms, emit_command) = if thread_sweep {
         // The run loop below emits per count with the count fixed; nothing has
         // been emitted yet.

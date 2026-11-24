@@ -24,6 +24,27 @@ fn embedded_with(runtime: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn emitted_host_default_recipes_fix_the_worker_count_at_emit() {
+    for target in ["python", "c", "go", "ts", "swift"] {
+        let embedded = embedded_with(target);
+        let recipe = default_recipe_in(target, None, Some(embedded.path()))
+            .expect("no error")
+            .unwrap_or_else(|| panic!("{target} default"));
+        assert!(
+            recipe.emit_threads,
+            "{target} must sweep by emitting per worker count"
+        );
+    }
+    let wasm = default_recipe_in("wasm", None, None)
+        .expect("no error")
+        .expect("wasm default");
+    assert!(
+        !wasm.emit_threads,
+        "a recipe whose artifact does not bake the count keeps the run argv flag"
+    );
+}
+
+#[test]
 fn a_non_standard_target_has_no_default_recipe() {
     assert!(
         default_recipe_in("native", None, None)
