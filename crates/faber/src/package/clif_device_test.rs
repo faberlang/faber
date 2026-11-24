@@ -1264,6 +1264,10 @@ fn tensor_unary_edges_preserve_unsigned_abs_and_activation_ieee_values() {
         let gelu = unsafe { tensor_map(arena, input, 101, device::DENSE_KIND_F32) };
         let expected = 0.5 * (1.0 + ((2.0 / std::f64::consts::PI).sqrt() * 1.044_715).tanh());
         assert_eq!(cells(gelu), [Value::Float(expected)]);
+        let input = register(vec![Value::Float(0.5)], DenseKind::F32);
+        // SAFETY: registered tensor handles and live arena.
+        let tanh = unsafe { tensor_map(arena, input, 14, device::DENSE_KIND_F32) };
+        assert_eq!(cells(tanh), [Value::Float(0.5_f64.tanh())]);
         let input = register(vec![Value::Int(3)], DenseKind::I32);
         // SAFETY: registered tensor handle and live arena.
         let promoted = unsafe { tensor_map(arena, input, 102, device::DENSE_KIND_F64) };

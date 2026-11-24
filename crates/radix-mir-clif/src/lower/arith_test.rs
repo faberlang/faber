@@ -1,5 +1,25 @@
 use super::{MirConstant, MirOperand, positive_power_of_two_shift};
 
+/// Runtime map codes preserve the checked semantics of the supported tensor unary operations.
+#[test]
+fn tensor_unary_map_codes_keep_checked_exp_and_supported_activation_tags() {
+    for (op, code) in [
+        (radix_mir::MirUnOp::Exp, 103),
+        (radix_mir::MirUnOp::Gelu, 101),
+        (radix_mir::MirUnOp::Relu, 100),
+        (radix_mir::MirUnOp::Tanh, 14),
+    ] {
+        assert_eq!(super::tensor_unary_map_code(op), Some(code));
+    }
+    for op in [
+        radix_mir::MirUnOp::Sqrt,
+        radix_mir::MirUnOp::Log,
+        radix_mir::MirUnOp::F16Round,
+    ] {
+        assert_eq!(super::tensor_unary_map_code(op), None);
+    }
+}
+
 #[test]
 fn positive_power_of_two_literals_select_shift_division() {
     for (divisor, shift) in [(1, 0), (2, 1), (4, 2), (1i64 << 62, 62)] {

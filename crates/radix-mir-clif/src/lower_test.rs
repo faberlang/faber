@@ -4398,14 +4398,13 @@ fn explicit_integer_tensor_narrowing_retags_without_a_store_check() {
     );
 }
 
-/// Lower one runtime-call statement over declared locals on a device route, returning the
-/// emitted object bytes. Tensor lifts are device-bridge operations, so the fixture always
-/// carries a route.
-fn lower_device_statement(
+/// Lower one statement over declared locals on a device route, returning the emitted object bytes.
+/// Tensor lifts are device-bridge operations, so the fixture always carries a route.
+fn try_lower_device_statement(
     types: &TypeTable,
     locals: Vec<MirLocal>,
     statement: MirStatement,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, crate::lower::Decline> {
     let vacuum = ty(types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
@@ -4430,7 +4429,15 @@ fn lower_device_statement(
         cli_help: None,
         device: Some(&route),
     };
-    lower_program(&input).expect("device tensor statement lowers")
+    lower_program(&input)
+}
+
+fn lower_device_statement(
+    types: &TypeTable,
+    locals: Vec<MirLocal>,
+    statement: MirStatement,
+) -> Vec<u8> {
+    try_lower_device_statement(types, locals, statement).expect("device tensor statement lowers")
 }
 
 /// Comparison lifts yield a boolean mask of the operands' shape: every equality and
@@ -5382,6 +5389,46 @@ fn explicit_numeric_tensor_conversions_lower_through_tensor_map() {
             names(&bytes, crate::abi::device::TENSOR_MAP.name),
             "explicit numeric tensor conversion must lower through TENSOR_MAP"
         );
+    }
+}
+
+#[test]
+fn tensor_unary_activations_lower_through_tensor_map_and_refuse_mismatched_math() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let extent = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+
+    let statement = |op| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(1)),
+            value: MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Unary {
+                    op,
+                    operand: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                },
+                ty: tensor,
+                span: sample_span(),
+            },
+        },
+        span: sample_span(),
+    };
+    let locals = || vec![local(0, tensor), local(1, tensor)];
+
+    for op in [MirUnOp::Gelu, MirUnOp::Tanh, MirUnOp::Relu, MirUnOp::Exp] {
+        let bytes = lower_device_statement(&types, locals(), statement(op));
+        assert!(
+            names(&bytes, crate::abi::device::TENSOR_MAP.name),
+            "tensor unary {op:?} must lower through TENSOR_MAP"
+        );
+    }
+
+    for op in [MirUnOp::Sqrt, MirUnOp::Log] {
+        let error = try_lower_device_statement(&types, locals(), statement(op))
+            .expect_err("tensor unary with mismatched or absent map semantics must decline");
+        assert_eq!(error.slug, Some("clif_unary_operation_on_not_yet"));
     }
 }
 
