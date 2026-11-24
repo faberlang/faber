@@ -279,6 +279,32 @@ fn build_and_run_corpus_product(name: &str) -> String {
 
 #[test]
 #[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
+fn a_kernel_writing_a_mut_tensor_parameter_builds_and_runs_on_ts() {
+    assert!(
+        tool_available("tsc") && tool_available("node"),
+        "tsc and node are required to verify the mutable tensor kernel TypeScript case"
+    );
+    let case = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/concept/mut-tensor-kernel-output.fab");
+    let root = temp_package("mut-tensor-kernel");
+    let source = fs::read_to_string(&case).expect("read mutable tensor kernel corpus case");
+    write_package(&root, "mut-tensor-kernel", &source, &[]);
+    let program =
+        build(&root).expect("mutable tensor kernel package builds through the ts product route");
+    let output = Command::new("node")
+        .arg(&program.launcher)
+        .output()
+        .expect("node runs the built mutable tensor kernel");
+    assert!(output.status.success(), "node run failed: {output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        stdout_section(&case)
+    );
+    fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn the_four_contract_forms_build_and_run_on_ts() {
     // The four import contract shapes (`import from "./shapes"` plain,
     // contract alias, privata alias, wildcard) each build through the
