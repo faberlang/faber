@@ -29,7 +29,12 @@ impl Fixture {
         let mut function_params = FxHashMap::default();
         function_params.insert(
             BARE_OPTIONAL,
-            vec![context::CallableParamMeta { ty: Some(self.numerus), optional: true, default: None }],
+            vec![context::CallableParamMeta {
+                name: Some(Symbol(1)),
+                ty: Some(self.numerus),
+                optional: true,
+                default: None,
+            }],
         );
         let mut builder = FunctionBuilder::new(&self.types);
         builder.context = FunctionBuilderContext {

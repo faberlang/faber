@@ -257,10 +257,17 @@ impl FunctionBuilder<'_> {
     /// Caller selects positions; names/spread/access flags are ignored. Empty input yields an empty
     /// vector; failed/divergent children return `None`, retaining earlier emission.
     pub(super) fn lower_hir_call_args(&mut self, args: &[HirCallArg]) -> Option<Vec<MirOperand>> {
+        self.begin_witness_call_frame();
         let mut lowered = Vec::with_capacity(args.len());
-        for arg in args {
-            lowered.push(self.lower_call_arg_value(&arg.expr)?);
+        for (ordinal, arg) in args.iter().enumerate() {
+            self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
+            let Some(value) = self.lower_call_arg_value(&arg.expr) else {
+                self.end_witness_call_frame();
+                return None;
+            };
+            lowered.push(value);
         }
+        self.end_witness_call_frame();
         Some(lowered)
     }
 
@@ -397,7 +404,7 @@ impl FunctionBuilder<'_> {
             let mut lowered_args = Vec::with_capacity(args.len() + 1);
             lowered_args.push(self.lower_expr_value(receiver)?);
             lowered_args.extend(self.lower_hir_call_args(args)?);
-            self.emit_call_shape_check(expr.id, &lowered_args, 1, expr.span)?;
+            self.emit_call_shape_check(expr.id, &mut lowered_args, 1, expr.span)?;
             let ty = self.expr_ty(expr)?;
             let provider_item = self.imported_method_provider_item(&target.provider);
             let mut module = target.provider.module;
@@ -422,8 +429,8 @@ impl FunctionBuilder<'_> {
                 let lowered_args = self.lower_hir_call_args(args)?;
                 return self.lower_definition_call(*verb_def, Vec::new(), lowered_args, conversion, 0, expr);
             }
-            let lowered_args = self.lower_hir_call_args(args)?;
-            self.emit_call_shape_check(expr.id, &lowered_args, 0, expr.span)?;
+            let mut lowered_args = self.lower_hir_call_args(args)?;
+            self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
             let ty = self.expr_ty(expr)?;
             let mut module = import.module;
             module.push(import.item);
@@ -452,8 +459,8 @@ impl FunctionBuilder<'_> {
             };
             if let Some(signature) = field_signature {
                 let callee = self.lower_field(receiver, method, expr)?;
-                let lowered_args = self.lower_positional_call_args(args)?;
-                self.emit_call_shape_check(expr.id, &lowered_args, 0, expr.span)?;
+                let mut lowered_args = self.lower_positional_call_args(args)?;
+                self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
                 let ty = self.expr_ty(expr)?;
                 if let Some(err) = signature.err {
                     return Some(self.lower_failable_call(
@@ -892,7 +899,7 @@ impl FunctionBuilder<'_> {
                     let mut call_args = Vec::with_capacity(args.len() + 1);
                     call_args.push(captured_base.clone());
                     call_args.extend(this.lower_hir_call_args(args)?);
-                    this.emit_call_shape_check(expr.id, &call_args, 1, expr.span)?;
+                    this.emit_call_shape_check(expr.id, &mut call_args, 1, expr.span)?;
                     Some(MirOptionChainLink::Call {
                         callee: MirCallee::definition_with_type_args(target.def_id, Vec::new()),
                         args: call_args,
@@ -916,8 +923,8 @@ impl FunctionBuilder<'_> {
                     .push(MirError::not_yet(expr.span, "call-site type arguments on callable values"));
                 return None;
             }
-            let lowered_args = self.lower_positional_call_args(args)?;
-            self.emit_call_shape_check(expr.id, &lowered_args, 0, expr.span)?;
+            let mut lowered_args = self.lower_positional_call_args(args)?;
+            self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
             let ty = self.expr_ty(expr)?;
             if let Some(error_ty) = self.callable_error_ty(callee) {
                 return Some(
@@ -949,12 +956,12 @@ impl FunctionBuilder<'_> {
                     .push(MirError::unsupported(expr.span, "GPU builtin call with arguments"));
                 return None;
             }
-            self.emit_call_shape_check(expr.id, &[], 0, expr.span)?;
+            self.emit_call_shape_check(expr.id, &mut [], 0, expr.span)?;
             let ty = self.expr_ty(expr)?;
             return Some(self.runtime_call_value(MirIntrinsic::GpuBuiltin(builtin), Vec::new(), ty, expr.span));
         }
 
-        let lowered_args = self.lower_direct_call_args(*def_id, args, expr.span)?;
+        let mut lowered_args = self.lower_direct_call_args(*def_id, args, expr.span)?;
         let ty = self.expr_ty(expr)?;
         let callee_async = self
             .context
@@ -966,7 +973,7 @@ impl FunctionBuilder<'_> {
         let ty = if callee_async { self.async_payload_ty(ty) } else { ty };
 
         if let Some(import) = self.context.provider_imports.get(def_id).cloned() {
-            self.emit_call_shape_check(expr.id, &lowered_args, 0, expr.span)?;
+            self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
             return Some(self.runtime_call_value(
                 MirIntrinsic::Provider(MirProvider { kind: import.kind, module: import.module, name: import.item }),
                 lowered_args,
@@ -976,7 +983,7 @@ impl FunctionBuilder<'_> {
         }
 
         if self.context.variant_parents.contains_key(def_id) {
-            self.emit_call_shape_check(expr.id, &lowered_args, 0, expr.span)?;
+            self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
             let fields = self.variant_payload(*def_id, lowered_args, expr.span);
             let ty = self.variant_value_ty(expr)?;
             return Some(self.construct_temp(MirAggregateKind::EnumVariant(*def_id), fields, ty, expr.span));
@@ -994,7 +1001,7 @@ impl FunctionBuilder<'_> {
             .unwrap_or(false)
             && self.callable_is_generator(callee)
         {
-            self.emit_call_shape_check(expr.id, &lowered_args, 0, expr.span)?;
+            self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
             return Some(self.runtime_call_value(
                 MirIntrinsic::CursorStream(radix_mir::MirCursorStream { callee: *def_id, stepped: false }),
                 lowered_args,
@@ -1359,6 +1366,10 @@ pub(super) fn matrix_cell_operand(place: &MirPlace, row: u8, column: u8) -> MirO
 #[cfg(test)]
 #[path = "octeti_tensor_size_param_test.rs"]
 mod octeti_tensor_size_param_test;
+
+#[cfg(test)]
+#[path = "witness_call_test.rs"]
+mod witness_call_test;
 
 #[cfg(test)]
 #[path = "sink_into_test.rs"]

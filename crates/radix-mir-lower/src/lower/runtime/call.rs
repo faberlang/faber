@@ -17,6 +17,19 @@ impl FunctionBuilder<'_> {
         args: &[HirCallArg],
         span: Span,
     ) -> Option<Vec<MirOperand>> {
+        self.begin_witness_call_frame();
+        let lowered = self.lower_direct_call_args_in_frame(callee, args, span);
+        self.end_witness_call_frame();
+        lowered
+    }
+
+    /// Lower a direct call's argument list inside the frame opened by [`Self::lower_direct_call_args`].
+    fn lower_direct_call_args_in_frame(
+        &mut self,
+        callee: DefId,
+        args: &[HirCallArg],
+        span: Span,
+    ) -> Option<Vec<MirOperand>> {
         if args.len() == 1
             && args[0].spread
             && let Some(params) = self.context.function_params.get(&callee)
@@ -30,6 +43,7 @@ impl FunctionBuilder<'_> {
             let mut lowered = Vec::with_capacity(params.len());
             for (index, param) in params.iter().enumerate() {
                 if let Some(arg) = args.get(index) {
+                    self.set_witness_call_argument(u32::try_from(index).unwrap_or(u32::MAX));
                     lowered.push(self.lower_call_arg_value(&arg.expr)?);
                 } else if let Some(default) = param.default {
                     lowered.push(self.lower_call_arg_value(default)?);
@@ -53,6 +67,7 @@ impl FunctionBuilder<'_> {
             let mut lowered = Vec::with_capacity(params.len());
             for (index, param) in params.iter().enumerate() {
                 if let Some(arg) = args.get(index) {
+                    self.set_witness_call_argument(u32::try_from(index).unwrap_or(u32::MAX));
                     lowered.push(self.lower_call_arg_value(&arg.expr)?);
                 } else if let Some(default) = &param.default {
                     lowered.push(self.lower_call_arg_value(default)?);
@@ -70,7 +85,8 @@ impl FunctionBuilder<'_> {
         }
 
         let mut lowered = Vec::with_capacity(args.len());
-        for arg in args {
+        for (ordinal, arg) in args.iter().enumerate() {
+            self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
             lowered.push(self.lower_call_arg_value(&arg.expr)?);
         }
         Some(lowered)
@@ -160,10 +176,17 @@ impl FunctionBuilder<'_> {
     /// No defaults, spread expansion, or name handling. Empty input yields an empty vector; failed
     /// children return `None`, retaining prior emission.
     pub(in crate::lower) fn lower_positional_call_args(&mut self, args: &[HirCallArg]) -> Option<Vec<MirOperand>> {
+        self.begin_witness_call_frame();
         let mut lowered = Vec::with_capacity(args.len());
-        for arg in args {
-            lowered.push(self.lower_call_arg_value(&arg.expr)?);
+        for (ordinal, arg) in args.iter().enumerate() {
+            self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
+            let Some(value) = self.lower_call_arg_value(&arg.expr) else {
+                self.end_witness_call_frame();
+                return None;
+            };
+            lowered.push(value);
         }
+        self.end_witness_call_frame();
         Some(lowered)
     }
 
@@ -267,12 +290,12 @@ impl FunctionBuilder<'_> {
         &mut self,
         def_id: DefId,
         explicit_type_args: Vec<MirType>,
-        lowered_args: Vec<MirOperand>,
+        mut lowered_args: Vec<MirOperand>,
         conversion: Option<DefId>,
         callee_parameter_offset: u32,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        self.emit_call_shape_check(expr.id, &lowered_args, callee_parameter_offset, expr.span)?;
+        self.emit_definition_call_shape_check(expr.id, &mut lowered_args, callee_parameter_offset, expr.span, def_id)?;
         let ty = self.expr_ty(expr)?;
         let ty = if self.definition_call_is_async(def_id, expr) {
             self.async_payload_ty(ty)

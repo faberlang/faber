@@ -12,7 +12,8 @@
 //! place-projection paths only, which means device and host-kernel lowering; that
 //! half is pinned in `radix-mir-lower`'s `place_test`. A witness-ended store
 //! carries its ends as conversion operands; a call whose witness is bound only by
-//! a sibling parameter still refuses lowering by name at monomorphization.
+//! a sibling parameter defers that store to the call site, where every argument
+//! operand is available.
 //!
 //! A device kernel that walks the indexed axis carries the same proof end to end:
 //! a row loop over that axis proves `table[[row, 1]]`, while a row bounded by a
@@ -187,11 +188,11 @@ main {
 }
 
 #[test]
-fn a_host_call_to_a_witness_ranged_reader_still_declines_by_name() {
+fn a_host_call_to_a_witness_ranged_reader_lowers_with_the_sibling_witness() {
     // The only way to reach `fetch` from `main` is to pass a value into its
-    // witness-ended parameter, which is a store. This call leaves the size
-    // witness bound only through the sibling tensor parameter, so lowering
-    // still refuses it by name before a host program carries the read.
+    // witness-ended parameter, which is a store. Its size witness is bound only
+    // through the sibling tensor parameter, so the argument store is lowered at
+    // the call site once both operands exist.
     let source = r#"
 fn fetch<size A>(trapping<i32, 0 ‥ A> row, tensor<f32, [A, 16]> table) → f32 {
     return table[[row, 1]]
@@ -203,14 +204,11 @@ main {
 }
 "#;
     let unit = analyze(source);
-    let errors = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .err()
-        .expect("an unbound sibling witness must refuse lowering");
-    assert!(
-        errors.iter().any(|error| error.issue
-            == "unsupported_mir_lowering_runtime_shape_relation_retains_an_unbound_generic_dimension_not_yet"),
-        "expected the unbound-witness refusal, got {errors:?}"
-    );
+    lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("a sibling-witnessed argument store lowers at the call site");
+    // The host read still goes through `TensorGet`, so the projection counts do
+    // not change: no checked or proven place projection.
+    assert_eq!(index_projections(source), (0, 0));
 }
 
 #[test]

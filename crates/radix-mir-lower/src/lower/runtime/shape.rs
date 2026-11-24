@@ -14,45 +14,53 @@ impl FunctionBuilder<'_> {
     pub(in crate::lower) fn emit_call_shape_check(
         &mut self,
         site: radix_hir::HirId,
-        arguments: &[MirOperand],
+        arguments: &mut [MirOperand],
         callee_parameter_offset: u32,
         span: Span,
     ) -> Option<()> {
-        let Some(relations) = self.context.shape_calls.get(&site).cloned() else {
-            let bindings = self
-                .context
-                .call_size_bindings
-                .get(&site)
-                .cloned()
-                .unwrap_or_default();
-            if bindings.is_empty() {
-                return Some(());
-            }
-            return self.emit_shape_check(
-                &[],
-                &bindings,
-                ShapeRelationBoundary::Call,
-                arguments,
-                None,
-                callee_parameter_offset,
-                span,
-            );
-        };
+        self.emit_call_shape_check_for_callee(site, arguments, callee_parameter_offset, span, None)
+    }
+
+    /// Emit a definition call's shape check, then drain its deferred witness-ended stores.
+    pub(in crate::lower) fn emit_definition_call_shape_check(
+        &mut self,
+        site: radix_hir::HirId,
+        arguments: &mut [MirOperand],
+        callee_parameter_offset: u32,
+        span: Span,
+        callee: DefId,
+    ) -> Option<()> {
+        self.emit_call_shape_check_for_callee(site, arguments, callee_parameter_offset, span, Some(callee))
+    }
+
+    /// Shared call-boundary emission; `callee` selects the resolved generic row exactly.
+    fn emit_call_shape_check_for_callee(
+        &mut self,
+        site: radix_hir::HirId,
+        arguments: &mut [MirOperand],
+        callee_parameter_offset: u32,
+        span: Span,
+        callee: Option<DefId>,
+    ) -> Option<()> {
+        let relations = self.context.shape_calls.get(&site).cloned();
         let bindings = self
             .context
             .call_size_bindings
             .get(&site)
             .cloned()
             .unwrap_or_default();
-        self.emit_shape_check(
-            &relations,
-            &bindings,
-            ShapeRelationBoundary::Call,
-            arguments,
-            None,
-            callee_parameter_offset,
-            span,
-        )
+        if relations.is_some() || !bindings.is_empty() {
+            self.emit_shape_check(
+                relations.as_deref().unwrap_or_default(),
+                &bindings,
+                ShapeRelationBoundary::Call,
+                arguments,
+                None,
+                callee_parameter_offset,
+                span,
+            )?;
+        }
+        self.drain_call_witness_stores(site, callee, arguments, callee_parameter_offset, span)
     }
 
     /// Check recorded store relations against the already lowered value of `expression`.

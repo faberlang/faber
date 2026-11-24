@@ -570,6 +570,9 @@ pub fn lower_analyzed_unit(
     // Lowering-owned extension arena: one clone of the analyzed table per call; every synthesized
     // shape below interns into this table, never into the unit's.
     let mut types = clone_lowering_type_table(unit)?;
+    // Snapshot cloning carries only the arena. The checked generic-call bindings are arena-local
+    // too, so copy them alongside; call lowering reads them to resolve a callee's size witness.
+    types.resolved_generic_calls = unit.types.resolved_generic_calls.clone();
     // Same law for the interner: lowering-added runtime and diagnostic symbols intern into this
     // clone, so the analyzed unit's interner keeps exactly the symbols upstream phases produced.
     let mut interner = unit.interner.clone();
@@ -2132,6 +2135,7 @@ impl<'a> MirLowerer<'a> {
             Some(body) => builder.lower_body_with_cli_args(body, cli_args),
             None => Vec::new(),
         };
+        builder.discard_completed_witness_call_frames_from(0);
         let synthetics = builder.take_synthetic_functions();
         let closure_environments = builder.take_closure_environments();
         let device_function_metadata = builder.take_device_function_metadata();
@@ -2854,6 +2858,40 @@ pub(crate) struct ElementWriteback {
     element: MirPlace,
 }
 
+/// A witness-ended argument store deferred until its call site has lowered every argument.
+///
+/// The ends are written in the callee's generic names, so the conversion cannot read them while
+/// the caller is still evaluating the argument that provides the witness. The frame keeps the
+/// raw value and target instead; the call's shape check supplies the argument operands.
+#[derive(Debug, Clone)]
+pub(super) struct PendingWitnessArg {
+    /// Argument position in the call's ABI-order operand list, zero-based.
+    ordinal: u32,
+    /// Source operand before its checked store into the target.
+    value: MirOperand,
+    /// Witness-ended target whose inclusive ends still name callee generic parameters.
+    target: TypeId,
+    /// Semantic type of `value` for the emitted conversion.
+    source_ty: MirType,
+    /// Conversion modifiers carried over from the deferred store.
+    params: Vec<Symbol>,
+    /// Original argument store site, so the trap names the parameter.
+    site: radix_hir::HirStoreSite,
+    /// Source span of the deferred argument expression.
+    span: Span,
+}
+
+/// Argument-lowering frame for one call. Frames nest because an argument can contain a call.
+#[derive(Debug, Clone, Default)]
+pub(super) struct WitnessCallFrame {
+    /// Stores deferred while lowering this call's arguments.
+    pending: Vec<PendingWitnessArg>,
+    /// Argument position currently being lowered, zero-based.
+    current: u32,
+    /// Whether the argument list is still being lowered; a completed frame awaits its drain.
+    in_progress: bool,
+}
+
 /// Mutable storage and control-flow construction for one function.
 ///
 /// Typed HIR and context must agree with `types`. `current == None` means no emission frontier;
@@ -2977,6 +3015,9 @@ pub struct FunctionBuilder<'a> {
     function_shape_relations: Vec<ShapeRelation>,
     formal_parameter_offset: u32,
     size_param_sources: FxHashMap<DefId, IndexId>,
+    /// Per-call frames for witness-ended argument stores; innermost last. A frame drains at its
+    /// call's shape check, after every argument has been evaluated.
+    witness_call_frames: Vec<WitnessCallFrame>,
     /// The pre-scanned top-level `thread lane` region of a device kernel body.
     lane_region: Option<lane_form::LaneRegion>,
     /// Whether that region is the whole-grid reduction this body returns as its result.
@@ -3058,6 +3099,7 @@ impl<'a> FunctionBuilder<'a> {
             function_shape_relations: Vec::new(),
             formal_parameter_offset: 0,
             size_param_sources: FxHashMap::default(),
+            witness_call_frames: Vec::new(),
             lane_region: None,
             returned_grid_reduction: false,
             guard_floors: Vec::new(),
@@ -3095,6 +3137,87 @@ impl<'a> FunctionBuilder<'a> {
             .iter()
             .find_map(|(def_id, name)| (*name == symbol).then_some(*def_id))?;
         self.size_param_sources.get(&def_id).copied()
+    }
+
+    /// Start an argument-lowering frame, discarding completed frames whose call never drained.
+    ///
+    /// A completed frame is inert for conversions (see [`Self::active_witness_call_frame`]) and
+    /// is dropped here so a route without a shape check does not accumulate one per call.
+    pub(super) fn begin_witness_call_frame(&mut self) {
+        self.discard_completed_witness_call_frames_from(0);
+        self.witness_call_frames
+            .push(WitnessCallFrame { pending: Vec::new(), current: 0, in_progress: true });
+    }
+
+    /// Drop completed frames at or above `start`, refusing a deferred store no shape check bound.
+    ///
+    /// A route that lowers arguments but emits no call-boundary shape check cannot bind the
+    /// callee's generic end, so the store must refuse by name rather than pass unchecked. A frame
+    /// completed above an in-progress frame belongs to such a returned call.
+    pub(super) fn discard_completed_witness_call_frames_from(&mut self, start: usize) {
+        let mut index = self.witness_call_frames.len();
+        while index > start {
+            index -= 1;
+            if self.witness_call_frames[index].in_progress {
+                continue;
+            }
+            let frame = self.witness_call_frames.remove(index);
+            for entry in frame.pending {
+                self.errors.push(MirError::not_yet(
+                    entry.span,
+                    "runtime witness store argument reached no call shape check",
+                ));
+            }
+        }
+    }
+
+    /// Mark the innermost frame complete without dropping its pending stores.
+    ///
+    /// Frames completed above it belong to calls whose lowering already returned without a shape
+    /// check, so they can never drain and are dropped here.
+    pub(super) fn end_witness_call_frame(&mut self) {
+        let Some(frame) = self.active_witness_call_frame() else {
+            return;
+        };
+        self.discard_completed_witness_call_frames_from(frame + 1);
+        self.witness_call_frames[frame].in_progress = false;
+    }
+
+    /// The innermost frame still lowering arguments; completed frames awaiting a drain are inert.
+    pub(super) fn active_witness_call_frame(&self) -> Option<usize> {
+        self.witness_call_frames
+            .iter()
+            .rposition(|frame| frame.in_progress)
+    }
+
+    /// Record the argument position the innermost in-progress frame is lowering.
+    pub(super) fn set_witness_call_argument(&mut self, ordinal: u32) {
+        if let Some(frame) = self
+            .witness_call_frames
+            .iter_mut()
+            .rev()
+            .find(|frame| frame.in_progress)
+        {
+            frame.current = ordinal;
+        }
+    }
+
+    /// Whether `target` has an inclusive end naming a size parameter this body cannot resolve.
+    fn witness_store_target_needs_call_witness(&self, target: TypeId) -> bool {
+        let Some((_, _, lo, hi)) = self.types.witness_ranged_parts(target) else {
+            return false;
+        };
+        self.index_names_unresolved_size_param(lo) || self.index_names_unresolved_size_param(hi)
+    }
+
+    /// Whether `index` reaches a [`IndexExpr::Param`] outside this body's size parameters.
+    fn index_names_unresolved_size_param(&self, index: IndexId) -> bool {
+        match self.types.get_index(index) {
+            IndexExpr::Param(symbol) => !self.size_params.iter().any(|(_, name)| name == symbol),
+            IndexExpr::Affine { base, .. } => self.index_names_unresolved_size_param(*base),
+            IndexExpr::Divide { numerator, .. } => self.index_names_unresolved_size_param(*numerator),
+            _ => false,
+        }
     }
 
     /// Resolve witnessed size parameters only on paths that request runtime witnesses, notably

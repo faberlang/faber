@@ -59,7 +59,6 @@ mod run_host_tensor_jit_test;
 mod run_integration_test;
 mod run_target_test;
 mod runtime_rowops_source;
-#[cfg(feature = "interpreter")]
 mod runtime_size_witness_test;
 mod rust_self_output_lane_test;
 mod target_gate_message_test;

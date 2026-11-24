@@ -58,6 +58,8 @@ use std::sync::Arc;
 /// for methods, matching the argument order expected by direct-call lowering.
 #[derive(Debug, Clone)]
 pub(super) struct CallableParamMeta<'a> {
+    /// Declared parameter name; `None` on the synthetic method receiver.
+    pub name: Option<Symbol>,
     /// Declared type in the analyzed unit's arena. `None` marks the synthetic
     /// method receiver: callers supply it explicitly, so it needs no omitted value.
     pub ty: Option<TypeId>,
@@ -1549,6 +1551,7 @@ pub(super) fn function_param_map(
                         .params
                         .iter()
                         .map(|param| CallableParamMeta {
+                            name: Some(param.name),
                             ty: Some(param.ty),
                             optional: param.optional,
                             default: param.default.as_ref(),
@@ -1563,8 +1566,9 @@ pub(super) fn function_param_map(
                 for method in &strukt.methods {
                     params.insert(
                         method.def_id,
-                        std::iter::once(CallableParamMeta { ty: None, optional: false, default: None })
+                        std::iter::once(CallableParamMeta { name: None, ty: None, optional: false, default: None })
                             .chain(method.func.params.iter().map(|param| CallableParamMeta {
+                                name: Some(param.name),
                                 ty: Some(param.ty),
                                 optional: param.optional,
                                 default: param.default.as_ref(),

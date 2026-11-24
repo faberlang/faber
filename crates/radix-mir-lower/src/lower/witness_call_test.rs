@@ -1,0 +1,216 @@
+//! Witness-ended call arguments defer their checked store to the call site.
+//!
+//! The ends name the callee's generic size parameters (`Param(A)`), which the caller cannot
+//! resolve while it is still evaluating the arguments that bind them. These pins build the
+//! caller-side frame by hand: a run-time sibling witness produces `[value, lo, hi]` with `hi`
+//! read from argument 1's axis 0, an explicit literal binding folds `hi`, and a missing binding
+//! row keeps the named decline.
+
+use super::*;
+
+const CALLEE: DefId = DefId(4096);
+const SIZE: Symbol = Symbol(11);
+const VALUE: DefId = DefId(17);
+
+/// A builder whose entry block is open, with one int local for the deferred source.
+fn base<'a>(types: &'a TypeTable, source_ty: MirType) -> FunctionBuilder<'a> {
+    let mut builder = FunctionBuilder::new(types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    builder.add_test_binding(VALUE, source_ty, false);
+    builder.begin_witness_call_frame();
+    builder.set_witness_call_argument(0);
+    builder
+}
+
+fn store_site() -> radix_hir::HirStoreSite {
+    radix_hir::HirStoreSite {
+        kind: radix_hir::HirStoreKind::Argument,
+        slot: Some(Symbol(21)),
+        inferred_from: None,
+        inferred_text: None,
+    }
+}
+
+fn resolved_call(span: Span, witness: IndexId) -> radix_types::ResolvedGenericCall {
+    radix_types::ResolvedGenericCall {
+        call_span: span,
+        callee: Some(CALLEE),
+        bindings: vec![radix_types::ResolvedGenericBinding {
+            name: SIZE,
+            source: radix_types::GenericBindingSource::Inferred,
+            witness: radix_types::GenericWitness::Magnitudo(witness),
+        }],
+    }
+}
+
+fn runtime_call<'b>(
+    builder: &'b FunctionBuilder<'_>,
+    matches: impl Fn(&MirIntrinsic) -> bool,
+) -> Option<(&'b MirRuntimeCall, Option<MirTempId>)> {
+    builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|statement| {
+            let MirStatementKind::RuntimeCall { call, destination } = &statement.kind else {
+                return None;
+            };
+            if !matches(&call.intrinsic) {
+                return None;
+            }
+            let destination = match destination {
+                Some(MirPlace { base: MirPlaceBase::Temp(temp), .. }) => Some(*temp),
+                _ => None,
+            };
+            Some((call, destination))
+        })
+}
+
+fn argument_store(builder: &FunctionBuilder<'_>) -> (MirRuntimeCall, MirTempId) {
+    let (call, destination) = runtime_call(builder, |intrinsic| {
+        matches!(intrinsic, MirIntrinsic::Convert(conversion)
+            if conversion.store.as_ref().is_some_and(|site| site.kind == radix_hir::HirStoreKind::Argument))
+    })
+    .expect("the deferred store Convert is emitted before the call");
+    (call.clone(), destination.expect("the store Convert writes a temp"))
+}
+
+fn expressions(source_ty: TypeId, row_ty: TypeId, span: Span) -> (HirExpression, HirExpression) {
+    let source =
+        HirExpression { id: radix_hir::HirId(1), kind: HirExpressionKind::Path(VALUE), ty: Some(source_ty), span };
+    let conversion =
+        HirExpression { id: radix_hir::HirId(2), kind: HirExpressionKind::Path(VALUE), ty: Some(row_ty), span };
+    (source, conversion)
+}
+
+#[test]
+fn deferred_argument_store_carries_value_lo_and_the_sibling_axis_hi() {
+    let span = Span { start: 10, end: 20 };
+    let mut types = TypeTable::new();
+    let source_ty_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let size = types.intern_index(IndexExpr::Param(SIZE));
+    let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
+    let sibling = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::CallArgumentAxis { argument: 1, axis: 0 }));
+    types.resolved_generic_calls.push(resolved_call(span, zero));
+    let source_ty = MirType::semantic(source_ty_id);
+    let mut builder = base(&types, source_ty);
+    Arc::make_mut(&mut builder.context.call_size_bindings).insert(
+        radix_hir::HirId(7),
+        vec![RuntimeSizeBinding { parameter: 0, witness: sibling, span }],
+    );
+
+    let (source, conversion) = expressions(source_ty_id, row_ty, span);
+    let value = builder
+        .lower_conversio(&source, row_ty, &[], None, Some(store_site()), &conversion)
+        .expect("the deferred argument lowers its source only");
+    builder.end_witness_call_frame();
+    let mut arguments = vec![value.clone(), MirOperand::Constant(MirConstant::Int(0))];
+    builder
+        .emit_call_shape_check(radix_hir::HirId(7), &mut arguments, 0, span)
+        .expect("the call site drains the deferred store");
+
+    let (call, store_temp) = argument_store(&builder);
+    assert_eq!(call.args.len(), 3, "the store Convert carries [value, lo, hi]");
+    assert_eq!(call.args[0], value);
+    assert_eq!(
+        call.args[1],
+        MirOperand::Constant(MirConstant::Int(0)),
+        "lo is the literal start"
+    );
+
+    let (shape, shape_temp) = runtime_call(&builder, |intrinsic| matches!(intrinsic, MirIntrinsic::TensorShapeSize(_)))
+        .expect("the high end reads its run-time extent");
+    let MirIntrinsic::TensorShapeSize(expression) = &shape.intrinsic else {
+        unreachable!("selected TensorShapeSize");
+    };
+    assert_eq!(
+        expression,
+        &MirShapeExpr::TensorAxis { argument: 1, axis: 0 },
+        "hi is derived from argument 1's axis 0"
+    );
+    let shape_temp = shape_temp.expect("the shape read writes a temp");
+    let (numerus, numerus_temp) = runtime_call(&builder, |intrinsic| {
+        matches!(intrinsic, MirIntrinsic::Convert(conversion)
+            if conversion.store.is_none()
+                && conversion.target_ty.semantic_id() == builder.types.primitive(Primitive::Numerus)
+                && conversion.source_ty.semantic_id() == builder.types.primitive(Primitive::Fractus))
+    })
+    .expect("the shape extent converts to numerus");
+    assert_eq!(numerus.args, vec![MirOperand::Temp(shape_temp)]);
+    assert_eq!(
+        call.args[2],
+        MirOperand::Temp(numerus_temp.expect("the numerus conversion writes a temp")),
+        "the high end is the converted shape extent"
+    );
+    assert_eq!(
+        arguments[0],
+        MirOperand::Temp(store_temp),
+        "the call argument is the converted store value"
+    );
+}
+
+#[test]
+fn explicit_literal_size_binding_folds_the_high_end() {
+    let span = Span { start: 30, end: 40 };
+    let mut types = TypeTable::new();
+    let source_ty_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let size = types.intern_index(IndexExpr::Param(SIZE));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
+    types.resolved_generic_calls.push(resolved_call(span, four));
+    let source_ty = MirType::semantic(source_ty_id);
+    let mut builder = base(&types, source_ty);
+
+    let (source, conversion) = expressions(source_ty_id, row_ty, span);
+    let value = builder
+        .lower_conversio(&source, row_ty, &[], None, Some(store_site()), &conversion)
+        .expect("the explicit-size argument defers its store");
+    builder.end_witness_call_frame();
+    let mut arguments = vec![value, MirOperand::Constant(MirConstant::Int(0))];
+    builder
+        .emit_call_shape_check(radix_hir::HirId(7), &mut arguments, 0, span)
+        .expect("the call site drains the explicit-size store");
+
+    let (call, _) = argument_store(&builder);
+    assert_eq!(call.args.len(), 3);
+    assert_eq!(call.args[1], MirOperand::Constant(MirConstant::Int(0)));
+    assert_eq!(
+        call.args[2],
+        MirOperand::Constant(MirConstant::Int(4)),
+        "an explicit literal size binding stands in for the high end"
+    );
+}
+
+#[test]
+fn a_missing_binding_row_declines_by_name() {
+    let span = Span { start: 50, end: 60 };
+    let mut types = TypeTable::new();
+    let source_ty_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let size = types.intern_index(IndexExpr::Param(SIZE));
+    let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
+    let source_ty = MirType::semantic(source_ty_id);
+    let mut builder = base(&types, source_ty);
+
+    let (source, conversion) = expressions(source_ty_id, row_ty, span);
+    let value = builder
+        .lower_conversio(&source, row_ty, &[], None, Some(store_site()), &conversion)
+        .expect("the source still lowers before the binding is needed");
+    builder.end_witness_call_frame();
+    let mut arguments = vec![value, MirOperand::Constant(MirConstant::Int(0))];
+    assert!(
+        builder
+            .emit_call_shape_check(radix_hir::HirId(7), &mut arguments, 0, span)
+            .is_none(),
+        "a missing binding row refuses the call"
+    );
+    assert!(
+        builder.errors.iter().any(|error| error.issue
+            == "unsupported_mir_lowering_runtime_shape_relation_retains_an_unbound_generic_dimension_not_yet"),
+        "expected the unbound-witness decline, got {:?}",
+        builder.errors
+    );
+}

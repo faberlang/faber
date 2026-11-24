@@ -199,6 +199,32 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
+        // An argument store whose witness ends name the callee's generic parameters cannot be
+        // lowered here: the caller is still evaluating the arguments that bind them. Defer the
+        // checked store to the call's shape check, where every argument operand is available.
+        if let Some(store) = implicit.as_ref()
+            && store.kind == radix_hir::HirStoreKind::Argument
+            && shape.is_none()
+            && self.active_witness_call_frame().is_some()
+            && self.witness_store_target_needs_call_witness(target)
+        {
+            let Some(frame) = self.active_witness_call_frame() else {
+                return None;
+            };
+            let ordinal = self.witness_call_frames[frame].current;
+            self.witness_call_frames[frame]
+                .pending
+                .push(PendingWitnessArg {
+                    ordinal,
+                    value: source.clone(),
+                    target,
+                    source_ty: conversion_source_ty,
+                    params: params.to_vec(),
+                    site: store.clone(),
+                    span: expr.span,
+                });
+            return Some(source);
+        }
         let witness_bounds = if implicit.is_some() {
             self.lower_witness_store_bounds(target, expr.span)?
         } else {
@@ -283,6 +309,313 @@ impl FunctionBuilder<'_> {
             numerus,
             span,
         ))
+    }
+
+    /// Emit the checked stores deferred by the call frame whose arguments are now all lowered.
+    ///
+    /// The call's shape check has already run, so every argument operand is available. Each
+    /// pending store is emitted before the call and overwrites its argument slot, keeping the
+    /// argument evaluation order. A missing binding row reports the same named decline as a
+    /// directly lowered unresolved witness.
+    pub(super) fn drain_call_witness_stores(
+        &mut self,
+        site: radix_hir::HirId,
+        callee: Option<DefId>,
+        arguments: &mut [MirOperand],
+        callee_parameter_offset: u32,
+        span: Span,
+    ) -> Option<()> {
+        let Some(frame) = self.witness_call_frames.last() else {
+            return Some(());
+        };
+        if frame.in_progress {
+            return Some(());
+        }
+        let pending = frame.pending.clone();
+        if !pending.is_empty() {
+            // Bounds read the arguments as evaluated, before any pending slot is overwritten.
+            let original = arguments.to_vec();
+            for entry in pending {
+                let bounds =
+                    self.call_witness_bounds(entry.target, site, callee, &original, callee_parameter_offset, span)?;
+                let (Some(lo), Some(hi)) = (bounds.first().cloned(), bounds.get(1).cloned()) else {
+                    self.errors
+                        .push(MirError::not_yet(span, "runtime witness store has no inclusive ends"));
+                    return None;
+                };
+                let target_ty = MirType::semantic(entry.target);
+                let store = self.call_argument_store_site(callee, entry.ordinal, callee_parameter_offset, &entry.site);
+                let converted = self.runtime_call_value(
+                    MirIntrinsic::Convert(MirConversion {
+                        store: Some(store),
+                        flavor: MirConversionFlavor::Runtime,
+                        source_ty: entry.source_ty,
+                        target_ty,
+                        params: entry.params,
+                        recovery: None,
+                        recovery_block: None,
+                        struct_defaults: Vec::new(),
+                    }),
+                    vec![entry.value, lo, hi],
+                    target_ty,
+                    entry.span,
+                );
+                let Some(index) = entry.ordinal.checked_add(callee_parameter_offset) else {
+                    self.errors
+                        .push(MirError::not_yet(span, "runtime witness store argument ordinal overflow"));
+                    return None;
+                };
+                let Some(slot) = usize::try_from(index)
+                    .ok()
+                    .and_then(|index| arguments.get_mut(index))
+                else {
+                    self.errors
+                        .push(MirError::not_yet(span, "runtime witness store argument is out of range"));
+                    return None;
+                };
+                *slot = converted;
+            }
+        }
+        self.witness_call_frames.pop();
+        Some(())
+    }
+
+    /// Name a positional argument store with its callee parameter, as the trap identity expects.
+    ///
+    /// The checker names an argument site only when the source wrote `name: value`; a positional
+    /// argument still traps under the parameter it fills. Missing callee metadata leaves the
+    /// original site unchanged.
+    fn call_argument_store_site(
+        &self,
+        callee: Option<DefId>,
+        ordinal: u32,
+        callee_parameter_offset: u32,
+        site: &radix_hir::HirStoreSite,
+    ) -> radix_hir::HirStoreSite {
+        let mut site = site.clone();
+        if site.kind != radix_hir::HirStoreKind::Argument || site.slot.is_some() {
+            return site;
+        }
+        let Some(callee) = callee else {
+            return site;
+        };
+        let Some(index) = ordinal.checked_add(callee_parameter_offset) else {
+            return site;
+        };
+        let Some(param) = self
+            .context
+            .function_params
+            .get(&callee)
+            .and_then(|params| params.get(usize::try_from(index).unwrap_or(usize::MAX)))
+        else {
+            return site;
+        };
+        site.slot = param.name;
+        site
+    }
+
+    /// Materialize a witness-ended argument target's inclusive ends against this call's operands.
+    ///
+    /// Each callee generic size parameter is replaced by the run-time witness recorded for the
+    /// call, or by the literal static binding. Affine and division terms are rebuilt over the
+    /// substitution before the shape expression is lowered at the call boundary.
+    pub(in crate::lower) fn call_witness_bounds(
+        &mut self,
+        target: TypeId,
+        site_call: radix_hir::HirId,
+        callee: Option<DefId>,
+        arguments: &[MirOperand],
+        callee_parameter_offset: u32,
+        span: Span,
+    ) -> Option<Vec<MirOperand>> {
+        let Some((_, _, lo, hi)) = self.types.witness_ranged_parts(target) else {
+            self.errors
+                .push(MirError::not_yet(span, "runtime witness store target has no inclusive ends"));
+            return None;
+        };
+        let lo = self.lower_call_witness_bound(lo, site_call, callee, arguments, callee_parameter_offset, span)?;
+        let hi = self.lower_call_witness_bound(hi, site_call, callee, arguments, callee_parameter_offset, span)?;
+        Some(vec![lo, hi])
+    }
+
+    /// One inclusive end of a witness-ended argument target as a run-time `numerus` operand.
+    fn lower_call_witness_bound(
+        &mut self,
+        index: IndexId,
+        site_call: radix_hir::HirId,
+        callee: Option<DefId>,
+        arguments: &[MirOperand],
+        callee_parameter_offset: u32,
+        span: Span,
+    ) -> Option<MirOperand> {
+        if let IndexExpr::Literal(value) = self.types.get_index(index) {
+            let value = i64::try_from(*value).ok()?;
+            return Some(MirOperand::Constant(MirConstant::Int(value)));
+        }
+        let mut shape_arguments = arguments.to_vec();
+        let expression = match self.lower_call_witness_expr(
+            index,
+            site_call,
+            callee,
+            &mut shape_arguments,
+            callee_parameter_offset,
+            span,
+        ) {
+            Ok(expression) => expression,
+            Err(message) => {
+                self.errors.push(MirError::not_yet(span, message));
+                return None;
+            }
+        };
+        if let MirShapeExpr::Literal(value) = expression {
+            let value = i64::try_from(value).ok()?;
+            return Some(MirOperand::Constant(MirConstant::Int(value)));
+        }
+        let scalar = self.runtime_call_value(
+            MirIntrinsic::TensorShapeSize(expression),
+            shape_arguments,
+            MirType::semantic(self.types.primitive(Primitive::Fractus)),
+            span,
+        );
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        Some(self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: MirType::semantic(self.types.primitive(Primitive::Fractus)),
+                target_ty: numerus,
+                params: Vec::new(),
+                recovery: None,
+                recovery_block: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![scalar],
+            numerus,
+            span,
+        ))
+    }
+
+    /// Lower one index term, substituting callee generic size parameters at a call boundary.
+    fn lower_call_witness_expr(
+        &mut self,
+        index: IndexId,
+        site_call: radix_hir::HirId,
+        callee: Option<DefId>,
+        arguments: &mut Vec<MirOperand>,
+        callee_parameter_offset: u32,
+        span: Span,
+    ) -> Result<MirShapeExpr, String> {
+        match self.types.get_index(index).clone() {
+            IndexExpr::Param(symbol) => {
+                let witness = self.call_witness_for_symbol(symbol, index, site_call, callee, span)?;
+                match witness {
+                    radix_types::GenericWitness::Magnitudo(witness) => self.lower_call_witness_expr(
+                        witness,
+                        site_call,
+                        callee,
+                        arguments,
+                        callee_parameter_offset,
+                        span,
+                    ),
+                    radix_types::GenericWitness::Typus(_) => {
+                        Err("runtime witness store names a type parameter".to_owned())
+                    }
+                }
+            }
+            IndexExpr::Affine { base, offset } => Ok(MirShapeExpr::Affine {
+                base: Box::new(self.lower_call_witness_expr(
+                    base,
+                    site_call,
+                    callee,
+                    arguments,
+                    callee_parameter_offset,
+                    span,
+                )?),
+                offset,
+            }),
+            IndexExpr::Divide { numerator, divisor } if divisor != 0 => Ok(MirShapeExpr::Divide {
+                numerator: Box::new(self.lower_call_witness_expr(
+                    numerator,
+                    site_call,
+                    callee,
+                    arguments,
+                    callee_parameter_offset,
+                    span,
+                )?),
+                divisor,
+            }),
+            IndexExpr::Divide { .. } => Err("runtime shape division has a zero divisor".to_owned()),
+            _ => self.lower_shape_expr(index, arguments, None, ShapeRelationBoundary::Call, callee_parameter_offset),
+        }
+    }
+
+    /// Find the binding recorded for one callee generic size parameter at this call.
+    fn call_witness_for_symbol(
+        &self,
+        symbol: Symbol,
+        index: IndexId,
+        site_call: radix_hir::HirId,
+        callee: Option<DefId>,
+        span: Span,
+    ) -> Result<radix_types::GenericWitness, String> {
+        let row = self
+            .call_resolved_generic_row(callee, span)
+            .ok_or_else(|| "runtime shape relation retains an unbound generic dimension".to_owned())?;
+        let Some(ordinal) = row
+            .bindings
+            .iter()
+            .position(|binding| binding.name == symbol)
+        else {
+            return Err("runtime shape relation retains an unbound generic dimension".to_owned());
+        };
+        let ordinal =
+            u32::try_from(ordinal).map_err(|_| "runtime witness generic ordinal is not addressable".to_owned())?;
+        if let Some(binding) = self
+            .context
+            .call_size_bindings
+            .get(&site_call)
+            .and_then(|bindings| bindings.iter().find(|binding| binding.parameter == ordinal))
+        {
+            return Ok(radix_types::GenericWitness::Magnitudo(binding.witness));
+        }
+        let binding = row
+            .bindings
+            .get(usize::try_from(ordinal).unwrap_or(usize::MAX))
+            .ok_or_else(|| "runtime shape relation retains an unbound generic dimension".to_owned())?;
+        if let radix_types::GenericWitness::Magnitudo(witness) = binding.witness
+            && witness == index
+        {
+            return Err("runtime shape relation retains an unbound generic dimension".to_owned());
+        }
+        Ok(binding.witness)
+    }
+
+    /// Resolve the generic-call row for this call site, preferring an exact callee identity.
+    fn call_resolved_generic_row(
+        &self,
+        callee: Option<DefId>,
+        span: Span,
+    ) -> Option<&radix_types::ResolvedGenericCall> {
+        let matching_callee =
+            |row: &radix_types::ResolvedGenericCall| callee.is_none() || row.callee == callee || row.callee.is_none();
+        let mut fallback = None;
+        for row in self.types.resolved_generic_calls.iter().rev() {
+            if !matching_callee(row) {
+                continue;
+            }
+            if row.call_span == span {
+                return Some(row);
+            }
+            // The checker records the callee path's span, not the whole call expression. A row
+            // whose start is the call's start and whose end lies inside it belongs to this call.
+            if row.call_span.start == span.start && row.call_span.end <= span.end {
+                return Some(row);
+            }
+            if span.start <= row.call_span.start && row.call_span.end <= span.end {
+                fallback = Some(row);
+            }
+        }
+        fallback
     }
 
     /// Join a deferred recovery tail to its conversion; eager or absent recoveries require no
