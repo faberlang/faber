@@ -990,7 +990,7 @@ productions. It is not a second keyword authority.
 | Iteration | `ab` | range iteration |
 | Endpoints | `ad` | capability call |
 | Error | `adfirma` | assert |
-| Iteration | `ante` | range until exclusive |
+| Iteration | `ante` | range bound, exclusive (en `exclusive`) |
 | Grammar | `apud` | keyword literal derived from the production |
 | Expression | `argmaxima` | argmax reduction operator (en `argmax`) |
 | Expression | `argminima` | argmin reduction operator (en `argmin`) |
@@ -1129,7 +1129,7 @@ productions. It is not a second keyword authority.
 | Testing | `temporis` | timeout |
 | JSON | `true` | JSON true |
 | Declarations | `typus` | type alias |
-| Iteration | `usque` | range until inclusive |
+| Iteration | `usque` | range bound, inclusive (en `inclusive`) |
 | Params | `ut` | as / alias |
 | Declarations | `varia` | mutable binding |
 | Async | `variandum` | await-bind mutable |

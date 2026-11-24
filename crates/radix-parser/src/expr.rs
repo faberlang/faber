@@ -674,6 +674,46 @@ impl Parser {
         );
     }
 
+    /// Record the migration diagnostic for a retired range word (`before` /
+    /// `until`) sitting in range-operator position: `PARSE001
+    /// range_keyword_retired`, args `keyword` (as written) and `replacement`
+    /// (the pack surface of `ante` / `usque`).
+    ///
+    /// The caller still consumes the word as the range operator so recovery can
+    /// continue; the returned kind is the one the retired word meant. The words
+    /// stay ordinary identifiers elsewhere; only this operator slot claims them.
+    fn record_retired_range_keyword(&mut self) -> RangeKind {
+        let span = self.current_span();
+        let keyword = match self.peek().kind {
+            TokenKind::Ident(sym) => self.interner.resolve(sym).to_owned(),
+            _ => String::new(),
+        };
+        let (replacement_key, kind) = match self.peek().kind {
+            TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("until") => {
+                ("usque", RangeKind::Inclusive)
+            }
+            _ => ("ante", RangeKind::Exclusive),
+        };
+        // A speculative sub-parse that is re-run must not report the same word twice.
+        if self.errors.iter().any(|err| {
+            err.span == span
+                && err
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "range_keyword_retired")
+        }) {
+            return kind;
+        }
+        let replacement = self.keyword_surface(replacement_key);
+        self.errors.push(
+            ParseError::structured(ParseErrorKind::Expected, span)
+                .with_arg("issue", "range_keyword_retired")
+                .with_arg("keyword", keyword)
+                .with_arg("replacement", replacement),
+        );
+        kind
+    }
+
     /// Parse the format tier.
     ///
     /// Grammar sketch:
@@ -802,6 +842,10 @@ impl Parser {
         } else if self.check_keyword_ident(TokenKind::Usque) {
             self.advance();
             Some(RangeKind::Inclusive)
+        } else if self.check_keyword_in_owner(KeywordOwner::RetiredRangeOperator) {
+            let kind = self.record_retired_range_keyword();
+            self.advance();
+            Some(kind)
         } else {
             None
         }
@@ -2309,13 +2353,12 @@ impl Parser {
 
         let total = if self.is_keyword_key("scan_total") {
             self.advance();
-            let total = match self.peek().kind {
-                TokenKind::Ident(sym) => match self.keyword_claim_key(sym) {
-                    Some("scan_inclusive") => ScanTotal::Inclusive,
-                    Some("scan_exclusive") => ScanTotal::Exclusive,
-                    _ => return Err(self.scan_total_error()),
-                },
-                _ => return Err(self.scan_total_error()),
+            let total = if self.current_is_scan_total("scan_inclusive") {
+                ScanTotal::Inclusive
+            } else if self.current_is_scan_total("scan_exclusive") {
+                ScanTotal::Exclusive
+            } else {
+                return Err(self.scan_total_error());
             };
             self.advance();
             total
@@ -2393,6 +2436,20 @@ impl Parser {
     /// Report the two reader spellings accepted after the scan-total introducer.
     fn scan_total_error(&self) -> ParseError {
         self.scan_expected_keyword_error(&["scan_inclusive", "scan_exclusive"])
+    }
+
+    /// Whether the word at the cursor spells the given scan-total identity.
+    ///
+    /// The scan-total words may share their spelling with the range words
+    /// (`inclusive` is both `usque` and `scan_inclusive`), and the reverse map
+    /// gives that spelling to the range word. Accept the scan key's pack surface
+    /// as well as its claim key so a shared spelling still fills this slot.
+    fn current_is_scan_total(&self, key: &str) -> bool {
+        let TokenKind::Ident(sym) = self.peek().kind else {
+            return false;
+        };
+        self.keyword_claim_key(sym) == Some(key)
+            || self.interner.resolve(sym) == self.keyword_surface(key).as_str()
     }
 
     /// Report the ascending/descending choices for an explicit scan-order clause.

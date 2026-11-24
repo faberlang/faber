@@ -2293,6 +2293,10 @@ mod membership_glyph_test;
 mod membership_retired_test;
 
 #[cfg(test)]
+#[path = "range_keyword_retired_test.rs"]
+mod range_keyword_retired_test;
+
+#[cfg(test)]
 #[path = "union_commune_test.rs"]
 mod union_commune_test;
 

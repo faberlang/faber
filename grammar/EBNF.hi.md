@@ -990,7 +990,7 @@ productions. It is not a second keyword authority.
 | Iteration | `सीमा` | range iteration |
 | Endpoints | `सेवा` | capability call |
 | Error | `पुष्टि` | assert |
-| Iteration | `पहले` | range until exclusive |
+| Iteration | `पहले` | range bound, exclusive (en `exclusive`) |
 | Grammar | `पर` | keyword literal derived from the production |
 | Expression | `argmax` | argmax reduction operator (en `argmax`) |
 | Expression | `argmin` | argmin reduction operator (en `argmin`) |
@@ -1129,7 +1129,7 @@ productions. It is not a second keyword authority.
 | Testing | `समय` | timeout |
 | JSON | `true` | JSON true |
 | Declarations | `प्रकार` | type alias |
-| Iteration | `तक` | range until inclusive |
+| Iteration | `तक` | range bound, inclusive (en `inclusive`) |
 | Params | `रूपमें` | as / alias |
 | Declarations | `चर` | mutable binding |
 | Async | `रुको_चर` | await-bind mutable |

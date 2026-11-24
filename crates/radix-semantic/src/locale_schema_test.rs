@@ -43,3 +43,59 @@ exemplars = ["example"]
         "initialization cycle: {cycle}"
     );
 }
+
+#[test]
+fn shared_range_word_and_scan_total_spelling_load_together() {
+    // `exclusive` is both the `ante` range word and the `scan_exclusive`
+    // total mode; `inclusive` is likewise `usque` and `scan_inclusive`.
+    LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "en-test"
+fallback = ["la"]
+
+[keywords]
+ante = "exclusive"
+scan_exclusive = "exclusive"
+usque = "inclusive"
+scan_inclusive = "inclusive"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect("a range word may repeat the scan-total spelling exactly");
+}
+
+#[test]
+fn shared_range_word_exception_requires_equal_canonicals() {
+    // The scan row may repeat the range word only when it is the same
+    // spelling; an alias that repeats the range word is still a duplicate.
+    let err = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "en-test"
+fallback = ["la"]
+
+[keywords]
+ante = "exclusive"
+scan_exclusive = { canonical = "other", aliases = ["exclusive"] }
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect_err("an unequal canonical does not sanction the duplicate");
+
+    let super::LocalePackLoadError::Validation(issues) = err else {
+        panic!("expected validation error");
+    };
+    assert!(
+        issues.contains(&super::LocalePackIssue::DuplicateSpelling {
+            spelling: "exclusive".to_string()
+        }),
+        "expected DuplicateSpelling for 'exclusive' in issues: {issues:?}"
+    );
+}

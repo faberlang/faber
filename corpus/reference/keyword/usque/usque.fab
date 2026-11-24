@@ -5,29 +5,31 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
 category = "range"
 canonical = true
-summary = "Creates an inclusive range with a Latin keyword."
-syntax = "<expression> usque <expression>"
+summary = "Creates an inclusive range with the English `inclusive` keyword."
+syntax = "<expression> inclusive <expression>"
 related = ["ante", "…"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# usque — Creates an inclusive range with a Latin keyword.
+# usque — Creates an inclusive range with the English `inclusive` keyword.
 # =============================================================================
 #
 # What this teaches:
-#   • Inclusive range — `ab <initium> usque <finis>` iterates including both endpoints
-#   • Range iteration — combining `itera` with `usque` for bounded loops
+#   • Inclusive range — `for range <initium> inclusive <finis>` iterates
+#     including both endpoints
+#   • Range iteration — combining `for range` with `inclusive` for bounded loops
 #
 # Common mistakes:
-#   • confusing usque (inclusive range bound) with dum (loop) or range (range type)
+#   • confusing `inclusive` (inclusive range bound) with the loop word or the
+#     range type
 #
 # See also: ante, …
 # =============================================================================
 
 # usque — inclusive upper bound for range iteration
 #
-# itera ab <initium> usque <finis> <binder> { … }   -- both endpoints included
+# for range <initium> inclusive <finis> <binder> { … }   -- both endpoints included
 #
 # GRAMMAR:
 #   iterStmt :← 'itera' 'ab' expr 'usque' expr binding block

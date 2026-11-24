@@ -110,12 +110,15 @@ ut = "as"
 # Convert-hint clause after a `↦` target (D11.9): `x ↦ u32 via Hex`; same word in en and la.
 via = "via"
 # Range and iteration
-ante = "before"
+ante = "exclusive"
 inter = "between"
 intra = "within"
 per = "step"
 ab = "range"
-usque = "until"
+usque = "inclusive"
+# Retired range words: accepted only to report `range_keyword_retired`.
+before = "before"
+until = "until"
 # Testing
 erratur = "expect_failure"
 fragilis = "flaky"
@@ -787,6 +790,10 @@ help = "compare with `≡` for `true` or `false`; use `is none` to test for null
 [diagnostics.PARSE001.issues.membership_keyword_retired]
 message = "`{keyword}` is a retired membership operator; membership is spelled `{glyph}`"
 help = "write `{glyph}` (or `∉` to negate) between the element and the collection or range"
+
+[diagnostics.PARSE001.issues.range_keyword_retired]
+message = "`{keyword}` is a retired range operator; write `{replacement}`"
+help = "write `{replacement}` as the range operator"
 
 [diagnostics.PARSE001.issues.equality_non_missing_est]
 message = "expected '{est}' after '{non}' in equality expression"

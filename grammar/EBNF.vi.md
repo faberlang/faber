@@ -990,7 +990,7 @@ productions. It is not a second keyword authority.
 | Iteration | `khoảng` | range iteration |
 | Endpoints | `gọi` | capability call |
 | Error | `khẳng_định` | assert |
-| Iteration | `trước` | range until exclusive |
+| Iteration | `trước` | range bound, exclusive (en `exclusive`) |
 | Grammar | `tại` | keyword literal derived from the production |
 | Expression | `argmax` | argmax reduction operator (en `argmax`) |
 | Expression | `argmin` | argmin reduction operator (en `argmin`) |
@@ -1129,7 +1129,7 @@ productions. It is not a second keyword authority.
 | Testing | `thời_gian` | timeout |
 | JSON | `true` | JSON true |
 | Declarations | `kiểu_tên` | type alias |
-| Iteration | `tới` | range until inclusive |
+| Iteration | `tới` | range bound, inclusive (en `inclusive`) |
 | Params | `như` | as / alias |
 | Declarations | `biến` | mutable binding |
 | Async | `đợi_biến` | await-bind mutable |

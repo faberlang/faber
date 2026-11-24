@@ -941,6 +941,23 @@ fn build_keyword_latin_key_by_spelling(
             map.insert(alias.nfkc().collect::<String>(), binding.key.clone());
         }
     }
+    // A range word and a scan-total word may share one spelling (`exclusive`
+    // is both `ante` and `scan_exclusive`). The range word owns that spelling,
+    // so the range parser sees the operator it expects; the scan-total slot
+    // accepts the same pack surface by identity instead of relying on which
+    // row the reverse map happened to visit last.
+    for range_key in ["ante", "usque"] {
+        let Some(binding) = keywords.get(range_key) else {
+            continue;
+        };
+        map.insert(
+            binding.canonical.nfkc().collect::<String>(),
+            binding.key.clone(),
+        );
+        for alias in &binding.aliases {
+            map.insert(alias.nfkc().collect::<String>(), binding.key.clone());
+        }
+    }
     map
 }
 
@@ -2683,7 +2700,9 @@ fn validate_exemplar_paths(base_dir: &Path, llm: &LlmArtifacts) -> Vec<LocalePac
 /// Accumulate raw spelling duplicates separately for keywords and types.
 ///
 /// The shared writable-cell keyword exception below skips the entire `in` row,
-/// including aliases, when its canonical equals the `varia` canonical.
+/// including aliases, when its canonical equals the `varia` canonical. The
+/// shared range-word exception skips the scan-total rows the same way when
+/// their canonicals equal the `ante` / `usque` canonicals.
 fn validate_unique_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
     // Keyword and type contexts may legitimately share a spelling, so
     // uniqueness is per section, not across the whole pack. These checks use
@@ -2692,14 +2711,26 @@ fn validate_unique_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackIssue
     // `varia` (writable local) and `in` (writable parameter) are one binding
     // cell: a pack spells both with one word, so the shared spelling is the
     // single sanctioned duplicate.
-    let shared_cell_word = match (pack.keywords.get("varia"), pack.keywords.get("in")) {
-        (Some(local), Some(parameter)) if local.canonical == parameter.canonical => {
-            Some(parameter.canonical.clone())
+    let mut sanctioned_shared_spellings = BTreeSet::new();
+    if let (Some(local), Some(parameter)) = (pack.keywords.get("varia"), pack.keywords.get("in")) {
+        if local.canonical == parameter.canonical {
+            sanctioned_shared_spellings.insert("in");
         }
-        _ => None,
-    };
+    }
+    // `ante` / `usque` and the scan-total modes may share their surface words
+    // (`0 exclusive 3` and `scan via sum total exclusive from xs`). The scan
+    // row is sanctioned only when it repeats the range word exactly.
+    for (range_key, scan_key) in [("ante", "scan_exclusive"), ("usque", "scan_inclusive")] {
+        if let (Some(range), Some(scan)) =
+            (pack.keywords.get(range_key), pack.keywords.get(scan_key))
+        {
+            if range.canonical == scan.canonical {
+                sanctioned_shared_spellings.insert(scan_key);
+            }
+        }
+    }
     for (latin, binding) in &pack.keywords {
-        if latin == "in" && shared_cell_word.as_deref() == Some(binding.canonical.as_str()) {
+        if sanctioned_shared_spellings.contains(latin.as_str()) {
             continue;
         }
         insert_spelling(&mut keyword_spellings, &binding.canonical, issues);

@@ -186,6 +186,13 @@ pub enum KeywordOwner {
     /// spelling); elsewhere they are ordinary identifiers.
     RetiredMembership,
 
+    /// Retired range-operator spelling in range position (`before` / `until`).
+    ///
+    /// The words stay recognized only so the parser can answer them with the
+    /// migration diagnostic `range_keyword_retired`; elsewhere they are ordinary
+    /// identifiers.
+    RetiredRangeOperator,
+
     /// Statement-initial transfer keyword (`tacet`).
     StatementIntroducer,
 
@@ -422,6 +429,7 @@ const CONTROL_FLOW: &[KeywordOwner] = &[KeywordOwner::ControlFlow];
 const EXPRESSION_INTRODUCER: &[KeywordOwner] = &[KeywordOwner::ExpressionIntroducer];
 const RANGE_OPERATOR: &[KeywordOwner] = &[KeywordOwner::RangeOperator];
 const RETIRED_MEMBERSHIP: &[KeywordOwner] = &[KeywordOwner::RetiredMembership];
+const RETIRED_RANGE_OPERATOR: &[KeywordOwner] = &[KeywordOwner::RetiredRangeOperator];
 const STATEMENT_INTRODUCER: &[KeywordOwner] = &[KeywordOwner::StatementIntroducer];
 const DECLARATION_MARKER: &[KeywordOwner] = &[KeywordOwner::DeclarationMarker];
 const REDUCTION_HEAD: &[KeywordOwner] = &[KeywordOwner::ReductionHead];
@@ -1329,6 +1337,15 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(RANGE_OPERATOR),
         category: KeywordKind::Range,
     },
+    // `before` is a retired range operator (`ante` replaced it). Tokenless: the
+    // parser claims it only in range-operator position, to emit the migration
+    // diagnostic; everywhere else the spelling is an ordinary identifier.
+    KeywordSpec {
+        text: "before",
+        token_kind: None,
+        scope: KeywordScope::Contextual(RETIRED_RANGE_OPERATOR),
+        category: KeywordKind::Range,
+    },
     // `inter` is a retired membership operator (`∈` replaced it). Tokenless: the
     // parser claims it only in operator position, to emit the migration
     // diagnostic; everywhere else the spelling is an ordinary identifier.
@@ -1351,6 +1368,15 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "per",
         token_kind: Some(TokenKind::Per),
         scope: KeywordScope::Contextual(RANGE_OPERATOR),
+        category: KeywordKind::Range,
+    },
+    // `until` is a retired range operator (`usque` replaced it). Tokenless: the
+    // parser claims it only in range-operator position, to emit the migration
+    // diagnostic; everywhere else the spelling is an ordinary identifier.
+    KeywordSpec {
+        text: "until",
+        token_kind: None,
+        scope: KeywordScope::Contextual(RETIRED_RANGE_OPERATOR),
         category: KeywordKind::Range,
     },
     KeywordSpec {
@@ -1825,6 +1851,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::ExpressionIntroducer
         | KeywordOwner::RangeOperator
         | KeywordOwner::RetiredMembership
+        | KeywordOwner::RetiredRangeOperator
         | KeywordOwner::StatementIntroducer
         | KeywordOwner::DeclarationMarker
         | KeywordOwner::FacModifier

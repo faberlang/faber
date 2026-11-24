@@ -990,7 +990,7 @@ productions. It is not a second keyword authority.
 | Iteration | `نطاق` | range iteration |
 | Endpoints | `اتصل` | capability call |
 | Error | `أكد` | assert |
-| Iteration | `قبل` | range until exclusive |
+| Iteration | `قبل` | range bound, exclusive (en `exclusive`) |
 | Grammar | `عند` | keyword literal derived from the production |
 | Expression | `فهرس_الأكبر` | argmax reduction operator (en `argmax`) |
 | Expression | `فهرس_الأصغر` | argmin reduction operator (en `argmin`) |
@@ -1129,7 +1129,7 @@ productions. It is not a second keyword authority.
 | Testing | `زمني` | timeout |
 | JSON | `true` | JSON true |
 | Declarations | `نمط` | type alias |
-| Iteration | `حتى` | range until inclusive |
+| Iteration | `حتى` | range bound, inclusive (en `inclusive`) |
 | Params | `كـ` | as / alias |
 | Declarations | `متغير` | mutable binding |
 | Async | `انتظر_متغير` | await-bind mutable |

@@ -990,7 +990,7 @@ productions. It is not a second keyword authority.
 | Iteration | `ช่วง` | range iteration |
 | Endpoints | `ถึง` | capability call |
 | Error | `ยืนยัน` | assert |
-| Iteration | `ก่อน` | range until exclusive |
+| Iteration | `ก่อน` | range bound, exclusive (en `exclusive`) |
 | Grammar | `ที่` | keyword literal derived from the production |
 | Expression | `ดัชนีค่าสูงสุด` | argmax reduction operator (en `argmax`) |
 | Expression | `ดัชนีค่าต่ําสุด` | argmin reduction operator (en `argmin`) |
@@ -1129,7 +1129,7 @@ productions. It is not a second keyword authority.
 | Testing | `เวลา` | timeout |
 | JSON | `true` | JSON true |
 | Declarations | `ชนิดนามแฝง` | type alias |
-| Iteration | `จนถึง` | range until inclusive |
+| Iteration | `จนถึง` | range bound, inclusive (en `inclusive`) |
 | Params | `ในชื่อ` | as / alias |
 | Declarations | `แปร` | mutable binding |
 | Async | `รอแปร` | await-bind mutable |

@@ -990,7 +990,7 @@ productions. It is not a second keyword authority.
 | Iteration | `范围` | range iteration |
 | Endpoints | `调用` | capability call |
 | Error | `断言` | assert |
-| Iteration | `迄` | range until exclusive |
+| Iteration | `迄` | range bound, exclusive (en `exclusive`) |
 | Grammar | `在` | keyword literal derived from the production |
 | Expression | `最大值索引` | argmax reduction operator (en `argmax`) |
 | Expression | `最小值索引` | argmin reduction operator (en `argmin`) |
@@ -1129,7 +1129,7 @@ productions. It is not a second keyword authority.
 | Testing | `时限` | timeout |
 | JSON | `true` | JSON true |
 | Declarations | `类型` | type alias |
-| Iteration | `到` | range until inclusive |
+| Iteration | `到` | range bound, inclusive (en `inclusive`) |
 | Params | `作为` | as / alias |
 | Declarations | `变量` | mutable binding |
 | Async | `等变` | await-bind mutable |

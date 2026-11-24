@@ -86,6 +86,20 @@ pub(super) const SEALED_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] = &[
     ("en", "figendum"),
     ("en", "variandum"),
     ("en", "reddet"),
+    ("la", "before"),
+    ("la", "until"),
+    ("ar", "before"),
+    ("ar", "until"),
+    ("hi", "before"),
+    ("hi", "until"),
+    ("th-TH", "before"),
+    ("th-TH", "until"),
+    ("vi", "before"),
+    ("vi", "until"),
+    ("zh-Hans", "before"),
+    ("zh-Hans", "until"),
+    ("zh-Hant", "before"),
+    ("zh-Hant", "until"),
 ];
 
 /// Installed packs own the batch modifier spelling as part of the sealed keyword surface.
@@ -2051,8 +2065,8 @@ fn installed_packs_resolve_batch_g_keyword_surfaces() {
         ("within", "intra"),
         ("between", "inter"),
         ("step", "per"),
-        ("until", "usque"),
-        ("before", "ante"),
+        ("inclusive", "usque"),
+        ("exclusive", "ante"),
         ("pass", "tacet"),
     ] {
         assert_eq!(
