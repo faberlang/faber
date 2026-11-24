@@ -2788,6 +2788,10 @@ help = "use the MIR runner, the Rust target or the Faber source emitter until th
 message = "the {leaf} leaf is not supported on this target"
 help = "use rust or the MIR runner, or drop the {route} call"
 
+[diagnostics.SEM010.issues.network_server_route_refused_by_policy]
+message = "the network server route {route} is refused by policy on this target"
+help = "use a client route; server networking operations are not available on this target"
+
 [diagnostics.SEM010.issues.sort_source_unordered]
 message = "the elements have no natural order to sort by"
 help = "give the sort a body that returns an orderable key, such as a number, text or bool"
