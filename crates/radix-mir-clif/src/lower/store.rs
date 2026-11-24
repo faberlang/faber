@@ -1320,6 +1320,7 @@ impl FunctionLower<'_, '_> {
     /// Apply a witness-ended range to a store from its run-time inclusive ends.
     ///
     /// An empty witness (`hi < lo`) traps under every policy before a modulus or clamp runs.
+    #[allow(clippy::too_many_arguments)] // WHY: site, policy, width, carrier and both range ends stay explicit
     fn witness_int_store(
         &mut self,
         site: &radix_hir::HirStoreSite,
