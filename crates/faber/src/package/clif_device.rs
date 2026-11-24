@@ -46,8 +46,8 @@ use radix_mir_values::tensor_edge::{
 };
 use radix_mir_values::value::TensorValue;
 use radix_mir_values::{
-    DenseDecodeError, Value, decode_dense_tensor, recoverable_shape_expression_value,
-    tensor_value_filled, tensor_value_kind,
+    DenseDecodeError, Value, decode_dense_tensor, exact_f64_sum,
+    recoverable_shape_expression_value, tensor_value_filled, tensor_value_kind,
 };
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
@@ -3078,6 +3078,17 @@ unsafe extern "C" fn tensor_sum(arena: *const Arena, handle: i64, kind: i64) -> 
     with_bridge(arena, |state| {
         let tensor = lookup_tensor(arena, state, handle);
         let borrow = tensor.borrow();
+        // Dense row-major float backings sum their plain binary64 series directly; every
+        // other layout, and every declined read, keeps the boxed path unchanged.
+        if matches!(kind, DenseKind::F32 | DenseKind::F64) {
+            if let Some(count) = borrow.logical_len() {
+                if let Some(values) = borrow.float_prefix(count) {
+                    let total =
+                        exact_f64_sum(&values).unwrap_or_else(|error| trap(arena, &error.message));
+                    return i64::from_ne_bytes(total.to_bits().to_ne_bytes());
+                }
+            }
+        }
         let Some(values) = borrow.logical_values() else {
             match borrow.take_residency_error() {
                 Some(error) => fail_run(arena, state, &error),
@@ -3855,6 +3866,11 @@ unsafe extern "C" fn tensor_method(
     let arena = unsafe { &*arena };
     with_bridge(arena, |state| {
         collect_if_due(arena, state, &[left_bits, right_bits]);
+        if let Some(handle) = dense_float_method(
+            arena, state, op, left_tag, left_bits, right_tag, right_bits, kind,
+        ) {
+            return handle;
+        }
         let left = lift_operand(arena, state, left_tag, left_bits);
         let right = if op == 5 {
             LiftOperand::Scalar(Value::Float(0.0))
@@ -3903,6 +3919,123 @@ unsafe extern "C" fn tensor_method(
             Err(error) => trap(arena, &error.message),
         }
     })
+}
+
+/// One fast-path operand series: a borrowed tensor prefix or one broadcast scalar.
+enum DenseFloatSeries {
+    Tensor(Vec<f64>),
+    Scalar(f64),
+}
+
+impl DenseFloatSeries {
+    fn read(&self, index: usize) -> f64 {
+        match self {
+            Self::Tensor(values) => values[index],
+            Self::Scalar(value) => *value,
+        }
+    }
+}
+
+/// The dense-float form of [`tensor_method`]: read each tensor operand's row-major float
+/// prefix directly ([`TensorValue::float_prefix`]), apply the operator elementwise in
+/// binary64, and store the result as typed dense storage — no boxed carriers cross the
+/// bridge. The stored values, traps, and result carrier are exactly what the boxed path
+/// produces: binary64 keeps the computed bits, binary32 narrows each result through
+/// [`narrow_f64`] as [`lift_result_value`] does. `None` declines anything else — rank
+/// broadcasts, shape mismatches, non-float, boxed, deferred, or short backings, failed
+/// synchronizations, or unrepresentable shapes — and the caller keeps its boxed path, so
+/// every such run behaves exactly as before.
+fn dense_float_method(
+    arena: &Arena,
+    state: &mut BridgeState,
+    op: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+    kind: i64,
+) -> Option<i64> {
+    let result_kind = match kind {
+        x if x == device::DENSE_KIND_F64 => DenseKind::F64,
+        x if x == device::DENSE_KIND_F32 => DenseKind::F32,
+        _ => return None,
+    };
+    if !matches!(op, 0..=3 | 5) {
+        return None;
+    }
+    let tensor_tag = abi::TAG_TENSOR as i32;
+    let left_tensor = (left_tag == tensor_tag).then(|| lookup_tensor(arena, state, left_bits));
+    // Negation carries a dummy scalar right operand; no tensor is lifted for it.
+    let right_tensor = if op == 5 {
+        None
+    } else {
+        (right_tag == tensor_tag).then(|| lookup_tensor(arena, state, right_bits))
+    };
+    let shape = match (&left_tensor, &right_tensor) {
+        (Some(left), Some(right)) => {
+            let left_shape = left.borrow().shape.clone();
+            let right_shape = right.borrow().shape.clone();
+            if left_shape != right_shape {
+                // The boxed path decides between the rank broadcast and the mismatch trap.
+                return None;
+            }
+            left_shape
+        }
+        (Some(left), None) => left.borrow().shape.clone(),
+        (None, Some(right)) => right.borrow().shape.clone(),
+        (None, None) => return None,
+    };
+    let count = tensor_shape_element_count(&shape)?;
+    let left = match &left_tensor {
+        Some(tensor) => DenseFloatSeries::Tensor(tensor.borrow().float_prefix(count)?),
+        None => DenseFloatSeries::Scalar(value_as_float(
+            arena,
+            &cell_value(arena, state, left_tag, left_bits),
+        )),
+    };
+    let right = match (&right_tensor, op) {
+        (Some(tensor), _) => DenseFloatSeries::Tensor(tensor.borrow().float_prefix(count)?),
+        (None, 5) => DenseFloatSeries::Scalar(0.0),
+        (None, _) => DenseFloatSeries::Scalar(value_as_float(
+            arena,
+            &cell_value(arena, state, right_tag, right_bits),
+        )),
+    };
+    let mut data = Vec::with_capacity(count);
+    match op {
+        0 => {
+            for index in 0..count {
+                data.push(left.read(index) + right.read(index));
+            }
+        }
+        1 => {
+            for index in 0..count {
+                data.push(left.read(index) - right.read(index));
+            }
+        }
+        2 => {
+            for index in 0..count {
+                data.push(left.read(index) * right.read(index));
+            }
+        }
+        3 => {
+            for index in 0..count {
+                data.push(left.read(index) / right.read(index));
+            }
+        }
+        _ => {
+            for index in 0..count {
+                data.push(-left.read(index));
+            }
+        }
+    }
+    let storage = match result_kind {
+        DenseKind::F64 => DenseStorage::F64(data),
+        DenseKind::F32 => DenseStorage::F32(data.into_iter().map(narrow_f64).collect()),
+        _ => return None,
+    };
+    let tensor = TensorValue::try_contiguous_typed(storage, shape)?;
+    Some(tensor_handle(state, &Rc::new(RefCell::new(tensor))))
 }
 
 /// Apply one floating operator to all cells after selecting it once for the whole lift.
