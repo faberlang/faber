@@ -91,19 +91,46 @@ pub use jit::{JitProgram, lower_program, lower_program_jit, lower_program_jit_va
 pub struct Decline {
     /// Unsupported shape or Cranelift error text, not a stable diagnostic code.
     pub shape: String,
+    /// Named not-yet construct as `clif_<construct>_not_yet`; `None` for an unnamed late
+    /// failure, which the emitter reports under [`crate::capability::SLUG_CLIF_SUBSET`].
+    pub slug: Option<&'static str>,
 }
+
+/// Build a named not-yet refusal from its construct name.
+///
+/// The literal construct keeps the slug `&'static str` while the shape stays owned display text.
+#[allow(unused_macros)]
+macro_rules! decline_not_yet {
+    ($construct:literal, $shape:expr) => {
+        $crate::lower::Decline::not_yet_named(concat!("clif_", $construct, "_not_yet"), $shape)
+    };
+}
+#[cfg_attr(not(test), allow(unused_imports))]
+pub(crate) use decline_not_yet;
 
 impl Decline {
     /// Construct a refusal; do not emit diagnostics.
     pub(crate) fn new(shape: impl Into<String>) -> Self {
         Self {
             shape: shape.into(),
+            slug: None,
         }
     }
 
     /// A valid feature this host has not implemented yet; do not emit diagnostics.
     pub(crate) fn not_yet(shape: impl Into<String>) -> Self {
         Self::new(shape)
+    }
+
+    /// A valid feature this host has not implemented yet, carrying its
+    /// `clif_<construct>_not_yet` slug so the emitter reports the construct rather than the
+    /// unnamed subset category.
+    #[allow(dead_code)]
+    pub(crate) fn not_yet_named(slug: &'static str, shape: impl Into<String>) -> Self {
+        Self {
+            shape: shape.into(),
+            slug: Some(slug),
+        }
     }
 }
 

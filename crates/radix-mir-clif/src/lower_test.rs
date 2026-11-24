@@ -356,6 +356,17 @@ fn mutable_u64_parameter_with_large_unsigned_assignment_declines_cleanly() {
     assert_eq!(error.category, "clif-subset");
 }
 
+/// A named not-yet decline carries its construct slug; an unnamed one carries none.
+#[test]
+fn named_not_yet_decline_carries_its_construct_slug() {
+    let named = crate::lower::decline_not_yet!("sized_numeric", "sized numeric value");
+    assert_eq!(named.shape, "sized numeric value");
+    assert_eq!(named.slug, Some("clif_sized_numeric_not_yet"));
+
+    let unnamed = crate::lower::Decline::not_yet("late failure");
+    assert_eq!(unnamed.slug, None);
+}
+
 /// A never-typed storage slot has no physical value. A projection from a tuple element of
 /// that type yields the runtime cell but a unit representation, so assigning it must drop the
 /// store rather than define the slot's dummy unit variable with the cell's `i64` carrier, which

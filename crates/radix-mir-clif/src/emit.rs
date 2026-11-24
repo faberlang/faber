@@ -31,7 +31,8 @@ use crate::capability::{
     DeviceRoute, SLUG_CLIF_SUBSET, classify_clif_reachable, classify_clif_reachable_for_object,
 };
 use crate::lower::{
-    JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit, lower_program_jit_value,
+    Decline, JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit,
+    lower_program_jit_value,
 };
 
 /// Owned relocatable object for the compiler process's host triple, not a linked executable.
@@ -51,7 +52,8 @@ pub struct ClifObject {
 ///
 /// A pre-pass refusal uses the first gap for `category` and `shape`; `detail` joins distinct
 /// shape strings in first-occurrence order. Repeated gaps remain in the classifier's result
-/// but appear only once here. A late lowering/Cranelift failure uses the subset category and
+/// but appear only once here. A late lowering/Cranelift failure uses its own named
+/// `clif_<construct>_not_yet` slug, or the subset category when it carries none, and
 /// repeats its single description in `shape` and `detail`. There is no source span or full gap
 /// list in this carrier; `shape` and `detail` are descriptions, not a machine-readable gap list.
 /// Constructing this public struct directly does not enforce the emitter's field conventions.
@@ -59,7 +61,7 @@ pub struct ClifObject {
 pub struct ClifError {
     /// Human-readable summary for the driver; not a localized diagnostic or stable error code.
     pub message: String,
-    /// First capability gap's slug, or `clif-subset` for a late failure.
+    /// First capability gap's slug, or the late decline's slug (default `clif-subset`).
     pub category: String,
     /// First capability gap's shape, or the single late-failure description.
     pub shape: String,
@@ -94,14 +96,16 @@ impl ClifError {
         }
     }
 
-    /// Wrap a late description in the subset category because the lowerer carries no category.
+    /// Wrap a late description in the decline's own named slug, or the subset category when the
+    /// lowerer carried none.
     ///
     /// Dependency errors use this path too, so the subset slug alone does not imply
     /// unsupported MIR.
-    fn late_decline(shape: &str) -> Self {
+    fn late_decline(decline: &Decline) -> Self {
+        let shape = decline.shape.as_str();
         Self {
             message: format!("clif target declines: {shape}; gaps: {shape}"),
-            category: SLUG_CLIF_SUBSET.to_owned(),
+            category: decline.slug.unwrap_or(SLUG_CLIF_SUBSET).to_owned(),
             shape: shape.to_owned(),
             detail: shape.to_owned(),
         }
@@ -450,7 +454,7 @@ fn emit_jit_inner(
         cli_help: None,
         device,
     };
-    lower_program_jit(&input, runtime).map_err(|decline| ClifError::late_decline(&decline.shape))
+    lower_program_jit(&input, runtime).map_err(|decline| ClifError::late_decline(&decline))
 }
 
 /// The late-decline shape of a value entry that returns no value (a unit result).
@@ -490,8 +494,7 @@ pub fn emit_jit_value(
         cli_help: None,
         device: None,
     };
-    lower_program_jit_value(&input, runtime)
-        .map_err(|decline| ClifError::late_decline(&decline.shape))
+    lower_program_jit_value(&input, runtime).map_err(|decline| ClifError::late_decline(&decline))
 }
 
 /// Give `ty` an optional representation in the lowering-owned table when needed.
@@ -772,14 +775,28 @@ pub fn emit_program_with_cli_help(
     };
     lower_program(&input)
         .map(|bytes| ClifObject { bytes })
-        .map_err(|decline| ClifError::late_decline(&decline.shape))
+        .map_err(|decline| ClifError::late_decline(&decline))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{admits_none, optional_of};
+    use super::{ClifError, admits_none, optional_of};
+    use crate::lower::decline_not_yet;
     use radix_mir::MirType;
     use radix_types::{Primitive, Type, TypeTable};
+
+    /// A named late decline keeps its construct slug; an unnamed one falls back to the subset.
+    #[test]
+    fn late_decline_uses_the_named_slug_or_the_subset_fallback() {
+        let named = decline_not_yet!("sized_numeric", "sized numeric value");
+        let error = ClifError::late_decline(&named);
+        assert_eq!(error.category, "clif_sized_numeric_not_yet");
+        assert_eq!(error.shape, "sized numeric value");
+
+        let unnamed = crate::lower::Decline::not_yet("late failure");
+        let error = ClifError::late_decline(&unnamed);
+        assert_eq!(error.category, crate::capability::SLUG_CLIF_SUBSET);
+    }
 
     /// Pin semantic type widening and reuse, without asserting native layout or execution.
     #[test]

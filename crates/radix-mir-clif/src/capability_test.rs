@@ -2,7 +2,7 @@
 //! (goal `radix-mir-clif`, unit C2).
 
 use crate::capability::{
-    SLUG_CLIF_POLICY, SLUG_CLIF_SUBSET, classify_with_interner, classify_with_types,
+    SLUG_CLIF_POLICY, classify_with_interner, classify_with_types, gap_constructor_slugs,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::*;
@@ -218,7 +218,56 @@ fn letter_is_capable_and_a_map_of_letters_names_gap() {
     let gaps = verdict.gaps();
     assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
     assert_eq!(gaps[0].shape(), "character in a map");
-    assert_eq!(gaps[0].slug(), SLUG_CLIF_SUBSET);
+    assert_eq!(gaps[0].slug(), "clif_character_in_map_not_yet");
+}
+
+/// A pre-pass not-yet refusal names its construct, while a device value stays a policy refusal.
+#[test]
+fn not_yet_gaps_carry_their_construct_slug_and_device_shapes_stay_policy() {
+    let mut types = TypeTable::new();
+    let sized =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::D64)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let shape = |local_ty: MirType| {
+        single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, local_ty)],
+            temps: Vec::new(),
+            statements: Vec::new(),
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        })
+    };
+
+    let verdict = classify_with_types(&shape(sized), &types);
+    let gaps = verdict.gaps();
+    assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
+    assert_eq!(gaps[0].shape(), "sized numeric value");
+    assert_eq!(gaps[0].slug(), "clif_sized_numeric_not_yet");
+
+    let rows = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let tensor =
+        MirType::semantic(types.intern(Type::Tensor(types.primitive(Primitive::Fractus), rows)));
+    let verdict = classify_with_types(&shape(tensor), &types);
+    let gaps = verdict.gaps();
+    assert_eq!(gaps.len(), 1, "one device gap expected: {gaps:?}");
+    assert_eq!(gaps[0].slug(), SLUG_CLIF_POLICY);
+}
+
+/// The not-yet constructor is the only one whose slug ends in `_not_yet`.
+#[test]
+fn gap_construct_slugs_follow_the_not_yet_convention() {
+    for (construct, slug) in gap_constructor_slugs() {
+        if construct == "not_yet" {
+            assert_eq!(slug, "clif_construct_not_yet");
+            assert!(slug.ends_with("_not_yet"), "{construct}: {slug}");
+        } else {
+            assert!(!slug.ends_with("_not_yet"), "{construct}: {slug}");
+        }
+    }
 }
 
 #[test]
@@ -1893,7 +1942,7 @@ fn received_frame_is_inside_the_subset() {
     let gaps = verdict.gaps();
     assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
     assert_eq!(gaps[0].shape(), "runtime call Sermo(ResourceId)");
-    assert_eq!(gaps[0].slug(), SLUG_CLIF_SUBSET);
+    assert_eq!(gaps[0].slug(), "clif_runtime_call_not_yet");
 }
 
 #[test]

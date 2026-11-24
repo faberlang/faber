@@ -786,7 +786,9 @@ fn clif_jit_host_tensor_emission_refusal(
         shape if shape.contains("TensorMean") => Some("TensorMean"),
         _ => None,
     };
-    if error.category == "clif-subset"
+    let named_not_yet = error.category == radix_mir_clif::capability::SLUG_CLIF_SUBSET
+        || (error.category.starts_with("clif_") && error.category.ends_with("_not_yet"));
+    if named_not_yet
         && let Some(method_shape) = method_shape
         && let Some(diagnostic) =
             clif_jit_tensor_method_diagnostic(input, validated, Some(method_shape))

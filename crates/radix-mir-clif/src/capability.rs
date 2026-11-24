@@ -43,8 +43,8 @@ use radix_mir::{
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
 
-/// Diagnostic category for MIR shapes not implemented by the CLIF lowering.
-/// Used for structural subset gaps and for later emission failures lacking a richer category.
+/// Diagnostic category for late emission failures that name no construct of their own.
+/// A pre-pass subset gap carries its own `clif_<construct>_not_yet` slug instead.
 /// This is a diagnostic slug, not a list of supported features or a MIR validation error.
 pub const SLUG_CLIF_SUBSET: &str = "clif-subset";
 /// Diagnostic category for shapes excluded by target policy, such as device operations.
@@ -73,10 +73,23 @@ pub struct DeviceRoute {
     pub declined: FxHashMap<MirFunctionId, String>,
 }
 
+/// Name a not-yet construct by its `clif_<construct>_not_yet` slug.
+///
+/// The construct is a literal so the slug stays `&'static str`; the shape remains owned
+/// display text for the driver diagnostics and focused rejection fixtures.
+macro_rules! gap_not_yet {
+    ($construct:literal, $shape:expr) => {
+        Gap::Subset {
+            slug: concat!("clif_", $construct, "_not_yet"),
+            shape: $shape.into(),
+        }
+    };
+}
+
 /// Internal classification of a diagnostic shape before assigning its public gap category.
 enum Gap {
     /// No native implementation for this otherwise representable construct.
-    Subset(String),
+    Subset { slug: &'static str, shape: String },
     /// A target-policy exclusion, rather than an implementation to attempt.
     Policy(String),
     /// A semantic/layout fact needed to select a representation is unresolved.
@@ -86,18 +99,10 @@ enum Gap {
 }
 
 impl Gap {
-    /// A valid construct this host has not implemented yet.
-    fn not_yet(shape: impl Into<String>) -> Self {
-        Self::Subset(shape.into())
-    }
-
     /// Keep category selection centralized so the same shape has the same diagnostic slug.
     fn into_capability_gap(self) -> CapabilityGap {
         match self {
-            Self::Subset(shape) => CapabilityGap::UnsupportedMirShape {
-                shape,
-                slug: SLUG_CLIF_SUBSET,
-            },
+            Self::Subset { slug, shape } => CapabilityGap::UnsupportedMirShape { shape, slug },
             Self::Policy(shape) => CapabilityGap::TargetPolicyRejection {
                 shape,
                 slug: SLUG_CLIF_POLICY,
@@ -112,6 +117,23 @@ impl Gap {
             },
         }
     }
+}
+
+/// The four gap constructors with their resulting slugs, for the convention guard in
+/// `capability_test`. A not-yet construct must carry `clif_<construct>_not_yet`; the policy,
+/// layout and ABI constructors keep their own fixed slugs.
+#[cfg(test)]
+pub(crate) fn gap_constructor_slugs() -> Vec<(&'static str, &'static str)> {
+    let not_yet = gap_not_yet!("construct", "shape").into_capability_gap();
+    let policy = Gap::Policy("shape".to_owned()).into_capability_gap();
+    let layout = Gap::Layout("shape".to_owned()).into_capability_gap();
+    let abi = Gap::Abi("shape".to_owned()).into_capability_gap();
+    vec![
+        ("not_yet", not_yet.slug()),
+        ("policy", policy.slug()),
+        ("layout", layout.slug()),
+        ("abi", abi.slug()),
+    ]
 }
 
 /// Consuming MIR visitor that accumulates known CLIF capability gaps.
@@ -633,14 +655,14 @@ impl<'a> ClifCapability<'a> {
             | Type::Interface(_) => None,
             Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => None,
             Type::PolicyFloat(_, width) if width.is_float() => None,
-            Type::SizedNumeric(..) => Some(Gap::not_yet("sized numeric value".to_owned())),
-            Type::PolicyFloat(..) => Some(Gap::not_yet("policy float value".to_owned())),
+            Type::SizedNumeric(..) => Some(gap_not_yet!("sized_numeric", "sized numeric value")),
+            Type::PolicyFloat(..) => Some(gap_not_yet!("policy_float", "policy float value")),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
                 // Lowering needs an already interned b8 identity for its list carrier;
                 // classification cannot extend the borrowed semantic arena to create one.
                 crate::lower::byte_element(self.types)
                     .is_none()
-                    .then(|| Gap::not_yet("byte buffer value".to_owned()))
+                    .then(|| gap_not_yet!("byte_buffer", "byte buffer value"))
             }
             // An unbounded queue is the list carrier; its drain accessors reuse the list entries.
             // The vector arm below computes the same gap but belongs to the tensor family, so
@@ -658,7 +680,7 @@ impl<'a> ClifCapability<'a> {
             Type::Map(key, value) | Type::Ledger(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)
-                    .then(|| Gap::not_yet("character in a set".to_owned()))
+                    .then(|| gap_not_yet!("character_in_set", "character in a set"))
             }),
             Type::Record(fields) => fields
                 .values()
@@ -669,9 +691,9 @@ impl<'a> ClifCapability<'a> {
             Type::Union(members) => members
                 .iter()
                 .find_map(|member| self.union_member_gap(*member)),
-            Type::Intersection(_) => Some(Gap::not_yet("union value".to_owned())),
+            Type::Intersection(_) => Some(gap_not_yet!("union", "union value")),
             Type::Option(inner) => match self.types.get(*inner) {
-                Type::Option(_) => Some(Gap::not_yet("optional value".to_owned())),
+                Type::Option(_) => Some(gap_not_yet!("optional", "optional value")),
                 _ => self.type_gap(MirType::semantic(*inner)),
             },
             Type::Func(sig) => self.function_type_gap(sig),
@@ -688,8 +710,9 @@ impl<'a> ClifCapability<'a> {
             }
             // A witness-ended range needs a run-time range check the host backend does not
             // generate yet; decline by name rather than carrying the bare width.
-            Type::WitnessRangedInt { .. } => Some(Gap::not_yet(
-                "witness-ended ranged integer store".to_owned(),
+            Type::WitnessRangedInt { .. } => Some(gap_not_yet!(
+                "witness_ranged_int",
+                "witness-ended ranged integer store"
             )),
             Type::RangedInt { width, lo, hi, .. }
                 if width.integer_range().is_some()
@@ -703,20 +726,23 @@ impl<'a> ClifCapability<'a> {
             {
                 None
             }
-            Type::ModularWord(_) => Some(Gap::not_yet("wrapping value".to_owned())),
-            Type::SaturatingWord(_) => Some(Gap::not_yet("saturating value".to_owned())),
-            Type::PromissumFailable(_, _) => Some(Gap::not_yet("async value".to_owned())),
+            Type::ModularWord(_) => Some(gap_not_yet!("wrapping", "wrapping value")),
+            Type::SaturatingWord(_) => Some(gap_not_yet!("saturating", "saturating value")),
+            Type::PromissumFailable(_, _) => Some(gap_not_yet!("async_value", "async value")),
             Type::Intervallum(element, _) => (!matches!(
                 self.types.get(*element),
                 Type::Primitive(Primitive::Numerus)
             ))
-            .then(|| Gap::not_yet("interval value".to_owned())),
+            .then(|| gap_not_yet!("interval", "interval value")),
             Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
             // Register matrices are row-major lists addressed by literal cells; a shape that is
             // not two literal axes has no list extent to lower.
             Type::Matrix(element, shape) => {
                 if radix_mir::matrix_shape::literal_matrix_shape(*shape, self.types).is_none() {
-                    Some(Gap::not_yet("matrix non-literal shape".to_owned()))
+                    Some(gap_not_yet!(
+                        "matrix_non_literal_shape",
+                        "matrix non-literal shape"
+                    ))
                 } else {
                     self.type_gap(MirType::semantic(*element))
                 }
@@ -761,7 +787,7 @@ impl<'a> ClifCapability<'a> {
                 None
             }
             Type::Alias(_, inner) => self.alias_type_gap(*inner),
-            _ => Some(Gap::not_yet("unsupported type".to_owned())),
+            _ => Some(gap_not_yet!("type", "unsupported type")),
         }
     }
 
@@ -773,7 +799,7 @@ impl<'a> ClifCapability<'a> {
                 [key, value]
                     .into_iter()
                     .any(|member| self.is_letter(member))
-                    .then(|| Gap::not_yet("character in a map".to_owned()))
+                    .then(|| gap_not_yet!("character_in_map", "character in a map"))
             })
     }
 
@@ -781,7 +807,7 @@ impl<'a> ClifCapability<'a> {
     /// Reference wrappers on parameters describe passing mode, not a distinct value carrier.
     fn function_type_gap(&self, sig: &radix_types::FuncSig) -> Option<Gap> {
         if !sig.type_params.is_empty() || sig.is_async || sig.is_generator {
-            return Some(Gap::not_yet("function value".to_owned()));
+            return Some(gap_not_yet!("function", "function value"));
         }
         sig.params
             .iter()
@@ -837,7 +863,7 @@ impl<'a> ClifCapability<'a> {
         ) {
             self.type_gap(MirType::semantic(inner))
         } else {
-            Some(Gap::not_yet("reference value".to_owned()))
+            Some(gap_not_yet!("reference", "reference value"))
         }
     }
 
@@ -851,7 +877,7 @@ impl<'a> ClifCapability<'a> {
                 | Type::Bits(_)
                 | Type::Union(_)
         ) {
-            return Some(Gap::not_yet("union value".to_owned()));
+            return Some(gap_not_yet!("union", "union value"));
         }
         self.type_gap(MirType::semantic(member))
     }
@@ -1501,7 +1527,7 @@ impl<'a> ClifCapability<'a> {
                     } if type_args.is_empty()
                 ) =>
             {
-                Some(Gap::not_yet("optional chain".to_owned()))
+                Some(gap_not_yet!("optional_chain", "optional chain"))
             }
             MirValueKind::Operand(_)
             | MirValueKind::Unary { .. }
@@ -1602,7 +1628,10 @@ impl MirVisitor for ClifCapability<'_> {
                 && let Some(signature) = self.signatures.get(&source)
                 && signature.params.iter().any(|param| param.optional)
             {
-                self.record(Gap::not_yet("optional parameter omission".to_owned()));
+                self.record(gap_not_yet!(
+                    "optional_parameter_omission",
+                    "optional parameter omission"
+                ));
             }
             self.check_type(function.return_ty);
             if let Some(error_ty) = function.error_ty {
@@ -1618,7 +1647,10 @@ impl MirVisitor for ClifCapability<'_> {
         // `optional`). Lowering holds a parameter some direct call passes none-like as an
         // optional box; only a function-value use (below) stays refused.
         if function.is_generator && function.error_ty.is_some() {
-            self.record(Gap::not_yet("failable generator function".to_owned()));
+            self.record(gap_not_yet!(
+                "failable_generator",
+                "failable generator function"
+            ));
         }
         if function.shader_stage.is_some() {
             self.record(Gap::Policy(self.shader_function_shape(function)));
@@ -1646,7 +1678,10 @@ impl MirVisitor for ClifCapability<'_> {
                         if self.unused_sermo_cursor_temps.contains(&temp))
             });
             if !direct_pull {
-                self.record(Gap::not_yet("sermo inbound cursor stream".to_owned()));
+                self.record(gap_not_yet!(
+                    "sermo_inbound_cursor",
+                    "sermo inbound cursor stream"
+                ));
             }
         }
         // A stepped stream is lazy in the oracle: materializing it would change what the
@@ -1672,10 +1707,13 @@ impl MirVisitor for ClifCapability<'_> {
                     .copied()
                     .unwrap_or(Some("stepped cursor stream of an ambiguous producer"));
                 if let Some(reason) = refusal {
-                    self.record(Gap::not_yet(reason.to_owned()));
+                    self.record(gap_not_yet!("stepped_cursor_stream", reason.to_owned()));
                 }
             } else {
-                self.record(Gap::not_yet(crate::lower::STEPPED_SHAPE_GAP.to_owned()));
+                self.record(gap_not_yet!(
+                    "stepped_cursor_stream",
+                    crate::lower::STEPPED_SHAPE_GAP.to_owned()
+                ));
             }
         }
         radix_mir::visit::walk_stmt(self, statement);
@@ -1738,7 +1776,7 @@ impl MirVisitor for ClifCapability<'_> {
             && !integer_result
             && !matches!(self.types.get(value.ty.semantic_id()), Type::Bits(_))
         {
-            self.record(Gap::not_yet("bit operation".to_owned()));
+            self.record(gap_not_yet!("bit_operation", "bit operation"));
         }
         radix_mir::visit::walk_value(self, value);
     }
@@ -1753,7 +1791,10 @@ impl MirVisitor for ClifCapability<'_> {
         if let MirOperand::Constant(MirConstant::Function(id)) = operand
             && self.omittable.contains(id)
         {
-            self.record(Gap::not_yet("optional parameter omission".to_owned()));
+            self.record(gap_not_yet!(
+                "optional_parameter_omission",
+                "optional parameter omission"
+            ));
         }
         radix_mir::visit::walk_operand(self, operand);
     }
@@ -1780,7 +1821,7 @@ impl MirVisitor for ClifCapability<'_> {
                 )
             })
         {
-            self.record(Gap::not_yet("place projection".to_owned()));
+            self.record(gap_not_yet!("place_projection", "place projection"));
         }
         radix_mir::visit::walk_place(self, place);
     }
@@ -1818,7 +1859,10 @@ impl MirVisitor for ClifCapability<'_> {
             )))
         {
             if !self.bit_pattern_ok {
-                self.record(Gap::not_yet("b64 to u64 conversion".to_owned()));
+                self.record(gap_not_yet!(
+                    "b64_to_u64_conversion",
+                    "b64 to u64 conversion"
+                ));
             }
             radix_mir::visit::walk_runtime_call(self, call);
             return;
@@ -1850,7 +1894,7 @@ impl MirVisitor for ClifCapability<'_> {
                 }
                 None => "runtime call Provider".to_owned(),
             };
-            self.record(Gap::not_yet(shape));
+            self.record(gap_not_yet!("provider_call", shape));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -2128,7 +2172,7 @@ impl MirVisitor for ClifCapability<'_> {
             return;
         }
         let name = self.intrinsic_name(&call.intrinsic);
-        self.record(Gap::not_yet(format!("runtime call {name}")));
+        self.record(gap_not_yet!("runtime_call", format!("runtime call {name}")));
         radix_mir::visit::walk_runtime_call(self, call);
     }
 
@@ -2167,7 +2211,7 @@ impl MirVisitor for ClifCapability<'_> {
             | MirTerminatorKind::Switch { .. }
             | MirTerminatorKind::Unreachable => {}
             MirTerminatorKind::ReturnThread => {
-                self.record(Gap::not_yet("return_thread".to_owned()))
+                self.record(gap_not_yet!("return_thread", "return_thread"))
             }
         }
         radix_mir::visit::walk_terminator(self, terminator);
