@@ -49,6 +49,32 @@ main args args {
 "#;
 
 #[test]
+fn cpu_device_runtime_size_transpose_matches_the_oracle() {
+    let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/acceptance/runtime-transpose");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu"])
+        .arg(&package)
+        .args(["--", "2", "3"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert_eq!(stdout, "0.0\n10.0\n1.0\n11.0\n2.0\n12.0\n");
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with("device: selected backend `cpu`")),
+        "CPU-device receipt missing: {stderr}"
+    );
+}
+
+#[test]
 fn a_plain_lane_kernel_and_a_faulting_one_both_launch_through_kir() {
     let directory = tempfile::tempdir().expect("create package");
     let source = directory.path().join("src");

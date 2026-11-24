@@ -1203,6 +1203,68 @@ fn transpose_contract_resolves_rank2_dims() {
 }
 
 #[test]
+fn transpose_contract_accepts_runtime_rank2_and_batched_extents() {
+    let mut types = TypeTable::new();
+    let mut rank2 = transpose_rank2_function(&mut types, [4, 4]);
+    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let runtime_shape = |types: &mut TypeTable, rank: usize| {
+        let dims = (0..rank)
+            .map(|axis| {
+                types.intern_index(IndexExpr::Runtime(
+                    radix_types::RuntimeExtentId::ScalarParameter {
+                        parameter: axis as u32,
+                    },
+                ))
+            })
+            .collect();
+        let shape = types.intern_index(IndexExpr::Tuple(dims));
+        MirType::semantic(types.intern(Type::Tensor(f32_id, shape)))
+    };
+    let rank2_ty = runtime_shape(&mut types, 2);
+    rank2.params[0].ty = rank2_ty;
+    rank2.locals[0].ty = rank2_ty;
+    let rank3_ty = runtime_shape(&mut types, 3);
+    let mut rank3 = batched_transpose_function(&mut types, &[2, 4, 4]);
+    rank3.params[0].ty = rank3_ty;
+    rank3.locals[0].ty = rank3_ty;
+    let validation = MirValidationContext::new(&types);
+    assert_eq!(
+        collection_op_contract(&rank2, &validation).expect("runtime rank-2 resolves"),
+        Some(CollectionOpContract::TransposeRuntime {
+            rank: 2,
+            axes: [None; 4],
+        })
+    );
+    assert_eq!(
+        collection_op_contract(&rank3, &validation).expect("runtime rank-3 resolves"),
+        Some(CollectionOpContract::TransposeRuntime {
+            rank: 3,
+            axes: [None; 4],
+        })
+    );
+}
+
+#[test]
+fn transpose_contract_rejects_zero_literal_axis_with_runtime_axis() {
+    let mut types = TypeTable::new();
+    let mut function = transpose_rank2_function(&mut types, [4, 4]);
+    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let runtime = types.intern_index(IndexExpr::Runtime(
+        radix_types::RuntimeExtentId::ScalarParameter { parameter: 0 },
+    ));
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![runtime, zero]));
+    let ty = MirType::semantic(types.intern(Type::Tensor(f32_id, shape)));
+    function.params[0].ty = ty;
+    function.locals[0].ty = ty;
+    let validation = MirValidationContext::new(&types);
+    assert!(
+        collection_op_contract(&function, &validation).is_err(),
+        "a runtime axis must not hide a literal zero"
+    );
+}
+
+#[test]
 fn transpose_contract_rejects_rank1_operand() {
     // A rank-1 operand has no `[M,N] → [N,M]` remap — typed diagnostic,
     // never a silent contract.

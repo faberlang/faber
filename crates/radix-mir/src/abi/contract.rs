@@ -156,6 +156,13 @@ pub enum CollectionOpContract {
         /// Source columns `N` of the rank-2 operand (output rows).
         n: u64,
     },
+    /// Transpose with launch-bound axes; `rank` distinguishes rank-2 from batched rank-3/4.
+    TransposeRuntime {
+        /// Input tensor rank (2, 3, or 4).
+        rank: u8,
+        /// Per-axis literal extents; `None` is bound by a launch-time axis resource.
+        axes: [Option<u64>; 4],
+    },
     /// Rank-3/4 transpose with leading batch axes flattened and the trailing pair swapped.
     ///
     /// A distinct variant prevents a consumer from silently treating a batched remap as rank 2.
@@ -588,6 +595,13 @@ fn apply_launch_contract(contract: CollectionOpContract, signature: &mut MirKern
                 );
             }
         }
+        CollectionOpContract::TransposeRuntime { rank: _, .. } => {
+            signature.workgroup = MirWorkgroupSize {
+                x: crate::abi::kernel_vocabulary::TRANSPOSE_WORKGROUP_X,
+                y: 1,
+                z: 1,
+            };
+        }
         CollectionOpContract::Transpose { m, n } => {
             // A flat remap needs one invocation per output element, unlike a tiled matmul grid.
             set_flat_launch(
@@ -988,6 +1002,102 @@ fn transpose_contract(
     else {
         return Ok(None);
     };
+    let dims = crate::tensor_type::tensor_dims(operand_ty, validation).map_err(MirAbiError::new)?;
+    if !(2..=4).contains(&dims.len()) {
+        return Err(MirAbiError::new(
+            "transpose dispatch contract requires a rank-2 tensor operand, or rank-3/4 for the batched transpose (rank 5+ is closed)",
+        ));
+    }
+    let output_ty = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|statement| match &statement.kind {
+            MirStatementKind::RuntimeCall { call, .. }
+                if matches!(
+                    call.intrinsic,
+                    MirIntrinsic::Collection(MirCollectionOp::TensorTranspose)
+                ) =>
+            {
+                Some(call.return_ty)
+            }
+            _ => None,
+        });
+    if let Some(output_ty) = output_ty {
+        let output_dims =
+            crate::tensor_type::tensor_dims(output_ty, validation).map_err(MirAbiError::new)?;
+        if output_dims.len() != dims.len()
+            || output_dims
+                .iter()
+                .any(|dim| matches!(dim, crate::tensor_type::Dim::Literal(0)))
+        {
+            return Err(MirAbiError::new(
+                "transpose input and output ranks must match and literal dimensions must be non-zero",
+            ));
+        }
+        for (axis, input_dim) in dims.iter().enumerate() {
+            let output_axis = if axis == dims.len() - 2 {
+                dims.len() - 1
+            } else if axis == dims.len() - 1 {
+                dims.len() - 2
+            } else {
+                axis
+            };
+            if let (
+                crate::tensor_type::Dim::Literal(input),
+                crate::tensor_type::Dim::Literal(output),
+            ) = (*input_dim, output_dims[output_axis])
+                && input != output
+            {
+                return Err(MirAbiError::new(
+                    "transpose input and output dimensions do not match",
+                ));
+            }
+        }
+    }
+    let has_runtime = dims
+        .iter()
+        .any(|dim| matches!(dim, crate::tensor_type::Dim::Runtime));
+    if has_runtime {
+        if dims
+            .iter()
+            .any(|dim| matches!(dim, crate::tensor_type::Dim::Literal(0)))
+        {
+            return Err(MirAbiError::new(
+                "transpose dispatch contract requires non-zero dimensions",
+            ));
+        }
+        let rank = dims.len();
+        if rank >= 3
+            && dims[..rank - 2]
+                .iter()
+                .all(|dim| matches!(dim, crate::tensor_type::Dim::Literal(_)))
+            && dims[..rank - 2]
+                .iter()
+                .try_fold(1_u64, |product, dim| {
+                    let crate::tensor_type::Dim::Literal(value) = dim else {
+                        return None;
+                    };
+                    product.checked_mul(*value)
+                })
+                .is_none()
+        {
+            return Err(MirAbiError::new(
+                "batched transpose batch count overflows u64",
+            ));
+        }
+        let mut axes = [None; 4];
+        for (axis, dim) in dims.iter().enumerate() {
+            axes[axis] = match dim {
+                crate::tensor_type::Dim::Literal(value) => Some(*value),
+                crate::tensor_type::Dim::Runtime => None,
+            };
+        }
+        return Ok(Some(CollectionOpContract::TransposeRuntime {
+            rank: u8::try_from(rank).map_err(|_| MirAbiError::new("transpose rank overflow"))?,
+            axes,
+        }));
+    }
     let dims = crate::tensor_type::tensor_literal_dims(operand_ty, validation)
         .map_err(MirAbiError::new)?;
     if dims.len() == 3 || dims.len() == 4 {

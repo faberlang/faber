@@ -58,6 +58,56 @@ fn metal_device_present() -> bool {
         .is_some_and(|info| radix_device_metal::SystemMetalDriver::open(info.registry_id).is_ok())
 }
 
+const RUNTIME_TRANSPOSE_SOURCE: &str =
+    include_str!("../../../corpus/acceptance/runtime-transpose/src/main.fab");
+
+#[test]
+fn runtime_size_transpose_launches_through_kir_on_metal() {
+    if !metal_device_present() {
+        eprintln!("no Metal device: skipped");
+        return;
+    }
+    let directory = tempfile::tempdir().expect("create package");
+    let source = directory.path().join("src");
+    fs::create_dir_all(&source).expect("create source directory");
+    fs::write(source.join("main.fab"), RUNTIME_TRANSPOSE_SOURCE).expect("write source");
+    fs::write(
+        directory.path().join("faber.toml"),
+        concat!(
+            "[package]\nname = \"runtime-transpose-kir\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n",
+            "[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n",
+            "[locale]\nlocale = \"en\"\n",
+        ),
+    )
+    .expect("write manifest");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "metal", "--stats-file"])
+        .arg(&stats)
+        .arg(directory.path())
+        .args(["--", "2", "3"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    let printed: Vec<&str> = stdout
+        .lines()
+        .filter(|line| !line.starts_with("device:") && !line.starts_with("engine:"))
+        .collect();
+    assert_eq!(printed, ["0.0", "10.0", "1.0", "11.0", "2.0", "12.0"]);
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let launches = artifact["device"]["kir"]["launches"]
+        .as_array()
+        .expect("KIR launch records");
+    assert_eq!(launches.len(), 1, "{launches:?}");
+}
+
 #[test]
 fn tensor_expression_kernels_launch_through_kir_on_metal() {
     if !metal_device_present() {

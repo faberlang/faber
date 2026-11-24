@@ -3408,6 +3408,25 @@ fn assert_cpu_device_matches_reference(package: &str, args: &[&str]) {
     }
 }
 
+#[cfg(feature = "device-runtime")]
+#[test]
+fn run_cpu_device_runtime_size_transpose_matches_the_oracle() {
+    let package = repo_root()
+        .join("corpus/acceptance/runtime-transpose")
+        .display()
+        .to_string();
+    let (stdout, stderr, status) =
+        run_faber_status(&["run", "--device", "cpu", &package, "--", "2", "3"]);
+    assert!(status.success(), "runtime transpose failed:\n{stderr}");
+    assert_eq!(stdout, "0.0\n10.0\n1.0\n11.0\n2.0\n12.0\n");
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with(CPU_DEVICE_RECEIPT_PREFIX)),
+        "the CPU-device receipt is reported on stderr: {stderr}"
+    );
+}
+
 /// `--device cpu` runs matmul kernels, whose GPU ABI is the backend's tiled
 /// form, as one whole call of the kernel body. `a1-rungs` holds the assign
 /// form of a GEMV (`o ⇇ w · x` rebinds the `mut` parameter) beside a returned

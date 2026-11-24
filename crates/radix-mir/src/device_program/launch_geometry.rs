@@ -364,6 +364,53 @@ pub fn geometry_for_call(
             Ok(geometry)
         }
         CollectionKernelPlan::Transpose(transpose) => {
+            if transpose.dispatch_x == RUNTIME_SHAPED_ELEMENT_COUNT {
+                let input_index = unit
+                    .resources
+                    .iter()
+                    .position(|resource| resource.access == MirKernelResourceAccess::Read)
+                    .ok_or_else(|| {
+                        GeometryError::new(
+                            GEOMETRY_SHAPE_NOT_COVERED,
+                            vec![("reason", "runtime transpose has no input".to_owned())],
+                        )
+                    })?;
+                let output_index = unit
+                    .resources
+                    .iter()
+                    .position(|resource| resource.access != MirKernelResourceAccess::Read)
+                    .ok_or_else(|| {
+                        GeometryError::new(
+                            GEOMETRY_SHAPE_NOT_COVERED,
+                            vec![("reason", "runtime transpose has no output".to_owned())],
+                        )
+                    })?;
+                let input_shape = &shapes[input_index];
+                let output_shape = &shapes[output_index];
+                if !(2..=4).contains(&input_shape.len())
+                    || (input_shape.len() == 2) != transpose.batched.is_none()
+                {
+                    return Err(GeometryError::new(
+                        GEOMETRY_SHAPE_NOT_COVERED,
+                        vec![(
+                            "reason",
+                            "runtime transpose rank does not match its plan".to_owned(),
+                        )],
+                    ));
+                }
+                let mut expected_output = input_shape.clone();
+                let last = expected_output.len() - 1;
+                expected_output.swap(last - 1, last);
+                if output_shape != &expected_output {
+                    return Err(GeometryError::new(
+                        GEOMETRY_SHAPE_NOT_COVERED,
+                        vec![(
+                            "reason",
+                            "runtime transpose input and output shapes differ".to_owned(),
+                        )],
+                    ));
+                }
+            }
             let input = first_input(unit, &counts)?;
             let workgroup = MirWorkgroupSize {
                 x: transpose.workgroup_x,

@@ -851,6 +851,55 @@ fn transpose_plan_resolves_rectangular_shape() {
 }
 
 #[test]
+fn runtime_transpose_contract_selects_the_transpose_plan_for_rank2_and_rank3() {
+    for (rank, mut signature, axes) in [
+        (2_u8, transpose_signature(4, 4), [None, None, None, None]),
+        (
+            3_u8,
+            batched_transpose_signature(2, 4, 4),
+            [None, None, None, None],
+        ),
+    ] {
+        signature.input.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+        signature.output.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+        signature.dispatch_size.x = RUNTIME_SHAPED_ELEMENT_COUNT;
+        for axis in 0..usize::from(rank) {
+            let mut extent = signature.input.clone();
+            extent.binding = u32::try_from(axis + 2).expect("test axis fits u32");
+            extent.kind = MirKernelResourceKind::TensorAxisExtent {
+                tensor_binding: signature.input.binding,
+                axis: u32::try_from(axis).expect("test axis fits u32"),
+            };
+            extent.role = MirKernelResourceRole::Input;
+            extent.access = MirKernelResourceAccess::Read;
+            extent.element_count = 1;
+            signature.extra_inputs.push(extent);
+        }
+        let contract = CollectionOpContract::TransposeRuntime { rank, axes };
+        let plan = CollectionKernelPlan::from_contract(
+            &signature,
+            &contract,
+            MirCollectionOp::TensorTranspose,
+            None,
+        )
+        .expect("runtime shape builds the transpose plan");
+        let CollectionKernelPlan::Transpose(transpose) = plan else {
+            panic!("expected the tuned transpose plan");
+        };
+        assert_eq!(transpose.workgroup_x, TRANSPOSE_WORKGROUP_X);
+        assert_eq!(transpose.dispatch_x, RUNTIME_SHAPED_ELEMENT_COUNT);
+        assert_eq!(transpose.batched.is_some(), rank > 2);
+        transpose_plan_validate(&transpose);
+    }
+}
+
+fn transpose_plan_validate(plan: &TransposePlan) {
+    CollectionKernelPlan::Transpose(plan.clone())
+        .validate()
+        .expect("runtime transpose plan validates");
+}
+
+#[test]
 fn transpose_contract_with_non_transpose_op_returns_none() {
     let signature = transpose_signature(4, 4);
     let contract = CollectionOpContract::Transpose { m: 4, n: 4 };

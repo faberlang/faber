@@ -462,6 +462,35 @@ pub fn contract_shape_signature(
                 validation,
             )?;
         }
+        CollectionOpContract::TransposeRuntime { .. } => {
+            let operand_ty = recipe_operand_ty(function, MirCollectionOp::TensorTranspose)?;
+            let element_ty = tensor_element_ty(operand_ty, validation)?;
+            let dims = crate::tensor_type::tensor_dims(operand_ty, validation)
+                .map_err(PlanMappingError::mapping)?;
+            let count = match crate::tensor_type::dims_product_checked(&dims) {
+                Ok(count) => count,
+                Err(crate::tensor_type::NON_LITERAL_DIM_MESSAGE) => {
+                    crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT
+                }
+                Err(message) => return Err(PlanMappingError::mapping(message)),
+            };
+            signature.input = storage_input(0, element_ty, count);
+            signature.output = storage_output(1, element_ty, count);
+            signature.output.source_local =
+                recipe_destination_local_for(function, MirCollectionOp::TensorTranspose);
+            signature.workgroup = MirWorkgroupSize {
+                x: crate::kernel_plan::TRANSPOSE_WORKGROUP_X,
+                y: 1,
+                z: 1,
+            };
+            let input_binding = signature.input.binding;
+            crate::abi::append_tensor_axis_extent_resources(
+                &mut signature,
+                &dims,
+                input_binding,
+                validation,
+            )?;
+        }
         CollectionOpContract::Transpose { m, n } => {
             let operand_ty = recipe_operand_ty(function, MirCollectionOp::TensorTranspose)?;
             let element_ty = tensor_element_ty(operand_ty, validation)?;

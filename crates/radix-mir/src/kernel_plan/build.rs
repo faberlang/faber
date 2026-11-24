@@ -254,6 +254,41 @@ impl CollectionKernelPlan {
                     right_transposed: false,
                 }))
             }
+            CollectionOpContract::TransposeRuntime { rank, axes } => {
+                if op != MirCollectionOp::TensorTranspose || !(2..=4).contains(&rank) {
+                    return None;
+                }
+                let extents_bound =
+                    axes[..usize::from(rank)]
+                        .iter()
+                        .enumerate()
+                        .all(|(axis, extent)| {
+                            extent.is_some()
+                                || signature.extra_inputs.iter().any(|resource| {
+                                    resource.kind
+                                        == crate::abi::MirKernelResourceKind::TensorAxisExtent {
+                                            tensor_binding: signature.input.binding,
+                                            axis: u32::try_from(axis).unwrap_or(u32::MAX),
+                                        }
+                                })
+                        });
+                if !extents_bound
+                    || signature.input.element_count != crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT
+                    || signature.output.element_count != crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT
+                    || signature.dispatch_size.y != 1
+                    || signature.dispatch_size.z != 1
+                    || signature.workgroup.x != TRANSPOSE_WORKGROUP_X
+                {
+                    return None;
+                }
+                Some(CollectionKernelPlan::Transpose(TransposePlan {
+                    m: 0,
+                    n: 0,
+                    workgroup_x: signature.workgroup.x,
+                    dispatch_x: crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT,
+                    batched: (rank > 2).then_some(1),
+                }))
+            }
             CollectionOpContract::Transpose { m, n } => {
                 if op != MirCollectionOp::TensorTranspose {
                     return None;

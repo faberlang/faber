@@ -545,6 +545,33 @@ fn transpose_geometry_uses_plan_lanes_over_input_elements() {
 }
 
 #[test]
+fn runtime_transpose_geometry_rejects_output_shape_mismatch_before_launch() {
+    use MirKernelResourceAccess::{Read, Write};
+    let mut input = resource(0, Read, None);
+    let mut output = resource(1, Write, None);
+    input.version.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+    output.version.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+    let unit = unit(
+        CollectionKernelPlan::Transpose(TransposePlan {
+            m: 0,
+            n: 0,
+            workgroup_x: TRANSPOSE_WORKGROUP_X,
+            dispatch_x: RUNTIME_SHAPED_ELEMENT_COUNT,
+            batched: None,
+        }),
+        vec![input, output],
+    );
+    assert_eq!(
+        geometry_for_call(&unit, &[vec![4, 5], vec![4, 5]]),
+        Err(error(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            &[("reason", "runtime transpose input and output shapes differ")]
+        ))
+    );
+    assert!(geometry_for_call(&unit, &[vec![4, 5], vec![5, 4]]).is_ok());
+}
+
+#[test]
 fn shape_count_mismatch_is_an_error() {
     assert_eq!(
         geometry_for_call(&elementwise(), &[vec![4], vec![4]]),

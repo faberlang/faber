@@ -305,15 +305,26 @@ pub(super) fn validate_row_softmax_plan(plan: &RowSoftmaxPlan) -> Result<(), Pla
 ///
 /// Returns zero-dimension/workgroup, zero-batch, or dispatch-count errors, in that order.
 pub(super) fn validate_transpose_plan(plan: &TransposePlan) -> Result<(), PlanValidationError> {
+    if plan.workgroup_x == 0 {
+        return Err(PlanValidationError::TransposeZeroWorkgroup {
+            workgroup_x: plan.workgroup_x,
+        });
+    }
+    if plan.dispatch_x == crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+        if let Some(0) = plan.batched {
+            return Err(PlanValidationError::TransposeBatchLaw {
+                batch: 0,
+                m: plan.m,
+                n: plan.n,
+                dispatch_x: plan.dispatch_x,
+            });
+        }
+        return Ok(());
+    }
     if plan.m == 0 || plan.n == 0 {
         return Err(PlanValidationError::TransposeZeroDimension {
             m: plan.m,
             n: plan.n,
-        });
-    }
-    if plan.workgroup_x == 0 {
-        return Err(PlanValidationError::TransposeZeroWorkgroup {
-            workgroup_x: plan.workgroup_x,
         });
     }
     let count = match plan.batched {
