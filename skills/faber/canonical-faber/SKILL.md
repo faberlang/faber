@@ -138,10 +138,12 @@ use, add the concrete code pair to the library rather than restating
 the tone list here. Two pairs the compiler now enforces or hints at:
 
 - `match` (la `discerne`) discriminates closed sets only — unions, enums, variant
-  types. Literal and range dispatch is `switch` (la `elige`); the pack help for
-  `SEM010 discerne_pattern_not_in_closed_set` says so.
-- Module constants are `const T X = e` with `=` (compile-time value; `←` there
-  is `SEM062 top_level_binding`). A failable `↦` is covered by `⊥ default`, a
+  types. Literal and range dispatch is `switch` (la `elige`) or an `si` test; the
+  pack help for `SEM010 discerne_literal_arm_not_in_closed_set` says "test values
+  with `elige`".
+- Module constants are `const T X = e` with `=` (compile-time value; a
+  module-level `let`/`mut` binding there is `SEM062 top_level_binding`, and
+  `const … ←` there is `PARSE010 runtime_const_retired`). A failable `↦` is covered by `⊥ default`, a
   local handler, or an enclosing `⇥ string` (`main` is exempt and traps):
   `SEM011 failable_conversio_requires_handler` otherwise.
 
