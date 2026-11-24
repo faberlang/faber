@@ -2,7 +2,7 @@
 """Build and run the Faber drone-mission port on each host target and diff it,
 byte for byte, against the Python reference.
 
-usage: compare.py [--faber PATH] [--targets runner,rust,ts,go,python,clif,wasm] [--variants package,flat]
+usage: compare.py [--faber PATH] [--targets runner,rust,ts,go,python,clif,llvm-host,wasm] [--variants package,flat]
                   [--timeout SECONDS] [--keep] [--json PATH]
 
 The program prints three sections, each opened by a marker line (see
@@ -41,7 +41,7 @@ NAME = "drone-mission"
 MARKERS = ["trace", "summary", "rules"]
 
 # target -> (how to run, package build supported)
-TARGETS = ["runner", "rust", "ts", "go", "python", "clif", "wasm"]
+TARGETS = ["runner", "rust", "ts", "go", "python", "clif", "llvm-host", "wasm"]
 
 
 def sh(cmd, cwd, timeout):
@@ -104,7 +104,7 @@ def execute(faber, target, variant, d, tmp, timeout):
     if target in ("ts", "go"):
         rc, so, se = sh([faber, "run", "--target", target, d], tmp, timeout)
         return ("ok", so, "") if rc == 0 else ("build", so, first_error(se) if se.strip() else "exit %d, no message" % rc)
-    if target in ("rust", "clif"):
+    if target in ("rust", "clif", "llvm-host"):
         rc, so, se = sh([faber, "build", "-t", target, "-o", out, d], tmp, timeout)
         if rc != 0:
             return ("build", "", first_error(se))
