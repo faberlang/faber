@@ -936,7 +936,7 @@ impl Emitter<'_> {
             return self.matrix_method(expr, receiver, method, args);
         }
         if let Some(Ty::Tensor(elem)) = class {
-            return self.tensor_method(receiver, method, args, elem);
+            return self.tensor_method(receiver, method, args, elem, false);
         }
         if let Some(Ty::Vector(elem, width)) = class {
             return self.vector_method(expr, receiver, method, args, elem, width);

@@ -930,7 +930,7 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
     }
 
-    /// Lower the catalogued count, shape, `accipe`, `ponde`, flatten, and rank-two transpose methods.
+    /// Lower the catalogued count, shape, `accipe`, `ponde`, `reple`, flatten, and rank-two transpose methods.
     /// All other tensor methods retain the explicit C-carrier refusal.
     pub(crate) fn tensor_method(
         &mut self,
@@ -938,6 +938,7 @@ impl Emitter<'_> {
         method: radix_lexer::Symbol,
         args: &[HirCallArg],
         elem: TensorElem,
+        result_dropped: bool,
     ) -> Result<Operand, CodegenError> {
         let Some(receiver_ty) = receiver.ty else {
             return Err(unsupported(
@@ -999,6 +1000,51 @@ impl Emitter<'_> {
                     ));
                 }
                 self.tensor_method_set(tensor, &args[0].expr, &args[1].expr, elem)
+            }
+            // WHY: the intrinsic's value result is a fresh tensor, while its
+            // dropped statement form mutates the receiver's shared storage.
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorFill) if args.len() == 1 => {
+                let fill = self.tensor_element(&args[0].expr, elem)?;
+                let mut operands = vec![tensor, fill];
+                let prelude = self.sequence(&mut operands)?;
+                let tensor = operands.remove(0);
+                let fill = operands.remove(0);
+                let effect = tensor.effect || fill.effect;
+                let tensor_text = tensor.text;
+                let fill_text = fill.text;
+                let marker = elem.marker();
+                let source = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let value = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                if result_dropped {
+                    let text = format!(
+                        "(__extension__ ({{ {prelude} faber_tensor_{marker} {source} = ({tensor_text}); \
+                         {} {value} = ({fill_text}); faber_tensor_{marker}_fill({source}, {value}); \
+                         if (({release}u) != 0u) {{ faber_tensor_{marker}_release(&{source}); }} \
+                         (void)0; }}))",
+                        elem.c_type()
+                    );
+                    Ok(Operand::new(text, Value::Void).with_effect(effect))
+                } else {
+                    let rank = format!("faber_n{}", self.temps);
+                    self.temps += 1;
+                    let shape = format!("faber_s{}", self.temps);
+                    self.temps += 1;
+                    let out = format!("faber_t{}", self.temps);
+                    self.temps += 1;
+                    let text = format!(
+                        "(__extension__ ({{ {prelude} faber_tensor_{marker} {source} = ({tensor_text}); \
+                         {} {value} = ({fill_text}); int64_t {rank} = faber_tensor_{marker}_rank({source}); \
+                         const int64_t *{shape} = faber_tensor_{marker}_shape({source}); \
+                         faber_tensor_{marker} {out} = faber_tensor_{marker}_filled_shape({rank}, {shape}, {value}); \
+                         if (({release}u) != 0u) {{ faber_tensor_{marker}_release(&{source}); }} \
+                         {out}; }}))",
+                        elem.c_type()
+                    );
+                    Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
+                }
             }
             IntrinsicMirKind::Collection(MirCollectionOp::TensorTranspose) if args.is_empty() => {
                 self.support.need(Helper::TensorTranspose(elem.family()));

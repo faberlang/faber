@@ -280,6 +280,40 @@ fn a_rank_zero_tensor_operand_still_runs_its_effects() {
 }
 
 #[test]
+fn tensor_fill_bound_form_is_fresh_and_statement_form_mutates_in_place() {
+    let code = crate::test_support::program(
+        "tensor_fill_postures.fab",
+        &crate::test_support::inline(
+            "main {\n    mut tf32[2] value ← empty\n    value[[0]] ← 1.0\n    value[[1]] ← 2.0\n    let tf32[2] filled ← value.fill(9.0)\n    print value.flatten()\n    print filled.flatten()\n    value.fill(7.0)\n    print value.flatten()\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_tensor_f32_filled_shape"),
+        "a bound fill must allocate from the receiver's live shape:\n{code}"
+    );
+    assert!(
+        code.contains("faber_tensor_f32_fill("),
+        "a dropped fill result must mutate the receiver in place:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[1.0, 2.0]\n[9.0, 9.0]\n[7.0, 7.0]\n");
+}
+
+#[test]
+fn tensor_fill_uses_the_matching_integer_carrier() {
+    let code = crate::test_support::program(
+        "tensor_fill_i8.fab",
+        &crate::test_support::inline(
+            "main {\n    mut ti8[2] value ← empty\n    value.fill(7)\n    print value.flatten()\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_tensor_i8_fill("),
+        "sized-integer fill must use its own carrier family:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[7, 7]\n");
+}
+
+#[test]
 fn tensor_rank_reads_the_carrier_stored_rank() {
     let body = "main {\n    let tensor<f32, []> value ← empty\n    print value.rank()\n}";
     assert_eq!(crate::test_support::run_c(body), "0\n");

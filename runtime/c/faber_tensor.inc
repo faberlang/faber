@@ -121,6 +121,16 @@
         free(data);                                                                   \
         return result;                                                                \
     }                                                                                 \
+    FABER_TENSOR_INLINE void faber_tensor_##NAME##_fill(                              \
+        faber_tensor_##NAME tensor, ELEM value) {                                     \
+        size_t index;                                                                 \
+        if (tensor.storage == NULL) {                                                 \
+            faber_trap("tensor reple missing storage");                            \
+        }                                                                             \
+        for (index = 0; index < tensor.storage->data_length; index++) {                \
+            tensor.storage->data[index] = value;                                     \
+        }                                                                             \
+    }                                                                                 \
     FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_empty(void) {        \
         return faber_tensor_##NAME##_empty_shape(0, NULL);                            \
     }                                                                                 \

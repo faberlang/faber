@@ -514,6 +514,18 @@ impl Emitter<'_> {
             self.line(out, &line);
             return Ok(());
         }
+        if let HirExpressionKind::MethodCall(receiver, method, type_args, args, arm) = &expr.kind
+            && self.names.resolve_symbol(*method) == "reple"
+            && type_args.is_empty()
+            && arm.is_none()
+            && args.len() == 1
+            && let Some(receiver_ty) = receiver.ty
+            && let Ty::Tensor(elem) = classify(self.type_view(), receiver_ty)?
+        {
+            let value = self.tensor_method(receiver, *method, args, elem, true)?;
+            self.line(out, &format!("{};", value.text));
+            return Ok(());
+        }
         match &expr.kind {
             HirExpressionKind::Yield(value) => self.yield_statement(out, value),
             HirExpressionKind::Scribe(kind, args) => self.print(out, *kind, args),
