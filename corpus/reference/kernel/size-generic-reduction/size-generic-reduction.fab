@@ -1,0 +1,40 @@
++++ toml
+term = "size-generic reduction"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "nucleum_sugar", "param_list", "parameter", "generic_params", "type_annotation", "owned_type", "base_type", "shape_suffix", "figura", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "return_clause", "nota_stmt", "incipit_stmt", "fixum_decl", "figura_list", "array_literal", "literal"]
+category = "kernel"
+summary = "A size-generic kernel reduces a tensor whose length only the call fixes, and sum and mean agree with the host arithmetic."
+related = ["nucleum", "tensor", "size", "sum", "mean"]
+locale = "en"
+
++++ faber
+# A whole-tensor reduction whose length is a size parameter: the kernel body
+# names `N` only, and the call's tensor fixes it.
+#
+#   values = [1.0, 3.0, 2.0, 5.0, 4.0]
+#   sum = 15.0   mean = 3.0
+#
+# The reduction is over the call's length, not over a length written in the
+# source: the same kernel serves any `N`.
+
+@ public
+kernel total<size N>(tensor<f32, [N]> xs) → f32 {
+    return xs.sum()
+}
+
+@ public
+kernel average<size N>(tensor<f32, [N]> xs) → f32 {
+    return xs.mean()
+}
+
+main {
+    let size N ← 5
+    let list<f32> flat ← [1.0, 3.0, 2.0, 5.0, 4.0]
+    let tensor<f32, [size N]> xs ← flat ↦ tensor<f32, [size N]>
+    print total(xs)
+    print average(xs)
+}
+
++++ text stdout
+15.0
+3.0
