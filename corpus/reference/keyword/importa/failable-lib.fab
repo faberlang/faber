@@ -1,0 +1,56 @@
++++ toml
+term = "importa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "genus_decl", "genus_member", "genus_field_decl", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "si_stmt", "arm", "ergo_joint", "iace_stmt", "iace_expr", "redde_stmt", "fac_stmt", "cape_clause", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "package"
+canonical = false
+summary = "Sibling module whose exported failable call returns a record across the file interface."
+syntax = "@ public fn <name>(<type> <param>) → <class> ⇥ <error-type>"
+related = ["importa", "functio", "⇥", "genus"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# importa — Sibling module with a failable record return
+# =============================================================================
+#
+# What this teaches:
+#   • A `@ public fn … → S ⇥ string` export keeps its error channel across the
+#     file interface, so an importer's `let` binding is a failable call.
+#   • The record it returns crosses the interface by its declaration-ordered
+#     fields.
+#
+# See also: importa, functio, ⇥, genus
+# =============================================================================
+
+# importa failable-lib — sibling module for imported-failable-record-call.fab
+#
+# EXPECTED OUTPUT:
+#   3 when run standalone.
+
+@ public
+class S {
+    mut int n = 0
+}
+
+@ public
+fn f(int x) → S ⇥ string {
+    if x ≺ 0 {
+        throw "negative"
+    }
+
+    return S { n = x }
+}
+
+main {
+    do {
+        let S a ← f(3)
+        print a.n
+    }
+    catch err {
+        print err
+    }
+}
+
++++ text stdout
+3

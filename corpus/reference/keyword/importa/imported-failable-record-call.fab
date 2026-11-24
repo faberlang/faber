@@ -1,0 +1,55 @@
++++ toml
+term = "importa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "package"
+canonical = false
+summary = "A sibling failable function returning a record lowers as a try_call and its success and error arms both run."
+syntax = "let <namespace>.<class> <name> ← <namespace>.<failable-fn>(<int>) | fac { … } cape <err> { … }"
+related = ["importa", "functio", "⇥", "fac", "cape"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# importa — A sibling failable record-returning call
+# =============================================================================
+#
+# What this teaches:
+#   • A cross-module `→ S ⇥ string` call keeps both exits: the success arm binds
+#     the returned record, and the error arm binds the text channel.
+#   • Both arms run through `let` inside `do … catch`, not an ordinary call.
+#
+# See also: importa, functio, ⇥, fac, cape
+# =============================================================================
+
+# importa imported-failable-record-call — bind a sibling failable call
+#
+# Requires module layout: imported-failable-record-call.fab imports
+# failable-lib.fab (S and f) in package or module mode.
+#
+# EXPECTED OUTPUT:
+#   3 then negative.
+
+import from "./failable-lib" let failable_lib
+
+main {
+    do {
+        let failable_lib.S a ← failable_lib.f(3)
+        print a.n
+    }
+    catch err {
+        print err
+    }
+
+    do {
+        let failable_lib.S a ← failable_lib.f(-1)
+        print a.n
+    }
+    catch err {
+        print err
+    }
+}
+
++++ text stdout
+3
+negative

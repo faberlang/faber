@@ -1,0 +1,47 @@
++++ toml
+term = "importa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "genus_decl", "genus_member", "genus_field_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+category = "package"
+canonical = false
+summary = "Sibling module exporting a record whose declaration-ordered fields cross the file interface."
+syntax = "@ public fn <name>() → <class> { return <class> { <field> = <value>, … } }"
+related = ["importa", "functio", "genus", "publica"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# importa — Sibling module returning a record
+# =============================================================================
+#
+# What this teaches:
+#   • A record returned from another module keeps its declaration field order,
+#     so the importer's projection reads the field the callee wrote.
+#
+# See also: importa, functio, genus, publica
+# =============================================================================
+
+# importa record-lib — sibling module for imported-record-return.fab
+#
+# EXPECTED OUTPUT:
+#   12.0 when run standalone.
+
+@ public
+class Aircraft {
+    let string name
+    let float ns
+    let float np
+}
+
+@ public
+fn quad() → Aircraft {
+    return Aircraft { name = "quad", ns = 4.0, np = 3.0 }
+}
+
+main {
+    let Aircraft ac ← quad()
+    print ac.ns * ac.np
+}
+
++++ text stdout
+12.0

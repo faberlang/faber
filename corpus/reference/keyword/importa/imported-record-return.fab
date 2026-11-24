@@ -1,0 +1,40 @@
++++ toml
+term = "importa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "member_suffix", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+category = "package"
+canonical = false
+summary = "A record returned by a sibling function projects the fields its callee wrote."
+syntax = "let <namespace>.<class> <name> ← <namespace>.<fn>() | <name>.<field> * <name>.<field>"
+related = ["importa", "functio", "genus", "fixum"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# importa — Read a record returned by a sibling function
+# =============================================================================
+#
+# What this teaches:
+#   • A cross-module record return keeps one physical field order, so the
+#     caller's projections read the values the callee wrote.
+#
+# See also: importa, functio, genus, fixum
+# =============================================================================
+
+# importa imported-record-return — project a sibling record return
+#
+# Requires module layout: imported-record-return.fab imports
+# record-lib.fab (Aircraft and quad) in package or module mode.
+#
+# EXPECTED OUTPUT:
+#   12.0
+
+import from "./record-lib" let record_lib
+
+main {
+    let record_lib.Aircraft ac ← record_lib.quad()
+    print ac.ns * ac.np
+}
+
++++ text stdout
+12.0
