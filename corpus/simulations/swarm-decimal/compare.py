@@ -137,6 +137,10 @@ def execute(faber, target, d, tmp, timeout, threads=None):
         exe = os.path.join(out, NAME)
         if target == "rust" and not os.path.exists(exe):
             exe = os.path.join(d, "target", "debug", NAME)
+        if target == "clif" and not os.path.exists(exe):
+            # The clif link names the executable after the input stem (the
+            # package directory), not the manifest name.
+            exe = os.path.join(out, os.path.basename(os.path.normpath(d)))
         if not os.path.exists(exe):
             return ("build", "", "build reported success but %s is missing" % exe, tb, 0.0)
         rc, so, se, tr = sh([exe], tmp, timeout)
