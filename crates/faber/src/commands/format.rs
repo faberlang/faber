@@ -499,6 +499,19 @@ pub(super) fn convert_single_doc(
             return Err(exit_status::status_for_diagnostic(&diagnostic));
         }
     };
+    // A file inside a package converts with that package's import-template
+    // names: `§name/…` imports validate against the manifest [paths] table
+    // exactly as the package check route resolves them. Without this, the
+    // isolated per-file analysis rejects every template-form import.
+    if let Ok(spec) = faber_cli::package::discover_package(&format_context_path(path))
+        && !spec.templates.is_empty()
+    {
+        let mut templates = std::collections::BTreeMap::new();
+        for (name, target) in &spec.templates {
+            templates.insert(name.clone(), target.display().to_string());
+        }
+        session.config.import_path_templates = Some(templates);
+    }
     // Imported signatures carry the producer's parameter access markers. Keep
     // them during conversion just as formatting and checking do, so call-marked
     // mutable arguments are analyzed against the imported callee's real mode.

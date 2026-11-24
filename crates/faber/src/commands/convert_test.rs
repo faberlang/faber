@@ -392,6 +392,32 @@ main {
 }
 
 #[test]
+#[ignore = "toolchain test: reads the corpus package fixture; run with scripta/toolchain-tests"]
+fn convert_uses_manifest_import_path_templates() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("corpus/simulations/a2-flood/smoke/src/main.fab");
+    let source = fs::read_to_string(&path).expect("read template-import fixture");
+    let converted = super::super::format::convert_single_doc(
+        &path,
+        "la",
+        None,
+        &source,
+        radix::services::DiagnosticMode::Normal,
+        false,
+    )
+    .expect("template-form import must convert");
+    assert!(
+        converted.contains("importa ex \"§a2/params\""),
+        "template-form import must survive conversion:\n{converted}"
+    );
+    assert!(
+        !converted.contains("import from \"§a2/params\""),
+        "converted source must be Latin:\n{converted}"
+    );
+}
+
+#[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_interval_print_revalidates_stepped_value_in_latin() {
     let converted = convert_corpus_fixture_to_latin("reference/type/range/print.fab");
