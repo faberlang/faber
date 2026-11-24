@@ -4023,6 +4023,10 @@ help = "اختر اسم ربط آخر عند الحاجة إلى علامة ال
 message = "يحجب الربط القيمة الحرفية `{keyword}`"
 help = "اختر اسم ربط آخر عند الحاجة إلى القيمة الحرفية `{keyword}`."
 
+[diagnostics.WARN021.issues.builtin_word_shadowed]
+message = "يحجب الربط كلمة الرياضيات المضمنة `{word}`"
+help = "استخدمها بصيغة الطريقة `x.{word}()`."
+
 [diagnostics.WARN022]
 message = "فهرسة `textus` غير المحدودة تجتاز UTF-8 وقد تفشل مع محارف غير ASCII"
 help = "حوّل إلى `textus<{magnitudo} N>` للفهرسة O(1)، أو كرر على المحارف."

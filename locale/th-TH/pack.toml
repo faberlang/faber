@@ -3999,6 +3999,10 @@ help = "เลือกชื่อตัวแปรอื่นเมื่อ
 message = "ตัวแปรบังค่าตามตัวอักษร `{keyword}`"
 help = "เลือกชื่อตัวแปรอื่นเมื่อจำเป็นต้องใช้ค่าตามตัวอักษร `{keyword}`"
 
+[diagnostics.WARN021.issues.builtin_word_shadowed]
+message = "ชื่อตัวแปรบังคำคณิตศาสตร์ในตัว `{word}`"
+help = "เข้าถึงด้วยรูปแบบเมธอด `x.{word}()`"
+
 [diagnostics.WARN022]
 message = "ดัชนี `textus` ที่ไม่จำกัดเดิน UTF-8 และอาจล้มเหลวกับอักขระที่ไม่ใช่ ASCII"
 help = "แปลงเป็น `textus<{magnitudo} N>` เพื่อทำดัชนี O(1) หรือวนดู scalar"

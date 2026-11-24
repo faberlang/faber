@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+term = "math-word-shadow-variable-prefix-la"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "unary_expr", "MATH_WORD", "expression", "literal"]
+category = "locale"
+summary = "A Latin variable named like a math word still refuses its prefix form."
+syntax = "sit … cos … / cos <operand> — rejected"
+related = ["math-word", "math-word-la"]
+no_expected = "rejects"
+diagnostics = ["SEM001:math_word_shadowed"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit fractus cos ← 3.0
+    sit fractus x ← 1.0
+    nota cos x
+}

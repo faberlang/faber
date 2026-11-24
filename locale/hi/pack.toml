@@ -3999,6 +3999,10 @@ help = "खाली-संग्रह चिह्न चाहिए तो �
 message = "बाइंडिंग मान शाब्दिक `{keyword}` को छिपाती है"
 help = "`{keyword}` मान शाब्दिक चाहिए तो दूसरा बाइंडिंग नाम चुनें।"
 
+[diagnostics.WARN021.issues.builtin_word_shadowed]
+message = "बाइंडिंग अंतर्निहित गणित शब्द `{word}` को छिपाती है"
+help = "इसे विधि रूप `x.{word}()` में लिखें।"
+
 [diagnostics.WARN022]
 message = "सीमाहीन `textus` सूचकांक UTF-8 पढ़ता है और गैर-ASCII पर विफल हो सकता है"
 help = "O(1) सूचकांक के लिए `textus<{magnitudo} N>` उपयोग करें या स्केलर पर पुनरावृत्ति करें।"

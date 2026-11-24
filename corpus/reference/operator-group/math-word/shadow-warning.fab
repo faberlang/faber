@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+term = "math-word-shadow-warning"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "MATH_WORD", "expression", "literal"]
+category = "arithmetic"
+summary = "Declaring a binding with a math-word spelling warns while the binding remains usable."
+syntax = "let f64 cos / cos — accepted with WARN021"
+related = ["math-word"]
+
++++ faber
+main {
+    let f64 cos ← 1.0
+    print cos
+}
+
++++ text stdout
+1.0

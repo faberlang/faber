@@ -1738,6 +1738,9 @@ fn semantic_monomorphic_hole_solved_to_union_help(args: &[DiagnosticArg]) -> Opt
 /// absent issue, receive the empty-collection-marker recommendation for this warning category.
 fn semantic_keyword_shadowing_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue") {
+        Some("builtin_word_shadowed") => {
+            Some(format!("reach it as `x.{}()`", arg_value(args, "word")?))
+        }
         Some("value_literal_shadowing") => Some(format!(
             "choose a different binding name when the `{}` literal is needed",
             arg_value(args, "keyword")?

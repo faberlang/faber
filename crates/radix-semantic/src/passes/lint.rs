@@ -26,7 +26,7 @@
 use super::method_receiver_mutation::{self, MutatingMethods};
 use crate::{
     Primitive, Resolver, SemanticError, SemanticErrorKind, SemanticParamMode, Type, TypeTable,
-    error::WarningKind, locale::LocalePack,
+    error::WarningKind, locale::LocalePack, scope::BuiltinWord,
 };
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_expr};
@@ -51,6 +51,7 @@ const ISSUE_UNUSED_FUNCTION: &str = "unused_function";
 const ISSUE_UNUSED_IMPORT: &str = "unused_import";
 const ISSUE_UNUSED_VARIABLE: &str = "unused_variable";
 const ISSUE_VALUE_LITERAL_SHADOWING: &str = "value_literal_shadowing";
+const ISSUE_BUILTIN_WORD_SHADOWED: &str = "builtin_word_shadowed";
 
 /// Latin registry keys of the value-literal keywords a binding may shadow.
 /// `nihil` is the transitional alias of the `nulla` null literal.
@@ -305,6 +306,7 @@ impl<'a> LintContext<'a> {
     fn collect_import(&mut self, import: &HirImport, span: Span) {
         for item in &import.items {
             let binding = item.alias.unwrap_or(item.name);
+            self.warn_on_shadowed_keyword(binding, span);
             if self.resolver.namespace_used(binding) {
                 self.used.insert(item.def_id);
             }
@@ -391,8 +393,7 @@ impl<'a> LintContext<'a> {
     fn check_item(&mut self, item: &HirItem) {
         match &item.kind {
             HirItemKind::Function(func) => {
-                // Function names do not enter the keyword-shadowing check;
-                // parameters, locals, and constant bindings do.
+                self.warn_on_shadowed_builtin_word(func.name, item.span);
                 self.check_function(func);
             }
             HirItemKind::Struct(strukt) => {
@@ -646,6 +647,26 @@ impl<'a> LintContext<'a> {
                 )
                 .with_arg("issue", ISSUE_VALUE_LITERAL_SHADOWING)
                 .with_arg("keyword", spelling.clone()),
+            );
+        } else {
+            self.warn_on_shadowed_builtin_word(name, span);
+        }
+    }
+
+    /// Warn only for a math word binding. Function declarations use this directly so
+    /// marker and value-literal declaration checks remain limited to their prior sites.
+    fn warn_on_shadowed_builtin_word(&mut self, name: radix_lexer::Symbol, span: Span) {
+        let Some(spelling) = self.interner.strings().get(name.0 as usize) else {
+            return;
+        };
+        if matches!(self.resolver.builtin_word(name), Some(BuiltinWord::Math(_))) {
+            self.errors.push(
+                SemanticError::structured(
+                    SemanticErrorKind::Warning(WarningKind::EmptyMarkerShadowing),
+                    span,
+                )
+                .with_arg("issue", ISSUE_BUILTIN_WORD_SHADOWED)
+                .with_arg("word", spelling.clone()),
             );
         }
     }

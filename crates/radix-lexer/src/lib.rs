@@ -152,6 +152,10 @@ pub const MATH_PREFIX_KEYS: [&str; 16] = [
     "sigmoid",
 ];
 
+/// Closed set of prefix-claimed statement words. Together with [`MATH_PREFIX_KEYS`],
+/// this is the built-in word list; a new prefix-claimed word needs a ruling.
+pub const OUTPUT_STATEMENT_KEYS: [&str; 4] = ["nota", "vide", "mone", "scribe"];
+
 /// Reader-pack lookup interface, independent of pack loading and semantic types.
 ///
 /// `LocalePack` in `radix-semantic` implements this boundary. The scanner sends

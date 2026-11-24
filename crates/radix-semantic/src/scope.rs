@@ -915,6 +915,12 @@ const BUILTIN_DEF_ID_BASE: u32 = 0x0000_0001;
 /// Source-facing import queries take admitted surface spellings; `_canonical` queries are for
 /// names already normalized in HIR. Neither family alone proves target availability. Declaration
 /// visibility, source spelling, export membership, and availability are separate checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuiltinWord {
+    Math(&'static str),
+    Output(&'static str),
+}
+
 #[derive(Clone)]
 pub struct Resolver {
     /// Append-only frames; each resolver-created `Scope.id` equals its vector index.
@@ -1058,9 +1064,12 @@ pub struct Resolver {
     /// Runtime-only walk state; excluded from FHIR snapshots.
     shadowed_builtins: FxHashMap<radix_syntax::NodeId, DefId>,
     /// Surface spellings of the scribe family (`nota`/`vide`/`mone`/`scribe`
-    /// and the active pack's aliases). Empty means registry-direct Latin.
-    /// Runtime-only hint state for `SEM001.scribe_callee`; excluded from snapshots.
+    /// and the active pack's aliases). Runtime-only hint state for
+    /// `SEM001.scribe_callee`; excluded from snapshots.
     scribe_family_surfaces: FxHashSet<String>,
+    /// Interned prefix-claimed output statement spellings mapped to their Latin keys.
+    /// Runtime-only builtin-word inventory; excluded from snapshots.
+    output_word_by_symbol: FxHashMap<LexSymbol, &'static str>,
     /// Reader spellings of the math prefix words (`sin`/`cos`/…), keyed by
     /// canonical Latin key and by interned spelling. Loaded beside the scribe
     /// surfaces; before a load each canonical key reads as itself.
@@ -1159,6 +1168,7 @@ impl Resolver {
             value_class_surfaces: FxHashSet::default(),
             shadowed_builtins: FxHashMap::default(),
             scribe_family_surfaces: FxHashSet::default(),
+            output_word_by_symbol: FxHashMap::default(),
             math_word_by_key: FxHashMap::default(),
             math_word_by_symbol: FxHashMap::default(),
             tuple_element_labels: FxHashMap::default(),
@@ -1183,22 +1193,31 @@ impl Resolver {
 
     /// Record scribe-family surfaces from the active reader pack.
     ///
-    /// An empty set (no pack) keeps registry-direct Latin detection.
-    ///
-    /// Replaces the previous set with canonical spellings and aliases of the four family keywords.
-    /// A pack with no matching entries also leaves the set empty and uses registry-direct
-    /// detection.
-    pub fn load_scribe_family_surfaces(&mut self, pack: Option<&LocalePack>) {
+    /// Replaces the previous set with canonical spellings and aliases of the closed output-word
+    /// family. Without a pack, Latin keys are both the active surfaces and the fallback identity.
+    pub fn load_scribe_family_surfaces(
+        &mut self,
+        pack: Option<&LocalePack>,
+        interner: &mut Interner,
+    ) {
         self.scribe_family_surfaces.clear();
-        let Some(pack) = pack else {
-            return;
-        };
-        for key in ["nota", "vide", "mone", "scribe"] {
+        self.output_word_by_symbol.clear();
+        for key in radix_lexer::OUTPUT_STATEMENT_KEYS {
+            let Some(pack) = pack else {
+                self.scribe_family_surfaces.insert(key.to_owned());
+                self.output_word_by_symbol.insert(interner.intern(key), key);
+                continue;
+            };
             if let Some(binding) = pack.keywords.get(key) {
                 self.scribe_family_surfaces
                     .insert(binding.canonical.clone());
-                self.scribe_family_surfaces
-                    .extend(binding.aliases.iter().cloned());
+                self.output_word_by_symbol
+                    .insert(interner.intern(&binding.canonical), key);
+                for alias in &binding.aliases {
+                    self.scribe_family_surfaces.insert(alias.clone());
+                    self.output_word_by_symbol
+                        .insert(interner.intern(alias), key);
+                }
             }
         }
     }
@@ -1246,10 +1265,19 @@ impl Resolver {
         }
     }
 
-    /// The canonical key of an interned math word spelling, if it is one.
+    /// The closed built-in word family claimed by an interned reader spelling.
     #[must_use]
-    pub(crate) fn math_word_key(&self, spelling: LexSymbol) -> Option<&'static str> {
-        self.math_word_by_symbol.get(&spelling).copied()
+    pub(crate) fn builtin_word(&self, sym: LexSymbol) -> Option<BuiltinWord> {
+        self.math_word_by_symbol
+            .get(&sym)
+            .copied()
+            .map(BuiltinWord::Math)
+            .or_else(|| {
+                self.output_word_by_symbol
+                    .get(&sym)
+                    .copied()
+                    .map(BuiltinWord::Output)
+            })
     }
 
     /// The interned reader spelling of a canonical math word key.

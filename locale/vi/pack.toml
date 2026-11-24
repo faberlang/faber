@@ -3986,6 +3986,10 @@ help = "chọn tên gắn khác khi cần ký hiệu tập hợp rỗng"
 message = "tên gắn che khuất literal giá trị `{keyword}`"
 help = "chọn tên gắn khác khi cần literal `{keyword}`"
 
+[diagnostics.WARN021.issues.builtin_word_shadowed]
+message = "tên gắn che khuất từ toán học tích hợp sẵn `{word}`"
+help = "truy cập bằng dạng phương thức `x.{word}()`"
+
 [diagnostics.WARN022]
 message = "truy cập chỉ mục vô hướng của textus không giới hạn độ dài phải duyệt UTF-8 và dừng do lỗi khi gặp giá trị vô hướng ngoài ASCII"
 help = "chuyển sang textus<{magnitudo} N> để truy cập chỉ mục O(1) hoặc lặp qua các giá trị vô hướng"

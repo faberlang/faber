@@ -1583,6 +1583,39 @@ incipit {
     );
 }
 
+fn assert_builtin_word_warning(result: &crate::test_support::AnalyzedFixture, word: &str) {
+    let warning = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code == "WARN021"
+                && diagnostic.issue() == Some("builtin_word_shadowed")
+        })
+        .expect("builtin_word_shadowed warning");
+    assert!(
+        warning
+            .args
+            .iter()
+            .any(|arg| arg.name == "word" && arg.value == word),
+        "word argument {word:?} missing: {:?}",
+        warning.args
+    );
+}
+
+#[test]
+fn math_builtin_word_shadowing_warns_for_each_binding_declaration_kind() {
+    for source in [
+        "incipit { sit fractus cos ← 1.0 nota cos }",
+        "functio f(fractus cos) → fractus { redde cos }",
+        "fixum fractus cos = 1.0\nfunctio f() → fractus { redde cos }",
+        "functio cos(fractus value) → fractus { redde value }",
+        "importa ex \"norma:math\" fixum dic ut cos\nincipit { nota cos(1.0) }",
+    ] {
+        let result = crate::test_support::analyze_source_la(source);
+        assert_builtin_word_warning(&result, "cos");
+    }
+}
+
 // =============================================================================
 // EOT-2M — per-binding lint and resolved-use receipts
 // =============================================================================

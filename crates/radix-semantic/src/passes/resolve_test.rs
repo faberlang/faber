@@ -2983,7 +2983,7 @@ fn math_word_arg(err: &crate::SemanticError, name: &str) -> String {
 }
 
 #[test]
-fn math_word_shadowed_by_binding_refuses_every_bare_form() {
+fn math_word_shadowed_by_binding_refuses_prefix_forms() {
     // Prefix form: the word spans only the word, and the error carries the
     // binding's identity and span.
     let errors = compile_and_expect(
@@ -3003,16 +3003,9 @@ fn math_word_shadowed_by_binding_refuses_every_bare_form() {
     let end: u32 = math_word_arg(err, "binding_end").parse().unwrap();
     assert!(end > start);
 
-    // Operand form: `cos - x` is refused, never read as a subtraction.
-    compile_and_expect(
-        "incipit {\n    sit fractus cos ← 3.0\n    sit fractus x ← 1.0\n    nota cos - x\n}\n",
-        "SEM001",
-        "math_word_shadowed",
-    );
-
     // Parameter form.
     let errors = compile_and_expect(
-        "functio twice(fractus sin) → f64 {\n    redde sin * 2.0\n}\nincipit {\n    nota twice(sin 1.0)\n}\n",
+        "functio twice(fractus sin) → f64 {\n    redde sin 1.0\n}\n",
         "SEM001",
         "math_word_shadowed",
     );
@@ -3023,9 +3016,9 @@ fn math_word_shadowed_by_binding_refuses_every_bare_form() {
     );
     assert_eq!(math_word_arg(err, "binding_kind"), "parameter");
 
-    // Function form: the bare call is refused like any other bare use.
+    // Function form: the prefix operator is refused when its word is bound to a function.
     let errors = compile_and_expect(
-        "functio cos(fractus v) → f64 {\n    redde v * 2.0\n}\nincipit {\n    nota cos(1.0)\n}\n",
+        "functio cos(fractus v) → f64 {\n    redde v * 2.0\n}\nincipit {\n    nota cos 1.0\n}\n",
         "SEM001",
         "math_word_shadowed",
     );
@@ -3035,6 +3028,12 @@ fn math_word_shadowed_by_binding_refuses_every_bare_form() {
         "math_word_shadowed",
     );
     assert_eq!(math_word_arg(err, "binding_kind"), "function");
+
+    compile_and_expect(
+        "importa ex \"norma:math\" fixum dic ut cos\nincipit {\n    sit fractus x ← 1.0\n    nota cos x\n}\n",
+        "SEM001",
+        "math_word_shadowed",
+    );
 
     // Every key of the closed set is covered, under its reader spelling.
     for key in radix_lexer::MATH_PREFIX_KEYS {
@@ -3046,6 +3045,34 @@ fn math_word_shadowed_by_binding_refuses_every_bare_form() {
             "math_word_shadowed",
         );
     }
+}
+
+#[test]
+fn en_math_word_prefix_refusal_covers_binding_kinds() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(&crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack");
+    for source in [
+        "main { let f64 cos ← 3.0 let f64 x ← 1.0 print cos x }",
+        "fn twice(f64 sin) → f64 { return sin 1.0 }",
+        "fn cos(f64 value) → f64 { return value }\nmain { print cos 1.0 }",
+        "import from \"norma:math\" let { cos }\nmain { print cos 1.0 }",
+    ] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(pack.clone());
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        expect_diagnostic(&result.diagnostics, "SEM001", "math_word_shadowed");
+    }
+}
+
+#[test]
+fn math_word_operand_and_call_uses_resolve_to_bindings() {
+    compile_ok(
+        "incipit {\n    sit numerus exponentia ← 130\n    si exponentia ≡ 0 { nota exponentia }\n    nota exponentia - 127\n}\n",
+    );
+    compile_ok(
+        "functio abs(fractus value) → f64 { redde value * 2.0 }\nincipit { nota abs(1.0) }\n",
+    );
 }
 
 #[test]

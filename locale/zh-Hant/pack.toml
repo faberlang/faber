@@ -4024,6 +4024,10 @@ help = "需要空集合標記時，請為繫結選擇其他名稱。"
 message = "繫結遮蔽了值字面值 `{keyword}`"
 help = "需要值字面值 `{keyword}` 時，請為繫結選擇其他名稱。"
 
+[diagnostics.WARN021.issues.builtin_word_shadowed]
+message = "繫結名稱遮蔽了內建數學詞 `{word}`"
+help = "以方法形式存取：`x.{word}()`"
+
 [diagnostics.WARN022]
 message = "無界 `textus` 純量索引會走訪 UTF-8，遇到非 ASCII 純量時可能陷阱"
 help = "轉換為 `textus<{magnitudo} N>` 以進行 O(1) 索引，或走訪純量。"

@@ -1545,8 +1545,9 @@ fn is_enum_iteration_source(resolver: &Resolver, expr: &Expr) -> bool {
         .is_some_and(|symbol| symbol.kind == SymbolKind::Enum)
 }
 
-/// Build the shadowed-math-word refusal for a bare use of a binding-named word.
+/// Build the shadowed-math-word refusal for the prefix form of a binding-named word.
 ///
+/// Operand and call uses resolve to the binding; only the prefix operator is refused.
 /// Only value-name bindings (variables, parameters, constants, functions,
 /// imports) and index parameters refuse; type-kind names keep the existing
 /// `name_not_value` refusal. The binding's location travels as span args; the
@@ -1631,17 +1632,6 @@ fn resolve_expr(
                     SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
                         .with_arg("issue", ISSUE_NAME_NOT_VALUE),
                 );
-            }
-            // A math word spelled like this live binding is refused bare: the
-            // prefix form, an operand use and a call callee are all bare uses,
-            // and neither reading is chosen. The method form (`x.cos()`) and
-            // qualified names (`m.cos`) never reach this arm as bare names.
-            if let Some(key) = resolver.math_word_key(ident.name)
-                && let Some(error) =
-                    math_word_shadow_error(resolver, interner, ident.span, key, def_id)
-            {
-                errors.push(error);
-                return;
             }
         }
         ExprKind::Literal(_) | ExprKind::Ego(_) | ExprKind::Insere(_) => {}

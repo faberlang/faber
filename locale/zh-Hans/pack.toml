@@ -4032,6 +4032,10 @@ help = "需要空集合标记时，请为绑定选择其他名称。"
 message = "绑定遮蔽了值字面量 `{keyword}`"
 help = "需要值字面量 `{keyword}` 时，请为绑定选择其他名称。"
 
+[diagnostics.WARN021.issues.builtin_word_shadowed]
+message = "绑定名称遮蔽了内置数学词 `{word}`"
+help = "使用方法形式访问：`x.{word}()`"
+
 [diagnostics.WARN022]
 message = "无界 `textus` 标量索引会遍历 UTF-8，遇到非 ASCII 标量时可能陷阱"
 help = "转换为 `textus<{magnitudo} N>` 以进行 O(1) 索引，或遍历标量。"

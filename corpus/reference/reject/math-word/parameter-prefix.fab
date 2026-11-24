@@ -15,9 +15,5 @@ check_only = true
 
 +++ faber
 fn twice(f64 sin) → f64 {
-    return sin * 2.0
-}
-
-main {
-    print twice(sin 1.0)
+    return sin 1.0
 }
