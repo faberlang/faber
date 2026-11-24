@@ -1,0 +1,39 @@
++++ toml
+term = "/"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "multiplicative_expr", "assignment", "expr_stmt"]
+category = "arithmetic"
+summary = "An `int` division whose quotient exceeds `i32` stores through the native floor carrier and traps at the store, not at the division."
+syntax = "<int> / <int>"
+related = ["/", "%", "numerus-overflow"]
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "does not fit in `i32`"
+
++++ faber
+# =============================================================================
+# / — A quotient that exceeds the store slot traps at the store: the division
+# =============================================================================
+# computes exactly at the operand width, only the destination narrows.
+#
+# What this teaches:
+#   • `big / 2` keeps the `int` (64-bit) width of its operands; the quotient
+#     2500000000 is a legal `int` value
+#   • The store into the `i32` cell is where the width limit applies, so the
+#     trap names the store site, not the division
+#
+# Common mistakes:
+#   • Expecting the division itself to narrow or trap per operation
+#
+# See also: /, %, numerus-overflow
+# =============================================================================
+
+main {
+    let int big ← 5000000000
+    let i32 c ← big / 2
+    print c
+}
+
++++ text stdout

@@ -336,13 +336,28 @@ fn the_exact_rows_spell_as_faber_exact_functions_in_rust() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirRust))
         .collect();
-    assert_eq!(rows.len(), 19);
+    assert_eq!(rows.len(), 21);
     for row in rows {
         assert_eq!(
             spell_any(Target::HirRust, row),
             format!("faber::exact::{}", row.name)
         );
     }
+}
+
+#[test]
+fn the_native_floor_rows_spell_as_faber_exact_functions_in_rust_only() {
+    assert_eq!(
+        spell(Target::HirRust, &EXACT_FLOOR_DIV_NATIVE),
+        Ok("faber::exact::floor_div_native".to_owned())
+    );
+    assert_eq!(
+        spell(Target::HirRust, &EXACT_FLOOR_REM_NATIVE),
+        Ok("faber::exact::floor_rem_native".to_owned())
+    );
+    // Rust-only rows: the other exact-carrier targets keep their own division.
+    assert_eq!(EXACT_FLOOR_DIV_NATIVE.targets, [Target::HirRust]);
+    assert_eq!(EXACT_FLOOR_REM_NATIVE.targets, [Target::HirRust]);
 }
 
 #[test]

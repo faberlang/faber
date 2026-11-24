@@ -182,6 +182,14 @@ pub const EXACT_CMP_FLOAT_INT: RuntimeItem =
 pub const EXACT_CMP_SCALED_FLOAT: RuntimeItem = exact_row("cmp_scaled_float", RuntimeKind::Fn);
 /// `exact.div`: Exact integer intermediate division entry, not a destination-width store.
 pub const EXACT_DIV: RuntimeItem = exact_row_for("div", RuntimeKind::Fn, EXACT_RUST_GO_TS);
+/// `exact.floor_div_native`: native-width floor division over a proven `/`
+/// carrier; `None` only for signed `MIN / -1`, whose exact quotient falls
+/// back to [`EXACT_DIV`]. Rust-only: the other targets keep the exact carrier.
+pub const EXACT_FLOOR_DIV_NATIVE: RuntimeItem = exact_row("floor_div_native", RuntimeKind::Fn);
+/// `exact.floor_rem_native`: native-width floor remainder over a proven `%`
+/// carrier; signed `MIN % -1` is `Some(0)`. Rust-only: the other targets keep
+/// the exact carrier.
+pub const EXACT_FLOOR_REM_NATIVE: RuntimeItem = exact_row("floor_rem_native", RuntimeKind::Fn);
 /// `exact.div_word`: exact integer division with the modular-word zero-divisor wording.
 pub const EXACT_DIV_WORD: RuntimeItem = exact_row("div_word", RuntimeKind::Fn);
 /// `exact.div_m`: wrapping-word (`modulus<W>`) division; the zero divisor
@@ -1409,6 +1417,8 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_DIV,
     EXACT_DIV_M,
     EXACT_DIV_WORD,
+    EXACT_FLOOR_DIV_NATIVE,
+    EXACT_FLOOR_REM_NATIVE,
     EXACT_MOD_M,
     EXACT_FIT,
     EXACT_INT,

@@ -1,0 +1,40 @@
++++ toml
+term = "/"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "multiplicative_expr", "assignment", "expr_stmt"]
+category = "arithmetic"
+summary = "`MIN / -1` computes the true quotient `2^63` in the ether and traps at the `int` store, because the native carrier cannot hold it."
+syntax = "<int> / <int>"
+related = ["/", "%", "numerus-overflow"]
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "does not fit in `i64`"
+
++++ faber
+# =============================================================================
+# / — `MIN / -1` is `2^63`, which no native width holds: the exact path
+# =============================================================================
+# computes it and the store traps.
+#
+# What this teaches:
+#   • The ether holds `2^63` (`i64::MIN` negated), so the division does not
+#     trap where a hardware width would overflow
+#   • Storing it into an `int` (64-bit) cell exceeds every legal value there,
+#     so the store is the trap site
+#
+# Common mistakes:
+#   • Expecting a hardware-style overflow panic at the division itself
+#
+# See also: /, %, numerus-overflow
+# =============================================================================
+
+main {
+    let int m ← -9223372036854775808
+    let int d ← -1
+    let int q ← m / d
+    print q
+}
+
++++ text stdout

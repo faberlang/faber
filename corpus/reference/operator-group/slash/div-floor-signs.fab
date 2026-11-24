@@ -1,0 +1,41 @@
++++ toml
+term = "/"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "multiplicative_expr", "assignment", "expr_stmt"]
+category = "arithmetic"
+summary = "Native-carrier integer `/` and `%` keep the floor rule: the quotient rounds toward negative infinity and `%` takes the divisor's sign."
+syntax = "<int> / <int>"
+related = ["/", "%", "remainder-families"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# / — Floor signs: `-7 / 2` is -4, `-7 % 2` is 1, `7 / -2` is -4, `7 % -2` is -1
+# =============================================================================
+#
+# What this teaches:
+#   • The quotient rounds toward negative infinity, not toward zero
+#   • `%` is `a - b * floor(a / b)`, so its sign follows the divisor
+#
+# Common mistakes:
+#   • Expecting the hardware truncating signs: `-7 / 2` is -4, never -3
+#
+# See also: /, %, remainder-families
+# =============================================================================
+
+main {
+    let int a ← -7
+    let int b ← 2
+    let int c ← -2
+    let int d ← 7
+    print a / b
+    print a % b
+    print d / c
+    print d % c
+}
+
++++ text stdout
+-4
+1
+-4
+-1
