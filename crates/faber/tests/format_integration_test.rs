@@ -217,6 +217,35 @@ fn format_cmd_stdout_is_idempotent_for_hello_world() {
     );
 }
 
+/// A loop head keeps one space before its binder (or before the body brace when the
+/// binder is implicit); a second space is not canonical output.
+#[test]
+fn format_cmd_loop_head_keeps_one_space_before_its_binder() {
+    let temp_root = TempDir::new("faber-format", "loop-head-space");
+    let fixture = temp_root.join("pack.fab");
+    fs::write(
+        &fixture,
+        "+++\nlocale = \"en\"\n+++\nfn main() \u{2192} void {\n    for range 0 \u{2025} 2 let i {\n        print i\n    }\n    for from [1, 2] let x {\n        print x\n    }\n    for range 0 \u{2025} 2 {\n        print 1\n    }\n}\n",
+    )
+    .expect("write temp fab");
+    let formatted = run_faber_format_stdout(&fixture);
+    let _ = fs::remove_file(&fixture);
+    for expected in [
+        "    for range 0 \u{2025} 2 let i {\n",
+        "    for from [1, 2] let x {\n",
+        "    for range 0 \u{2025} 2 {\n",
+    ] {
+        assert!(
+            formatted.contains(expected),
+            "loop head must keep one space: {expected:?} in\n{formatted}"
+        );
+    }
+    assert!(
+        !formatted.contains("  let") && !formatted.contains("  {"),
+        "loop head must not pad the binder with a second space:\n{formatted}"
+    );
+}
+
 /// Need: CLI `format --stdout` keeps English types on an en source.
 #[test]
 fn format_cmd_en_source_keeps_english_types() {

@@ -794,12 +794,12 @@ impl super::FaberCodegen<'_> {
                 }
                 self.write_apud_coordinates(coordinates, surface, writer);
                 self.write_thread_clause(*thread_clause, surface, writer);
-                writer.write(" ");
                 // A destructuring binder lowers to a synthetic element local
                 // plus a leading run of pattern locals; re-sugar that run.
                 let pattern = self.destructure_run(&block.statements);
                 let start = pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
                 if let Some((binding, _)) = pattern {
+                    writer.write(" ");
                     write_loop_binder_marker(writer, *mutable, surface);
                     writer.write(" ");
                     self.write_destructure_pattern(&binding.pattern, surface, writer);
