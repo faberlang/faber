@@ -499,6 +499,63 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Compose the logistic activation from `tanh`, evaluating `x` once.
+    ///
+    /// `sigmoid(x) = 1 / (1 + exp(-x))` is the definition, and
+    /// `0.5 * (1 + tanh(x / 2))` is its stable equivalent: the same value without an
+    /// exponential that can overflow for a large negative argument, so the result
+    /// saturates to 1 and 0 instead of trapping. The scalar and lifted-tensor registry
+    /// rows share this expansion, so every consumer of MIR gets one definition rather
+    /// than a hand-written formula per target. It is inexact, like `tanh`.
+    pub(super) fn lower_sigmoid(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
+        let result_ty = self.expr_ty(expr)?;
+        let payload = self
+            .types
+            .get(self.method_receiver_payload_id(receiver.ty?));
+        let entry = radix_intrinsics::lookup_method_for_type(payload, "sigmoid", 0)?;
+        let half = MirOperand::Constant(MirConstant::Float(0.5));
+        let one = MirOperand::Constant(MirConstant::Float(1.0));
+        let x = self.lower_expr_value(receiver)?;
+        if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor) {
+            let halved = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorMul),
+                vec![x, half.clone()],
+                result_ty,
+                expr.span,
+            );
+            let tanh = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorMath(radix_types::MirMathFunction::Tanh)),
+                vec![halved],
+                result_ty,
+                expr.span,
+            );
+            let raised = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorAdd),
+                vec![tanh, one],
+                result_ty,
+                expr.span,
+            );
+            return Some(self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorMul),
+                vec![raised, half],
+                result_ty,
+                expr.span,
+            ));
+        }
+        if !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Fractus) {
+            return None;
+        }
+        let halved = self.binary_temp(MirBinOp::Mul, x, half.clone(), result_ty, expr.span);
+        let tanh = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Tanh)),
+            vec![halved],
+            result_ty,
+            expr.span,
+        );
+        let raised = self.binary_temp(MirBinOp::Add, tanh, one, result_ty, expr.span);
+        Some(self.binary_temp(MirBinOp::Mul, raised, half, result_ty, expr.span))
+    }
+
     /// Replace an addressable plain list with its sorted result for zero-argument `ordina`.
     ///
     /// Access markers are peeled for dispatch. Other receivers/methods/arities return `None`; the

@@ -103,6 +103,7 @@ const KEPT_IDENTITY: &[&str] = &[
     "acosh",
     "atanh",
     "atan2",
+    "sigmoid",
 ];
 
 /// Every installed non-la reader pack owns a row for every registry canonical,

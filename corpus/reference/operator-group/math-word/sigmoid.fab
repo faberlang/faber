@@ -1,0 +1,97 @@
++++ toml
+term = "sigmoid"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "redde_stmt", "incipit_stmt", "unary_expr", "MATH_WORD", "additive_expr", "multiplicative_expr", "equality", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "conversio_expr", "itera_stmt", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "sigmoid reads as a prefix word (sigmoid x) and as a method (x.sigmoid()), on f32 and f64 and lifted elementwise over a tensor."
+syntax = "sigmoid <operand> | x.sigmoid()"
+related = ["fractus-trig", "fractus-math", "math-word", "tensor"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# sigmoid — the logistic activation as a prefix word and a method
+# =============================================================================
+#
+# What this teaches:
+#   • `sigmoid x` is `x.sigmoid()`: 1 / (1 + exp(-x)) on f32 and f64, read the
+#     way the formula is written, like `sin x`
+#   • The method lifts elementwise over a tensor, like the other scalar math
+#   • The function is inexact, so the checks compare against reference values
+#     at a stated relative 1e-12 rather than printing raw bits
+#   • A large argument saturates to 1 and a very negative one to 0, without
+#     trapping on an exponential overflow
+#
+# Common mistakes:
+#   • hand-writing `1.0 / (1.0 + (-v).exp())` — the word is the definition
+#   • `sigmoid -x` — that is `sigmoid - x`; write `sigmoid (-x)`
+#
+# See also: fractus-trig, fractus-math, math-word, tensor
+# =============================================================================
+
+# WHY: sigmoid is inexact on every target, so each check states its tolerance:
+# a relative 1e-12 for a binary64 result, a relative 1e-6 for a binary32 one
+# (single precision carries about seven digits), exact equality only at the
+# saturated ends.
+
+fn close(string name, f64 actual, f64 expected) → string {
+    let f64 scale ← expected.abs().maximum(1.0e-300)
+
+    if (actual - expected).abs() / scale ≤ 1.0e-12 then return "§ ok"(name)
+
+    return name + " off"
+}
+
+fn close_f32(string name, f64 actual, f64 expected) → string {
+    let f64 scale ← expected.abs().maximum(1.0e-300)
+
+    if (actual - expected).abs() / scale ≤ 1.0e-6 then return "§ ok"(name)
+
+    return name + " off"
+}
+
+main {
+    let f64 half ← 0.5
+    let f32 narrow ← 0.5
+    let f64 zero ← 0.0
+
+    # The method form on f64 and the prefix word on f32 are the same definition.
+    print close("f64 method", half.sigmoid(), 0.6224593312018546)
+    print close_f32("f32 word", sigmoid narrow ↦ f64, 0.6224593312018546)
+    print close("zero", sigmoid zero, 0.5)
+    print close("negative", (sigmoid (-1.5)), 0.18242552380635635)
+
+    # Large magnitudes saturate to 1 and 0 instead of overflowing.
+    let f64 high ← sigmoid 1000.0
+    let f64 low ← sigmoid (-1000.0)
+    print high ≡ 1.0
+    print low ≡ 0.0
+    let f32 high32 ← sigmoid 1000.0
+    let f32 low32 ← sigmoid (-1000.0)
+    print high32 ≅ 1.0
+    print low32 ≅ 0.0
+
+    # The lift: the method applies elementwise over a tensor.
+    let tf32[4] xs ← [0.0, 1.0, -1.0, 2.0] ↦ tensor<f32, [4]>
+    let list<f32> got ← xs.sigmoid().flatten()
+    let list<f64> want ← [0.5, 0.7310585786300049, 0.2689414213699951, 0.8807970779778823]
+
+    for range 0 ‥ 4 let i {
+        print close_f32("tensor", got[i] ↦ f64, want[i])
+    }
+}
+
++++ text stdout
+f64 method ok
+f32 word ok
+zero ok
+negative ok
+true
+true
+true
+true
+tensor ok
+tensor ok
+tensor ok
+tensor ok

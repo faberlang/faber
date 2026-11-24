@@ -127,12 +127,13 @@ pub fn lex_with_locale_pack(source: &str, pack: &dyn KeywordPack) -> LexResult {
 
 /// Canonical Latin method keys of the math functions that also read as prefix
 /// words (`sin x`): the circular and hyperbolic functions and their inverses,
-/// the exponential and natural logarithm, and the absolute value.
+/// the exponential and natural logarithm, the absolute value, and the logistic
+/// activation `sigmoid`.
 ///
 /// The reader spelling of each is the pack's method spelling for that key
 /// ([`KeywordPack::intrinsic_spelling`]), so the prefix word and the method
 /// always agree. The set is closed: a new prefix word needs a ruling.
-pub const MATH_PREFIX_KEYS: [&str; 15] = [
+pub const MATH_PREFIX_KEYS: [&str; 16] = [
     "sin",
     "cos",
     "tan",
@@ -148,6 +149,7 @@ pub const MATH_PREFIX_KEYS: [&str; 15] = [
     "exponentia",
     "logarithmus",
     "absolutum",
+    "sigmoid",
 ];
 
 /// Reader-pack lookup interface, independent of pack loading and semantic types.

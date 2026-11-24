@@ -134,3 +134,34 @@ fn rust_f32_computes_in_f64_and_rounds_back() {
         }
     }
 }
+
+/// `sigmoid` is not a `MirMathFunction`; each HIR emitter that lowers `silu`
+/// expands the same stable `0.5 * (1 + tanh(x / 2))` identity, so no target
+/// emits a carrier-level `.sigmoid()` on a number.
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_lowers_sigmoid_as_the_stable_tanh_identity() {
+    for ty in ["f32", "f64"] {
+        let result = compile(Target::HirRust, &source("sigmoid", ty));
+        let Some(Output::Rust(out)) = result.output else {
+            panic!("rust output for {ty}: {:?}", result.diagnostics);
+        };
+        assert!(out.code.contains(".tanh()"), "{ty}:\n{}", out.code);
+        assert!(out.code.contains("0.5"), "{ty}:\n{}", out.code);
+        assert!(!out.code.contains(".sigmoid("), "{ty}:\n{}", out.code);
+    }
+}
+
+#[cfg(feature = "hir-ts")]
+#[test]
+fn typescript_lowers_sigmoid_as_the_stable_tanh_identity() {
+    for ty in ["f32", "f64"] {
+        let result = compile(Target::HirTypeScript, &source("sigmoid", ty));
+        let Some(Output::TypeScript(out)) = result.output else {
+            panic!("typescript output for {ty}: {:?}", result.diagnostics);
+        };
+        assert!(out.code.contains("Math.tanh("), "{ty}:\n{}", out.code);
+        assert!(out.code.contains("0.5"), "{ty}:\n{}", out.code);
+        assert!(!out.code.contains(".sigmoid("), "{ty}:\n{}", out.code);
+    }
+}

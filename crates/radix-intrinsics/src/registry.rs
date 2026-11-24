@@ -983,6 +983,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Fractus, "asinh", 0, &[], SameAsReceiver, scalar_math Asinh),
     intrinsic!(Fractus, "acosh", 0, &[], SameAsReceiver, scalar_math Acosh),
     intrinsic!(Fractus, "atanh", 0, &[], SameAsReceiver, scalar_math Atanh),
+    // The logistic activation composes existing scalar ops, like SiLU on tensors: its
+    // special MIR expansion is why CodegenOnly is not a support verdict.
+    intrinsic!(Fractus, "sigmoid", 0, &[], SameAsReceiver, CodegenOnly),
     // sparsa
     intrinsic!(Sparsa, "accipe", 1, &[IntrinsicParamKind::NumerusArray], Inner, collection SparseGet),
     intrinsic!(Sparsa, "densata", 0, &[], DenseFromSparsa, collection SparseDensify),
@@ -1200,6 +1203,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // SiLU composes existing tensor operations as x / (1 + exp(-x)); it does not need a new
     // collection op. Its special MIR expansion is why CodegenOnly is not a support verdict.
     intrinsic!(Tensor, "silu", 0, &[], SameAsReceiver, CodegenOnly),
+    // Logistic activation lifts elementwise from the same composition as the scalar row.
+    intrinsic!(Tensor, "sigmoid", 0, &[], SameAsReceiver, CodegenOnly),
     // Only cataloged built-in functions are lifted elementwise, not arbitrary user functions.
     // MirMathFunction owns their identities and float-only classification: absolute value
     // also permits integer elements, while the transcendental functions require floats.

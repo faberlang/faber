@@ -518,6 +518,9 @@ impl FunctionBuilder<'_> {
         if let Some(lowered) = self.lower_lista_ordina(receiver, &method_name, args, expr) {
             return Some(lowered);
         }
+        if method_name == "sigmoid" && args.is_empty() {
+            return self.lower_sigmoid(receiver, expr);
+        }
         if method_name == "silu"
             && let Some(receiver_ty) = receiver.ty
         {
