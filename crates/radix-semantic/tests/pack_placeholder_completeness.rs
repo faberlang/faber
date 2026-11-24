@@ -188,7 +188,10 @@ fn required_placeholders(template: &str) -> BTreeSet<String> {
 /// Arg names the emit sites of `code` supply.
 fn supplied_args(code: &str) -> BTreeSet<&'static str> {
     if code == "PARSE012" {
-        let result = radix_parser::parse(radix_lexer::lex("functio parse(textus s) → textus\n"));
+        let result = radix_parser::parse(radix_lexer::lex_with_locale_pack(
+            "functio parse(textus s) → textus\n",
+            &load_pack("la"),
+        ));
         let error = result
             .errors
             .iter()
@@ -302,6 +305,7 @@ fn en_declaration_diagnostics_print_en_keywords() {
     use radix_semantic::catalog_syntax::parse_spec;
 
     let pack = load_pack("en");
+    let la = load_pack("la");
     let cases = [
         (
             "functio () → vacuum {}\n",
@@ -329,7 +333,7 @@ fn en_declaration_diagnostics_print_en_keywords() {
         ),
     ];
     for (source, kind, en_keyword, latin_keyword) in cases {
-        let result = radix_parser::parse(radix_lexer::lex(source));
+        let result = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &la));
         let error = result
             .errors
             .iter()
@@ -392,6 +396,7 @@ fn declaration_parse_messages_use_the_pack_keyword() {
         ),
     ];
     let pack = load_pack("en");
+    let la = load_pack("la");
     let spelling = |key: &str| {
         pack.keywords
             .get(key)
@@ -405,7 +410,7 @@ fn declaration_parse_messages_use_the_pack_keyword() {
         "en must spell functio differently"
     );
     for (source, kind, keyword) in cases {
-        let result = radix_parser::parse(radix_lexer::lex(source));
+        let result = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &la));
         let error = result
             .errors
             .iter()

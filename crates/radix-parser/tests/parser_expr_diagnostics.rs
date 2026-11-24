@@ -5,10 +5,28 @@
 //! carrying English prose. Rendering belongs to the reader packs; the pack
 //! check here only proves every locale ships exactly one row for the issue.
 
-use radix_lexer::lex;
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_parser::{ParseError, ParseErrorKind, parse};
 use std::fs;
 use std::path::PathBuf;
+
+/// Minimal Latin reader pack for the fixtures: `pack_id() == "la"` selects
+/// registry-direct keyword claims, so no spellings need recording.
+struct LatinPack;
+
+impl KeywordPack for LatinPack {
+    fn pack_id(&self) -> &'static str {
+        "la"
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
 
 const LOCALES: [&str; 8] = ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"];
 
@@ -101,7 +119,7 @@ fn all_slugs() -> Vec<&'static str> {
 #[test]
 fn expression_token_contracts_name_their_issue() {
     for (slug, source) in EXPR_CASES {
-        let result = parse(lex(source));
+        let result = parse(lex_with_locale_pack(source, &LatinPack));
         let error = result
             .errors
             .iter()

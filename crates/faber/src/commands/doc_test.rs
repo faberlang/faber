@@ -2,7 +2,10 @@ use super::{DocFile, DocItem, document_program, render_json, render_text};
 
 /// Parse a Latin-surface body and document it (no frontmatter, no package).
 fn doc_for(source: &str) -> DocFile {
-    let lexed = radix::module::lexer::lex(source);
+    let lexed = radix::module::lexer::lex_with_locale_pack(
+        source,
+        &radix::module::locale::latin_locale_pack(),
+    );
     assert!(lexed.success(), "lex failed: {:?}", lexed.errors);
     let parsed = radix::module::parser::parse(lexed);
     assert!(parsed.success(), "parse failed: {:?}", parsed.errors);

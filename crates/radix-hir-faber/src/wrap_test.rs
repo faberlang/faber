@@ -1,7 +1,8 @@
 //! Tests for [`crate::wrap_faber_source`]: opt-in wrapping at legal token
-//! breaks only. Sources are written in the Latin surface (`lex` reads it
-//! without a pack); the parser-level round trip over real fixtures lives in
-//! `faber`'s `format_corpus_test`.
+//! breaks only. Sources are written in the Latin surface and lexed pack-less
+//! on purpose: the tests mirror `wrap_faber_source(…, None)`'s registry-direct
+//! lexing of the same sources. The parser-level round trip over real fixtures
+//! lives in `faber`'s `format_corpus_test`.
 
 use crate::wrap_faber_source;
 use radix_lexer::{TokenKind, lex};

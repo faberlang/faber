@@ -18,7 +18,10 @@ fn temp_root(label: &str) -> PathBuf {
 }
 
 fn parse_file(path: PathBuf, source: &str) -> PackageFile {
-    let lex = radix_module::lexer::lex(source);
+    let lex = radix_module::lexer::lex_with_locale_pack(
+        source,
+        &radix_module::locale::latin_locale_pack(),
+    );
     assert!(lex.success(), "lex failed for {path:?}");
     let parse = radix_module::parser::parse_with_options(
         lex,

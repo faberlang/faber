@@ -39,7 +39,10 @@ fn library_home_missing_renders_message_hint_and_real_line() {
 
     // Attach the failing import's position with source context, exactly as
     // the package-analysis carriage does (`library_imports_from_cached`).
-    let lex = radix_module::lexer::lex(source);
+    let lex = radix_module::lexer::lex_with_locale_pack(
+        source,
+        &radix_module::locale::latin_locale_pack(),
+    );
     assert!(lex.success(), "lex failed");
     let parse = radix_module::parser::parse_with_options(
         lex,

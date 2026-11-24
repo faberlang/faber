@@ -3,7 +3,7 @@
 //! The production locale resolver consumes parser facts without prose recovery.
 
 use radix_diagnostics::{Diagnostic, DiagnosticArg};
-use radix_lexer::lex;
+use radix_lexer::lex_with_locale_pack;
 use radix_parser::{ParseErrorKind, parse};
 use radix_semantic::locale::LocalePack;
 use std::path::PathBuf;
@@ -31,7 +31,7 @@ fn load_pack(locale: &str) -> LocalePack {
 #[test]
 fn parser_type_diagnostic_resolves_through_two_locale_templates() {
     let source = "incipit { sit atomic<numerus value ← 0 }";
-    let parsed = parse(lex(source));
+    let parsed = parse(lex_with_locale_pack(source, &load_pack("la")));
     let error = parsed
         .errors
         .iter()

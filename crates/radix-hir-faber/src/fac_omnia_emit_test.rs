@@ -95,6 +95,24 @@ impl KeywordPack for EnPack {
     }
 }
 
+/// Minimal `la` pack for re-parsing the emitted Latin form. `pack_id() == "la"`
+/// selects registry-direct keyword claims, so no spellings need recording.
+struct LaPack;
+
+impl KeywordPack for LaPack {
+    fn pack_id(&self) -> &'static str {
+        "la"
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
 fn expr(kind: HirExpressionKind) -> HirExpression {
     HirExpression {
         id: HirId(1),
@@ -149,7 +167,7 @@ fn assert_fac_modifier(
     let lexed = if english {
         radix_lexer::lex_with_locale_pack(code, &EnPack)
     } else {
-        radix_lexer::lex(code)
+        radix_lexer::lex_with_locale_pack(code, &LaPack)
     };
     let parsed = radix_parser::parse(lexed);
     assert!(

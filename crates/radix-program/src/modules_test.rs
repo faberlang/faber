@@ -94,6 +94,7 @@ fn colliding_module_identities_are_refused_with_both_files_named() {
     // Sanitization trims underscores, so `twin_.fab` and `_twin.fab` derive
     // one module identity; the refusal names the identity and both files.
     let parse_file = |path: &str, segments: &[&str]| {
+        // Empty body: no keyword surface to read, so pack-less lexing names no locale.
         let lex = radix_module::lexer::lex("");
         let parse = radix_module::parser::parse(lex);
         PackageFile {

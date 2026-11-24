@@ -10,7 +10,7 @@ use radix_codegen_shared::CodeWriter;
 use radix_hir::{
     HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirId, HirParam, HirParamMode,
 };
-use radix_lexer::{Interner, Span, TokenKind};
+use radix_lexer::{Interner, KeywordPack, Span, TokenKind, lex_with_locale_pack};
 use radix_syntax::{ClausuraBody, ExprKind, StmtKind};
 use radix_types::{DefId, Primitive, TypeId, TypeTable, USER_DEF_ID_BASE};
 
@@ -90,8 +90,26 @@ fn render_with_parameter_types(
     writer.finish()
 }
 
+/// Minimal `la` pack for re-parsing the emitted Latin form. `pack_id() == "la"`
+/// selects registry-direct keyword claims, so no spellings need recording.
+struct LaPack;
+
+impl KeywordPack for LaPack {
+    fn pack_id(&self) -> &'static str {
+        "la"
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
 fn parsed_body(code: &str, arity: usize) -> ClausuraBody {
-    let parsed = radix_parser::parse(radix_lexer::lex(code));
+    let parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(code, &LaPack));
     assert!(parsed.success(), "{code}\n{:?}", parsed.errors);
     let program = parsed.program.expect("program");
     assert_eq!(program.statements.len(), 1, "{code}");
