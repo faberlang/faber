@@ -759,6 +759,44 @@ functio read(tensor<f32, [8]> table, exactus<i32, 0 ‥ 16> row) → f32 {
     assert_eq!(proofs(too_wide), vec![false]);
 }
 
+/// A witness-ended cell proves its own axis at any slot. The comparison is per
+/// component and by axis identity, so a cell ended by `A` proves the second slot
+/// of a `[16, A]` receiver, not only the first.
+#[test]
+fn a_witness_ranged_cell_index_ending_at_its_own_axis_in_a_later_slot_is_proven() {
+    let own = r"
+functio fetch<magnitudo A>(exactus<i32, 0 ‥ A> col, tensor<f32, [16, A]> table) → f32 {
+    redde table[[1, col]]
+}
+";
+    assert_eq!(proofs(own), vec![true]);
+}
+
+/// The same cell read against another axis's slot stays checked: the proof never
+/// borrows a relation from a witness the receiver does not use there.
+#[test]
+fn a_witness_ranged_cell_index_ending_at_another_axis_in_a_later_slot_is_checked() {
+    let other = r"
+functio fetch<magnitudo B, magnitudo A>(exactus<i32, 0 ‥ A> col, tensor<f32, [16, B]> table) → f32 {
+    redde table[[1, col]]
+}
+";
+    assert_eq!(proofs(other), vec![false]);
+}
+
+/// A high end written as an affine term (`0 ‥ A - 1`) is a strict `< A - 1`, not
+/// `< A`. Symbolic endpoints compare by identity, so the proof is not extended to
+/// the wider axis; the access keeps its run-time check.
+#[test]
+fn an_affine_witness_high_end_does_not_widen_to_the_axis() {
+    let affine_hi = r"
+functio fetch<magnitudo A>(exactus<i32, 0 ‥ A - 1> row, tensor<f32, [A, 16]> table) → f32 {
+    redde table[[row, 1]]
+}
+";
+    assert_eq!(proofs(affine_hi), vec![false]);
+}
+
 #[test]
 fn a_witness_ranged_cell_index_ending_at_its_own_axis_is_proven() {
     let source = r"
