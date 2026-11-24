@@ -10,8 +10,10 @@ Null surface: the null **value** is `null` (la `nulla`) and the
 null **type** is `none` (la `nihil`). A nullable type is `T ∪ none`; the
 null test is `x is none` and its negation is `x not is none`
 (la `x non est nihil`; the spelling `is not none` is
-`PARSE001 est_non_spelling`). `T ∪ null` and `x is null` are
-`PARSE040 null_value_in_type_position` errors. `nihil` is not an English
+`PARSE001 est_non_spelling`). `T ∪ null` in type position is
+`PARSE040 null_value_in_type_position`; the value test spelled with the null
+word (`x is null`) is `PARSE040 est_value_literal_names_equality`.
+`nihil` is not an English
 null-value alias: an unbound bare `nihil` in value position is
 `PARSE030 retired_null_value_spelling`; write `null` (the null type is `none`).
 
@@ -211,7 +213,8 @@ canon-violation · Evidence: `corpus/reference/keyword/lista/lista.fab` (a note 
 # ✗ rejected (SEM014): empty needs a declared type
 let _ items ← empty
 
-# ✗ untyped empty literal — checks, but declares no element type
+# ✗ untyped empty literal — rejected, no element type to infer
+#   (SEM014 cannot_infer_empty_list_element_type)
 let _ items ← []
 
 # ✓ declared type + empty initializer
@@ -386,7 +389,7 @@ fn face_code_valid(int code) → bool {
 
 **Tests live in colocated `.proba` files (`src/foo.proba` beside `src/foo.fab`), written as `describe "suite" { test "case" { assert … } }` — not inline test blocks in source.**
 
-non-preferred · Evidence: `lib/norma/src/math.proba`, `lib/norma/src/json.proba`
+non-preferred · Evidence: the `+++ faber test` section of `lib/norma/src/math.fab` (`describe "math catalog"`); `faber test` runs a package's test sections and also accepts a standalone `*.proba` file (`faber test --include`)
 
 ```text
 # ✗ test assertions living in the library source file
@@ -396,7 +399,8 @@ fn add(float a, float b) → float {
     return a + b
 }
 
-# ✓ src/math.proba (colocated, not importable, run by `faber test`)
+# ✓ the `+++ faber test` section of src/math.fab
+# (colocated, not importable, run by `faber test`)
 import from "./math"
 
 describe "math catalog" {
@@ -564,7 +568,7 @@ kernel multiply(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
 
 **A fold over the values of a range is `reduce via <op> from a ‥ b let k { return <term> }`, not a `mut` accumulator updated in a `for range` loop. The term body may read tensors at `k`; in a lane kernel each lane folds its own range in order.**
 
-non-preferred · Evidence: `corpus/reference/concept/reducta-range-en/`, `corpus/reference/concept/reducta-range-kernel-en/`, `corpus/reference/reject/reducta-range-en/`. Sum, product, count, all, any, max and min are admitted; `at`, `per`, `thread`, argmax, argmin and first are refused over a range (`reducta_range_source_*`), and the term body is required. Lowered on the MIR targets (runner, clif-jit, Metal, sexp, wasm) and Rust; ts, go, python, swift and c refuse a range source by name for now.
+non-preferred · Evidence: `corpus/reference/concept/reducta-range-en/`, `corpus/reference/concept/reducta-range-kernel-en/`, `corpus/reference/reject/reducta-range-en/`. Sum, product, count, all, any, max and min are admitted; `at`, `per` and `thread` are not reduce operators at all (`PARSE001 reducta_unknown_operator`), argmax, argmin and first are refused over a range (`SEM010 reducta_range_source_positional`), and the term body is required (`reducta_range_source_requires_body`). Lowered on the MIR targets (runner, clif-jit, Metal, sexp, wasm) and Rust; ts, go, python, swift and c refuse a range source by name for now.
 
 ```text
 # ✗ a hand-written accumulator
@@ -582,8 +586,8 @@ y[[t, c]] ← reduce via sum from 0 ‥ K let k {
 
 The binder walks exactly what `for range` walks: half-open `‥`, inclusive
 `…`, downward when the end is below the start. An empty range gives the
-operator's identity; `max` and `min` are optional unless `coalesce` supplies a
-value or constant bounds prove the range nonempty.
+operator's identity; `max` and `min` over a range need `coalesce` unless
+constant bounds prove the range nonempty.
 
 ## tensor-extremum-over-hand-loop
 
@@ -606,8 +610,9 @@ while j ≺ end {
 # ✓ the canonical form is binderless; the caller owns the empty identity
 let f32 maximum ← reduce via max from (row ⊙ scale) coalesce 0.0
 
-# ✓ the coordinate clause is the index-needing variant
-let f32 minimum ← reduce via min from values at [i] coalesce floor
+# ✓ the coordinate clause is the index-needing variant; it binds the index
+#   name (a fixed shape needs no `coalesce`; `coalesce floor` is not accepted)
+let f32 minimum ← reduce via min from values at [i]
 ```
 
 `max` and `min` are selected through `via` like `sum`; they are not flags on
@@ -647,7 +652,7 @@ non-preferred · Evidence: `corpus/reference/type/tensor/bracket-access.fab` (`m
 # ✗ fixed-length data represented as an unbounded collection
 mut list<f32> input ← [0.0, 0.0, 0.0, 0.0]
 
-# ✓ dimensional type carries the shape (the typed zero `Type {}`; the retired `seed.create(…)` is `SEM011 tensor_crea_retired`)
+# ✓ dimensional type carries the shape (the typed zero `Type {}`; the retired tensor receiver method — `t.create(…)` — is `SEM011 tensor_crea_retired`)
 mut tf32[4] input ← tf32[4] {}
 ```
 
@@ -820,7 +825,7 @@ import from "triga:geometry/attribute" let attribute
 let attr ← attribute.BufferAttribute { … }
 ```
 
-Aliasing: `let name` chooses a module's local binding (`import from "triga:graph/object" let graph_object`); without it, the path-derived default name is used. The former trailing `as name` spellings remain accepted for one migration window.
+Aliasing: `let name` chooses a module's local binding (`import from "triga:graph/object" let graph_object`); without it, the path-derived default name is used. The trailing alias spellings remain accepted (probed: `import from "norma:json" json as j` checks).
 
 ## file-header-charter
 
@@ -1088,7 +1093,7 @@ main {
 }
 ```
 
-Live compiler gap (re-probed): a bare negative literal in the compact consequent returning through `T ∪ none` still fails — `if x ≡ 3 then return -1` on `→ int ∪ none` is `SEM011 numeric_operand_required` — while the plain-`int` form passes. Bridge spellings: the block consequent, a typed `let` (`let int negative ← -1; return negative`), or `0 - 1`. Prefer the typed `let` — it keeps unary minus and states the type once. Zero-subtraction remains non-preferred everywhere else.
+Live compiler gap (re-probed): a bare negative literal in the compact consequent returning through `T ∪ none` still fails — `if x ≡ 3 then return -1` on `→ int ∪ none` is `SEM011 numeric_operand_required` — while the plain-`int` form passes. Bridge spellings: a typed `let` (`let int negative ← -1; return negative`) or `0 - 1` (the block consequent still fails the same way). Prefer the typed `let` — it keeps unary minus and states the type once. Zero-subtraction remains non-preferred everywhere else.
 
 ## switch-for-equality-dispatch
 
@@ -1206,10 +1211,13 @@ main {
 ```
 
 `≅` is numeric-only. It is the promoted-exact tier, not fuzzy equality and not
-collection equality (`list ≅ list` is `SEM011 numeric_value_equality_operands_required`);
-use `≇` for its negation. The numeric join is lossless: a signed negative never
-wraps into an unsigned maximum (`−1 ≅ 18446744073709551615 ∷ u64` is false, and
-the `≇` form is true).
+collection equality (a `≅` over lists is refused: distinct list types are `SEM011
+numeric_value_equality_operands_required`, same-type list operands give `SEM011
+aggregate_mask_not_truth_value` in a condition); use `≇` for its negation. The
+numeric join is lossless: a signed negative never wraps into an unsigned maximum
+(with the maximum in a `u64` slot — `let u64 big ← 18446744073709551615`; the
+bare literal spelled `18446744073709551615 ∷ u64` is `SEM010
+numerus_literal_out_of_range` — `-1 ≅ big` is false, and the `≇` form is true).
 
 ## exact-list-equality-through-cast
 
@@ -1283,7 +1291,7 @@ fn σ(f32 v) → f32 {
     return v
 }
 
-fn rmsnorm(tensor.Tensor x, tensor.Tensor γ, f32 ε) → tensor.Tensor {
+fn rmsnorm(tensor<f32, [4]> x, tensor<f32, [4]> γ, f32 ε) → tensor<f32, [4]> {
     return x
 }
 ```
@@ -1346,7 +1354,7 @@ fn checked_scale(f32 x) → f32 ⇥ string {
 }
 ```
 
-The kernel-closure spelling (`(params) kernel ∴ expr`) that an earlier version of this entry taught is retired: it still checks today, but closures take no modifier slot at all — a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). Do not recommend it. For current host-loop versus kernel performance guidance and device/parallelism facts, see [`../../references/performance.md`](../../references/performance.md).
+The kernel-closure spelling (`(params) kernel ∴ expr`) that an earlier version of this entry taught is retired and now rejected at parse (no grammar production for it): closures take no modifier slot at all — a one-off region is a private `kernel` function called from a kernel, a closure inside a kernel needs no modifier, and host code uses `for … thread` (la `itera … filum`). Do not recommend it. For current host-loop versus kernel performance guidance and device/parallelism facts, see [`../../references/performance.md`](../../references/performance.md).
 
 Decision tree for a conversion unit:
 
