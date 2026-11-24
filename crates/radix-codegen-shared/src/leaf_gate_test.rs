@@ -89,9 +89,17 @@ fn typescript_and_wasm_reject_fs_by_name() {
 }
 
 #[test]
-fn typescript_admits_clock_and_entropy_routes() {
+fn typescript_admits_clock_entropy_and_process_routes() {
     let mut interner = Interner::new();
-    for route in ["tempus:nunc", "tempus:dormiet", "aleator:uuid"] {
+    for route in [
+        "tempus:nunc",
+        "tempus:dormiet",
+        "aleator:uuid",
+        "processus:lege",
+        "processus:genera",
+        "processus:exspecta",
+        "processus:neca",
+    ] {
         let module = ad_module(&mut interner, route);
         let routes = routes_of(&module, &interner);
         reject_unsupported_leaf(&routes, Target::HirTypeScript)
