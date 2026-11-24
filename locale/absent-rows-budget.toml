@@ -22,10 +22,12 @@
 # 2026-11-22: +16 each after the async-surface retirement added seven PARSE010
 # issue message/help pairs and filled the English expected-entry diagnostic wording.
 # 2026-11-22: -2 each after the translated packs gained the rows main translated since the merge base.
+# 2026-11-23: +2 each for SEM011.issues.kernel_slice_unproven (message + help);
+# en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 773
-hi = 774
-"th-TH" = 774
-vi = 775
-"zh-Hans" = 780
-"zh-Hant" = 782
+ar = 775
+hi = 776
+"th-TH" = 776
+vi = 777
+"zh-Hans" = 782
+"zh-Hant" = 784
