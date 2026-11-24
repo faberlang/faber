@@ -312,49 +312,127 @@ fn convert_implet_orderable_revalidates_in_latin() {
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_acceptance_a2_flood_package_then_check_converted_package() {
-    let root = tempfile::tempdir().expect("create a2-flood package root");
-    let package = root.path().join("a2-flood");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("corpus/acceptance/a2-flood");
-    fs::create_dir_all(package.join("src")).expect("create a2-flood source directory");
-    fs::copy(source.join("faber.toml"), package.join("faber.toml"))
-        .expect("copy a2-flood manifest");
-    for entry in fs::read_dir(source.join("src")).expect("read a2-flood source directory") {
-        let entry = entry.expect("read a2-flood source entry");
-        if entry.path().extension().and_then(|ext| ext.to_str()) == Some("fab") {
-            fs::copy(entry.path(), package.join("src").join(entry.file_name()))
-                .expect("copy a2-flood source file");
-        }
-    }
-    let binary = faber_binary();
-
-    let conversion = Command::new(&binary)
-        .args(["convert", "--to", "la", "--write"])
-        .arg(&package)
-        .output()
-        .expect("convert a2-flood package");
-    assert!(
-        conversion.status.success(),
-        "a2-flood package conversion must succeed:\n{}",
-        String::from_utf8_lossy(&conversion.stderr)
-    );
+    let (_root, package) = convert_corpus_package_to_latin("acceptance/a2-flood", &[]);
     let converted_main =
         fs::read_to_string(package.join("src/main.fab")).expect("read converted a2-flood entry");
     assert!(
         converted_main.contains("importa ex \"norma:fs\""),
         "a2-flood entry must be rewritten to Latin:\n{converted_main}"
     );
+}
+
+/// A simulation package with a second entry (`sweep.fab`) outside the main
+/// entry's import closure still converts whole and re-checks, both as a
+/// package and as that standalone entry.
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn convert_simulation_drone_mission_package_then_check_converted_package() {
+    let (_root, package) =
+        convert_corpus_package_to_latin("simulations/drone-mission", &["sweep.fab"]);
+    let converted_main =
+        fs::read_to_string(package.join("src/main.fab")).expect("read converted drone entry");
+    assert!(
+        converted_main.contains("importa ex \"./data\""),
+        "drone entry must import its sibling with the Latin keyword:\n{converted_main}"
+    );
+    for entry in fs::read_dir(package.join("src")).expect("read converted drone source directory") {
+        let entry = entry.expect("read converted drone source entry");
+        if entry.path().extension().and_then(|ext| ext.to_str()) == Some("fab") {
+            let source = fs::read_to_string(entry.path()).expect("read converted drone source");
+            assert!(
+                source.starts_with("+++\nlocale = \"la\"")
+                    || source.starts_with("+++ toml\nlocale = \"la\""),
+                "every converted drone file must declare the Latin locale: {}",
+                entry.path().display()
+            );
+        }
+    }
+}
+
+/// Copy a corpus package (manifest plus `src/*.fab`), prove it checks before
+/// conversion, convert it whole, then prove the package (and every named
+/// standalone entry) checks after conversion.
+fn convert_corpus_package_to_latin(
+    relative_dir: &str,
+    extra_single_file_checks: &[&str],
+) -> (tempfile::TempDir, std::path::PathBuf) {
+    let root = tempfile::tempdir().expect("create corpus package root");
+    let name = Path::new(relative_dir)
+        .file_name()
+        .expect("corpus package directory has a file name");
+    let package = root.path().join(name);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("corpus")
+        .join(relative_dir);
+    fs::create_dir_all(package.join("src")).expect("create corpus package source directory");
+    fs::copy(source.join("faber.toml"), package.join("faber.toml"))
+        .expect("copy corpus package manifest");
+    for entry in fs::read_dir(source.join("src")).expect("read corpus package source directory") {
+        let entry = entry.expect("read corpus package source entry");
+        if entry.path().extension().and_then(|ext| ext.to_str()) == Some("fab") {
+            fs::copy(entry.path(), package.join("src").join(entry.file_name()))
+                .expect("copy corpus package source file");
+        }
+    }
+    let binary = faber_binary();
+
+    let initial = Command::new(&binary)
+        .args(["check", package.to_str().expect("utf8 package path")])
+        .output()
+        .expect("check copied corpus package");
+    assert!(
+        initial.status.success(),
+        "copied {relative_dir} package must check before conversion:\n{}",
+        String::from_utf8_lossy(&initial.stderr)
+    );
+    for file in extra_single_file_checks {
+        let path = package.join("src").join(file);
+        let check = Command::new(&binary)
+            .args(["check", path.to_str().expect("utf8 source path")])
+            .output()
+            .expect("check copied standalone entry");
+        assert!(
+            check.status.success(),
+            "copied {relative_dir}/src/{file} must check before conversion:\n{}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+
+    let conversion = Command::new(&binary)
+        .args(["convert", "--to", "la", "--write"])
+        .arg(&package)
+        .output()
+        .expect("convert corpus package");
+    assert!(
+        conversion.status.success(),
+        "{relative_dir} package conversion must succeed:\n{}",
+        String::from_utf8_lossy(&conversion.stderr)
+    );
+
+    for file in extra_single_file_checks {
+        let path = package.join("src").join(file);
+        let check = Command::new(&binary)
+            .args(["check", path.to_str().expect("utf8 source path")])
+            .output()
+            .expect("check converted standalone entry");
+        assert!(
+            check.status.success(),
+            "converted {relative_dir}/src/{file} must check standalone:\n{}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
 
     let check = Command::new(&binary)
         .args(["check", package.to_str().expect("utf8 package path")])
         .output()
-        .expect("check converted a2-flood package");
+        .expect("check converted corpus package");
     assert!(
         check.status.success(),
-        "converted a2-flood package must revalidate as a package:\n{}",
+        "converted {relative_dir} package must revalidate as a package:\n{}",
         String::from_utf8_lossy(&check.stderr)
     );
+    (root, package)
 }
 
 #[test]
