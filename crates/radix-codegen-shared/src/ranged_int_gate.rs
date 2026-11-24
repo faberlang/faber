@@ -46,25 +46,11 @@ fn first_ranged_int(types: &TypeTable) -> Option<(&'static str, &'static str)> {
 /// module's type table names a ranged integer and `target` has no store
 /// lowering for it.
 pub fn reject_ranged_int_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
-    // A witness-ended range needs a run-time range check at the store, which no
-    // target lowers yet; refuse it by name before the target policy can admit it
-    // as an ordinary ranged store.
-    if (0..types.type_count()).any(|index| {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
-        )]
-        let ty = radix_types::TypeId(index as u32);
-        matches!(types.get(ty), Type::WitnessRangedInt { .. })
-    }) {
-        return Err(CodegenError::not_yet(
-            "a range ended by a size witness has no store lowering yet",
-            vec![
-                DiagnosticArg::new("issue", WITNESS_ISSUE),
-                DiagnosticArg::new("type", "policy<W, lo ‥ witness>"),
-                DiagnosticArg::new("target", format!("{target:?}")),
-            ],
-        ));
+    // A witness-ended range needs a run-time store check. Refuse it by its own name unless the
+    // target carries that check: a target without ranged stores has none, and the interpreter
+    // applies ordinary ranged stores but has no witness check yet.
+    if !target.lowers_witness_ranged_int() && names_witness_ranged_int(types) {
+        return Err(witness_not_built(target));
     }
     if target.lowers_ranged_int() {
         return Ok(());
@@ -84,6 +70,30 @@ pub fn reject_ranged_int_type(types: &TypeTable, target: Target) -> Result<(), C
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
     ))
+}
+
+/// Detect a `WitnessRangedInt` anywhere in the arena, without following HIR reachability.
+fn names_witness_ranged_int(types: &TypeTable) -> bool {
+    (0..types.type_count()).any(|index| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
+        )]
+        let ty = radix_types::TypeId(index as u32);
+        matches!(types.get(ty), Type::WitnessRangedInt { .. })
+    })
+}
+
+/// The named refusal for a witness-ended ranged integer store on `target`.
+fn witness_not_built(target: Target) -> CodegenError {
+    CodegenError::not_yet(
+        "a range ended by a size witness has no store lowering on this target",
+        vec![
+            DiagnosticArg::new("issue", WITNESS_ISSUE),
+            DiagnosticArg::new("type", "policy<W, lo ‥ witness>"),
+            DiagnosticArg::new("target", format!("{target:?}")),
+        ],
+    )
 }
 
 const LIST_ISSUE: &str = "ranged_list_target_unsupported";

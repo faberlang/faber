@@ -1,0 +1,36 @@
++++ toml
+term = "witness-ended trapping range trap"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "assignment", "place"]
+category = "arithmetic"
+canonical = false
+summary = "A store outside a run-time witnessed range aborts and names the store."
+syntax = "let size N ← runtime_extent(4); let trapping<i32, 0 ‥ N> boom ← 5"
+related = ["trapping<W, lo ‥ hi>", "let size N ← n"]
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "5 does not fit in `trapping<i32, witness range>` (declaration of `boom`)"
+
++++ faber
+# =============================================================================
+# A witness-ended trapping store fails at the store
+# =============================================================================
+#
+# N is four, so 0 ‥ N holds 0 to 3. Storing five aborts before the print.
+# =============================================================================
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let size N ← runtime_extent(4)
+    print 4
+    let trapping<i32, 0 ‥ N> boom ← 5
+    print boom
+}
+
++++ text stdout
+4

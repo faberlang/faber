@@ -1161,10 +1161,15 @@ impl TypeChecker<'_> {
             .types
             .peel_access_marker(self.resolve_inferred_type(slot_ty))
             .1;
-        if src.family != dst.family || self.types.is_assignable(src_ty, slot_ty) {
+        if src.family != dst.family {
             return None;
         }
-        Some(dst_ty)
+        // A witness-ended cell checks its run-time range at every store, even
+        // when the source already has the cell's type.
+        if dst.witness.is_some() || !self.types.is_assignable(src_ty, slot_ty) {
+            return Some(dst_ty);
+        }
+        None
     }
 
     /// The indexed-container twin of the scalar narrowing rule: a value of the
@@ -1215,9 +1220,10 @@ impl TypeChecker<'_> {
         let exact = const_int_exact(expr)?;
         let (slot_int_ty, slot) = self.store_int_target(slot_ty)?;
         // A witness range's ends are run-time values, so no constant proves it
-        // fits here: leave the store to the checked runtime path.
+        // fits here: keep the store as a checked runtime node.
         if slot.witness.is_some() {
-            return None;
+            let ty = self.check_const_operand(expr);
+            return Some(self.wrap_implicit_store(expr, ty, slot_int_ty, site));
         }
         let big_literal =
             |e: &HirExpression| matches!(e.kind, HirExpressionKind::Literal(HirLiteral::BigInt(_)));

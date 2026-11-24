@@ -42,9 +42,18 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         self.note_byte_list_valor(destination, conversion, args);
         // A second operand carries the run-time extents of a byte image read as a tensor.
-        let (argument, shape) = match args {
-            [argument] => (argument, None),
-            [argument, shape] => (argument, Some(shape)),
+        // A witness-ended store instead carries its inclusive lo/hi ends as two operands.
+        let (argument, shape, witness_bounds) = match args {
+            [argument] => (argument, None, None),
+            [argument, shape] => (argument, Some(shape), None),
+            [argument, lo, hi]
+                if matches!(
+                    resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+                    Type::WitnessRangedInt { .. }
+                ) =>
+            {
+                (argument, None, Some((lo, hi)))
+            }
             _ => return Err(Decline::new("conversion arity")),
         };
         if super::matrix::matrix_conversion(
@@ -218,7 +227,9 @@ impl FunctionLower<'_, '_> {
                 self.convert_into_optional(destination, conversion, argument)
             }
             None => self.explicit_convert(destination, conversion, argument),
-            Some(site) => self.store_convert(destination, conversion, argument, site),
+            Some(site) => {
+                self.store_convert(destination, conversion, argument, site, witness_bounds)
+            }
         }
     }
 
@@ -754,6 +765,7 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         argument: &MirOperand,
         site: &radix_hir::HirStoreSite,
+        witness_bounds: Option<(&MirOperand, &MirOperand)>,
     ) -> Lowered<()> {
         if let Some(width) = tensor_integer_store(self.state.input.types, conversion) {
             let (handle, _) = self.scalar(argument)?;
@@ -830,7 +842,17 @@ impl FunctionLower<'_, '_> {
             return Ok(());
         }
         let stored = match (rep, slot_rep) {
-            (Rep::Int, Rep::Int) => self.int_store(site, conversion.target_ty, value, wide_slot)?,
+            (Rep::Int, Rep::Int) => {
+                let bounds = match witness_bounds {
+                    Some((lo, hi)) => {
+                        let (lo, _) = self.scalar(lo)?;
+                        let (hi, _) = self.scalar(hi)?;
+                        Some((lo, hi))
+                    }
+                    None => None,
+                };
+                self.int_store(site, conversion.target_ty, value, wide_slot, bounds)?
+            }
             (Rep::Int, Rep::Float) => {
                 let unsigned = matches!(
                     resolve(self.state.input.types, conversion.source_ty.semantic_id()),
@@ -1134,8 +1156,15 @@ impl FunctionLower<'_, '_> {
         target: MirType,
         value: Value,
         keep_wide: bool,
+        witness_bounds: Option<(Value, Value)>,
     ) -> Lowered<Value> {
         let table = self.state.input.types;
+        if let Type::WitnessRangedInt { policy, width, .. } = resolve(table, target.semantic_id()) {
+            let Some((low, high)) = witness_bounds else {
+                return Err(Decline::new("witness-ended store without bounds"));
+            };
+            return self.witness_int_store(site, *policy, *width, value, keep_wide, low, high);
+        }
         let (policy, width, ranged_bounds, ranged_type) = match resolve(table, target.semantic_id())
         {
             Type::Primitive(Primitive::Numerus) => {
@@ -1284,6 +1313,68 @@ impl FunctionLower<'_, '_> {
                         "wrapping store at this width"
                     )),
                 }
+            }
+        }
+    }
+
+    /// Apply a witness-ended range to a store from its run-time inclusive ends.
+    ///
+    /// An empty witness (`hi < lo`) traps under every policy before a modulus or clamp runs.
+    fn witness_int_store(
+        &mut self,
+        site: &radix_hir::HirStoreSite,
+        policy: radix_types::IntPolicy,
+        width: NumericWidth,
+        value: Value,
+        keep_wide: bool,
+        low: Value,
+        high: Value,
+    ) -> Lowered<Value> {
+        let (value, wide) = if self.is_wide(value) {
+            (self.narrow(value)?, true)
+        } else {
+            (value, false)
+        };
+        let empty = self.builder.ins().icmp(IntCC::SignedLessThan, high, low);
+        let name = format!("{}<{}, witness range>", policy.word(), width.rust_type());
+        match policy {
+            radix_types::IntPolicy::Trapping => {
+                let below = self.builder.ins().icmp(IntCC::SignedLessThan, value, low);
+                let above = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThan, value, high);
+                let outside = self.builder.ins().bor(below, above);
+                let outside = self.builder.ins().bor(empty, outside);
+                self.trap_store_if(outside, value, site, width, Some(&name))?;
+                Ok(self.narrow(value)?)
+            }
+            radix_types::IntPolicy::Saturating => {
+                self.trap_store_if(empty, value, site, width, Some(&name))?;
+                let clamped = self.clamp_signed(value, low, high);
+                if keep_wide && wide {
+                    Ok(clamped)
+                } else {
+                    self.narrow(clamped)
+                }
+            }
+            radix_types::IntPolicy::Wrapping => {
+                self.trap_store_if(empty, value, site, width, Some(&name))?;
+                let span = self.builder.ins().isub(high, low);
+                let span = self.builder.ins().iadd_imm_s(span, 1);
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let value_mod = self.builder.ins().srem(value, span);
+                let low_mod = self.builder.ins().srem(low, span);
+                let difference = self.builder.ins().isub(value_mod, low_mod);
+                let remainder = self.builder.ins().srem(difference, span);
+                let negative = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedLessThan, remainder, zero);
+                let adjusted = self.builder.ins().iadd(remainder, span);
+                let remainder = self.builder.ins().select(negative, adjusted, remainder);
+                let landed = self.builder.ins().iadd(remainder, low);
+                self.narrow(landed)
             }
         }
     }

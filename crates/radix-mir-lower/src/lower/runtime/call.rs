@@ -143,7 +143,9 @@ impl FunctionBuilder<'_> {
         };
         let sized = match self.normalized_type(self.types.peel_access_marker(ty).1) {
             Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().is_some() || width.is_decimal(),
-            Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. } => true,
+            Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. } | Type::WitnessRangedInt { .. } => {
+                true
+            }
             _ => false,
         };
         Some(if sized {

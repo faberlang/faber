@@ -171,6 +171,7 @@ impl FunctionBuilder<'_> {
             Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
             | Type::Primitive(Primitive::Numerus) => true,
             // Deliberate: a store into `inf` is total (nothing to fit), so it takes no store node;
             // `integer_range()` is `None` for `inf`.
@@ -188,6 +189,9 @@ impl FunctionBuilder<'_> {
         site: radix_hir::HirStoreSite,
         span: Span,
     ) -> MirOperand {
+        let bounds = self
+            .lower_witness_store_bounds(slot_ty.semantic_id(), span)
+            .unwrap_or_default();
         self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {
                 store: Some(site),
@@ -199,7 +203,7 @@ impl FunctionBuilder<'_> {
                 recovery_block: None,
                 struct_defaults: Vec::new(),
             }),
-            vec![value],
+            std::iter::once(value).chain(bounds).collect(),
             slot_ty,
             span,
         )

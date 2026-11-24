@@ -979,7 +979,8 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Numerus)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
-            | Type::RangedInt { .. } => Some(expected),
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. } => Some(expected),
             Type::SizedNumeric(Primitive::Numerus, width) if !width.is_decimal() => Some(expected),
             _ => None,
         }

@@ -1,0 +1,44 @@
++++ toml
+term = "witness-ended wrapping store"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "assignment", "place"]
+category = "arithmetic"
+canonical = false
+summary = "A wrapping cell whose end is a run-time size witness reduces modulo the witnessed span."
+syntax = "let size N ← runtime_extent(6); let wrapping<u32, 0 ‥ N> ring ← 8"
+related = ["wrapping<W, lo ‥ hi>", "let size N ← n"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# A run-time size witness ends a wrapping range
+# =============================================================================
+#
+# The store folds `lo + (v - lo) mod (hi - lo + 1)` with the values N supplies.
+# Eight lands on two in a ring of six, and seven increments from zero land on
+# one.
+# =============================================================================
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let size N ← runtime_extent(6)
+    mut wrapping<u32, 0 ‥ N> ring ← 0
+    ring ← 8
+    print ring
+    ring ← 0
+    ring ↑
+    ring ↑
+    ring ↑
+    ring ↑
+    ring ↑
+    ring ↑
+    ring ↑
+    print ring
+}
+
++++ text stdout
+2
+1

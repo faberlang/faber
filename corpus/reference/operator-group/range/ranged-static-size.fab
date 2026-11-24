@@ -24,9 +24,11 @@ locale = "en"
 #
 # A size witness ends the range at run time instead of snapshotting it: a `size`
 # parameter (`fn keep<size A>(trapping<i32, 0 ‥ A> row, …)`) or a write-once
-# `let size N ← n`. The type checks and an index proves against the witness, but
-# storing into it is not built yet (`ranged_witness_store_not_built`). An
-# ordinary value name is `ranged_policy_bound_value_name`.
+# `let size N ← n`. The type checks, an index proves against the witness, and a
+# store applies the policy to the run-time ends on the Cranelift runner (trapping
+# checks, wrapping reduces modulo the witnessed span, saturating clamps). An
+# ordinary value name is `ranged_policy_bound_value_name`; the interpreter, the
+# Rust target and other emitters still refuse the type by name.
 # =============================================================================
 
 const size ROWS = 8

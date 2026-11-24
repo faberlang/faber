@@ -1,0 +1,37 @@
++++ toml
+term = "empty witness-ended wrapping range"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "assignment", "place"]
+category = "arithmetic"
+canonical = false
+summary = "An empty run-time size witness traps at a wrapping store instead of dividing or clamping."
+syntax = "let size N ← runtime_extent(1); let wrapping<u32, 1 ‥ N> ring ← 0"
+related = ["wrapping<W, lo ‥ hi>", "let size N ← n"]
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "0 does not fit in `wrapping<u32, witness range>` (declaration of `ring`)"
+
++++ faber
+# =============================================================================
+# An empty size witness has no store under wrapping
+# =============================================================================
+#
+# N is one, so `1 ‥ N` is empty (high below low). wrapping must trap too: there
+# is no value the range admits.
+# =============================================================================
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let size N ← runtime_extent(1)
+    print 1
+    let wrapping<u32, 1 ‥ N> ring ← 0
+    print ring
+}
+
++++ text stdout
+1

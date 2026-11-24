@@ -388,7 +388,7 @@ impl FunctionLower<'_, '_> {
                     inferred_from: None,
                     inferred_text: None,
                 };
-                self.int_store(&site, element, value, false)
+                self.int_store(&site, element, value, false, None)
             }
             Rep::Float => {
                 let narrow = matches!(

@@ -38,6 +38,21 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         args: &[MirOperand],
         span: Span,
     ) -> Result<Value, RunnerError> {
+        // A store into a witness-ended ranged cell carries its inclusive lo/hi ends as two
+        // further operands. The interpreter applies ordinary ranged stores but does not apply
+        // that run-time witness check yet, so it refuses the shape by name rather than reading
+        // the bounds as a tensor shape or failing an arity check.
+        if let [_, _, _] = args
+            && matches!(
+                self.types.get(conversion.target_ty.semantic_id()),
+                Type::WitnessRangedInt { .. }
+            )
+        {
+            return Err(RunnerError::not_yet(
+                span,
+                "witness-ended ranged integer store",
+            ));
+        }
         let (source, shape) = match args {
             [source] => (source, None),
             // A second operand supplies runtime tensor extents.

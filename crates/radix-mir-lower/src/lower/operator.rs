@@ -560,6 +560,7 @@ impl FunctionBuilder<'_> {
                     | Type::ModularWord(_)
                     | Type::SaturatingWord(_)
                     | Type::RangedInt { .. }
+                    | Type::WitnessRangedInt { .. }
             ) && !matches!(
                 this.normalized_type(semantic),
                 Type::SizedNumeric(_, width) if width.is_decimal()

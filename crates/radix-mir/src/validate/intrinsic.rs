@@ -279,9 +279,31 @@ impl Validator<'_, '_> {
                 );
             }
             MirIntrinsic::Convert(conversion) => {
-                // A byte string read as a tensor with run-time extents
-                // carries the target's shape as a second operand.
-                if let [_, shape] = call.args.as_slice() {
+                // A byte string read as a tensor with run-time extents carries the target's
+                // shape as a second operand. A witness-ended store carries its inclusive lo/hi
+                // ends instead, both scalar integers.
+                if let [_, lo, hi] = call.args.as_slice()
+                    && matches!(
+                        self.type_kind(conversion.target_ty),
+                        Type::WitnessRangedInt { .. }
+                    )
+                {
+                    for bound in [lo, hi] {
+                        if self.validate_operand(scope, bound, span).is_some_and(|ty| {
+                            !matches!(
+                                self.type_kind(ty),
+                                Type::Primitive(Primitive::Numerus)
+                                    | Type::SizedNumeric(Primitive::Numerus, _)
+                                    | Type::ModularWord(_)
+                                    | Type::SaturatingWord(_)
+                                    | Type::RangedInt { .. }
+                                    | Type::WitnessRangedInt { .. }
+                            )
+                        }) {
+                            self.error(span, "conversion witness bound is not an integer");
+                        }
+                    }
+                } else if let [_, shape] = call.args.as_slice() {
                     self.validate_conversion_shape_operand(scope, conversion, shape, span);
                 } else {
                     self.require_arg_count(call.args.len(), 1, span, "conversion runtime call");
@@ -4368,6 +4390,7 @@ impl Validator<'_, '_> {
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }
+                | Type::WitnessRangedInt { .. }
                 | Type::PolicyFloat(_, _)
         )
     }
@@ -4383,6 +4406,7 @@ impl Validator<'_, '_> {
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }
+                | Type::WitnessRangedInt { .. }
         )
     }
 

@@ -1,0 +1,40 @@
++++ toml
+term = "mixed witness-ended ranges"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "assignment", "place"]
+category = "arithmetic"
+canonical = false
+summary = "Two size witnesses can end different ranges in one function, including an affine interior."
+syntax = "let size A ← runtime_extent(5); let size B ← runtime_extent(8); trapping<i32, 1 ‥ A - 1>"
+related = ["trapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>", "let size N ← n"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# Mixed size witnesses and an affine interior
+# =============================================================================
+#
+# `B` ends a trapping range, `A` ends a saturating range whose high end is the
+# affine term `A - 1`, and a trapping cell uses `1 ‥ A - 1` directly. Each
+# store reads its own witness.
+# =============================================================================
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let size A ← runtime_extent(5)
+    let size B ← runtime_extent(8)
+    let trapping<i32, 0 ‥ B> top ← 7
+    let saturating<i32, 1 ‥ A - 1> inner ← 20
+    let trapping<i32, 1 ‥ A - 1> inside ← 2
+    print top
+    print inner
+    print inside
+}
+
++++ text stdout
+7
+3
+2

@@ -2634,3 +2634,46 @@ fn functions_without_value_operands_record_no_assign_results() {
         "no Value operand, so no per-Assign value record"
     );
 }
+
+#[test]
+fn a_witness_ended_store_declines_by_name_before_reading_its_bounds() {
+    use crate::host::BufferHost;
+    use radix_lexer::Interner;
+    use radix_mir::{MirConversion, MirConversionFlavor, MirValidationContext};
+    use radix_types::{IndexExpr, IntPolicy, NumericWidth, Primitive, TypeTable};
+
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let n = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(1)));
+    let witness = types.witness_ranged_int(IntPolicy::Trapping, NumericWidth::I32, zero, n);
+    let program = MirProgram::new();
+    let context = MirValidationContext::new(&types);
+    let interner = Interner::new();
+    let mut host = BufferHost::default();
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    let conversion = MirConversion {
+        store: None,
+        flavor: MirConversionFlavor::Runtime,
+        source_ty: MirType::semantic(numerus),
+        target_ty: MirType::semantic(witness),
+        params: Vec::new(),
+        recovery: None,
+        recovery_block: None,
+        struct_defaults: Vec::new(),
+    };
+    // The third operand is the ship of a witness store; it must not be read as a
+    // tensor shape, and the shape's arity check must not be what reports it.
+    let args = [
+        MirOperand::Constant(MirConstant::Int(3)),
+        MirOperand::Constant(MirConstant::Int(0)),
+        MirOperand::Constant(MirConstant::Int(6)),
+    ];
+    let error = runner
+        .eval_convert(&conversion, &args, Span::default())
+        .expect_err("the interpreter has no run-time witness check yet");
+    assert_eq!(
+        error.issue,
+        "runner_faberscript_unsupported_witness_ended_ranged_integer_store"
+    );
+}

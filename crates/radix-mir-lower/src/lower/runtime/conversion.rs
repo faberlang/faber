@@ -199,6 +199,11 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
+        let witness_bounds = if implicit.is_some() {
+            self.lower_witness_store_bounds(target, expr.span)?
+        } else {
+            Vec::new()
+        };
         let result = self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {
                 store: implicit,
@@ -216,12 +221,68 @@ impl FunctionBuilder<'_> {
             }),
             std::iter::once(source)
                 .chain(shape.map(|(operand, _)| operand))
+                .chain(witness_bounds)
                 .collect(),
             ty,
             expr.span,
         );
         self.wire_conversio_recovery_tail(lowered_recovery.as_ref(), conversion_block, &result, ty, expr.span);
         Some(result)
+    }
+
+    /// Materialize the inclusive ends of a witness-ended store target as `numerus` operands.
+    ///
+    /// Empty for every other target. Each end becomes a run-time scalar exactly as a shape extent
+    /// does, so a store can apply the range without depending on the type table later.
+    pub(in crate::lower) fn lower_witness_store_bounds(
+        &mut self,
+        target: TypeId,
+        span: Span,
+    ) -> Option<Vec<MirOperand>> {
+        let Some((_, _, lo, hi)) = self.types.witness_ranged_parts(target) else {
+            return Some(Vec::new());
+        };
+        let lo = self.lower_witness_store_bound(lo, span)?;
+        let hi = self.lower_witness_store_bound(hi, span)?;
+        Some(vec![lo, hi])
+    }
+
+    /// One inclusive end of a witness-ended range as a run-time `numerus` operand.
+    fn lower_witness_store_bound(&mut self, index: radix_types::IndexId, span: Span) -> Option<MirOperand> {
+        if let IndexExpr::Literal(value) = self.types.get_index(index) {
+            let value = i64::try_from(*value).ok()?;
+            return Some(MirOperand::Constant(MirConstant::Int(value)));
+        }
+        let mut arguments = Vec::new();
+        let expression = match self.lower_shape_expr(index, &mut arguments, None, ShapeRelationBoundary::Store, 0) {
+            Ok(expression) => expression,
+            Err(message) => {
+                self.errors.push(MirError::not_yet(span, message));
+                return None;
+            }
+        };
+        let scalar = self.runtime_call_value(
+            MirIntrinsic::TensorShapeSize(expression),
+            arguments,
+            MirType::semantic(self.types.primitive(Primitive::Fractus)),
+            span,
+        );
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        Some(self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: MirType::semantic(self.types.primitive(Primitive::Fractus)),
+                target_ty: numerus,
+                params: Vec::new(),
+                recovery: None,
+                recovery_block: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![scalar],
+            numerus,
+            span,
+        ))
     }
 
     /// Join a deferred recovery tail to its conversion; eager or absent recoveries require no
