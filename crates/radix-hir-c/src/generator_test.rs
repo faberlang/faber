@@ -1,5 +1,73 @@
 use crate::test_support::{program, rejected_construct, run_c};
 
+fn frame_typedef<'a>(code: &'a str, frame: &str) -> &'a str {
+    let closing = format!("}} {frame};");
+    let end = code
+        .find(&closing)
+        .unwrap_or_else(|| panic!("missing {closing:?} in generated code:\n{code}"));
+    let start = code[..end]
+        .rfind("typedef struct {")
+        .unwrap_or_else(|| panic!("missing typedef for {frame} in generated code:\n{code}"));
+    &code[start..end + closing.len()]
+}
+
+fn function_definition<'a>(code: &'a str, name: &str) -> &'a str {
+    let marker = format!("{name}(");
+    let signature = code
+        .lines()
+        .find(|line| line.contains(&marker) && line.trim_end().ends_with('{'))
+        .unwrap_or_else(|| panic!("missing definition of {name} in generated code:\n{code}"));
+    let start = code
+        .find(signature)
+        .unwrap_or_else(|| panic!("missing signature {signature:?} in generated code:\n{code}"));
+    let open = start
+        + signature.find('{').unwrap_or_else(|| {
+            panic!("missing opening brace in definition {signature:?}:\n{code}")
+        });
+    let mut depth = 0;
+    for (offset, ch) in code[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &code[start..open + offset + 1];
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("unterminated definition of {name} in generated code:\n{code}");
+}
+
+fn frame_fields(typedef: &str) -> Vec<&str> {
+    typedef
+        .lines()
+        .filter_map(|line| {
+            let declaration = line.trim();
+            if declaration.starts_with('}') {
+                return None;
+            }
+            declaration
+                .strip_suffix(';')
+                .and_then(|field| field.split_whitespace().last())
+        })
+        .collect()
+}
+
+fn declares_local(body: &str, name: &str) -> bool {
+    body.lines().any(|line| {
+        let declaration = line.split('=').next().unwrap_or(line).trim();
+        let final_token = declaration
+            .strip_suffix(';')
+            .unwrap_or(declaration)
+            .split_whitespace()
+            .last()
+            .unwrap_or_default();
+        final_token.trim_start_matches('*') == name
+    })
+}
+
 #[test]
 fn async_generator_has_a_named_refusal() {
     let construct = rejected_construct(
@@ -123,17 +191,59 @@ fn generator_emits_persistent_frame_fields_and_resume_switch() {
         "generator-frame.fab",
         "fn values(int start) generator → int {\n    mut int n ← start\n    for range 0 ‥ 2 let i { yield n + i }\n}\nmain { for from values(4) let n { print n } }",
     );
-    assert!(code.contains("typedef struct {\n    int32_t state;"));
-    assert!(code.contains("f_values_frame"));
-    assert!(code.contains("f_values_init("));
-    assert!(code.contains("f_values_resume("));
-    assert!(code.contains("switch (faber_g->state)"));
-    for field in ["p_start", "l_n", "faber_a", "faber_e", "faber_r", "l_i"] {
+    let typedef = frame_typedef(&code, "f_values_frame");
+    assert!(
+        typedef.starts_with("typedef struct {\n    int32_t state;"),
+        "frame state is not the first field:\n{typedef}"
+    );
+    let fields = frame_fields(typedef);
+    for field in ["p_start", "l_n", "l_i"] {
         assert!(
-            code.contains(field),
-            "missing frame storage for {field}:\n{code}"
+            fields.contains(&field),
+            "missing {field} declaration from frame typedef:\n{typedef}"
         );
     }
+    for prefix in ["faber_a", "faber_e", "faber_r"] {
+        assert!(
+            fields.iter().any(|field| {
+                field.strip_prefix(prefix).is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+                })
+            }),
+            "missing numbered {prefix} field from frame typedef:\n{typedef}"
+        );
+    }
+
+    let init = function_definition(&code, "f_values_init");
+    assert!(
+        init.contains("faber_g->p_start ="),
+        "initializer does not store p_start in the frame:\n{init}"
+    );
+    let resume = function_definition(&code, "f_values_resume");
+    assert!(resume.contains("switch (faber_g->state)"), "{resume}");
+    for field in fields {
+        assert!(
+            resume.contains(&format!("faber_g->{field}")),
+            "resume does not access frame field {field} through faber_g:\n{resume}"
+        );
+        assert!(
+            !declares_local(resume, field),
+            "resume redeclares frame field {field} as a local:\n{resume}"
+        );
+    }
+}
+
+#[test]
+fn generator_local_inside_while_is_a_frame_field() {
+    let code = program(
+        "generator-while-local.fab",
+        "fn values() generator → int {\n    while true {\n        let int nested ← 7\n        yield nested\n    }\n}\nmain { for from values() let n { print n } }",
+    );
+    let typedef = frame_typedef(&code, "f_values_frame");
+    assert!(
+        frame_fields(typedef).contains(&"l_nested"),
+        "local declared inside a while body is missing from the frame:\n{typedef}"
+    );
 }
 
 #[test]
