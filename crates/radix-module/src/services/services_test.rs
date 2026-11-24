@@ -2576,7 +2576,7 @@ fn evm_leaf_refusal_keeps_structured_reason_and_shape() {
         diagnostic
             .args
             .iter()
-            .any(|arg| arg.name == "reason" && arg.value == "unsupported_type")
+            .any(|arg| arg.name == "reason" && arg.value == "unsupported_type_not_yet")
     );
     assert!(
         diagnostic
