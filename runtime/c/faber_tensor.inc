@@ -231,6 +231,37 @@
         }                                                                             \
     }
 
+/* Materialize a rank-2 transpose in fresh storage. Only C targets that admit
+   tensor transpose request this helper; the input is released only when owned. */
+#define FABER_TENSOR_TRANSPOSE(NAME, ELEM)                                            \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_transpose(         \
+        faber_tensor_##NAME tensor, unsigned release) {                              \
+        faber_tensor_##NAME result;                                                   \
+        int64_t shape[2];                                                             \
+        size_t rows, columns, row, column;                                            \
+        if (tensor.storage == NULL) {                                                 \
+            faber_trap("tensor transpose missing storage");                          \
+        }                                                                             \
+        if (tensor.storage->rank != 2) {                                              \
+            faber_trap("tensor transpose requires rank two");                        \
+        }                                                                             \
+        rows = (size_t)tensor.storage->shape[0];                                      \
+        columns = (size_t)tensor.storage->shape[1];                                   \
+        shape[0] = tensor.storage->shape[1];                                          \
+        shape[1] = tensor.storage->shape[0];                                          \
+        result = faber_tensor_##NAME##_empty_shape(2, shape);                         \
+        for (row = 0; row < rows; row++) {                                            \
+            for (column = 0; column < columns; column++) {                            \
+                result.storage->data[column * rows + row] =                          \
+                    tensor.storage->data[row * columns + column];                     \
+            }                                                                         \
+        }                                                                             \
+        if ((release & 1u) != 0) {                                                    \
+            faber_tensor_##NAME##_release(&tensor);                                   \
+        }                                                                             \
+        return result;                                                                \
+    }
+
 /* Float tensor arithmetic, instantiated per float family after FABER_TENSOR.
  * Every operation returns a fresh tensor; the operands are untouched unless
  * `release` names a temporary the caller will never read again (bit 0 the

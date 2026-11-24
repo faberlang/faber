@@ -42,6 +42,33 @@ fn a_program_without_copy_into_emits_no_copy_runtime_row() {
         !code.contains("FABER_TENSOR_COPY"),
         "the opt-in helper must not appear without copy-into:\n{code}"
     );
+    assert!(
+        !code.contains("FABER_TENSOR_TRANSPOSE"),
+        "the opt-in transpose helper must not appear without transpose:\n{code}"
+    );
+}
+
+#[test]
+fn a_rank_two_transpose_materializes_before_copy_into() {
+    let code = program(
+        "copy_into_transpose.fab",
+        &inline(
+            "main {\n    let tensor<f64, [2, 3]> source ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f64, [2, 3]>\n    mut tensor<f64, [3, 2]> target ← [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]] ↦ tensor<f64, [3, 2]>\n    target ⇇ source.transpose()\n    print target.flatten()\n}",
+        ),
+    );
+    assert!(
+        code.contains("FABER_TENSOR_TRANSPOSE(f64, double)"),
+        "transpose must request its opt-in C helper:\n{code}"
+    );
+    assert!(
+        code.contains("faber_tensor_f64_transpose("),
+        "transpose must lower to a materializing runtime call:\n{code}"
+    );
+    assert!(
+        code.contains(", 1u);"),
+        "copy-into must release the fresh materialized transpose:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[1.0, 4.0, 2.0, 5.0, 3.0, 6.0]\n");
 }
 
 #[test]

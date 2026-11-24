@@ -61,6 +61,8 @@ pub(crate) enum Helper {
     TensorSum(TensorElem),
     /// The opt-in copy-into move over a tensor family: writes into the target's existing storage.
     TensorCopy(TensorElem),
+    /// The opt-in materialized transpose, which allocates fresh storage on the C heap.
+    TensorTranspose(TensorElem),
     /// Canonical blockwise binary32/binary64 grid reductions and their worker dispatch.
     GridReduce,
     /// Host lane-launch chunk pool, per-chunk write logs and their publication.
@@ -211,6 +213,7 @@ impl Helper {
             | Helper::TensorArith(_)
             | Helper::TensorSum(_)
             | Helper::TensorCopy(_)
+            | Helper::TensorTranspose(_)
             | Helper::GridReduce
             | Helper::LaneLaunch => false,
         }
@@ -376,6 +379,11 @@ impl Support {
                         elem.c_type()
                     ));
                 }
+                Helper::TensorTranspose(elem) => out.push_str(&format!(
+                    "FABER_TENSOR_TRANSPOSE({}, {})\n",
+                    elem.marker(),
+                    elem.c_type()
+                )),
                 _ => {}
             }
         }

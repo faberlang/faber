@@ -281,6 +281,18 @@ fn tensor_methods_outside_the_carrier_subset_remain_named_refusals() {
 }
 
 #[test]
+fn rank_three_tensor_transpose_is_refused_before_emission() {
+    let issue = rejected_construct(
+        "tensor_rank_three_transpose.corpus.fab",
+        "main {\n    let tensor<f32, [2, 3, 4]> value ← empty\n    print value.transpose()\n}",
+    );
+    assert!(
+        issue.contains("tensor transpose outside the C rank-two subset"),
+        "{issue}"
+    );
+}
+
+#[test]
 fn matrix_and_sparse_families_keep_their_own_rejection_names() {
     let issue = rejected_construct(
         "tensor_family.corpus.fab",

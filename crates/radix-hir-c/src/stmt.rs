@@ -669,7 +669,9 @@ impl Emitter<'_> {
         let [place, source] = operands;
         self.support.need(Helper::Tensor(elem.family()));
         self.support.need(Helper::TensorCopy(elem.family()));
-        let release = u8::from(crate::tensor::is_fresh_tensor(value));
+        let release = u8::from(crate::tensor::is_fresh_tensor(
+            value, self.names, self.types,
+        ));
         let call = format!(
             "faber_tensor_{}_copy_into({}, {}, {release}u);",
             elem.marker(),
@@ -2298,7 +2300,7 @@ impl Emitter<'_> {
                         self.tensor_show(
                             &value,
                             arg.ty,
-                            u8::from(crate::tensor::is_fresh_tensor(arg)),
+                            u8::from(crate::tensor::is_fresh_tensor(arg, self.names, self.types)),
                         )?,
                     ),
                     Value::Vector(element, width) => {

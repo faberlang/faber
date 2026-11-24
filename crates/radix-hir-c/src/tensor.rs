@@ -1,8 +1,9 @@
 //! C tensor carrier operations for indexing and row-major iteration.
 //!
 //! The carrier owns a flat, shape-carrying heap buffer. Empty construction, element count,
-//! full-coordinate reads and writes, checked `accipe`/`ponde`, and iteration use that carrier;
-//! arithmetic, shape methods, slices, and other tensor methods remain named refusals.
+//! full-coordinate reads and writes, checked `accipe`/`ponde`, iteration, and materialized
+//! rank-two transpose use that carrier; arithmetic, other shape methods, slices, and other tensor
+//! methods remain named refusals.
 
 use crate::Emitter;
 use crate::Local;
@@ -333,7 +334,7 @@ impl Emitter<'_> {
             .need(Helper::List(list_elem, crate::helpers::ListOp::Push));
         let effect = tensor.effect;
         let prelude = self.bind(&mut tensor)?;
-        let release = u8::from(is_fresh_tensor(source));
+        let release = u8::from(is_fresh_tensor(source, self.names, self.types));
         let suffix = self.elem_suffix(list_elem)?;
         let marker = element.marker();
         let source_name = format!("faber_t{}", self.temps);
@@ -486,7 +487,7 @@ impl Emitter<'_> {
         }
         let effect = tensor.effect;
         let prelude = self.bind(&mut tensor)?;
-        let release = u8::from(is_fresh_tensor(source));
+        let release = u8::from(is_fresh_tensor(source, self.names, self.types));
         self.support.need(Helper::Tensor(source_elem.family()));
         self.support.need(Helper::Tensor(target_elem.family()));
         self.need_class(Ty::Tensor(target_elem));
@@ -928,7 +929,7 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
     }
 
-    /// Lower the catalogued count, shape, `accipe`, `ponde`, and `flatten` tensor methods.
+    /// Lower the catalogued count, shape, `accipe`, `ponde`, flatten, and rank-two transpose methods.
     /// All other tensor methods retain the explicit C-carrier refusal.
     pub(crate) fn tensor_method(
         &mut self,
@@ -951,6 +952,13 @@ impl Emitter<'_> {
         else {
             return Err(not_yet("tensor method"));
         };
+        if matches!(
+            entry.mir_kind,
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorTranspose)
+        ) && tensor_shape_rank(self.types, receiver_ty) != Some(2)
+        {
+            return Err(not_yet("tensor transpose outside the C rank-two subset"));
+        }
         if args
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
@@ -984,12 +992,25 @@ impl Emitter<'_> {
                 }
                 self.tensor_method_set(tensor, &args[0].expr, &args[1].expr, elem)
             }
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorTranspose) if args.is_empty() => {
+                self.support.need(Helper::TensorTranspose(elem.family()));
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                Ok(Operand::new(
+                    format!(
+                        "faber_tensor_{}_transpose({}, {release}u)",
+                        elem.marker(),
+                        tensor.text
+                    ),
+                    Value::Tensor(elem),
+                )
+                .with_effect(tensor.effect))
+            }
             IntrinsicMirKind::Collection(MirCollectionOp::Sum) if args.is_empty() => {
                 if elem != TensorElem::Float {
                     return Err(not_yet("tensor sum outside binary64 elements"));
                 }
                 self.support.need(Helper::TensorSum(elem.family()));
-                let release = u8::from(is_fresh_tensor(receiver));
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
                 Ok(Operand::new(
                     format!("faber_tensor_f64_sum({}, {release}u)", tensor.text),
                     Value::Float,
@@ -1003,7 +1024,7 @@ impl Emitter<'_> {
                     .need(Helper::List(Elem::Int, crate::helpers::ListOp::New));
                 self.support
                     .need(Helper::List(Elem::Int, crate::helpers::ListOp::Push));
-                let release = u8::from(is_fresh_tensor(receiver));
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
                 let source = format!("faber_t{}", self.temps);
                 self.temps += 1;
                 let out = format!("faber_t{}", self.temps);
@@ -1044,7 +1065,7 @@ impl Emitter<'_> {
                 };
                 self.support
                     .need(Helper::List(list_elem, crate::helpers::ListOp::Of));
-                let release = u8::from(is_fresh_tensor(receiver));
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
                 let source = format!("faber_t{}", self.temps);
                 self.temps += 1;
                 let marker = elem.marker();
@@ -1247,7 +1268,7 @@ impl Emitter<'_> {
         self.temps += 1;
         let cell = format!("faber_c{}", self.temps);
         self.temps += 1;
-        let release = u8::from(is_fresh_tensor(source));
+        let release = u8::from(is_fresh_tensor(source, self.names, self.types));
         let shape = if kept.is_empty() {
             "NULL".to_owned()
         } else {
@@ -1444,8 +1465,8 @@ impl Emitter<'_> {
                     }
                     _ => return Err(not_yet("tensor operator")),
                 };
-                let release =
-                    u8::from(is_fresh_tensor(left)) | (u8::from(is_fresh_tensor(right)) << 1);
+                let release = u8::from(is_fresh_tensor(left, self.names, self.types))
+                    | (u8::from(is_fresh_tensor(right, self.names, self.types)) << 1);
                 (a, format!("faber_tensor_{}_{name}", a.marker()), release)
             }
             (Value::Tensor(a), scalar) | (scalar, Value::Tensor(a)) => {
@@ -1473,7 +1494,7 @@ impl Emitter<'_> {
                     _ => return Err(not_yet("tensor operator")),
                 };
                 let tensor_expr = if tensor_on_left { left } else { right };
-                let release = u8::from(is_fresh_tensor(tensor_expr));
+                let release = u8::from(is_fresh_tensor(tensor_expr, self.names, self.types));
                 (
                     a,
                     format!("faber_tensor_{}_lift_{name}", a.marker()),
@@ -1942,11 +1963,14 @@ fn cell_offset(
     text
 }
 
-/// Whether an expression yields a tensor nobody else holds: the direct result of tensor
-/// arithmetic or a grouped axis reduction, which allocate their own storage. A path, call
-/// or field read may alias a stored tensor, so those are never released by the operation
-/// that reads them.
-pub(crate) fn is_fresh_tensor(expr: &HirExpression) -> bool {
+/// Whether an expression yields a tensor nobody else holds: arithmetic and grouped reductions
+/// allocate their own storage, as does the rank-2 tensor transpose. A path, ordinary call, or
+/// field read may alias a stored tensor, so those are never released by the operation that reads them.
+pub(crate) fn is_fresh_tensor(
+    expr: &HirExpression,
+    names: &radix_codegen_shared::names::NameCatalog<'_>,
+    types: &radix_types::TypeTable,
+) -> bool {
     matches!(
         &expr.kind,
         HirExpressionKind::Binary(
@@ -1964,5 +1988,23 @@ pub(crate) fn is_fresh_tensor(expr: &HirExpression) -> bool {
             filum: None,
             ..
         }
-    )
+    ) || match &expr.kind {
+        HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+            receiver.ty.is_some_and(|receiver_ty| {
+                radix_intrinsics::lookup_method_for_type_id(
+                    receiver_ty,
+                    types,
+                    names.resolve_symbol(*method),
+                    args.len(),
+                )
+                .is_some_and(|entry| {
+                    matches!(
+                        entry.mir_kind,
+                        IntrinsicMirKind::Collection(MirCollectionOp::TensorTranspose)
+                    )
+                })
+            })
+        }
+        _ => false,
+    }
 }
