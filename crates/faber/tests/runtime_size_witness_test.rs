@@ -90,3 +90,48 @@ fn a_sibling_witnessed_argument_store_accepts_and_traps_on_clif() {
         "the trap names the callee parameter, got:\n{stderr}"
     );
 }
+
+const EXPLICIT_SIZE_SOURCE: &str = r#"+++
+locale = "en"
++++
+fn fetch<size A>(trapping<i32, 0 ‥ A> row, tensor<f32, [A, 16]> table) → f32 {
+    return table[[row, 1]]
+}
+
+main {
+    let tensor<f32, [4, 16]> table ← empty
+    print fetch<size 4>(1, table)
+}
+"#;
+
+#[test]
+fn an_explicit_size_argument_store_accepts_and_traps_on_clif() {
+    let dir = tempfile::tempdir().expect("scratch directory");
+    let (stdout, stderr, code) =
+        run_on_clif(dir.path(), "explicit-accept.fab", EXPLICIT_SIZE_SOURCE);
+    assert_eq!(
+        code, 0,
+        "the accepted explicit-size call must run:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("engine: clif-jit"),
+        "the run must use the Cranelift JIT:\n{stderr}"
+    );
+    assert_eq!(stdout, "0.0\n");
+
+    let trap_source =
+        EXPLICIT_SIZE_SOURCE.replace("fetch<size 4>(1, table)", "fetch<size 4>(4, table)");
+    let (stdout, stderr, code) = run_on_clif(dir.path(), "explicit-trap.fab", &trap_source);
+    assert_eq!(
+        code, 70,
+        "an out-of-range explicit-size argument store must trap:\n{stderr}"
+    );
+    assert!(
+        stdout.is_empty(),
+        "the trapping run prints nothing before the store:\n{stdout}"
+    );
+    assert!(
+        stderr.contains("(argument `row`)"),
+        "the trap names the callee parameter, got:\n{stderr}"
+    );
+}

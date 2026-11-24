@@ -24,10 +24,11 @@ use crate::codegen::Target;
 use crate::driver::{AnalyzedModule, Config, Session};
 use crate::mir::{MirLoweringOptions, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
+use crate::semantic::Primitive;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirExpression, HirExpressionKind, HirId};
 use radix_mir::visit::MirVisitor;
-use radix_mir::{MirCollectionOp, MirIntrinsic, MirPlace, MirProjection, MirStatementKind};
+use radix_mir::{MirCollectionOp, MirIntrinsic, MirPlace, MirProjection, MirShapeExpr, MirStatementKind};
 
 fn analyze(source: &str) -> AnalyzedModule {
     analyze_prepared_program_name(
@@ -209,6 +210,100 @@ main {
     // The host read still goes through `TensorGet`, so the projection counts do
     // not change: no checked or proven place projection.
     assert_eq!(index_projections(source), (0, 0));
+}
+
+#[test]
+fn an_explicit_size_argument_lowers_the_argument_store_at_the_call_site() {
+    // An explicit `size 4` argument binds the callee's `A` without inference, so
+    // the caller resolves the store's high end from that static binding instead
+    // of from the sibling tensor axis. The store is still deferred to the call
+    // site, where the rewritten argument carries the checked `Convert`.
+    let source = r#"
+fn fetch<size A>(trapping<i32, 0 ‥ A> row, tensor<f32, [A, 16]> table) → f32 {
+    return table[[row, 1]]
+}
+
+main {
+    let tensor<f32, [4, 16]> table ← empty
+    print fetch<size 4>(1, table)
+}
+"#;
+    let unit = analyze(source);
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("an explicit size argument store lowers at the call site");
+    let statements: Vec<_> = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .collect();
+    let (call, store) = statements
+        .iter()
+        .find_map(|statement| {
+            let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                return None;
+            };
+            let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+                return None;
+            };
+            let store = conversion
+                .store
+                .as_ref()
+                .filter(|site| site.kind == radix_hir::HirStoreKind::Argument)?;
+            Some((call, store))
+        })
+        .expect("the argument store Convert is emitted at the call site");
+    assert_eq!(call.args.len(), 3, "the store Convert carries [value, lo, hi]");
+    assert_eq!(
+        call.args[1],
+        radix_mir::MirOperand::Constant(radix_mir::MirConstant::Int(0)),
+        "lo is the literal start"
+    );
+    // The explicit `size 4` argument binds the callee's `A` statically, so the
+    // store's inclusive high end is the `numerus` conversion of the shape
+    // expression `4 - 1`: the binding supplies the base, not the sibling tensor
+    // axis. `TensorShapeSize` still carries the affine term because the deferred
+    // store lowers its end through the same shape-expression path either way.
+    let define = |temp: radix_mir::MirTempId| {
+        statements
+            .iter()
+            .find_map(|statement| match &statement.kind {
+                MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace { base: radix_mir::MirPlaceBase::Temp(candidate), .. }),
+                    call,
+                } if *candidate == temp => Some(call),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("temp {temp:?} is defined by a runtime call"))
+    };
+    let radix_mir::MirOperand::Temp(hi) = call.args[2] else {
+        panic!("the high end is a run-time extent, got {:?}", call.args[2]);
+    };
+    let hi_convert = define(hi);
+    let MirIntrinsic::Convert(hi_conversion) = &hi_convert.intrinsic else {
+        panic!("the high end temp is a conversion, got {:?}", hi_convert.intrinsic);
+    };
+    assert!(hi_conversion.store.is_none(), "the high end carries no store site");
+    assert_eq!(
+        hi_conversion.target_ty.semantic_id(),
+        unit.types.primitive(Primitive::Numerus),
+        "the explicit-size high end converts to numerus"
+    );
+    let [radix_mir::MirOperand::Temp(extent)] = &hi_convert.args[..] else {
+        panic!("the high-end conversion takes one extent, got {:?}", hi_convert.args);
+    };
+    assert_eq!(
+        define(*extent).intrinsic,
+        MirIntrinsic::TensorShapeSize(MirShapeExpr::Affine { base: Box::new(MirShapeExpr::Literal(4)), offset: -1 }),
+        "the explicit size binding supplies the base of the inclusive high end"
+    );
+    assert_eq!(
+        store.slot.map(|slot| unit.interner.resolve(slot)),
+        Some("row"),
+        "the deferred store keeps the callee parameter's name"
+    );
 }
 
 #[test]
