@@ -193,3 +193,26 @@ fn clif_needs_the_checkout_and_says_so_without_one() {
     );
     assert!(recipe.prepare.contains(&"{runtime}/Cargo.toml".to_owned()));
 }
+
+#[test]
+fn ts_recipe_compiles_the_esm_runtime_and_its_source_extensions() {
+    let checkout = tempfile::tempdir().expect("tempdir");
+    fs::create_dir_all(checkout.path().join("runtime/typescript")).expect("ts runtime");
+    let recipe = default_recipe_in("ts", Some(checkout.path()), None)
+        .expect("no error")
+        .expect("ts default");
+    let build = recipe.build.join(" ");
+    assert!(
+        build.contains("--module nodenext"),
+        "the ESM runtime needs a module mode that admits `import.meta`: {build}"
+    );
+    assert!(
+        build.contains("--allowImportingTsExtensions")
+            && build.contains("--rewriteRelativeImportExtensions"),
+        "the runtime's `.ts` imports need both extension flags: {build}"
+    );
+    assert!(
+        recipe.build.last().map(String::as_str) == Some("{source}"),
+        "the case source stays the compiled input: {build}"
+    );
+}

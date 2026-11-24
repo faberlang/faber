@@ -218,14 +218,24 @@ fn ts_recipe(runtime: PathBuf) -> SuiteTarget {
     recipe.emit = Some("ts".to_owned());
     recipe.extension = Some("ts".to_owned());
     recipe.emit_threads = true;
+    // The runtime package is ESM (`type: module`) and its leaf modules read
+    // `import.meta`; CommonJS rejects both. `nodenext` keeps a case directory
+    // without a package file on the CommonJS output the run command loads,
+    // while the runtime keeps its ESM semantics. The runtime's relative
+    // imports carry `.ts` extensions for Node, so tsc needs both the import
+    // extension flag and the rewrite that emits a loadable specifier.
     recipe.build = args(&[
         "tsc",
         "--target",
         "ES2022",
         "--module",
-        "commonjs",
+        "nodenext",
+        "--moduleResolution",
+        "nodenext",
         "--strict",
         "--skipLibCheck",
+        "--allowImportingTsExtensions",
+        "--rewriteRelativeImportExtensions",
         "{source}",
     ]);
     recipe.run = args(&["node", "{case_dir}/main.js"]);
