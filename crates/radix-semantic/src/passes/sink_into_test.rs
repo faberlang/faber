@@ -227,6 +227,65 @@ fn rule6_a_mut_local_is_writable() {
 }
 
 // =============================================================================
+// The var lint counts a sink write as the mutation: a `mut` local written only
+// through `⇜` or `.sink` draws no `unnecessary_varia` warning (WARN013).
+// =============================================================================
+
+#[test]
+fn a_mut_list_written_only_through_the_operator_is_not_an_unneeded_mut() {
+    let fixture = analyze_en(
+        r#"main {
+    mut list<string> xs ← []
+    xs ⇜ "x"
+}"#,
+    );
+    assert!(
+        !fixture
+            .diagnostics
+            .iter()
+            .any(|d| issue(d) == Some("unnecessary_varia")),
+        "{:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn a_mut_list_written_only_through_the_method_is_not_an_unneeded_mut() {
+    let fixture = analyze_en(
+        r#"main {
+    mut list<string> xs ← []
+    xs.sink("x")
+}"#,
+    );
+    assert!(
+        !fixture
+            .diagnostics
+            .iter()
+            .any(|d| issue(d) == Some("unnecessary_varia")),
+        "{:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn a_mut_sink_written_only_through_the_operator_is_not_an_unneeded_mut() {
+    let fixture = analyze_en(&with_sinking(
+        r#"main {
+    mut Box sink ← Box { items = [] }
+    sink ⇜ "x"
+}"#,
+    ));
+    assert!(
+        !fixture
+            .diagnostics
+            .iter()
+            .any(|d| issue(d) == Some("unnecessary_varia")),
+        "{:?}",
+        fixture.diagnostics
+    );
+}
+
+// =============================================================================
 // R7 no `⇜` into a collection the enclosing loop iterates
 // =============================================================================
 
