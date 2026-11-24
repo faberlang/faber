@@ -181,11 +181,6 @@ fn reject_emitter_owned_tensor_lift_forms(
                         "<" | ">" | "≤" | "≥" | "≅" | "≇" | "et" | "aut" | "non" | "✓ ✗"
                     )
                 }),
-                // Python's ordinary collection operators do not define lane-wise boolean
-                // logic or selection for the fixed-width register carriers.
-                "python" => register.as_ref().is_some_and(|(_, label, _)| {
-                    matches!(label.as_str(), "et" | "aut" | "non" | "✓ ✗")
-                }),
                 _ => false,
             };
             let form = if target_rejects_register {
