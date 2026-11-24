@@ -419,13 +419,16 @@ impl Aliases {
                 Facts::fresh(root)
             }
             // A kernel range bracket is an alias of its base, not fresh
-            // storage. The per-axis composition is not modelled here, so the
-            // view is unknown: it may certify reads from a tensor the lane
-            // never writes, while a written base still needs an address proof.
+            // storage. A single kept axis with literal bounds maps its
+            // coordinate through `Transform::Slice`; every other slot list
+            // composes a row-major address this model cannot express, so the
+            // view stays unknown and a written base still needs an address
+            // proof.
             HirExpressionKind::Index(object, index) if index_has_slice_range(index) => {
                 let mut facts = self.facts(object, types, interner);
+                let transform = bracket_slice_transform(index);
                 for storage in &mut facts.storage {
-                    storage.transforms.push(Transform::Unknown);
+                    storage.transforms.push(transform.clone());
                 }
                 facts
             }
@@ -494,6 +497,20 @@ impl Aliases {
                 entries: None,
                 ..
             } => self.facts(inner, types, interner),
+            // A range bracket names its base storage through the kept window, so a store
+            // through it (`scratch[[0 ‥ 8]][[2]] ← x`) proves the same address as a direct
+            // base store. A view this model cannot express stays unknown, refusing the write.
+            HirExpressionKind::Index(object, index) => {
+                if !index_has_slice_range(index) {
+                    return Facts::unknown();
+                }
+                let mut facts = self.facts(object, types, interner);
+                let transform = bracket_slice_transform(index);
+                for storage in &mut facts.storage {
+                    storage.transforms.push(transform.clone());
+                }
+                facts
+            }
             HirExpressionKind::MethodCall(receiver, name, type_args, args, _) => {
                 if !is_access_intrinsic(receiver, *name, args.len(), types, interner) {
                     return Facts::unknown();
@@ -1289,6 +1306,38 @@ fn index_has_slice_range(index: &HirExpression) -> bool {
         }),
         _ => false,
     }
+}
+
+/// The view transform of a bracket slice that keeps exactly one axis with literal bounds.
+///
+/// The sliced coordinate `k` reads base coordinate `start + k*step`, which
+/// `Transform::Slice` already models for `sectio`. A slot list with several slots, a
+/// dropped coordinate or a non-literal bound composes a row-major address this model
+/// does not express, so it declines to `Transform::Unknown`.
+fn bracket_slice_transform(index: &HirExpression) -> Transform {
+    let slot = match &index.kind {
+        HirExpressionKind::Intervallum { .. } => index,
+        HirExpressionKind::Array(elements) => match elements.as_slice() {
+            [HirArrayElement::Expr(slot)]
+                if matches!(slot.kind, HirExpressionKind::Intervallum { .. }) =>
+            {
+                slot
+            }
+            _ => return Transform::Unknown,
+        },
+        _ => return Transform::Unknown,
+    };
+    let HirExpressionKind::Intervallum { start, step, .. } = &slot.kind else {
+        return Transform::Unknown;
+    };
+    let Some(start) = super::const_int_value(start) else {
+        return Transform::Unknown;
+    };
+    let step = match step.as_deref().map_or(Some(1), super::const_int_value) {
+        Some(step) if step != 0 => step,
+        _ => return Transform::Unknown,
+    };
+    Transform::Slice(start, step)
 }
 
 /// Convert view-local components to root-storage coordinates; `None` means an unknown transform,

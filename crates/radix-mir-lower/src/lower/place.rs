@@ -444,7 +444,7 @@ impl FunctionBuilder<'_> {
     ///
     /// Returns the base expression and the range-bearing slot list. The base type decides
     /// coordinate reception; the slot list itself is checked by the caller.
-    fn device_range_bracket_receiver<'e>(
+    pub(super) fn device_range_bracket_receiver<'e>(
         &self,
         object: &'e HirExpression,
     ) -> Option<(&'e HirExpression, &'e HirExpression)> {

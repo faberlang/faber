@@ -118,6 +118,39 @@ fn pick(tensor<f32, [1, 8]> src, mut tensor<f32, [1, 1]> dst) → void {
 }
 
 #[test]
+fn kernel_range_slice_write_lands_in_the_mutable_base() {
+    let source = r"
+@ kernel
+fn scatter(tensor<f32, [1, 8]> src, mut tensor<f32, [1]> dst) → void {
+    for from dst at [i] thread lane let value {
+        mut tensor<f32, [8]> scratch ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] ↦ tensor<f32, [8]>
+        scratch[[1 ‥ 8 step 2]][[i]] ← value + src[[i, 3]]
+        dst[[i]] ← scratch[[1]]
+    }
+}
+";
+    let unit = analyze_kernel(source);
+    let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
+    let lowered = lower_analyzed_unit(unit.application_view(), options)
+        .unwrap_or_else(|errors| panic!("device lowering: {errors:?}"));
+    let program = lowered.validated.program();
+    let dump = dump_program(program);
+    assert!(
+        dump.contains(" * const int 2"),
+        "the stepped axis must multiply by two:\n{dump}"
+    );
+    assert!(dump.contains(" + const int 1"), "the kept axis start must be composed:\n{dump}");
+    assert!(!dump.contains("tensor_slice_nd"), "{dump}");
+    let debug = format!("{program:?}");
+    assert!(
+        debug.contains("ProvenIndex"),
+        "a slice write composes a ProvenIndex on the base"
+    );
+    assert!(!debug.contains("TensorSliceNd"), "a slice write emits no collection slice call");
+    assert!(dump.contains("_5["), "the slice write must land in the mutable base:\n{dump}");
+}
+
+#[test]
 fn device_vector_slice_lowers_as_register_lane_aggregate() {
     let source = r"
 @ kernel

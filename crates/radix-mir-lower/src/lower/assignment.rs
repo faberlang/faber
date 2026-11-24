@@ -292,6 +292,13 @@ impl FunctionBuilder<'_> {
                 Some((place, ty))
             }
             HirExpressionKind::Index(object, index) => {
+                // A device kernel slice target composes into its base, so use the shared
+                // projectable path rather than projecting the slice expression again.
+                if self.is_device_kernel_entry_lowering() && self.device_range_bracket_receiver(object).is_some() {
+                    let place = self.lower_projectable_place(expr)?;
+                    let ty = expr.ty.map_or(fallback_ty, MirType::semantic);
+                    return Some((place, ty));
+                }
                 let mut place = self.lower_projectable_place(object)?;
                 let projection = self.lower_index_projection(&place, object.ty, index, expr.id)?;
                 place.projections.push(projection);
