@@ -1,0 +1,68 @@
++++ toml
+category = "tensor"
+term = "rank-three-plain-slices"
+kind = "case"
+locale = "en"
+grammar = ["fab_file"]
+
+[case.expect]
+exit = 0
+check_only = false
+
++++ faber
+main {
+    mut int frames ← 2
+    mut int rows ← 3
+    mut int cols ← 4
+    let list<i32> values ← [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    let tensor<i32, [2, 3, 4]> source ← values ↦ tensor<i32, [2, 3, 4]>
+    mut tensor<i32, [2, 3, 4]> destination ← ti32[2, 3, 4] {}
+    mut int total ← 0
+
+    for range 0 ‥ frames let frame {
+        for range 0 ‥ rows let row {
+            for range 0 ‥ cols let column {
+                let i32 cell ← source[[frame, row, column]]
+                destination[[frame, row, column]] ← cell * 2
+                total ← total + cell
+            }
+        }
+    }
+
+    for range 0 ‥ frames let frame {
+        for range 0 ‥ rows let row {
+            for range 0 ‥ cols let column {
+                print destination[[frame, row, column]]
+            }
+        }
+    }
+
+    print total
+}
+
++++ text stdout
+2
+4
+6
+8
+10
+12
+14
+16
+18
+20
+22
+24
+26
+28
+30
+32
+34
+36
+38
+40
+42
+44
+46
+48
+300
