@@ -76,9 +76,12 @@ pub fn package_impossible(message: impl Into<String>) -> radix::module::diagnost
 }
 
 /// A package diagnostic for a valid feature this crate has not implemented yet.
-/// Built exactly as [`package_diagnostic_error`] builds it.
+///
+/// Built as [`package_diagnostic_error`] builds it, plus the stable issue
+/// `package_feature_not_yet` so the renderer and callers can tell a designed gap
+/// from the issue-less [`package_impossible`] refusal.
 pub fn package_not_yet(message: impl Into<String>) -> radix::module::diagnostics::Diagnostic {
-    package_diagnostic_error(message)
+    package_diagnostic_error(message).with_arg("issue", "package_feature_not_yet")
 }
 
 #[cfg(test)]
@@ -91,6 +94,8 @@ mod explain_locale_test;
 mod explain_test;
 #[cfg(test)]
 mod input_shape_test;
+#[cfg(test)]
+mod package_not_yet_test;
 #[cfg(test)]
 mod reference_parse_test;
 #[cfg(test)]

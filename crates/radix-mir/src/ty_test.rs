@@ -94,3 +94,13 @@ fn tuple_index_projection_returns_none_for_non_tuple_base() {
         None
     );
 }
+
+#[test]
+fn type_query_issue_suffix_follows_the_refusal_class() {
+    let not_yet = crate::ty::MirTypeError::not_yet("test shape");
+    let impossible = crate::ty::MirTypeError::impossible("test shape");
+    assert_eq!(not_yet.issue, "mir_type_unsupported_not_yet");
+    assert_eq!(impossible.issue, "mir_type_unsupported");
+    assert!(not_yet.issue.ends_with("_not_yet"));
+    assert!(!impossible.issue.ends_with("_not_yet"));
+}

@@ -300,7 +300,7 @@ fn linker_refusal_diagnostics_keep_issue_args_and_consumer_policy() {
     assert_eq!(diagnostics[0].code, Some("PKG001"));
     assert_eq!(
         diagnostic_arg(&diagnostics[0], "issue"),
-        Some("package_mir_library_imports_unsupported")
+        Some("package_mir_library_imports_unsupported_not_yet")
     );
     assert_eq!(
         diagnostic_arg(&diagnostics[0], "import"),
@@ -589,4 +589,41 @@ fn linked_method_without_recoverable_signature_is_left_as_method_call() {
     assert_eq!(call.kind, original.kind);
     assert_eq!(call.ty, original.ty);
     assert_eq!(rewriter.diagnostics.len(), 1);
+}
+
+/// Guard: the package-MIR not-yet helpers name the gap in the issue argument,
+/// while the impossible-class helpers keep theirs unchanged.
+#[test]
+fn not_yet_diagnostic_issues_end_in_the_not_yet_suffix() {
+    let unit = PathBuf::from("caller.fab");
+    let mut diagnostics = Vec::new();
+    push_library_import_not_yet(
+        &mut diagnostics,
+        &unit,
+        "provider:module",
+        PackageMirConsumer::Interpreted,
+    );
+    diagnostics.push(crate::mir::cli_values::not_yet_cli_diagnostic(
+        &unit,
+        "CLI argument records",
+    ));
+    assert_eq!(diagnostics.len(), 2);
+    for diagnostic in &diagnostics {
+        let issue = diagnostic_arg(diagnostic, "issue").expect("issue argument");
+        assert!(
+            issue.ends_with("_not_yet"),
+            "package-MIR not-yet diagnostic issue must end in _not_yet: {issue}"
+        );
+    }
+    // The neighbouring impossible-class helper keeps its plain issue.
+    let mut impossible_diagnostics = Vec::new();
+    push_companion_unresolved(
+        &mut impossible_diagnostics,
+        &unit,
+        "provider:module",
+        "provider:companion",
+        PackageMirConsumer::Interpreted,
+    );
+    let issue = diagnostic_arg(&impossible_diagnostics[0], "issue").expect("issue argument");
+    assert!(!issue.ends_with("_not_yet"), "impossible keeps {issue}");
 }

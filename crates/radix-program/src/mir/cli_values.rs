@@ -916,14 +916,14 @@ pub(super) fn text_literal_payload(text: &str) -> String {
 /// A valid CLI surface package MIR has not implemented yet: construct, but do not emit, a file-scoped error.
 ///
 /// The package error code is `PKG001`; named arguments contain issue
-/// `package_mir_cli_surface_unsupported` and the supplied `surface`. The path is display text only:
+/// `package_mir_cli_surface_unsupported_not_yet` and the supplied `surface`. The path is display text only:
 /// no file read, source span, or MIR phase is added. An empty surface is retained unchanged.
 pub(super) fn not_yet_cli_diagnostic(path: &Path, surface: &str) -> Diagnostic {
     crate::package_diagnostic_error(format!(
         "package MIR does not yet support {surface}; use compiled package execution for this surface"
     ))
     .with_file(path.display().to_string())
-    .with_arg("issue", "package_mir_cli_surface_unsupported")
+    .with_arg("issue", "package_mir_cli_surface_unsupported_not_yet")
     .with_arg("surface", surface)
 }
 

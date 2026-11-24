@@ -250,8 +250,17 @@ impl MirError {
     }
 
     /// A valid feature this crate has not implemented yet.
+    ///
+    /// The issue carries the `_not_yet` suffix so a caller can tell a designed gap
+    /// from [`Self::impossible`], which keeps the plain `unsupported_mir_lowering` issue.
     fn not_yet(span: Span, what: impl Into<String>) -> Self {
-        Self::unsupported(span, what)
+        let what = what.into();
+        Self {
+            message: format!("unsupported MIR lowering: {what}"),
+            issue: format!("{}_not_yet", mir_lower_issue("unsupported_mir_lowering", &what)),
+            span,
+            definition_span: None,
+        }
     }
 
     /// Missing semantic fact; lowering must not invent a replacement type.
@@ -3389,6 +3398,10 @@ fn scribe_kind_name(kind: HirScribeKind) -> &'static str {
 #[cfg(test)]
 #[path = "lower/aggregate_test.rs"]
 mod aggregate_tests;
+
+#[cfg(test)]
+#[path = "lower/not_yet_issue_test.rs"]
+mod not_yet_issue_test;
 
 #[cfg(test)]
 #[path = "lower/witness_ranged_gate_test.rs"]

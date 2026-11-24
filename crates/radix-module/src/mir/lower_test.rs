@@ -1390,7 +1390,7 @@ fn failed_local_initializer_does_not_bind_local() {
     assert_eq!(builder.errors.len(), 1);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_interval_clamp_recovery_before_interval_mir_lowering"
+        "unsupported_mir_lowering_interval_clamp_recovery_before_interval_mir_lowering_not_yet"
     );
 
     let deferred = HirLocal {
@@ -1438,7 +1438,7 @@ fn failed_top_level_const_initializer_does_not_bind_const() {
     assert_eq!(builder.errors.len(), 1);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_interval_clamp_recovery_before_interval_mir_lowering"
+        "unsupported_mir_lowering_interval_clamp_recovery_before_interval_mir_lowering_not_yet"
     );
 }
 
@@ -3076,7 +3076,7 @@ fn collection_callback_errors_do_not_publish_synthetic_functions() {
     assert_eq!(builder.errors.len(), 1);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_interval_clamp_recovery_before_interval_mir_lowering"
+        "unsupported_mir_lowering_interval_clamp_recovery_before_interval_mir_lowering_not_yet"
     );
 }
 
@@ -3117,7 +3117,7 @@ fn rejects_assignment_targets_that_are_not_places() {
     assert_eq!(builder.errors.len(), 1);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_assignment_target_that_is_not_an_addressable_place"
+        "unsupported_mir_lowering_assignment_target_that_is_not_an_addressable_place_not_yet"
     );
 }
 

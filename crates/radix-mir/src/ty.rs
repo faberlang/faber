@@ -62,9 +62,13 @@ impl MirTypeError {
 
     /// A valid feature this crate has not implemented yet.
     ///
-    /// Builds the same error as [`Self::unsupported`].
+    /// Builds issue `mir_type_unsupported_not_yet`, unlike [`Self::impossible`],
+    /// which keeps the plain `mir_type_unsupported` issue.
     pub fn not_yet(shape: impl Into<String>) -> Self {
-        Self::unsupported(shape)
+        Self {
+            message: format!("{MIR_TYPE_RESOLUTION_PREFIX}: {}", shape.into()),
+            issue: "mir_type_unsupported_not_yet",
+        }
     }
 
     /// Build `mir_type_unknown_function` for a program-local function ID that did not resolve.

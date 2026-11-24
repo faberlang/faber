@@ -1341,7 +1341,7 @@ fn link_library_method_targets(
 
 /// A valid library import package MIR has not implemented yet: append its diagnostic only for an interpreted consumer.
 ///
-/// Adds `PKG001` with issue `package_mir_library_imports_unsupported`, the displayed caller file,
+/// Adds `PKG001` with issue `package_mir_library_imports_unsupported_not_yet`, the displayed caller file,
 /// and the original `import` argument. External-target consumers leave `diagnostics` unchanged; the
 /// helper does not print or terminate execution.
 pub(super) fn push_library_import_not_yet(
@@ -1358,7 +1358,7 @@ pub(super) fn push_library_import_not_yet(
             "package MIR does not yet support library imports such as `{import_path}`; use compiled package execution for this surface"
         ))
         .with_file(unit_path.display().to_string())
-        .with_arg("issue", "package_mir_library_imports_unsupported")
+        .with_arg("issue", "package_mir_library_imports_unsupported_not_yet")
         .with_arg("import", import_path),
     );
 }

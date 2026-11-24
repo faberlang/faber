@@ -2746,7 +2746,7 @@ main args args {
     assert_eq!(host.stdout_lines, [] as [String; 0]);
     assert!(
         diagnostics.iter().any(|diag| {
-            diagnostic_has_issue(diag, "package_mir_cli_surface_unsupported")
+            diagnostic_has_issue(diag, "package_mir_cli_surface_unsupported_not_yet")
                 && diagnostic_has_arg(diag, "surface", "CLI argument parsing")
         }),
         "expected CLI argument parsing diagnostic, got {:?}",
@@ -2870,7 +2870,7 @@ main args args {
     assert_eq!(host.stdout_lines, [] as [String; 0]);
     assert!(
         diagnostics.iter().any(|diag| {
-            diagnostic_has_issue(diag, "package_mir_cli_surface_unsupported")
+            diagnostic_has_issue(diag, "package_mir_cli_surface_unsupported_not_yet")
                 && diagnostic_has_arg(
                     diag,
                     "surface",

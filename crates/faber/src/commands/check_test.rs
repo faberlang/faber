@@ -163,7 +163,7 @@ fn run_check(args: &[&str], path: &std::path::Path) -> (bool, String) {
 
 /// A subcommand CLI whose root carries an exit expression passes semantic
 /// analysis, but the MIR package lowering refuses that surface
-/// (`package_mir_cli_surface_unsupported`). Plain `check` never lowers. This
+/// (`package_mir_cli_surface_unsupported_not_yet`). Plain `check` never lowers. This
 /// is the stable fixture for "checks but does not lower": the plumbing under
 /// test is the opt-in flag, the located named issue and the final line, not
 /// which construct is unsupported today. If lowering learns this surface,
@@ -201,7 +201,7 @@ fn check_lower_reports_a_program_that_checks_but_does_not_lower() {
         "--lower must fail a program that does not lower:\n{lower}"
     );
     assert!(
-        lower.contains("error[PKG001:package_mir_cli_surface_unsupported]"),
+        lower.contains("error[PKG001:package_mir_cli_surface_unsupported_not_yet]"),
         "the lowering failure keeps its named issue:\n{lower}"
     );
     assert!(
@@ -266,7 +266,7 @@ fn check_lower_diagnostics_mode_keeps_the_named_issue() {
     let (ok, stderr) = run_check(&["--lower"], &file);
     assert!(!ok, "{stderr}");
     assert!(
-        stderr.contains("package_mir_cli_surface_unsupported"),
+        stderr.contains("package_mir_cli_surface_unsupported_not_yet"),
         "default diagnostics keeps the named issue:\n{stderr}"
     );
 }
