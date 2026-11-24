@@ -1182,10 +1182,10 @@ fn transitive_single_block_chain_stays_single_block() {
 }
 
 /// done_when (e): a multi-block (structured) callee keeps today's Goto-join
-/// splice and the composed caller still fails the shared device-safe gate
-/// with `SHAPE_DEVICE_MULTI_BLOCK_CFG` — asserted, not assumed.
+/// splice and the composed caller's CFG still structurizes, so the shared
+/// device-safe gate admits it — asserted, not assumed.
 #[test]
-fn multi_block_callee_keeps_goto_join_and_fails_device_safe() {
+fn multi_block_callee_keeps_goto_join_and_structurizes() {
     let mut types = TypeTable::new();
     let ty = f32_ty(&mut types);
     let add = |local: u32| MirStatement {
@@ -1242,20 +1242,16 @@ fn multi_block_callee_keeps_goto_join_and_fails_device_safe() {
         "the Goto-join splice keeps its entry Goto: {composed:#?}"
     );
 
-    // The composed caller stays fail-closed at the shared device-safe gate.
+    // The composed caller's Goto-join CFG structurizes, so the shared gate admits it.
     let program = crate::mir::MirProgram { functions: functions.clone() };
     let mut context = crate::mir::MirDeviceContext::from_hir_roles(roles());
     context.attach_program(&program);
     let validated = crate::mir::ValidatedMir::new(program, crate::mir::MirValidationContext::new(&types))
         .expect("composed test MIR must validate");
     let verdict = crate::mir::classify_device_safe(&validated, &context);
-    let radix_types::Lowerability::Rejected(gaps) = verdict else {
-        panic!("a composed multi-block caller must stay fail-closed, got {verdict:?}");
-    };
     assert!(
-        gaps.iter()
-            .any(|gap| gap.shape() == "device multi-block control flow"),
-        "expected SHAPE_DEVICE_MULTI_BLOCK_CFG, got {gaps:?}"
+        verdict.is_capable(),
+        "a composed multi-block caller whose CFG structurizes must be admitted, got {verdict:?}"
     );
 }
 

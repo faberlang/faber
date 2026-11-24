@@ -142,18 +142,8 @@ fn attach_device_tensor_layouts(validation: &mut MirValidationContext<'_>) {
     }
 }
 
-fn assert_rejected_goto_policy(result: radix_types::Lowerability, message: &str) {
-    let radix_types::Lowerability::Rejected(gaps) = result else {
-        panic!("{message}");
-    };
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device multi-block control flow")
-    );
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device goto terminator")
-    );
+fn assert_admitted_structurizable_cfg(result: radix_types::Lowerability, message: &str) {
+    assert!(result.is_capable(), "{message}: got {result:?}");
 }
 
 fn classify_source(source: &str) -> radix_types::Lowerability {
@@ -617,68 +607,68 @@ fn device_safe_rejects_failable_control_with_abi_gap() {
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_indexed_write_goto_with_extra_target_statement() {
+fn gpu_control_device_safe_admits_indexed_write_goto_with_extra_target_statement() {
     let mut types = TypeTable::new();
     let program = indexed_write_goto_program(&mut types, 0, false, true);
 
-    assert_rejected_goto_policy(
+    assert_admitted_structurizable_cfg(
         classify(&program, &types),
-        "indexed write goto with extra target statement must reject",
+        "a structurizable indexed-write goto with extra target statement must be admitted",
     );
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_indexed_write_goto_chain_with_intermediate_statement() {
+fn gpu_control_device_safe_admits_indexed_write_goto_chain_with_intermediate_statement() {
     let mut types = TypeTable::new();
     let program = indexed_write_goto_program(&mut types, 1, true, false);
 
-    assert_rejected_goto_policy(
+    assert_admitted_structurizable_cfg(
         classify(&program, &types),
-        "indexed write goto chain with intermediate statement must reject",
+        "a structurizable indexed-write goto chain with intermediate statement must be admitted",
     );
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_indexed_write_goto_chain_with_extra_target_statement() {
+fn gpu_control_device_safe_admits_indexed_write_goto_chain_with_extra_target_statement() {
     let mut types = TypeTable::new();
     let program = indexed_write_goto_program(&mut types, 1, false, true);
 
-    assert_rejected_goto_policy(
+    assert_admitted_structurizable_cfg(
         classify(&program, &types),
-        "indexed write goto chain with extra target statement must reject",
+        "a structurizable indexed-write goto chain with extra target statement must be admitted",
     );
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_scalar_return_goto_with_target_statement() {
+fn gpu_control_device_safe_admits_scalar_return_goto_with_target_statement() {
     let mut types = TypeTable::new();
     let program = scalar_return_goto_program(&mut types, 0, false, true);
 
-    assert_rejected_goto_policy(
+    assert_admitted_structurizable_cfg(
         classify(&program, &types),
-        "target statements must keep scalar return goto rejected",
+        "a structurizable scalar return goto with target statement must be admitted",
     );
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_scalar_return_goto_chain_with_intermediate_statement() {
+fn gpu_control_device_safe_admits_scalar_return_goto_chain_with_intermediate_statement() {
     let mut types = TypeTable::new();
     let program = scalar_return_goto_program(&mut types, 1, true, false);
 
-    assert_rejected_goto_policy(
+    assert_admitted_structurizable_cfg(
         classify(&program, &types),
-        "scalar return goto chain with intermediate statement must reject",
+        "a structurizable scalar return goto chain with intermediate statement must be admitted",
     );
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_scalar_return_goto_chain_with_target_statement() {
+fn gpu_control_device_safe_admits_scalar_return_goto_chain_with_target_statement() {
     let mut types = TypeTable::new();
     let program = scalar_return_goto_program(&mut types, 1, false, true);
 
-    assert_rejected_goto_policy(
+    assert_admitted_structurizable_cfg(
         classify(&program, &types),
-        "scalar return goto chain with target statement must reject",
+        "a structurizable scalar return goto chain with target statement must be admitted",
     );
 }
 
@@ -740,16 +730,12 @@ functio fill(tf32[4] input, varia tf32[4] output, u32 id) → vacuum {
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_side_effecting_loop_entry_goto() {
+fn gpu_control_device_safe_admits_side_effecting_loop_entry_goto() {
     let mut types = TypeTable::new();
     let program = indexed_loop_entry_goto_program(&mut types, true, false);
-    let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
-        panic!("expected side-effecting transparent loop-entry goto to reject");
-    };
-
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.shape() == "device multi-block control flow")
+    assert_admitted_structurizable_cfg(
+        classify(&program, &types),
+        "a side-effecting transparent loop-entry goto that structurizes must be admitted",
     );
 }
 
@@ -766,16 +752,12 @@ fn gpu_control_device_safe_rejects_cyclic_loop_entry_goto() {
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_side_effecting_loop_control_entry_goto() {
+fn gpu_control_device_safe_admits_side_effecting_loop_control_entry_goto() {
     let mut types = TypeTable::new();
     let program = indexed_loop_control_entry_goto_program(&mut types, true, true, false);
-    let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
-        panic!("expected side-effecting transparent loop-control entry goto to reject");
-    };
-
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.shape() == "device multi-block control flow")
+    assert_admitted_structurizable_cfg(
+        classify(&program, &types),
+        "a side-effecting transparent loop-control entry goto that structurizes must be admitted",
     );
 }
 
@@ -792,38 +774,24 @@ fn gpu_control_device_safe_rejects_cyclic_loop_control_entry_goto() {
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_side_effecting_branch_arm_goto() {
+fn gpu_control_device_safe_admits_side_effecting_branch_arm_goto() {
     let mut types = TypeTable::new();
     let program = scalar_return_branch_arm_goto_program(&mut types, true);
 
-    let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
-        panic!("side-effecting branch arm goto must reject");
-    };
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device multi-block control flow")
-    );
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device branch terminator")
+    assert_admitted_structurizable_cfg(
+        classify(&program, &types),
+        "a side-effecting branch-arm goto that structurizes must be admitted",
     );
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_side_effecting_value_join_branch_arm_goto() {
+fn gpu_control_device_safe_admits_side_effecting_value_join_branch_arm_goto() {
     let mut types = TypeTable::new();
     let program = scalar_value_join_branch_arm_goto_program(&mut types, true);
 
-    let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
-        panic!("side-effecting value-join branch arm goto must reject");
-    };
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device multi-block control flow")
-    );
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device branch terminator")
+    assert_admitted_structurizable_cfg(
+        classify(&program, &types),
+        "a side-effecting value-join branch-arm goto that structurizes must be admitted",
     );
 }
 
@@ -864,43 +832,29 @@ fn gpu_control_device_safe_rejects_side_effecting_indexed_switch_arm_goto() {
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_side_effecting_indexed_branch_arm_goto() {
+fn gpu_control_device_safe_admits_side_effecting_indexed_branch_arm_goto() {
     let mut types = TypeTable::new();
     let program = indexed_branch_arm_goto_program(&mut types, true);
 
-    let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
-        panic!("side-effecting indexed branch-arm goto must reject");
-    };
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device multi-block control flow")
-    );
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device branch terminator")
+    assert_admitted_structurizable_cfg(
+        classify(&program, &types),
+        "a side-effecting indexed branch-arm goto that structurizes must be admitted",
     );
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_side_effecting_indexed_value_join_branch_arm_goto() {
+fn gpu_control_device_safe_admits_side_effecting_indexed_value_join_branch_arm_goto() {
     let mut types = TypeTable::new();
     let program = indexed_value_join_branch_arm_goto_program(&mut types, true);
 
-    let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
-        panic!("side-effecting indexed value-join branch-arm goto must reject");
-    };
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device multi-block control flow")
-    );
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device branch terminator")
+    assert_admitted_structurizable_cfg(
+        classify(&program, &types),
+        "a side-effecting indexed value-join branch-arm goto that structurizes must be admitted",
     );
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_transparent_branch_arm_goto_with_stray_block() {
+fn gpu_control_device_safe_admits_transparent_branch_arm_goto_with_stray_block() {
     let mut types = TypeTable::new();
     let mut program = scalar_return_branch_arm_goto_program(&mut types, false);
     program.functions[0].blocks.push(MirBlock {
@@ -913,21 +867,14 @@ fn gpu_control_device_safe_rejects_transparent_branch_arm_goto_with_stray_block(
         span: test_span(),
     });
 
-    let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
-        panic!("stray branch-arm goto block must reject");
-    };
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device multi-block control flow")
-    );
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device branch terminator")
+    assert_admitted_structurizable_cfg(
+        classify(&program, &types),
+        "a structurizable branch-arm goto with a detached unreachable stray block must be admitted",
     );
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_transparent_value_join_branch_arm_goto_with_stray_block() {
+fn gpu_control_device_safe_admits_transparent_value_join_branch_arm_goto_with_stray_block() {
     let mut types = TypeTable::new();
     let mut program = scalar_value_join_branch_arm_goto_program(&mut types, false);
     program.functions[0].blocks.push(MirBlock {
@@ -940,16 +887,9 @@ fn gpu_control_device_safe_rejects_transparent_value_join_branch_arm_goto_with_s
         span: test_span(),
     });
 
-    let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
-        panic!("stray value-join branch-arm goto block must reject");
-    };
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device multi-block control flow")
-    );
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device branch terminator")
+    assert_admitted_structurizable_cfg(
+        classify(&program, &types),
+        "a structurizable value-join branch-arm goto with a detached unreachable stray block must be admitted",
     );
 }
 
@@ -970,7 +910,7 @@ fn gpu_control_device_safe_rejects_transparent_value_join_branch_arm_goto_cycle(
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_transparent_indexed_value_join_branch_arm_goto_with_stray_block() {
+fn gpu_control_device_safe_admits_transparent_indexed_value_join_branch_arm_goto_with_stray_block() {
     let mut types = TypeTable::new();
     let mut program = indexed_value_join_branch_arm_goto_program(&mut types, false);
     program.functions[0].blocks.push(MirBlock {
@@ -980,16 +920,9 @@ fn gpu_control_device_safe_rejects_transparent_indexed_value_join_branch_arm_got
         span: test_span(),
     });
 
-    let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
-        panic!("stray indexed value-join branch-arm goto block must reject");
-    };
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device multi-block control flow")
-    );
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device branch terminator")
+    assert_admitted_structurizable_cfg(
+        classify(&program, &types),
+        "a structurizable indexed value-join branch-arm goto with a detached unreachable stray block must be admitted",
     );
 }
 
@@ -1010,7 +943,7 @@ fn gpu_control_device_safe_rejects_transparent_indexed_value_join_branch_arm_got
 }
 
 #[test]
-fn gpu_control_device_safe_rejects_transparent_indexed_branch_arm_goto_with_stray_block() {
+fn gpu_control_device_safe_admits_transparent_indexed_branch_arm_goto_with_stray_block() {
     let mut types = TypeTable::new();
     let mut program = indexed_branch_arm_goto_program(&mut types, false);
     program.functions[0].blocks.push(MirBlock {
@@ -1020,16 +953,9 @@ fn gpu_control_device_safe_rejects_transparent_indexed_branch_arm_goto_with_stra
         span: test_span(),
     });
 
-    let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
-        panic!("stray indexed branch-arm goto block must reject");
-    };
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device multi-block control flow")
-    );
-    assert!(
-        gaps.iter()
-            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "device branch terminator")
+    assert_admitted_structurizable_cfg(
+        classify(&program, &types),
+        "a structurizable indexed branch-arm goto with a detached unreachable stray block must be admitted",
     );
 }
 

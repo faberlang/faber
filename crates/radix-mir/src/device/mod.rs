@@ -47,4 +47,6 @@ pub use roles::*;
 pub use safe::*;
 
 #[cfg(test)]
+mod safe_cfg_test;
+#[cfg(test)]
 mod tests;

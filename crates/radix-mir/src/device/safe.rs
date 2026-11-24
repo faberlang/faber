@@ -31,17 +31,6 @@ use dead_const_copy::{
 };
 
 use super::roles::MirDeviceContext;
-use crate::control::{
-    is_structured_indexed_value_join_branch, is_structured_indexed_write_branch,
-    is_structured_indexed_write_goto, is_structured_indexed_write_loop,
-    is_structured_indexed_write_loop_break, is_structured_indexed_write_loop_continue,
-    is_structured_indexed_write_switch, is_structured_nested_indexed_write_loop_branch,
-    is_structured_nested_indexed_write_loop_break,
-    is_structured_nested_indexed_write_loop_continue, is_structured_nested_scalar_loop_branch,
-    is_structured_return_branch, is_structured_scalar_loop, is_structured_scalar_loop_break,
-    is_structured_scalar_loop_continue, is_structured_scalar_return_goto,
-    is_structured_scalar_switch, is_structured_value_join_branch,
-};
 use crate::device::result_aggregation::ResultAggregationSlots;
 use crate::literal_indexed_access::{LiteralIndexedAccessPlan, MirSlot};
 use crate::visit::MirVisitor;
@@ -93,7 +82,7 @@ const SHAPE_GENUS_LOCAL_NESTED: &str = "device genus local: nested genus field";
 const SHAPE_ASYNC_GENERATOR_DEVICE_FN: &str = "async/generator device function";
 const SHAPE_DEVICE_MULTI_BLOCK_CFG: &str = "device multi-block control flow";
 /// Whether a Lane-parameter function has a region tree without duplicated shared tails. A rejected
-/// CFG gains no lane-form allowance; the ordinary shape matchers may still admit it.
+/// CFG gains no lane-form allowance.
 fn is_structurizable_lane_form(function: &MirFunction) -> bool {
     function
         .params
@@ -339,26 +328,10 @@ struct DeviceSafeClassifier<'a> {
     narrow_locals: handroll::FxHashSet<MirLocalId>,
     /// Temporary-namespace counterpart of `narrow_locals`, rebuilt for each selected function.
     narrow_temps: handroll::FxHashSet<crate::MirTempId>,
-    // These whole-function shape recognizers authorize specific edge kinds below. Recomputing all
-    // of them per body prevents one function's structured-CFG allowance leaking into another.
-    allows_structured_return_branch: bool,
-    allows_structured_indexed_write_branch: bool,
-    allows_structured_indexed_write_goto: bool,
-    allows_structured_indexed_write_loop: bool,
-    allows_structured_indexed_write_loop_break: bool,
-    allows_structured_indexed_write_loop_continue: bool,
-    allows_structured_indexed_write_switch: bool,
-    allows_structured_indexed_value_join_branch: bool,
-    allows_structured_value_join_branch: bool,
-    allows_structured_scalar_switch: bool,
-    allows_structured_scalar_loop: bool,
-    allows_structured_scalar_loop_break: bool,
-    allows_structured_scalar_loop_continue: bool,
-    allows_structured_scalar_return_goto: bool,
-    allows_structured_nested_scalar_loop_branch: bool,
-    allows_structured_nested_indexed_write_loop_branch: bool,
-    allows_structured_nested_indexed_write_loop_break: bool,
-    allows_structured_nested_indexed_write_loop_continue: bool,
+    /// Whether the tail-duplicating structurizer gives this body a structured region tree, so
+    /// every reachable Goto/Branch/Unreachable edge has a lowering. Recomputed per body, so one
+    /// function's structured-CFG allowance never leaks into another.
+    structurized_cfg: bool,
     /// Run-wide layout relaxation selected only by the target-entry classifier.
     allow_host_owned_tensor_entry: bool,
     /// Tuple carriers recognized by `kernel_decomposition` as output-set result aggregation. This
@@ -398,24 +371,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             record_view_params: FxHashMap::default(),
             narrow_locals: handroll::FxHashSet::default(),
             narrow_temps: handroll::FxHashSet::default(),
-            allows_structured_return_branch: false,
-            allows_structured_indexed_write_branch: false,
-            allows_structured_indexed_write_goto: false,
-            allows_structured_indexed_write_loop: false,
-            allows_structured_indexed_write_loop_break: false,
-            allows_structured_indexed_write_loop_continue: false,
-            allows_structured_indexed_write_switch: false,
-            allows_structured_indexed_value_join_branch: false,
-            allows_structured_value_join_branch: false,
-            allows_structured_scalar_switch: false,
-            allows_structured_scalar_loop: false,
-            allows_structured_scalar_loop_break: false,
-            allows_structured_scalar_loop_continue: false,
-            allows_structured_scalar_return_goto: false,
-            allows_structured_nested_scalar_loop_branch: false,
-            allows_structured_nested_indexed_write_loop_branch: false,
-            allows_structured_nested_indexed_write_loop_break: false,
-            allows_structured_nested_indexed_write_loop_continue: false,
+            structurized_cfg: false,
             allow_host_owned_tensor_entry: false,
             result_aggregation_slots: ResultAggregationSlots::default(),
             dead_fold_artifact_slots: FoldArtifactSlots::default(),
@@ -1291,10 +1247,10 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
         }
     }
 
-    /// Admit edge kinds only when a whole-function recognizer or structurizer supplies a lowering.
-    /// Constant-text errors are fault sites rather than host text values. Unsupported edges record
-    /// a policy gap and still walk operands, while unsupported call/error conventions record ABI
-    /// gaps.
+    /// Admit edge kinds only when a structurizer supplies a lowering for the body's reachable
+    /// edges. Constant-text errors are fault sites rather than host text values. Unsupported
+    /// edges record a policy gap and still walk operands, while unsupported call/error
+    /// conventions record ABI gaps.
     fn visit_terminator(&mut self, terminator: &MirTerminator) {
         if !self.in_device_function {
             return;
@@ -1303,8 +1259,8 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
             MirTerminatorKind::Return(_) | MirTerminatorKind::ReturnThread => {
                 crate::visit::walk_terminator(self, terminator);
             }
-            // The region tree represents reachable lane edges. The structurizer refuses a reachable
-            // Unreachable terminator, so any remaining one in these forms is in a dead block.
+            // The region tree represents reachable lane edges; the structurizer supports a
+            // reachable Unreachable terminator like any other edge.
             MirTerminatorKind::Goto(_)
             | MirTerminatorKind::Branch { .. }
             | MirTerminatorKind::Unreachable
@@ -1312,50 +1268,14 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
             {
                 crate::visit::walk_terminator(self, terminator);
             }
-            MirTerminatorKind::Branch { .. }
-                if self.allows_structured_return_branch
-                    || self.allows_structured_indexed_write_branch
-                    || self.allows_structured_indexed_value_join_branch
-                    || self.allows_structured_value_join_branch =>
-            {
-                crate::visit::walk_terminator(self, terminator);
-            }
+            // A body whose CFG structurizes has a lowering for every reachable edge. Recognizer
+            // content checks are gone: return blocks with temps-only statements are covered by
+            // the ordinary statement walk, and the single indexed output write is a target ABI
+            // concern left to the target's own admission.
             MirTerminatorKind::Goto(_)
-                if self.allows_structured_indexed_write_branch
-                    || self.allows_structured_return_branch
-                    || self.allows_structured_indexed_write_goto
-                    || self.allows_structured_indexed_value_join_branch
-                    || self.allows_structured_value_join_branch =>
-            {
-                crate::visit::walk_terminator(self, terminator);
-            }
-            MirTerminatorKind::Switch { .. } | MirTerminatorKind::Unreachable
-                if self.allows_structured_scalar_switch =>
-            {
-                crate::visit::walk_terminator(self, terminator);
-            }
-            MirTerminatorKind::Switch { .. } | MirTerminatorKind::Goto(_)
-                if self.allows_structured_indexed_write_switch =>
-            {
-                crate::visit::walk_terminator(self, terminator);
-            }
-            MirTerminatorKind::Goto(_) if self.allows_structured_scalar_switch => {
-                crate::visit::walk_terminator(self, terminator);
-            }
-            MirTerminatorKind::Goto(_) if self.allows_structured_scalar_return_goto => {
-                crate::visit::walk_terminator(self, terminator);
-            }
-            MirTerminatorKind::Goto(_) | MirTerminatorKind::Branch { .. }
-                if self.allows_structured_scalar_loop
-                    || self.allows_structured_indexed_write_loop
-                    || self.allows_structured_scalar_loop_break
-                    || self.allows_structured_indexed_write_loop_break
-                    || self.allows_structured_scalar_loop_continue
-                    || self.allows_structured_indexed_write_loop_continue
-                    || self.allows_structured_nested_scalar_loop_branch
-                    || self.allows_structured_nested_indexed_write_loop_branch
-                    || self.allows_structured_nested_indexed_write_loop_break
-                    || self.allows_structured_nested_indexed_write_loop_continue =>
+            | MirTerminatorKind::Branch { .. }
+            | MirTerminatorKind::Unreachable
+                if self.structurized_cfg =>
             {
                 crate::visit::walk_terminator(self, terminator);
             }
@@ -1548,11 +1468,12 @@ fn classify_structured_allowances(
     classifier: &mut DeviceSafeClassifier<'_>,
     function: &MirFunction,
 ) {
+    classifier.structurized_cfg =
+        crate::structurize::structurize_duplicating_tails(function).is_ok();
     classifier.in_single_lane_function =
         is_structurizable_single_lane(function, classifier.validation);
     classifier.in_lane_form_function = is_structurizable_lane_form(function)
-        || (classifier.reduction_terms.contains(&function.id)
-            && crate::structurize::structurize_duplicating_tails(function).is_ok());
+        || (classifier.reduction_terms.contains(&function.id) && classifier.structurized_cfg);
     classifier.genus_params = classifier.resolved_genus_params(function);
     classifier.record_view_params = classifier.resolved_record_view_params(function);
     classifier.narrow_locals = function
@@ -1567,56 +1488,11 @@ fn classify_structured_allowances(
         .filter(|temp| classifier.is_narrow_ty(temp.ty))
         .map(|temp| temp.id)
         .collect();
-    classifier.allows_structured_return_branch = is_structured_return_branch(function);
-    classifier.allows_structured_indexed_write_branch =
-        is_structured_indexed_write_branch(function);
-    classifier.allows_structured_indexed_write_goto = is_structured_indexed_write_goto(function);
-    classifier.allows_structured_indexed_write_loop = is_structured_indexed_write_loop(function);
-    classifier.allows_structured_indexed_write_loop_break =
-        is_structured_indexed_write_loop_break(function);
-    classifier.allows_structured_indexed_write_loop_continue =
-        is_structured_indexed_write_loop_continue(function);
-    classifier.allows_structured_indexed_write_switch =
-        is_structured_indexed_write_switch(function);
-    classifier.allows_structured_indexed_value_join_branch =
-        is_structured_indexed_value_join_branch(function);
-    classifier.allows_structured_value_join_branch = is_structured_value_join_branch(function);
-    classifier.allows_structured_scalar_switch = is_structured_scalar_switch(function);
-    classifier.allows_structured_scalar_loop = is_structured_scalar_loop(function);
-    classifier.allows_structured_scalar_loop_break = is_structured_scalar_loop_break(function);
-    classifier.allows_structured_scalar_loop_continue =
-        is_structured_scalar_loop_continue(function);
-    classifier.allows_structured_scalar_return_goto = is_structured_scalar_return_goto(function);
-    classifier.allows_structured_nested_scalar_loop_branch =
-        is_structured_nested_scalar_loop_branch(function);
-    classifier.allows_structured_nested_indexed_write_loop_branch =
-        is_structured_nested_indexed_write_loop_branch(function);
-    classifier.allows_structured_nested_indexed_write_loop_break =
-        is_structured_nested_indexed_write_loop_break(function);
-    classifier.allows_structured_nested_indexed_write_loop_continue =
-        is_structured_nested_indexed_write_loop_continue(function);
     if function.is_async || function.is_generator {
         classifier.record_policy(SHAPE_ASYNC_GENERATOR_DEVICE_FN);
     }
     if function.blocks.len() != 1
-        && !classifier.allows_structured_return_branch
-        && !classifier.allows_structured_indexed_write_branch
-        && !classifier.allows_structured_indexed_write_goto
-        && !classifier.allows_structured_indexed_write_loop
-        && !classifier.allows_structured_indexed_write_loop_break
-        && !classifier.allows_structured_indexed_write_loop_continue
-        && !classifier.allows_structured_indexed_write_switch
-        && !classifier.allows_structured_indexed_value_join_branch
-        && !classifier.allows_structured_value_join_branch
-        && !classifier.allows_structured_scalar_switch
-        && !classifier.allows_structured_scalar_loop
-        && !classifier.allows_structured_scalar_loop_break
-        && !classifier.allows_structured_scalar_loop_continue
-        && !classifier.allows_structured_scalar_return_goto
-        && !classifier.allows_structured_nested_scalar_loop_branch
-        && !classifier.allows_structured_nested_indexed_write_loop_branch
-        && !classifier.allows_structured_nested_indexed_write_loop_break
-        && !classifier.allows_structured_nested_indexed_write_loop_continue
+        && !classifier.structurized_cfg
         && !classifier.in_lane_form_function
         && !classifier.in_single_lane_function
     {
