@@ -2008,6 +2008,11 @@ pub fn validate_per_output_domains(program: &DeviceProgram) -> Result<(), Device
         if kernel.plan == CollectionKernelPlan::SingleLane {
             continue;
         }
+        // A launch-bound plan's lanes are fixed at launch from the extents the call binds; the
+        // marker is not a count, so a static lane coverage check has nothing to prove.
+        if kernel.launch.dispatch_size.x == crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+            continue;
+        }
         let dispatched = dispatched_lanes(kernel);
         for domain in per_output_domains(kernel) {
             if domain.element_count > dispatched {

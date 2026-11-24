@@ -19,6 +19,7 @@ mod cpu_admission_forms_test;
 mod cpu_lane_kir_test;
 mod cpu_lane_stripe_test;
 mod cpu_param_order_test;
+mod cpu_runtime_reduction_kir_test;
 mod debug_cli_test;
 mod device_buffer_reuse;
 mod device_kernels_debug_test;

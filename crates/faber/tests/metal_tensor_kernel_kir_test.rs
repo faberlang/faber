@@ -157,3 +157,105 @@ fn tensor_expression_kernels_launch_through_kir_on_metal() {
         "no launch takes the old path: {kir}"
     );
 }
+
+const RUNTIME_REDUCTION_SOURCE: &str = r#"@ public
+kernel total<size N>(tensor<f32, [N]> xs) → f32 {
+    return xs.sum()
+}
+
+@ public
+kernel average<size N>(tensor<f32, [N]> xs) → f32 {
+    return xs.mean()
+}
+
+@ public
+kernel largest<size N>(tensor<f32, [N]> xs) → f32 {
+    return xs.max()
+}
+
+@ public
+kernel smallest<size N>(tensor<f32, [N]> xs) → f32 {
+    return xs.min()
+}
+
+@ kernel
+@ public
+fn argmax_token<size V>(tensor<f32, [V]> atx, mut tensor<i32, [1]> atid) → void {
+    atid[0] ← reduce via argmax from atx at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+main {
+    let size N ← 1000
+    mut tensor<f32, [size N]> xs ← tf32[size N] {}
+    for range 0 ‥ 1000 let i {
+        xs[i] ← (i ↦ f32) + 1.0
+    }
+    print total(xs)
+    print average(xs)
+    print largest(xs)
+    print smallest(xs)
+    mut tensor<i32, [1]> token ← ti32[1] {}
+    argmax_token(xs, mut token)
+    print token[0]
+}
+"#;
+
+#[test]
+fn runtime_length_reductions_launch_through_kir_on_metal() {
+    if !metal_device_present() {
+        eprintln!("no Metal device: skipped");
+        return;
+    }
+    let directory = tempfile::tempdir().expect("create package");
+    let source = directory.path().join("src");
+    fs::create_dir_all(&source).expect("create source directory");
+    fs::write(source.join("main.fab"), RUNTIME_REDUCTION_SOURCE).expect("write source");
+    fs::write(
+        directory.path().join("faber.toml"),
+        "[package]\nname = \"runtime-reduction-kir\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+         [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write manifest");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "metal", "--stats-file"])
+        .arg(&stats)
+        .arg(directory.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    // 1 + 2 + ... + 1000; their mean; the largest and the smallest; the index of the largest.
+    let printed: Vec<&str> = stdout
+        .lines()
+        .filter(|line| !line.starts_with("device:") && !line.starts_with("engine:"))
+        .collect();
+    assert_eq!(
+        printed,
+        ["500500.0", "500.5", "1000.0", "1.0", "999"],
+        "{stdout}"
+    );
+
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 5, "{kir}");
+    assert!(
+        launches.iter().all(|launch| launch["target"] == "metal"),
+        "{kir}"
+    );
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+    assert!(
+        kir.get("old_path")
+            .is_none_or(|rows| rows.as_array().is_some_and(Vec::is_empty)),
+        "no launch takes the old path: {kir}"
+    );
+}
