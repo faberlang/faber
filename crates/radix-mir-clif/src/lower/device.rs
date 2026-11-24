@@ -201,7 +201,10 @@ impl FunctionLower<'_, '_> {
         aggregate: &MirAggregate,
     ) -> Lowered<()> {
         if !matches!(&aggregate.fields, MirAggregateFields::Ordered(items) if items.is_empty()) {
-            return Err(Decline::not_yet("tensor construct with elements"));
+            return Err(crate::lower::decline_not_yet!(
+                "tensor_construct_with_elements",
+                "tensor construct with elements"
+            ));
         }
         let handle = self
             .call_runtime(&abi::device::TENSOR_EMPTY, &[])?
@@ -219,15 +222,22 @@ impl FunctionLower<'_, '_> {
         use radix_types::{IndexExpr, Primitive};
 
         if !matches!(&aggregate.fields, MirAggregateFields::Ordered(items) if items.is_empty()) {
-            return Err(Decline::not_yet("sparse tensor construct with elements"));
+            return Err(crate::lower::decline_not_yet!(
+                "sparse_tensor_construct_with_elements",
+                "sparse tensor construct with elements"
+            ));
         }
         let Type::Sparsa(element, shape) =
             resolve(self.state.input.types, aggregate.ty.semantic_id())
         else {
-            return Err(Decline::not_yet("sparse tensor construct type"));
+            return Err(crate::lower::decline_not_yet!(
+                "sparse_tensor_construct_type",
+                "sparse tensor construct type"
+            ));
         };
-        let kind = super::tensor_kind_code(self.state.input.types, *element)
-            .ok_or_else(|| Decline::not_yet("sparse tensor element"))?;
+        let kind = super::tensor_kind_code(self.state.input.types, *element).ok_or_else(|| {
+            crate::lower::decline_not_yet!("sparse_tensor_element", "sparse tensor element")
+        })?;
         let zero_tag = match resolve(self.state.input.types, *element) {
             Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
                 abi::TAG_FLOAT
@@ -235,19 +245,32 @@ impl FunctionLower<'_, '_> {
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
                 abi::TAG_INT
             }
-            _ => return Err(Decline::not_yet("sparse element type is not numeric")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "sparse_element_type_is_not_numeric",
+                    "sparse element type is not numeric"
+                ));
+            }
         };
         let dimensions = match self.state.input.types.get_index(*shape) {
             IndexExpr::Tuple(dimensions) => dimensions.clone(),
             IndexExpr::Literal(_) => vec![*shape],
-            _ => return Err(Decline::not_yet("sparse vacua requires literal shape")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "sparse_vacua_requires_literal_shape",
+                    "sparse vacua requires literal shape"
+                ));
+            }
         };
         let shape = self
             .call_runtime(&abi::LIST_NEW, &[])?
             .ok_or_else(|| Decline::new("sparse shape list"))?;
         for dimension in dimensions {
             let IndexExpr::Literal(dimension) = self.state.input.types.get_index(dimension) else {
-                return Err(Decline::not_yet("sparse vacua requires literal shape"));
+                return Err(crate::lower::decline_not_yet!(
+                    "sparse_vacua_requires_literal_shape",
+                    "sparse vacua requires literal shape"
+                ));
             };
             let dimension = i64::try_from(*dimension)
                 .map_err(|_| Decline::new("sparse shape dimension overflow"))?;
@@ -325,9 +348,10 @@ impl FunctionLower<'_, '_> {
     pub(super) fn device_block_marker(&mut self, op: MirDeviceBlockOp) -> Lowered<()> {
         let Some(base) = self.device_blocks.as_ref().map(|blocks| blocks.base) else {
             return match op {
-                MirDeviceBlockOp::Enter { omnia: true, .. } => {
-                    Err(Decline::not_yet("omnia device block"))
-                }
+                MirDeviceBlockOp::Enter { omnia: true, .. } => Err(crate::lower::decline_not_yet!(
+                    "omnia_device_block",
+                    "omnia device block"
+                )),
                 MirDeviceBlockOp::Enter { omnia: false, .. }
                 | MirDeviceBlockOp::Exit { .. }
                 | MirDeviceBlockOp::Deliver { sync: false } => Ok(()),

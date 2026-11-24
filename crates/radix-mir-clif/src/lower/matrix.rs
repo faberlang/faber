@@ -53,23 +53,28 @@ impl FunctionLower<'_, '_> {
         ty: MirType,
         items: &[MirAggregateItem],
     ) -> Lowered<()> {
-        let (rows, columns) = shape(self.state.input.types, ty.semantic_id())
-            .ok_or_else(|| Decline::not_yet("nonliteral matrix shape"))?;
+        let (rows, columns) = shape(self.state.input.types, ty.semantic_id()).ok_or_else(|| {
+            crate::lower::decline_not_yet!("nonliteral_matrix_shape", "nonliteral matrix shape")
+        })?;
         let cells = usize::from(rows) * usize::from(columns);
         if items.len() != cells
             || items
                 .iter()
                 .any(|item| !matches!(item, MirAggregateItem::Operand(_)))
         {
-            return Err(Decline::not_yet("matrix construct cell count"));
+            return Err(crate::lower::decline_not_yet!(
+                "matrix_construct_cell_count",
+                "matrix construct cell count"
+            ));
         }
         Ok(())
     }
 
     /// Resolve a validated literal cell into its row-major list offset.
     pub(super) fn matrix_cell_index(&mut self, ty: MirType, row: u8, column: u8) -> Lowered<Value> {
-        let (rows, columns) = shape(self.state.input.types, ty.semantic_id())
-            .ok_or_else(|| Decline::not_yet("nonliteral matrix shape"))?;
+        let (rows, columns) = shape(self.state.input.types, ty.semantic_id()).ok_or_else(|| {
+            crate::lower::decline_not_yet!("nonliteral_matrix_shape", "nonliteral matrix shape")
+        })?;
         if row >= rows || column >= columns {
             return Err(Decline::new("matrix cell outside shape"));
         }
@@ -81,8 +86,9 @@ impl FunctionLower<'_, '_> {
 
     /// Build the row wrappers only at a display boundary; arithmetic stays flat.
     pub(super) fn matrix_rows(&mut self, flat: Value, ty: MirType) -> Lowered<Value> {
-        let (rows, columns) = shape(self.state.input.types, ty.semantic_id())
-            .ok_or_else(|| Decline::not_yet("nonliteral matrix display"))?;
+        let (rows, columns) = shape(self.state.input.types, ty.semantic_id()).ok_or_else(|| {
+            crate::lower::decline_not_yet!("nonliteral_matrix_display", "nonliteral matrix display")
+        })?;
         let element = self.element_type(ty)?;
         let rep = super::rep_of(self.state.input.types, element)?;
         let tag = self.cell_tag_value(rep, element)?;
@@ -129,7 +135,12 @@ impl FunctionLower<'_, '_> {
             return self.define_result(destination, Some(copied), Rep::List);
         }
         let (rows, columns) = shape(self.state.input.types, conversion.target_ty.semantic_id())
-            .ok_or_else(|| Decline::not_yet("nonliteral matrix conversion"))?;
+            .ok_or_else(|| {
+                crate::lower::decline_not_yet!(
+                    "nonliteral_matrix_conversion",
+                    "nonliteral matrix conversion"
+                )
+            })?;
         let (Type::Array(element) | Type::BoundedArray { element, .. }) =
             resolve(self.state.input.types, conversion.source_ty.semantic_id())
         else {

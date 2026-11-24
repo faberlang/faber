@@ -45,7 +45,10 @@ impl FunctionLower<'_, '_> {
             }
             match resolve(table, id) {
                 Type::Tuple(_) if inside_collection => {
-                    return Err(Decline::not_yet("display of a nested tuple"));
+                    return Err(crate::lower::decline_not_yet!(
+                        "display_of_a_nested_tuple",
+                        "display of a nested tuple"
+                    ));
                 }
                 Type::Tuple(elements) => {
                     pending.extend(elements.iter().map(|element| (*element, false)));
@@ -129,12 +132,32 @@ impl FunctionLower<'_, '_> {
                     .iconst(types::I32, i64::from(width.bits()));
                 self.call_runtime(&abi::TEXT_FROM_BITS, &[value, bits])?
             }
-            Rep::Func => return Err(Decline::not_yet("function value as text")),
-            Rep::Tuple => return Err(Decline::not_yet("tuple as text")),
+            Rep::Func => {
+                return Err(crate::lower::decline_not_yet!(
+                    "function_value_as_text",
+                    "function value as text"
+                ));
+            }
+            Rep::Tuple => {
+                return Err(crate::lower::decline_not_yet!(
+                    "tuple_as_text",
+                    "tuple as text"
+                ));
+            }
             // The interpreter renders a tensor through its dense cells; the bridge has no
             // display symbol yet, so a tensor reaching text form declines by name.
-            Rep::Tensor => return Err(Decline::not_yet("tensor display")),
-            Rep::Unit => return Err(Decline::not_yet("unit rendered as text")),
+            Rep::Tensor => {
+                return Err(crate::lower::decline_not_yet!(
+                    "tensor_display",
+                    "tensor display"
+                ));
+            }
+            Rep::Unit => {
+                return Err(crate::lower::decline_not_yet!(
+                    "unit_rendered_as_text",
+                    "unit rendered as text"
+                ));
+            }
         };
         rendered.ok_or_else(|| Decline::new("text rendering result"))
     }
@@ -233,7 +256,10 @@ impl FunctionLower<'_, '_> {
         match resolve(self.state.input.types, ty) {
             Type::Tuple(_) => self.tuple_text(value, ty),
             Type::Intervallum(_, step) => self.interval_text(value, *step),
-            _ => Err(Decline::not_yet("tuple display type")),
+            _ => Err(crate::lower::decline_not_yet!(
+                "tuple_display_type",
+                "tuple display type"
+            )),
         }
     }
 
@@ -285,7 +311,10 @@ impl FunctionLower<'_, '_> {
     /// Render a typed tuple by applying each element's own display representation.
     fn tuple_text(&mut self, value: Value, ty: TypeId) -> Lowered<Value> {
         let Type::Tuple(elements) = resolve(self.state.input.types, ty) else {
-            return Err(Decline::not_yet("tuple display type"));
+            return Err(crate::lower::decline_not_yet!(
+                "tuple_display_type",
+                "tuple display type"
+            ));
         };
         let elements = elements.clone();
         let prefix = format!("{} [", self.state.input.tokens[3]);
@@ -600,8 +629,13 @@ impl FunctionLower<'_, '_> {
                     &[self.arena.expect("arena entry parameter"), stream, value],
                 );
             }
-            Rep::Func => return Err(Decline::not_yet("function value print")),
-            Rep::Unit => return Err(Decline::not_yet("unit print")),
+            Rep::Func => {
+                return Err(crate::lower::decline_not_yet!(
+                    "function_value_print",
+                    "function value print"
+                ));
+            }
+            Rep::Unit => return Err(crate::lower::decline_not_yet!("unit_print", "unit print")),
         }
         Ok(())
     }

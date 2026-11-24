@@ -114,7 +114,10 @@ impl FunctionLower<'_, '_> {
                 ..
             } if type_args.is_empty()
         ) {
-            return Err(Decline::not_yet("optional chain link"));
+            return Err(crate::lower::decline_not_yet!(
+                "optional_chain_link",
+                "optional chain link"
+            ));
         }
         let (handle, rep) = self.optional_scalar(base)?;
         let base_ty = self.operand_type(base)?;
@@ -218,7 +221,12 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("chain call result"))?;
                 self.coerce(result, result_rep, Rep::Opt)?
             }
-            _ => return Err(Decline::not_yet("optional chain link")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "optional_chain_link",
+                    "optional chain link"
+                ));
+            }
         })
     }
 

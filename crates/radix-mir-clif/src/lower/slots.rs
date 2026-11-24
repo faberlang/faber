@@ -243,7 +243,9 @@ impl FunctionLower<'_, '_> {
                 let text = radix_lexer::ascii_literal::decode_ascii_literal(
                     self.state.input.interner.resolve(*symbol),
                 )
-                .map_err(|_| Decline::not_yet("ascii literal escape"))?;
+                .map_err(|_| {
+                    crate::lower::decline_not_yet!("ascii_literal_escape", "ascii literal escape")
+                })?;
                 (Some(self.text_literal(text.as_bytes())?), Rep::Text)
             }
             MirConstant::Octeti(bytes) => {
@@ -257,7 +259,7 @@ impl FunctionLower<'_, '_> {
                 }
                 (Some(list), Rep::List)
             }
-            _ => return Err(Decline::not_yet("constant")),
+            _ => return Err(crate::lower::decline_not_yet!("constant", "constant")),
         })
     }
 
@@ -266,7 +268,12 @@ impl FunctionLower<'_, '_> {
         let pattern = match constant {
             MirConstant::Int(literal) => *literal,
             MirConstant::UInt(literal) => i64::from_ne_bytes(literal.to_ne_bytes()),
-            _ => return Err(Decline::not_yet("bits constant")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "bits_constant",
+                    "bits constant"
+                ));
+            }
         };
         Ok(self.builder.ins().iconst(types::I64, pattern))
     }
@@ -459,7 +466,12 @@ impl FunctionLower<'_, '_> {
             match found {
                 None => found = Some((position, field_ty)),
                 Some((seen, _)) if seen == position => {}
-                Some(_) => return Err(Decline::not_yet("shared field at differing positions")),
+                Some(_) => {
+                    return Err(crate::lower::decline_not_yet!(
+                        "shared_field_at_differing_positions",
+                        "shared field at differing positions"
+                    ));
+                }
             }
         }
         found.ok_or_else(|| Decline::new("unknown field"))

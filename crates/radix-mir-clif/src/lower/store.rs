@@ -297,13 +297,17 @@ impl FunctionLower<'_, '_> {
         argument: &MirOperand,
     ) -> Lowered<()> {
         if self.recovery_region(conversion).is_some() {
-            return Err(Decline::not_yet(
+            return Err(crate::lower::decline_not_yet!(
+                "conversion_with_a_lazy_recovery_into_an_optional",
                 "conversion with a lazy recovery into an optional",
             ));
         }
         let target = rep_of(self.state.input.types, conversion.target_ty)?;
         let Some(cl) = target.cl_type() else {
-            return Err(Decline::not_yet("conversion into an optional"));
+            return Err(crate::lower::decline_not_yet!(
+                "conversion_into_an_optional",
+                "conversion into an optional"
+            ));
         };
         let slot = Self::base_slot(destination);
         let (stored, stored_rep) = self.slot(slot)?;
@@ -380,7 +384,10 @@ impl FunctionLower<'_, '_> {
             // The pattern's upper half does not fit the `i64` carrier, so the value is
             // zero-extended into an exact slot, which only a plan-checked flow may own.
             if !self.bit_pattern_ok || !self.wide_slots.contains(&Self::base_slot(destination)) {
-                return Err(Decline::not_yet("b64 to u64 conversion"));
+                return Err(crate::lower::decline_not_yet!(
+                    "b64_to_u64_conversion",
+                    "b64 to u64 conversion"
+                ));
             }
             let (pattern, _) = self.scalar(argument)?;
             let exact = self.builder.ins().uextend(types::I128, pattern);
@@ -396,7 +403,10 @@ impl FunctionLower<'_, '_> {
             )
         {
             if !self.wide_slots.contains(&Self::base_slot(destination)) {
-                return Err(Decline::not_yet("wrapping u64 to u64 without exact flow"));
+                return Err(crate::lower::decline_not_yet!(
+                    "wrapping_u64_to_u64_without_exact_flow",
+                    "wrapping u64 to u64 without exact flow"
+                ));
             }
             let (value, rep) = self.scalar_wide(argument)?;
             if rep != Rep::Int || !self.is_wide(value) {
@@ -615,7 +625,10 @@ impl FunctionLower<'_, '_> {
         };
         if dynamic_integer_collection && conversion.recovery.is_some() {
             if self.recovery_region(conversion).is_some() {
-                return Err(Decline::not_yet("lazy dynamic collection fallback"));
+                return Err(crate::lower::decline_not_yet!(
+                    "lazy_dynamic_collection_fallback",
+                    "lazy dynamic collection fallback"
+                ));
             }
             let fallback = conversion
                 .recovery
@@ -630,7 +643,8 @@ impl FunctionLower<'_, '_> {
                     (&abi::DYN_MAP_INT_DEFAULT, Rep::Map)
                 }
                 _ => {
-                    return Err(Decline::not_yet(
+                    return Err(crate::lower::decline_not_yet!(
+                        "dynamic_collection_fallback_representation",
                         "dynamic collection fallback representation",
                     ));
                 }
@@ -721,7 +735,10 @@ impl FunctionLower<'_, '_> {
             );
         }
         if slot_rep != Rep::Text || rep == Rep::Unit {
-            return Err(Decline::not_yet("explicit conversion"));
+            return Err(crate::lower::decline_not_yet!(
+                "explicit_conversion",
+                "explicit conversion"
+            ));
         }
         self.refuse_nested_tuple_display(argument)?;
         let narrow = self.float_narrow(argument);
@@ -747,8 +764,14 @@ impl FunctionLower<'_, '_> {
             };
             // TARGET: the store check must observe the declared target width, not the collapsed
             // cell carrier (see `tensor_store_kind_code`).
-            let kind = super::tensor_store_kind_code(self.state.input.types, *element)
-                .ok_or_else(|| Decline::not_yet("integer tensor store kind"))?;
+            let kind = super::tensor_store_kind_code(self.state.input.types, *element).ok_or_else(
+                || {
+                    crate::lower::decline_not_yet!(
+                        "integer_tensor_store_kind",
+                        "integer tensor store kind"
+                    )
+                },
+            )?;
             let slot = site
                 .slot
                 .map(|slot| self.state.input.interner.resolve(slot));
@@ -955,7 +978,8 @@ impl FunctionLower<'_, '_> {
             Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
             Type::SizedNumeric(Primitive::Numerus, width) => *width,
             _ => {
-                return Err(Decline::not_yet(
+                return Err(crate::lower::decline_not_yet!(
+                    "inf_store_into_a_non_trapping_integer_slot",
                     "inf store into a non-trapping integer slot",
                 ));
             }
@@ -967,10 +991,17 @@ impl FunctionLower<'_, '_> {
             (converted, self.parse_status()?)
         } else {
             let Some((low, high)) = width.integer_range() else {
-                return Err(Decline::not_yet("inf store into an unbounded integer slot"));
+                return Err(crate::lower::decline_not_yet!(
+                    "inf_store_into_an_unbounded_integer_slot",
+                    "inf store into an unbounded integer slot"
+                ));
             };
-            let low = i64::try_from(low).map_err(|_| Decline::not_yet("inf store range"))?;
-            let high = i64::try_from(high).map_err(|_| Decline::not_yet("inf store range"))?;
+            let low = i64::try_from(low).map_err(|_| {
+                crate::lower::decline_not_yet!("inf_store_range", "inf store range")
+            })?;
+            let high = i64::try_from(high).map_err(|_| {
+                crate::lower::decline_not_yet!("inf_store_range", "inf store range")
+            })?;
             let low = self.builder.ins().iconst(types::I64, low);
             let high = self.builder.ins().iconst(types::I64, high);
             let converted = self
@@ -1126,7 +1157,10 @@ impl FunctionLower<'_, '_> {
                     policy.word(),
                     width.rust_type(),
                     hi.checked_add(1)
-                        .ok_or_else(|| Decline::not_yet("ranged integer bound"))?
+                        .ok_or_else(|| crate::lower::decline_not_yet!(
+                            "ranged_integer_bound",
+                            "ranged integer bound"
+                        ))?
                 );
                 let policy = match policy {
                     radix_types::IntPolicy::Trapping => StorePolicy::Trapping,
@@ -1141,13 +1175,26 @@ impl FunctionLower<'_, '_> {
             bounds
         } else {
             let Some(bounds) = width.integer_range() else {
-                return Err(Decline::not_yet("store into an unbounded integer slot"));
+                return Err(crate::lower::decline_not_yet!(
+                    "store_into_an_unbounded_integer_slot",
+                    "store into an unbounded integer slot"
+                ));
             };
             bounds
         };
         if ranged_bounds.is_some() {
-            i64::try_from(low).map_err(|_| Decline::not_yet("ranged integer lower bound"))?;
-            i64::try_from(high).map_err(|_| Decline::not_yet("ranged integer upper bound"))?;
+            i64::try_from(low).map_err(|_| {
+                crate::lower::decline_not_yet!(
+                    "ranged_integer_lower_bound",
+                    "ranged integer lower bound"
+                )
+            })?;
+            i64::try_from(high).map_err(|_| {
+                crate::lower::decline_not_yet!(
+                    "ranged_integer_upper_bound",
+                    "ranged integer upper bound"
+                )
+            })?;
         }
         let wide = self.is_wide(value);
         let high_bound = if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
@@ -1199,10 +1246,18 @@ impl FunctionLower<'_, '_> {
             }
             StorePolicy::Wrapping => {
                 if let Some((low, high)) = ranged_bounds {
-                    let low = i64::try_from(low)
-                        .map_err(|_| Decline::not_yet("ranged integer lower bound"))?;
-                    let high = i64::try_from(high)
-                        .map_err(|_| Decline::not_yet("ranged integer upper bound"))?;
+                    let low = i64::try_from(low).map_err(|_| {
+                        crate::lower::decline_not_yet!(
+                            "ranged_integer_lower_bound",
+                            "ranged integer lower bound"
+                        )
+                    })?;
+                    let high = i64::try_from(high).map_err(|_| {
+                        crate::lower::decline_not_yet!(
+                            "ranged_integer_upper_bound",
+                            "ranged integer upper bound"
+                        )
+                    })?;
                     return self.wrap_ranged_int(value, low, high);
                 }
                 let value = if wide {
@@ -1214,7 +1269,9 @@ impl FunctionLower<'_, '_> {
                     NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 => {
                         let mask = self.builder.ins().iconst(
                             types::I64,
-                            i64::try_from(high).map_err(|_| Decline::not_yet("store range"))?,
+                            i64::try_from(high).map_err(|_| {
+                                crate::lower::decline_not_yet!("store_range", "store range")
+                            })?,
                         );
                         Ok(self.builder.ins().band(value, mask))
                     }
@@ -1222,7 +1279,10 @@ impl FunctionLower<'_, '_> {
                     NumericWidth::I16 => Ok(self.reduce_word(value, Reduction::Sign(16))),
                     NumericWidth::I32 => Ok(self.reduce_word(value, Reduction::Sign(32))),
                     NumericWidth::I64 | NumericWidth::U64 => Ok(value),
-                    _ => Err(Decline::not_yet("wrapping store at this width")),
+                    _ => Err(crate::lower::decline_not_yet!(
+                        "wrapping_store_at_this_width",
+                        "wrapping store at this width"
+                    )),
                 }
             }
         }

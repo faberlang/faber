@@ -101,7 +101,7 @@ pub struct Decline {
 /// The literal construct keeps the slug `&'static str` while the shape stays owned display text.
 #[allow(unused_macros)]
 macro_rules! decline_not_yet {
-    ($construct:literal, $shape:expr) => {
+    ($construct:literal, $shape:expr $(,)?) => {
         $crate::lower::Decline::not_yet_named(concat!("clif_", $construct, "_not_yet"), $shape)
     };
 }
@@ -115,11 +115,6 @@ impl Decline {
             shape: shape.into(),
             slug: None,
         }
-    }
-
-    /// A valid feature this host has not implemented yet; do not emit diagnostics.
-    pub(crate) fn not_yet(shape: impl Into<String>) -> Self {
-        Self::new(shape)
     }
 
     /// A valid feature this host has not implemented yet, carrying its
@@ -336,7 +331,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Union(members) => union_rep(table, members),
         Type::Option(inner) => {
             if matches!(resolve(table, *inner), Type::Option(_)) {
-                return Err(Decline::not_yet("nested optional value"));
+                return Err(crate::lower::decline_not_yet!(
+                    "nested_optional_value",
+                    "nested optional value"
+                ));
             }
             rep_of(table, MirType::semantic(*inner))?;
             Ok(Rep::Opt)
@@ -357,7 +355,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         }
         Type::Intervallum(element, _) => match resolve(table, *element) {
             Type::Primitive(Primitive::Numerus) => Ok(Rep::Tuple),
-            _ => Err(Decline::not_yet("interval of non-integers")),
+            _ => Err(crate::lower::decline_not_yet!(
+                "interval_of_non_integers",
+                "interval of non-integers"
+            )),
         },
         Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
             convert::byte_element(table).ok_or_else(|| Decline::new("byte buffer element"))?;
@@ -367,7 +368,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Ref(SemanticMutability::Mutable, inner) => {
             match rep_of(table, MirType::semantic(*inner))? {
                 rep @ (Rep::List | Rep::Record | Rep::Map | Rep::Set) => Ok(rep),
-                _ => Err(Decline::not_yet("reference value")),
+                _ => Err(crate::lower::decline_not_yet!(
+                    "reference_value",
+                    "reference value"
+                )),
             }
         }
         // Async calls complete eagerly; promises and read-only borrows carry their payload.
@@ -379,9 +383,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Primitive(Primitive::Vacuum | Primitive::Numquam) => Ok(Rep::Unit),
         // A witness-ended range has no host carrier yet: its ends are run-time
         // values, so the bare width would erase the range.
-        Type::WitnessRangedInt { .. } => {
-            Err(Decline::not_yet("witness-ended ranged integer store"))
-        }
+        Type::WitnessRangedInt { .. } => Err(crate::lower::decline_not_yet!(
+            "witness_ended_ranged_integer_store",
+            "witness-ended ranged integer store"
+        )),
         Type::RangedInt { width, lo, hi, .. }
             if width.integer_range().is_some()
                 && i64::try_from(*lo).is_ok()
@@ -405,7 +410,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             | NumericWidth::U64 => Ok(Rep::Int),
             NumericWidth::D64 => Ok(Rep::Dec),
             NumericWidth::Inf => Ok(Rep::Inf),
-            _ => Err(Decline::not_yet("sized integer value")),
+            _ => Err(crate::lower::decline_not_yet!(
+                "sized_integer_value",
+                "sized integer value"
+            )),
         },
         Type::ModularWord(NumericWidth::Inf) | Type::SaturatingWord(NumericWidth::Inf) => {
             Ok(Rep::Inf)
@@ -417,7 +425,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         }
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
         Type::PolicyFloat(_, width) if width.is_float() => Ok(Rep::Float),
-        Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::not_yet("narrow float value")),
+        Type::SizedNumeric(Primitive::Fractus, _) => Err(crate::lower::decline_not_yet!(
+            "narrow_float_value",
+            "narrow float value"
+        )),
         // A scalar tensor is a bridge registry handle; the element selects the storage
         // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
@@ -432,7 +443,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             Ok(Rep::Tensor)
         }
         Type::Sparsa(element, _) if tensor_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
-        _ => Err(Decline::not_yet("non-scalar value")),
+        _ => Err(crate::lower::decline_not_yet!(
+            "non_scalar_value",
+            "non-scalar value"
+        )),
     }
 }
 
@@ -568,7 +582,10 @@ fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
                 | Type::Bits(_)
                 | Type::Union(_)
         ) {
-            return Err(Decline::not_yet("union member"));
+            return Err(crate::lower::decline_not_yet!(
+                "union_member",
+                "union member"
+            ));
         }
         rep_of(table, MirType::semantic(*member))?;
     }
@@ -578,7 +595,10 @@ fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
 /// Refuse generic/async/generator signatures or unsupported components.
 fn function_rep(table: &TypeTable, signature: &radix_types::FuncSig) -> Lowered<Rep> {
     if !signature.type_params.is_empty() || signature.is_async || signature.is_generator {
-        return Err(Decline::not_yet("function value"));
+        return Err(crate::lower::decline_not_yet!(
+            "function_value",
+            "function value"
+        ));
     }
     for param in &signature.params {
         rep_of(table, MirType::semantic(param_value_type(table, param.ty)))?;
@@ -672,7 +692,10 @@ pub(super) fn lower_module(
                 .find(|function| function.id == id)
                 .ok_or_else(|| Decline::new("missing entry function"))?;
             if !entry_function.params.is_empty() {
-                return Err(Decline::not_yet("entry with parameters"));
+                return Err(crate::lower::decline_not_yet!(
+                    "entry_with_parameters",
+                    "entry with parameters"
+                ));
             }
             Some(state.function_id(id)?)
         }
@@ -712,10 +735,13 @@ fn check_runtime_boundary(
         let crosses_runtime =
             declaration.linkage != Linkage::Local || runtime_addresses.contains(&id);
         if crosses_runtime && declaration.signature.returns.len() > 1 {
-            return Err(Decline::not_yet(format!(
-                "runtime boundary multi-return {}",
-                declaration.linkage_name(id)
-            )));
+            return Err(crate::lower::decline_not_yet!(
+                "runtime_boundary_multi_return",
+                format!(
+                    "runtime boundary multi-return {}",
+                    declaration.linkage_name(id)
+                )
+            ));
         }
     }
     Ok(())
@@ -886,7 +912,10 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         .get(&function.id)
         .ok_or_else(|| Decline::new("function not declared"))?;
     if function.is_generator && function.error_ty.is_some() {
-        return Err(Decline::not_yet("failable generator function"));
+        return Err(crate::lower::decline_not_yet!(
+            "failable_generator_function",
+            "failable generator function"
+        ));
     }
     let ret_rep = rep_of(state.input.types, function.return_ty)?;
     let return_rounding =
@@ -1388,9 +1417,10 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().return_(&results);
                 Ok(())
             }
-            MirTerminatorKind::ReturnThread => {
-                Err(Decline::not_yet("return_thread lowering is pending"))
-            }
+            MirTerminatorKind::ReturnThread => Err(crate::lower::decline_not_yet!(
+                "return_thread_lowering_is_pending",
+                "return_thread lowering is pending"
+            )),
             MirTerminatorKind::ReturnError(operand) => {
                 let Some(error_rep) = self.error_rep else {
                     return Err(Decline::new("error return outside a failable function"));
@@ -1524,7 +1554,12 @@ impl FunctionLower<'_, '_> {
                 (Rep::Record, Rep::Record) => self
                     .call_runtime(&abi::RECORD_EQ, &[value, literal])?
                     .ok_or_else(|| Decline::new("record equality result"))?,
-                _ => return Err(Decline::not_yet("switch case constant")),
+                _ => {
+                    return Err(crate::lower::decline_not_yet!(
+                        "switch_case_constant",
+                        "switch case constant"
+                    ));
+                }
             };
             let target = self.block(case.target)?;
             let next = self.builder.create_block();

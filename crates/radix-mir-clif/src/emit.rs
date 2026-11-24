@@ -785,7 +785,7 @@ mod tests {
     use radix_mir::MirType;
     use radix_types::{Primitive, Type, TypeTable};
 
-    /// A named late decline keeps its construct slug; an unnamed one falls back to the subset.
+    /// A named late decline keeps its construct slug; `Decline::new` uses the subset fallback.
     #[test]
     fn late_decline_uses_the_named_slug_or_the_subset_fallback() {
         let named = decline_not_yet!("sized_numeric", "sized numeric value");
@@ -793,7 +793,7 @@ mod tests {
         assert_eq!(error.category, "clif_sized_numeric_not_yet");
         assert_eq!(error.shape, "sized numeric value");
 
-        let unnamed = crate::lower::Decline::not_yet("late failure");
+        let unnamed = crate::lower::Decline::new("late failure");
         let error = ClifError::late_decline(&unnamed);
         assert_eq!(error.category, crate::capability::SLUG_CLIF_SUBSET);
     }

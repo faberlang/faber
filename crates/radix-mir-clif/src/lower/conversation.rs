@@ -59,7 +59,12 @@ impl FunctionLower<'_, '_> {
         let list_capacity = match &target {
             Type::BoundedArray { capacity, .. } => match types.get_index(*capacity) {
                 radix_types::IndexExpr::Literal(capacity) => Some(*capacity),
-                _ => return Err(Decline::not_yet("bounded sermo list capacity")),
+                _ => {
+                    return Err(crate::lower::decline_not_yet!(
+                        "bounded_sermo_list_capacity",
+                        "bounded sermo list capacity"
+                    ));
+                }
             },
             _ => None,
         };
@@ -76,16 +81,29 @@ impl FunctionLower<'_, '_> {
                     Type::Primitive(Primitive::Textus) => Reply::Strs,
                     Type::Bits(BitsWidth::B8) => Reply::Bytes,
                     Type::Primitive(Primitive::Numerus) => Reply::Ints,
-                    _ => return Err(Decline::not_yet("sermo materialization target")),
+                    _ => {
+                        return Err(crate::lower::decline_not_yet!(
+                            "sermo_materialization_target",
+                            "sermo materialization target"
+                        ));
+                    }
                 }
             }
-            _ => return Err(Decline::not_yet("sermo materialization target")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "sermo_materialization_target",
+                    "sermo materialization target"
+                ));
+            }
         };
         let (handle, _rep) = self.scalar(argument)?;
         let region = self.recovery_region(conversion);
         let crossing = conversion.recovery.is_none();
         if crossing && !matches!(self.error_rep, None | Some(Rep::Opt | Rep::Text)) {
-            return Err(Decline::not_yet("sermo fault channel"));
+            return Err(crate::lower::decline_not_yet!(
+                "sermo_fault_channel",
+                "sermo fault channel"
+            ));
         }
         let Some(destination) = destination else {
             if !matches!(reply, Reply::Drain) {
@@ -190,7 +208,10 @@ impl FunctionLower<'_, '_> {
                     convert::num_of(types, conversion.target_ty.semantic_id())
                         .ok_or_else(|| Decline::new("sermo instant precision"))?
                 else {
-                    return Err(Decline::not_yet("sermo instant precision"));
+                    return Err(crate::lower::decline_not_yet!(
+                        "sermo_instant_precision",
+                        "sermo instant precision"
+                    ));
                 };
                 let code = self.builder.ins().iconst(types::I32, code);
                 let instant = self
@@ -320,7 +341,12 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("sermo fault message"))?;
                 self.trap_with_text(message)?;
             }
-            Some(_) => return Err(Decline::not_yet("sermo fault channel")),
+            Some(_) => {
+                return Err(crate::lower::decline_not_yet!(
+                    "sermo_fault_channel",
+                    "sermo fault channel"
+                ));
+            }
         }
         self.builder.switch_to_block(next);
         Ok(())

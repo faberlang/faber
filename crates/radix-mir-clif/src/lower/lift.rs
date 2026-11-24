@@ -158,7 +158,8 @@ impl FunctionLower<'_, '_> {
             resolve(table, result_element.semantic_id()),
             Type::ModularWord(_) | Type::SaturatingWord(_)
         ) {
-            return Err(Decline::not_yet(
+            return Err(crate::lower::decline_not_yet!(
+                "list_lift_into_a_modular_or_saturating_word",
                 "list lift into a modular or saturating word",
             ));
         }
@@ -173,7 +174,10 @@ impl FunctionLower<'_, '_> {
                 (rep, false)
             };
             if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Dec) {
-                return Err(Decline::not_yet(format!("list lift over {rep:?} elements")));
+                return Err(crate::lower::decline_not_yet!(
+                    "list_lift_over_elements",
+                    format!("list lift over {rep:?} elements")
+                ));
             }
             operands.push(Operand {
                 value,

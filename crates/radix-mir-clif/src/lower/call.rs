@@ -128,7 +128,10 @@ impl ModuleState<'_> {
                 .contains_key(&(function.id, index))
                 && pointer_param(self.input.types, function, index)
             {
-                return Err(Decline::not_yet("optional parameter omission"));
+                return Err(crate::lower::decline_not_yet!(
+                    "optional_parameter_omission",
+                    "optional parameter omission"
+                ));
             }
             if !matches!(
                 param.mode,
@@ -137,17 +140,23 @@ impl ModuleState<'_> {
                 && !pointer_param(self.input.types, function, index)
                 && rebinds_local(function, param.local))
             {
-                return Err(Decline::not_yet(format!(
-                    "reference parameter {index} mode {:?} of f{}",
-                    param.mode, function.id.0
-                )));
+                return Err(crate::lower::decline_not_yet!(
+                    "reference_parameter_mode_of_f",
+                    format!(
+                        "reference parameter {index} mode {:?} of f{}",
+                        param.mode, function.id.0
+                    )
+                ));
             }
             let rep = rep_of(
                 self.input.types,
                 self.param_type(function.id, index, param.ty),
             )?;
             let Some(cl) = rep.cl_type() else {
-                return Err(Decline::not_yet("unit parameter"));
+                return Err(crate::lower::decline_not_yet!(
+                    "unit_parameter",
+                    "unit parameter"
+                ));
             };
             if pointer_param(self.input.types, function, index) {
                 signature.params.push(AbiParam::new(types::I64));
@@ -181,7 +190,10 @@ impl ModuleState<'_> {
         // bridge before ever reaching here, so arriving means a non-call reference
         // (a function constant or the entry) tried to make the device body a host value.
         if self.device_target(id) {
-            return Err(Decline::not_yet("device function as host value"));
+            return Err(crate::lower::decline_not_yet!(
+                "device_function_as_host_value",
+                "device function as host value"
+            ));
         }
         let function = self
             .input
@@ -241,7 +253,12 @@ impl FunctionLower<'_, '_> {
                 environment = Some(record);
                 closure.function
             }
-            MirCallee::Definition { .. } => return Err(Decline::not_yet("indirect call")),
+            MirCallee::Definition { .. } => {
+                return Err(crate::lower::decline_not_yet!(
+                    "indirect_call",
+                    "indirect call"
+                ));
+            }
         };
         // Dispatch targets route through the device-session bridge, never a local body.
         if self.state.device_target(id) {
@@ -288,7 +305,10 @@ impl FunctionLower<'_, '_> {
             .iter()
             .any(|function| function.id == id && function.is_generator)
         {
-            return Err(Decline::not_yet("direct call of a generator"));
+            return Err(crate::lower::decline_not_yet!(
+                "direct_call_of_a_generator",
+                "direct call of a generator"
+            ));
         }
         let mut values = Vec::with_capacity(args.len() + 2);
         values.push(self.arena.expect("arena entry parameter"));
@@ -337,7 +357,12 @@ impl FunctionLower<'_, '_> {
                     _ => return Err(Decline::new("ambiguous definition call")),
                 }
             }
-            _ => return Err(Decline::not_yet("optional chain direct call")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "optional_chain_direct_call",
+                    "optional chain direct call"
+                ));
+            }
         };
         let function = self
             .state
@@ -351,7 +376,10 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("failable call outside a try"));
         }
         if function.is_generator {
-            return Err(Decline::not_yet("direct call of a generator"));
+            return Err(crate::lower::decline_not_yet!(
+                "direct_call_of_a_generator",
+                "direct call of a generator"
+            ));
         }
         let params: Vec<Rep> = function
             .params
@@ -414,7 +442,10 @@ impl FunctionLower<'_, '_> {
         // A failable kernel is launched without waiting only under an omnia region, whose
         // fault the bridge queues for the region's handler.
         if callee.error_ty.is_some() && self.device_blocks.is_none() {
-            return Err(Decline::not_yet("failable device call"));
+            return Err(crate::lower::decline_not_yet!(
+                "failable_device_call",
+                "failable device call"
+            ));
         }
         // Lane parameters are launch builtins the dispatcher seeds, never call
         // arguments; the interpreter filters them the same way before dispatch.
@@ -444,19 +475,31 @@ impl FunctionLower<'_, '_> {
                     | Rep::List
             ) || (rep == Rep::List && !vector_param)
             {
-                return Err(Decline::not_yet("device call argument representation"));
+                return Err(crate::lower::decline_not_yet!(
+                    "device_call_argument_representation",
+                    "device call argument representation"
+                ));
             }
             if rep == Rep::List && param.mode == MirParamMode::MutRef {
-                return Err(Decline::not_yet("device call mutable vector argument"));
+                return Err(crate::lower::decline_not_yet!(
+                    "device_call_mutable_vector_argument",
+                    "device call mutable vector argument"
+                ));
             }
             if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
-                return Err(Decline::not_yet("device call mutable unit argument"));
+                return Err(crate::lower::decline_not_yet!(
+                    "device_call_mutable_unit_argument",
+                    "device call mutable unit argument"
+                ));
             }
             // A by-value struct (genus) parameter crosses as one record cell; the bridge
             // rebuilds the struct value from the run route's field metadata. Its mutable
             // form would need record write-back, which the bridge does not marshal.
             if matches!(rep, Rep::Record) && param.mode == MirParamMode::MutRef {
-                return Err(Decline::not_yet("device call mutable genus argument"));
+                return Err(crate::lower::decline_not_yet!(
+                    "device_call_mutable_genus_argument",
+                    "device call mutable genus argument"
+                ));
             }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
                 return Err(Decline::new("device call mutable argument place"));
@@ -529,10 +572,18 @@ impl FunctionLower<'_, '_> {
                     .types
                     .nullable_inner(callee.return_ty.semantic_id())
                     .map(MirType::semantic)
-                    .ok_or_else(|| Decline::not_yet("device call optional result layout"))?;
+                    .ok_or_else(|| {
+                        crate::lower::decline_not_yet!(
+                            "device_call_optional_result_layout",
+                            "device call optional result layout"
+                        )
+                    })?;
                 let payload_rep = rep_of(self.state.input.types, payload_ty)?;
                 if !matches!(payload_rep, Rep::Int | Rep::Float | Rep::Bool) {
-                    return Err(Decline::not_yet("device call optional scalar result"));
+                    return Err(crate::lower::decline_not_yet!(
+                        "device_call_optional_scalar_result",
+                        "device call optional scalar result"
+                    ));
                 }
                 let tag = self
                     .call_runtime(&abi::LIST_TAG, &[results, cell])?
@@ -583,7 +634,10 @@ impl FunctionLower<'_, '_> {
                 rep,
                 Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Tuple
             ) {
-                return Err(Decline::not_yet("device call result representation"));
+                return Err(crate::lower::decline_not_yet!(
+                    "device_call_result_representation",
+                    "device call result representation"
+                ));
             }
             let bits = self
                 .call_runtime(&abi::LIST_GET, &[results, cell])?
@@ -707,17 +761,29 @@ impl FunctionLower<'_, '_> {
                     | Rep::List
             ) || (rep == Rep::List && !vector_param)
             {
-                return Err(Decline::not_yet("device call argument representation"));
+                return Err(crate::lower::decline_not_yet!(
+                    "device_call_argument_representation",
+                    "device call argument representation"
+                ));
             }
             if rep == Rep::List && param.mode == MirParamMode::MutRef {
-                return Err(Decline::not_yet("device call mutable vector argument"));
+                return Err(crate::lower::decline_not_yet!(
+                    "device_call_mutable_vector_argument",
+                    "device call mutable vector argument"
+                ));
             }
             if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
-                return Err(Decline::not_yet("device call mutable unit argument"));
+                return Err(crate::lower::decline_not_yet!(
+                    "device_call_mutable_unit_argument",
+                    "device call mutable unit argument"
+                ));
             }
             // As for a plain device call: a by-value genus crosses as one record cell.
             if matches!(rep, Rep::Record) && param.mode == MirParamMode::MutRef {
-                return Err(Decline::not_yet("device call mutable genus argument"));
+                return Err(crate::lower::decline_not_yet!(
+                    "device_call_mutable_genus_argument",
+                    "device call mutable genus argument"
+                ));
             }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
                 return Err(Decline::new("device call mutable argument place"));
@@ -806,7 +872,10 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(succeeded);
         if let (Some(destination), true) = (destination, has_result) {
             if !matches!(result_rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor) {
-                return Err(Decline::not_yet("device call result representation"));
+                return Err(crate::lower::decline_not_yet!(
+                    "device_call_result_representation",
+                    "device call result representation"
+                ));
             }
             let cell = self.builder.ins().iconst(
                 types::I64,
@@ -848,7 +917,10 @@ impl FunctionLower<'_, '_> {
             .iter()
             .filter(|function| function.source == Some(callee));
         let (Some(target), None) = (matches.next(), matches.next()) else {
-            return Err(Decline::not_yet("ambiguous generator"));
+            return Err(crate::lower::decline_not_yet!(
+                "ambiguous_generator",
+                "ambiguous generator"
+            ));
         };
         if !target.is_generator {
             return Err(Decline::new("cursor stream of a non-generator"));
@@ -1063,7 +1135,12 @@ impl FunctionLower<'_, '_> {
                 environment = Some(record);
                 closure.function
             }
-            _ => return Err(Decline::not_yet("indirect call")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "indirect_call",
+                    "indirect call"
+                ));
+            }
         };
         let target = self
             .state
@@ -1120,7 +1197,10 @@ impl FunctionLower<'_, '_> {
                 MirType::semantic(param_value_type(types_table, param.ty)),
             )?;
             let Some(cl) = rep.cl_type() else {
-                return Err(Decline::not_yet("unit parameter"));
+                return Err(crate::lower::decline_not_yet!(
+                    "unit_parameter",
+                    "unit parameter"
+                ));
             };
             let cl = if flags.get(position).copied().unwrap_or(false) {
                 types::I64
@@ -1536,7 +1616,10 @@ impl FunctionLower<'_, '_> {
                 Ok(())
             }
             MirIntrinsic::DeviceBlock(op) => self.device_block_marker(*op),
-            _ => Err(Decline::not_yet("runtime call")),
+            _ => Err(crate::lower::decline_not_yet!(
+                "runtime_call",
+                "runtime call"
+            )),
         }
     }
 
@@ -1557,7 +1640,8 @@ impl FunctionLower<'_, '_> {
         );
         let handler = self.state.input.structs.handler_targets.get(&text).copied();
         if self.state.input.structs.handler_routes.contains(&text) && handler.is_none() {
-            return Err(Decline::not_yet(
+            return Err(crate::lower::decline_not_yet!(
+                "faber_handler_conversation_route_no_clif_handler_dispatch_table",
                 "Faber handler conversation route (no CLIF handler dispatch table)",
             ));
         }
@@ -1890,7 +1974,12 @@ impl FunctionLower<'_, '_> {
                 };
                 self.call_runtime(symbol, &[handle, value])?;
             }
-            _ => return Err(Decline::not_yet("sermo opener representation")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "sermo_opener_representation",
+                    "sermo opener representation"
+                ));
+            }
         }
         Ok(())
     }
@@ -1919,7 +2008,10 @@ impl FunctionLower<'_, '_> {
             )
         };
         if is_generator {
-            return Err(Decline::not_yet("ad handler generator"));
+            return Err(crate::lower::decline_not_yet!(
+                "ad_handler_generator",
+                "ad handler generator"
+            ));
         }
         if params.len() > 1 || params.len() != usize::from(opener.is_some()) {
             return Err(Decline::new("ad handler opener shape"));
@@ -1930,7 +2022,10 @@ impl FunctionLower<'_, '_> {
                 matches!(operand, MirOperand::Place(_) | MirOperand::Temp(_))
             })
         {
-            return Err(Decline::not_yet("ad handler mutable opener"));
+            return Err(crate::lower::decline_not_yet!(
+                "ad_handler_mutable_opener",
+                "ad handler mutable opener"
+            ));
         }
         let param_reps = params
             .iter()
@@ -1956,7 +2051,10 @@ impl FunctionLower<'_, '_> {
         if let Some(error_ty) = error_ty {
             let error_rep = rep_of(self.state.input.types, error_ty)?;
             if !matches!(error_rep, Rep::Text | Rep::Char) {
-                return Err(Decline::not_yet("ad handler error representation"));
+                return Err(crate::lower::decline_not_yet!(
+                    "ad_handler_error_representation",
+                    "ad handler error representation"
+                ));
             }
             let status = *results
                 .first()
@@ -2009,7 +2107,12 @@ impl FunctionLower<'_, '_> {
             Rep::Bool => abi::TAG_BOOL,
             Rep::Text | Rep::Char => abi::TAG_TEXT,
             Rep::Unit => abi::TAG_UNIT,
-            _ => return Err(Decline::not_yet("ad handler reply representation")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "ad_handler_reply_representation",
+                    "ad handler reply representation"
+                ));
+            }
         };
         let bits = match value {
             Some(value) => self.element_bits_unpinned(value, rep),
@@ -2192,7 +2295,12 @@ impl FunctionLower<'_, '_> {
                     };
                     self.define_slot(variable, value);
                 }
-                _ => return Err(Decline::not_yet("reference argument")),
+                _ => {
+                    return Err(crate::lower::decline_not_yet!(
+                        "reference_argument",
+                        "reference argument"
+                    ));
+                }
             }
         }
         Ok(())
@@ -2338,7 +2446,8 @@ impl FunctionLower<'_, '_> {
                 if rebinds_local(function, param.local)
                     || forwards_whole_local(function, param.local)
                 {
-                    return Err(Decline::not_yet(
+                    return Err(crate::lower::decline_not_yet!(
+                        "mutable_union_member_without_a_runtime_test",
                         "mutable union member without a runtime test",
                     ));
                 }

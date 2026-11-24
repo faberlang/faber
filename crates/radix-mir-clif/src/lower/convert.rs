@@ -1369,7 +1369,12 @@ impl FunctionLower<'_, '_> {
             Num::Inf => Rep::Inf,
             Num::Bool => Rep::Bool,
             Num::Bits(width) => Rep::Bits(width),
-            _ => return Err(Decline::not_yet("optional numeric conversion target")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "optional_numeric_conversion_target",
+                    "optional numeric conversion target"
+                ));
+            }
         };
         let converted =
             self.finish_conversion(converted, Some((failed, failure)), recovery, want, region)?;
@@ -1428,7 +1433,12 @@ impl FunctionLower<'_, '_> {
             Num::Ins(_) => Rep::Ins,
             Num::Nil => return Err(Decline::new("conversion to the absent value")),
             Num::Text if matches!(plan.source, Num::Dyn | Num::Inf) => Rep::Text,
-            Num::Text => return Err(Decline::not_yet("text conversion target")),
+            Num::Text => {
+                return Err(crate::lower::decline_not_yet!(
+                    "text_conversion_target",
+                    "text conversion target"
+                ));
+            }
         };
         let converted = match (failed, recovery) {
             (None, Some((default, rep)))
@@ -1981,19 +1991,29 @@ impl FunctionLower<'_, '_> {
         argument: &MirOperand,
     ) -> Lowered<()> {
         if !self.bit_pattern_ok {
-            return Err(Decline::not_yet("byte list read as u64 without exact flow"));
+            return Err(crate::lower::decline_not_yet!(
+                "byte_list_read_as_u64_without_exact_flow",
+                "byte list read as u64 without exact flow"
+            ));
         }
         if !self.wide_slots.contains(&Self::base_slot(destination)) {
-            return Err(Decline::not_yet("byte list read as u64 without exact slot"));
+            return Err(crate::lower::decline_not_yet!(
+                "byte_list_read_as_u64_without_exact_slot",
+                "byte list read as u64 without exact slot"
+            ));
         }
         if conversion.recovery.is_some() {
-            return Err(Decline::not_yet("byte list read as u64 with recovery"));
+            return Err(crate::lower::decline_not_yet!(
+                "byte_list_read_as_u64_with_recovery",
+                "byte list read as u64 with recovery"
+            ));
         }
         let (list, rep) = self.scalar(argument)?;
         if rep != Rep::List {
-            return Err(Decline::not_yet(format!(
-                "byte list read as u64 from {rep:?}"
-            )));
+            return Err(crate::lower::decline_not_yet!(
+                "byte_list_read_as_u64_from",
+                format!("byte list read as u64 from {rep:?}")
+            ));
         }
         let (bits, failure, _) = self.sequence_read_scalar(conversion, list, 8, false, false)?;
         let bits = self.finish_conversion(bits, failure, None, Rep::Int, None)?;
@@ -2251,7 +2271,8 @@ impl FunctionLower<'_, '_> {
                     Self::cell_tag(self.state.input.types, field_rep, field_ty)?,
                 ),
                 _ => {
-                    return Err(Decline::not_yet(
+                    return Err(crate::lower::decline_not_yet!(
+                        "runtime_call_convert_runtime_explicit_valor_struct",
                         "runtime call Convert Runtime explicit Valor->Struct",
                     ));
                 }
@@ -2377,17 +2398,23 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("open record list result"))?
             }
             Type::Array(inner) => {
-                let kind = self
-                    .scalar_element_kind(*inner)
-                    .ok_or_else(|| Decline::not_yet("nested open list element kind"))?;
+                let kind = self.scalar_element_kind(*inner).ok_or_else(|| {
+                    crate::lower::decline_not_yet!(
+                        "nested_open_list_element_kind",
+                        "nested open list element kind"
+                    )
+                })?;
                 let kind = self.builder.ins().iconst(types::I32, kind);
                 self.call_runtime(&abi::DYN_NESTED_SCALAR_LIST, &[value, kind])?
                     .ok_or_else(|| Decline::new("nested open list result"))?
             }
             _ => {
-                let kind = self
-                    .scalar_element_kind(*element)
-                    .ok_or_else(|| Decline::not_yet("open list element kind"))?;
+                let kind = self.scalar_element_kind(*element).ok_or_else(|| {
+                    crate::lower::decline_not_yet!(
+                        "open_list_element_kind",
+                        "open list element kind"
+                    )
+                })?;
                 let kind = self.builder.ins().iconst(types::I32, kind);
                 self.call_runtime(&abi::DYN_SCALAR_LIST, &[value, kind])?
                     .ok_or_else(|| Decline::new("open scalar list result"))?
@@ -2488,7 +2515,10 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<Value> {
         // A struct cannot contain itself by value, but a deep chain is not worth unrolling.
         if depth > 8 {
-            return Err(Decline::not_yet("struct json nesting"));
+            return Err(crate::lower::decline_not_yet!(
+                "struct_json_nesting",
+                "struct json nesting"
+            ));
         }
         let meta = self.state.input.structs;
         let order = meta
@@ -2554,7 +2584,12 @@ impl FunctionLower<'_, '_> {
                             .ok_or_else(|| Decline::new("struct json instant text result"))?;
                         (self.builder.ins().iconst(types::I32, abi::TAG_TEXT), text)
                     }
-                    _ => return Err(Decline::not_yet("struct json field kind")),
+                    _ => {
+                        return Err(crate::lower::decline_not_yet!(
+                            "struct_json_field_kind",
+                            "struct json field kind"
+                        ));
+                    }
                 },
             };
             let key = self.text_literal(key.as_bytes())?;
@@ -2673,7 +2708,10 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Value)> {
         // A struct cannot contain itself by value, but a deep chain is not worth unrolling.
         if depth > 8 {
-            return Err(Decline::not_yet("struct json nesting"));
+            return Err(crate::lower::decline_not_yet!(
+                "struct_json_nesting",
+                "struct json nesting"
+            ));
         }
         let meta = self.state.input.structs;
         let order = meta
@@ -3043,16 +3081,22 @@ impl FunctionLower<'_, '_> {
                         }
                     }
                     Type::Array(inner) => {
-                        let kind = self
-                            .scalar_element_kind(*inner)
-                            .ok_or_else(|| Decline::not_yet("struct json nested list kind"))?;
+                        let kind = self.scalar_element_kind(*inner).ok_or_else(|| {
+                            crate::lower::decline_not_yet!(
+                                "struct_json_nested_list_kind",
+                                "struct json nested list kind"
+                            )
+                        })?;
                         let kind = self.builder.ins().iconst(types::I32, kind);
                         self.call_runtime(&abi::DYN_NESTED_SCALAR_LIST, &[entry, kind])?
                     }
                     _ => {
-                        let kind = self
-                            .scalar_element_kind(*element)
-                            .ok_or_else(|| Decline::not_yet("struct json list kind"))?;
+                        let kind = self.scalar_element_kind(*element).ok_or_else(|| {
+                            crate::lower::decline_not_yet!(
+                                "struct_json_list_kind",
+                                "struct json list kind"
+                            )
+                        })?;
                         let kind = self.builder.ins().iconst(types::I32, kind);
                         self.call_runtime(&abi::DYN_SCALAR_LIST, &[entry, kind])?
                     }
@@ -3075,13 +3119,19 @@ impl FunctionLower<'_, '_> {
             }
             Type::Map(key, value) if json_origin => {
                 let Type::Struct(def) = resolve(self.state.input.types, *value) else {
-                    return Err(Decline::not_yet("struct json map value kind"));
+                    return Err(crate::lower::decline_not_yet!(
+                        "struct_json_map_value_kind",
+                        "struct json map value kind"
+                    ));
                 };
                 if !matches!(
                     resolve(self.state.input.types, *key),
                     Type::Primitive(Primitive::Textus | Primitive::Ascii)
                 ) {
-                    return Err(Decline::not_yet("struct json map key kind"));
+                    return Err(crate::lower::decline_not_yet!(
+                        "struct_json_map_key_kind",
+                        "struct json map key kind"
+                    ));
                 }
                 let (name, schema) = self.json_record_schema(*def)?;
                 let map = self
@@ -3101,7 +3151,10 @@ impl FunctionLower<'_, '_> {
                 let tag = self.builder.ins().iconst(types::I32, abi::TAG_MAP);
                 Ok((bits, tag, failed))
             }
-            _ => Err(Decline::not_yet("struct json field kind")),
+            _ => Err(crate::lower::decline_not_yet!(
+                "struct_json_field_kind",
+                "struct json field kind"
+            )),
         }
     }
 
@@ -3136,7 +3189,12 @@ impl FunctionLower<'_, '_> {
                 Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => 'f',
                 Type::Primitive(Primitive::Bivalens) => 'b',
                 Type::Primitive(Primitive::Textus | Primitive::Ascii) => 's',
-                _ => return Err(Decline::not_yet("struct json record field kind")),
+                _ => {
+                    return Err(crate::lower::decline_not_yet!(
+                        "struct_json_record_field_kind",
+                        "struct json record field kind"
+                    ));
+                }
             };
             let field_name = self.state.input.interner.resolve(*field);
             let json_key = meta
@@ -3621,7 +3679,12 @@ impl FunctionLower<'_, '_> {
             (Num::Bits(_), Num::Float(NumericWidth::F16)) => self.convert_bits_float_half(value)?,
             (Num::Float(_), Num::Bits(width)) => self.convert_float_bits(value, width),
             (Num::Bits(width), Num::Float(_)) => self.convert_bits_float(value, width),
-            _ => return Err(Decline::not_yet("explicit numeric conversion")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "explicit_numeric_conversion",
+                    "explicit numeric conversion"
+                ));
+            }
         };
         if let Num::PolicyFloat(policy, width) = plan.target {
             // All explicit conversions land in the f64 carrier. Reapply the target precision
@@ -4340,7 +4403,10 @@ impl FunctionLower<'_, '_> {
         width: BitsWidth,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         if to.width == NumericWidth::U64 {
-            return Err(Decline::not_yet("b64 to u64 conversion"));
+            return Err(crate::lower::decline_not_yet!(
+                "b64_to_u64_conversion",
+                "b64 to u64 conversion"
+            ));
         }
         let read = self.extend_pattern(value, width, signed_width(to.width));
         Ok((read, None))
@@ -4845,7 +4911,12 @@ impl FunctionLower<'_, '_> {
                     );
                     self.builder.ins().trap(TrapCode::unwrap_user(1));
                 }
-                Some(_) => return Err(Decline::not_yet("conversion failure channel type")),
+                Some(_) => {
+                    return Err(crate::lower::decline_not_yet!(
+                        "conversion_failure_channel_type",
+                        "conversion failure channel type"
+                    ));
+                }
             }
         }
         self.builder.switch_to_block(next);
@@ -4971,7 +5042,12 @@ impl FunctionLower<'_, '_> {
             Rep::Dec => self.call_runtime(&abi::FORMAT_DEC, &[value, spec])?,
             Rep::Inf => self.call_runtime(&abi::FORMAT_INF, &[value, spec])?,
             Rep::Ins => self.call_runtime(&abi::FORMAT_INS, &[value, spec])?,
-            _ => return Err(Decline::not_yet("format of this value")),
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "format_of_this_value",
+                    "format of this value"
+                ));
+            }
         };
         rendered.ok_or_else(|| Decline::new("format result"))
     }

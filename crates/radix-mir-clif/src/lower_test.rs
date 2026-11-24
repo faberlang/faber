@@ -353,17 +353,17 @@ fn mutable_u64_parameter_with_large_unsigned_assignment_declines_cleanly() {
     .expect_err("a mutable u64 parameter cannot hold the wide local carrier");
 
     assert_eq!(error.shape, "integer constant beyond i64");
-    assert_eq!(error.category, "clif-subset");
+    assert_eq!(error.category, "clif_integer_constant_beyond_i64_not_yet");
 }
 
-/// A named not-yet decline carries its construct slug; an unnamed one carries none.
+/// A not-yet decline carries its construct slug; `Decline::new` remains unnamed.
 #[test]
 fn named_not_yet_decline_carries_its_construct_slug() {
     let named = crate::lower::decline_not_yet!("sized_numeric", "sized numeric value");
     assert_eq!(named.shape, "sized numeric value");
     assert_eq!(named.slug, Some("clif_sized_numeric_not_yet"));
 
-    let unnamed = crate::lower::Decline::not_yet("late failure");
+    let unnamed = crate::lower::Decline::new("late failure");
     assert_eq!(unnamed.slug, None);
 }
 

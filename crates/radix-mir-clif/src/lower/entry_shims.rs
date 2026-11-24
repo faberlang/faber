@@ -235,7 +235,10 @@ fn define_value_shim(
         .and_then(|id| state.input.program.functions.iter().find(|f| f.id == id))
         .ok_or_else(|| Decline::new("value image without an entry"))?;
     if function.error_ty.is_some() || function.is_generator {
-        return Err(Decline::not_yet("value entry with an alternate exit"));
+        return Err(crate::lower::decline_not_yet!(
+            "value_entry_with_an_alternate_exit",
+            "value entry with an alternate exit"
+        ));
     }
     let rep = rep_of(state.input.types, function.return_ty)?;
     if rep.cl_type().is_none() {

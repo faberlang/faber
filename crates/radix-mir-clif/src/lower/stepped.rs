@@ -273,7 +273,12 @@ fn env_offset(position: usize) -> Lowered<i32> {
         .ok()
         .and_then(|word| word.checked_mul(ENV_WORD))
         .and_then(|offset| i32::try_from(offset).ok())
-        .ok_or_else(|| Decline::not_yet("stepped cursor stream with too many arguments"))
+        .ok_or_else(|| {
+            crate::lower::decline_not_yet!(
+                "stepped_cursor_stream_with_too_many_arguments",
+                "stepped cursor stream with too many arguments"
+            )
+        })
 }
 
 impl FunctionLower<'_, '_> {
@@ -334,13 +339,22 @@ impl FunctionLower<'_, '_> {
         args: &[MirOperand],
     ) -> Lowered<()> {
         if !destination.projections.is_empty() {
-            return Err(Decline::not_yet(STEPPED_SHAPE_GAP));
+            return Err(crate::lower::decline_not_yet!(
+                "stepped_cursor_stream_requires_lazy_generator_suspension",
+                STEPPED_SHAPE_GAP
+            ));
         }
         let Some(temp) = self.stepped_temp(destination) else {
-            return Err(Decline::not_yet(STEPPED_SHAPE_GAP));
+            return Err(crate::lower::decline_not_yet!(
+                "stepped_cursor_stream_requires_lazy_generator_suspension",
+                STEPPED_SHAPE_GAP
+            ));
         };
         if let Some(reason) = stepped_producer_refusal(self.state.input.program, callee) {
-            return Err(Decline::not_yet(reason));
+            return Err(crate::lower::decline_not_yet!(
+                "stepped_cursor_stream_producer",
+                reason
+            ));
         }
         let generator = self
             .state
@@ -352,14 +366,16 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("unknown producer"))?;
         let id = generator.id;
         if self.state.closure_environment(id).is_some() {
-            return Err(Decline::not_yet(
+            return Err(crate::lower::decline_not_yet!(
+                "stepped_cursor_stream_of_a_capturing_producer",
                 "stepped cursor stream of a capturing producer",
             ));
         }
         if (0..generator.params.len())
             .any(|index| super::call::pointer_param(self.state.input.types, generator, index))
         {
-            return Err(Decline::not_yet(
+            return Err(crate::lower::decline_not_yet!(
+                "stepped_cursor_stream_of_a_by_reference_producer_parameter",
                 "stepped cursor stream of a by-reference producer parameter",
             ));
         }
@@ -382,7 +398,10 @@ impl FunctionLower<'_, '_> {
             (cursor.handle, cursor.pulled, cursor.pending, cursor.current);
         // A unit `cede` hands nothing to the sink, so such a walk would never step.
         if cursor.element == Rep::Unit {
-            return Err(Decline::not_yet("stepped cursor stream of unit values"));
+            return Err(crate::lower::decline_not_yet!(
+                "stepped_cursor_stream_of_unit_values",
+                "stepped cursor stream of unit values"
+            ));
         }
 
         // A stream started again (an enclosing loop) abandons the walk it started before.
@@ -392,7 +411,12 @@ impl FunctionLower<'_, '_> {
         let words = u32::try_from(args.len() + 1)
             .ok()
             .and_then(|words| words.checked_mul(ENV_WORD))
-            .ok_or_else(|| Decline::not_yet("stepped cursor stream with too many arguments"))?;
+            .ok_or_else(|| {
+                crate::lower::decline_not_yet!(
+                    "stepped_cursor_stream_with_too_many_arguments",
+                    "stepped cursor stream with too many arguments"
+                )
+            })?;
         let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             words,

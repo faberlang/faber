@@ -133,7 +133,10 @@ impl FunctionLower<'_, '_> {
                 }
                 let (position, _, mode) = self.capture_slot(*environment, *source)?;
                 if mode == MirCaptureMode::Shared {
-                    return Err(Decline::not_yet("write over a shared capture's cell"));
+                    return Err(crate::lower::decline_not_yet!(
+                        "write_over_a_shared_capture_s_cell",
+                        "write over a shared capture's cell"
+                    ));
                 }
                 let name = self.capture_name(*environment, position)?;
                 let position = self.builder.ins().iconst(
@@ -202,7 +205,8 @@ impl FunctionLower<'_, '_> {
             }
             let axis_index = self.builder.ins().iconst(
                 types::I32,
-                i64::try_from(axis).map_err(|_| Decline::not_yet("tensor axis"))?,
+                i64::try_from(axis)
+                    .map_err(|_| crate::lower::decline_not_yet!("tensor_axis", "tensor axis"))?,
             );
             let extent = self
                 .call_runtime(&abi::device::TENSOR_EXTENT, &[handle, axis_index])?
