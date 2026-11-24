@@ -1612,7 +1612,7 @@ impl Emitter<'_> {
             return Err(unsupported("call to a function outside the program"));
         };
         if !Self::is_identity_generic(&function, self.types) {
-            return Err(not_yet("generic or propagating call"));
+            return self.generic_function_instance(&function, def_id, type_args, args);
         }
         if type_args.len() != 1 {
             return Err(not_yet("generic or propagating call"));
@@ -1683,6 +1683,74 @@ impl Emitter<'_> {
             args,
             None,
         )
+    }
+
+    /// Specialize a generic function at a concrete call: one C copy per declaration and
+    /// concrete type-argument list, its signature and body classified under the substitution.
+    /// A plain synchronous declaration whose arguments are fully concrete `Typus` parameters
+    /// is admitted; a generator, kernel, async, failable, test, or command shape, a defaulted
+    /// or inferred argument, and any signature the substitution cannot classify stay named
+    /// refusals. Repeated calls over one argument list reuse the copy.
+    fn generic_function_instance(
+        &mut self,
+        function: &radix_hir::HirFunction,
+        def_id: DefId,
+        type_args: &[radix_types::TypeId],
+        args: &[radix_hir::HirCallArg],
+    ) -> Result<Operand, CodegenError> {
+        if function.is_generator
+            || function.is_async
+            || function.is_kernel
+            || function.nucleum_fragment
+            || function.is_vertex
+            || function.is_fragment
+            || function.test.is_some()
+            || function.cli_args.is_some()
+            || function.err_ty.is_some()
+            || function.type_params.len() != type_args.len()
+            || function.type_params.iter().any(|param| {
+                param.kind != radix_syntax::GenericParamKind::Typus || param.default.is_some()
+            })
+            || type_args.iter().any(|arg| {
+                matches!(
+                    self.types.get(*arg),
+                    radix_types::Type::Param(_) | radix_types::Type::Infer(_)
+                )
+            })
+        {
+            return Err(not_yet("generic or propagating call"));
+        }
+        let key = (def_id, type_args.to_vec());
+        let synthetic = match self.function_instances.get(&key) {
+            Some(synthetic) => *synthetic,
+            None => {
+                if self.next_function_instance <= self.function_instance_floor {
+                    return Err(not_yet("generic function instance id space"));
+                }
+                let synthetic = DefId(self.next_function_instance);
+                self.next_function_instance -= 1;
+                self.function_instances.insert(key, synthetic);
+                self.function_substs.insert(
+                    synthetic,
+                    function
+                        .type_params
+                        .iter()
+                        .map(|param| param.name)
+                        .zip(type_args.iter().copied())
+                        .collect(),
+                );
+                // The copy's signature is classified under its substitution; the body is
+                // written after the current one, in `flush_function_instances`.
+                let saved = self.subst.take();
+                let signature =
+                    self.signature(synthetic, function, None, Some(synthetic), false, true);
+                self.subst = saved;
+                signature?;
+                self.pending_function_instances.push((synthetic, def_id));
+                synthetic
+            }
+        };
+        self.invoke(synthetic, None, args)
     }
 
     /// Route a path callee to a function-pointer local, variant constructor, or direct call.

@@ -739,7 +739,7 @@ impl Emitter<'_> {
                 // tensor arguments, so the declaration is emitted like any other.
                 HirItemKind::Function(function) if !function.type_params.is_empty() => {
                     if all_size_params(function) {
-                        self.signature(item.def_id, function, None, None, true)?;
+                        self.signature(item.def_id, function, None, None, true, false)?;;
                         self.size_param_axes.insert(
                             item.def_id,
                             size_param_axes(function, self.types),
@@ -772,7 +772,7 @@ impl Emitter<'_> {
                     {
                         continue;
                     }
-                    self.signature(item.def_id, function, None, None, false)?;
+                    self.signature(item.def_id, function, None, None, false, false)?;
                     functions.push((item.def_id, &**function));
                 }
                 // Constants wait for every signature: a value built with a
@@ -795,6 +795,7 @@ impl Emitter<'_> {
                                 &method.func,
                                 Some(item.def_id),
                                 None,
+                                false,
                                 false,
                             )?;
                             functions.push((method.def_id, &method.func));
@@ -823,6 +824,7 @@ impl Emitter<'_> {
                                     &method.func,
                                     Some(item.def_id),
                                     Some(synthetic),
+                                    false,
                                     false,
                                 )?;
                                 functions.push((symbol, &method.func));
@@ -865,6 +867,7 @@ impl Emitter<'_> {
             }
         }
         items.genus_order = order;
+        self.flush_function_instances(&mut items)?;
         for (def_id, function) in functions {
             let raw = self.names.resolve_symbol(function.name);
             let exported = self.exported_functions.contains(raw);
@@ -879,6 +882,43 @@ impl Emitter<'_> {
         }
         items.frames = self.generator_frames.join("");
         Ok(items)
+    }
+
+    /// Write the bodies of generic function instances discovered while other bodies were
+    /// written, newest first for deterministic output.
+    ///
+    /// Each queued copy already has its signature record and substitution; its body is
+    /// emitted like any other function's, and copies its body discovers drain in the same
+    /// pass. Definition ids are unique, so a repeated call reuses its copy and the queue
+    /// cannot repeat one.
+    ///
+    /// # Errors
+    /// Propagates the first body emission error; the enclosing pass aborts.
+    ///
+    /// # Panics
+    /// Panics if a queued body's emission visits an out-of-range type ID or symbol.
+    pub(crate) fn flush_function_instances(
+        &mut self,
+        items: &mut Items,
+    ) -> Result<(), CodegenError> {
+        while let Some((synthetic, source)) = self.pending_function_instances.pop() {
+            let function = self
+                .generic_functions
+                .get(&source)
+                .cloned()
+                .ok_or_else(|| unsupported("generic function instance without its declaration"))?;
+            let raw = self.names.resolve_symbol(function.name);
+            let exported = self.exported_functions.contains(raw);
+            let definition = self.definition(synthetic, &function)?;
+            items.functions.push(FunctionText {
+                def_id: synthetic,
+                prototype: self.prototype(synthetic)?,
+                definition,
+                exported,
+                generator: function.is_generator,
+            });
+        }
+        Ok(())
     }
 
     /// Inventory module constants and initialized static class fields in source item/field order.
@@ -1050,7 +1090,9 @@ impl Emitter<'_> {
     /// `receiver` is a previously collected genus for methods, otherwise `None`. Records header
     /// needs for signature-only types. Exported top-level names must claim their exact shared C
     /// symbol; private names can be suffixed. Success records arrays with one row per source
-    /// parameter, including omissions and scalar-pointer posture.
+    /// parameter, including omissions and scalar-pointer posture. `substituted` admits a
+    /// call-discovered generic function copy whose type parameters its call's concrete
+    /// arguments replace.
     ///
     /// # Errors
     /// Rejects generic generators and unsupported generator constructs, async methods and failable async functions,
@@ -1060,13 +1102,14 @@ impl Emitter<'_> {
     /// # Panics
     /// Panics if a parameter, return, or error type references an invalid type-arena ID, or a
     /// function name lies outside the catalog's interner.
-    fn signature(
+    pub(crate) fn signature(
         &mut self,
         def_id: DefId,
         function: &HirFunction,
         receiver: Option<DefId>,
         instance: Option<DefId>,
         size_generic: bool,
+        substituted: bool,
     ) -> Result<(), CodegenError> {
         // An instance method's parameters and result are declared under that
         // instance's substitution; every other signature clears it.
@@ -1100,7 +1143,12 @@ impl Emitter<'_> {
                 return Err(not_yet(construct));
             }
         }
-        if !function.type_params.is_empty() && !(size_generic && all_size_params(function)) {
+        // A substituted copy already carries concrete type arguments; its own
+        // declaration's parameters are its substitution, not a refusal.
+        if !substituted
+            && !function.type_params.is_empty()
+            && !(size_generic && all_size_params(function))
+        {
             return Err(not_yet("generic function"));
         }
         if function.is_async && receiver.is_some() {

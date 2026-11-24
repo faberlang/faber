@@ -1,0 +1,30 @@
++++ toml
+term = "generic function over a generic genus instance"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "genus_field_decl", "functio_decl", "generic_params", "generic_param", "param_list", "type_annotation", "owned_type", "base_type", "type_arguments", "typed_constructor", "field_list", "field_init", "field_key", "sit_decl", "incipit_stmt", "redde_stmt", "expression", "nota_stmt"]
+category = "generic"
+canonical = false
+summary = "A generic function specializes to one C copy per concrete instance."
+syntax = "fn valor<T>(Box<T> b) → T { return b.value }"
+related = ["generic", "genus", "instance"]
+locale = "en"
+
++++ faber
+class Box<T> {
+    mut T value
+}
+
+fn valor<T>(Box<T> b) → T {
+    return b.value
+}
+
+main {
+    let Box<int> number ← Box<int> { value = 7 }
+    let Box<string> word ← Box<string> { value = "seven" }
+    print valor<int>(number)
+    print valor<string>(word)
+}
+
++++ text stdout
+7
+seven

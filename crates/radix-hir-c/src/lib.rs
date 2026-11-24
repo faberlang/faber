@@ -176,10 +176,15 @@ impl Emitter<'_> {
 
     /// Install the substitution of an instance method's layout, or clear it.
     /// The enclosing pass aborts on emission errors, so no later pass sees it.
+    /// A call-discovered generic function instance carries its own substitution,
+    /// keyed by the same synthetic identity space.
     pub(crate) fn enter_instance(&mut self, instance: Option<DefId>) {
-        self.subst = instance
-            .and_then(|id| self.instances.subst(id))
-            .map(<[_]>::to_vec);
+        self.subst = instance.and_then(|id| {
+            self.function_substs
+                .get(&id)
+                .cloned()
+                .or_else(|| self.instances.subst(id).map(<[_]>::to_vec))
+        });
     }
 }
 
@@ -674,6 +679,12 @@ impl CCodegen<'_> {
         )?;
         // The instance arena is complete before declaration collection or expression typing.
         let instances = instance::InstanceTable::collect(hir, types)?;
+        let function_instance_floor = hir
+            .items
+            .iter()
+            .map(|item| item.def_id.0)
+            .max()
+            .unwrap_or(0);
         // Boxing a captured `mut` local changes its declaration, so the decision is made
         // before any body (and therefore any declaration) is emitted.
         let captured_cells = closure::closure_captured_defs(hir);
@@ -728,6 +739,11 @@ impl CCodegen<'_> {
             size_param_axes: FxHashMap::default(),
             generic_instances: Vec::new(),
             generic_instance_names: FxHashMap::default(),
+            function_substs: FxHashMap::default(),
+            pending_function_instances: Vec::new(),
+            function_instances: FxHashMap::default(),
+            next_function_instance: instances.next_free().saturating_sub(1),
+            function_instance_floor,
             variants: FxHashMap::default(),
             equals: Vec::new(),
             ref_params: FxHashSet::default(),
@@ -877,6 +893,18 @@ pub(crate) struct Emitter<'a> {
     generic_instances: Vec<GenericInstance>,
     /// First generated C symbol for each declaration and concrete call type.
     generic_instance_names: FxHashMap<(DefId, radix_types::TypeId), String>,
+    /// Substitution of each call-discovered generic function instance, by synthetic id.
+    function_substs: FxHashMap<DefId, Vec<(radix_lexer::Symbol, radix_types::TypeId)>>,
+    /// Generic function copies with a recorded signature whose bodies are still unwritten:
+    /// `(synthetic identity, source declaration)`, drained after body emission.
+    pending_function_instances: Vec<(DefId, DefId)>,
+    /// Synthetic identity already claimed for each source function and concrete
+    /// type-argument list, so repeated calls share one C copy.
+    function_instances: FxHashMap<(DefId, Vec<radix_types::TypeId>), DefId>,
+    /// Next free synthetic identity for call-discovered function instances, allocated downward.
+    next_function_instance: u32,
+    /// Largest real definition identity; synthetic function-instance allocation stays above it.
+    function_instance_floor: u32,
     /// Each enumeration variant: the enumeration and its position.
     variants: FxHashMap<DefId, (DefId, usize)>,
     /// Enumerations whose structural equality function was asked for.
@@ -1134,8 +1162,10 @@ impl Emitter<'_> {
         }
         // A closure body is written as its own top-level function, so flush
         // the closures discovered by the function bodies and the entry block
-        // before the prototypes and functions are assembled.
+        // before the prototypes and functions are assembled. Generic function
+        // instances discovered on the same paths drain here too.
         let (closure_prototypes, closure_definitions) = self.flush_closures()?;
+        self.flush_function_instances(&mut items)?;
         // Show functions are asked for while bodies are written, so they are
         // generated last; the support text follows them, since they need
         // helpers too.

@@ -63,11 +63,16 @@ fn a_result_type_alone_pulls_in_the_header() {
 }
 
 #[test]
-fn an_explicit_generic_non_identity_call_is_refused_by_name() {
-    let construct = rejected(
+fn a_two_parameter_generic_call_is_specialized_per_argument_list() {
+    let code = emitted(
         "fn first<T>(T x, T y) → T {\n    return x\n}\nmain {\n    print first<string>(\"a\", \"b\")\n}",
     );
-    assert_eq!(construct, "generic or propagating call");
+    // The call's concrete argument spells both parameters in one specialized copy.
+    assert!(
+        code.contains("f_first(const char *p_x, const char *p_y)"),
+        "{code}"
+    );
+    assert!(code.contains("return p_x;"), "{code}");
 }
 
 #[test]

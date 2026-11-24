@@ -28,13 +28,28 @@ type Substitution = Vec<(Symbol, TypeId)>;
 type InstanceEntry = (DefId, InstanceKey, Substitution);
 
 /// Deterministic concrete layouts in first-seen type-arena order.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct InstanceTable {
     by_key: FxHashMap<InstanceKey, DefId>,
     by_id: Vec<InstanceEntry>,
     generic_bases: FxHashMap<DefId, Vec<Symbol>>,
     /// Per-instance copies of each declared method, by `(method, instance)`.
     methods: FxHashMap<(DefId, DefId), DefId>,
+    /// Next free synthetic identity, allocated downward; `collect` sets it and the
+    /// default names the first identity a call-discovered instance may take.
+    next_free: u32,
+}
+
+impl Default for InstanceTable {
+    fn default() -> Self {
+        Self {
+            by_key: FxHashMap::default(),
+            by_id: Vec::new(),
+            generic_bases: FxHashMap::default(),
+            methods: FxHashMap::default(),
+            next_free: 0xffff,
+        }
+    }
 }
 
 impl InstanceTable {
@@ -144,6 +159,7 @@ impl InstanceTable {
                 next -= 1;
             }
         }
+        table.next_free = next;
         Ok(table)
     }
 
@@ -171,6 +187,11 @@ impl InstanceTable {
     }
     pub(crate) fn is_generic(&self, base: DefId) -> bool {
         self.generic_bases.contains_key(&base)
+    }
+
+    /// The next synthetic identity an emitter-side discovery may allocate, downward.
+    pub(crate) fn next_free(&self) -> u32 {
+        self.next_free
     }
 }
 
