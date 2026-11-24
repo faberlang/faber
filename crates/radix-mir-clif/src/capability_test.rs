@@ -905,6 +905,89 @@ fn host_tensor_route_admits_construction_element_access_and_sum() {
     );
 }
 
+#[test]
+fn host_tensor_sum_axis_admits_float_kinds_and_refuses_integer_kinds() {
+    let route = crate::capability::DeviceRoute::default();
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let rows = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let columns = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let matrix_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
+    let vector_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![columns]));
+    let matrix_tensor_of = |types: &mut TypeTable, element| {
+        MirType::semantic(types.intern(Type::Tensor(element, matrix_shape)))
+    };
+    let vector_tensor_of = |types: &mut TypeTable, element| {
+        MirType::semantic(types.intern(Type::Tensor(element, vector_shape)))
+    };
+    let float_matrix = matrix_tensor_of(&mut types, float);
+    let float_vector = vector_tensor_of(&mut types, float);
+    let integer_matrix = matrix_tensor_of(&mut types, integer);
+    let integer_vector = vector_tensor_of(&mut types, integer);
+    let rank_one = MirType::semantic(types.intern(Type::Tensor(float, rows)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = |receiver, result| {
+        single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, receiver), local(1, result)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSumAxis),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(0)),
+                ],
+                result,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        })
+    };
+    let floats = program(float_matrix, float_vector);
+    let verdict = crate::capability::classify_with_types_and_device(&floats, &types, &route);
+    assert!(
+        verdict.is_capable(),
+        "f64 axis sums are admitted: {verdict:?}"
+    );
+    let object = crate::emit_program_with_device(
+        &floats,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &crate::StructMeta::default(),
+        Some(&route),
+    )
+    .expect("the host route lowers TensorSumAxis");
+    let symbol = "__faber_clif_v1_tensor_rows";
+    assert!(
+        object
+            .bytes
+            .windows(symbol.len())
+            .any(|window| window == symbol.as_bytes()),
+        "sum_axis lowering must import the tensor row bridge"
+    );
+
+    let integers = program(integer_matrix, integer_vector);
+    let verdict = crate::capability::classify_with_types_and_device(&integers, &types, &route);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(
+        verdict.gaps()[0].shape(),
+        "tensor sum axis requires rank-2 f32/f64 tensors"
+    );
+    let rank_one = program(rank_one, rank_one);
+    let verdict = crate::capability::classify_with_types_and_device(&rank_one, &types, &route);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(
+        verdict.gaps()[0].shape(),
+        "tensor sum axis requires rank-2 f32/f64 tensors"
+    );
+}
+
 /// The route admits the elementwise arithmetic, comparison, mask-logic, matrix
 /// product and coalesce lifts; without one, each stays a named subset refusal the
 /// object route can quote. Coalescing rides optional-element tensors over a dense

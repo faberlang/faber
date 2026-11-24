@@ -550,6 +550,55 @@ impl<'a> ClifCapability<'a> {
         tensors
     }
 
+    /// Axis reductions are implemented for rank-two dense f32/f64 tensors only; keep other
+    /// element policies out of the JIT route instead of admitting a bridge trap.
+    fn tensor_sum_axis_supported(&self, call: &MirRuntimeCall) -> bool {
+        let Some(receiver) = call.args.first() else {
+            return false;
+        };
+        let base = match receiver {
+            MirOperand::Temp(id) => radix_mir::MirPlaceBase::Temp(*id),
+            MirOperand::Place(place) if place.projections.is_empty() => place.base.clone(),
+            _ => return false,
+        };
+        let Some((_, receiver_ty)) = self
+            .slot_tys
+            .iter()
+            .find(|(candidate, _)| *candidate == base)
+        else {
+            return false;
+        };
+        let Type::Tensor(source_element, source_shape) = self
+            .types
+            .get(self.resolve_alias(receiver_ty.semantic_id()))
+        else {
+            return false;
+        };
+        if !matches!(
+            self.types.get_index(*source_shape),
+            radix_types::IndexExpr::Tuple(axes) if axes.len() == 2
+        ) {
+            return false;
+        }
+        let float_element = |element: TypeId| {
+            matches!(
+                self.types.get(self.resolve_alias(element)),
+                Type::Primitive(Primitive::Fractus)
+                    | Type::SizedNumeric(
+                        Primitive::Fractus,
+                        radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
+                    )
+            )
+        };
+        let Type::Tensor(result_element, _) = self
+            .types
+            .get(self.resolve_alias(call.return_ty.semantic_id()))
+        else {
+            return false;
+        };
+        float_element(*source_element) && float_element(*result_element)
+    }
+
     /// Inspect `program` using this classifier's borrowed facts and optional function filter.
     ///
     /// Consumes the visitor so results cannot leak between programs. The program must use the
@@ -1950,6 +1999,22 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
+        // The host row bridge preserves the interpreter's completed-cell policy for
+        // f32/f64 reductions. Other element kinds remain a named refusal rather than
+        // entering the bridge's floating accumulator.
+        if self.device.is_some()
+            && matches!(
+                call.intrinsic,
+                MirIntrinsic::Collection(MirCollectionOp::TensorSumAxis)
+            )
+            && !self.tensor_sum_axis_supported(call)
+        {
+            self.record(Gap::Policy(
+                "tensor sum axis requires rank-2 f32/f64 tensors".to_owned(),
+            ));
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
         // Bridge-backed device operations: the tensor collection operations, a byte image decoded
         // to a tensor, a tensor copied out as a list, checked shape obligations. A route is required, and the shape-check descriptor encoding has
         // no opcode for field-axis expressions, so those stay named refusals. Scan and
@@ -1974,6 +2039,7 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorMaterialize
                         | MirCollectionOp::TensorShape
                         | MirCollectionOp::TensorMean
+                        | MirCollectionOp::TensorSumAxis
                         | MirCollectionOp::TensorMath(_)
                         | MirCollectionOp::TensorRelu
                         | MirCollectionOp::TensorGelu

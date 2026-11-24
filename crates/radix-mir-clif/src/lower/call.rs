@@ -1471,6 +1471,7 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorCruxEntropia
                 | MirCollectionOp::TensorNorm
                 | MirCollectionOp::TensorGather
+                | MirCollectionOp::TensorSumAxis
                 | MirCollectionOp::TensorRope
                 | MirCollectionOp::TensorRopeHalf),
             ) => self.tensor_rows(destination, *op, call, &call.args),

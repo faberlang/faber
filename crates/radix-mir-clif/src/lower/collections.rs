@@ -3335,13 +3335,47 @@ impl FunctionLower<'_, '_> {
             MirCollectionOp::TensorGather if args.len() == 2 => 6,
             MirCollectionOp::TensorRope if args.len() == 4 => 7,
             MirCollectionOp::TensorRopeHalf if args.len() == 4 => 8,
+            MirCollectionOp::TensorSumAxis if args.len() == 2 => 9,
             _ => return Err(Decline::new("tensor row operation arity")),
         };
         let mut axis = self.builder.ins().iconst(types::I64, -1);
         let mut epsilon = self.builder.ins().f64const(0.0);
         let mut gamma = self.builder.ins().iconst(types::I64, 0);
         let mut beta = gamma;
-        if matches!(code, 2 | 3) {
+        if code == 9 {
+            let (value, axis_rep) = self.scalar(&args[1])?;
+            if axis_rep != Rep::Int {
+                return Err(Decline::new("tensor sum axis representation"));
+            }
+            axis = value;
+            let receiver_ty = self.operand_type(receiver)?;
+            let Type::Tensor(source_element, source_shape) =
+                resolve(self.state.input.types, receiver_ty.semantic_id())
+            else {
+                return Err(Decline::new("tensor sum axis receiver type"));
+            };
+            if !matches!(
+                self.state.input.types.get_index(*source_shape),
+                radix_types::IndexExpr::Tuple(axes) if axes.len() == 2
+            ) {
+                return Err(Decline::new("tensor sum axis requires rank two"));
+            }
+            if !matches!(
+                resolve(self.state.input.types, *source_element),
+                Type::Primitive(Primitive::Fractus)
+                    | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::F64)
+            ) {
+                return Err(Decline::new("tensor sum axis source element"));
+            }
+            let result_kind = self.tensor_result_kind(call)?;
+            if !matches!(
+                result_kind,
+                abi::device::DENSE_KIND_F32 | abi::device::DENSE_KIND_F64
+            ) {
+                return Err(Decline::new("tensor sum axis result element"));
+            }
+            beta = self.builder.ins().iconst(types::I64, result_kind);
+        } else if matches!(code, 2 | 3) {
             (axis, _) = self.scalar(&args[1])?;
             (epsilon, _) = self.scalar(&args[2])?;
             if let Some(argument) = args.get(3) {

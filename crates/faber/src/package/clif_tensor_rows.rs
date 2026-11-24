@@ -2,8 +2,8 @@
 //! they do not invoke the MIR interpreter or dispatch extra kernels.
 
 use super::{
-    Arena, DenseKind, Span, Value, collect_if_due, lookup_tensor, tensor_handle, tensor_value_kind,
-    trap, with_bridge,
+    Arena, DenseKind, Span, Value, collect_if_due, device, lookup_tensor, tensor_handle,
+    tensor_value_kind, trap, with_bridge,
 };
 
 #[allow(clippy::cast_precision_loss)]
@@ -34,6 +34,67 @@ fn softmax(arena: &Arena, row: &mut [Value]) {
     }
 }
 
+/// Sum one axis of a rank-two floating tensor, retaining the result element kind.
+#[allow(clippy::cast_precision_loss)]
+fn sum_axis(
+    arena: &Arena,
+    state: &mut super::BridgeState,
+    shape: &[i64],
+    values: Vec<Value>,
+    source_kind: Option<DenseKind>,
+    axis: i64,
+    result_kind: i64,
+) -> i64 {
+    if !matches!(source_kind, Some(DenseKind::F32 | DenseKind::F64)) {
+        trap(arena, "tensor sum_axis requires f32 or f64 elements");
+    }
+    let result_kind = match result_kind {
+        device::DENSE_KIND_F32 => DenseKind::F32,
+        device::DENSE_KIND_F64 => DenseKind::F64,
+        _ => trap(arena, "tensor sum_axis result requires f32 or f64 elements"),
+    };
+    let [rows, columns] = shape else {
+        trap(arena, "tensor sum_axis requires a rank-2 tensor");
+    };
+    let rows = usize::try_from(*rows).unwrap_or_else(|_| trap(arena, "tensor sum_axis shape"));
+    let columns =
+        usize::try_from(*columns).unwrap_or_else(|_| trap(arena, "tensor sum_axis shape"));
+    if rows.checked_mul(columns) != Some(values.len()) {
+        trap(arena, "tensor sum_axis layout is invalid");
+    }
+    let (result, output_shape) = match axis {
+        0 => {
+            let mut result = Vec::with_capacity(columns);
+            for column in 0..columns {
+                let mut sum = 0.0;
+                for row in 0..rows {
+                    sum += number(arena, &values[row * columns + column]);
+                }
+                result.push(Value::Float(sum));
+            }
+            (result, vec![i64::try_from(columns).unwrap_or(i64::MAX)])
+        }
+        1 => {
+            let mut result = Vec::with_capacity(rows);
+            for row in 0..rows {
+                let start = row * columns;
+                let mut sum = 0.0;
+                for value in &values[start..start + columns] {
+                    sum += number(arena, value);
+                }
+                result.push(Value::Float(sum));
+            }
+            (result, vec![i64::try_from(rows).unwrap_or(i64::MAX)])
+        }
+        _ => trap(arena, "tensor sum_axis axis out of range"),
+    };
+    match tensor_value_kind(result, Some(result_kind), output_shape, Span::default()) {
+        Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+        Ok(_) => trap(arena, "tensor sum_axis result carrier"),
+        Err(error) => trap(arena, &error.message),
+    }
+}
+
 /// # Safety
 /// `arena` is live and nonzero tensor handles belong to the installed bridge.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
@@ -49,7 +110,12 @@ pub(super) unsafe extern "C" fn tensor_rows(
     // SAFETY: the generated caller supplies its live root arena.
     let arena = unsafe { &*arena };
     with_bridge(arena, |state| {
-        collect_if_due(arena, state, &[handle, gamma, beta]);
+        let roots: &[i64] = match operation {
+            2 | 3 => &[handle, gamma, beta],
+            4 | 6 | 7 | 8 => &[handle, gamma],
+            _ => &[handle],
+        };
+        collect_if_due(arena, state, roots);
         let source = lookup_tensor(arena, state, handle);
         let source = source.borrow();
         let shape = source.shape.clone();
@@ -58,6 +124,9 @@ pub(super) unsafe extern "C" fn tensor_rows(
             .logical_values()
             .unwrap_or_else(|| trap(arena, "tensor row layout is invalid"));
         drop(source);
+        if operation == 9 {
+            return sum_axis(arena, state, &shape, values, kind, axis, beta);
+        }
         // These take their own shapes (a norm over an empty tensor is zero; a gather may select
         // no rows), so they run before the positive-dimension requirement of the row operations.
         match operation {

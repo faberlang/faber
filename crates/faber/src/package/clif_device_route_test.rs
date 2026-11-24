@@ -6,6 +6,84 @@ use radix_device_core::registry::DeviceRegistry;
 use radix_device_metal::{FakeMetalDriver, MetalDeviceInfo, MetalRuntime};
 
 #[test]
+fn tensor_sum_axis_rows_bridge_computes_both_axes_in_f32() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-sum-axis-bridge"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let source = tensor_value_kind(
+            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+                .into_iter()
+                .map(Value::Float)
+                .collect(),
+            Some(DenseKind::F32),
+            vec![2, 3],
+            Span::default(),
+        )
+        .expect("f32 matrix");
+        let source = with_bridge(arena, |state| {
+            let Value::Tensor(source) = source else {
+                panic!("tensor carrier")
+            };
+            tensor_handle(state, &source)
+        });
+        // SAFETY: the registered source and result kind are valid for this live arena.
+        let columns = unsafe {
+            super::tensor_rows::tensor_rows(
+                arena,
+                source,
+                9,
+                0,
+                0.0,
+                0,
+                abi::device::DENSE_KIND_F32,
+            )
+        };
+        with_bridge(arena, |state| {
+            let columns = lookup_tensor(arena, state, columns);
+            assert_eq!(columns.borrow().shape, [3]);
+            assert_eq!(columns.borrow().data.kind(), Some(DenseKind::F32));
+            assert_eq!(
+                columns.borrow().logical_values().expect("column sums"),
+                [5.0, 7.0, 9.0].map(Value::Float)
+            );
+        });
+        // SAFETY: the same registered source and result kind are valid for this live arena.
+        let rows = unsafe {
+            super::tensor_rows::tensor_rows(
+                arena,
+                source,
+                9,
+                1,
+                0.0,
+                0,
+                abi::device::DENSE_KIND_F32,
+            )
+        };
+        with_bridge(arena, |state| {
+            let rows = lookup_tensor(arena, state, rows);
+            assert_eq!(rows.borrow().shape, [2]);
+            assert_eq!(rows.borrow().data.kind(), Some(DenseKind::F32));
+            assert_eq!(
+                rows.borrow().logical_values().expect("row sums"),
+                [6.0, 15.0].map(Value::Float)
+            );
+        });
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
 fn explicit_clif_jit_route_admits_a_non_cpu_device_and_names_an_unavailable_one() {
     let driver = FakeMetalDriver::with_devices(vec![MetalDeviceInfo {
         name: "fake metal".into(),
