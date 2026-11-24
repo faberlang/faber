@@ -118,46 +118,46 @@ Paths are under `corpus/` unless noted.
 | collection intrinsics | the intrinsic family terms (`keyword/copia/`, `concept/vacua/`, …) |
 | tensors / device types | `type/tensor/`, `type/vector/`, `type/sparsa/`, `type/` device families |
 | kernels | `kernel/` |
-| kernel tiers and device regions | `kernel/tier.fab`, `kernel/tier-la.fab`, `kernel/region.fab`, `kernel/region-reject.fab` |
-| lane-local return placement (execution still pending) | `itera/filum-return-thread.fab` (intentional rejection); grammar `redde_stmt` |
-| list length ranges and destination-sized short literals | `lista/ranged-length.fab`, `lista/ranged-short-literal.fab`, `genus/ranged-list-field-literal.fab` |
-| first matching tensor or matrix element | `summa/reducta-first-en.fab`, `summa/reducta-first-decline.fab` |
-| list search and whole-list append | `lista/find-optional-element.fab`, `lista/methodi-extende.fab`, `lista/methodi-extende-reject.fab` |
-| ranged integer store policies | `operatores/ranged-saturating.fab`, `operatores/ranged-trapping.fab`, `operatores/ranged-wrapping.fab` |
-| tensor rank, norm and English edge policies | `tensor/rank-norm.fab`, `tensor/edge-shift-policies.fab` |
-| locale-sealed record imports | `importa/braced-field-latin-reject.fab`, `importa/braced-field-english-reject-la.fab` |
-| mixed template-hole warning | `scriptum/template-mixed-holes.fab` |
-| callable console output | `importa/selective-import-console-print.fab` |
-| sized numerics (bare `i32`, `u8`, `f32`) | `typi/sized-numerus.fab`; retired wrappers and `inf` rejects in `typi/*-error.fab` |
-| unbounded integer `inf` | `lista/literal-reuse.fab`, `typi/inf-literal-range-error.fab` |
-| conversions (`↦`, `↤`, `via` hint) | `conversio/conversio.fab`, `conversio/via-hint.fab`, `assignatio/conversio-assign.fab` |
-| float to integer rounding (`via Floor\|Ceil\|HalfEven\|Trunc`) | `conversio/float-to-int-via.fab` (reject: `float-to-int-reject.fab`) |
-| sort expression (`sort via asc\|desc from xs`) | `sort/`, `lista/ordina-clavis.fab`; rejects `lista/sorted-key-retired.fab`, `itera/sort-source-reject-en.fab` |
-| three collection reads (`xs[i]`, `get`, `at`) | `lista/reads-three-ways.fab` |
-| copy / own / deep const | `mutabilitas/copy-bind-deep.fab`, `alias-on-bind.fab`, reject `const-share-into-var-reject.fab` |
-| inferred constructor `_ { }` / `_ [ ]` and bare literals | `genus/inferred-constructor.fab`, `inferred-literals.fab` |
-| tensor `axis` reductions, `mean` | `tensor/axis-builtins.fab`, `summa/mean-sugar.fab` |
-| loop shape change | `itera/loop-shape-reject.fab`, `tabula/loop-store-adds-key-trap.fab` |
-| compile-time (`const` constant, `comptime`, `embed`; la `fixum`, `praefixum`, `insere`) | `fixum/fixum.fab`, `praefixum/praefixum.fab`, `insere/insere.fab` |
-| shared union fields | `commune/commune.fab` |
-| bounded types (`ascii`, bounded `list`) | `bounded/` |
-| decimals | `decimal/` (`d64` only; `d32` is removed) |
-| operator tours | `operatores/` |
-| multi-feature flows | `integratio/` |
+| kernel tiers and device regions | `annotation/nucleum/tier.fab`, `annotation/nucleum/tier-la.fab`, `keyword/machina/region.fab`, `reject/machina/region-reject.fab` |
+| lane-local return placement (execution still pending) | `reject/itera-filum-return-thread/filum-return-thread.fab` (intentional rejection); grammar `redde_stmt` |
+| list length ranges and destination-sized short literals | `operator-group/list-t-size-lo-dot-dot-hi/ranged-length.fab`, `ranged-short-literal.fab`, `keyword/genus/ranged-list-field-literal.fab` |
+| first matching tensor or matrix element | `concept/reducta-first-en/reducta-first-en.fab`, `reject/reducta-first-decline/reducta-first-decline.fab` |
+| list search and whole-list append | `concept/reperta-over-optional-elements/find-optional-element.fab`, `concept/extende/methodi-extende.fab`, `reject/extende-reject/methodi-extende-reject.fab` |
+| ranged integer store policies | `operator-group/saturating-w-lo-dot-dot-hi/ranged-saturating.fab`, `operator-group/trapping-w-lo-dot-dot-hi/ranged-trapping.fab`, `operator-group/wrapping-w-lo-dot-dot-hi/ranged-wrapping.fab` |
+| tensor rank, norm and English edge policies | `type/tensor/rank-norm.fab`, `type/tensor-edge-shift-policies/edge-shift-policies.fab` |
+| locale-sealed record imports | `reject/importa/braced-field-latin-reject.fab`, `reject/importa/braced-field-english-reject-la.fab` |
+| mixed template-hole warning | `existing-home/scriptum/template-mixed-holes.fab` |
+| callable console output | `keyword/importa/selective-import-console-print.fab` |
+| sized numerics (bare `i32`, `u8`, `f32`) | `keyword/numerus/sized-numerus.fab`; retired wrapper hole `numerus<_>` in `reject/numerus/numerus-hole-error.fab` and `inf` rejects in `reject/inf/` |
+| unbounded integer `inf` | `existing-home/lista/literal-reuse.fab`, `reject/inf/inf-literal-range-error.fab` |
+| conversions (`↦`, `↤`, `via` hint) | `operator-group/conversion/conversio.fab`, `conversio/via/via-hint.fab`, `operator-group/conversion-assign/conversio-assign.fab` |
+| float to integer rounding (`via Floor\|Ceil\|HalfEven\|Trunc`) | `operator-group/conversion/float-to-int-via.fab` (reject: `reject/conversion/float-to-int-reject.fab`) |
+| sort expression (`sort via asc\|desc from xs`) | `concept/sort-list/`, `existing-home/ordina/ordina-clavis.fab`; rejects `reject/sorted-key-retired/sorted-key-retired.fab`, `reject/itera-sort-source-reject-en/sort-source-reject-en.fab` |
+| three collection reads (`xs[i]`, `get`, `at`) | `existing-home/lista/reads-three-ways.fab` |
+| copy / own / deep const | `concept/mutabilitas/copy-bind-deep.fab`, `alias-on-bind.fab`, reject `reject/mutabilitas/const-share-into-var-reject.fab` |
+| inferred constructor `_ { }` / `_ [ ]` and bare literals | `keyword/genus/inferred-constructor.fab`, `inferred-literals.fab` |
+| tensor `axis` reductions, `mean` | `method/tensor/axis-builtins.fab`, `concept/mean-sugar/mean-sugar.fab` |
+| loop shape change | `reject/itera-loop-shape-reject/loop-shape-reject.fab`, `type/tabula/loop-store-adds-key-trap.fab` |
+| compile-time (`const` constant, `comptime`, `embed`; la `fixum`, `praefixum`, `insere`) | `keyword/fixum/fixum.fab`, `keyword/praefixum/praefixum.fab`, `keyword/insere/insere.fab` |
+| shared union fields | `annotation/commune/commune.fab` |
+| bounded types (`ascii`, bounded `list`) | `type/ascii/`, `operator-group/bounded-collection-push/` |
+| decimals | `operator-group/d64/` (`d64` only; `d32` is removed) |
+| operator tours | `operator/`, `operator-group/` |
+| multi-feature flows | `concept/integratio/` |
 
 ## Grouped Families Worth Knowing
 
 | Directory | Purpose |
 | --------- | ------- |
-| `operatores/` | comparatio, bitwise, optional-chain, function-types, metadata, etc. |
-| `intrinseca/` | compiler-owned `set`, `string`, `int`, `float` method surfaces (`lista/` and `tabula/` have their own directories) |
-| `integratio/` | multi-construct happy paths |
-| `conversio/` | conversions and casts |
-| `assignatio/` | assignment operators |
-| `mutabilitas/` | access markers: `mut` / `own` / `copy` / `ref`, call-site markers (`call-marker.fab`), writable `own`/`copy` parameters (`own-param-writable.fab`, `copy-param-writable.fab`), own-argument and use-after-own rules (`own-arg-*.fab`) and their SEM rejections |
-| `destructura/` | destructuring patterns |
-| `literalia/` | literal forms including JSON |
-| `meta/` | compiler metadata directives (`throws`, `require`, `reject`, `unstable`, `nondum-function` and `nondum-method` for bodiless unavailable functions and class methods, `versio`, `targets`; the `meta/` file names are the Latin `iacit`, `requirit`, `reice`, `nondum`) |
+| `operator/`, `operator-group/` | comparison, bitwise, optional-chain, function-type, metadata and other operator families |
+| `method/`, `type/` | compiler-owned `set`, `string`, `int`, `float` method and type surfaces (`type/lista/` and `type/tabula/` cover the collections) |
+| `concept/integratio/` | multi-construct happy paths |
+| `conversio/`, `operator-group/conversion/`, `operator-group/conversion-assign/` | conversions, casts and conversion-directed assignment |
+| `operator-group/assign/` | assignment operators |
+| `concept/mutabilitas/`, `reject/mutabilitas/` | access markers: `mut` / `own` / `copy` / `ref`, call-site markers (`call-marker.fab`), writable `own`/`copy` parameters (`own-param-writable.fab`, `copy-param-writable.fab`), own-argument and use-after-own rules (`own-arg-*.fab`) and their SEM rejections |
+| `keyword/ex/destructuring.fab`, `operator-group/cup/` | destructuring and pattern forms |
+| `literal/` | literal forms including JSON |
+| `annotation/` | compiler metadata directives: `@` itself (`annotation/annotation/directiva.fab`), `nondum` (including `nondum-function`/`nondum-method` for bodiless unavailable functions and class methods), `unstable`, `versio`, `commune`, `cli`, `optio`, `nucleum`, `cape`, `ad`, and the retired `cursor`/`futura` postures. Throw (`iacit`), require (`requirit`) and reject (`reice`) are modifier/keyword forms, not annotations: `modifier/iacit/`, `keyword/requirit/`, `keyword/reice/`, with rejects in `reject/requirit/` and `reject/reice/` |
 
 Package-shaped proofs live under `corpus/product/`, not in the language tree.
 

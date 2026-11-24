@@ -21,10 +21,11 @@ Differences that matter when writing source:
 - Diagnostic prose is complete in `en` and `la` only. The translated packs
   carry fewer diagnostic tables and issue rows; a missing row renders the
   catalog message with a `[locale pack missing row: ...]` marker.
-- Library member rows (`<lib>/locale/<id>/pack.toml`) exist for `norma` (en,
-  la); libraries outside this repo carry their own rows or none. The translated
-  packs have no member rows, so `text.reverse` stays `reverse` in a `zh-Hans`
-  file; the Latin surface `retorta` is accepted only in `la`.
+- Library member rows (`<lib>/locale/<id>/pack.toml`) exist for `norma` in
+  every shipped pack; libraries outside this repo carry their own rows or none.
+  The translated packs carry partial member rows, so a member with no row keeps
+  its canonical name: `text.reverse` stays `reverse` in a `zh-Hans` file, while
+  the Latin surface `retorta` is accepted only in `la`.
 - Locale sealing covers type names: Latin is a pack like any other, with no
   canonical-Latin fallback. A Latin type word in a non-Latin file (la
   `numerus`, `textus`, `lista`, or `nihil` as a type, in place of `int`,
@@ -134,7 +135,9 @@ without frontmatter or a manifest locale also reads `en`, and
 
 `--to` is required and fails closed listing the embedded pack locales for
 unknown values (`faber check --locale zz` fails the same way). Conversion is the HIR round-trip: parse → analyze → re-emit under the
-target pack, idempotent, no format policy applied.
+target pack, idempotent, no format policy applied. `faber convert` is compiled
+only with the `hir-faber` feature; a build without it refuses the command by
+name.
 
 Inspect live `faber <command> --help` before using a flag on a different
 command; option shapes differ between commands.
@@ -375,7 +378,7 @@ Recorded probes of the legacy annotation form against the live binary: an `en`
 (an unregistered annotation name). The shared-field annotation is `@ shared` in
 `en`; every other pack spells it `@ commune`.
 
-Closures have no signature-modifier slot: do not put `kernel`, `nucleum` or `libera` after closure parameters (it is a parse error). A closure inside a kernel needs no modifier; kernel legality comes from the enclosing `kernel` (la `nucleum`) declaration and the kernel checker. The legacy `@ kernel fn` / `@ nucleum functio` heads remain accepted and ordinary formatting preserves them; only explicit normalization (`--normalize-kernel-heads`) may rewrite them to the keyword head. Annotation spellings stay locale-sealed as above.
+Closures have no signature-modifier slot: do not put `kernel` or `nucleum` after closure parameters (it is a parse error). A closure inside a kernel needs no modifier; kernel legality comes from the enclosing `kernel` (la `nucleum`) declaration and the kernel checker. The legacy `@ kernel fn` / `@ nucleum functio` heads remain accepted and ordinary formatting preserves them; only explicit normalization (`--normalize-kernel-heads`) may rewrite them to the keyword head. Annotation spellings stay locale-sealed as above.
 
 ### `[diagnostics.*]`
 

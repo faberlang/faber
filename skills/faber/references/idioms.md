@@ -232,9 +232,10 @@ main {
 
 Teaching exemplars: `corpus/reference/type/inf/inf.fab` (the whole surface), `inf-conversio.fab`
 (`list<b8> via Be`/`Le`, `value`), `approx-integers.fab` (the exact integer `≈` rule). `inf` is host-only
-(not a tensor element, not in a kernel or an AIR lane). Swift, Haskell, LLVM and Wasm have no unbounded
-carrier and fail closed by name (`inf_target_unsupported`, `llvm_target_inf_unsupported`,
-`mir_wasm_unsupported`); see "The unbounded integer `inf`" in `grammar/EBNF.md` before promising a
+(not a tensor element, not in a kernel or an AIR lane). Haskell carries it as native `Integer`; Swift
+carries it through `FaberRuntime.Magnus` and refuses the forms it does not lower with
+`inf_target_unsupported`; LLVM and Wasm fail closed by name (`llvm_target_inf_unsupported`,
+`mir_wasm_unsupported`). See "The unbounded integer `inf`" in `grammar/EBNF.md` before promising a
 target. Never write `∞` for it: `∞` is the float infinity.
 
 ## Numbers: Exact Values, Checked Stores
