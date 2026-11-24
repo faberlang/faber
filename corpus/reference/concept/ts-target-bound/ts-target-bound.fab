@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+term = "ts_target_bound"
+kind = "concept"
+category = "package"
+canonical = false
+summary = "A target-native import binds the program to that target; every other build target refuses it."
+grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_sugar", "import_target", "named_import", "incipit_stmt", "block_stmt", "nota_stmt", "member_suffix", "expression"]
+
+[build]
+target = "ts"
+
++++ faber
+# Target-native import: `ts` names the build target, "node:path" the Node.js
+# module, `p` the bound name. The program is bound to the ts target.
+import ts "node:path" let p
+
+main {
+    print p.sep
+}
+
++++ text stdout
+/
