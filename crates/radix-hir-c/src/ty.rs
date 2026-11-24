@@ -1039,7 +1039,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
                     let AppliedArg::Type(arg) = arg else {
                         return Err(not_yet("generic genus application"));
                     };
-                    concrete.push(peel_alias(types.table, *arg));
+                    concrete.push(substitute_param(types, *arg));
                 }
                 let key = InstanceKey {
                     base: *base_id,
@@ -1054,6 +1054,22 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
             Err(not_yet("generic type"))
         }
         other => Err(not_yet(describe(other))),
+    }
+}
+
+/// Resolve one application argument under the active substitution.
+///
+/// Only a top-level type parameter is replaced, by an already existing arena ID; a
+/// nested parameterized argument keeps its `Param` and so cannot match a recorded
+/// instance. This neither interns nor rewrites semantic types.
+fn substitute_param(types: TypeView<'_>, id: TypeId) -> TypeId {
+    let id = peel_alias(types.table, id);
+    match types.get(id) {
+        Type::Param(symbol) => types
+            .subst
+            .and_then(|subst| subst.iter().find(|(name, _)| name == symbol))
+            .map_or(id, |(_, replacement)| peel_alias(types.table, *replacement)),
+        _ => id,
     }
 }
 

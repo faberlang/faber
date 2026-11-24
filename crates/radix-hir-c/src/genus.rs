@@ -871,6 +871,7 @@ impl Emitter<'_> {
             .find(|(name, _)| name == "creo")
             .map(|(_, def)| *def);
         if let Some(hook) = hook {
+            let hook = self.instances.method(hook, def_id).unwrap_or(hook);
             let Some(function) = self.functions.get(&hook) else {
                 return Err(not_yet(
                     "construction with a creo hook before its signature is known",
@@ -1218,6 +1219,11 @@ impl Emitter<'_> {
         else {
             return Err(unsupported("method the genus does not declare"));
         };
+        // A concrete instance layout owns its own copy of every declared method.
+        let method_def = self
+            .instances
+            .method(method_def, def_id)
+            .unwrap_or(method_def);
         self.invoke(method_def, Some(receiver), args)
     }
 

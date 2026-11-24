@@ -69,6 +69,9 @@ pub(crate) struct Function {
     /// Owning genus for a method, or `None` for a top-level function.
     /// The receiver follows the hidden arena when enabled, otherwise it is the first parameter.
     pub(crate) receiver: Option<DefId>,
+    /// Concrete instance layout a method copy belongs to, or `None` for an ordinary method.
+    /// The receiver's C type is this layout, while `self` keeps its source identity.
+    pub(crate) instance: Option<DefId>,
     /// Finite async functions use this same result ABI when an await-binding runs them to
     /// completion. The flag prevents an un-awaited call from being mistaken for its payload.
     pub(crate) is_async: bool,
@@ -520,7 +523,7 @@ impl Emitter<'_> {
                 // tensor arguments, so the declaration is emitted like any other.
                 HirItemKind::Function(function) if !function.type_params.is_empty() => {
                     if all_size_params(function) {
-                        self.signature(item.def_id, function, None, true)?;
+                        self.signature(item.def_id, function, None, None, true)?;
                         self.size_param_axes.insert(
                             item.def_id,
                             size_param_axes(function, self.types),
@@ -553,7 +556,7 @@ impl Emitter<'_> {
                     {
                         continue;
                     }
-                    self.signature(item.def_id, function, None, false)?;
+                    self.signature(item.def_id, function, None, None, false)?;
                     functions.push((item.def_id, &**function));
                 }
                 // Constants wait for every signature: a value built with a
@@ -569,12 +572,46 @@ impl Emitter<'_> {
                 // use of the type is rejected where it is used.
                 | HirItemKind::Schema(_) => {}
                 HirItemKind::Struct(genus) => {
-                    if !genus.type_params.is_empty() && !genus.methods.is_empty() {
-                        return Err(not_yet("method of a generic genus"));
-                    }
-                    for method in &genus.methods {
-                        self.signature(method.def_id, &method.func, Some(item.def_id), false)?;
-                        functions.push((method.def_id, &method.func));
+                    if genus.type_params.is_empty() {
+                        for method in &genus.methods {
+                            self.signature(
+                                method.def_id,
+                                &method.func,
+                                Some(item.def_id),
+                                None,
+                                false,
+                            )?;
+                            functions.push((method.def_id, &method.func));
+                        }
+                    } else {
+                        // One copy of every declared method per concrete layout, with
+                        // its parameters and result classified under that substitution.
+                        let layouts: Vec<DefId> = self
+                            .instances
+                            .iter()
+                            .filter(|(_, key, _)| key.base == item.def_id)
+                            .map(|(synthetic, _, _)| synthetic)
+                            .collect();
+                        for synthetic in layouts {
+                            for method in &genus.methods {
+                                let symbol = self
+                                    .instances
+                                    .method(method.def_id, synthetic)
+                                    .ok_or_else(|| {
+                                        unsupported(
+                                            "generic genus method without a synthetic identity",
+                                        )
+                                    })?;
+                                self.signature(
+                                    symbol,
+                                    &method.func,
+                                    Some(item.def_id),
+                                    Some(synthetic),
+                                    false,
+                                )?;
+                                functions.push((symbol, &method.func));
+                            }
+                        }
                     }
                 }
                 // A contract is a name for what genera provide; a value typed
@@ -809,8 +846,12 @@ impl Emitter<'_> {
         def_id: DefId,
         function: &HirFunction,
         receiver: Option<DefId>,
+        instance: Option<DefId>,
         size_generic: bool,
     ) -> Result<(), CodegenError> {
+        // An instance method's parameters and result are declared under that
+        // instance's substitution; every other signature clears it.
+        self.enter_instance(instance);
         if !function.type_params.is_empty() && !(size_generic && all_size_params(function)) {
             return Err(not_yet("generic function"));
         }
@@ -913,7 +954,7 @@ impl Emitter<'_> {
             claimed
         } else {
             let prefix = match receiver {
-                Some(genus) => match self.genera.get(&genus) {
+                Some(genus) => match self.genera.get(&instance.unwrap_or(genus)) {
                     Some(genus) => genus.c_name.clone(),
                     None => return Err(unsupported("method of a genus outside the program")),
                 },
@@ -931,10 +972,12 @@ impl Emitter<'_> {
                 ret,
                 err,
                 receiver,
+                instance,
                 is_async: function.is_async,
                 cli_param,
             },
         );
+        self.subst = None;
         Ok(())
     }
 
@@ -1025,7 +1068,7 @@ impl Emitter<'_> {
             slots.push("faber_arena *".to_owned());
         }
         if let Some(genus) = function.receiver {
-            slots.push(self.c_type(Ty::Genus(genus))?);
+            slots.push(self.c_type(Ty::Genus(function.instance.unwrap_or(genus)))?);
         }
         for (ty, pointer) in function.params.iter().zip(&function.pointee) {
             let c = self.c_type(*ty)?;
@@ -1072,21 +1115,23 @@ impl Emitter<'_> {
         let Some(signature) = self.functions.get(&def_id) else {
             return Err(unsupported("function without a recorded signature"));
         };
-        let (name, param_types, pointees, ret, err, receiver, cli_param) = (
+        let (name, param_types, pointees, ret, err, receiver, instance, cli_param) = (
             signature.name.clone(),
             signature.params.clone(),
             signature.pointee.clone(),
             signature.ret,
             signature.err,
             signature.receiver,
+            signature.instance,
             signature.cli_param.clone(),
         );
+        self.enter_instance(instance);
         self.scope = Namer::program_scope();
         self.loops = 0;
         self.current = Some(def_id);
         self.returns = ret.map_or(Returns::Void, Returns::Value);
         let (mut params, param_names) =
-            self.definition_parameters(function, &param_types, &pointees, receiver)?;
+            self.definition_parameters(function, &param_types, &pointees, receiver, instance)?;
         // A CLI command's record parameter: claim the binding name and register
         // it so body field reads reach the parser's struct.
         if let Some(param) = &function.cli_args
@@ -1173,6 +1218,7 @@ impl Emitter<'_> {
         } else {
             params.join(", ")
         };
+        self.subst = None;
         Ok(format!("{ret_text}{space}{name}({params}) {{\n{body}}}\n"))
     }
 
@@ -1191,15 +1237,18 @@ impl Emitter<'_> {
         param_types: &[Ty],
         pointees: &[bool],
         receiver: Option<DefId>,
+        instance: Option<DefId>,
     ) -> Result<(Vec<String>, Vec<String>), CodegenError> {
         let mut params = Vec::with_capacity(function.params.len() + 2);
         let mut param_names = Vec::with_capacity(function.params.len());
         if self.arena {
             params.push("faber_arena *faber_a".to_owned());
         }
-        // `self` lowers to a path to the genus's own definition.
+        // `self` lowers to a path to the genus's own definition, while its storage
+        // class is the concrete instance layout the method copy belongs to.
         if let Some(genus) = receiver {
-            params.push(self.declare(Ty::Genus(genus), "faber_self", true)?);
+            let layout = instance.unwrap_or(genus);
+            params.push(self.declare(Ty::Genus(layout), "faber_self", true)?);
             // A method body that never names `self` still declares the
             // receiver, so mark it used below like any other parameter.
             param_names.push("faber_self".to_owned());
@@ -1207,7 +1256,7 @@ impl Emitter<'_> {
                 genus,
                 Local {
                     name: "faber_self".to_owned(),
-                    ty: Ty::Genus(genus),
+                    ty: Ty::Genus(layout),
                     constant: None,
                 },
             );

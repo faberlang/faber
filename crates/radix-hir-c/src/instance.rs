@@ -1,7 +1,8 @@
 //! Concrete applications of generic genera admitted by the C emitter.
 //!
 //! The table is built from the analyzed type arena before emission. It owns deterministic
-//! synthetic genus identities and the substitutions needed to lay out fields; unsupported,
+//! synthetic genus identities and the substitutions needed to lay out fields, plus one
+//! synthetic method identity per declared method and concrete instance. Unsupported,
 //! unresolved, size-argument, and nested generic applications are deliberately absent.
 //! This module does not mutate semantic types or infer missing arguments.
 //! WHY: C genus tags reserve sixteen payload bits, so synthetic IDs must stay in that window.
@@ -31,6 +32,8 @@ pub(crate) struct InstanceTable {
     by_key: FxHashMap<InstanceKey, DefId>,
     by_id: Vec<InstanceEntry>,
     generic_bases: FxHashMap<DefId, Vec<Symbol>>,
+    /// Per-instance copies of each declared method, by `(method, instance)`.
+    methods: FxHashMap<(DefId, DefId), DefId>,
 }
 
 impl InstanceTable {
@@ -41,6 +44,7 @@ impl InstanceTable {
     ) -> Result<Self, radix_codegen_shared::CodegenError> {
         let mut table = Self::default();
         let mut largest_real = 0;
+        let mut base_methods: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
         for item in &hir.items {
             largest_real = largest_real.max(item.def_id.0);
             if let HirItemKind::Struct(genus) = &item.kind
@@ -49,6 +53,10 @@ impl InstanceTable {
                 table.generic_bases.insert(
                     item.def_id,
                     genus.type_params.iter().map(|p| p.name).collect(),
+                );
+                base_methods.insert(
+                    item.def_id,
+                    genus.methods.iter().map(|method| method.def_id).collect(),
                 );
             }
         }
@@ -104,11 +112,36 @@ impl InstanceTable {
             table.by_key.insert(key.clone(), id);
             table.by_id.push((id, key, subst));
         }
+        // Method identities come after every layout identity, so adding a method
+        // to one base cannot renumber another base's instances.
+        for (id, key, _) in &table.by_id {
+            let Some(methods) = base_methods.get(&key.base) else {
+                continue;
+            };
+            for method in methods {
+                if next <= largest_real {
+                    return Err(not_yet("generic genus instance id space"));
+                }
+                table.methods.insert((*method, *id), DefId(next));
+                next -= 1;
+            }
+        }
         Ok(table)
     }
 
     pub(crate) fn get(&self, key: &InstanceKey) -> Option<DefId> {
         self.by_key.get(key).copied()
+    }
+    /// The substitution that produced an instance layout, by its synthetic ID.
+    pub(crate) fn subst(&self, id: DefId) -> Option<&[(Symbol, TypeId)]> {
+        self.by_id
+            .iter()
+            .find(|(found, _, _)| *found == id)
+            .map(|(_, _, subst)| subst.as_slice())
+    }
+    /// This instance's copy of `method`, or `None` for an ordinary method.
+    pub(crate) fn method(&self, method: DefId, instance: DefId) -> Option<DefId> {
+        self.methods.get(&(method, instance)).copied()
     }
     pub(crate) fn iter(&self) -> impl Iterator<Item = (DefId, &InstanceKey, &[(Symbol, TypeId)])> {
         self.by_id

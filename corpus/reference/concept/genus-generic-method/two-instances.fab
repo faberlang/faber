@@ -1,0 +1,41 @@
++++ toml
+term = "generic genus method instances"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "genus_field_decl", "functio_method_decl", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "typed_constructor", "field_list", "field_init", "field_key", "sit_decl", "incipit_stmt", "redde_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "generic"
+canonical = false
+summary = "Each method of a generic genus is emitted once per concrete instance."
+syntax = "class Pair<K, V> { fn get() → V  fn set(K next) → void }"
+related = ["generic", "genus", "functio"]
+locale = "en"
+
++++ faber
+class Pair<K, V> {
+    mut K key
+    mut V value
+
+    fn get() → V {
+        return self.value
+    }
+
+    fn set(K next) → void {
+        self.key ← next
+    }
+}
+
+main {
+    mut Pair<int, string> numbers ← Pair<int, string> { key = 1, value = "one" }
+    mut Pair<string, int> words ← Pair<string, int> { key = "two", value = 2 }
+    numbers.set(7)
+    words.set("three")
+    print numbers.key
+    print numbers.get()
+    print words.key
+    print words.get()
+}
+
++++ text stdout
+7
+one
+three
+2

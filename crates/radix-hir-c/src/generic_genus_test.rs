@@ -46,22 +46,50 @@ fn repeated_application_and_alias_argument_reuse_one_struct() {
 }
 
 #[test]
-fn generic_genus_method_refusal_has_construct_identity() {
+fn a_generic_genus_method_is_emitted_once_per_instance() {
+    let code = emitted(
+        "class Box<T> {\n    mut T value\n    fn get() → T { return self.value }\n    fn set(T next) → void { self.value ← next }\n}\nmain {\n    mut Box<int> number ← Box<int> { value = 4 }\n    mut Box<string> text ← Box<string> { value = \"x\" }\n    number.set(7)\n    text.set(\"y\")\n    print number.get()\n    print text.get()\n}",
+    );
+    // Two instances keep distinct symbols for the same declared method.
+    assert!(code.contains("g_Box_0_get"), "{code}");
+    assert!(code.contains("g_Box_1_get"), "{code}");
+    assert!(code.contains("g_Box_0_set"), "{code}");
+    assert!(code.contains("g_Box_1_set"), "{code}");
+}
+
+#[test]
+fn a_generic_genus_method_parameter_and_result_follow_the_instance() {
+    let code = emitted(
+        "class Box<T> {\n    mut T value\n    fn get() → T { return self.value }\n    fn set(T next) → void { self.value ← next }\n}\nmain {\n    mut Box<int> number ← Box<int> { value = 4 }\n    mut Box<string> text ← Box<string> { value = \"x\" }\n    print number.get()\n    print text.get()\n}",
+    );
+    // The setter's parameter and the getter's result are the instance's own class.
+    assert!(
+        code.contains("g_Box_0_set(faber_arena *faber_a, g_Box_0 *faber_self, int64_t p_next)"),
+        "{code}"
+    );
+    assert!(
+        code.contains("g_Box_1_set(faber_arena *faber_a, g_Box_1 *faber_self, const char *p_next)"),
+        "{code}"
+    );
+}
+
+#[test]
+fn an_unrecorded_nested_application_keeps_its_named_refusal() {
     let result = compile_c(
-        "generic-method.fab",
-        "+++ toml\nlocale = \"en\"\n+++ faber\nclass Box<T> {\n    mut T value\n    fn get() → T { return self.value }\n}\nmain { }\n",
+        "nested-application.fab",
+        "+++ toml\nlocale = \"en\"\n+++ faber\nclass Pair<A, B> {\n    let A a\n    let B b\n    fn flip() → Pair<B, A> { return Pair<B, A> { a = self.b, b = self.a } }\n}\nmain {\n    let Pair<int, string> pair ← Pair<int, string> { a = 1, b = \"x\" }\n    print pair.a\n}\n",
     );
     assert!(result.output.is_none());
     let diagnostic = result
         .diagnostics
         .iter()
         .find(|d| d.code == Some("CODEGEN001"))
-        .unwrap();
+        .unwrap_or_else(|| panic!("{:?}", result.diagnostics));
     assert!(
         diagnostic
             .args
             .iter()
-            .any(|arg| arg.name == "construct" && arg.value == "method of a generic genus"),
+            .any(|arg| arg.name == "construct" && arg.value == "generic genus application"),
         "{:?}",
         diagnostic.args
     );

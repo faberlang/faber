@@ -151,7 +151,19 @@ use std::fmt::Write as _;
 
 impl Emitter<'_> {
     pub(crate) fn type_view(&self) -> crate::ty::TypeView<'_> {
-        crate::ty::TypeView::new(self.types, self.instances)
+        let view = crate::ty::TypeView::new(self.types, self.instances);
+        match self.subst.as_deref() {
+            Some(subst) => view.substituted(subst),
+            None => view,
+        }
+    }
+
+    /// Install the substitution of an instance method's layout, or clear it.
+    /// The enclosing pass aborts on emission errors, so no later pass sees it.
+    pub(crate) fn enter_instance(&mut self, instance: Option<DefId>) {
+        self.subst = instance
+            .and_then(|id| self.instances.subst(id))
+            .map(<[_]>::to_vec);
     }
 }
 
@@ -653,6 +665,7 @@ impl CCodegen<'_> {
             names: &self.names,
             types,
             instances: &instances,
+            subst: None,
             scope: Namer::program_scope(),
             items_scope: Namer::program_scope(),
             locals: FxHashMap::default(),
@@ -740,6 +753,9 @@ pub(crate) struct Emitter<'a> {
     types: &'a TypeTable,
     /// Concrete generic genus applications reached in the module's type arena.
     instances: &'a instance::InstanceTable,
+    /// Substitution installed while an instance method's signature or body is
+    /// classified; `None` outside one.
+    subst: Option<Vec<(radix_lexer::Symbol, radix_types::TypeId)>>,
     /// Names claimed in the function being written; reset per function.
     scope: Namer,
     /// File-scope names: functions (`f_`) and constants (`k_`).
