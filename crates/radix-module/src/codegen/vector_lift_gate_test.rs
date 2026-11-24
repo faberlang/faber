@@ -1,7 +1,8 @@
 //! A2-LIFT G02 and the operator-consistency lift: a scalar operator against a
 //! register vector or matrix (`v * s`, `s - m`, `-v`), `÷` and `⤒ ⤓` between
 //! two registers unroll per lane in MIR, so only the MIR-backed targets
-//! execute them. Every HIR-backed source target rejects the form with the
+//! execute them. The Rust and TypeScript emitters lower the forms they own; the
+//! remaining HIR-backed source targets reject the form with the
 //! named `vector_lift_unsupported_on_target_not_yet` (or
 //! `matrix_lift_unsupported_on_target_not_yet`) diagnostic instead of printing the
 //! scalar operator between an aggregate and a number. Register with register
@@ -142,9 +143,17 @@ fn masked_issues(target: Target, body: &str) -> (Vec<String>, bool) {
 #[cfg(feature = "hir-ts")]
 #[test]
 fn typescript_rejects_register_logic_and_select_by_name() {
+    // The TypeScript emitter owns the vector logic/select policy and lowers
+    // those forms (488a0c84d2 added the shaped-lift dispatch); matrix logic and
+    // select still fail closed by name. The historical name records the
+    // matrix refusal this pin keeps.
     for (body, issue) in MASKED {
-        let (found, _) = masked_issues(Target::HirTypeScript, body);
-        assert!(found.iter().any(|found| found == issue), "`{body}`: {found:?}");
+        let (found, emitted) = masked_issues(Target::HirTypeScript, body);
+        if *issue == VECTOR_ISSUE {
+            assert!(emitted, "`{body}`: {found:?}");
+        } else {
+            assert!(found.iter().any(|found| found == issue), "`{body}`: {found:?}");
+        }
     }
 }
 
@@ -203,7 +212,8 @@ fn faber_reemission_keeps_register_logic_and_select() {
 #[test]
 fn typescript_emits_matrix_arithmetic_lifts_but_rejects_unimplemented_matrix_forms() {
     for body in LIFTED {
-        assert!(rejected_with(Target::HirTypeScript, body, VECTOR_ISSUE), "`{body}`");
+        assert!(emits_typescript(body), "vector arithmetic did not emit: `{body}`");
+        assert!(!rejected_with(Target::HirTypeScript, body, VECTOR_ISSUE), "`{body}`");
     }
     let comparisons = LIFTED_MATRIX
         .iter()

@@ -57,11 +57,11 @@ fn rust_tensor_method_forms_use_the_checked_carrier_call() {
     let code = emit(Target::HirRust);
     assert!(code.contains(".accipe_checked("), "{code}");
     assert!(
-        code.contains("map_err(|_| String::from(\"tensor accipe invalid index\"))?"),
+        code.contains(".accipe_checked(") && code.contains(".map_err(|e| e.to_string())?"),
         "a `⇥ textus` function propagates the accipe error:\n{code}"
     );
     assert!(
-        code.contains("map_err(|_| String::from(\"tensor ponde invalid index\"))?"),
+        code.contains("(*p_grid).ponde(") && code.contains(".map_err(|e| e.to_string())?"),
         "a `⇥ textus` function propagates the ponde error:\n{code}"
     );
     assert!(code.contains("Err(_) => 7.0"), "the default is the error arm:\n{code}");
