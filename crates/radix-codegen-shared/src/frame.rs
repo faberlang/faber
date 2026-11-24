@@ -177,6 +177,15 @@ pub fn scalar_switch(
     rendered
 }
 
+/// Render an unconditional WGSL-style `loop` block.
+///
+/// `body_lines` are already indented. `indent` is the indentation of the loop
+/// frame itself. The result has no final newline.
+#[must_use]
+pub fn loop_lines(body_lines: &[String], indent: &str) -> String {
+    format!("{indent}loop {{\n{}\n{indent}}}", body_lines.join("\n"))
+}
+
 /// Render a declaration, while loop, and optional post-loop output store.
 ///
 /// `declaration` is an unindented complete declaration; `body_lines` are already

@@ -1,6 +1,6 @@
 use super::{
     SwitchArmLines, SwitchArmStore, body_indent, if_else_lines, if_else_store, indexed_switch,
-    loop_control_body_lines, loop_local_assign, nested_branch_body_lines,
+    loop_control_body_lines, loop_lines, loop_local_assign, nested_branch_body_lines,
     nested_control_body_lines, scalar_loop_name, scalar_switch, value_join, value_join_name,
     while_loop,
 };
@@ -129,6 +129,12 @@ fn scalar_switch_stores_each_arm_expression() {
         scalar_switch(&cases[..1], "d", WGSL, plain_store),
         "  if ((x == 1)) {\n    out[id] = a;\n  } else {\n    out[id] = d;\n  }"
     );
+}
+
+#[test]
+fn loop_lines_frames_already_indented_body() {
+    let body = vec!["    break;".to_owned()];
+    assert_eq!(loop_lines(&body, "  "), "  loop {\n    break;\n  }");
 }
 
 #[test]
