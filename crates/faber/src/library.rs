@@ -115,7 +115,12 @@ impl LibraryAvailability {
 /// resolver. Dependency declarations and package locks are attached by package orchestration,
 /// not by this constructor. This does not snapshot or validate provider checkout contents.
 pub(crate) fn default_library_resolver() -> LibraryResolver {
-    LibraryResolver::with_optional_home(default_library_home())
+    with_embedded_norma_fallback(LibraryResolver::with_optional_home(default_library_home()))
+}
+
+/// Add the product's embedded Norma as a provider-specific secondary home.
+pub(crate) fn with_embedded_norma_fallback(resolver: LibraryResolver) -> LibraryResolver {
+    resolver.with_norma_fallback_home(embedded_library_home())
 }
 
 /// Resolve a provider-parent path, discarding provenance; `None` means no usable fallback. May

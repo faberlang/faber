@@ -51,6 +51,51 @@ fn embedded_library_home_holds_norma_when_home_unset() {
 }
 
 #[test]
+fn configured_home_falls_back_to_embedded_norma_and_shadows_it_when_present() {
+    let _guard = env_guard();
+    let _configured = ConfiguredHomeReset::clear();
+
+    let configured_home = tempfile::tempdir().expect("configured home");
+    radix::program::set_configured_library_home(Some(configured_home.path().to_path_buf()));
+    let embedded_home = embedded_library_home().expect("embedded Norma home");
+    let resolver = default_library_resolver();
+
+    for specifier in ["norma:fs", "norma:fault"] {
+        let module = resolver
+            .resolve(specifier)
+            .expect("resolve embedded Norma")
+            .expect("provider import");
+        assert_eq!(
+            module.interface_path,
+            embedded_home.join(format!(
+                "norma/src/{}.fab",
+                specifier.trim_start_matches("norma:")
+            ))
+        );
+    }
+
+    let local_fs = configured_home.path().join("norma/src/fs.fab");
+    std::fs::create_dir_all(local_fs.parent().expect("Norma source parent"))
+        .expect("create local Norma source root");
+    std::fs::write(&local_fs, "local Norma override\n").expect("write local Norma override");
+
+    let resolver = default_library_resolver();
+    let module = resolver
+        .resolve("norma:fs")
+        .expect("resolve configured Norma")
+        .expect("provider import");
+    assert_eq!(module.interface_path, local_fs);
+
+    let error = resolver
+        .resolve("norma:fault")
+        .expect_err("an existing configured Norma checkout shadows embedded modules");
+    assert!(matches!(
+        error,
+        radix::program::library::LibraryResolveError::ModuleUnknown { .. }
+    ));
+}
+
+#[test]
 fn unset_home_records_embedded_provenance() {
     let _guard = env_guard();
     let resolved = resolved_library_home().expect("embedded home");

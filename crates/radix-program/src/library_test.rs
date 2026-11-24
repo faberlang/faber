@@ -80,6 +80,38 @@ fn resolve_missing_library_home_when_no_home() {
 }
 
 #[test]
+fn norma_fallback_home_is_searched_only_for_norma() {
+    let root = temp_root("norma-fallback");
+    let primary = root.join("primary");
+    let fallback = root.join("fallback");
+    let provider = format!("fallback_probe_{}", std::process::id());
+    fs::create_dir_all(fallback.join("norma/src")).expect("create fallback norma");
+    fs::write(fallback.join("norma/src/fs.fab"), "norma fallback\n").expect("write norma");
+    fs::create_dir_all(fallback.join(&provider).join("src")).expect("create other provider");
+    fs::write(
+        fallback.join(&provider).join("src/mod.fab"),
+        "other provider\n",
+    )
+    .expect("write other provider module");
+
+    let resolver = LibraryResolver::new(&primary).with_norma_fallback_home(Some(fallback.clone()));
+    let norma = resolver
+        .resolve("norma:fs")
+        .expect("resolve Norma fallback")
+        .expect("Norma provider");
+    assert_eq!(norma.interface_path, fallback.join("norma/src/fs.fab"));
+
+    let error = resolver
+        .resolve(&format!("{provider}:mod"))
+        .expect_err("other providers must not search the Norma fallback");
+    assert!(matches!(
+        error,
+        LibraryResolveError::ProviderUnknown { provider: found, .. } if found == provider
+    ));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn resolve_unknown_provider_from_empty_home() {
     let root = temp_root("unknown-provider");
     let resolver = LibraryResolver::new(&root);

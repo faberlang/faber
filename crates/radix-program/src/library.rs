@@ -7,7 +7,7 @@
 //! outside this module.
 //!
 //! Resolution prefers caller-supplied locked roots, refuses declared-but-unlocked dependencies,
-//! then searches the configured library home followed by the source tree's `lib` directory.
+//! then searches the configured home, an optional Norma-only fallback, and the source tree's `lib`.
 //! Roots are not discovered from package-manager stores. A resolved path proves neither readable
 //! source nor successful analysis: the cache performs those later checks. Non-provider imports
 //! return `Ok(None)` so local resolution can handle them.
@@ -219,10 +219,11 @@ pub enum LibraryResolveError {
 /// Resolve library spellings using explicit lock/dependency maps and library-home layout.
 ///
 /// Locked map entries win unconditionally, even for undeclared providers or `norma`. A declared
-/// provider without a lock entry fails rather than falling back. Remaining providers search the
-/// configured home, then the in-tree `lib` home. The first provider directory wins: an invalid
-/// installation or missing module there does not retry the next home. Undeclared providers may
-/// resolve from either home; dependency declarations are not an allowlist for installed layouts.
+/// provider without a lock entry fails rather than falling back. Providers search the configured
+/// home, the optional `norma`-only fallback, then the in-tree `lib`. A provider found in the
+/// first matching home wins; an invalid installation or missing module does not retry later
+/// homes. Undeclared providers may resolve from any searched home; dependency declarations are
+/// not an allowlist for installed layouts.
 ///
 /// The product owns lock validation and resolving configured roots. This resolver does not read
 /// a lockfile or environment variables, fetch packages, or cache lookup results. Its answers also
@@ -230,8 +231,10 @@ pub enum LibraryResolveError {
 /// [`Self::resolve`] for the distinction between library errors and local-import delegation.
 #[derive(Debug, Clone)]
 pub struct LibraryResolver {
-    /// Preferred home for provider directories; `None` leaves only the source-tree fallback.
+    /// Preferred home for provider directories; `None` omits this lookup.
     library_home: Option<PathBuf>,
+    /// Secondary source for `norma`, searched after the preferred home and before the source tree.
+    norma_fallback_home: Option<PathBuf>,
     /// Authoritative provider-keyed roots; validation and path context are the caller's duty.
     locked: BTreeMap<String, LockedLibraryPackage>,
     /// Manifest pins used to reject declared-but-unlocked providers before home lookup.
@@ -247,6 +250,7 @@ impl LibraryResolver {
     pub fn new(library_home: impl Into<PathBuf>) -> Self {
         Self {
             library_home: Some(library_home.into()),
+            norma_fallback_home: None,
             locked: BTreeMap::new(),
             declared: BTreeMap::new(),
         }
@@ -254,15 +258,28 @@ impl LibraryResolver {
 
     /// Build a resolver with an optional preferred home and empty dependency/lock maps.
     ///
-    /// `None` disables only the configured-home lookup, not the build-time source-tree fallback.
+    /// `None` disables only this lookup, not the source-tree fallback or a separately set Norma
+    /// fallback.
     /// Paths are stored as supplied without I/O; the product resolves user configuration first.
     #[must_use]
     pub fn with_optional_home(library_home: Option<PathBuf>) -> Self {
         Self {
             library_home,
+            norma_fallback_home: None,
             locked: BTreeMap::new(),
             declared: BTreeMap::new(),
         }
+    }
+
+    /// Set the secondary source for built-in `norma` modules.
+    ///
+    /// It is searched only when the preferred home lacks a `norma/` provider, before the
+    /// build-time source-tree fallback. A `norma/` in the preferred home shadows this path,
+    /// including when that checkout lacks the requested module. Other providers never search it.
+    #[must_use]
+    pub fn with_norma_fallback_home(mut self, home: Option<PathBuf>) -> Self {
+        self.norma_fallback_home = home;
+        self
     }
 
     /// Replace declared dependencies and locked interface roots, retaining the selected home.
@@ -373,12 +390,18 @@ impl LibraryResolver {
             });
         }
 
-        // Search the configured home first, then the in-tree `<repo>/lib`. A
-        // provider resolves from the first home that holds `<home>/<provider>`.
+        // Search the preferred home, the configured Norma-only fallback, then the in-tree
+        // `<repo>/lib`. A provider resolves from the first home that holds `<home>/<provider>`.
         let in_tree_home = in_tree_library_home();
+        let norma_fallback_home = if provider == "norma" {
+            self.norma_fallback_home.as_ref()
+        } else {
+            None
+        };
         let found_repo = self
             .library_home
             .iter()
+            .chain(norma_fallback_home)
             .chain(in_tree_home.iter())
             .map(|home| home.join(provider))
             .find(|repo| repo.is_dir());

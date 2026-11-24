@@ -58,6 +58,57 @@ fn package_with_provider_module(root: &Path, home: &str, module: &str, function:
     root.join("src/main.fab")
 }
 
+#[test]
+fn configured_library_home_layers_embedded_norma_and_keeps_local_precedence() {
+    let work = TempDir::new("faber-libhome-embedded-norma", "dispatch");
+
+    let without_local_norma = work.join("without-local-norma");
+    write(
+        &without_local_norma.join("faber.toml"),
+        "[package]\nname = \"embedded-norma-consumer\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"vendor\"\n",
+    );
+    write(
+        &without_local_norma.join("src/main.fab"),
+        "import from \"norma:fs\" fs\nimport from \"norma:fault\" fault\n\nmain {\n}\n",
+    );
+    let output = faber()
+        .args(["check", "--no-diagnostics"])
+        .arg(&without_local_norma)
+        .current_dir(&*work)
+        .output()
+        .expect("check package using embedded Norma fallback");
+    assert!(
+        output.status.success(),
+        "configured home without norma/ must fall back to embedded Norma: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let with_local_norma = work.join("with-local-norma");
+    write(
+        &with_local_norma.join("faber.toml"),
+        "[package]\nname = \"local-norma-consumer\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"vendor\"\n",
+    );
+    write(
+        &with_local_norma.join("vendor/norma/src/fs.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → int {\n    return 1\n}\n",
+    );
+    write(
+        &with_local_norma.join("src/main.fab"),
+        "import from \"norma:fs\" fs\n\nmain {\n    print fs.marker()\n}\n",
+    );
+    let output = faber()
+        .args(["check", "--no-diagnostics"])
+        .arg(&with_local_norma)
+        .current_dir(&*work)
+        .output()
+        .expect("check package using local Norma override");
+    assert!(
+        output.status.success(),
+        "configured norma/ must take precedence over embedded Norma: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[cfg(feature = "hir-faber")]
 #[test]
 fn convert_resolves_norma_console_import_and_rechecks_output() {

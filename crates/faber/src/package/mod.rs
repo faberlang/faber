@@ -800,7 +800,7 @@ pub(crate) fn library_resolver_from_config(
     config: &radix::module::driver::Config,
 ) -> LibraryResolver {
     if let Some(path) = config.library_home.as_ref() {
-        return LibraryResolver::new(path.clone());
+        return crate::library::with_embedded_norma_fallback(LibraryResolver::new(path.clone()));
     }
     crate::library::default_library_resolver()
 }
