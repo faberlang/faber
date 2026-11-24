@@ -1,0 +1,26 @@
++++ toml
+term = "?["
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "array_literal", "call_expr", "member_suffix", "optional_suffix"]
+category = "type"
+summary = "An optional index into a lista of booleans unwraps each element through its byte cell."
+syntax = "<expression>?[<index>]"
+related = ["?[", "?(", "?."]
+locale = "en"
+
++++ faber
+# An optional index on a bool lista reads the element through the same
+# byte cell the array runtime stores, present and absent alike.
+
+main {
+    let list<bool> ∪ none flags ← [true, false]
+    print flags?[0]
+    print flags?[1]
+    let list<bool> ∪ none gone ← null
+    print gone?[0]
+}
+
++++ text stdout
+true
+false
+none
