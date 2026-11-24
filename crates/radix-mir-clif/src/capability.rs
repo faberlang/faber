@@ -1652,8 +1652,8 @@ impl MirVisitor for ClifCapability<'_> {
         // A stepped stream is lazy in the oracle: materializing it would change what the
         // program prints and hang on an unbounded producer under `break`. A producer that
         // is not provably finite and effect-free runs as a resumable producer, one `cede`
-        // per walk step, which takes only a walk whose cursor temp nothing else reads and a
-        // synchronous, infallible generator body.
+        // per walk step, which takes only a walk whose cursor temp nothing else reads and an
+        // infallible generator body.
         if let MirStatementKind::RuntimeCall { destination, call } = &statement.kind
             && let MirIntrinsic::CursorStream(stream) = &call.intrinsic
             && stream.stepped

@@ -49,7 +49,7 @@ pub(crate) const STEPPED_SHAPE_GAP: &str =
     "stepped cursor stream (requires lazy generator suspension)";
 
 /// Why a stepped stream over `callee` cannot run as a resumable producer, or `None` when its
-/// unique generator body is synchronous and infallible.
+/// unique generator body is infallible.
 #[must_use]
 pub(crate) fn stepped_producer_refusal(
     program: &MirProgram,
@@ -64,8 +64,6 @@ pub(crate) fn stepped_producer_refusal(
     };
     if !function.is_generator {
         Some("stepped cursor stream of a non-generator")
-    } else if function.is_async {
-        Some("stepped cursor stream of an async producer")
     } else if function.error_ty.is_some() {
         Some("stepped cursor stream of a failable producer")
     } else {

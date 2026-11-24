@@ -364,6 +364,26 @@ fn generator(types: &TypeTable, bounded: bool) -> MirFunction {
     }
 }
 
+/// A plain helper, `def#2`, a producer body can call: it does nothing and returns unit.
+fn helper(types: &TypeTable) -> MirFunction {
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    MirFunction {
+        id: MirFunctionId(2),
+        source: Some(DefId(2)),
+        name: None,
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: vec![block(0, Vec::new(), MirTerminatorKind::Return(None))],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    }
+}
+
 /// The consumer, the entry: `itera ex producer(args) fixum x { nota(x); si x == stop { rumpe } }`
 /// in the MIR stepped-walk shape: `Length` before each `cursor[i]` read.
 fn consumer(types: &mut TypeTable, args: Vec<MirOperand>, stop: i64) -> MirFunction {
@@ -751,6 +771,56 @@ fn infinite_producer_interleaves_with_the_walk_and_break_cancels_it() {
 }
 
 #[test]
+fn async_producer_interleaves_exactly_like_a_synchronous_one() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut types = TypeTable::new();
+    let entry = consumer(&mut types, Vec::new(), 3);
+    let mut producer = generator(&types, false);
+    producer.is_async = true;
+    // The producer body also calls a plain helper before each cede.
+    producer.blocks[1].statements.insert(
+        2,
+        statement(MirStatementKind::Call {
+            destination: None,
+            callee: MirCallee::Function(MirFunctionId(2)),
+            args: Vec::new(),
+        }),
+    );
+    let program = MirProgram {
+        functions: vec![entry, producer, helper(&types)],
+    };
+    let gaps: Vec<String> = crate::capability::classify_with_types(&program, &types)
+        .gaps()
+        .iter()
+        .map(|gap| gap.shape().to_owned())
+        .collect();
+    assert!(gaps.is_empty(), "an async producer admits: {gaps:?}");
+    let (printed, counts) = run(&program, &types);
+    // The same printed order and protocol counts as the synchronous walk above: an awaited
+    // producer is an ordinary effectful producer to the resumable lowering.
+    assert_eq!(printed, [100, 0, 101, 1, 102, 2, 103, 3]);
+    assert_eq!(counts.starts, 1);
+    assert_eq!(
+        counts.nexts, 4,
+        "one resume per walk step, none after the break"
+    );
+    assert_eq!(
+        counts.yields, 4,
+        "the producer ran no further than its fourth cede"
+    );
+    assert_eq!(
+        counts.live_finishes, 1,
+        "leaving the walk early finishes the producer it abandoned"
+    );
+    assert_eq!(
+        counts.pushes, 0,
+        "a producer's cede never reaches a collector"
+    );
+}
+
+#[test]
 fn bounded_effectful_producer_runs_to_completion_in_step() {
     let _serial = SERIAL
         .lock()
@@ -826,18 +896,6 @@ fn stepped_walk_admission_names_each_refused_shape() {
     };
     assert!(
         gaps(&program, &types).contains(&"stepped cursor stream of a failable producer".to_owned()),
-        "{:?}",
-        gaps(&program, &types)
-    );
-
-    // So is an async one.
-    let mut asynchronous = generator(&types, false);
-    asynchronous.is_async = true;
-    let program = MirProgram {
-        functions: vec![consumer(&mut types, Vec::new(), 3), asynchronous],
-    };
-    assert!(
-        gaps(&program, &types).contains(&"stepped cursor stream of an async producer".to_owned()),
         "{:?}",
         gaps(&program, &types)
     );
