@@ -130,6 +130,9 @@ mod numeric_tests;
 #[path = "kir/product_test.rs"]
 mod product_tests;
 #[cfg(test)]
+#[path = "kir/refusal_test.rs"]
+mod refusal_tests;
+#[cfg(test)]
 #[path = "kir/row_test.rs"]
 mod row_tests;
 #[cfg(test)]
@@ -141,7 +144,7 @@ const PRINTER: &str = "clif";
 /// A feature this crate will never support (language rule, target or ABI limit,
 /// or operator ruling).
 fn impossible(feature: impl Into<String>) -> PrintError {
-    PrintError::not_implemented(feature, PRINTER)
+    PrintError::unsupported(feature, PRINTER)
 }
 
 /// A valid feature this crate has not implemented yet.
@@ -151,7 +154,7 @@ fn not_yet(feature: impl Into<String>) -> PrintError {
 
 /// An internal consistency error, not a feature refusal.
 fn internal(feature: impl Into<String>) -> PrintError {
-    PrintError::not_implemented(feature, PRINTER)
+    PrintError::unsupported(feature, PRINTER)
 }
 
 /// The Cranelift KIR printer.
