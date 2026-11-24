@@ -212,7 +212,7 @@ fn metal_device_present() -> bool {
 #[test]
 fn lane_lowering_gaps_launch_through_kir_on_metal() {
     if !metal_device_present() {
-        eprintln!("no Metal device: skipped");
+        eprintln!("lane_lowering_gaps_launch_through_kir_on_metal: no Metal device: skipped");
         return;
     }
     let directory = tempfile::tempdir().expect("create package");
