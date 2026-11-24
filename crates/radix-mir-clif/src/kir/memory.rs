@@ -63,11 +63,11 @@ impl Lane<'_, '_> {
         self.fatal_if(bad, self.fatal_bounds);
         let base = if write {
             row.scratch
-        } else if self.sequential || self.own_cells.contains(place) {
-            // One sequential lane, or a lane loading a cell it stores to elsewhere: a read after a
-            // write of the same cell must see the write. The scratch is seeded whole from the
-            // snapshot, so it holds every cell's current value; a read-only row has none and
-            // keeps the snapshot.
+        } else if self.sequential || self.owns_cell(place) {
+            // One sequential lane, or a lane loading a cell it stores to itself: a read after a
+            // write of that cell must see the write. The scratch is one private copy per
+            // binding, shared by every lane of the chunk, so only a cell this lane provably
+            // stores to may read it; every other cell reads the launch snapshot.
             let zero = self.b.ins().iconst(self.pointer, 0);
             let none = self.b.ins().icmp(IntCC::Equal, row.scratch, zero);
             self.b.ins().select(none, row.read, row.scratch)

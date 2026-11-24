@@ -55,9 +55,10 @@
 //! row of a product adds four columns a step.
 //! `Math` is the host libm (`HostExact`). Cranelift never contracts
 //! `a * b + c`, so only an explicit `Fma` fuses, which satisfies both
-//! determinism modes. Loads always read the launch snapshot, so a lane does
-//! not observe its own earlier store to the same cell (the native chunk
-//! contract: reads see only the snapshot).
+//! determinism modes. A load reads the launch snapshot, except for a cell of a
+//! row this lane provably stores to itself, which reads its own private copy
+//! (see `lane::Lane::owns_cell`): the private copy is shared by every lane of a
+//! chunk, so another lane's cell always reads the snapshot.
 //!
 //! # Refused by name
 //!

@@ -13,7 +13,7 @@ use cranelift_codegen::ir::{
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{Linkage, Module};
-use radix_kir::ir::{Place, VarId};
+use radix_kir::ir::{Block as KirBlock, Expr, Place, Stmt, VarId};
 use radix_kir::param::Param;
 use radix_kir::printer::kernel_stages_only;
 use radix_kir::printer::{Binding, BindingSource, PrintError, PrintedStage};
@@ -88,13 +88,17 @@ pub(super) struct Lane<'a, 'm> {
     /// Whether the launch is one lane (a one-thread, one-group grid): the stage is a
     /// single sequential call, so a read of a write target sees the call's own earlier
     /// writes (see `cell_address`). A grid of lanes reads the launch snapshot, except for a cell
-    /// the lane itself stores to (see `own_cells`).
+    /// the lane stores to itself (see `own_cells`).
     pub sequential: bool,
-    /// The places the stage stores to. A grid lane's load of exactly such a place (the same
-    /// array and index expression) reads the write target's scratch, which the runtime seeds
-    /// whole from the snapshot, so the lane sees its own earlier writes as it does on a device
-    /// and in the oracle. Any other load still reads the launch snapshot.
+    /// The places the stage stores to, kept for their cell.
+    /// A grid lane's load reads its row's scratch only for a cell it stores to itself: the
+    /// scratch is one private copy per binding, shared by every lane of a chunk, so another
+    /// lane's write to a different cell of the same row must not be read. A load of any other
+    /// cell reads the launch snapshot, so the chunk a lane runs in never changes its result.
     pub own_cells: Vec<Place>,
+    /// The immutable `Let` bindings of the kernel body: an index spelled through one of them
+    /// names the same cell as the expression it binds.
+    pub aliases: HashMap<VarId, Expr>,
     pub locals: HashMap<VarId, Local>,
     pub breaks: Vec<Block>,
     pub bindings: Vec<Binding>,
@@ -159,30 +163,59 @@ pub(super) fn lower_stage(
     })
 }
 
-/// Every place a store in `block` (or a block nested in it) writes.
-fn stored_places(block: &radix_kir::ir::Block) -> Vec<Place> {
-    use radix_kir::ir::Stmt;
-    let mut places = Vec::new();
+/// Whether two places name a cell of the same row (its array), whatever their indices.
+fn same_row(left: &Place, right: &Place) -> bool {
+    match (left, right) {
+        (Place::Buffer { param: a, .. }, Place::Buffer { param: b, .. })
+        | (Place::Shared { array: a, .. }, Place::Shared { array: b, .. })
+        | (Place::Private { array: a, .. }, Place::Private { array: b, .. })
+        | (Place::Scratch { name: a, .. }, Place::Scratch { name: b, .. }) => a == b,
+        _ => false,
+    }
+}
+
+/// Whether `left` and `right` are the same index expression once every immutable `Let` binding
+/// is resolved: a load spelled through a bound local names the cell its store wrote.
+fn same_index(left: &Expr, right: &Expr, aliases: &HashMap<VarId, Expr>, depth: usize) -> bool {
+    if left == right {
+        return true;
+    }
+    // A `Let` cannot reference itself, so this bound only rules out a malformed body.
+    if depth == 0 {
+        return false;
+    }
+    match (left, right) {
+        (Expr::Var(id), _) if aliases.contains_key(id) => {
+            same_index(&aliases[id], right, aliases, depth - 1)
+        }
+        (_, Expr::Var(id)) if aliases.contains_key(id) => {
+            same_index(left, &aliases[id], aliases, depth - 1)
+        }
+        _ => false,
+    }
+}
+
+/// The immutable `Let` bindings of `block` and every block nested in it, plus every place its
+/// stores write.
+fn scan_body(block: &KirBlock, aliases: &mut HashMap<VarId, Expr>, cells: &mut Vec<Place>) {
     for stmt in block {
         match stmt {
-            Stmt::Store { target, .. } => {
-                if !places.contains(target) {
-                    places.push(target.clone());
-                }
+            Stmt::Let { var, value } => {
+                aliases.insert(*var, value.clone());
             }
+            Stmt::Store { target, .. } => cells.push(target.clone()),
             Stmt::If {
                 then_block,
                 else_block,
                 ..
             } => {
-                places.extend(stored_places(then_block));
-                places.extend(stored_places(else_block));
+                scan_body(then_block, aliases, cells);
+                scan_body(else_block, aliases, cells);
             }
-            Stmt::For { body, .. } | Stmt::Loop { body } => places.extend(stored_places(body)),
+            Stmt::For { body, .. } | Stmt::Loop { body } => scan_body(body, aliases, cells),
             _ => {}
         }
     }
-    places
 }
 
 /// The structural limits of the subset: no workgroup shared memory (a
@@ -226,6 +259,21 @@ fn cell_of_type(ty: &Type) -> Result<Cell, PrintError> {
     }
 }
 
+impl Lane<'_, '_> {
+    /// Whether `place` is provably one of the cells this lane stores to itself.
+    ///
+    /// The row's scratch is one private copy per binding, shared by every lane of a chunk, so a
+    /// cell only reads back the lane's own value when this lane wrote it: the load names the
+    /// same row and the same index as one of the stage's stores, once its immutable `Let`
+    /// bindings are resolved, so a store and the load that reads it back in one block agree even
+    /// when the index is spelled through a local.
+    pub(super) fn owns_cell(&self, place: &Place) -> bool {
+        self.own_cells.iter().any(|own| {
+            same_row(own, place) && same_index(own.index(), place.index(), &self.aliases, 256)
+        })
+    }
+}
+
 impl<'a, 'm> Lane<'a, 'm> {
     fn new(
         mut b: FunctionBuilder<'a>,
@@ -234,6 +282,11 @@ impl<'a, 'm> Lane<'a, 'm> {
         stage: &'a Stage,
         pointer: types::Type,
     ) -> Self {
+        let mut aliases = HashMap::new();
+        let mut own_cells = Vec::new();
+        if let Some(kernel) = stage.kernel() {
+            scan_body(&kernel.body, &mut aliases, &mut own_cells);
+        }
         let position = b.declare_var(types::I64);
         let detail = b.declare_var(types::I64);
         let advance = b.create_block();
@@ -276,10 +329,8 @@ impl<'a, 'm> Lane<'a, 'm> {
                 .all(|size| matches!(size, Size::Literal(1))),
             // `lower_stage` refuses routine stages, so this only runs for a
             // kernel stage; the default keeps a defensive caller honest.
-            own_cells: stage
-                .kernel()
-                .map(|kernel| stored_places(&kernel.body))
-                .unwrap_or_default(),
+            own_cells,
+            aliases,
             locals: HashMap::new(),
             breaks: Vec::new(),
             bindings: Vec::new(),

@@ -1470,6 +1470,70 @@ fn a_lane_reads_the_snapshot_of_a_cell_it_does_not_store_to() {
     }
 }
 
+/// A lane that stores its own cell from the cell before it does not read the store the lane
+/// before it made in the same chunk: the row's private copy is one view for the whole chunk, so
+/// only a cell the lane stores to itself may come from it. This kernel reads a cell another lane
+/// writes, so it is a race outside the oracle's contract; what a chunk must not do is change the
+/// result, and every chunking reads the launch snapshot there.
+#[test]
+fn a_lane_reads_the_snapshot_of_the_previous_cells_store() {
+    let mut k = KernelBuilder::new("shift_up");
+    k.lane_domain();
+    let t = k.buffer("t", ScalarType::F32, Access::ReadWrite);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    // Lane 0 has no previous cell; every later lane stores its own cell from the cell the lane
+    // before it stores to, which that lane has already written in this chunk.
+    k.if_then(gt(i.clone(), lit_u32(0)), |k| {
+        let previous = sub(i.clone(), lit_u32(1));
+        k.store(t.at(i.clone()), t.load(previous));
+    });
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new().with_buffer("t", f32_buffer(&[1.0, 2.0, 3.0, 4.0]));
+    for chunks in [vec![(0, 4)], vec![(0, 2), (2, 4)], vec![(0, 1), (1, 4)]] {
+        let got = native(&program, &memory, &chunks);
+        assert_eq!(
+            got.status[abi::STATUS_KIND],
+            abi::STATUS_OK,
+            "{:?}",
+            got.status
+        );
+        let t: Vec<f32> = got.buffers["t"]
+            .chunks(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(t, [1.0, 1.0, 2.0, 3.0], "{chunks:?}");
+    }
+}
+
+/// A lane reads back a cell of its own row however the load's index is spelled, not only when the
+/// two trees are identical: the load's index resolves through its bound local to the store's
+/// index, so it names the cell this lane wrote.
+#[test]
+fn a_lane_reads_back_its_row_however_the_index_is_spelled() {
+    let mut k = KernelBuilder::new("row");
+    k.lane_domain();
+    let t = k.buffer("t", ScalarType::F32, Access::ReadWrite);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let even = mul(i, lit_u32(2));
+    k.store(t.at(even.clone()), add(t.load(even.clone()), lit_f32(10.0)));
+    // The cell the store above wrote, bound to a local and loaded through its `Var` spelling.
+    let spelled = k.bind(even.clone());
+    k.store(
+        t.at(add(even, lit_u32(1))),
+        mul(t.load(spelled), lit_f32(3.0)),
+    );
+    let program = one_stage(k.finish(), grid(4));
+    let memory =
+        Memory::new().with_buffer("t", f32_buffer(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+    let got = native(&program, &memory, &whole(&program));
+    let t: Vec<f32> = got.buffers["t"]
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    assert_eq!(t, [11.0, 33.0, 13.0, 39.0, 15.0, 45.0, 17.0, 51.0]);
+}
+
 /// Two stages whose kernel names print to the same stem still get the entries the printer gave
 /// them: compiling stage `n` alone must name the entry stage `n` has in the printed program.
 #[test]
