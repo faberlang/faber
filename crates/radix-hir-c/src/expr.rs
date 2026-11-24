@@ -1901,7 +1901,7 @@ impl Emitter<'_> {
             }
             return Err(unsupported("call to a function outside the program"));
         };
-        let (name, params, pointees, omissions, ret, err, is_async) = (
+        let (name, params, pointees, omissions, ret, err, is_async, generator) = (
             function.name.clone(),
             function.params.clone(),
             function.pointee.clone(),
@@ -1909,7 +1909,11 @@ impl Emitter<'_> {
             function.ret,
             function.err,
             function.is_async,
+            function.generator,
         );
+        if generator {
+            return Err(not_yet("generator call outside for from"));
+        }
         if is_async && self.awaiting_async_function != Some(def_id) {
             return Err(not_yet("async call without await-binding"));
         }
@@ -2024,6 +2028,37 @@ impl Emitter<'_> {
         }
         self.emit_call(
             &c_name, &params, &pointees, &omissions, ret, None, None, args, None,
+        )
+    }
+
+    /// Emit the initializer call for a direct local sync-generator invocation.
+    pub(crate) fn generator_init_call(
+        &mut self,
+        def_id: DefId,
+        args: &[radix_hir::HirCallArg],
+        frame: &str,
+    ) -> Result<Operand, CodegenError> {
+        let function = self
+            .functions
+            .get(&def_id)
+            .ok_or_else(|| unsupported("generator without a collected signature"))?;
+        if !function.generator {
+            return Err(unsupported("non-generator passed to generator initializer"));
+        }
+        let name = format!("{}_init", function.name);
+        let params = function.params.clone();
+        let pointees = function.pointee.clone();
+        let omissions = function.omissions.clone();
+        self.emit_call(
+            &name,
+            &params,
+            &pointees,
+            &omissions,
+            None,
+            None,
+            Some(Operand::new(format!("&{frame}"), Value::Void)),
+            args,
+            None,
         )
     }
 

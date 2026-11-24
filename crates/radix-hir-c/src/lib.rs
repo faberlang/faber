@@ -36,6 +36,7 @@ mod enumeration;
 mod error;
 mod expr;
 mod float;
+mod generator;
 mod genus;
 mod grid;
 mod helpers;
@@ -739,6 +740,8 @@ impl CCodegen<'_> {
             cli_bindings: FxHashMap::default(),
             cli_entry_var: None,
             awaiting_async_function: None,
+            frame: None,
+            generator_frames: Vec::new(),
         }
         .program(hir)
     }
@@ -909,6 +912,10 @@ pub(crate) struct Emitter<'a> {
     cli_entry_var: Option<String>,
     /// Definition allowed while an await-binding emits its direct local finite-async call.
     awaiting_async_function: Option<DefId>,
+    /// Active sync-generator frame while a definition is lowered.
+    frame: Option<generator::GeneratorFrame>,
+    /// Completed frame typedefs, emitted before callable prototypes.
+    generator_frames: Vec<String>,
 }
 
 /// One concrete generic function instance discovered by a direct call.
@@ -1141,6 +1148,7 @@ impl Emitter<'_> {
             out.push_str(&items.constants);
             out.push('\n');
         }
+        out.push_str(&items.frames);
         let generic_prototypes = self
             .generic_instances
             .iter()

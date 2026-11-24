@@ -68,8 +68,10 @@ enum Carrier {
 /// One prepared loop axis, referring to bound/stride temporaries emitted before the nest.
 /// A missing narrow proof selects checked exact arithmetic rather than assuming a safe C step.
 struct Axis {
-    /// Private induction-variable name, distinct from the user-visible binder.
+    /// Private induction-variable expression, distinct from the user-visible binder.
     counter: String,
+    /// Declaration in ordinary mode or frame-cell expression in a generator.
+    counter_init: String,
     /// Temporary holding the first value.
     start: String,
     /// Temporary holding the far bound; `inclusive` decides whether it is visited.
@@ -109,12 +111,13 @@ impl Axis {
         };
         if self.carrier == Carrier::Magnus {
             return format!(
-                "for (faber_magnus {counter} = {start}; {up} ? \
+                "for ({counter_init} = {start}; {up} ? \
                  faber_magnus_cmp({counter}, {end}) {below} 0 : \
                  faber_magnus_cmp({counter}, {end}) {above} 0; {counter} = \
                  {up} ? faber_magnus_add(faber_a, {counter}, {step}) : \
                  faber_magnus_sub(faber_a, {counter}, {step})) {{",
                 counter = self.counter,
+                counter_init = self.counter_init,
                 start = self.start,
                 end = self.end,
                 up = self.up,
@@ -123,6 +126,7 @@ impl Axis {
         }
         let Self {
             counter,
+            counter_init,
             start,
             end,
             up,
@@ -138,18 +142,18 @@ impl Axis {
                 format!("{stride} (int64_t){step}")
             };
             return format!(
-                "for (int64_t {counter} = (int64_t){start}; {counter} {test} (int64_t){end}; {counter} {stride}) {{"
+                "for ({counter_init} = (int64_t){start}; {counter} {test} (int64_t){end}; {counter} {stride}) {{"
             );
         }
         let done = done.as_str();
         if self.native {
             return format!(
-                "for (int64_t {counter} = (int64_t){start}; !{done} && ({up} ? {counter} {below} (int64_t){end} : {counter} {above} (int64_t){end}); {counter} = faber_range_advance_i64({counter}, (int64_t){end}, (int64_t){step}, {up}, {}, &{done})) {{",
+                "for ({counter_init} = (int64_t){start}; !{done} && ({up} ? {counter} {below} (int64_t){end} : {counter} {above} (int64_t){end}); {counter} = faber_range_advance_i64({counter}, (int64_t){end}, (int64_t){step}, {up}, {}, &{done})) {{",
                 u8::from(self.boundary.inclusive()),
             );
         }
         format!(
-            "for (faber_i128 {counter} = {start}; !{done} && ({up} ? {counter} {below} {end} : {counter} {above} {end}); {counter} = faber_range_advance({counter}, {end}, {step}, {up}, {}, &{done})) {{",
+            "for ({counter_init} = {start}; !{done} && ({up} ? {counter} {below} {end} : {counter} {above} {end}); {counter} = faber_range_advance({counter}, {end}, {step}, {up}, {}, &{done})) {{",
             u8::from(self.boundary.inclusive()),
         )
     }
@@ -336,32 +340,38 @@ impl Emitter<'_> {
         };
         let n = self.temps;
         self.temps += 1;
-        let start_name = format!("faber_a{n}");
-        let end_name = format!("faber_e{n}");
+        let start_raw = format!("faber_a{n}");
+        let end_raw = format!("faber_e{n}");
         let magnus = [Some(start), Some(end), step.as_ref()]
             .into_iter()
             .flatten()
             .filter_map(|expression| expression.ty)
             .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)));
-        let start = self.range_bound(out, start, &start_name, magnus)?;
-        let end = self.range_bound(out, end, &end_name, magnus)?;
+        let start = self.range_bound(out, start, &start_raw, magnus)?;
+        let end = self.range_bound(out, end, &end_raw, magnus)?;
+        let start_name = if self.frame.is_some() {
+            format!("faber_g->{start_raw}")
+        } else {
+            start_raw
+        };
+        let end_name = if self.frame.is_some() {
+            format!("faber_g->{end_raw}")
+        } else {
+            end_raw
+        };
         let (step_text, stride, step_fits) = match step {
             Some(step) => {
-                let step_name = format!("faber_s{n}");
-                let bound = self.range_bound(out, step, &step_name, magnus)?;
+                let step_raw = format!("faber_s{n}");
+                let bound = self.range_bound(out, step, &step_raw, magnus)?;
+                let step_name = if self.frame.is_some() {
+                    format!("faber_g->{step_raw}")
+                } else {
+                    step_raw
+                };
                 if magnus {
                     self.support.need(Helper::Magnus);
                     self.support.need(Helper::Trap);
-                    self.line(
-                        out,
-                        &format!(
-                            "if (!(faber_magnus_cmp({step_name}, (faber_magnus){{0}}) > 0)) {{ {abort}; }}",
-                            abort = crate::trap::c_abort_lit(
-                                "range step must be positive",
-                                radix_runtime_contract::trap::TrapKind::ProgramLogic,
-                            ),
-                        ),
-                    );
+                    self.line(out, &format!("if (!(faber_magnus_cmp({step_name}, (faber_magnus){{0}}) > 0)) {{ {abort}; }}", abort = crate::trap::c_abort_lit("range step must be positive", radix_runtime_contract::trap::TrapKind::ProgramLogic)));
                 } else {
                     self.support.need(Helper::Trap);
                     self.line(
@@ -370,8 +380,8 @@ impl Emitter<'_> {
                             "if (!({step_name} > 0)) {{ {abort}; }}",
                             abort = crate::trap::c_abort_lit(
                                 "range step must be positive",
-                                radix_runtime_contract::trap::TrapKind::ProgramLogic,
-                            ),
+                                radix_runtime_contract::trap::TrapKind::ProgramLogic
+                            )
                         ),
                     );
                 }
@@ -379,14 +389,21 @@ impl Emitter<'_> {
             }
             None if magnus => {
                 self.support.need(Helper::Magnus);
-                let step_name = format!("faber_s{n}");
-                self.line(
-                    out,
-                    &format!(
-                        "const faber_magnus {step_name} = faber_magnus_from_u64(faber_a, UINT64_C(1));"
-                    ),
-                );
-                (step_name, Some(1), false)
+                let step_raw = format!("faber_s{n}");
+                let held = self.hold(Ty::Inf, &step_raw, true)?;
+                if self.frame.is_some() {
+                    self.line(
+                        out,
+                        &format!("{held} = faber_magnus_from_u64(faber_a, UINT64_C(1));"),
+                    );
+                } else {
+                    self.line(out, &format!("const faber_magnus {step_raw} = faber_magnus_from_u64(faber_a, UINT64_C(1));"));
+                }
+                (
+                    if self.frame.is_some() { held } else { step_raw },
+                    Some(1),
+                    false,
+                )
             }
             None => ("1".to_owned(), Some(1), true),
         };
@@ -404,35 +421,61 @@ impl Emitter<'_> {
         if native {
             self.support.need(Helper::RangeAdvanceI64);
         }
-        // The direction flag exists for a checked walk, which learns it at run
-        // time; a bounded walk settled it at emit time.
         let up = if narrow.is_some() {
             String::new()
         } else {
-            let up = format!("faber_u{n}");
-            if magnus {
-                self.support.need(Helper::Magnus);
-                self.line(
-                    out,
-                    &format!("const bool {up} = faber_magnus_cmp({start_name}, {end_name}) <= 0;"),
-                );
+            let up_raw = format!("faber_u{n}");
+            let held = self.hold(Ty::Bool, &up_raw, true)?;
+            let up_expr = if self.frame.is_some() {
+                held.clone()
             } else {
-                self.line(
-                    out,
-                    &format!("const bool {up} = {start_name} <= {end_name};"),
-                );
+                up_raw.clone()
+            };
+            let condition = if magnus {
+                self.support.need(Helper::Magnus);
+                format!("faber_magnus_cmp({start_name}, {end_name}) <= 0")
+            } else {
+                format!("{start_name} <= {end_name}")
+            };
+            if self.frame.is_some() {
+                self.line(out, &format!("{held} = {condition};"));
+            } else {
+                self.line(out, &format!("const bool {up_raw} = {condition};"));
             }
-            up
+            up_expr
         };
         let done = if narrow.is_none() && !magnus {
-            let done = format!("faber_done{n}");
-            self.line(out, &format!("bool {done} = false;"));
-            done
+            let done_raw = format!("faber_done{n}");
+            let held = self.hold(Ty::Bool, &done_raw, true)?;
+            if self.frame.is_some() {
+                self.line(out, &format!("{held} = false;"));
+                held
+            } else {
+                self.line(out, &format!("bool {done_raw} = false;"));
+                done_raw
+            }
         } else {
             String::new()
         };
+        let counter_raw = format!("faber_r{n}");
+        let counter_ty = if magnus || (narrow.is_some() || native) {
+            Some(if magnus { Ty::Inf } else { Ty::Int })
+        } else {
+            None
+        };
+        let counter_init = if let Some(ty) = counter_ty {
+            self.hold(ty, &counter_raw, true)?
+        } else {
+            self.hold_c_type("faber_i128", &counter_raw)
+        };
+        let counter = if self.frame.is_some() {
+            counter_init.clone()
+        } else {
+            counter_raw
+        };
         Ok(Axis {
-            counter: format!("faber_r{n}"),
+            counter,
+            counter_init,
             start: start_name,
             end: end_name,
             up,
@@ -465,17 +508,30 @@ impl Emitter<'_> {
         magnus: bool,
     ) -> Result<RangeBound, CodegenError> {
         let value = self.expr(expr)?;
+        let held = if magnus {
+            self.hold(Ty::Inf, name, true)?
+        } else {
+            self.hold_c_type("faber_i128", name)
+        };
         if magnus {
             if !matches!(value.value, Value::Int | Value::Exact | Value::Inf) {
                 return Err(unsupported("range bound that is not an integer"));
             }
             let text = self.magnus_value(&value);
-            self.line(out, &format!("const faber_magnus {name} = {text};"));
+            if self.frame.is_some() {
+                self.line(out, &format!("{held} = {text};"));
+            } else {
+                self.line(out, &format!("const faber_magnus {name} = {text};"));
+            }
         } else {
             if !matches!(value.value, Value::Int | Value::Exact) {
                 return Err(unsupported("range bound that is not an integer"));
             }
-            self.line(out, &format!("const faber_i128 {name} = {};", value.text));
+            if self.frame.is_some() {
+                self.line(out, &format!("{held} = {};", value.text));
+            } else {
+                self.line(out, &format!("const faber_i128 {name} = {};", value.text));
+            }
         }
         Ok(RangeBound {
             fits: !magnus && value.value == Value::Int,
@@ -506,10 +562,10 @@ impl Emitter<'_> {
         let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
         if axis.carrier == Carrier::Magnus {
             self.support.need(Helper::Magnus);
-            let declaration = self.declare(Ty::Inf, &c_name, mutable)?;
-            self.line(out, &format!("{declaration} = {} ;", axis.counter));
+            let held = self.hold(Ty::Inf, &c_name, mutable)?;
+            self.line(out, &format!("{held} = {};", axis.counter));
             return Ok(Local {
-                name: c_name,
+                name: if self.frame.is_some() { held } else { c_name },
                 ty: Ty::Inf,
                 constant: None,
             });
@@ -526,10 +582,10 @@ impl Emitter<'_> {
             self.support.need(Helper::StoreI64);
             format!("faber_store_i64({}, \"range binding\")", axis.counter)
         };
-        let declaration = self.declare(Ty::Int, &c_name, mutable)?;
-        self.line(out, &format!("{declaration} = {value};"));
+        let held = self.hold(Ty::Int, &c_name, mutable)?;
+        self.line(out, &format!("{held} = {value};"));
         Ok(Local {
-            name: c_name,
+            name: if self.frame.is_some() { held } else { c_name },
             ty: Ty::Int,
             constant: None,
         })

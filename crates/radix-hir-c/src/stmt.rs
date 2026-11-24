@@ -172,6 +172,10 @@ impl Emitter<'_> {
         match (self.returns, value) {
             (Returns::Main, None) => self.line(out, "return 0;"),
             (Returns::Void, None) => self.line(out, "return;"),
+            (Returns::Generator(_), None) => {
+                self.line(out, "faber_g->state = -1;");
+                self.line(out, "return 0;");
+            }
             (Returns::Value(class), Some(value)) => {
                 let operand = self.expr(value)?;
                 let operand = self.settle(operand, class)?;
@@ -180,7 +184,7 @@ impl Emitter<'_> {
                 }
                 self.line(out, &format!("return {};", operand.text));
             }
-            (Returns::Main | Returns::Void, Some(_)) => {
+            (Returns::Main | Returns::Void | Returns::Generator(_), Some(_)) => {
                 return Err(unsupported(
                     "return with a value from a function without one",
                 ));
@@ -278,16 +282,27 @@ impl Emitter<'_> {
             // A captured `mut` local is an arena cell, so an escaping closure keeps it
             // alive and every read and store goes through the pointer.
             let cell = self.captured_cells.contains(&local.def_id);
-            let line = if cell {
+            let held = if cell {
                 self.support.need(Helper::Arena);
                 let c_type = self
                     .c_type(class)
                     .map_err(|_| not_yet("closure capturing a mutable binding of this class"))?;
                 format!("{c_type} *{name} = faber_alloc(faber_a, sizeof *{name});")
             } else {
-                format!("{};", self.declare(class, &name, true)?)
+                self.hold(class, &name, true)?
             };
-            self.line(out, &line);
+            if cell {
+                self.line(out, &held);
+            } else if self.frame.is_none() {
+                self.line(out, &format!("{held};"));
+            }
+            let name = if cell {
+                name
+            } else if self.frame.is_some() {
+                held
+            } else {
+                name
+            };
             self.mutable_defs.insert(local.def_id);
             if cell {
                 self.ref_params.insert(local.def_id);
@@ -324,7 +339,7 @@ impl Emitter<'_> {
         let name = self.scope.claim(&prefixed_binding_name(kind, raw));
         // A captured `mut` local is an arena cell, declared and then stored through.
         let cell = local.mutable && self.captured_cells.contains(&local.def_id);
-        let line = if cell {
+        let held = if cell {
             self.support.need(Helper::Arena);
             let c_type = self
                 .c_type(class)
@@ -334,13 +349,21 @@ impl Emitter<'_> {
                 value.text
             )
         } else {
-            format!(
-                "{} = {};",
-                self.declare(class, &name, local.mutable)?,
-                value.text
-            )
+            self.hold(class, &name, local.mutable)?
+        };
+        let line = if cell {
+            held.clone()
+        } else {
+            format!("{held} = {};", value.text)
         };
         self.line(out, &line);
+        let name = if cell {
+            name
+        } else if self.frame.is_some() {
+            held
+        } else {
+            name
+        };
         if local.size == radix_hir::HirLocalSize::Runtime {
             self.support.need(Helper::Trap);
             let reason = format!("faber_size_error_{}", self.temps);
@@ -439,6 +462,7 @@ impl Emitter<'_> {
             return Ok(());
         }
         match &expr.kind {
+            HirExpressionKind::Yield(value) => self.yield_statement(out, value),
             HirExpressionKind::Scribe(kind, args) => self.print(out, *kind, args),
             HirExpressionKind::Throw(value) => self.throw(out, value),
             HirExpressionKind::Call(..)
@@ -1210,6 +1234,96 @@ impl Emitter<'_> {
         )
     }
 
+    /// Return a direct call to a local sync-generator function, if this is that call shape.
+    fn local_sync_generator_call(
+        &self,
+        expr: &HirExpression,
+    ) -> Option<(radix_hir::DefId, Vec<radix_hir::HirCallArg>)> {
+        let HirExpressionKind::Call(callee, _, args, _) = &expr.kind else {
+            return None;
+        };
+        let HirExpressionKind::Path(def_id) = &callee.kind else {
+            return None;
+        };
+        self.functions
+            .get(&def_id)
+            .is_some_and(|function| function.generator)
+            .then_some((*def_id, args.clone()))
+    }
+
+    /// Emit a stack-owned sync-generator frame and advance it once per iteration.
+    fn itera_generator(
+        &mut self,
+        out: &mut String,
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        def_id: radix_hir::DefId,
+        args: &[radix_hir::HirCallArg],
+        body: &HirBlock,
+        mutable: bool,
+        coordinates: &[(radix_hir::DefId, radix_lexer::Symbol)],
+    ) -> Result<(), CodegenError> {
+        if !coordinates.is_empty() {
+            return Err(not_yet("generator iteration with coordinates"));
+        }
+        self.called.insert(def_id);
+        let function = self
+            .functions
+            .get(&def_id)
+            .ok_or_else(|| unsupported("generator without a collected signature"))?;
+        let frame_type = format!("{}_frame", function.name);
+        let resume = format!("{}_resume", function.name);
+        let element = function
+            .ret
+            .ok_or_else(|| unsupported("generator without an element class"))?;
+        let element_type = self.c_type(element)?;
+        let Some(kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let binder = self.scope.claim(&prefixed_binding_name(kind, raw));
+        let serial = self.temps;
+        self.temps += 1;
+        let frame = format!("faber_frame{serial}");
+        let output = format!("faber_out{serial}");
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(out, &format!("{frame_type} {frame} = {{0}};"));
+        self.line(out, &format!("{element_type} {output};"));
+        let init = self.generator_init_call(def_id, args, &frame)?;
+        self.line(out, &format!("{};", init.text));
+        self.line(out, "for (;;) {");
+        self.depth += 1;
+        let arena = if self.arena { "faber_a, " } else { "" };
+        self.line(
+            out,
+            &format!("if (!{resume}({arena}&{frame}, &{output})) break;"),
+        );
+        let declaration = self.declare(element, &binder, mutable)?;
+        self.line(out, &format!("{declaration} = {output};"));
+        self.locals.insert(
+            binding,
+            Local {
+                name: binder.clone(),
+                ty: element,
+                constant: None,
+            },
+        );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
+        self.loops += 1;
+        let result = self.block(out, body);
+        self.loops -= 1;
+        result?;
+        self.depth -= 1;
+        self.line(out, "}");
+        self.depth -= 1;
+        self.line(out, "}");
+        Ok(())
+    }
+
     /// Emit a single-source list walk, or delegate map iteration before list checks.
     ///
     /// The source is held once; an optional coordinate binds the current list index.
@@ -1227,6 +1341,17 @@ impl Emitter<'_> {
         body: &HirBlock,
         mutable: bool,
     ) -> Result<(), CodegenError> {
+        if let Some((def_id, args)) = self.local_sync_generator_call(iter) {
+            return self.itera_generator(
+                out,
+                (binding, binding_name),
+                def_id,
+                &args,
+                body,
+                mutable,
+                coordinates,
+            );
+        }
         let list = self.expr(iter)?;
         if let Value::Tensor(elem) = list.value {
             return self.itera_tensor(

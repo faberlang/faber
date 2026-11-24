@@ -75,6 +75,8 @@ pub(crate) struct Function {
     /// Finite async functions use this same result ABI when an await-binding runs them to
     /// completion. The flag prevents an un-awaited call from being mistaken for its payload.
     pub(crate) is_async: bool,
+    /// Sync generators expose separate init/resume entry points rather than a C return value.
+    pub(crate) generator: bool,
 }
 
 /// What fills an argument a call leaves out, per parameter.
@@ -98,6 +100,8 @@ pub(crate) enum Returns {
     /// A function whose returns must settle to this storage class, including checked stores.
     /// This is the normal result only; the alternate-exit channel is tracked separately.
     Value(Ty),
+    /// A generator body yields this element class and returns its continuation status.
+    Generator(Ty),
 }
 
 /// One function's text before its storage class is known: whether it carries
@@ -113,6 +117,8 @@ pub(crate) struct FunctionText {
     /// Another unit imports this function: it defines with external linkage
     /// so the importer's translation unit can call it.
     exported: bool,
+    /// This entry contains paired init/resume declarations and definitions.
+    generator: bool,
 }
 
 /// A borrowed declaration or collected class-constant key used after dependency ordering.
@@ -195,8 +201,128 @@ impl HirVisitor for FunctionReferences {
 }
 
 /// Find generator-body forms whose continuation or environment is not represented by this
-/// backend yet. This scan runs before the general sync-frame refusal so unsupported forms retain
-/// their more useful construct identity.
+/// backend. This scan runs before yield-shape admission so unsupported forms retain their identity.
+fn generator_yield_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'static str> {
+    struct HasYield(bool);
+    impl HirVisitor for HasYield {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(expr.kind, HirExpressionKind::Yield(_)) {
+                self.0 = true;
+            } else {
+                walk_expr(self, expr);
+            }
+        }
+    }
+    fn has_yield(expr: &HirExpression) -> bool {
+        let mut found = HasYield(false);
+        found.visit_expr(expr);
+        found.0
+    }
+    fn statement_has_yield(statement: &radix_hir::HirStatement) -> bool {
+        let mut found = HasYield(false);
+        found.visit_stmt(statement);
+        found.0
+    }
+    fn inspect_block(block: &radix_hir::HirBlock) -> Option<&'static str> {
+        for statement in &block.statements {
+            match &statement.kind {
+                HirStatementKind::Expr(expr) => {
+                    if let Some(refusal) = inspect_expr(expr) {
+                        return Some(refusal);
+                    }
+                }
+                HirStatementKind::Local(local) if local.init.as_ref().is_some_and(has_yield) => {
+                    return Some("yield inside local binding");
+                }
+                HirStatementKind::Redde(value) if value.as_ref().is_some_and(has_yield) => {
+                    return Some("yield inside return");
+                }
+                _ if statement_has_yield(statement) => return Some("yield inside statement"),
+                _ => {}
+            }
+        }
+        if block.expr.as_ref().is_some_and(|expr| has_yield(expr)) {
+            return Some("yield inside block tail");
+        }
+        None
+    }
+    fn inspect_expr(expr: &HirExpression) -> Option<&'static str> {
+        match &expr.kind {
+            HirExpressionKind::Yield(value) => {
+                has_yield(value).then_some("yield inside yield value")
+            }
+            HirExpressionKind::Si {
+                cond,
+                then_block,
+                then_catch,
+                else_block,
+            } => {
+                let contains = has_yield(expr);
+                if !contains {
+                    return None;
+                }
+                if then_catch.is_some() {
+                    return Some("yield inside conditional with catch");
+                }
+                if has_yield(cond) {
+                    return Some("yield inside conditional condition");
+                }
+                if let Some(refusal) = inspect_block(then_block) {
+                    return Some(refusal);
+                }
+                if let Some(other) = else_block
+                    && let Some(refusal) = inspect_block(other)
+                {
+                    return Some(refusal);
+                }
+                None
+            }
+            HirExpressionKind::Dum(cond, block) => {
+                if !has_yield(expr) {
+                    return None;
+                }
+                if has_yield(cond) {
+                    return Some("yield inside while condition");
+                }
+                inspect_block(block)
+            }
+            HirExpressionKind::Loop(block) | HirExpressionKind::Block(block) => {
+                if has_yield(expr) {
+                    inspect_block(block)
+                } else {
+                    None
+                }
+            }
+            HirExpressionKind::Itera {
+                mode: HirIteraMode::Ab,
+                iter,
+                body,
+                ..
+            } if matches!(iter.kind, HirExpressionKind::Intervallum { .. }) => {
+                if !has_yield(expr) {
+                    return None;
+                }
+                if has_yield(iter) {
+                    return Some("yield inside range expression");
+                }
+                inspect_block(body)
+            }
+            other if has_yield(expr) => Some(match other {
+                HirExpressionKind::Discerne { .. } => "yield inside match",
+                HirExpressionKind::Itera { .. } | HirExpressionKind::IteraRange { .. } => {
+                    "yield inside iteration loop"
+                }
+                HirExpressionKind::Handled { .. } => "yield inside handled block",
+                HirExpressionKind::Call(..) => "yield inside call",
+                HirExpressionKind::Assign(..) => "yield inside assignment",
+                _ => "yield inside expression",
+            }),
+            _ => None,
+        }
+    }
+    body.and_then(inspect_block)
+}
+
 fn generator_body_refusal(
     body: Option<&radix_hir::HirBlock>,
     generators: &FxHashSet<DefId>,
@@ -315,6 +441,8 @@ pub(crate) struct Items {
     pub(crate) genus_order: Vec<DefId>,
     /// Module and class constant storage declarations, preceding function text.
     pub(crate) constants: String,
+    /// Generator frame typedefs, emitted before prototypes that name them.
+    pub(crate) frames: String,
     /// Assignments to module and class constants that cannot be initialized at file scope.
     /// They run in dependency order before entry, using its arena when allocation is required.
     /// Even non-allocating nonliteral expressions can take this path; module-only mode rejects it.
@@ -330,7 +458,15 @@ impl Items {
     pub(crate) fn prototypes(&self, called: &FxHashSet<DefId>) -> String {
         let mut out = String::new();
         for function in &self.functions {
-            writeln!(out, "{}{};", storage(called, function), function.prototype).ok();
+            let linkage = storage(called, function);
+            if function.generator {
+                if let Some((init, resume)) = function.prototype.split_once("\nint ") {
+                    writeln!(out, "{linkage}{init};").ok();
+                    writeln!(out, "{linkage}int {resume};").ok();
+                }
+            } else {
+                writeln!(out, "{linkage}{};", function.prototype).ok();
+            }
         }
         out
     }
@@ -340,7 +476,15 @@ impl Items {
     pub(crate) fn definitions(&self, called: &FxHashSet<DefId>) -> String {
         let mut out = String::new();
         for function in &self.functions {
-            writeln!(out, "{}{}", storage(called, function), function.definition).ok();
+            let linkage = storage(called, function);
+            if function.generator {
+                if let Some((init, resume)) = function.definition.split_once("\nint ") {
+                    writeln!(out, "{linkage}{init}").ok();
+                    writeln!(out, "{linkage}int {resume}").ok();
+                }
+            } else {
+                writeln!(out, "{linkage}{}", function.definition).ok();
+            }
         }
         out
     }
@@ -715,13 +859,16 @@ impl Emitter<'_> {
         for (def_id, function) in functions {
             let raw = self.names.resolve_symbol(function.name);
             let exported = self.exported_functions.contains(raw);
+            let definition = self.definition(def_id, function)?;
             items.functions.push(FunctionText {
                 def_id,
                 prototype: self.prototype(def_id)?,
-                definition: self.definition(def_id, function)?,
+                definition,
                 exported,
+                generator: function.is_generator,
             });
         }
+        items.frames = self.generator_frames.join("");
         Ok(items)
     }
 
@@ -897,7 +1044,7 @@ impl Emitter<'_> {
     /// parameter, including omissions and scalar-pointer posture.
     ///
     /// # Errors
-    /// Rejects generic functions and generators, async methods and failable async functions,
+    /// Rejects generic generators and unsupported generator constructs, async methods and failable async functions,
     /// graphics-stage functions, command/test functions, missing bodies or return types,
     /// unsupported parameter classes/modes, error-payload representations, and export collisions.
     ///
@@ -915,9 +1062,6 @@ impl Emitter<'_> {
         // An instance method's parameters and result are declared under that
         // instance's substitution; every other signature clears it.
         self.enter_instance(instance);
-        if !function.type_params.is_empty() && !(size_generic && all_size_params(function)) {
-            return Err(not_yet("generic function"));
-        }
         if function.is_generator {
             if function.is_async {
                 return Err(not_yet("async generator function"));
@@ -927,6 +1071,9 @@ impl Emitter<'_> {
             }
             if function.err_ty.is_some() {
                 return Err(not_yet("failable generator"));
+            }
+            if !function.type_params.is_empty() {
+                return Err(not_yet("generic generator function"));
             }
             if function
                 .params
@@ -940,9 +1087,12 @@ impl Emitter<'_> {
             {
                 return Err(not_yet(construct));
             }
-            // Keep sync generators closed until frame lowering is present. The named
-            // signature refusals above remain useful independently of that implementation.
-            return Err(not_yet("sync generator frame lowering"));
+            if let Some(construct) = generator_yield_refusal(function.body.as_ref()) {
+                return Err(not_yet(construct));
+            }
+        }
+        if !function.type_params.is_empty() && !(size_generic && all_size_params(function)) {
+            return Err(not_yet("generic function"));
         }
         if function.is_async && receiver.is_some() {
             return Err(not_yet("async method"));
@@ -1060,6 +1210,7 @@ impl Emitter<'_> {
                 receiver,
                 instance,
                 is_async: function.is_async,
+                generator: function.is_generator,
                 cli_param,
             },
         );
@@ -1145,6 +1296,37 @@ impl Emitter<'_> {
         let Some(function) = self.functions.get(&def_id) else {
             return Err(unsupported("function without a recorded signature"));
         };
+        if function.generator {
+            let frame = format!("{}_frame", function.name);
+            let element = self.c_type(
+                function
+                    .ret
+                    .ok_or_else(|| unsupported("generator without an element class"))?,
+            )?;
+            let mut init_slots = Vec::new();
+            let mut resume_slots = Vec::new();
+            if self.arena {
+                init_slots.push("faber_arena *".to_owned());
+                resume_slots.push("faber_arena *".to_owned());
+            }
+            init_slots.push(format!("{frame} *"));
+            resume_slots.push(format!("{frame} *"));
+            resume_slots.push(format!("{element} *"));
+            for (ty, pointer) in function.params.iter().zip(&function.pointee) {
+                let c = self.c_type(*ty)?;
+                init_slots.push(if *pointer { format!("{c} *") } else { c });
+            }
+            let init_params = if init_slots.is_empty() {
+                "void".to_owned()
+            } else {
+                init_slots.join(", ")
+            };
+            let resume_params = resume_slots.join(", ");
+            return Ok(format!(
+                "void {}_init({init_params})\nint {}_resume({resume_params})",
+                function.name, function.name
+            ));
+        }
         let ret = match function.ret {
             Some(ty) => self.c_type(ty)?,
             None => "void".to_owned(),
@@ -1201,7 +1383,7 @@ impl Emitter<'_> {
         let Some(signature) = self.functions.get(&def_id) else {
             return Err(unsupported("function without a recorded signature"));
         };
-        let (name, param_types, pointees, ret, err, receiver, instance, cli_param) = (
+        let (name, param_types, pointees, ret, err, receiver, instance, cli_param, generator) = (
             signature.name.clone(),
             signature.params.clone(),
             signature.pointee.clone(),
@@ -1210,7 +1392,18 @@ impl Emitter<'_> {
             signature.receiver,
             signature.instance,
             signature.cli_param.clone(),
+            signature.generator,
         );
+        if generator {
+            return self.generator_definition(
+                def_id,
+                function,
+                &name,
+                &param_types,
+                &pointees,
+                ret,
+            );
+        }
         self.enter_instance(instance);
         self.scope = Namer::program_scope();
         self.loops = 0;
@@ -1308,6 +1501,95 @@ impl Emitter<'_> {
         Ok(format!("{ret_text}{space}{name}({params}) {{\n{body}}}\n"))
     }
 
+    /// Emit a generator's frame typedef, initializer, and resumable switch body.
+    fn generator_definition(
+        &mut self,
+        def_id: DefId,
+        function: &HirFunction,
+        name: &str,
+        param_types: &[Ty],
+        pointees: &[bool],
+        ret: Option<Ty>,
+    ) -> Result<String, CodegenError> {
+        let element = ret.ok_or_else(|| unsupported("generator without an element class"))?;
+        let frame_name = format!("{name}_frame");
+        let previous = self.frame.replace(crate::generator::GeneratorFrame {
+            struct_name: frame_name.clone(),
+            fields: Vec::new(),
+            next_state: 1,
+            initializers: Vec::new(),
+        });
+        let result = (|| {
+            self.enter_instance(None);
+            self.scope = Namer::program_scope();
+            self.loops = 0;
+            self.current = Some(def_id);
+            self.returns = Returns::Generator(element);
+            let (params, _) =
+                self.definition_parameters(function, param_types, pointees, None, None)?;
+            let block = function
+                .body
+                .as_ref()
+                .ok_or_else(|| not_yet("function without a body"))?;
+            let mut body = String::new();
+            self.depth = 2;
+            self.block(&mut body, block)?;
+            self.depth = 0;
+            let frame = self
+                .frame
+                .as_ref()
+                .ok_or_else(|| unsupported("generator frame was lost"))?;
+            let mut fields = String::from("    int32_t state;\n");
+            fields.push_str(&frame.fields.join(""));
+            let typedef = format!("typedef struct {{\n{fields}}} {};\n", frame.struct_name);
+            self.generator_frames.push(typedef);
+
+            let mut init_slots = Vec::new();
+            let mut resume_slots = Vec::new();
+            if self.arena {
+                init_slots.push("faber_arena *faber_a".to_owned());
+                resume_slots.push("faber_arena *faber_a".to_owned());
+            }
+            init_slots.push(format!("{frame_name} *faber_g"));
+            resume_slots.push(format!("{frame_name} *faber_g"));
+            resume_slots.push(format!("{} *faber_out", self.c_type(element)?));
+            init_slots.extend(params.iter().skip(usize::from(self.arena)).cloned());
+            let params = if init_slots.is_empty() {
+                "void".to_owned()
+            } else {
+                init_slots.join(", ")
+            };
+            let resume_params = resume_slots.join(", ");
+            let initializers = self
+                .frame
+                .as_ref()
+                .map(|frame| frame.initializers.join(""))
+                .unwrap_or_default();
+            let mut init_body = format!("    *faber_g = ({frame_name}){{0}};\n{initializers}");
+            if self.arena && !crate::mentions_arena(&init_body) {
+                init_body.insert_str(0, "    (void)faber_a;\n");
+            }
+            let mut resume_body = String::from(
+                "    switch (faber_g->state) {\n        default: return 0;\n        case 0:;\n",
+            );
+            resume_body.push_str(&body);
+            resume_body.push_str("    }\n    faber_g->state = -1;\n    return 0;\n");
+            if self.arena && !crate::mentions_arena(&resume_body) {
+                resume_body.insert_str(0, "    (void)faber_a;\n");
+            }
+            if !crate::mentions_name(&resume_body, "faber_out") {
+                resume_body.insert_str(0, "    (void)faber_out;\n");
+            }
+            let definition = format!(
+                "void {name}_init({params}) {{\n{init_body}}}\nint {name}_resume({resume_params}) {{\n{resume_body}}}\n"
+            );
+            self.subst = None;
+            Ok(definition)
+        })();
+        self.frame = previous;
+        result
+    }
+
     /// Build `(C_parameter_declarations, names_to_check_for_unused)` for a definition.
     ///
     /// The class and pointee arrays must describe `function.params` in order, as constructed by
@@ -1368,10 +1650,22 @@ impl Emitter<'_> {
                 params.push(self.declare(ty, &c_name, true)?);
             }
             param_names.push(c_name.clone());
+            let local_name =
+                if self.frame.is_some() && !pointees.get(index).copied().unwrap_or(false) {
+                    let held = self.hold(ty, &c_name, true)?;
+                    if let Some(frame) = &mut self.frame {
+                        frame
+                            .initializers
+                            .push(format!("    faber_g->{c_name} = {c_name};\n"));
+                    }
+                    held
+                } else {
+                    c_name
+                };
             self.locals.insert(
                 param.def_id,
                 Local {
-                    name: c_name,
+                    name: local_name,
                     ty,
                     constant: None,
                 },
