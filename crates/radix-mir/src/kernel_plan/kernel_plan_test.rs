@@ -1280,6 +1280,93 @@ fn elementwise_plan_validates() {
 }
 
 #[test]
+fn runtime_copy_into_with_no_collection_op_plans_elementwise_without_a_contract() {
+    use crate::device_program_plans::resolve_subchain_plan;
+    // `o ⇇ a + b` over `[N]` axes read from `main`, with no dispatch contract.
+    let mut types = TypeTable::new();
+    let tensor = runtime_rank1_tensor_ty(&mut types, 0);
+    let local = |id: u32, mutable: bool| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty: tensor,
+        mutable,
+        span: test_span(),
+    };
+    let place = |id: u32| MirPlace::local(MirLocalId(id));
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: tensor,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: tensor,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+            MirParam {
+                local: MirLocalId(2),
+                name: None,
+                ty: tensor,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+        ],
+        locals: vec![local(0, false), local(1, false), local(2, true)],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: place(2),
+                    value: crate::MirValue {
+                        id: crate::MirValueId(0),
+                        kind: crate::MirValueKind::Binary {
+                            op: crate::MirBinOp::Add,
+                            lhs: MirOperand::Place(place(0)),
+                            rhs: MirOperand::Place(place(1)),
+                        },
+                        ty: tensor,
+                        span: test_span(),
+                    },
+                },
+                span: test_span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: test_span(),
+            },
+            span: test_span(),
+        }],
+        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: test_span(),
+    };
+    let context = MirValidationContext::new(&types);
+    assert_eq!(
+        crate::abi::collection_op_contract(&function, &context)
+            .expect("the body has no recipe contract"),
+        None
+    );
+    assert_eq!(
+        resolve_subchain_plan(&function, &function, &context)
+            .expect("a run-time copy-into body resolves"),
+        CollectionKernelPlan::Elementwise
+    );
+}
+
+#[test]
 fn lane_grid_validates_nested_workgroup_width() {
     for workgroup_x in [0, 3] {
         let plan = CollectionKernelPlan::LaneGrid {
