@@ -13,6 +13,11 @@
 //! half is pinned in `radix-mir-lower`'s `place_test`. A witness-ended cell also
 //! has no store lowering, so no host program can call a witness-ranged reader and
 //! the read never reaches a host MIR unit at all.
+//!
+//! A device kernel that walks the indexed axis carries the same proof end to end:
+//! a row loop over that axis proves `table[[row, 1]]`, while a row bounded by a
+//! different axis stays checked. Those two tests lower the concrete kernel and
+//! inspect its place projections.
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzedModule, Config, Session};
@@ -21,7 +26,7 @@ use crate::program::analyze_prepared_program_name;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirExpression, HirExpressionKind, HirId};
 use radix_mir::visit::MirVisitor;
-use radix_mir::{MirPlace, MirProjection};
+use radix_mir::{MirCollectionOp, MirIntrinsic, MirPlace, MirProjection, MirStatementKind};
 
 fn analyze(source: &str) -> AnalyzedModule {
     analyze_prepared_program_name(
@@ -87,6 +92,30 @@ fn index_projections(source: &str) -> (usize, usize) {
     (seen.checked, seen.proven)
 }
 
+/// Number of `TensorGet` runtime calls in the executable program and the
+/// generic templates lowering retained.
+fn tensor_gets(source: &str) -> usize {
+    let unit = analyze(source);
+    let lowered =
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("MIR lowering validates");
+    lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .chain(&lowered.generic_templates)
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorGet)
+            )
+        })
+        .count()
+}
+
 #[test]
 fn a_loop_bounded_list_read_lowers_as_a_proven_projection() {
     let source = r#"
@@ -149,10 +178,12 @@ main {
 }
 "#;
     assert_eq!(checker_proofs(source), vec![true]);
-    // The proof stops at the checker on this route: `fetch` is not reached from
-    // `main`, so it lowers to no body at all. The projection half for this very
-    // access is pinned in `radix-mir-lower`'s `place_test`.
+    // The proof stops at the checker on this route: the generic `fetch` body
+    // remains a template, and a host tensor coordinate read lowers through
+    // `TensorGet`, which carries no index projection. The projection half for
+    // this very access is pinned in `radix-mir-lower`'s `place_test`.
     assert_eq!(index_projections(source), (0, 0));
+    assert_eq!(tensor_gets(source), 1);
 }
 
 #[test]
@@ -195,6 +226,7 @@ main {
 "#;
     assert_eq!(checker_proofs(source), vec![false]);
     assert_eq!(index_projections(source), (0, 0));
+    assert_eq!(tensor_gets(source), 1);
 }
 
 #[test]
@@ -215,5 +247,59 @@ main {
     print grow(mut xs, 1)
 }
 "#;
+    assert_eq!(index_projections(source), (1, 1));
+}
+
+#[test]
+fn a_device_fetch_ending_at_the_indexed_axis_lowers_as_a_proven_projection() {
+    let source = r#"
+@ kernel
+@ public
+fn fetch<size A>(tensor<f32, [A, 16]> table, mut tensor<f32, [A, 16]> out) → void {
+    for range 0 ‥ A let row {
+        for range 0 ‥ 16 let col {
+            out[[row, col]] ← table[[row, 1]]
+        }
+    }
+}
+
+main {
+    let tensor<f32, [4, 16]> table ← empty
+    mut tensor<f32, [4, 16]> out ← empty
+    fetch(table, mut out)
+    print out[[0, 0]]
+}
+"#;
+    // Source order: the kernel's write, its read, then `main`'s host read.
+    assert_eq!(checker_proofs(source), vec![true, true, false]);
+    // The row loop ends at the tensor's row axis, so both the read and the write
+    // carry the checker proof into the device place projections.
+    assert_eq!(index_projections(source), (0, 2));
+}
+
+#[test]
+fn a_device_fetch_ending_at_another_axis_lowers_as_a_checked_projection() {
+    let source = r#"
+@ kernel
+@ public
+fn fetch<size B, size A>(tensor<f32, [A, 16]> table, mut tensor<f32, [B, 16]> out) → void {
+    for range 0 ‥ B let row {
+        for range 0 ‥ 16 let col {
+            out[[row, col]] ← table[[row, 1]]
+        }
+    }
+}
+
+main {
+    let tensor<f32, [4, 16]> table ← empty
+    mut tensor<f32, [8, 16]> out ← empty
+    fetch(table, mut out)
+    print out[[0, 0]]
+}
+"#;
+    // Source order: the kernel's write, its read, then `main`'s host read.
+    assert_eq!(checker_proofs(source), vec![true, false, false]);
+    // The read ends at `B` while `table`'s row axis is `A`, so it stays a checked
+    // `Index`; the write still ends at its own axis and stays proven.
     assert_eq!(index_projections(source), (1, 1));
 }
