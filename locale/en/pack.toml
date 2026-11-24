@@ -655,6 +655,10 @@ help = "repair the source re-emission issue before formatting or conversion"
 message = "cycle in C constant initialization: {cycle}"
 help = "break the cycle so each constant is initialized after the constants it reads"
 
+[diagnostics.CODEGEN001.issues.mir_wasm_read_all_unsupported_not_yet]
+message = "the WebAssembly target has no host row for reading all of stdin"
+help = "read one line at a time, or run the program with a target that has a stdin read-all row"
+
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
 help = "fix the lexer error first; parsing continues from clean tokens"
