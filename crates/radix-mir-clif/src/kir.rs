@@ -144,17 +144,17 @@ const PRINTER: &str = "clif";
 /// A feature this crate will never support (language rule, target or ABI limit,
 /// or operator ruling).
 fn impossible(feature: impl Into<String>) -> PrintError {
-    PrintError::unsupported(feature, PRINTER)
+    PrintError::impossible(feature, PRINTER)
 }
 
 /// A valid feature this crate has not implemented yet.
 fn not_yet(feature: impl Into<String>) -> PrintError {
-    PrintError::not_implemented(feature, PRINTER)
+    PrintError::not_yet(feature, PRINTER)
 }
 
 /// An internal consistency error, not a feature refusal.
 fn internal(feature: impl Into<String>) -> PrintError {
-    PrintError::unsupported(feature, PRINTER)
+    PrintError::internal(feature, PRINTER)
 }
 
 /// The Cranelift KIR printer.
