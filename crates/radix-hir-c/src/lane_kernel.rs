@@ -1,10 +1,10 @@
 //! Lane kernels lowered onto the host chunk pool (`runtime/c/faber_lane_launch.h`).
 //!
 //! Admission is deliberately narrower than ordinary host emission: the kernel body is exactly one
-//! lane loop over a tensor parameter, and the lane body may hold only scalar locals, structured
-//! `if`/`while` control flow, stores to mutable tensor parameters, reads from tensor parameters,
-//! static-text throws, and calls to verified scalar helpers. Everything else keeps a named refusal.
-//! Lowering emits one context typedef with the tensor handles, one chunk callback that walks its lane
+//! lane loop over a tensor parameter, and the lane body may hold scalar or arena-owned text locals,
+//! structured `if`/`while` control flow, stores to mutable tensor parameters, reads from tensor
+//! parameters, computed text throws, and calls to verified scalar helpers. Everything else keeps a
+//! named refusal. Lowering emits one context typedef with the tensor handles, one chunk callback that walks its lane
 //! range in row-major order and logs element stores, and a launch call in the kernel's own C
 //! function. Reads stay on the untouched storage, which is the launch-start snapshot, because
 //! nothing publishes until after the join.
@@ -34,10 +34,6 @@ pub(crate) const GRID_PLAN_REFUSAL: &str =
 pub(crate) const LANE_STATEMENTS_REFUSAL: &str = "lane kernel statements around the lane loop";
 /// Named refusal: a lane fault needs a failable kernel channel.
 pub(crate) const LANE_FAULT_REFUSAL: &str = "lane kernel fault channel";
-/// Named refusal: a lane fault payload must not allocate in the chunk callback.
-pub(crate) const LANE_FAULT_ALLOCATION_REFUSAL: &str = "lane kernel fault payload allocation";
-/// Named refusal: a lane body that allocates cannot run inside a launch chunk.
-pub(crate) const LANE_ALLOCATION_REFUSAL: &str = "lane kernel allocation";
 /// Named refusal: a scan needs cross-lane ordering the chunk pool does not carry yet.
 pub(crate) const LANE_SCAN_REFUSAL: &str = "lane kernel scan";
 /// Named refusal: a throw raises a fault the launch cannot record yet.
@@ -63,12 +59,12 @@ pub(crate) const LANE_CAPTURE_REFUSAL: &str = "lane kernel capture without a by-
 /// Named refusal: a parameter outside tensors and by-value scalars.
 pub(crate) const LANE_PARAMETER_REFUSAL: &str =
     "lane kernel parameter outside a tensor or scalar carrier";
-/// Named refusal: a local without a non-allocating scalar carrier.
+/// Named refusal: a local without a supported scalar or text carrier.
 pub(crate) const LANE_LOCAL_REFUSAL: &str =
-    "lane kernel local without a non-allocating scalar carrier";
+    "lane kernel local without a supported scalar or text carrier";
 /// Named refusal: the source tensor's element family has no verified lane carrier.
 pub(crate) const LANE_SOURCE_ELEMENT_REFUSAL: &str = "lane kernel source outside a numeric tensor";
-/// Named refusal: any other construct outside the verified scalar store subset.
+/// Named refusal: any other construct outside the verified scalar/text store subset.
 pub(crate) const LANE_BODY_REFUSAL: &str = "lane kernel body outside the scalar subset";
 
 /// The verified shape of one lane kernel: the sole lane loop of the kernel body.
@@ -143,6 +139,11 @@ fn scalar_carrier(class: Ty) -> bool {
         class,
         Ty::Float | Ty::Float32 | Ty::Int | Ty::Sized(_) | Ty::Bool
     )
+}
+
+/// Lane locals may also hold arena-owned text produced by the worker's child arena.
+fn lane_local_carrier(class: Ty) -> bool {
+    scalar_carrier(class) || class == Ty::Text
 }
 
 /// Facts about one lane body: the scalar locals it declares and the first construct
@@ -262,13 +263,13 @@ impl HirVisitor for LaneFacts<'_> {
                 HirLiteral::Int(_)
                 | HirLiteral::Float(_)
                 | HirLiteral::FloatText { .. }
-                | HirLiteral::Bool(_),
+                | HirLiteral::Bool(_)
+                | HirLiteral::String(_),
             ) => {}
             E::Binary(..) | E::Unary(..) => {
-                // Only scalar arithmetic has a verified non-allocating carrier; text or
-                // collection operators would allocate inside a launch chunk.
+                // Scalar arithmetic and text concatenation have worker-local carriers.
                 match expr.ty.map(|ty| classify(self.types, ty)) {
-                    Some(Ok(class)) if scalar_carrier(class) => {}
+                    Some(Ok(class)) if lane_local_carrier(class) => {}
                     _ => self.refuse(LANE_BODY_REFUSAL),
                 }
             }
@@ -308,10 +309,7 @@ impl HirVisitor for LaneFacts<'_> {
                     self.refuse(LANE_THROW_REFUSAL);
                     return;
                 }
-                if !matches!(&payload.kind, E::Literal(HirLiteral::String(_))) {
-                    self.refuse(LANE_FAULT_ALLOCATION_REFUSAL);
-                    return;
-                }
+                self.visit_expr(payload);
                 return;
             }
             E::Call(callee, type_args, args, arm) => {
@@ -357,16 +355,10 @@ impl HirVisitor for LaneFacts<'_> {
                 return;
             }
             E::Conversio { .. } => {
-                // A scalar destination is a non-allocating carrier (its failable routes end
-                // the program by trap, as they do outside a launch); any wider destination —
-                // text, vector, list — allocates inside a launch chunk. The payload decides
-                // its own arm once the destination is scalar.
+                // Scalar destinations keep the checked-conversion routes; text may allocate
+                // through this worker's arena. The payload decides its own arm afterwards.
                 match expr.ty.map(|ty| classify(self.types, ty)) {
-                    Some(Ok(class)) if scalar_carrier(class) => {}
-                    Some(Ok(_)) => {
-                        self.refuse(LANE_ALLOCATION_REFUSAL);
-                        return;
-                    }
+                    Some(Ok(class)) if lane_local_carrier(class) => {}
                     _ => {
                         self.refuse(LANE_BODY_REFUSAL);
                         return;
@@ -381,14 +373,23 @@ impl HirVisitor for LaneFacts<'_> {
                 self.refuse(LANE_NESTED_LOOP_REFUSAL);
                 return;
             }
+            E::Scriptum(..) => {
+                if !expr
+                    .ty
+                    .map(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Text))
+                    .unwrap_or(false)
+                {
+                    self.refuse(LANE_BODY_REFUSAL);
+                    return;
+                }
+            }
             E::Array(_)
             | E::Tuple(..)
             | E::Struct(..)
             | E::Vacua
-            | E::Scriptum(..)
             | E::Scribe(..)
             | E::Clausura(..) => {
-                self.refuse(LANE_ALLOCATION_REFUSAL);
+                self.refuse(LANE_BODY_REFUSAL);
                 return;
             }
             _ => {
@@ -456,7 +457,7 @@ impl HirVisitor for ScalarHelperFacts<'_> {
             E::Binary(..) | E::Unary(..) => {
                 if !expr
                     .ty
-                    .map(|ty| classify(self.types, ty).is_ok_and(scalar_carrier))
+                    .map(|ty| classify(self.types, ty).is_ok_and(lane_local_carrier))
                     .unwrap_or(false)
                 {
                     self.reason = Some(LANE_BODY_REFUSAL);
@@ -467,19 +468,14 @@ impl HirVisitor for ScalarHelperFacts<'_> {
             E::Si {
                 then_catch: None, ..
             } => {}
-            E::Throw(payload) => {
-                if !matches!(&payload.kind, E::Literal(HirLiteral::String(_))) {
-                    self.reason = Some(LANE_FAULT_ALLOCATION_REFUSAL);
-                    return;
-                }
-            }
+            E::Throw(_) => {}
             E::Conversio { .. } => {
                 if !expr
                     .ty
-                    .map(|ty| classify(self.types, ty).is_ok_and(scalar_carrier))
+                    .map(|ty| classify(self.types, ty).is_ok_and(lane_local_carrier))
                     .unwrap_or(false)
                 {
-                    self.reason = Some(LANE_ALLOCATION_REFUSAL);
+                    self.reason = Some(LANE_BODY_REFUSAL);
                     return;
                 }
             }
@@ -495,14 +491,23 @@ impl HirVisitor for ScalarHelperFacts<'_> {
                 self.reason = Some(LANE_NESTED_LOOP_REFUSAL);
                 return;
             }
+            E::Scriptum(..) => {
+                if !expr
+                    .ty
+                    .map(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Text))
+                    .unwrap_or(false)
+                {
+                    self.reason = Some(LANE_BODY_REFUSAL);
+                    return;
+                }
+            }
             E::Array(_)
             | E::Tuple(..)
             | E::Struct(..)
             | E::Vacua
-            | E::Scriptum(..)
             | E::Scribe(..)
             | E::Clausura(..) => {
-                self.reason = Some(LANE_ALLOCATION_REFUSAL);
+                self.reason = Some(LANE_BODY_REFUSAL);
                 return;
             }
             E::Call(..) | E::MethodCall(..) => {
@@ -550,7 +555,7 @@ pub(crate) fn scalar_helper_plan(
         return Ok(false);
     }
     for ty in facts.local_types {
-        if !scalar_carrier(classify(emitter.type_view(), ty)?) {
+        if !lane_local_carrier(classify(emitter.type_view(), ty)?) {
             return Ok(false);
         }
     }
@@ -611,7 +616,7 @@ pub(crate) fn lane_launch_plan(
 
 impl Emitter<'_> {
     /// Return the named refusal for a lane kernel body, or `None` when the body stays inside
-    /// the verified subset: scalar locals, `if`/`while`, tensor-parameter stores and reads.
+    /// the verified subset: scalar/text locals, `if`/`while`, tensor-parameter stores and reads.
     pub(crate) fn lane_body_refusal(
         &self,
         shape: &LaneShape<'_>,
@@ -637,7 +642,7 @@ impl Emitter<'_> {
             return Ok(Some(reason));
         }
         for ty in &facts.local_types {
-            if !scalar_carrier(classify(self.type_view(), *ty)?) {
+            if !lane_local_carrier(classify(self.type_view(), *ty)?) {
                 return Ok(Some(LANE_LOCAL_REFUSAL));
             }
         }
@@ -674,11 +679,6 @@ impl Emitter<'_> {
         // writes name their mutable destination by launch-local ordinal, counting from 0.
         let mut context_decl = format!("typedef struct {context_name} {{\n");
         let mut initializers = Vec::new();
-        // Helper signatures keep the program-wide arena ABI inside this separate callback.
-        if self.arena {
-            context_decl.push_str("    faber_arena *arena;\n");
-            initializers.push("faber_a".to_owned());
-        }
         let mut writes: Vec<(DefId, u32)> = Vec::new();
         let mut next_ordinal = 0u32;
         for param in &function.params {
@@ -763,13 +763,9 @@ impl Emitter<'_> {
             );
         }
 
-        let arena = if self.arena {
-            "    faber_arena *faber_a = ctx->arena;\n"
-        } else {
-            ""
-        };
+        let arena = "    faber_arena *faber_a = arena;\n    (void)faber_a;\n";
         let mut helper = format!(
-            "static int {chunk_name}(void *opaque, size_t lo, size_t hi, faber_lane_log *log, size_t *fault_lane, void **fault_error) {{\n    const {context_name} *ctx = opaque;\n    (void)ctx;\n    (void)fault_lane;\n    (void)fault_error;\n{arena}"
+            "static int {chunk_name}(void *opaque, faber_arena *arena, size_t lo, size_t hi, faber_lane_log *log, size_t *fault_lane, void **fault_error) {{\n    const {context_name} *ctx = opaque;\n    (void)ctx;\n    (void)fault_lane;\n    (void)fault_error;\n{arena}"
         );
         if writes.is_empty() {
             helper.push_str("    (void)log;\n");
@@ -869,6 +865,7 @@ impl Emitter<'_> {
         // buffer table, and dispatches the lane range over the worker policy.
         let fault_lane = format!("faber_lane_fault_{id}");
         let fault_error = format!("faber_lane_fault_error_{id}");
+        let root_arena = if self.arena { "faber_a" } else { "NULL" };
         self.line(
             out,
             &format!(
@@ -880,7 +877,7 @@ impl Emitter<'_> {
         self.line(out, &format!("void *{fault_error};"));
         if writes.is_empty() {
             let launch = format!(
-                "faber_lane_launch(faber_tensor_{marker}_length({ctx_local}.{source_field}), faber_generated_worker_count(), &{ctx_local}, {chunk_name}, NULL, 0, &{fault_lane}, &{fault_error})"
+                "faber_lane_launch(faber_tensor_{marker}_length({ctx_local}.{source_field}), faber_generated_worker_count(), &{ctx_local}, {root_arena}, {chunk_name}, NULL, 0, &{fault_lane}, &{fault_error})"
             );
             if function.err_ty.is_some() {
                 self.line(
@@ -905,7 +902,7 @@ impl Emitter<'_> {
                 ),
             );
             let launch = format!(
-                "faber_lane_launch(faber_tensor_{marker}_length({ctx_local}.{source_field}), faber_generated_worker_count(), &{ctx_local}, {chunk_name}, faber_lane_buffers_{id}, {}, &{fault_lane}, &{fault_error})",
+                "faber_lane_launch(faber_tensor_{marker}_length({ctx_local}.{source_field}), faber_generated_worker_count(), &{ctx_local}, {root_arena}, {chunk_name}, faber_lane_buffers_{id}, {}, &{fault_lane}, &{fault_error})",
                 writes.len()
             );
             if function.err_ty.is_some() {

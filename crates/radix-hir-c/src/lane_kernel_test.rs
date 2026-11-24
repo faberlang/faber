@@ -5,8 +5,7 @@
 //! counts 1, 2 and 7. Refusal tests pin the named not-yet reasons by diagnostic identity.
 
 use crate::lane_kernel::{
-    LANE_ALLOCATION_REFUSAL, LANE_FAULT_ALLOCATION_REFUSAL, LANE_NESTED_LOOP_REFUSAL,
-    LANE_STATEMENTS_REFUSAL, LANE_WINDOW_REFUSAL,
+    LANE_BODY_REFUSAL, LANE_NESTED_LOOP_REFUSAL, LANE_STATEMENTS_REFUSAL, LANE_WINDOW_REFUSAL,
 };
 use crate::test_support::{emitted, inline, program, rejected, run_c_with_worker_count};
 use radix_codegen_shared::HostWorkerCount;
@@ -16,6 +15,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_STRICT_COMPILE: AtomicUsize = AtomicUsize::new(0);
+static NEXT_SANITIZED_RUN: AtomicUsize = AtomicUsize::new(0);
 
 /// Compile generated C under the strict warning set of the repo's C build recipe
 /// (`-Wall -Wextra -Werror -Wno-unused-variable`), asserting it builds.
@@ -59,6 +59,58 @@ fn strict_compile_succeeds(name: &str, code: &str) {
         build.status.success(),
         "strict compilation of {name} failed:\n{stderr}"
     );
+}
+
+fn run_sanitized_with_worker_count(body: &str, workers: HostWorkerCount) -> String {
+    let sequence = NEXT_SANITIZED_RUN.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!(
+        "radix-hir-c-sanitized-{}-{sequence}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).expect("create sanitized-run directory");
+    let source = directory.join("main.c");
+    let artifact = directory.join("main");
+    let code = crate::with_host_worker_count(program("lane-fault.fab", &inline(body)), workers);
+    std::fs::write(&source, code).expect("write sanitized-run source");
+    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/c");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let build = Command::new(compiler)
+        .args([
+            "-std=c11",
+            "-pedantic",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-variable",
+            "-fsanitize=undefined,address",
+            "-fno-sanitize-recover=all",
+            "-pthread",
+        ])
+        .arg("-I")
+        .arg(&runtime)
+        .arg(&source)
+        .arg("-lm")
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .expect("run C compiler for sanitized lane program");
+    assert!(
+        build.status.success(),
+        "sanitized lane program compilation failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(artifact)
+        .env("ASAN_OPTIONS", "detect_leaks=0")
+        .output()
+        .expect("run sanitized lane program");
+    let _ = std::fs::remove_dir_all(&directory);
+    assert!(
+        run.status.success(),
+        "sanitized lane program failed with {}:\n{}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    String::from_utf8(run.stdout).expect("sanitized lane stdout is UTF-8")
 }
 
 fn workers(count: u32) -> HostWorkerCount {
@@ -314,21 +366,34 @@ main {
 }
 
 #[test]
-fn a_dynamic_lane_fault_payload_keeps_the_allocation_refusal() {
-    assert_eq!(
-        rejected(
-            r#"
-kernel throwing(tensor<i32, [4]> src, mut tensor<i32, [4]> out) → void ⇥ string {
+fn allocating_lane_fault_text_survives_at_fixed_1_2_and_7_under_sanitizers() {
+    let source = r#"
+@ public
+kernel report(int lane) → int ⇥ string {
+    if lane ≡ 2 { throw "helper fault at lane " + (lane ↦ string) }
+    return lane
+}
+@ public
+kernel throwing(tensor<i32, [16]> src) → void ⇥ string {
     for from src at [i] thread lane let v {
-        out[[i]] ← v
-        if i ≡ 1 { throw "prefix " + "allocation" }
+        let int reported ← report(i)
+        if i ≡ 9 { throw "body fault at lane " + (i ↦ string) }
     }
 }
-main { }
-"#
-        ),
-        LANE_FAULT_ALLOCATION_REFUSAL
-    );
+main {
+    mut tensor<i32, [16]> src ← ti32[16] {}
+    for range 0 ‥ 16 let i { src[[i]] ← i }
+    do all { throwing(src) }
+    catch err { print err }
+}
+"#;
+    for count in [1, 2, 7] {
+        assert_eq!(
+            run_sanitized_with_worker_count(source, workers(count)),
+            "helper fault at lane 2\n",
+            "allocated lowest-lane fault text with {count} workers"
+        );
+    }
 }
 
 #[test]
@@ -371,7 +436,7 @@ kernel allocating(mut tensor<f32, [4]> out) → void {
 main { }
 "#
         ),
-        LANE_ALLOCATION_REFUSAL
+        LANE_BODY_REFUSAL
     );
     assert_eq!(
         rejected(

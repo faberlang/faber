@@ -100,10 +100,11 @@ static void chunk_ranges_match_the_rust_table(void) {
 }
 
 /* Same-chunk overlap: the chunk writes index 0 twice, last write wins. */
-static int same_chunk_overlap(void *context, size_t lo, size_t hi,
-                              faber_lane_log *log, size_t *fault_lane,
-                              void **fault_error) {
+static int same_chunk_overlap(void *context, faber_arena *arena, size_t lo,
+                              size_t hi, faber_lane_log *log,
+                              size_t *fault_lane, void **fault_error) {
     (void)context;
+    (void)arena;
     (void)lo;
     (void)hi;
     (void)fault_lane;
@@ -124,7 +125,7 @@ static void same_chunk_overlap_publishes_the_last_write(void) {
     buffers[0] = data;
     assert(faber_lane_chunk_range(1, 1, 0, &lo, &hi) == 1);
     assert(lo == 0 && hi == 1);
-    assert(faber_lane_launch(1, 1, NULL, same_chunk_overlap, buffers, 1,
+    assert(faber_lane_launch(1, 1, NULL, NULL, same_chunk_overlap, buffers, 1,
                              &fault_lane, &fault_error) == 0);
     assert(memcmp(data, "bbaa", 4) == 0);
     assert(data[4] == 'x');
@@ -132,10 +133,11 @@ static void same_chunk_overlap_publishes_the_last_write(void) {
 }
 
 /* Cross-chunk overlap: two chunks write bytes 0..4 of buffer 0. */
-static int cross_chunk_overlap(void *context, size_t lo, size_t hi,
-                               faber_lane_log *log, size_t *fault_lane,
-                               void **fault_error) {
+static int cross_chunk_overlap(void *context, faber_arena *arena, size_t lo,
+                               size_t hi, faber_lane_log *log,
+                               size_t *fault_lane, void **fault_error) {
     (void)context;
+    (void)arena;
     (void)lo;
     (void)hi;
     (void)fault_lane;
@@ -154,7 +156,7 @@ static void cross_chunk_overlap_traps(void) {
     assert(faber_lane_chunk_count(2, 1) == 2);
     trapped_expected = true;
     if (setjmp(trapped) == 0) {
-        (void)faber_lane_launch(2, 1, NULL, cross_chunk_overlap, buffers, 1,
+        (void)faber_lane_launch(2, 1, NULL, NULL, cross_chunk_overlap, buffers, 1,
                                 &fault_lane, &fault_error);
         assert(false);
     }
@@ -167,11 +169,12 @@ static void cross_chunk_overlap_traps(void) {
 }
 
 /* A fault prefix: chunk 1 stops after its write, chunks 2 and 3 complete. */
-static int fault_prefix(void *context, size_t lo, size_t hi,
-                        faber_lane_log *log, size_t *fault_lane,
+static int fault_prefix(void *context, faber_arena *arena, size_t lo,
+                        size_t hi, faber_lane_log *log, size_t *fault_lane,
                         void **fault_error) {
     size_t lane = lo;
     char text[4] = {'a', 'a', 'a', 'a'};
+    (void)arena;
     assert(hi == lo + 1);
     text[0] = (char)('a' + lane);
     faber_lane_log_write(log, 0, lane, 1, text);
@@ -192,7 +195,7 @@ static void fault_prefix_keeps_chunks_through_the_fault(void) {
 
     buffers[0] = data;
     assert(faber_lane_chunk_count(4, 1) == 4);
-    assert(faber_lane_launch(4, 1, &marker, fault_prefix, buffers, 1,
+    assert(faber_lane_launch(4, 1, &marker, NULL, fault_prefix, buffers, 1,
                              &fault_lane, &fault_error) != 0);
     assert(fault_lane == 1);
     assert(fault_error == &marker);
@@ -209,12 +212,13 @@ static atomic_int order_next;
 static atomic_int order_done;
 static size_t order_sequence[2];
 
-static int publish_order(void *context, size_t lo, size_t hi,
-                         faber_lane_log *log, size_t *fault_lane,
+static int publish_order(void *context, faber_arena *arena, size_t lo,
+                         size_t hi, faber_lane_log *log, size_t *fault_lane,
                          void **fault_error) {
     size_t chunk = lo;
     size_t slot;
     (void)context;
+    (void)arena;
     (void)hi;
     (void)fault_lane;
     (void)fault_error;
@@ -250,12 +254,46 @@ static void publication_follows_chunk_order_not_thread_order(void) {
     atomic_init(&order_done, 0);
     /* Two chunks, two workers: chunk 0 can wait for chunk 1. */
     assert(faber_lane_chunk_count(2, 2) == 2);
-    assert(faber_lane_launch(2, 2, NULL, publish_order, buffers, 2,
+    assert(faber_lane_launch(2, 2, NULL, NULL, publish_order, buffers, 2,
                              &fault_lane, &fault_error) == 0);
     assert(order_sequence[0] == 1);
     assert(order_sequence[1] == 0);
     /* Chunk 1's write published last, so chunk order wins over thread order. */
     assert(memcmp(shared, "BBBB", 4) == 0);
+    assert(fault_error == NULL);
+}
+
+static int worker_arena_text(void *context, faber_arena *arena, size_t lo,
+                             size_t hi, faber_lane_log *log,
+                             size_t *fault_lane, void **fault_error) {
+    char **texts = context;
+    size_t lane;
+    (void)log;
+    (void)fault_lane;
+    (void)fault_error;
+    for (lane = lo; lane < hi; lane++) {
+        texts[lane] = faber_alloc(arena, 32);
+        (void)snprintf((char *)texts[lane], 32, "lane %zu", lane);
+    }
+    return 0;
+}
+
+static void worker_arena_text_survives_join_and_splice(void) {
+    enum { LANES = 37 };
+    faber_arena root = {0};
+    char *texts[LANES] = {0};
+    size_t fault_lane = SIZE_MAX;
+    void *fault_error = (void *)1;
+    size_t lane;
+
+    assert(faber_lane_launch(LANES, 7, texts, &root, worker_arena_text, NULL, 0,
+                             &fault_lane, &fault_error) == 0);
+    assert(root.head != NULL);
+    for (lane = 0; lane < LANES; lane++) {
+        char expected[32];
+        (void)snprintf(expected, sizeof expected, "lane %zu", lane);
+        assert(strcmp(texts[lane], expected) == 0);
+    }
     assert(fault_error == NULL);
 }
 
@@ -265,5 +303,6 @@ int main(void) {
     cross_chunk_overlap_traps();
     fault_prefix_keeps_chunks_through_the_fault();
     publication_follows_chunk_order_not_thread_order();
+    worker_arena_text_survives_join_and_splice();
     return 0;
 }

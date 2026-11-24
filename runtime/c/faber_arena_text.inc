@@ -18,6 +18,16 @@ typedef struct faber_arena {
     faber_chunk *head;
 } faber_arena;
 
+/* Transfer a child arena's chunks after its worker has joined. */
+static inline void faber_arena_splice(faber_arena *root, faber_arena *child) {
+    faber_chunk *chunk = child->head;
+    if (chunk == NULL) return;
+    while (chunk->next != NULL) chunk = chunk->next;
+    chunk->next = root->head;
+    root->head = child->head;
+    child->head = NULL;
+}
+
 static inline size_t faber_collection_size_add(size_t left, size_t right) {
     if (right > SIZE_MAX - left) {
         faber_trap("collection allocation size overflow");

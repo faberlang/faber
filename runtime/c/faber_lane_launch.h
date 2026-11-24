@@ -2,11 +2,12 @@
  * caller-owned pthread pool, one write log per chunk, and the cross-chunk
  * write-independence rule. Ported from runtime/rust/src/lane_launch.rs.
  *
- * A chunk callback appends its element stores to its own log with
- * faber_lane_log_write and returns nonzero after setting *fault_lane and
- * *fault_error when it stopped. Reads use the caller's launch-start snapshot,
- * so a launch never observes its own logged writes. Same-chunk writes may
- * overlap (last write wins); writes in distinct chunks may not.
+ * A chunk callback receives its physical worker's private arena and appends
+ * element stores to its own log with faber_lane_log_write. It returns nonzero
+ * after setting *fault_lane and *fault_error when it stopped. Reads use the
+ * caller's launch-start snapshot, so a launch never observes its own logged
+ * writes. Same-chunk writes may overlap (last write wins); writes in distinct
+ * chunks may not. After joining, the caller splices worker arenas into the root.
  *
  * Needs faber.h for faber_trap, the exact integer types and allocation. */
 #ifndef FABER_LANE_LAUNCH_H
@@ -39,9 +40,9 @@ typedef struct faber_lane_log {
 
 /* One chunk of lanes `[lo, hi)`. A nonzero return means the chunk stopped and
  * reported the first faulting lane and its error through the out-pointers. */
-typedef int (*faber_lane_chunk)(void *context, size_t lo, size_t hi,
-                                faber_lane_log *log, size_t *fault_lane,
-                                void **fault_error);
+typedef int (*faber_lane_chunk)(void *context, faber_arena *arena, size_t lo,
+                                size_t hi, faber_lane_log *log,
+                                size_t *fault_lane, void **fault_error);
 
 /* Contiguous chunk count: min(lanes, 4 * max(workers, 1)). */
 static inline __attribute__((unused)) size_t
@@ -118,6 +119,11 @@ typedef struct faber_lane_launch_work {
     void **fault_errors;
     int *faults;
 } faber_lane_launch_work;
+
+typedef struct faber_lane_launch_runner {
+    faber_lane_launch_work *work;
+    faber_arena arena;
+} faber_lane_launch_runner;
 
 /* Merge order: (buffer, chunk, start, end). */
 static inline __attribute__((unused)) int
@@ -261,13 +267,15 @@ faber_lane_launch_release(faber_lane_launch_work *work) {
 
 static inline __attribute__((unused)) void *
 faber_lane_launch_worker(void *opaque) {
-    faber_lane_launch_work *work = opaque;
+    faber_lane_launch_runner *runner = opaque;
+    faber_lane_launch_work *work = runner->work;
     size_t chunk;
     while ((chunk = atomic_fetch_add_explicit(&work->next, 1,
                                               memory_order_relaxed)) < work->count) {
         size_t lo = chunk * work->base + (chunk < work->extra ? chunk : work->extra);
         size_t hi = lo + work->base + (chunk < work->extra ? 1 : 0);
-        work->faults[chunk] = work->chunk(work->context, lo, hi, &work->logs[chunk],
+        work->faults[chunk] = work->chunk(work->context, &runner->arena, lo, hi,
+                                          &work->logs[chunk],
                                           &work->fault_lanes[chunk],
                                           &work->fault_errors[chunk]);
     }
@@ -276,8 +284,10 @@ faber_lane_launch_worker(void *opaque) {
 
 /* Run every chunk on min(workers, chunks) pthreads plus the caller.
  *
- * `buffers` holds one destination data pointer per buffer identity used by the
- * logs. Returns 0 after publishing every chunk. Returns nonzero after a chunk
+ * `root_arena` receives the worker arenas' chunks after every worker has joined;
+ * it may be NULL only when callbacks do not allocate. `buffers` holds one
+ * destination data pointer per buffer identity used by the logs. Returns 0 after
+ * publishing every chunk. Returns nonzero after a chunk
  * fault: chunks 0..=f are published in order, later chunks are dropped, and
  * *fault_lane / *fault_error carry the first faulting chunk's report. A
  * cross-chunk overlap publishes nothing and traps with the independence text.
@@ -287,9 +297,10 @@ faber_lane_launch_worker(void *opaque) {
  * a log allocation fails. */
 static inline __attribute__((unused)) int
 faber_lane_launch(size_t lanes, unsigned int workers, void *context,
-                  faber_lane_chunk chunk, void **buffers, size_t buffer_count,
-                  size_t *fault_lane, void **fault_error) {
+                  faber_arena *root_arena, faber_lane_chunk chunk, void **buffers,
+                  size_t buffer_count, size_t *fault_lane, void **fault_error) {
     faber_lane_launch_work work;
+    faber_lane_launch_runner *runners;
     pthread_t *threads = NULL;
     size_t worker_count;
     size_t created = 0;
@@ -327,15 +338,22 @@ faber_lane_launch(size_t lanes, unsigned int workers, void *context,
     }
     atomic_init(&work.next, 0);
     worker_count = work.workers < work.count ? work.workers : work.count;
+    runners = calloc(worker_count, sizeof *runners);
+    if (runners == NULL) {
+        faber_lane_launch_release(&work);
+        faber_trap("out of memory");
+    }
+    for (index = 0; index < worker_count; index++) runners[index].work = &work;
     if (worker_count > 1) {
         threads = malloc((worker_count - 1) * sizeof *threads);
         if (threads == NULL) {
+            free(runners);
             faber_lane_launch_release(&work);
             faber_trap("out of memory");
         }
         for (index = 0; index + 1 < worker_count; index++) {
             if (pthread_create(&threads[index], NULL, faber_lane_launch_worker,
-                               &work) != 0) {
+                               &runners[index]) != 0) {
                 break;
             }
             created++;
@@ -344,24 +362,44 @@ faber_lane_launch(size_t lanes, unsigned int workers, void *context,
             for (index = 0; index < created; index++) {
                 if (pthread_join(threads[index], NULL) != 0) {
                     free(threads);
+                    free(runners);
                     faber_lane_launch_release(&work);
                     faber_trap("lane launch worker join failed");
                 }
             }
+            if (root_arena != NULL) {
+                for (index = 0; index < worker_count; index++)
+                    faber_arena_splice(root_arena, &runners[index].arena);
+            }
             free(threads);
+            free(runners);
             faber_lane_launch_release(&work);
             faber_trap("lane launch worker creation failed");
         }
     }
-    (void)faber_lane_launch_worker(&work);
+    (void)faber_lane_launch_worker(&runners[worker_count - 1]);
     for (index = 0; index < created; index++) {
         if (pthread_join(threads[index], NULL) != 0) {
             free(threads);
+            free(runners);
             faber_lane_launch_release(&work);
             faber_trap("lane launch worker join failed");
         }
     }
     free(threads);
+    if (root_arena == NULL) {
+        for (index = 0; index < worker_count; index++) {
+            if (runners[index].arena.head != NULL) {
+                free(runners);
+                faber_lane_launch_release(&work);
+                faber_trap("lane launch allocated without a root arena");
+            }
+        }
+    } else {
+        for (index = 0; index < worker_count; index++)
+            faber_arena_splice(root_arena, &runners[index].arena);
+    }
+    free(runners);
     for (index = 0; index < work.count; index++) {
         if (work.faults[index] != 0) {
             faulted = index;

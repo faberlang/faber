@@ -166,8 +166,8 @@ main {
 #[test]
 fn unverified_kernel_lane_and_fault_protocols_fail_closed() {
     use crate::test_support::rejected;
-    // The well-formed lane-writing kernel is now a positive run on the chunk pool
-    // (lane_kernel_test.rs); an allocating lane body keeps the named refusal.
+    // Lane writes and arena-owned text faults run positively on the chunk pool
+    // (lane_kernel_test.rs); unsupported vector locals keep the scalar-body refusal.
     assert_eq!(
         rejected(
             r#"
@@ -180,7 +180,7 @@ kernel allocating(mut tensor<f32, [4]> out) → void {
 main { }
 "#
         ),
-        "lane kernel allocation"
+        crate::lane_kernel::LANE_BODY_REFUSAL
     );
     let failable_lane = r#"
 @ public
