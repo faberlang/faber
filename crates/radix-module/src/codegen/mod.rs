@@ -1018,7 +1018,12 @@ fn generate_go_from_analyzed(
     r#gen.set_imported_static_fields(statics);
     r#gen.set_imported_structs(imported_structs);
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
-    let code = match host_worker_count {
+    // WHY: a module with a lowered lane launch names `faberGeneratedWorkerCount`,
+    // so it always carries the declaration (the runtime default when the
+    // invocation pins no count).
+    let count = host_worker_count
+        .or_else(|| go::module_has_lane_launch(hir).then_some(crate::driver::HostWorkerCount::RuntimeDefault));
+    let code = match count {
         Some(count) => go::with_host_worker_count(output.code, count),
         None => output.code,
     };
@@ -2103,7 +2108,9 @@ pub fn generate_go_cli(
         reject_leaf_routes_in_hir(hir, interner, Target::HirGo)?;
         let hir = hir.without_unavailable_declarations(interner);
         let mut output = go::generate_go_cli(&hir, types, interner, cli_program, display_tokens)?;
-        if let Some(count) = host_worker_count {
+        let count = host_worker_count
+            .or_else(|| go::module_has_lane_launch(&hir).then_some(crate::driver::HostWorkerCount::RuntimeDefault));
+        if let Some(count) = count {
             output.code = go::with_host_worker_count(output.code, count);
         }
         Ok(output)
