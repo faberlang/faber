@@ -489,6 +489,154 @@ fn integer_tensor_store_copies_checked_cells_without_aliasing_the_source() {
 }
 
 #[test]
+fn rank_extended_tensor_methods_round_f32_and_preserve_f64() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("rank-extended-tensor-method-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+
+        fn tensor(arena: &Arena, values: &[f64], shape: &[i64], kind: i64) -> i64 {
+            let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            let extents = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            // SAFETY: these fresh lists belong to the live arena and are consumed below.
+            unsafe {
+                for value in values {
+                    push_cell(
+                        arena,
+                        flat,
+                        abi::TAG_FLOAT as i32,
+                        i64::from_ne_bytes(value.to_bits().to_ne_bytes()),
+                    );
+                }
+                for extent in shape {
+                    push_cell(arena, extents, abi::TAG_INT as i32, *extent);
+                }
+                tensor_from_flat(arena, flat, extents, kind, 0, 0, 0)
+            }
+        }
+
+        fn tensor_values(arena: &Arena, handle: i64) -> (Vec<i64>, Option<DenseKind>, Vec<Value>) {
+            with_bridge(arena, |state| {
+                let tensor = lookup_tensor(arena, state, handle);
+                let tensor = tensor.borrow();
+                (
+                    tensor.shape.clone(),
+                    tensor.data.kind(),
+                    tensor.logical_values().expect("tensor values"),
+                )
+            })
+        }
+
+        let left_f32 = tensor(
+            arena,
+            &[
+                f64::from(1.38_f32),
+                f64::from(2.37_f32),
+                f64::from(3.11_f32),
+                f64::from(4.13_f32),
+            ],
+            &[2, 2],
+            device::DENSE_KIND_F32,
+        );
+        let bias_f32 = tensor(
+            arena,
+            &[f64::from(0.1_f32), f64::from(0.2_f32)],
+            &[2],
+            device::DENSE_KIND_F32,
+        );
+        let row_bias_f32 = tensor(
+            arena,
+            &[
+                f64::from(0.1_f32),
+                f64::from(0.2_f32),
+                f64::from(0.1_f32),
+                f64::from(0.2_f32),
+            ],
+            &[2, 2],
+            device::DENSE_KIND_F32,
+        );
+        // SAFETY: all handles are registered tensors owned by this live bridge.
+        let rank_broadcast = unsafe {
+            tensor_method(
+                arena,
+                0,
+                abi::TAG_TENSOR as i32,
+                left_f32,
+                abi::TAG_TENSOR as i32,
+                bias_f32,
+                device::DENSE_KIND_F32,
+            )
+        };
+        // SAFETY: the operands have the same shape and use the explicit lift entry point.
+        let explicit_broadcast = unsafe {
+            tensor_lift(
+                arena,
+                0,
+                abi::TAG_TENSOR as i32,
+                left_f32,
+                abi::TAG_TENSOR as i32,
+                row_bias_f32,
+                device::DENSE_KIND_F32,
+            )
+        };
+        let (method_shape, method_kind, method_values) = tensor_values(arena, rank_broadcast);
+        let (lift_shape, lift_kind, lift_values) = tensor_values(arena, explicit_broadcast);
+        assert_eq!(method_shape, [2, 2]);
+        assert_eq!(method_kind, Some(DenseKind::F32));
+        assert_eq!(lift_shape, method_shape);
+        assert_eq!(lift_kind, method_kind);
+        assert_eq!(method_values, lift_values);
+        assert_eq!(method_values[0], Value::Float(f64::from(1.48_f32)));
+        let Value::Float(first) = method_values[0] else {
+            panic!("f32 tensor method result is not floating point");
+        };
+        assert_eq!(first - f64::from(1.48_f32), 0.0);
+
+        let left_f64_value = 1.3800000000000001_f64;
+        let bias_f64_value = 0.1_f64;
+        let left_f64 = tensor(
+            arena,
+            &[left_f64_value, 2.3, 3.3, 4.3],
+            &[2, 2],
+            device::DENSE_KIND_F64,
+        );
+        let bias_f64 = tensor(arena, &[bias_f64_value, 0.2], &[2], device::DENSE_KIND_F64);
+        // SAFETY: all handles are registered tensors owned by this live bridge.
+        let f64_result = unsafe {
+            tensor_method(
+                arena,
+                0,
+                abi::TAG_TENSOR as i32,
+                left_f64,
+                abi::TAG_TENSOR as i32,
+                bias_f64,
+                device::DENSE_KIND_F64,
+            )
+        };
+        let (f64_shape, f64_kind, f64_values) = tensor_values(arena, f64_result);
+        assert_eq!(f64_shape, [2, 2]);
+        assert_eq!(f64_kind, Some(DenseKind::F64));
+        let Value::Float(f64_first) = f64_values[0] else {
+            panic!("f64 tensor method result is not floating point");
+        };
+        assert_eq!(f64_first, left_f64_value + bias_f64_value);
+        assert_ne!(f64_first, f64::from(narrow_f64(f64_first)));
+
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
 fn extended_tensor_arithmetic_rounds_f32_results_before_tensor_storage() {
     unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
         // SAFETY: run_program supplies its live arena to this entry.

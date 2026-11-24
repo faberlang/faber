@@ -3838,8 +3838,9 @@ unsafe extern "C" fn tensor_store(
     })
 }
 
-/// Tensor methods retain floating intermediates; explicit lifted operators round them.
-/// Keep this separate from the existing lift paths so their packing and hot loops are unchanged.
+/// Tensor methods compute in binary64, then round binary32 result cells; explicit lifted
+/// operators apply the same result-width rule. Keep this separate from existing lift paths so
+/// their packing and hot loops are unchanged.
 ///
 /// # Safety
 /// `arena` is live and tensor-tagged operands are registered bridge handles.
@@ -3898,14 +3899,20 @@ unsafe extern "C" fn tensor_method(
             .into_iter()
             .zip(right)
             .map(|(left, right)| {
-                Value::Float(match op {
+                let value = match op {
                     0 => left + right,
                     1 => left - right,
                     2 => left * right,
                     3 => left / right,
                     5 => -left,
                     _ => trap(arena, "tensor method operator"),
-                })
+                };
+                let value = if kind == device::DENSE_KIND_F32 {
+                    f64::from(narrow_f64(value))
+                } else {
+                    value
+                };
+                Value::Float(value)
             })
             .collect();
         match tensor_value_kind(
