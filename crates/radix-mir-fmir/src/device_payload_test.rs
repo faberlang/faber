@@ -3790,6 +3790,7 @@ fn kir_class(
                         Box::new(Size::Mul(Box::new(rows), Box::new(width))),
                     ),
                 }],
+                reads: Vec::new(),
             },
         }],
         extent_map: ExtentMap::default().identity("b0", 0).identity("b0", 1),
