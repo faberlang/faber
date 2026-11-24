@@ -128,7 +128,7 @@ fn error_codes(dir: &Path, shape_failure_arm: &str) -> Vec<(Option<String>, Opti
 }
 
 const SHARED_AND_OWN_ARM: &str = "
-        case tensor.TensorError.ShapeFailure let message, _ {
+        case tensor.TensorError.ShapeFailure let message, inner {
             return message
         }";
 
