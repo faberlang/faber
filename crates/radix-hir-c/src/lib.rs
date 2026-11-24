@@ -14,9 +14,11 @@
 //! complete HIR validator or a replacement for the driver's shared target gates.
 //!
 //! Emission first collects declarations, then writes bodies and discovers synthesized helpers.
-//! Allocation discovered in a first pass makes `Codegen::generate` repeat emission with a hidden
-//! arena parameter. Package callers must coordinate that decision across all translation units;
-//! `generate_package_unit` exposes the discovery result without automatically repeating the pass.
+//! Fixed-lane vector typedefs are collected before lane helpers; vector values are inline C structs
+//! and need no arena. Allocation discovered in a first pass makes `Codegen::generate` repeat
+//! emission with a hidden arena parameter. Package callers must coordinate that decision across all
+//! translation units; `generate_package_unit` exposes the discovery result without automatically
+//! repeating the pass.
 //! A library module omits `main` and rejects constants needing run-time initialization. Otherwise
 //! `main` owns the root arena when one is required; absent entry HIR emits a program that traps.
 //!

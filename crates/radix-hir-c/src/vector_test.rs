@@ -1,6 +1,6 @@
 //! C emission coverage for by-value fixed-lane register carriers.
 
-use crate::test_support::rejected_construct;
+use crate::test_support::{rejected_construct, run_c};
 
 #[test]
 fn vectors_convert_to_lists_bounded_lists_and_the_two_numeric_bridges() {
@@ -21,6 +21,29 @@ fn vectors_convert_to_lists_bounded_lists_and_the_two_numeric_bridges() {
     assert!(code.contains("(double)"), "{code}");
     assert!(code.contains("faber_vector_f32x4"), "{code}");
     assert!(code.contains("faber_vector_f64x4"), "{code}");
+}
+
+#[test]
+fn literal_range_slices_copy_lanes_and_evaluate_the_base_once() {
+    let source = r#"
+fn make() → vector<f32, size 4> {
+    print "base"
+    return [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+}
+main {
+    let vf32[2] even ← make()[0 ‥ 4 step 2]
+    let vf32[3] first ← make()[0 … 2]
+    print even
+    print first
+}
+"#;
+    assert_eq!(run_c(source), "base\nbase\n[1.0, 3.0]\n[1.0, 2.0, 3.0]\n");
+}
+
+#[test]
+fn printed_range_slice_registers_its_result_width() {
+    let source = "main {\n    let vector<f32, size 4> values ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>\n    print values[0 ‥ 3]\n}";
+    assert_eq!(run_c(source), "[1.0, 2.0, 3.0]\n");
 }
 
 #[test]

@@ -165,22 +165,29 @@ main {
 
 #[test]
 fn unverified_kernel_lane_and_fault_protocols_fail_closed() {
-    use crate::test_support::rejected;
-    // Lane writes and arena-owned text faults run positively on the chunk pool
-    // (lane_kernel_test.rs); unsupported vector locals keep the scalar-body refusal.
-    assert_eq!(
-        rejected(
-            r#"
-kernel allocating(mut tensor<f32, [4]> out) → void {
-    for from out at [i] thread lane let x {
-        let vf32[4] kept ← [0.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
-        out[[i]] ← x + 1.0
+    // Vector locals are inline carriers in lane callbacks, with no arena ownership.
+    let vector_local = r#"
+@ public
+kernel vector_local(tensor<i32, [4]> src, mut tensor<i32, [4]> out) → void {
+    for from src at [i] thread lane let x {
+        let vector<i32, size 4> kept ← [1, 2, 3, 4] ↦ vector<i32, size 4>
+        out[[i]] ← x + kept[1]
     }
 }
-main { }
-"#
+main {
+    mut tensor<i32, [4]> src ← ti32[4] {}
+    mut tensor<i32, [4]> out ← ti32[4] {}
+    for range 0 ‥ 4 let i { src[[i]] ← i + 1 }
+    vector_local(src, mut out)
+    for range 0 ‥ 4 let i { print out[[i]] }
+}
+"#;
+    assert_eq!(
+        run_c_with_worker_count(
+            vector_local,
+            HostWorkerCount::Fixed(NonZeroU32::new(2).expect("positive worker count"))
         ),
-        crate::lane_kernel::LANE_BODY_REFUSAL
+        "3\n4\n5\n6\n"
     );
     let failable_lane = r#"
 @ public

@@ -11,7 +11,7 @@ use crate::expr::{Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, TensorElem, Ty, classify};
 use radix_codegen_shared::CodegenError;
-use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind};
+use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind, HirLiteral, HirRangeKind};
 use radix_types::{IndexExpr, Type, TypeId};
 use std::fmt::Write as _;
 
@@ -39,6 +39,14 @@ fn is_bridge(source: TensorElem, target: TensorElem) -> bool {
             TensorElem::Float32
         ) | (TensorElem::Float32, TensorElem::Float)
     )
+}
+
+/// Read a static unsigned literal used by a typechecked vector range slice.
+fn vector_slice_literal(expr: &HirExpression) -> Option<u64> {
+    match &expr.kind {
+        HirExpressionKind::Literal(HirLiteral::Int(value)) => Some(*value),
+        _ => None,
+    }
 }
 
 impl Emitter<'_> {
@@ -172,6 +180,79 @@ impl Emitter<'_> {
             | TensorElem::Bits(_) => format!("((int64_t){text})"),
         };
         Ok(Operand::new(wrap(&prelude, &value), Value::from(element.ty())).with_effect(effect))
+    }
+
+    /// Copy a statically bounded vector range into its analyzed fixed-width carrier.
+    /// Typechecking proves the endpoints fit the source width; keeping them literal here
+    /// avoids introducing a run-time bounds path for this by-value slice.
+    pub(crate) fn vector_range_slice(
+        &mut self,
+        base: &HirExpression,
+        index: &HirExpression,
+        element: TensorElem,
+        result_width: u8,
+    ) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Intervallum {
+            start,
+            end,
+            step,
+            kind,
+        } = &index.kind
+        else {
+            return Err(not_yet("vector range slice with a non-interval index"));
+        };
+        let Some(start) = vector_slice_literal(start) else {
+            return Err(not_yet("vector range slice with a non-literal start"));
+        };
+        let Some(end) = vector_slice_literal(end) else {
+            return Err(not_yet("vector range slice with a non-literal end"));
+        };
+        let step = match step {
+            Some(step) => vector_slice_literal(step),
+            None => Some(1),
+        }
+        .filter(|step| *step > 0)
+        .ok_or_else(|| not_yet("vector range slice with an invalid literal step"))?;
+        let end = if matches!(kind, HirRangeKind::Inclusive) {
+            end.checked_add(1)
+                .ok_or_else(|| not_yet("vector range slice endpoint overflow"))?
+        } else {
+            end
+        };
+
+        let mut vector = self.expr(base)?;
+        let Value::Vector(source_element, source_width) = vector.value else {
+            return Err(unsupported("vector range slice from another carrier"));
+        };
+        if source_element != element || start > end || end > u64::from(source_width) {
+            return Err(unsupported(
+                "vector range slice outside its analyzed carrier",
+            ));
+        }
+        let selected_width = (end - start).div_ceil(step);
+        if selected_width != u64::from(result_width) {
+            return Err(unsupported("vector range slice result width mismatch"));
+        }
+
+        self.need_class(Ty::Vector(element, result_width));
+        let effect = vector.effect;
+        let declaration = self.bind(&mut vector)?;
+        let mut lanes = Vec::with_capacity(usize::from(result_width));
+        let mut lane = start;
+        while lane < end {
+            lanes.push(format!("{}.lanes[{lane}]", vector.text));
+            let Some(next) = lane.checked_add(step) else {
+                break;
+            };
+            lane = next;
+        }
+        let name = carrier_name(element, result_width);
+        let text = format!("({name}){{ .lanes = {{{}}} }}", lanes.join(", "));
+        Ok(Operand::new(
+            wrap(&declaration, &text),
+            Value::Vector(element, result_width),
+        )
+        .with_effect(effect))
     }
 
     /// Replace a statically selected vector lane, preserving its element store rule.

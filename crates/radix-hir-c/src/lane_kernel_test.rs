@@ -449,6 +449,62 @@ main {
 }
 
 #[test]
+fn bracket_range_slice_reads_and_vector_locals_run_at_fixed_1_2_and_7() {
+    let source = r#"
+@ public
+kernel pick(tensor<f32, [4, 8]> src, mut tensor<f32, [4]> out) → void {
+    for from out at [i] thread lane let lane_value {
+        let _ row ← src[[i, 0 ‥ 8]]
+        let _ stepped ← src[[i, 1 ‥ 8 step 2]]
+        let vf32[4] v ← [i ↦ f32, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+        let vf32[2] pair ← v[0 ‥ 2]
+        mut f32 total ← lane_value
+
+        for range 0 ‥ 8 let k {
+            total ← total + row[[k]]
+        }
+
+        for range 0 ‥ 4 let k {
+            total ← total + stepped[[k]]
+        }
+
+        out[[i]] ← total + pair[0] + pair[1]
+    }
+}
+
+main {
+    mut tensor<f32, [4, 8]> src ← tf32[4, 8] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+
+    for range 0 ‥ 4 let i {
+        for range 0 ‥ 8 let j {
+            src[[i, j]] ← (i * 8 + j) ↦ f32
+        }
+    }
+
+    pick(src, mut out)
+
+    for range 0 ‥ 4 let i {
+        print "§"(out[[i]])
+    }
+}
+"#;
+    let expected = "46.0\n143.0\n240.0\n337.0\n";
+    for count in [1, 2, 7] {
+        assert_eq!(
+            run_c_with_worker_count(source, workers(count)),
+            expected,
+            "corpus range slices and vector locals with {count} workers"
+        );
+    }
+    assert_eq!(
+        run_sanitized_with_worker_count(source, workers(2)),
+        expected,
+        "sanitized corpus range slices and vector locals"
+    );
+}
+
+#[test]
 fn a_dropped_slice_coordinate_is_fit_checked_before_its_temp() {
     // A dropped axis evaluates once into an `int64_t` temp. An exact coordinate is
     // narrowed through `faber_fit_i64`, as every other tensor coordinate is, rather
@@ -519,6 +575,33 @@ main {
 }
 
 #[test]
+fn vector_locals_are_by_value_inside_lane_bodies_at_fixed_1_2_and_7() {
+    let source = r#"
+@ public
+kernel vector_local(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void {
+    for from src at [i] thread lane let x {
+        let vf32[4] kept ← [0.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+        out[[i]] ← x + kept[1]
+    }
+}
+main {
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    for range 0 ‥ 4 let i { src[[i]] ← (i + 1) ↦ f32 }
+    vector_local(src, mut out)
+    for range 0 ‥ 4 let i { print out[[i]] }
+}
+"#;
+    for count in [1, 2, 7] {
+        assert_eq!(
+            run_c_with_worker_count(source, workers(count)),
+            "3.0\n4.0\n5.0\n6.0\n",
+            "by-value vector local with {count} workers"
+        );
+    }
+}
+
+#[test]
 fn lane_kernel_refusals_keep_their_named_reasons() {
     // A write through an alias has no storage to name. The front end refuses the
     // source first on independence, so the lane admission's own refusal is pinned
@@ -557,10 +640,40 @@ main { }
     assert_eq!(
         rejected(
             r#"
-kernel allocating(mut tensor<f32, [4]> out) → void {
-    for from out at [i] thread lane let x {
+kernel dynamic_vector_lane(tensor<f32, [4]> src) → void {
+    for from src at [i] thread lane let x {
         let vf32[4] kept ← [0.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
-        out[[i]] ← x + 1.0
+        for range 0 ‥ 4 let k {
+            let f32 selected ← kept[k]
+        }
+    }
+}
+main { }
+"#
+        ),
+        LANE_BODY_REFUSAL
+    );
+    assert_eq!(
+        rejected(
+            r#"
+kernel vector_binary(tensor<f32, [4]> src) → void {
+    for from src at [i] thread lane let x {
+        let vf32[4] kept ← [0.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+        let vf32[4] result ← kept + kept
+    }
+}
+main { }
+"#
+        ),
+        LANE_BODY_REFUSAL
+    );
+    assert_eq!(
+        rejected(
+            r#"
+kernel vector_unary(tensor<f32, [4]> src) → void {
+    for from src at [i] thread lane let x {
+        let vf32[4] kept ← [0.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+        let vf32[4] result ← -kept
     }
 }
 main { }

@@ -1,8 +1,9 @@
 //! Lane kernels lowered onto the host chunk pool (`runtime/c/faber_lane_launch.h`).
 //!
 //! Admission is deliberately narrower than ordinary host emission: the kernel body is exactly one
-//! lane loop over a tensor parameter, and the lane body may hold scalar or arena-owned text locals,
-//! range-bracket aliases over a tensor parameter, plain nested range loops, structured `if`/`while`
+//! lane loop over a tensor parameter, and the lane body may hold scalar, inline numeric-vector or
+//! arena-owned text locals, range-bracket aliases over a tensor parameter, plain nested range loops,
+//! structured `if`/`while`
 //! control flow, stores to mutable tensor parameters, reads from tensor parameters, computed text
 //! throws, and calls to verified scalar helpers. A range-bracket alias has no storage: reads
 //! through it fold a kept axis to `start + k*step` and a dropped axis to the coordinate evaluated
@@ -61,12 +62,12 @@ pub(crate) const LANE_CAPTURE_REFUSAL: &str = "lane kernel capture without a by-
 /// Named refusal: a parameter outside tensors and by-value scalars.
 pub(crate) const LANE_PARAMETER_REFUSAL: &str =
     "lane kernel parameter outside a tensor or scalar carrier";
-/// Named refusal: a local without a supported scalar or text carrier.
+/// Named refusal: a local without a supported scalar, text, or vector carrier.
 pub(crate) const LANE_LOCAL_REFUSAL: &str =
-    "lane kernel local without a supported scalar or text carrier";
+    "lane kernel local without a supported scalar, text, or vector carrier";
 /// Named refusal: the source tensor's element family has no verified lane carrier.
 pub(crate) const LANE_SOURCE_ELEMENT_REFUSAL: &str = "lane kernel source outside a numeric tensor";
-/// Named refusal: any other construct outside the verified scalar/text store subset.
+/// Named refusal: any other construct outside scalar operations and the vector-local subset.
 pub(crate) const LANE_BODY_REFUSAL: &str = "lane kernel body outside the scalar subset";
 
 /// One axis of an admitted lane-body range bracket.
@@ -229,12 +230,41 @@ fn scalar_carrier(class: Ty) -> bool {
     )
 }
 
-/// Lane locals may also hold arena-owned text produced by the worker's child arena.
-fn lane_local_carrier(class: Ty) -> bool {
+/// Scalar lane locals may also hold arena-owned text produced by the worker's child arena.
+fn lane_scalar_local_carrier(class: Ty) -> bool {
     scalar_carrier(class) || class == Ty::Text
 }
 
-/// Facts about one lane body: the scalar locals it declares and the first construct
+/// Vectors with numeric lanes are by-value locals, so they need no worker arena.
+fn lane_vector_carrier(class: Ty) -> bool {
+    matches!(class, Ty::Vector(element, _) if !matches!(element, TensorElem::Bool))
+}
+
+/// Lane locals may hold scalar/text values or inline numeric vectors.
+fn lane_local_carrier(class: Ty) -> bool {
+    lane_scalar_local_carrier(class) || lane_vector_carrier(class)
+}
+
+/// A vector read in a lane body must select a literal scalar lane or literal range.
+fn lane_vector_index_is_static(index: &HirExpression) -> bool {
+    match &index.kind {
+        HirExpressionKind::Literal(HirLiteral::Int(_)) => true,
+        HirExpressionKind::Intervallum {
+            start, end, step, ..
+        } => {
+            is_literal_vector_bound(start)
+                && is_literal_vector_bound(end)
+                && step.as_deref().is_none_or(is_literal_vector_bound)
+        }
+        _ => false,
+    }
+}
+
+fn is_literal_vector_bound(expr: &HirExpression) -> bool {
+    matches!(&expr.kind, HirExpressionKind::Literal(HirLiteral::Int(_)))
+}
+
+/// Facts about one lane body: the local carriers it declares and the first construct
 /// outside the verified subset, named once and kept.
 struct LaneFacts<'a> {
     types: TypeView<'a>,
@@ -261,7 +291,19 @@ impl LaneFacts<'_> {
         }
     }
 
-    /// Check one bracket access: its base must be a tensor parameter, and a coordinate
+    /// Read a declared inline numeric vector with a literal lane or range index.
+    fn visit_vector_access(&mut self, base: &HirExpression, index: &HirExpression) {
+        let is_numeric_vector = base
+            .ty
+            .is_some_and(|ty| classify(self.types, ty).is_ok_and(lane_vector_carrier));
+        let is_local =
+            matches!(&base.kind, HirExpressionKind::Path(id) if self.declared.contains(id));
+        if !is_numeric_vector || !is_local || !lane_vector_index_is_static(index) {
+            self.refuse(LANE_BODY_REFUSAL);
+        }
+    }
+
+    /// Check one tensor bracket access: its base must be a tensor parameter, and a coordinate
     /// tuple may hold only scalar expressions — a range names a window or offset.
     fn visit_tensor_access(
         &mut self,
@@ -397,9 +439,9 @@ impl HirVisitor for LaneFacts<'_> {
                 | HirLiteral::String(_),
             ) => {}
             E::Binary(..) | E::Unary(..) => {
-                // Scalar arithmetic and text concatenation have worker-local carriers.
+                // Vector arithmetic stays outside the verified lane expression subset.
                 match expr.ty.map(|ty| classify(self.types, ty)) {
-                    Some(Ok(class)) if lane_local_carrier(class) => {}
+                    Some(Ok(class)) if lane_scalar_local_carrier(class) => {}
                     _ => self.refuse(LANE_BODY_REFUSAL),
                 }
             }
@@ -427,7 +469,13 @@ impl HirVisitor for LaneFacts<'_> {
                 return;
             }
             E::Index(base, indices) => {
-                self.visit_tensor_access(base, indices, false);
+                if base.ty.is_some_and(|ty| {
+                    classify(self.types, ty).is_ok_and(|class| matches!(class, Ty::Vector(..)))
+                }) {
+                    self.visit_vector_access(base, indices);
+                } else {
+                    self.visit_tensor_access(base, indices, false);
+                }
                 return;
             }
             E::Scan { .. } => {
@@ -484,15 +532,35 @@ impl HirVisitor for LaneFacts<'_> {
                 });
                 return;
             }
-            E::Conversio { .. } => {
-                // Scalar destinations keep the checked-conversion routes; text may allocate
-                // through this worker's arena. The payload decides its own arm afterwards.
-                match expr.ty.map(|ty| classify(self.types, ty)) {
-                    Some(Ok(class)) if lane_local_carrier(class) => {}
-                    _ => {
-                        self.refuse(LANE_BODY_REFUSAL);
-                        return;
+            E::Conversio {
+                source, recovery, ..
+            } => {
+                // Numeric vectors are inline values. Walk an array conversion's elements
+                // directly because a standalone array expression remains outside this subset.
+                let Some(class) = expr.ty.and_then(|ty| classify(self.types, ty).ok()) else {
+                    self.refuse(LANE_BODY_REFUSAL);
+                    return;
+                };
+                if !lane_local_carrier(class) {
+                    self.refuse(LANE_BODY_REFUSAL);
+                    return;
+                }
+                if lane_vector_carrier(class)
+                    && let E::Array(elements) = &source.kind
+                {
+                    for element in elements {
+                        match element {
+                            HirArrayElement::Expr(element) => self.visit_expr(element),
+                            _ => {
+                                self.refuse(LANE_BODY_REFUSAL);
+                                return;
+                            }
+                        }
                     }
+                    if let Some(recovery) = recovery {
+                        self.visit_expr(recovery);
+                    }
+                    return;
                 }
             }
             E::Widen { .. } | E::Verte { .. } => {}
@@ -612,7 +680,7 @@ impl HirVisitor for ScalarHelperFacts<'_> {
             E::Binary(..) | E::Unary(..) => {
                 if !expr
                     .ty
-                    .map(|ty| classify(self.types, ty).is_ok_and(lane_local_carrier))
+                    .map(|ty| classify(self.types, ty).is_ok_and(lane_scalar_local_carrier))
                     .unwrap_or(false)
                 {
                     self.reason = Some(LANE_BODY_REFUSAL);
@@ -627,7 +695,7 @@ impl HirVisitor for ScalarHelperFacts<'_> {
             E::Conversio { .. } => {
                 if !expr
                     .ty
-                    .map(|ty| classify(self.types, ty).is_ok_and(lane_local_carrier))
+                    .map(|ty| classify(self.types, ty).is_ok_and(lane_scalar_local_carrier))
                     .unwrap_or(false)
                 {
                     self.reason = Some(LANE_BODY_REFUSAL);
@@ -710,7 +778,7 @@ pub(crate) fn scalar_helper_plan(
         return Ok(false);
     }
     for ty in facts.local_types {
-        if !lane_local_carrier(classify(emitter.type_view(), ty)?) {
+        if !lane_scalar_local_carrier(classify(emitter.type_view(), ty)?) {
             return Ok(false);
         }
     }
@@ -782,7 +850,7 @@ pub(crate) fn lane_launch_plan(
 
 impl Emitter<'_> {
     /// Return the named refusal for a lane kernel body, or `None` when the body stays inside
-    /// the verified subset: scalar/text locals, `if`/`while`, tensor-parameter stores and reads.
+    /// the verified subset: scalar/text/vector locals, `if`/`while`, tensor-parameter stores and reads.
     pub(crate) fn lane_body_refusal(
         &self,
         shape: &LaneShape<'_>,

@@ -680,6 +680,19 @@ impl Emitter<'_> {
                     .map(|ty| classify(self.type_view(), ty))
                     .transpose()?
                 {
+                    if matches!(&index.kind, HirExpressionKind::Intervallum { .. }) {
+                        let Some(Ty::Vector(result_element, result_width)) = expr
+                            .ty
+                            .map(|ty| classify(self.type_view(), ty))
+                            .transpose()?
+                        else {
+                            return Err(unsupported("vector range slice without a vector result"));
+                        };
+                        if result_element != element {
+                            return Err(unsupported("vector range slice element mismatch"));
+                        }
+                        return self.vector_range_slice(base, index, result_element, result_width);
+                    }
                     return self.vector_read(base, index, element, width);
                 }
                 if let Some(Ty::Matrix(element, rows, columns)) = base
