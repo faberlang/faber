@@ -1,0 +1,47 @@
++++ toml
+term = "mutabilitas"
+kind = "concept"
+grammar = ["fab_file", "program", "incipit_stmt", "statement", "statement_core", "block_stmt", "binding_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "expression", "assignment", "place", "literal", "typed_constructor", "field_list", "field_init", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "call_marker", "member_suffix", "expr_stmt", "nota_stmt"]
+category = "binding"
+summary = "A never-rebound shared-kind alias uses its root binding for mutation and mutable calls."
+syntax = "mut BoxProbe b ← a; bump(mut b)"
+related = ["genus", "mut", "call_marker"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# mutabilitas — shared-kind aliases through the root binding
+# =============================================================================
+# A non-projected alias whose payload matches its root and is never rebound
+# does not need a second Rust binding. Mutations and mut arguments through the
+# alias name its root, allowing the source and alias to remain interleaved.
+
+class BoxProbe {
+    mut int v = 0
+}
+
+fn bump(mut BoxProbe b) → void {
+    b.v ← b.v + 10
+}
+
+main {
+    mut BoxProbe a ← BoxProbe { v = 1 }
+    mut BoxProbe b ← a
+    b.v ← 2
+    print a.v
+    bump(mut b)
+    print a.v
+
+    mut list<int> first ← [1]
+    mut list<int> second ← first
+    second.append(2)
+    print first.length()
+    first.append(3)
+    print second
+}
+
++++ text stdout
+2
+12
+2
+[1, 2, 3]
