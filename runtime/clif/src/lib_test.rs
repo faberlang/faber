@@ -1118,6 +1118,39 @@ fn indexed_map_insert_scaling_probe() {
 }
 
 #[test]
+fn integer_map_index_collisions_preserve_keys_and_tags() {
+    let arena = crate::test_arena_ptr();
+    let map = __faber_clif_v1_map_new(arena, 0);
+    let slot = 5;
+    let keys: Vec<i64> = (0..10_000)
+        .filter(|&key| map_key_hash(TAG_INT, key).is_some_and(|hash| hash & 15 == slot))
+        .take(8)
+        .collect();
+    assert_eq!(keys.len(), 8);
+    for &key in &keys {
+        unsafe { __faber_clif_v1_map_set(arena, map, TAG_INT, key, TAG_INT, key * 10) };
+    }
+    // Replacing a key in the collision chain must not append a second entry.
+    let replaced_key = keys[2];
+    unsafe { __faber_clif_v1_map_set(arena, map, TAG_INT, replaced_key, TAG_INT, 999) };
+    // A different numeric tag with identical bits is a distinct map key.
+    unsafe { __faber_clif_v1_map_set(arena, map, TAG_U64, keys[0], TAG_INT, 777) };
+
+    assert_eq!(unsafe { __faber_clif_v1_map_len(arena, map) }, 9);
+    for &key in &keys {
+        let expected = if key == replaced_key { 999 } else { key * 10 };
+        assert_eq!(
+            unsafe { __faber_clif_v1_map_get(arena, map, TAG_INT, key) },
+            expected
+        );
+    }
+    assert_eq!(
+        unsafe { __faber_clif_v1_map_get(arena, map, TAG_U64, keys[0]) },
+        777
+    );
+}
+
+#[test]
 fn indexed_map_grows_at_eighty_percent_fill_and_keeps_every_key() {
     let arena = crate::test_arena_ptr();
     let set = __faber_clif_v1_map_new(arena, 1);

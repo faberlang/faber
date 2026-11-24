@@ -846,10 +846,9 @@ fn map_text_in(map: &Map, dynamic: bool) -> String {
     format!("{{{}}}", parts.join(", "))
 }
 
-/// The finalizer every map key hash runs, the splitmix64 mixing step: multiply-and-xor
-/// avalanche, no keyed state. The index verifies every candidate by equality, so the hash
-/// only has to scatter keys across slots; SipHash's per-key setup and rounds cost more than
-/// the probe it serves on these short keys.
+/// Finalizer for map key families that need avalanche mixing: multiply-and-xor, no keyed
+/// state. Numeric cells use a cheaper multiplicative mix; this finalizer scatters the other
+/// indexed keys across slots.
 fn map_hash_mix(mut value: u64) -> u64 {
     value ^= value >> 30;
     value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -874,9 +873,13 @@ fn map_bytes_hash(bytes: &[u8]) -> u64 {
 }
 
 fn map_key_hash(tag: i32, bits: i64) -> Option<u64> {
-    let tag_salt = (tag as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     let key = match tag {
-        TAG_INT | TAG_U64 | TAG_BOOL | TAG_BITS => u64::from_ne_bytes(bits.to_ne_bytes()),
+        // One multiply and rotate folds high numeric bits into the low table
+        // index bits without the full avalanche used for text and float keys.
+        TAG_INT | TAG_U64 | TAG_BOOL | TAG_BITS => {
+            let key = u64::from_ne_bytes(bits.to_ne_bytes());
+            return Some(key.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_right(32));
+        }
         tag if is_float_tag(tag) => {
             let value = f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes()));
             if value == 0.0 { 0 } else { value.to_bits() }
@@ -886,6 +889,7 @@ fn map_key_hash(tag: i32, bits: i64) -> Option<u64> {
         // never use their addresses as a key hash.
         _ => return None,
     };
+    let tag_salt = (tag as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     Some(map_hash_mix(tag_salt ^ key))
 }
 
