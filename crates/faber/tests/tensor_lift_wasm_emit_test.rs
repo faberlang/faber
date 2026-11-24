@@ -12,7 +12,9 @@ use std::process::{Command, Stdio};
 /// `ranks-one-to-three-lift` and `an-empty-tensor-lifts-to-an-empty-tensor`
 /// also hold a `≻` comparison, whose TensorLift(Gt) refuses on wasm with
 /// `mir_wasm_tensor_lift_op_unsupported_not_yet` until the comparisons part of
-/// the wasm route admits it; they rejoin this list then.
+/// the wasm route admits it; that refusal is pinned by
+/// `comparison_rows_refuse_until_the_comparisons_lift` below, and the rows
+/// rejoin this list when it flips.
 const LOOP_CASES: &[&str] = &[
     "plus-minus-and-negation-lift-against-a-scalar",
     "plus-and-minus-lift-against-a-scalar-on-either-side",
@@ -60,6 +62,30 @@ fn tensor_lift_rows_emit_wasm_loops_naming_the_v1_tensor_rows() {
         );
         assert!(stdout.contains("tensor_flatten"), "{name}: {stdout}");
         assert!(stdout.contains("tensor_from_flat"), "{name}: {stdout}");
+    }
+}
+
+#[test]
+fn comparison_rows_refuse_until_the_comparisons_lift() {
+    // Each of these rows pairs an admitted lift (`* 2.0`, `+ 1.0`) with a `≻`
+    // comparison, so the whole file refuses until the wasm route lowers the
+    // comparison lifts; the loop coverage of the ranks and the empty tensor is
+    // proven by the admitted rows above. Asserting the named refusal keeps
+    // this state honest: the test fails the moment the comparisons part of the
+    // route admits Gt, and the rows then rejoin LOOP_CASES.
+    for name in [
+        "ranks-one-to-three-lift",
+        "an-empty-tensor-lifts-to-an-empty-tensor",
+    ] {
+        let (status, _stdout, stderr) = emit_wasm(name);
+        assert!(
+            !status.success(),
+            "{name}: the comparison lift is admitted; move this row to LOOP_CASES"
+        );
+        assert!(
+            stderr.contains("mir_wasm_tensor_lift_op_unsupported_not_yet"),
+            "{name}: {stderr}"
+        );
     }
 }
 
