@@ -380,7 +380,7 @@ impl super::FaberCodegen<'_> {
                 if let HirExpressionKind::Path(def_id) = &callee.kind
                     && self.variant_def_ids.contains(def_id)
                 {
-                    self.write_finge_construction(*def_id, args, names, surface, writer);
+                    self.write_finge_construction(*def_id, type_args, args, names, surface, writer);
                 } else {
                     self.write_expr_prec(callee, 13, names, surface, writer);
                     self.write_call_type_args(type_args, names, surface, writer);
@@ -2365,11 +2365,31 @@ impl super::FaberCodegen<'_> {
     fn write_finge_construction(
         &self,
         variant_def: DefId,
+        type_args: &[TypeId],
         fields: &[HirCallArg],
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
+        // A call-form construction (`Variant(value)`) lowers with unnamed
+        // arguments. `finge` takes named fields only, so preserve the authored
+        // call shape (including applied type arguments) instead of inventing
+        // names or writing a positional braced form that cannot parse.
+        if fields.iter().any(|field| field.name.is_none()) {
+            writer.write(
+                &self
+                    .authored_variant_spellings
+                    .get(&variant_def)
+                    .cloned()
+                    .or_else(|| self.qualified_local_variants.get(&variant_def).cloned())
+                    .unwrap_or_else(|| self.name_for_def_imported(variant_def, names)),
+            );
+            self.write_call_type_args(type_args, names, surface, writer);
+            writer.write("(");
+            self.write_call_args(fields, names, surface, writer);
+            writer.write(")");
+            return;
+        }
         // A fieldless construction still needs the localized `finge` keyword;
         // its retained qualified spelling supplies only the variant path.
         if fields.is_empty()

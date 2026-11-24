@@ -78,6 +78,34 @@ fn variant_constructions_use_the_token_keyword_with_and_without_fields() {
 }
 
 #[test]
+fn positional_variant_arguments_keep_the_call_form() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let variant_name = interner.intern("Plena");
+    let variant_def = DefId(USER_DEF_ID_BASE);
+    let names = FxHashMap::from_iter([(variant_def, variant_name)]);
+
+    let mut codegen = FaberCodegen::new(&types, &interner);
+    codegen.variant_def_ids.insert(variant_def);
+    let fields = vec![HirCallArg {
+        name: None,
+        spread: false,
+        marker: None,
+        expr: expr(HirExpressionKind::Literal(HirLiteral::Int(1))),
+        span: Span::default(),
+    }];
+    let construction = expr(HirExpressionKind::Call(
+        Box::new(expr(HirExpressionKind::Path(variant_def))),
+        Vec::new(),
+        fields,
+        None,
+    ));
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(&construction, &names, &VariantSurface("finge"), &mut writer);
+    assert_eq!(writer.as_str(), "Plena(1)");
+}
+
+#[test]
 fn variant_value_paths_with_authored_spellings_stay_bare() {
     let types = TypeTable::new();
     let interner = Interner::new();
