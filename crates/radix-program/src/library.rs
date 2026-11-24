@@ -1232,6 +1232,27 @@ fn load_library_locale_pack(
     loader(interface_path, locale).map_err(|err| *err)
 }
 
+/// Load the reader an interface that declares no locale at all reads under: `en`.
+///
+/// The product callback owns the pack source an installed binary ships, so asking it with no
+/// locale id resolves `en` from that set without a configured language-pack root; the bare
+/// driver default only reaches a development checkout's `locale/` tree. A callback that supplies
+/// no pack leaves the driver's default lookup in place, and without a callback there is no
+/// product pack source, so that lookup also decides. Callback errors are reported rather than
+/// replaced by another reader language.
+fn default_library_interface_pack(
+    module: &ResolvedLibraryModule,
+    library_cache: &LibraryInterfaceCache,
+) -> Result<radix_module::locale::LocalePack, Diagnostic> {
+    if let Some(loader) = library_cache.locale_loader
+        && let Some(pack) = loader(&module.interface_path, None).map_err(|err| *err)?
+    {
+        return Ok(pack);
+    }
+    radix_module::driver::default_code_pack(&library_cache.analysis_config)
+        .map_err(|diagnostic| *diagnostic)
+}
+
 /// Best-effort package reader-id lookup for an interface path.
 ///
 /// Discovery and manifest-read failures are swallowed here and become `None`, as do missing,
@@ -1275,8 +1296,7 @@ fn read_and_parse_library_interface(
     // The resolved pack is cached so interface analysis reads the same surface.
     let locale_pack = match locale_pack {
         Some(pack) => pack,
-        None => radix_module::driver::default_code_pack(&radix_module::driver::Config::default())
-            .map_err(|diagnostic| *diagnostic)?,
+        None => default_library_interface_pack(module, library_cache)?,
     };
     // Library interfaces may declare bodyless function signatures whose
     // bodies a linked target manifest supplies, so the parse here allows

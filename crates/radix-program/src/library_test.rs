@@ -450,3 +450,94 @@ fn library_cache_compilation_mode_is_forwarded_and_prevents_reuse() {
         &Config::default().with_device_mode(radix_types::DeviceMode::Eligible)
     )));
 }
+
+// ── undeclared reader on a library interface ───────────────────────────────
+
+thread_local! {
+    /// One count per product-callback invocation from the reader tests below.
+    static PRODUCT_LOCALE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A `norma/` checkout whose interface declares no reader at all: no
+/// frontmatter locale and no manifest locale. A shadowing local checkout is
+/// exactly this shape.
+fn undeclared_reader_import(label: &str) -> (PathBuf, crate::LibraryImportBinding) {
+    let root = temp_root(label);
+    fs::create_dir_all(root.join("norma/src")).expect("mkdir norma");
+    fs::write(
+        root.join("norma/src/nuda.fab"),
+        "@ public\nfn marker() \u{2192} int {\n    return 1\n}\n",
+    )
+    .expect("write nuda.fab");
+    let resolver = LibraryResolver::new(&root);
+    let module = resolver
+        .resolve("norma:nuda")
+        .expect("resolve")
+        .expect("norma:nuda must resolve");
+    let import = crate::LibraryImportBinding {
+        binding: "nuda".to_owned(),
+        visibility: radix_module::syntax::Visibility::Publica,
+        import_span: radix_module::lexer::Span::new(0, 0),
+        module,
+    };
+    (root, import)
+}
+
+fn counting_locale_pack(
+    input: &std::path::Path,
+    cli_locale: Option<&str>,
+) -> Result<Option<radix_module::locale::LocalePack>, Box<Diagnostic>> {
+    PRODUCT_LOCALE_CALLS.with(|calls| calls.set(calls.get() + 1));
+    crate::test_support::test_locale_pack(input, cli_locale)
+}
+
+fn no_pack_locale(
+    _input: &std::path::Path,
+    _cli_locale: Option<&str>,
+) -> Result<Option<radix_module::locale::LocalePack>, Box<Diagnostic>> {
+    Ok(None)
+}
+
+#[test]
+fn interface_with_no_declared_locale_reads_the_product_default_pack() {
+    // Its interface must read under `en` from the product callback's pack set:
+    // an installed binary has no development `locale/` root beside it, so the
+    // bare driver default fails there with LOCALE003:no_root.
+    let (root, import) = undeclared_reader_import("undeclared-reader");
+    let mut cache = LibraryInterfaceCache::default().with_locale_loader(counting_locale_pack);
+    // The installed shape: no development language-pack root is discoverable.
+    cache.analysis_config.locale_root = None;
+    PRODUCT_LOCALE_CALLS.with(|calls| calls.set(0));
+    let cached =
+        load_cached_library_interface(&import.module, &mut cache).expect("interface loads");
+    assert_eq!(
+        cached
+            .locale_pack
+            .as_ref()
+            .map(|pack| pack.metadata.id.as_str()),
+        Some("en"),
+        "an interface with no declared reader reads under `en`"
+    );
+    assert!(
+        PRODUCT_LOCALE_CALLS.with(|calls| calls.get()) >= 1,
+        "the product locale callback supplies that default pack; a bare driver config has no root"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn interface_with_no_declared_locale_uses_the_driver_default_when_the_callback_supplies_none() {
+    let (root, import) = undeclared_reader_import("undeclared-reader-no-pack");
+    let mut cache = LibraryInterfaceCache::default().with_locale_loader(no_pack_locale);
+    let cached =
+        load_cached_library_interface(&import.module, &mut cache).expect("interface loads");
+    assert_eq!(
+        cached
+            .locale_pack
+            .as_ref()
+            .map(|pack| pack.metadata.id.as_str()),
+        Some("en"),
+        "a callback that supplies no pack leaves the driver default lookup in place"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
