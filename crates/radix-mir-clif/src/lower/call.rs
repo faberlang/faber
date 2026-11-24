@@ -2315,9 +2315,9 @@ impl FunctionLower<'_, '_> {
     /// proven-union narrowing an `assign` performs. An argument whose own carrier is the
     /// box (a union-typed place) keeps it, and every other parameter crosses in the
     /// argument's representation already.
-    /// EDGE: the box is never none here — a union with a none member declines as a member
-    /// before any call is lowered — and a concrete member argument proves its member or
-    /// traps, so the payload is never reinterpreted as a carrier of another member.
+    /// EDGE: a `T ∪ nihil` box can hold none; a concrete member argument proves its member
+    /// or traps, so a none payload traps (`MUT_UNION_MEMBER_CHANGED`) instead of being
+    /// reinterpreted as the argument's carrier.
     fn union_writeback(
         &mut self,
         value: Value,

@@ -575,10 +575,12 @@ fn union_targets_test_each_member_and_reject_unlowered_members() {
     let tests = member_tests(&f.types, with_instant).expect("an instant union member tests by tag");
     assert!(tests.contains(&MemberTest::Tag(abi::TAG_INS)));
     assert!(tests.contains(&MemberTest::Tag(abi::TAG_TEXT)));
-    // A boxed union lowers; a none member would collide with the optional's
-    // null and a member outside the subset is refused.
+    // A boxed union lowers. `T ∪ nihil` lowers as its optional — the none member is the
+    // box's null — while a wider none mix and a member outside the subset are refused.
     assert!(rep_of(&f.types, MirType::semantic(mixed)).is_ok());
-    assert!(rep_of(&f.types, MirType::semantic(with_none)).is_err());
+    assert!(rep_of(&f.types, MirType::semantic(with_none)).is_ok());
+    let wide_none = f.types.intern(Type::Union(vec![int, text, none]));
+    assert!(rep_of(&f.types, MirType::semantic(wide_none)).is_err());
     assert!(rep_of(&f.types, MirType::semantic(with_json)).is_err());
 }
 

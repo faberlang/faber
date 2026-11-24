@@ -572,8 +572,26 @@ fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
     )
 }
 
-/// Refuse none/dynamic/optional/bits/nested-union members.
+/// A scalar union lowers as its tagged box. `T ∪ nihil` lowers exactly like `Option(T)`: the
+/// none member is the box's null, with the optional's nested-optional refusal and payload
+/// rules. Every other none/dynamic/optional/bits/nested-union member mix is refused.
 fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
+    let others: Vec<TypeId> = members
+        .iter()
+        .copied()
+        .filter(|member| !matches!(resolve(table, *member), Type::Primitive(Primitive::Nihil)))
+        .collect();
+    if others.len() == 1 && members.len() == 2 {
+        let member = others[0];
+        if matches!(resolve(table, member), Type::Option(_)) {
+            return Err(crate::lower::decline_not_yet!(
+                "nested_optional_value",
+                "nested optional value"
+            ));
+        }
+        rep_of(table, MirType::semantic(member))?;
+        return Ok(Rep::Opt);
+    }
     for member in members {
         if matches!(
             resolve(table, *member),
