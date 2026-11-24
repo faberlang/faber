@@ -2,9 +2,11 @@
 //!
 //! Admission is deliberately narrower than ordinary host emission: the kernel body is exactly one
 //! lane loop over a tensor parameter, and the lane body may hold scalar or arena-owned text locals,
-//! structured `if`/`while` control flow, stores to mutable tensor parameters, reads from tensor
-//! parameters, computed text throws, and calls to verified scalar helpers. Everything else keeps a
-//! named refusal. Lowering emits one context typedef with the tensor handles, one chunk callback that walks its lane
+//! range-bracket aliases over a tensor parameter, plain nested range loops, structured `if`/`while`
+//! control flow, stores to mutable tensor parameters, reads from tensor parameters, computed text
+//! throws, and calls to verified scalar helpers. A range-bracket alias has no storage: reads
+//! through it fold a kept axis to `start + k*step` and a dropped axis to the coordinate evaluated
+//! once when the binding was made. Everything else keeps a named refusal. Lowering emits one context typedef with the tensor handles, one chunk callback that walks its lane
 //! range in row-major order and logs element stores, and a launch call in the kernel's own C
 //! function. Reads stay on the untouched storage, which is the launch-start snapshot, because
 //! nothing publishes until after the join.
@@ -21,7 +23,7 @@ use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
     DefId, HirArrayElement, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirIteraMode,
-    HirLiteral, HirLocal, HirStatement, HirStatementKind,
+    HirLiteral, HirLocal, HirStatement, HirStatementKind, HirUnOp,
 };
 use std::fmt::Write as _;
 
@@ -66,6 +68,92 @@ pub(crate) const LANE_LOCAL_REFUSAL: &str =
 pub(crate) const LANE_SOURCE_ELEMENT_REFUSAL: &str = "lane kernel source outside a numeric tensor";
 /// Named refusal: any other construct outside the verified scalar/text store subset.
 pub(crate) const LANE_BODY_REFUSAL: &str = "lane kernel body outside the scalar subset";
+
+/// One axis of an admitted lane-body range bracket.
+#[derive(Clone)]
+pub(crate) enum SliceAxis {
+    /// A kept window: outer coordinate `k` maps to `start + k*step`.
+    Kept { start: i64, step: i64 },
+    /// A dropped axis: the name of the `int64_t` temp holding its coordinate.
+    Dropped(String),
+}
+
+/// A lane-body range bracket: an alias over a tensor parameter, with no storage of its own.
+#[derive(Clone)]
+pub(crate) struct LaneSliceView {
+    /// The aliased tensor parameter.
+    pub(crate) base: DefId,
+    /// The base tensor's element family.
+    pub(crate) elem: TensorElem,
+    /// One entry per base axis, in row-major order.
+    pub(crate) axes: Vec<SliceAxis>,
+}
+
+/// One slot of an admitted range bracket: a kept window or a dropped coordinate.
+pub(crate) enum LaneSliceSlot<'a> {
+    /// A kept axis; the outer coordinate maps into the window.
+    Kept { start: i64, step: i64 },
+    /// A dropped axis contributing its coordinate, evaluated once when the binding is made.
+    Dropped(&'a HirExpression),
+}
+
+/// Read one literal integer from a slice endpoint or step.
+///
+/// A slice window admits only literal endpoints; a magnitude under `Unary(Neg)` is the
+/// negative value, which is how the front end spells one.
+fn literal_int(expr: &HirExpression) -> Option<i64> {
+    match &expr.kind {
+        HirExpressionKind::Literal(HirLiteral::Int(value)) => i64::try_from(*value).ok(),
+        HirExpressionKind::Unary(HirUnOp::Neg, inner) => match &inner.kind {
+            HirExpressionKind::Literal(HirLiteral::Int(value)) => {
+                i64::try_from(*value).ok().map(|value| -value)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Recognize a lane-body slice binding initializer: `base[[…slots…]]` with at least one
+/// range and literal endpoints. The caller checks the slot count against the base rank.
+pub(crate) fn lane_slice_slots(
+    init: &HirExpression,
+) -> Option<(&HirExpression, DefId, Vec<LaneSliceSlot<'_>>)> {
+    let HirExpressionKind::Index(base, index) = &init.kind else {
+        return None;
+    };
+    let HirExpressionKind::Path(base_id) = &base.kind else {
+        return None;
+    };
+    let HirExpressionKind::Array(slots) = &index.kind else {
+        return None;
+    };
+    let mut axes = Vec::with_capacity(slots.len());
+    let mut ranged = false;
+    for slot in slots {
+        let HirArrayElement::Expr(slot) = slot else {
+            return None;
+        };
+        if let HirExpressionKind::Intervallum { start, step, .. } = &slot.kind {
+            ranged = true;
+            let start = literal_int(start)?;
+            let step = match step.as_deref() {
+                Some(step) => {
+                    let step = literal_int(step)?;
+                    if step == 0 {
+                        return None;
+                    }
+                    step
+                }
+                None => 1,
+            };
+            axes.push(LaneSliceSlot::Kept { start, step });
+        } else {
+            axes.push(LaneSliceSlot::Dropped(slot));
+        }
+    }
+    ranged.then_some((base.as_ref(), *base_id, axes))
+}
 
 /// The verified shape of one lane kernel: the sole lane loop of the kernel body.
 pub(crate) struct LaneShape<'a> {
@@ -157,6 +245,10 @@ struct LaneFacts<'a> {
     /// Whether this lane kernel can deliver a fault to its caller.
     failable: bool,
     declared: FxHashSet<DefId>,
+    /// Static rank of each tensor parameter.
+    tensor_ranks: FxHashMap<DefId, usize>,
+    /// Lane-body slice bindings: aliases over a tensor parameter, with no storage.
+    slice_aliases: FxHashSet<DefId>,
     local_types: Vec<radix_types::TypeId>,
     coordinate_depth: usize,
     reason: Option<&'static str>,
@@ -181,7 +273,18 @@ impl LaneFacts<'_> {
             self.refuse(LANE_BODY_REFUSAL);
             return;
         };
-        let Some(writable) = self.tensor_params.get(id).copied() else {
+        // A slice binding is an alias: reads fold into the base's coordinates, and a
+        // write through it has no storage to name.
+        let alias = self.slice_aliases.contains(id);
+        if alias && writing {
+            self.refuse(LANE_STORE_REFUSAL);
+            return;
+        }
+        let writable = if alias {
+            true
+        } else if let Some(writable) = self.tensor_params.get(id).copied() {
+            writable
+        } else {
             self.refuse(LANE_BODY_REFUSAL);
             return;
         };
@@ -205,7 +308,9 @@ impl LaneFacts<'_> {
             self.visit_expr(indices);
             self.coordinate_depth -= 1;
         }
-        self.visit_expr(base);
+        if !alias {
+            self.visit_expr(base);
+        }
     }
 }
 
@@ -215,6 +320,25 @@ impl HirVisitor for LaneFacts<'_> {
             return;
         }
         self.declared.insert(local.def_id);
+        // A range bracket is an alias, not a value with a carrier: it has no storage, so
+        // its local has no type to classify, and only the dropped coordinates evaluate
+        // when the binding is made.
+        if !local.mutable
+            && let Some(init) = &local.init
+            && let Some((_, base, slots)) = lane_slice_slots(init)
+            && self.tensor_params.contains_key(&base)
+            && self.tensor_ranks.get(&base) == Some(&slots.len())
+        {
+            self.slice_aliases.insert(local.def_id);
+            for slot in &slots {
+                if let LaneSliceSlot::Dropped(expr) = slot {
+                    self.coordinate_depth += 1;
+                    self.visit_expr(expr);
+                    self.coordinate_depth -= 1;
+                }
+            }
+            return;
+        }
         match local
             .ty
             .or_else(|| local.init.as_ref().and_then(|init| init.ty))
@@ -258,7 +382,13 @@ impl HirVisitor for LaneFacts<'_> {
             return;
         }
         match &expr.kind {
-            E::Path(_) => {}
+            E::Path(id) => {
+                // A slice alias is only a bracket base; anywhere else it names no storage.
+                if self.slice_aliases.contains(id) {
+                    self.refuse(LANE_WINDOW_REFUSAL);
+                    return;
+                }
+            }
             E::Literal(
                 HirLiteral::Int(_)
                 | HirLiteral::Float(_)
@@ -366,6 +496,31 @@ impl HirVisitor for LaneFacts<'_> {
                 }
             }
             E::Widen { .. } | E::Verte { .. } => {}
+            // A plain range loop over evaluated bounds nests inside a lane: it runs
+            // whole in one chunk. Every other loop kind keeps the nested-loop refusal.
+            E::Itera {
+                mode: HirIteraMode::Ab,
+                filum: None,
+                coordinates,
+                iter,
+                body,
+                ..
+            } if coordinates.is_empty() => {
+                let E::Intervallum {
+                    start, end, step, ..
+                } = &iter.kind
+                else {
+                    self.refuse(LANE_NESTED_LOOP_REFUSAL);
+                    return;
+                };
+                self.visit_expr(start);
+                self.visit_expr(end);
+                if let Some(step) = step {
+                    self.visit_expr(step);
+                }
+                self.visit_block(body);
+                return;
+            }
             E::Itera { .. }
             | E::IteraRange { .. }
             | E::IteraLockstep { .. }
@@ -578,10 +733,15 @@ pub(crate) fn lane_launch_plan(
     }
     let mut tensors = FxHashSet::default();
     let mut writable = FxHashSet::default();
+    let mut ranks = FxHashMap::default();
     for param in &function.params {
         let class = classify(emitter.type_view(), param.ty)?;
         match class {
             Ty::Tensor(elem) => {
+                if let Some(rank) = crate::tensor::tensor_shape_rank(&emitter.type_view(), param.ty)
+                {
+                    ranks.insert(param.def_id, rank);
+                }
                 if !matches!(
                     elem,
                     TensorElem::Float
@@ -610,7 +770,13 @@ pub(crate) fn lane_launch_plan(
     // The source may be a mutable parameter; its lane reads stay on the launch-start
     // snapshot, so admission needs no ordering beyond the write-independence rule.
     Ok(emitter
-        .lane_body_refusal(&shape, &tensors, &writable, function.err_ty.is_some())?
+        .lane_body_refusal(
+            &shape,
+            &tensors,
+            &writable,
+            &ranks,
+            function.err_ty.is_some(),
+        )?
         .map_or(Ok(()), Err))
 }
 
@@ -622,6 +788,7 @@ impl Emitter<'_> {
         shape: &LaneShape<'_>,
         tensors: &FxHashSet<DefId>,
         writable: &FxHashSet<DefId>,
+        ranks: &FxHashMap<DefId, usize>,
         failable: bool,
     ) -> Result<Option<&'static str>, CodegenError> {
         let mut facts = LaneFacts {
@@ -633,6 +800,8 @@ impl Emitter<'_> {
             scalar_helpers: self.scalar_helpers.clone(),
             failable,
             declared: FxHashSet::default(),
+            tensor_ranks: ranks.clone(),
+            slice_aliases: FxHashSet::default(),
             local_types: Vec::new(),
             coordinate_depth: 0,
             reason: None,
@@ -731,6 +900,7 @@ impl Emitter<'_> {
             .map(|ty| classify(self.type_view(), ty))
             .transpose()?;
         let outer_lane_log = self.lane_store_log.take();
+        let outer_lane_views = std::mem::take(&mut self.lane_slice_views);
         let outer_lane_fault_class = self.lane_fault_class.take();
         self.lane_store_log = Some(writes.iter().copied().collect());
         self.lane_fault_class = lane_fault_class;
@@ -852,6 +1022,7 @@ impl Emitter<'_> {
         self.depth = outer_depth;
         self.fac_exits = outer_exits;
         self.lane_store_log = outer_lane_log;
+        self.lane_slice_views = outer_lane_views;
         self.lane_fault_class = outer_lane_fault_class;
         result?;
         self.depth = 2;
@@ -918,4 +1089,37 @@ impl Emitter<'_> {
         }
         Ok(())
     }
+}
+
+/// Exercise the alias-write refusal without a source program. The front end's
+/// thread-independence proof rejects every write through a slice binding first,
+/// so a full compilation cannot reach the lane admission's own store refusal.
+#[cfg(test)]
+pub(crate) fn alias_write_refusal() -> &'static str {
+    let types = radix_types::TypeTable::default();
+    let instances = crate::instance::InstanceTable::default();
+    let mut facts = LaneFacts {
+        types: TypeView::new(&types, &instances),
+        tensor_params: FxHashMap::default(),
+        scalar_helpers: FxHashMap::default(),
+        failable: false,
+        declared: FxHashSet::default(),
+        tensor_ranks: FxHashMap::default(),
+        slice_aliases: FxHashSet::from_iter([DefId(0)]),
+        local_types: Vec::new(),
+        coordinate_depth: 0,
+        reason: None,
+    };
+    let expression = |kind| HirExpression {
+        id: radix_hir::HirId(0),
+        kind,
+        ty: None,
+        span: radix_lexer::Span::default(),
+    };
+    facts.visit_tensor_access(
+        &expression(HirExpressionKind::Path(DefId(0))),
+        &expression(HirExpressionKind::Literal(HirLiteral::Int(0))),
+        true,
+    );
+    facts.reason.unwrap_or("")
 }

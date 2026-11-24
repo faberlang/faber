@@ -10,6 +10,7 @@ use crate::Local;
 use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
+use crate::lane_kernel::{LaneSliceView, SliceAxis};
 use crate::ty::{Elem, IntWidth, TensorElem, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::names::prefixed_binding_name;
@@ -1528,8 +1529,20 @@ impl Emitter<'_> {
         index: &HirExpression,
         elem: TensorElem,
     ) -> Result<Operand, CodegenError> {
-        let tensor = self.expr(base)?;
-        let coordinates = self.tensor_coordinates(index)?;
+        // A lane-body slice binding is an alias: the read folds into the base
+        // parameter's full row-major coordinates and continues through the ordinary
+        // bounds-checked `_at` path.
+        let (tensor, coordinates) = if let HirExpressionKind::Path(id) = &base.kind
+            && let Some(view) = self.lane_slice_views.get(id).cloned()
+        {
+            if view.elem != elem {
+                return Err(unsupported("lane slice read with a mismatched element"));
+            }
+            self.lane_slice_access(&view, index)?
+        } else {
+            let tensor = self.expr(base)?;
+            (tensor, self.tensor_coordinates(index)?)
+        };
         let (prelude, tensor, rank, indices, effect, _) =
             self.sequence_tensor_indices(tensor, coordinates, None)?;
         self.support.need(Helper::Tensor(elem.family()));
@@ -1661,6 +1674,48 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Void).with_effect(effect || item.effect))
     }
 
+    /// Fold one read through a lane-body slice alias into the base parameter's full
+    /// row-major coordinates. A kept axis maps its outer coordinate to `start + k*step`;
+    /// a dropped axis contributes the temp its coordinate was bound to. The outer count
+    /// must equal the number of kept axes.
+    fn lane_slice_access(
+        &mut self,
+        view: &LaneSliceView,
+        index: &HirExpression,
+    ) -> Result<(Operand, TensorCoordinates), CodegenError> {
+        let HirExpressionKind::Array(elements) = &index.kind else {
+            return Err(unsupported("lane slice read without a coordinate tuple"));
+        };
+        let kept = view
+            .axes
+            .iter()
+            .filter(|axis| matches!(axis, SliceAxis::Kept { .. }))
+            .count();
+        if elements.len() != kept {
+            return Err(unsupported(
+                "lane slice read with the wrong coordinate count",
+            ));
+        }
+        let tensor = self.path(view.base)?;
+        let mut outer = elements.iter();
+        let mut coordinates = Vec::with_capacity(view.axes.len());
+        for axis in &view.axes {
+            match axis {
+                SliceAxis::Kept { start, step } => {
+                    let Some(HirArrayElement::Expr(element)) = outer.next() else {
+                        return Err(unsupported("lane slice read without a coordinate"));
+                    };
+                    let coordinate = self.tensor_coordinate(element)?;
+                    coordinates.push(compose_slice_axis(*start, *step, coordinate));
+                }
+                SliceAxis::Dropped(temp) => {
+                    coordinates.push(Operand::new(temp.clone(), Value::Int));
+                }
+            }
+        }
+        Ok((tensor, TensorCoordinates::Tuple(coordinates)))
+    }
+
     /// Convert a tensor index to a static coordinate tuple or an existing integer list.
     fn tensor_coordinates(
         &mut self,
@@ -1783,6 +1838,19 @@ impl Emitter<'_> {
         }
         Ok(value)
     }
+}
+
+/// Emit `start + k*step` for one kept slice axis, dropping `*1` and `+0`.
+fn compose_slice_axis(start: i64, step: i64, coordinate: Operand) -> Operand {
+    let mut text = if step == 1 {
+        coordinate.text
+    } else {
+        format!("(({}) * ((int64_t){step}))", coordinate.text)
+    };
+    if start != 0 {
+        text = format!("(({text}) + ((int64_t){start}))");
+    }
+    Operand::new(text, coordinate.value).with_effect(coordinate.effect)
 }
 
 /// Whether integer tensor elements can exceed a checked integer destination's range.

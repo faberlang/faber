@@ -252,6 +252,59 @@ impl Emitter<'_> {
         if (local.runtime_provided && !entry_args) || local.await_store.is_some() {
             return Err(not_yet("await or runtime-provided binding"));
         }
+        // A lane-body range bracket is an alias, not storage: each dropped axis is
+        // evaluated once into an `int64_t` temp and the view carries the kept windows.
+        // Reads through the local fold into the base parameter's row-major coordinates.
+        if self.lane_store_log.is_some()
+            && let Some(init) = &local.init
+            && let Some((base, base_id, slots)) = crate::lane_kernel::lane_slice_slots(init)
+            && base
+                .ty
+                .and_then(|ty| crate::tensor::tensor_shape_rank(self.types, ty))
+                == Some(slots.len())
+        {
+            let Some(Local {
+                ty: Ty::Tensor(elem),
+                ..
+            }) = self.locals.get(&base_id)
+            else {
+                return Err(unsupported("lane slice binding outside a tensor parameter"));
+            };
+            let elem = *elem;
+            let mut axes = Vec::with_capacity(slots.len());
+            for slot in slots {
+                match slot {
+                    crate::lane_kernel::LaneSliceSlot::Kept { start, step } => {
+                        axes.push(crate::lane_kernel::SliceAxis::Kept { start, step });
+                    }
+                    crate::lane_kernel::LaneSliceSlot::Dropped(expr) => {
+                        let operand = self.expr(expr)?;
+                        if !matches!(operand.value, Value::Int | Value::Exact) {
+                            return Err(unsupported(
+                                "lane slice coordinate that is not an integer",
+                            ));
+                        }
+                        let operand = self.fit(operand)?;
+                        let temp = format!("faber_s{}", self.temps);
+                        self.temps += 1;
+                        self.line(
+                            out,
+                            &format!("int64_t {temp} = (int64_t)({});", operand.text),
+                        );
+                        axes.push(crate::lane_kernel::SliceAxis::Dropped(temp));
+                    }
+                }
+            }
+            self.lane_slice_views.insert(
+                local.def_id,
+                crate::lane_kernel::LaneSliceView {
+                    base: base_id,
+                    elem,
+                    axes,
+                },
+            );
+            return Ok(());
+        }
         let Some(ty) = local
             .ty
             .or_else(|| local.init.as_ref().and_then(|init| init.ty))

@@ -705,6 +705,7 @@ impl CCodegen<'_> {
             grid_reduction_seq: 0,
             lane_kernel_seq: 0,
             lane_store_log: None,
+            lane_slice_views: FxHashMap::default(),
             lane_fault_class: None,
             lane_kernel_helpers: Vec::new(),
             arena,
@@ -838,6 +839,10 @@ pub(crate) struct Emitter<'a> {
     /// launch writes, each with its launch-local buffer ordinal. `None` outside one, so a
     /// nested function body never inherits the launch protocol.
     lane_store_log: Option<FxHashMap<DefId, u32>>,
+    /// While a lane-kernel callback is being written: the range-bracket aliases its
+    /// body binds, each with the base parameter and the coordinates its reads fold into.
+    /// A view never outlives its callback.
+    lane_slice_views: FxHashMap<DefId, crate::lane_kernel::LaneSliceView>,
     /// Error carrier expected by a lane callback while its body is emitted.
     lane_fault_class: Option<Ty>,
     /// Translation-unit-unique names for synthesized lane-kernel callbacks.

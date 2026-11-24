@@ -5,7 +5,8 @@
 //! counts 1, 2 and 7. Refusal tests pin the named not-yet reasons by diagnostic identity.
 
 use crate::lane_kernel::{
-    LANE_BODY_REFUSAL, LANE_NESTED_LOOP_REFUSAL, LANE_STATEMENTS_REFUSAL, LANE_WINDOW_REFUSAL,
+    LANE_BODY_REFUSAL, LANE_NESTED_LOOP_REFUSAL, LANE_STATEMENTS_REFUSAL, LANE_STORE_REFUSAL,
+    LANE_WINDOW_REFUSAL,
 };
 use crate::test_support::{emitted, inline, program, rejected, run_c_with_worker_count};
 use radix_codegen_shared::HostWorkerCount;
@@ -397,14 +398,143 @@ main {
 }
 
 #[test]
+fn range_slice_reads_fold_into_the_base_at_fixed_1_2_and_7() {
+    // The corpus program without its vector lines: both range brackets are aliases over
+    // `src`, and every read folds into the base's row-major coordinates.
+    let source = r#"
+@ public
+kernel pick(tensor<f32, [4, 8]> src, mut tensor<f32, [4]> out) → void {
+    for from out at [i] thread lane let lane_value {
+        let _ row ← src[[i, 0 ‥ 8]]
+        let _ stepped ← src[[i, 1 ‥ 8 step 2]]
+        mut f32 total ← lane_value
+
+        for range 0 ‥ 8 let k {
+            total ← total + row[[k]]
+        }
+
+        for range 0 ‥ 4 let k {
+            total ← total + stepped[[k]]
+        }
+
+        out[[i]] ← total
+    }
+}
+
+main {
+    mut tensor<f32, [4, 8]> src ← tf32[4, 8] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+
+    for range 0 ‥ 4 let i {
+        for range 0 ‥ 8 let j {
+            src[[i, j]] ← (i * 8 + j) ↦ f32
+        }
+    }
+
+    pick(src, mut out)
+
+    for range 0 ‥ 4 let i {
+        print "§"(out[[i]])
+    }
+}
+"#;
+    for count in [1, 2, 7] {
+        assert_eq!(
+            run_c_with_worker_count(source, workers(count)),
+            "44.0\n140.0\n236.0\n332.0\n",
+            "range slice reads with {count} workers"
+        );
+    }
+    strict_compile_succeeds("range-slice", &program("range-slice.fab", &inline(source)));
+}
+
+#[test]
+fn a_dropped_slice_coordinate_is_fit_checked_before_its_temp() {
+    // A dropped axis evaluates once into an `int64_t` temp. An exact coordinate is
+    // narrowed through `faber_fit_i64`, as every other tensor coordinate is, rather
+    // than cast (which would truncate a value outside `i64`).
+    let source = r#"
+@ public
+kernel pick(tensor<f32, [4, 8]> src, mut tensor<f32, [4]> out) → void {
+    for from out at [i] thread lane let lane_value {
+        let _ row ← src[[(i + 9223372036854775807) - 9223372036854775807, 0 ‥ 8]]
+        out[[i]] ← row[[0]]
+    }
+}
+main {
+    mut tensor<f32, [4, 8]> src ← tf32[4, 8] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    pick(src, mut out)
+    for range 0 ‥ 4 let i {
+        print out[[i]]
+    }
+}
+"#;
+    let code = program("dropped-fit.fab", &inline(source));
+    assert!(
+        code.contains("faber_fit_i64"),
+        "a dropped exact coordinate must narrow through fit: {code}"
+    );
+    for count in [1, 2, 7] {
+        assert_eq!(
+            run_c_with_worker_count(source, workers(count)),
+            "0.0\n0.0\n0.0\n0.0\n",
+            "dropped exact coordinate with {count} workers"
+        );
+    }
+}
+
+#[test]
+fn nested_range_loop_runs_inside_a_lane_at_fixed_1_2_and_7() {
+    // Two writes to the same lane element are allowed: they share one chunk, so the
+    // last write wins whatever worker count runs it.
+    let source = r#"
+@ public
+kernel nested(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void {
+    for from src at [i] thread lane let x {
+        for range 0 ‥ 2 let r {
+            out[[i]] ← x + (r ↦ f32)
+        }
+    }
+}
+main {
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    for range 0 ‥ 4 let i {
+        src[[i]] ← (i + 1) ↦ f32
+    }
+    nested(src, mut out)
+    for range 0 ‥ 4 let i {
+        print out[[i]]
+    }
+}
+"#;
+    for count in [1, 2, 7] {
+        assert_eq!(
+            run_c_with_worker_count(source, workers(count)),
+            "2.0\n3.0\n4.0\n5.0\n",
+            "nested range loop with {count} workers"
+        );
+    }
+}
+
+#[test]
 fn lane_kernel_refusals_keep_their_named_reasons() {
+    // A write through an alias has no storage to name. The front end refuses the
+    // source first on independence, so the lane admission's own refusal is pinned
+    // at the proof boundary.
+    assert_eq!(
+        crate::lane_kernel::alias_write_refusal(),
+        LANE_STORE_REFUSAL
+    );
+    // A range bracket used directly as an expression has no binding to alias
+    // through, so it keeps the window refusal.
     assert_eq!(
         rejected(
             r#"
-kernel windows(tensor<f32, [4, 8]> src, mut tensor<f32, [4]> out) → void {
-    for from out at [i] thread lane let x {
-        let _ row ← src[[i, 0 ‥ 8]]
-        out[[i]] ← x + 1.0
+kernel windows(tensor<f32, [4, 8]> src) → void {
+    for from src at [i, j] thread lane let x {
+        src[[i, 0 ‥ 8]]
     }
 }
 main { }
@@ -441,10 +571,10 @@ main { }
     assert_eq!(
         rejected(
             r#"
-kernel nested(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void {
-    for from src at [i] thread lane let x {
-        for range 0 ‥ 2 let r {
-            out[[i]] ← x + (r ↦ f32)
+kernel nested(tensor<f32, [4, 8]> src, mut tensor<f32, [4]> out) → void {
+    for from out at [i] thread lane let x {
+        for from src at [k, j] let y {
+            out[[i]] ← x + y
         }
     }
 }
