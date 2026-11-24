@@ -214,3 +214,56 @@ fn a_missing_binding_row_declines_by_name() {
         builder.errors
     );
 }
+
+#[test]
+fn a_method_receiver_offset_places_the_deferred_store_in_its_abi_slot() {
+    let span = Span { start: 70, end: 80 };
+    let mut types = TypeTable::new();
+    let source_ty_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let size = types.intern_index(IndexExpr::Param(SIZE));
+    let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
+    let sibling = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::CallArgumentAxis { argument: 0, axis: 0 }));
+    types.resolved_generic_calls.push(resolved_call(span, zero));
+    let source_ty = MirType::semantic(source_ty_id);
+    let mut builder = base(&types, source_ty);
+    Arc::make_mut(&mut builder.context.call_size_bindings).insert(
+        radix_hir::HirId(7),
+        vec![RuntimeSizeBinding { parameter: 0, witness: sibling, span }],
+    );
+
+    let (source, conversion) = expressions(source_ty_id, row_ty, span);
+    let value = builder
+        .lower_conversio(&source, row_ty, &[], None, Some(store_site()), &conversion)
+        .expect("the deferred argument lowers its source only");
+    builder.end_witness_call_frame();
+    let receiver = MirOperand::Constant(MirConstant::Int(9));
+    let mut arguments = vec![
+        receiver.clone(),
+        value.clone(),
+        MirOperand::Constant(MirConstant::Int(0)),
+    ];
+    builder
+        .emit_call_shape_check(radix_hir::HirId(7), &mut arguments, 1, span)
+        .expect("the call site drains the deferred store after the receiver");
+
+    let (call, store_temp) = argument_store(&builder);
+    assert_eq!(call.args.len(), 3);
+    assert_eq!(call.args[0], value, "the deferred value is still the store source");
+    let (shape, _) = runtime_call(&builder, |intrinsic| matches!(intrinsic, MirIntrinsic::TensorShapeSize(_)))
+        .expect("the high end reads its run-time extent");
+    let MirIntrinsic::TensorShapeSize(expression) = &shape.intrinsic else {
+        unreachable!("selected TensorShapeSize");
+    };
+    assert_eq!(
+        expression,
+        &MirShapeExpr::TensorAxis { argument: 1, axis: 0 },
+        "the callee's argument 0 is ABI argument 1 behind the receiver"
+    );
+    assert_eq!(receiver, arguments[0], "the receiver slot is untouched");
+    assert_eq!(
+        arguments[1],
+        MirOperand::Temp(store_temp),
+        "the deferred store lands in the callee's parameter slot, not the receiver's"
+    );
+}
