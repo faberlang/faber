@@ -143,13 +143,7 @@ pub(crate) fn generate_ts_project_files(
             ) {
                 Ok(output) => output.code,
                 Err(err) => {
-                    let mut diag = crate::package_diagnostic_error(err.message)
-                        .with_file(unit.path.display().to_string())
-                        .with_arg("issue", "package_ts_codegen_failed");
-                    for arg in err.args {
-                        diag = diag.with_arg(arg.name, arg.value);
-                    }
-                    return Err(vec![diag]);
+                    return Err(vec![codegen_error_diagnostic(&unit.path, err)]);
                 }
             }
         } else {
@@ -172,13 +166,7 @@ pub(crate) fn generate_ts_project_files(
                     ]);
                 }
                 Err(err) => {
-                    let mut diag = crate::package_diagnostic_error(err.message)
-                        .with_file(unit.path.display().to_string())
-                        .with_arg("issue", "package_ts_codegen_failed");
-                    for arg in err.args {
-                        diag = diag.with_arg(arg.name, arg.value);
-                    }
-                    return Err(vec![diag]);
+                    return Err(vec![codegen_error_diagnostic(&unit.path, err)]);
                 }
             }
         };
@@ -201,6 +189,29 @@ pub(crate) fn generate_ts_project_files(
         entry: entry_path,
         files,
     })
+}
+
+/// Preserve backend error facts while ensuring a package failure has an issue.
+///
+/// Package rendering relies on the named `issue`. A backend constructor that
+/// names an issue keeps it, so a target-capability refusal stays identifiable
+/// to the corpus judge; supply `package_ts_codegen_failed` only when the error
+/// named none. The diagnostic also retains the source path; this function
+/// neither prints nor exits.
+fn codegen_error_diagnostic(
+    path: &Path,
+    err: radix::module::codegen::CodegenError,
+) -> radix::module::diagnostics::Diagnostic {
+    let named_issue = err.args.iter().any(|arg| arg.name == "issue");
+    let mut diag =
+        crate::package_diagnostic_error(err.message).with_file(path.display().to_string());
+    for arg in err.args {
+        diag = diag.with_arg(arg.name, arg.value);
+    }
+    if !named_issue {
+        diag = diag.with_arg("issue", "package_ts_codegen_failed");
+    }
+    diag
 }
 
 /// The deepest directory that holds every unit of the package, so relative

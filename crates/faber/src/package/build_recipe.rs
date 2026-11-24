@@ -225,9 +225,9 @@ fn pack_has_row(diag: &Diagnostic, pack: Option<&radix::module::locale::LocalePa
 /// Print the failure of a built-program build or run and terminate. In
 /// expanded mode every diagnostic renders through the shared renderer. In
 /// compact mode a package diagnostic with a reader-pack row renders through
-/// the row; one without has no message template, so its own message is the
-/// report (the tool's output and the failing path are in it). Any other
-/// diagnostic renders as usual.
+/// the row; one without has no message template, so it renders in the shared
+/// plain form, keeping its `code:issue` identity ahead of its message. Any
+/// other diagnostic renders as usual.
 ///
 /// Writes to stderr and exits using the shared diagnostic-status policy; even
 /// an empty slice does not return. `None` selects rendering without a locale pack.
@@ -241,7 +241,9 @@ pub(crate) fn report_and_exit_mode(
         for diag in batch {
             if diag.code == Some(crate::PACKAGE_DIAGNOSTIC_CODE) && !pack_has_row(diag, locale_pack)
             {
-                eprintln!("error: {}", diag.message);
+                // No message template, but the identity is still the report's
+                // key: print it so a named capability refusal stays visible.
+                eprintln!("{}", radix::module::diagnostics::render_plain(diag));
             } else {
                 crate::postprocess::print_diagnostics(
                     std::slice::from_ref(diag),
