@@ -11,10 +11,11 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use radix_lexer::{Interner, Span};
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateKind, MirBinOp, MirBlock, MirBlockId, MirCallee,
-    MirConstant, MirFunction, MirFunctionId, MirLocal, MirLocalId, MirNamedOperand, MirOperand,
-    MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirStatement,
-    MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue,
-    MirValueId, MirValueKind,
+    MirCaptureMode, MirClosureCapture, MirClosureEnvironment, MirClosureEnvironmentId,
+    MirClosureValue, MirConstant, MirFunction, MirFunctionId, MirLocal, MirLocalId,
+    MirNamedOperand, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
+    MirProjection, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
+    MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
 };
 use radix_types::{Primitive, TypeTable};
 
@@ -1066,4 +1067,233 @@ fn unit_armed_trap_result_crosses_to_a_unit_parameter() {
     structs.enum_variants.insert(enum_def, vec![variant]);
     let cell = run_unit_parameter_image(&types, &interner, &structs, &program);
     assert_eq!(cell, [crate::abi::TAG_INT, 7]);
+}
+
+/// A closure body with a captured environment and a unit parameter binds its environment
+/// before the carried parameters; the erased `nil()` consumes no entry-block parameter. The
+/// result depends on the capture and on both carried arguments, so a wrong cursor order
+/// changes the number rather than merely declining.
+#[test]
+fn unit_parameter_crosses_a_captured_closure_call() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let capture_name = interner.intern("captured");
+    let capture_source = radix_hir::DefId(21);
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unknown = MirType::semantic(types.primitive(Primitive::Ignotum));
+    let param = |ty: MirType| radix_types::ParamType {
+        ty: ty.semantic_id(),
+        mode: radix_types::SemanticParamMode::Owned,
+        optional: false,
+        sponte: false,
+    };
+    let function_ty = MirType::semantic(types.function(radix_types::FuncSig {
+        type_params: Vec::new(),
+        params: vec![param(integer), param(unit), param(integer)],
+        ret: integer.semantic_id(),
+        err: None,
+        is_async: false,
+        is_generator: false,
+    }));
+    let environment_id = MirClosureEnvironmentId(1);
+    let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(id)),
+            value: MirValue {
+                id: MirValueId(id),
+                kind: MirValueKind::Binary { op, lhs, rhs },
+                ty: integer,
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    let callee = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![
+            owned_param(0, integer),
+            owned_param(1, unit),
+            owned_param(2, integer),
+        ],
+        locals: vec![
+            integer_local(0, integer),
+            integer_local(1, unit),
+            integer_local(2, integer),
+            integer_local(3, function_ty),
+        ],
+        temps: (0..4)
+            .map(|id| MirTemp {
+                id: MirTempId(id),
+                ty: integer,
+                span: Span::default(),
+            })
+            .collect(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(0)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                                base: MirPlaceBase::Local(MirLocalId(3)),
+                                projections: vec![MirProjection::ClosureCapture {
+                                    environment: environment_id,
+                                    source: capture_source,
+                                }],
+                            })),
+                            ty: integer,
+                            span: Span::default(),
+                        },
+                    },
+                    span: Span::default(),
+                },
+                binary(
+                    1,
+                    MirBinOp::Mul,
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(10)),
+                ),
+                binary(
+                    2,
+                    MirBinOp::Add,
+                    MirOperand::Temp(MirTempId(0)),
+                    MirOperand::Temp(MirTempId(1)),
+                ),
+                binary(
+                    3,
+                    MirBinOp::Add,
+                    MirOperand::Temp(MirTempId(2)),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(3)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: integer,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![integer_local(0, integer), integer_local(1, function_ty)],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: unknown,
+                span: Span::default(),
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: integer,
+                span: Span::default(),
+            },
+        ],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(5))),
+                            ty: integer,
+                            span: Span::default(),
+                        },
+                    },
+                    span: Span::default(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::temp(MirTempId(0)),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::ClosureEnvironment(environment_id),
+                            ty: unknown,
+                            fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                                name: capture_name,
+                                value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            }]),
+                        },
+                    },
+                    span: Span::default(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(1)),
+                        value: MirValue {
+                            id: MirValueId(1),
+                            kind: MirValueKind::Closure(MirClosureValue {
+                                function: MirFunctionId(1),
+                                environment: MirOperand::Temp(MirTempId(0)),
+                                environment_id,
+                            }),
+                            ty: function_ty,
+                            span: Span::default(),
+                        },
+                    },
+                    span: Span::default(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: Some(MirPlace::temp(MirTempId(1))),
+                        callee: MirCallee::Value(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+                        args: vec![
+                            MirOperand::Constant(MirConstant::Int(4)),
+                            MirOperand::Constant(MirConstant::Unit),
+                            MirOperand::Constant(MirConstant::Int(2)),
+                        ],
+                    },
+                    span: Span::default(),
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: integer,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![entry, callee],
+    };
+    let mut structs = crate::StructMeta::default();
+    structs.environments.insert(
+        environment_id,
+        MirClosureEnvironment {
+            id: environment_id,
+            function: MirFunctionId(1),
+            value_ty: function_ty,
+            environment_local: MirLocalId(3),
+            captures: vec![MirClosureCapture {
+                source: capture_source,
+                name: capture_name,
+                ty: integer,
+                source_place: MirPlace::local(MirLocalId(0)),
+                mode: MirCaptureMode::Value,
+            }],
+        },
+    );
+    let cell = run_unit_parameter_image(&types, &interner, &structs, &program);
+    // 5 captured + 4 * 10 + 2: every carried binding contributed.
+    assert_eq!(cell, [crate::abi::TAG_INT, 47]);
 }
