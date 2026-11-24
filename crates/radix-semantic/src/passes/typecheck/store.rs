@@ -139,7 +139,8 @@ pub(super) struct IntSlot {
     pub(super) ranged: bool,
     /// Inclusive symbolic ends when the range names size witnesses. The `range`
     /// above stays the width's full range; a witness slot accepts no constant at
-    /// compile time and every store into it is checked against these ends at run time.
+    /// compile time and every store into it is checked against these ends at run
+    /// time, except a store whose source already inhabits the same witness.
     pub(super) witness: Option<(radix_types::IndexId, radix_types::IndexId)>,
 }
 
@@ -1164,9 +1165,20 @@ impl TypeChecker<'_> {
         if src.family != dst.family {
             return None;
         }
-        // A witness-ended cell checks its run-time range at every store, even
-        // when the source already has the cell's type.
-        if dst.witness.is_some() || !self.types.is_assignable(src_ty, slot_ty) {
+        // A witness-ended cell checks its run-time range at every store
+        // except a copy whose source already inhabits the same witness: those
+        // ends are the source's own invariant, and the copy cannot leave
+        // them. A different witness, or a plain value, is checked. Ends
+        // compare by their index terms, not their arena ids: each annotation
+        // interns its own `Literal`/`Param` indices for the same written
+        // witness.
+        let same_witness = match (self.types.witness_ranged_parts(src_ty), dst.witness) {
+            (Some((_, _, src_lo, src_hi)), Some((dst_lo, dst_hi))) => {
+                self.types.index_equals(src_lo, dst_lo) && self.types.index_equals(src_hi, dst_hi)
+            }
+            _ => false,
+        };
+        if (dst.witness.is_some() && !same_witness) || !self.types.is_assignable(src_ty, slot_ty) {
             return Some(dst_ty);
         }
         None
