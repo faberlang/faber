@@ -348,8 +348,10 @@ fn make(int n) → int {
     assert!(result.output.is_none(), "unsupported runtime extent must fail closed");
     assert!(
         result.diagnostics.iter().any(|diag| {
-            diag.args
-                .contains(&DiagnosticArg::new("issue", "mir_wasm_tensor_runtime_extent_unsupported"))
+            diag.args.contains(&DiagnosticArg::new(
+                "issue",
+                "mir_wasm_tensor_runtime_extent_unsupported_not_yet",
+            ))
         }),
         "expected the named runtime-extent refusal, got: {:?}",
         result.diagnostics
@@ -401,8 +403,10 @@ fn wasm_record_error_source_refusal_has_named_issue() {
     assert!(result.output.is_none(), "record-error must fail closed on wasm");
     assert!(
         result.diagnostics.iter().any(|diag| {
-            diag.args
-                .contains(&DiagnosticArg::new("issue", "mir_wasm_tensor_runtime_extent_unsupported"))
+            diag.args.contains(&DiagnosticArg::new(
+                "issue",
+                "mir_wasm_tensor_runtime_extent_unsupported_not_yet",
+            ))
         }),
         "expected the named record-error refusal, got: {:?}",
         result.diagnostics
