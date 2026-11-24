@@ -2973,6 +2973,54 @@ fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
 }
 
 #[test]
+fn an_optional_sized_scalar_grid_result_is_refused_by_the_kernel_cell_predicate() {
+    // A whole-grid reduction admits a sized numeric spelling such as `i16` as its result cell,
+    // but the kernel ABI has no device cell for that scalar, so the payload is refused here
+    // instead of being carried as an output cell. The two predicates disagree on this spelling;
+    // this test pins which one decides the result layout.
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i16_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+    let none = types.primitive(Primitive::Nihil);
+    let optional = types.intern(Type::Union(vec![i16_ty, none]));
+    let source = MirType::semantic(f32_ty);
+    let index = MirType::semantic(i16_ty);
+    let validation = MirValidationContext::new(&types);
+    let mut function = scalar_kernel_function(source);
+    function.return_ty = MirType::semantic(optional);
+    function.blocks[0].statements.push(MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::FilumReduce(crate::MirFilumReduceOp {
+                    op: crate::MirReduceOp::ArgMax,
+                    form: crate::MirFilumForm::Grid,
+                    filum_binder: None,
+                    term_binder: MirLocalId(1),
+                    term_binder_name: None,
+                    coordinates: Vec::new(),
+                    lane_width: 256,
+                    term_body: Vec::new(),
+                    term_captures: None,
+                    term_result: MirLocalId(1),
+                    term_ty: source,
+                    group: None,
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                return_ty: index,
+            },
+        },
+        span: Span::default(),
+    });
+    function.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))));
+    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect_err("an optional i16 result has no kernel scalar cell");
+
+    assert_eq!(error.issue, "mir_optional_result_not_scalar");
+}
+
+#[test]
 fn an_optional_non_scalar_grid_result_is_refused_by_name() {
     let mut types = TypeTable::new();
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);

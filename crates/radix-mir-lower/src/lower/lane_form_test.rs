@@ -22,4 +22,12 @@ fn a_whole_grid_reduction_result_cell_takes_a_scalar_or_an_optional_scalar() {
     assert!(grid_result_form(&types, optional_flag));
     assert!(grid_result_form(&types, aliased_value));
     assert!(!grid_result_form(&types, tuple));
+
+    // A sized numeric spelling reaches this admission but the kernel ABI has no scalar cell
+    // for it, so signature synthesis refuses the payload by name. This pins where the two
+    // predicates disagree rather than leaving it to a launch.
+    let sized = types.sized_numeric(TypesPrimitive::Numerus, NumericWidth::I16);
+    let optional_sized = types.intern(Type::Union(vec![sized, none]));
+    assert!(grid_result_form(&types, sized));
+    assert!(grid_result_form(&types, optional_sized));
 }
