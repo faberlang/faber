@@ -1615,7 +1615,16 @@ fn generate_swift_from_analyzed(
         module_name,
     );
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
-    let code = match host_worker_count {
+    // A lane launch always names `FaberGeneratedWorkerBudget`; give it the
+    // runtime-default budget when the host did not pass a fixed worker count.
+    let budget = host_worker_count.or_else(|| {
+        output
+            .needs
+            .helpers
+            .lane_launch
+            .then_some(crate::driver::HostWorkerCount::RuntimeDefault)
+    });
+    let code = match budget {
         Some(count) => swift::with_host_worker_count(output.code, count),
         None => output.code,
     };

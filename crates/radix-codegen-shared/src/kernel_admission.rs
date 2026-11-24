@@ -10,6 +10,29 @@ use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::HirFunction;
 
+/// Admit a plain `kernel` function; refuse every device or shader role.
+///
+/// An emitter that carries a kernel lowering for ordinary kernel bodies still
+/// cannot emit graphics stages. When `func` is a kernel without any shader
+/// role the function is admitted; otherwise the role refusal is delegated to
+/// [`reject_kernel_role_function`], so a kernel plus a shader role reports
+/// role `kernel` exactly as the precedence there defines.
+///
+/// # Errors
+/// Returns a `CodegenError` with issue
+/// `emitted_kernel_parallel_lowering_unavailable` when `func` carries a
+/// device or shader role.
+pub fn reject_non_kernel_device_role(
+    target: &str,
+    name: &str,
+    func: &HirFunction,
+) -> Result<(), CodegenError> {
+    if func.is_kernel && !func.nucleum_fragment && !func.is_vertex && !func.is_fragment {
+        return Ok(());
+    }
+    reject_kernel_role_function(target, name, func)
+}
+
 /// Reject a function carrying a device or shader role for an emitter without
 /// parallel kernel lowering.
 ///
