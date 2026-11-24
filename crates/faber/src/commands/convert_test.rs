@@ -311,6 +311,54 @@ fn convert_implet_orderable_revalidates_in_latin() {
 
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn convert_acceptance_a2_flood_package_then_check_converted_package() {
+    let root = tempfile::tempdir().expect("create a2-flood package root");
+    let package = root.path().join("a2-flood");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("corpus/acceptance/a2-flood");
+    fs::create_dir_all(package.join("src")).expect("create a2-flood source directory");
+    fs::copy(source.join("faber.toml"), package.join("faber.toml"))
+        .expect("copy a2-flood manifest");
+    for entry in fs::read_dir(source.join("src")).expect("read a2-flood source directory") {
+        let entry = entry.expect("read a2-flood source entry");
+        if entry.path().extension().and_then(|ext| ext.to_str()) == Some("fab") {
+            fs::copy(entry.path(), package.join("src").join(entry.file_name()))
+                .expect("copy a2-flood source file");
+        }
+    }
+    let binary = faber_binary();
+
+    let conversion = Command::new(&binary)
+        .args(["convert", "--to", "la", "--write"])
+        .arg(&package)
+        .output()
+        .expect("convert a2-flood package");
+    assert!(
+        conversion.status.success(),
+        "a2-flood package conversion must succeed:\n{}",
+        String::from_utf8_lossy(&conversion.stderr)
+    );
+    let converted_main =
+        fs::read_to_string(package.join("src/main.fab")).expect("read converted a2-flood entry");
+    assert!(
+        converted_main.contains("importa ex \"norma:fs\""),
+        "a2-flood entry must be rewritten to Latin:\n{converted_main}"
+    );
+
+    let check = Command::new(&binary)
+        .args(["check", package.to_str().expect("utf8 package path")])
+        .output()
+        .expect("check converted a2-flood package");
+    assert!(
+        check.status.success(),
+        "converted a2-flood package must revalidate as a package:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_canonicalizes_type_range_spacing_in_latin() {
     let root = tempfile::tempdir().expect("create tight-range source");
     let source = root.path().join("ranges.fab");

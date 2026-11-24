@@ -681,9 +681,13 @@ fn reexport_context(
     (Some(child_identity), canonical.to_owned())
 }
 
-/// Treat no pack and the Latin pack as identity-spelling modes.
+/// Treat no pack, English, and the Latin pack as identity-spelling modes.
+///
+/// English is the canonical source surface: its library member rows are
+/// identity rows, so a canonical name is always authorized there even when an
+/// English fragment lists only part of a module.
 fn is_identity_locale_pack(locale_pack: Option<&LocalePack>) -> bool {
-    locale_pack.is_none_or(|pack| pack.metadata.id == "la")
+    locale_pack.is_none_or(|pack| matches!(pack.metadata.id.as_str(), "en" | "la"))
 }
 
 /// Require explicit pack ownership before applying a total member-spelling boundary.
