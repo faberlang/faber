@@ -7,6 +7,64 @@ use crate::test_support::{
 use crate::ty::{IntWidth, TensorElem};
 
 #[test]
+fn planata_of_a_nested_literal_tensor_prints_the_row_major_list() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tensor<f32, [2, 2]> t ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>\n    nota t.planata()\n}\n";
+    let code = crate::test_support::program("tensor_literal_planata.fab", source);
+    assert!(
+        code.contains("faber_list_f32_of(faber_a"),
+        "planata must build the f32 list family from the carrier data:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[1.0, 2.0, 3.0, 4.0]\n");
+}
+
+#[test]
+fn a_ragged_nested_array_literal_is_refused() {
+    let result = crate::test_support::compile_c(
+        "tensor_ragged_literal.fab",
+        &crate::test_support::inline(
+            "main {\n    let tensor<f32, [2, 2]> t ← [[1.0, 2.0], [3.0]] ↦ tensor<f32, [2, 2]>\n    print t\n}",
+        ),
+    );
+    assert!(result.output.is_none(), "a ragged literal must not emit");
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == Some("SEM016")
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.value == "rectangular_lista_literal_row_length")
+        }),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn a_runtime_nested_list_to_tensor_conversion_is_refused() {
+    let result = crate::test_support::compile_c(
+        "tensor_runtime_nested.fab",
+        &crate::test_support::inline(
+            "fn rows() → list<list<f32>> {\n    return [[1.0, 2.0], [3.0, 4.0]]\n}\nmain {\n    let tensor<f32, [2, 2]> t ← rows() ↦ tensor<f32, [2, 2]>\n    print t\n}",
+        ),
+    );
+    assert!(
+        result.output.is_none(),
+        "a runtime nested list must not emit"
+    );
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == Some("SEM016")
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.value == "lista_to_tensor_nested")
+        }),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn nested_array_tensor_matrix_conversions_and_matrix_reads_run() {
     let code = crate::test_support::program(
         "tensor_matrix_routes.fab",
@@ -392,7 +450,7 @@ fn tensor_flatten_prints_the_row_major_list_the_reference_route_prints() {
         ),
     );
     assert!(
-        code.contains("faber_list_f32_push"),
+        code.contains("faber_list_f32_of(faber_a"),
         "flatten must produce the f32 list family in carrier order:\n{code}"
     );
     // The output must equal the default route's `print m.flatten()`.
@@ -408,7 +466,7 @@ fn integer_tensor_flatten_uses_the_matching_int64_list_family() {
         ),
     );
     assert!(
-        code.contains("faber_list_i64_push"),
+        code.contains("faber_list_i64_of(faber_a"),
         "an int tensor flattens into the i64 list family:\n{code}"
     );
     assert_eq!(run_c_code(&code), "[1, 2, 3, 4]\n");

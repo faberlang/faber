@@ -114,7 +114,7 @@ impl Emitter<'_> {
                 .matrix_to_tensor(source, target, element, rows, columns, target_elem)
                 .map(Some),
             (_, Some(Ty::Tensor(element)), true) => self
-                .tensor_from_nested_array(source, target, element)
+                .tensor_from_array_literal(source, target, element)
                 .map(Some),
             (Some(Ty::List(Elem::Bits(BitsWidth::B8))), Some(Ty::Tensor(element)), _) => self
                 .tensor_from_byte_list(source, target, element, params, recovery)
@@ -139,47 +139,24 @@ impl Emitter<'_> {
         }
     }
 
-    /// Flatten a nested rectangular array literal in row-major source order into a tensor.
-    fn tensor_from_nested_array(
+    /// Flatten a rectangular array literal in row-major source order into a tensor.
+    fn tensor_from_array_literal(
         &mut self,
         source: &HirExpression,
         target: TypeId,
         elem: TensorElem,
     ) -> Result<Operand, CodegenError> {
-        let HirExpressionKind::Array(rows) = &source.kind else {
-            return Err(not_yet("nested array-to-tensor source is not a literal"));
+        let HirExpressionKind::Array(elements) = &source.kind else {
+            return Err(not_yet("array-to-tensor source is not a literal"));
         };
         let dimensions = literal_tensor_dimensions(self.types, target)?;
-        let [expected_rows, expected_columns] = dimensions.as_slice() else {
-            return Err(not_yet("nested array-to-tensor target is not rank two"));
-        };
-        let rows_expected = usize::try_from(*expected_rows)
-            .map_err(|_| impossible("tensor dimension outside the C shape range"))?;
-        let columns_expected = usize::try_from(*expected_columns)
-            .map_err(|_| impossible("tensor dimension outside the C shape range"))?;
-        if rows.len() != rows_expected {
-            return Err(unsupported("nested array-to-tensor row count mismatch"));
+        if dimensions.is_empty() {
+            return Err(not_yet("array-to-tensor target is rank zero"));
         }
-        let mut cells = Vec::with_capacity(rows_expected.saturating_mul(columns_expected));
-        for row in rows {
-            let HirArrayElement::Expr(row) = row else {
-                return Err(not_yet("nested array-to-tensor spread row"));
-            };
-            let HirExpressionKind::Array(row) = &row.kind else {
-                return Err(not_yet("nested array-to-tensor non-literal row"));
-            };
-            if row.len() != columns_expected {
-                return Err(unsupported("nested array-to-tensor row width mismatch"));
-            }
-            for cell in row {
-                let HirArrayElement::Expr(cell) = cell else {
-                    return Err(not_yet("nested array-to-tensor spread cell"));
-                };
-                cells.push(self.tensor_element(cell, elem)?);
-            }
-        }
+        let mut cells = Vec::new();
+        self.collect_array_literal_cells(elements, &dimensions, 0, elem, &mut cells)?;
         if cells.is_empty() {
-            return Err(not_yet("empty nested array-to-tensor literal"));
+            return Err(not_yet("empty array-to-tensor literal"));
         }
         let prelude = self.sequence(&mut cells)?;
         let values = cells
@@ -195,11 +172,12 @@ impl Emitter<'_> {
         self.support.need(Helper::Tensor(elem.family()));
         self.need_class(Ty::Tensor(elem));
         let length = cells.len();
+        let rank = dimensions.len();
         Ok(Operand::new(
             wrap(
                 &prelude,
                 &format!(
-                    "faber_tensor_{}_from(INT64_C({length}), (const {}[]){{{values}}}, 2, (int64_t[]){{{shape}}})",
+                    "faber_tensor_{}_from(INT64_C({length}), (const {}[]){{{values}}}, {rank}, (int64_t[]){{{shape}}})",
                     elem.marker(),
                     elem.c_type()
                 ),
@@ -207,6 +185,43 @@ impl Emitter<'_> {
             Value::Tensor(elem),
         )
         .with_effect(cells.iter().any(|cell| cell.effect)))
+    }
+
+    /// Walk one literal array level, checking its extent and flattening leaves in row-major order.
+    fn collect_array_literal_cells(
+        &mut self,
+        elements: &[HirArrayElement],
+        dimensions: &[i64],
+        depth: usize,
+        elem: TensorElem,
+        cells: &mut Vec<Operand>,
+    ) -> Result<(), CodegenError> {
+        let expected = usize::try_from(dimensions[depth])
+            .map_err(|_| impossible("tensor dimension outside the C shape range"))?;
+        if elements.len() != expected {
+            return Err(unsupported("array-to-tensor extent mismatch"));
+        }
+        for element in elements {
+            let HirArrayElement::Expr(expr) = element else {
+                return Err(not_yet("array-to-tensor spread element"));
+            };
+            if depth + 1 == dimensions.len() {
+                if matches!(expr.kind, HirExpressionKind::Array(_)) {
+                    return Err(unsupported(
+                        "array-to-tensor nesting deeper than the target rank",
+                    ));
+                }
+                // WHY: the leaves take the tensor's element store rule, so a literal cell
+                // is admitted exactly as a store into that tensor would be.
+                cells.push(self.tensor_element(expr, elem)?);
+            } else {
+                let HirExpressionKind::Array(children) = &expr.kind else {
+                    return Err(not_yet("array-to-tensor non-literal row"));
+                };
+                self.collect_array_literal_cells(children, dimensions, depth + 1, elem, cells)?;
+            }
+        }
+        Ok(())
     }
 
     /// Materialize a fixed matrix's row-major cells in a tensor with the same static shape.
@@ -494,8 +509,11 @@ impl Emitter<'_> {
         while let Type::Alias(_, inner) = self.types.get(source_ty) {
             source_ty = *inner;
         }
-        if !matches!(self.types.get(source_ty), Type::Array(_)) {
-            return Err(not_yet("list-to-tensor conversion outside unbounded lists"));
+        let list_type = self.types.get(source_ty);
+        let bounded_literal = matches!(list_type, Type::BoundedArray { .. })
+            && matches!(&source.kind, HirExpressionKind::Array(_));
+        if !matches!(list_type, Type::Array(_)) && !bounded_literal {
+            return Err(not_yet("list-to-tensor conversion outside list storage"));
         }
         let Some(shape_id) = tensor_shape_id(self.types, target) else {
             return Err(not_yet("list-to-tensor target without a tensor shape"));
@@ -518,6 +536,15 @@ impl Emitter<'_> {
                 ));
             };
             dimensions.push(dimension);
+        }
+        if matches!(&source.kind, HirExpressionKind::Array(_)) {
+            let literal_elem = match self.types.get(source_ty) {
+                Type::Array(inner) | Type::BoundedArray { element: inner, .. } => *inner,
+                _ => return Err(not_yet("array-to-tensor literal outside list storage")),
+            };
+            if bounded_literal || classify(self.types, literal_elem)? != elem.ty() {
+                return self.tensor_from_array_literal(source, target, elem);
+            }
         }
         let mut flat = self.expr(source)?;
         let Value::List(source_elem) = flat.value else {
@@ -952,28 +979,19 @@ impl Emitter<'_> {
                     TensorElem::Bits(width) => Elem::Bits(width),
                 };
                 self.support
-                    .need(Helper::List(list_elem, crate::helpers::ListOp::New));
-                self.support
-                    .need(Helper::List(list_elem, crate::helpers::ListOp::Push));
+                    .need(Helper::List(list_elem, crate::helpers::ListOp::Of));
                 let release = u8::from(is_fresh_tensor(receiver));
                 let source = format!("faber_t{}", self.temps);
-                self.temps += 1;
-                let out = format!("faber_t{}", self.temps);
-                self.temps += 1;
-                let length = format!("faber_n{}", self.temps);
-                let index = format!("faber_i{}", self.temps);
                 self.temps += 1;
                 let marker = elem.marker();
                 let suffix = self.elem_suffix(list_elem)?;
                 let expr = tensor.text.clone();
                 let text = format!(
                     "(__extension__ ({{ faber_tensor_{marker} {source} = ({expr}); \
-                     int64_t {length} = faber_tensor_{marker}_length({source}); \
-                     faber_list_{suffix} *{out} = faber_list_{suffix}_new(faber_a, {length}); \
-                     for (int64_t {index} = 0; {index} < {length}; {index}++) {{ \
-                     faber_list_{suffix}_push(faber_a, {out}, faber_tensor_{marker}_flat_at({source}, {index})); }} \
+                     faber_list_{suffix} *faber_flattened = faber_list_{suffix}_of(faber_a, \
+                     faber_tensor_{marker}_length({source}), faber_tensor_{marker}_data({source})); \
                      if (({release}u) != 0u) {{ faber_tensor_{marker}_release(&{source}); }} \
-                     {out}; }}))"
+                     faber_flattened; }}))"
                 );
                 Ok(Operand::new(text, Value::List(list_elem)).with_effect(tensor.effect))
             }
