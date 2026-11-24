@@ -2262,6 +2262,18 @@ pub fn compile_package_metal_text(
     }
 }
 
+/// A printed KIR Metal library and kernel entries it could not print.
+///
+/// The command path rejects any refusal; the test-only measurement driver can observe the
+/// successfully printed modules without changing the command's fail-closed contract.
+#[cfg(feature = "run")]
+pub(crate) struct MetalTextLibrary {
+    pub(crate) text: String,
+    #[cfg(test)]
+    pub(crate) entries: Vec<(radix_mir::MirFunctionId, String)>,
+    pub(crate) refused: Vec<(radix_mir::MirFunctionId, String)>,
+}
+
 /// The KIR Metal library text for `lowered`'s device kernels.
 ///
 /// The requirement rows stop a kernel Metal cannot carry before anything prints, and a kernel no
@@ -2272,6 +2284,27 @@ fn metal_text_kir_source(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     input_path: &Path,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
+    let library = metal_text_kir_library(lowered, input_path)?;
+    if let Some((_, reason)) = library.refused.first() {
+        return Err(vec![
+            crate::package_diagnostic_error(reason.clone())
+                .with_file(input_path.display().to_string())
+                .with_arg("issue", "E_DEVICE_UNSUPPORTED")
+                .with_arg("code", "E_DEVICE_UNSUPPORTED"),
+        ]);
+    }
+    Ok(library.text)
+}
+
+/// Print the available modules while retaining KIR's refused entry records.
+///
+/// Requirement-row refusals remain errors before printing; only per-entry KIR refusals are
+/// returned alongside partial text. This helper does not alter the user-facing emitter contract.
+#[cfg(feature = "run")]
+pub(crate) fn metal_text_kir_library(
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    input_path: &Path,
+) -> Result<MetalTextLibrary, Vec<radix::module::Diagnostic>> {
     let diag = |message: String| {
         vec![crate::package_diagnostic_error(message).with_file(input_path.display().to_string())]
     };
@@ -2373,14 +2406,6 @@ fn metal_text_kir_source(
         .map(|unit| unit.entry.clone())
         .collect();
     super::device::refuse_unlaunched_kir_owned(&mut units, &device.kernels, &owned);
-    if let Some((_, reason)) = units.refused.first() {
-        return Err(vec![
-            crate::package_diagnostic_error(reason.clone())
-                .with_file(input_path.display().to_string())
-                .with_arg("issue", "E_DEVICE_UNSUPPORTED")
-                .with_arg("code", "E_DEVICE_UNSUPPORTED"),
-        ]);
-    }
     let (modules, _) = sink.finish();
     let mut text = String::new();
     for module in modules {
@@ -2388,7 +2413,16 @@ fn metal_text_kir_source(
             .map_err(|_| diag("the Metal printer returned text that is not UTF-8".to_owned()))?;
         text.push_str(source);
     }
-    Ok(text)
+    Ok(MetalTextLibrary {
+        text,
+        #[cfg(test)]
+        entries: device
+            .kernels
+            .iter()
+            .map(|unit| (unit.function, unit.entry.clone()))
+            .collect(),
+        refused: units.refused,
+    })
 }
 
 /// Compile a path-backed package request and retain its diagnostic-message locale pack.

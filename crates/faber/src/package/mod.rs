@@ -63,7 +63,6 @@ mod clif_registry;
 /// Explicit cluster configuration, worker service, and package execution over opened workers.
 pub mod cluster;
 mod cmd;
-/// Typed composite application/device plans and their serialized identity facts.
 pub(crate) mod composite_plan;
 #[cfg(feature = "device-runtime")]
 mod device;
@@ -89,6 +88,9 @@ mod host_run;
 mod library_link;
 mod locale;
 mod manifest;
+#[cfg(all(test, feature = "run"))]
+#[path = "metal_text_measure_test.rs"]
+mod metal_text_measure_test;
 /// Package MIR preparation and runner-facing orchestration.
 pub mod mir;
 #[cfg(test)]
