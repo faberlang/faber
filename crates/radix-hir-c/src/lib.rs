@@ -43,6 +43,7 @@ mod helpers;
 mod host_worker_count;
 mod instance;
 mod items;
+mod lane_kernel;
 mod leaf_routes;
 mod list;
 mod map;
@@ -104,6 +105,8 @@ mod genus_list_test;
 mod instans_test;
 #[cfg(test)]
 mod item_test;
+#[cfg(test)]
+mod lane_kernel_test;
 #[cfg(test)]
 mod leaf_routes_test;
 #[cfg(test)]
@@ -697,6 +700,9 @@ impl CCodegen<'_> {
             returns: Returns::Main,
             temps: 0,
             grid_reduction_seq: 0,
+            lane_kernel_seq: 0,
+            lane_store_log: None,
+            lane_kernel_helpers: Vec::new(),
             arena,
             genera: FxHashMap::default(),
             genus_list_elements: FxHashSet::default(),
@@ -820,6 +826,14 @@ pub(crate) struct Emitter<'a> {
     genus_list_elements: FxHashSet<DefId>,
     /// Synthesized callbacks for independently evaluated grid-reduction terms.
     grid_reduction_helpers: Vec<String>,
+    /// Synthesized context typedefs and chunk callbacks for lane kernels on the chunk pool.
+    lane_kernel_helpers: Vec<String>,
+    /// While a lane-kernel callback is being written: the mutable tensor parameters the
+    /// launch writes, each with its launch-local buffer ordinal. `None` outside one, so a
+    /// nested function body never inherits the launch protocol.
+    lane_store_log: Option<FxHashMap<DefId, u32>>,
+    /// Translation-unit-unique names for synthesized lane-kernel callbacks.
+    lane_kernel_seq: u32,
     /// The concrete fixed-lane vector struct families reached by signatures and expressions.
     pub(crate) vectors: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
     /// Vector carrier families whose runner-style display helpers are needed.
@@ -1124,7 +1138,7 @@ impl Emitter<'_> {
         // Without structural records, retain the families beside genus declarations.
         items.genera = self.genus_declarations(&genus_order, record_declarations.is_empty())?;
         let mut out = self.support.text(self.arena);
-        if !self.grid_reduction_helpers.is_empty() {
+        if !self.grid_reduction_helpers.is_empty() || !self.lane_kernel_helpers.is_empty() {
             out =
                 with_host_worker_count(out, radix_codegen_shared::HostWorkerCount::RuntimeDefault);
         }
@@ -1167,6 +1181,10 @@ impl Emitter<'_> {
         let import_prototypes = self.import_prototypes()?;
         out.push_str(&import_prototypes);
         for helper in &self.grid_reduction_helpers {
+            out.push_str(helper);
+            out.push('\n');
+        }
+        for helper in &self.lane_kernel_helpers {
             out.push_str(helper);
             out.push('\n');
         }

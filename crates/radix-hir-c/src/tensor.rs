@@ -1558,6 +1558,10 @@ impl Emitter<'_> {
     }
 
     /// Lower tensor bracket write. This form traps and never writes outside storage.
+    ///
+    /// Inside a lane-kernel callback the store still bounds-checks, then lands in the
+    /// chunk's write log under the destination's launch-local ordinal: publication waits
+    /// for the join, so no lane observes another chunk's store mid-launch.
     pub(crate) fn tensor_index_write(
         &mut self,
         base: &HirExpression,
@@ -1568,9 +1572,33 @@ impl Emitter<'_> {
         let tensor = self.expr(base)?;
         let coordinates = self.tensor_coordinates(index)?;
         let value = self.tensor_element(value, elem)?;
+        let ordinal = match &base.kind {
+            HirExpressionKind::Path(id) => self
+                .lane_store_log
+                .as_ref()
+                .and_then(|log| log.get(id).copied()),
+            _ => None,
+        };
         let (prelude, tensor, rank, indices, _, item) =
             self.sequence_tensor_indices(tensor, coordinates, Some(value))?;
         self.support.need(Helper::Tensor(elem.family()));
+        if let Some(ordinal) = ordinal {
+            self.support.need(Helper::LaneLaunch);
+            self.support.need(Helper::Trap);
+            let cell = elem.c_type();
+            let offset = format!("faber_o{}", self.temps);
+            self.temps += 1;
+            let logged = format!("faber_w{}", self.temps);
+            self.temps += 1;
+            return Ok(format!(
+                "{prelude}{{ size_t {offset}; {cell} {logged} = ({cell})({item}); \
+                 if (!faber_tensor_{}_offset({tensor}, {rank}, {indices}, &{offset}) || \
+                 {offset} >= ({tensor}).storage->data_length) faber_trap(\"tensor ponde invalid index\"); \
+                 faber_lane_log_write(log, {ordinal}, {offset}, sizeof {logged}, &{logged}); }}",
+                elem.marker(),
+                item = item.text
+            ));
+        }
         Ok(format!(
             "{prelude}faber_tensor_{}_set({tensor}, {rank}, {indices}, {});",
             elem.marker(),

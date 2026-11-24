@@ -461,12 +461,30 @@ impl Emitter<'_> {
     }
 }
 
-/// HIR C has no general kernel-launch write log or fault record yet. In particular, an authored
-/// lane loop must never silently become the ordinary serial host loop. This slice only admits
-/// entries containing a grid fold and rejects all other device execution protocols.
-pub(crate) fn admit_kernel(function: &HirFunction) -> Result<(), CodegenError> {
+/// The verified execution plan a kernel function carries under this target.
+///
+/// `GridReduction` also covers non-kernel functions, which lower through the ordinary host
+/// paths and need no launch protocol of their own.
+pub(crate) enum KernelPlan {
+    /// Not a kernel, or a kernel body that folds through the verified grid-reduction protocol.
+    GridReduction,
+    /// The body is exactly one lane loop over a tensor parameter, lowered onto the chunk pool.
+    LaneLaunch,
+    /// No verified execution plan; the reason names the nearest gap.
+    Refused(&'static str),
+}
+
+/// Classify a function's verified execution plan.
+///
+/// A body that folds at least one grid reduction keeps the grid protocol and refuses the
+/// protocols it never verified (faults, scans, lane loops beside the fold). A body without a
+/// grid fold may still be a lane kernel, admitted by name through the chunk-pool checks.
+pub(crate) fn classify_kernel(
+    emitter: &Emitter,
+    function: &HirFunction,
+) -> Result<KernelPlan, CodegenError> {
     if !function.is_kernel {
-        return Ok(());
+        return Ok(KernelPlan::GridReduction);
     }
     #[derive(Default)]
     struct KernelFacts {
@@ -489,10 +507,17 @@ pub(crate) fn admit_kernel(function: &HirFunction) -> Result<(), CodegenError> {
     if let Some(body) = &function.body {
         facts.visit_block(body);
     }
-    if function.err_ty.is_some() || facts.grids == 0 || facts.unverified {
-        return Err(not_yet(
-            "kernel without a verified C grid-reduction execution plan",
-        ));
+    if facts.grids > 0 {
+        return Ok(if function.err_ty.is_some() || facts.unverified {
+            KernelPlan::Refused(crate::lane_kernel::GRID_PLAN_REFUSAL)
+        } else {
+            KernelPlan::GridReduction
+        });
     }
-    Ok(())
+    Ok(
+        match crate::lane_kernel::lane_launch_plan(emitter, function)? {
+            Ok(()) => KernelPlan::LaneLaunch,
+            Err(reason) => KernelPlan::Refused(reason),
+        },
+    )
 }

@@ -166,16 +166,21 @@ main {
 #[test]
 fn unverified_kernel_lane_and_fault_protocols_fail_closed() {
     use crate::test_support::rejected;
+    // The well-formed lane-writing kernel is now a positive run on the chunk pool
+    // (lane_kernel_test.rs); an allocating lane body keeps the named refusal.
     assert_eq!(
         rejected(
             r#"
-kernel lanes(mut tensor<f32, [4]> out) → void {
-    for from out at [i] thread lane let x { out[[i]] ← x + 1.0 }
+kernel allocating(mut tensor<f32, [4]> out) → void {
+    for from out at [i] thread lane let x {
+        let vf32[4] kept ← [0.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+        out[[i]] ← x + 1.0
+    }
 }
 main { }
 "#
         ),
-        "kernel without a verified C grid-reduction execution plan"
+        "lane kernel allocation"
     );
     assert_eq!(
         rejected(

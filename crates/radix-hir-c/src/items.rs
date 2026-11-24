@@ -1103,7 +1103,10 @@ impl Emitter<'_> {
         if function.nucleum_fragment || function.is_vertex || function.is_fragment {
             return Err(not_yet("device function"));
         }
-        crate::grid::admit_kernel(function)?;
+        match crate::grid::classify_kernel(self, function)? {
+            crate::grid::KernelPlan::GridReduction | crate::grid::KernelPlan::LaneLaunch => {}
+            crate::grid::KernelPlan::Refused(reason) => return Err(not_yet(reason)),
+        };
         let err = if let Some(err_ty) = function.err_ty {
             if is_void_or_none(self.types, err_ty) {
                 return Err(not_yet("void or none error channel type"));
@@ -1441,7 +1444,18 @@ impl Emitter<'_> {
         let Some(block) = &function.body else {
             return Err(not_yet("function without a body"));
         };
-        self.block(&mut body, block)?;
+        if function.is_kernel
+            && matches!(
+                crate::grid::classify_kernel(self, function)?,
+                crate::grid::KernelPlan::LaneLaunch
+            )
+        {
+            // A lane kernel lowers as one launch over the chunk pool; the sole lane
+            // loop never reaches the ordinary serial statement emitter.
+            self.lane_launch_body(&mut body, function)?;
+        } else {
+            self.block(&mut body, block)?;
+        }
         // Under the arena ABI even non-allocating functions take the parameter. Mark it used
         // when necessary without letting a string literal containing its spelling fool the test.
         if self.arena && !crate::mentions_arena(&body) {
