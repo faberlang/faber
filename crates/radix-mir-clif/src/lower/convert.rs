@@ -285,6 +285,9 @@ pub(crate) fn numeric_conversion(
         (Num::Int(from), target) if pattern_word(from) => match target {
             Num::Int(to) => to.policy != IntPolicy::Saturate,
             Num::Inf | Num::Float(_) | Num::PolicyFloat(..) => true,
+            // The word's carrier already holds its full-width pattern, so the same-width
+            // bit pattern is the identity mask; other widths keep their refusal.
+            Num::Bits(width) => width.bits() == 64,
             _ => false,
         },
         (Num::Int(_), Num::Int(to)) => match to.policy {
@@ -345,9 +348,15 @@ pub(crate) fn numeric_conversion(
         (Num::Int(from), Num::Inf) => from.policy == IntPolicy::Trap,
         (Num::Dyn, Num::Float(width) | Num::PolicyFloat(_, width)) => width == NumericWidth::F64,
         // A trapping integer can expose a same-width pattern; a u64 source keeps its exact
-        // carrier until the low bits are extracted by conversion_source_int.
+        // carrier until the low bits are extracted by conversion_source_int. A wrapping or
+        // saturating word of the pattern's width holds only in-range values, so the store
+        // mask is exact without a trap; narrower patterns keep their trapping refusal.
         (Num::Int(from), Num::Bits(width)) => {
-            from.policy == IntPolicy::Trap && width.bits() == int_bits(from.width)
+            let same = width.bits() == int_bits(from.width);
+            from.policy == IntPolicy::Trap && same
+                || matches!(from.policy, IntPolicy::Wrap | IntPolicy::Saturate)
+                    && same
+                    && carrier_exact(from)
         }
         // A matching trapping integer and bit pattern share their full carrier width. `u64`
         // keeps its exact value in an `I128` flow when the pattern's high bit is set.

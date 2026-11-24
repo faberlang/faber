@@ -515,6 +515,11 @@ fn raw_bits_pair_only_with_same_width_scalars() {
     let b32 = f.bits(BitsWidth::B32);
     let b16 = f.bits(BitsWidth::B16);
     let b64 = f.bits(BitsWidth::B64);
+    let b8 = f.bits(BitsWidth::B8);
+    let wrap_u8 = f.modular(NumericWidth::U8);
+    let wrap_u32 = f.modular(NumericWidth::U32);
+    let wrap_u64 = f.modular(NumericWidth::U64);
+    let sat_i32 = f.saturating(NumericWidth::I32);
     assert!(f.supported(i32_, b32));
     assert!(f.supported(b32, u32_));
     assert!(f.supported(f32_, b32));
@@ -524,9 +529,22 @@ fn raw_bits_pair_only_with_same_width_scalars() {
     assert!(f.supported(b16, f16_));
     assert!(f.supported(u64_, b64));
     assert!(f.supported(b64, u64_));
+    // A wrapping word of the pattern's width holds only in-range values, so the store
+    // mask is its exact same-width pattern; narrower patterns keep the trapping refusal
+    // and the language refuses a pattern into a policy word at analysis.
+    assert!(f.supported(wrap_u8, b8));
+    assert!(f.supported(wrap_u32, b32));
+    assert!(f.supported(wrap_u64, b64));
+    assert!(f.supported(sat_i32, b32));
+    assert!(!f.supported(wrap_u64, b32));
+    assert!(!f.supported(b8, wrap_u8));
     assert!(matches!(
         numeric_conversion(&f.types, i32_, b32).map(super::Plan::target),
         Some(Num::Bits(BitsWidth::B32))
+    ));
+    assert!(matches!(
+        numeric_conversion(&f.types, wrap_u8, b8).map(super::Plan::target),
+        Some(Num::Bits(BitsWidth::B8))
     ));
 }
 
