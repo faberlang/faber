@@ -103,13 +103,17 @@ impl FunctionBuilder<'_> {
         let object_is_coordinate = object
             .ty
             .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
-        // Device coordinate access needs a scalar storage index. A range denotes a slice, for which
-        // this path has no lowering; treating it as an index would change the operation.
+        // A kernel range slice is an alias, not a value: an access whose receiver is such a
+        // bracket (`base[[i, a ‥ b]][[k]]`) composes into `base`'s row-major linear index.
+        if self.is_device_lowering()
+            && let Some((base, inner)) = self.device_range_bracket_receiver(object)
+        {
+            return self.lower_device_range_bracket(base, inner, index, expr);
+        }
+        // A slice on its own has no storage to read; the composed access above is its only form.
         if self.is_device_lowering() && object_is_coordinate && tensor_bracket_index_has_range(index) {
-            self.errors.push(MirError::not_yet(
-                index.span,
-                "kernel bracket range slice is not lowered on the device path",
-            ));
+            self.errors
+                .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
             return None;
         }
         // Host coordinate brackets share the `TensorGet` runtime route with `accipe`. Tensor bases
@@ -361,9 +365,34 @@ impl FunctionBuilder<'_> {
             Some(ty) => MirType::semantic(ty),
             None => MirType::semantic(self.types.primitive(Primitive::Numerus)),
         };
-        let mut linear = self.lower_expr_value(elements[0])?;
-        for (axis, (element, extent)) in elements.iter().zip(extents).enumerate().skip(1) {
-            let index = self.lower_expr_value(element)?;
+        let mut coordinates = Vec::with_capacity(elements.len());
+        for element in elements {
+            coordinates.push(self.lower_expr_value(element)?);
+        }
+        self.lower_row_major_linear_index_operands(base, &coordinates, ty, extents, span)
+    }
+
+    /// Emit the row-major fold over already-lowered coordinates.
+    ///
+    /// `coordinates` and `extents` are in axis order; `ty` types every arithmetic temporary. The
+    /// axis-0 extent is unused and no extent read happens for it. A single coordinate is returned
+    /// unchanged. No rank, bounds, or overflow checks are added here.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` on an axis number not representable as `u32` or an empty coordinate slice.
+    pub(super) fn lower_row_major_linear_index_operands(
+        &mut self,
+        base: &MirPlace,
+        coordinates: &[MirOperand],
+        ty: MirType,
+        extents: &[Option<i64>],
+        span: Span,
+    ) -> Option<MirOperand> {
+        let first = coordinates.first()?;
+        let mut linear = first.clone();
+        for (axis, (index, extent)) in coordinates.iter().zip(extents).enumerate().skip(1) {
+            let index = index.clone();
             let extent = match extent {
                 Some(n) => MirOperand::Constant(MirConstant::Int(*n)),
                 None => self.assign_temp(
@@ -380,6 +409,188 @@ impl FunctionBuilder<'_> {
             linear = self.assign_temp(MirValueKind::Binary { op: MirBinOp::Add, lhs: scaled, rhs: index }, ty, span);
         }
         Some(linear)
+    }
+
+    /// Recognize a kernel slice receiver: `base[[…range…]]` on a coordinate tensor.
+    ///
+    /// Returns the base expression and the range-bearing slot list. The base type decides
+    /// coordinate reception; the slot list itself is checked by the caller.
+    fn device_range_bracket_receiver<'e>(
+        &self,
+        object: &'e HirExpression,
+    ) -> Option<(&'e HirExpression, &'e HirExpression)> {
+        let HirExpressionKind::Index(base, inner) = &object.kind else {
+            return None;
+        };
+        if !tensor_bracket_index_has_range(inner) {
+            return None;
+        }
+        let coordinate = base
+            .ty
+            .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
+        coordinate.then_some((base, inner))
+    }
+
+    /// Compose one access through a kernel range slice into the base tensor's linear index.
+    ///
+    /// Every base axis of `inner_index` contributes its coordinate in order: a range slot keeps
+    /// `start + k*step` from the outer access coordinate `k`, and an integer slot drops the axis
+    /// and contributes its own lowered coordinate. `*1` and `+0` are omitted. The result is a
+    /// `ProvenIndex` on the base place because the checker admits only fully proven slices. The
+    /// base extents stay the base's own, since a slice is an alias into it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` when the shape or a slot is not statically admitted, the outer access does
+    /// not match the slot count, or an operand fails to lower. An unadmitted shape is refused as
+    /// `MirError::unsupported(span, "kernel tensor slice used as a value")`.
+    fn lower_device_range_bracket(
+        &mut self,
+        base: &HirExpression,
+        inner_index: &HirExpression,
+        index: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let (HirExpressionKind::Array(slots), HirExpressionKind::Array(elements)) = (&inner_index.kind, &index.kind)
+        else {
+            self.errors
+                .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
+            return None;
+        };
+        let mut elements = elements.iter().map(|element| match element {
+            HirArrayElement::Expr(element) => Some(element),
+            HirArrayElement::Spread(_) | HirArrayElement::Infer(_) => None,
+        });
+        let Some(extents) = self.device_tensor_extents(base.ty) else {
+            self.errors
+                .push(MirError::unsupported(base.span, "kernel tensor slice used as a value"));
+            return None;
+        };
+        let ty = match elements
+            .clone()
+            .flatten()
+            .next()
+            .and_then(|element| element.ty)
+        {
+            Some(ty) => MirType::semantic(ty),
+            None => MirType::semantic(self.types.primitive(Primitive::Numerus)),
+        };
+        let mut coordinates = Vec::with_capacity(slots.len());
+        for slot in slots {
+            let HirArrayElement::Expr(slot) = slot else {
+                self.errors
+                    .push(MirError::unsupported(inner_index.span, "kernel tensor slice used as a value"));
+                return None;
+            };
+            if let HirExpressionKind::Intervallum { start, step, .. } = &slot.kind {
+                let Some(start) =
+                    radix_semantic::passes::const_int_value(start).and_then(|start| i64::try_from(start).ok())
+                else {
+                    self.errors
+                        .push(MirError::unsupported(slot.span, "kernel tensor slice used as a value"));
+                    return None;
+                };
+                let step = match step.as_deref().map(radix_semantic::passes::const_int_value) {
+                    Some(Some(step)) => match i64::try_from(step) {
+                        Ok(step) => step,
+                        Err(_) => {
+                            self.errors
+                                .push(MirError::unsupported(slot.span, "kernel tensor slice used as a value"));
+                            return None;
+                        }
+                    },
+                    Some(None) => {
+                        self.errors
+                            .push(MirError::unsupported(slot.span, "kernel tensor slice used as a value"));
+                        return None;
+                    }
+                    None => 1,
+                };
+                let Some(Some(element)) = elements.next() else {
+                    self.errors
+                        .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
+                    return None;
+                };
+                let coordinate = self.lower_expr_value(element)?;
+                coordinates.push(self.compose_slice_axis(start, step, coordinate, ty, expr.span)?);
+            } else {
+                coordinates.push(self.lower_expr_value(slot)?);
+            }
+        }
+        if elements.next().is_some() {
+            self.errors
+                .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
+            return None;
+        }
+        let place = self.lower_projectable_place(base)?;
+        let linear = self.lower_row_major_linear_index_operands(&place, &coordinates, ty, &extents, expr.span)?;
+        let mut place = place;
+        place.projections.push(MirProjection::ProvenIndex(linear));
+        Some(MirOperand::Place(place))
+    }
+
+    /// Emit `start + k*step` for one kept slice axis, dropping `*1` and `+0`.
+    fn compose_slice_axis(
+        &mut self,
+        start: i64,
+        step: i64,
+        coordinate: MirOperand,
+        ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        if step == 0 {
+            self.errors
+                .push(MirError::unsupported(span, "kernel tensor slice used as a value"));
+            return None;
+        }
+        let scaled = if step == 1 {
+            coordinate
+        } else {
+            self.assign_temp(
+                MirValueKind::Binary {
+                    op: MirBinOp::Mul,
+                    lhs: coordinate,
+                    rhs: MirOperand::Constant(MirConstant::Int(step)),
+                },
+                ty,
+                span,
+            )
+        };
+        if start == 0 {
+            return Some(scaled);
+        }
+        Some(self.assign_temp(
+            MirValueKind::Binary { op: MirBinOp::Add, lhs: scaled, rhs: MirOperand::Constant(MirConstant::Int(start)) },
+            ty,
+            span,
+        ))
+    }
+
+    /// Literal base extents of a tensor receiver type, in axis order.
+    fn device_tensor_extents(&self, base_ty: Option<TypeId>) -> Option<Vec<Option<i64>>> {
+        let mut ty = self.types.peel_access_marker(base_ty?).1;
+        if let Type::Ref(_, inner) = self.normalized_type(ty) {
+            ty = *inner;
+        }
+        let Type::Tensor(_, shape) = self.normalized_type(ty) else {
+            return None;
+        };
+        let shape = *shape;
+        Some(match self.types.get_index(shape) {
+            radix_types::IndexExpr::Tuple(dims) => dims
+                .iter()
+                .map(|dim| {
+                    radix_types::evaluate_index_dimension(*dim, self.types)
+                        .ok()
+                        .flatten()
+                        .and_then(|n| i64::try_from(n).ok())
+                })
+                .collect(),
+            _ => match radix_semantic::figura::i64s_from_literal_index(shape, self.types) {
+                Some(literal) => literal.into_iter().map(Some).collect(),
+                None => Vec::new(),
+            },
+        })
     }
 
     /// Test for a vector after peeling aliases/access and then at most one nullable carrier.

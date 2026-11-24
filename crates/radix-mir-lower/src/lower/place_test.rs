@@ -163,3 +163,179 @@ fn literal_range_enumeration_stops_on_overflow_and_keeps_inclusive_endpoint() {
     assert_eq!(enumerate_literal_range(i128::MAX, i128::MAX, 1, true), Some(vec![i128::MAX]));
     assert_eq!(enumerate_literal_range(0, 4, 0, false), None);
 }
+
+#[test]
+fn kernel_slice_with_a_zero_step_is_refused_by_name() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let shape = types.intern_index(IndexExpr::Literal(4));
+    let tensor_ty = types.tensor_with_shape(f32_ty, shape);
+    let span = Span::default();
+    let literal = |id: u32, value: u64| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(value)),
+        ty: Some(i32_ty),
+        span,
+    };
+    let slot = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(literal(4, 0)),
+            end: Box::new(literal(5, 4)),
+            step: Some(Box::new(literal(6, 0))),
+            kind: HirRangeKind::Exclusive,
+        },
+        ty: Some(i32_ty),
+        span,
+    };
+    let inner = HirExpression {
+        id: HirId(7),
+        kind: HirExpressionKind::Array(vec![HirArrayElement::Expr(slot)]),
+        ty: None,
+        span,
+    };
+    let base = HirExpression { id: HirId(8), kind: HirExpressionKind::Path(DefId(21)), ty: Some(tensor_ty), span };
+    let coordinate = HirExpression { id: HirId(9), kind: HirExpressionKind::Path(DefId(22)), ty: Some(i32_ty), span };
+    let outer = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::Array(vec![HirArrayElement::Expr(coordinate)]),
+        ty: None,
+        span,
+    };
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_test_binding(DefId(21), MirType::semantic(tensor_ty), false);
+    builder.add_test_binding(DefId(22), MirType::semantic(i32_ty), false);
+    assert!(
+        builder
+            .lower_device_range_bracket(&base, &inner, &outer, &outer)
+            .is_none()
+    );
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
+    );
+}
+
+#[test]
+fn kernel_slice_without_a_matching_outer_coordinate_is_refused_by_name() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let shape = types.intern_index(IndexExpr::Literal(4));
+    let tensor_ty = types.tensor_with_shape(f32_ty, shape);
+    let span = Span::default();
+    let slot = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(HirExpression {
+                id: HirId(4),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                ty: Some(i32_ty),
+                span,
+            }),
+            end: Box::new(HirExpression {
+                id: HirId(5),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(4)),
+                ty: Some(i32_ty),
+                span,
+            }),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+        },
+        ty: Some(i32_ty),
+        span,
+    };
+    let inner = HirExpression {
+        id: HirId(6),
+        kind: HirExpressionKind::Array(vec![HirArrayElement::Expr(slot)]),
+        ty: None,
+        span,
+    };
+    let base = HirExpression { id: HirId(7), kind: HirExpressionKind::Path(DefId(21)), ty: Some(tensor_ty), span };
+    let outer = HirExpression { id: HirId(8), kind: HirExpressionKind::Array(Vec::new()), ty: None, span };
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_test_binding(DefId(21), MirType::semantic(tensor_ty), false);
+    assert!(
+        builder
+            .lower_device_range_bracket(&base, &inner, &outer, &outer)
+            .is_none()
+    );
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
+    );
+}
+
+#[test]
+fn kernel_slice_on_a_non_tensor_base_is_refused_by_name() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let span = Span::default();
+    let base = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(DefId(21)), ty: Some(i32_ty), span };
+    let inner = HirExpression { id: HirId(2), kind: HirExpressionKind::Array(Vec::new()), ty: None, span };
+    let outer = HirExpression { id: HirId(3), kind: HirExpressionKind::Array(Vec::new()), ty: None, span };
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_test_binding(DefId(21), MirType::semantic(i32_ty), false);
+    assert!(
+        builder
+            .lower_device_range_bracket(&base, &inner, &outer, &outer)
+            .is_none()
+    );
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
+    );
+}
+
+#[test]
+fn kernel_slice_with_a_non_literal_start_is_refused_by_name() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let shape = types.intern_index(IndexExpr::Literal(4));
+    let tensor_ty = types.tensor_with_shape(f32_ty, shape);
+    let span = Span::default();
+    let literal = |id: u32, value: u64| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(value)),
+        ty: Some(i32_ty),
+        span,
+    };
+    let start = HirExpression { id: HirId(4), kind: HirExpressionKind::Path(DefId(23)), ty: Some(i32_ty), span };
+    let slot = HirExpression {
+        id: HirId(5),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(start),
+            end: Box::new(literal(6, 4)),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+        },
+        ty: Some(i32_ty),
+        span,
+    };
+    let inner = HirExpression {
+        id: HirId(7),
+        kind: HirExpressionKind::Array(vec![HirArrayElement::Expr(slot)]),
+        ty: None,
+        span,
+    };
+    let base = HirExpression { id: HirId(8), kind: HirExpressionKind::Path(DefId(21)), ty: Some(tensor_ty), span };
+    let outer = HirExpression { id: HirId(9), kind: HirExpressionKind::Array(Vec::new()), ty: None, span };
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_test_binding(DefId(21), MirType::semantic(tensor_ty), false);
+    builder.add_test_binding(DefId(23), MirType::semantic(i32_ty), false);
+    assert_eq!(builder.lower_device_range_bracket(&base, &inner, &outer, &outer), None);
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
+    );
+}
