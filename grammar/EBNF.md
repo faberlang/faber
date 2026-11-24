@@ -1945,7 +1945,7 @@ functio apply((numerus) → numerus ⇥ textus op, numerus n) → numerus ⇥ te
 | `modulus<W>` | en `wrapping<W>`; modular word, signed or unsigned (N7e); a store reduces modulo 2^W |
 | `saturatus<W>` | en `saturating<W>`; saturating integer; a store clamps at both ends of W |
 | `exactus<W>` | en `trapping<W>`; the trapping policy spelled out (D11.8, N7a): the same type as the bare marker `W`, and a store traps when the value does not fit |
-| `inf` | the unbounded integer (D11.5): a width marker in the `numerus` family with no upper or lower bound, spelled `inf` in every locale (no keyword). `inf`, `exactus<inf>`, `modulus<inf>` and `saturatus<inf>` (en `trapping<inf>`, `wrapping<inf>`, `saturating<inf>`) all name this one type; the wrapped `inf` is retired. **Shipped:** the type, big literals, the join, store and conversion rules, exact run-time arithmetic, and the host-only rejections, on the MIR runner, Rust, TypeScript, Go and Python, and in part on the Racket (`sexp`) target. A target with no unbounded carrier (Swift, Haskell, LLVM, Wasm) fails closed with a named diagnostic, and Metal, WGSL and AIR never carry it; see The unbounded integer `inf`. |
+| `inf` | the unbounded integer (D11.5): a width marker in the `numerus` family with no upper or lower bound, spelled `inf` in every locale (no keyword). `inf`, `exactus<inf>`, `modulus<inf>` and `saturatus<inf>` (en `trapping<inf>`, `wrapping<inf>`, `saturating<inf>`) all name this one type; the wrapped `inf` is retired. **Shipped:** the type, big literals, the join, store and conversion rules, exact run-time arithmetic, and the host-only rejections, on the MIR runner, Rust, TypeScript, Go and Python, in part on the Racket (`sexp`) target, and on Haskell as native `Integer`. Swift carries it through `FaberRuntime.Magnus` and fails closed with a named diagnostic on the forms it does not lower; LLVM and Wasm have no unbounded carrier and fail closed with a named diagnostic. Metal, WGSL and AIR never carry it; see The unbounded integer `inf`. |
 | `fractus`  | float (default `f64`) |
 | `bivalens` | boolean |
 | `nihil`    | null |
@@ -2406,17 +2406,20 @@ semantics are carried per target, on an unbounded integer of the target's own:
 - **Named gaps.** Python has no `↦ valor` and no `lista<b8>` route; the Racket
   target lacks formatted display, genus printing and `↦ valor` (as it does for
   every type); Go fails closed on a few container and intrinsic constructs
-  holding an `inf`. TypeScript uses `number` through ±(2⁵³−1), then promotes
+  holding an `inf`. Swift carries `inf` through `FaberRuntime.Magnus`: it runs
+  the arithmetic, comparison, display, list-index and `itera` range rows, and
+  every other `inf` form is a named `inf_target_unsupported` diagnostic.
+  TypeScript uses `number` through ±(2⁵³−1), then promotes
   `int`, `i64`/`u64`, and 64-bit modular or saturating integer cells to exact
   `bigint` values; narrower integer widths remain `number`. Values are
   normalized to `number` at number-only JavaScript APIs, and integer/float
   comparisons retain exact ordering. Each remaining gap is a named compile-time
   diagnostic or a documented trap, never a bounded substitute.
-- **Fail closed.** Swift, Haskell, LLVM and Wasm have no unbounded carrier and
-  reject `inf` with a named diagnostic (`inf_target_unsupported` on Swift and
-  Haskell, `llvm_target_inf_unsupported`, `mir_wasm_unsupported`). The language
-  does not change to fit them. Metal, WGSL and AIR never carry `inf`: it is host
-  only, rejected by language rule before emission.
+- **Fail closed.** LLVM and Wasm have no unbounded carrier and reject `inf`
+  with a named diagnostic (`llvm_target_inf_unsupported`,
+  `mir_wasm_unsupported`). The language does not change to fit them. Metal,
+  WGSL and AIR never carry `inf`: it is host only, rejected by language rule
+  before emission.
 
 The per-target rows with their open gaps are kept in the target capability
 matrix and the numeric model; this file states only the language.
