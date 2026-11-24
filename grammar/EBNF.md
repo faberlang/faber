@@ -517,118 +517,120 @@ scriptum_expr ::= 'scriptum' '(' STRING (',' expression)* ')'
 # [253] lege_expr
 lege_expr ::= 'lege' 'lineam'?
 # [254] reducta_expr
-reducta_expr ::= 'reducta' 'via' reducta_op 'ex' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= 'reducta' 'via' reducta_op ('ex' vel_rhs | implied_range_tight) apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [255] reducta_op
 reducta_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
-# [256] reducta_group
+# [256] implied_range_tight
+implied_range_tight ::= ('ante' | 'usque') unary_expr ('per' unary_expr)?
+# [257] reducta_group
 reducta_group ::= 'pro' (group_key | '[' expression (',' expression)* ']')
-# [257] group_key
+# [258] group_key
 group_key ::= unary_expr
-# [258] reducta_body
+# [259] reducta_body
 reducta_body ::= ('sit' | 'varia') IDENTIFIER block_stmt
-# [259] scan_expr
+# [260] scan_expr
 scan_expr ::= 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER block_stmt
-# [260] scan_op
+# [261] scan_op
 scan_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'omnia' | 'quilibet' | 'numeratio'
-# [261] scan_group
+# [262] scan_group
 scan_group ::= 'pro' expression
-# [262] scan_order_clause
+# [263] scan_order_clause
 scan_order_clause ::= 'scan_order' ('ascendens' | 'descendens')
-# [263] sort_expr
+# [264] sort_expr
 sort_expr ::= 'ordinata' 'via' sort_direction ('ex' | 'de') expression sort_body?
-# [264] sort_direction
+# [265] sort_direction
 sort_direction ::= 'ascendens' | 'descendens'
-# [265] sort_body
+# [266] sort_body
 sort_body ::= ('sit' | 'varia') IDENTIFIER block_stmt
-# [266] filum_clause
+# [267] filum_clause
 filum_clause ::= 'filum' IDENTIFIER
-# [267] capta_expr
+# [268] capta_expr
 capta_expr ::= 'capta' block_stmt
-# [268] object_pattern
+# [269] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [269] pattern_property
+# [270] pattern_property
 pattern_property ::= 'ceteri'? IDENTIFIER ('ut' IDENTIFIER)?
-# [270] array_pattern
+# [271] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [271] array_pattern_element
+# [272] array_pattern_element
 array_pattern_element ::= '?' | 'ceteri'? name_slot
-# [272] nota_stmt
+# [273] nota_stmt
 nota_stmt ::= ('nota' | 'vide' | 'mone' | 'scribe') expression (',' expression)*
-# [273] entry_header
+# [274] entry_header
 entry_header ::= ('argumenta' IDENTIFIER)? 'fiet'? ('exitus' expression)?
-# [274] incipit_stmt
+# [275] incipit_stmt
 incipit_stmt ::= 'incipit' entry_header block_stmt
-# [275] incipiet_stmt
+# [276] incipiet_stmt
 incipiet_stmt ::= 'incipiet' entry_header block_stmt
-# [276] probandum_decl
+# [277] probandum_decl
 probandum_decl ::= 'probandum' STRING proba_modifier* '{' probandum_body '}'
-# [277] probandum_body
+# [278] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [278] proba_stmt
+# [279] proba_stmt
 proba_stmt ::= 'proba' STRING proba_modifier* block_stmt
-# [279] proba_modifier
+# [280] proba_modifier
 proba_modifier ::= 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'tag' STRING | 'temporis' NATURAL | 'metior' | 'repete' NATURAL | 'fragilis' NATURAL | 'solum_in' STRING
-# [280] praepara_block
+# [281] praepara_block
 praepara_block ::= ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? 'fiet'? block_stmt
-# [281] fac_stmt
+# [282] fac_stmt
 fac_stmt ::= 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
-# [282] fac_modifier
+# [283] fac_modifier
 fac_modifier ::= 'omnia' | 'gregatim' | 'machina' | 'idonea'
-# [283] IDENTIFIER
+# [284] IDENTIFIER
 IDENTIFIER ::=
-# [284] MATH_WORD
+# [285] MATH_WORD
 MATH_WORD ::=
-# [285] NUMBER
+# [286] NUMBER
 NUMBER ::=
-# [286] NATURAL
+# [287] NATURAL
 NATURAL ::=
-# [287] STRING
+# [288] STRING
 STRING ::=
-# [288] ASCII_STRING
+# [289] ASCII_STRING
 ASCII_STRING ::=
-# [289] BACKTICK_STRING
+# [290] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [290] OCTETI_STRING
+# [291] OCTETI_STRING
 OCTETI_STRING ::=
-# [291] REGEX_TYPE_WORD
+# [292] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [292] REGEX_BODY
+# [293] REGEX_BODY
 REGEX_BODY ::=
-# [293] NEWLINE
+# [294] NEWLINE
 NEWLINE ::=
-# [294] WIDTH_MARKER
+# [295] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [295] LISTA_WIDTH_SUGAR
+# [296] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [296] TENSOR_WIDTH_SUGAR
+# [297] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [297] SPARSA_WIDTH_SUGAR
+# [298] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [298] VECTOR_WIDTH_SUGAR
+# [299] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [299] MATRIX_WIDTH_SUGAR
+# [300] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [300] FRONTMATTER_DELIMITER
+# [301] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [301] TOML_LINES
+# [302] TOML_LINES
 TOML_LINES ::=
-# [302] TOML_MARKER
+# [303] TOML_MARKER
 TOML_MARKER ::=
-# [303] FABER_MARKER
+# [304] FABER_MARKER
 FABER_MARKER ::=
-# [304] FABER_TEST_MARKER
+# [305] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [305] STREAM_MARKER
+# [306] STREAM_MARKER
 STREAM_MARKER ::=
-# [306] STREAM_LINES
+# [307] STREAM_LINES
 STREAM_LINES ::=
-# [307] ANNOTATION_NAME
+# [308] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [308] ANNOTATION_FIELD_NAME
+# [309] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [309] NON_NEWLINE_TOKEN
+# [310] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [310] NO_NEWLINE
+# [311] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -919,6 +921,7 @@ NO_NEWLINE ::=
 | [`lege_expr`](#lege-expr) | `#lege-expr` | live |
 | [`reducta_expr`](#reducta-expr) | `#reducta-expr` | live |
 | [`reducta_op`](#reducta-op) | `#reducta-op` | live |
+| [`implied_range_tight`](#implied-range-tight) | `#implied-range-tight` | live |
 | [`reducta_group`](#reducta-group) | `#reducta-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
 | [`reducta_body`](#reducta-body) | `#reducta-body` | live |

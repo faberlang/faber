@@ -1,0 +1,42 @@
++++ toml
+locale = "la"
+term = "reducta-range-sugar-la"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_body", "range_expr", "implied_range_tight"]
+canonical = true
+summary = "Intervalla reductionis zero incipientia verbis ante et usque scribi possunt."
+syntax = "reducta via summa usque <finis> sit <vinculum> { redde <terminus> }"
+related = ["reducta", "intervallum", "ante", "usque"]
+
++++ faber
+incipit {
+    nota reducta via summa ex 0 … 4 sit k {
+        redde k
+    }
+    nota reducta via summa usque 4 sit k {
+        redde k
+    }
+
+    nota reducta via summa ex 0 … 4 sit k {
+        redde k * 2
+    }
+    nota reducta via summa usque 4 sit k {
+        redde k * 2
+    }
+
+    nota reducta via summa ex 0 ‥ 0 sit k {
+        redde k
+    }
+    nota reducta via summa ante 0 sit k {
+        redde k
+    }
+}
+
++++ text stdout
+10
+10
+20
+20
+0
+0

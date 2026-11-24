@@ -5,7 +5,7 @@ use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLiteral,
-    HirRangeKind,
+    HirRangeKind, HirReductionOp,
 };
 use radix_lexer::{Interner, Span, Symbol, TokenKind};
 use radix_types::TypeTable;
@@ -102,6 +102,41 @@ fn emit(inclusive: bool, implied: bool) -> String {
     let mut writer = CodeWriter::new();
     codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
     writer.finish()
+}
+
+#[test]
+fn implied_range_reduction_keeps_its_word() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("n");
+    let k = interner.intern("k");
+    let source = range(10, true, DefId(1));
+    let expr = HirExpression {
+        id: HirId(30),
+        kind: HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(source),
+            coordinates: Vec::new(),
+            group: None,
+            filum: None,
+            binding: Some((DefId(2), k)),
+            body: Some(HirBlock::simple(Vec::new(), None, Span::default())),
+            identity: None,
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let mut names = FxHashMap::default();
+    names.insert(DefId(1), n);
+    let mut codegen = FaberCodegen::new(&types, &interner);
+    codegen.implied_range_starts.insert(HirId(10));
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
+    let sugar = writer.finish();
+    assert!(sugar.contains("inclusive n let k {"), "{sugar:?}");
+    assert!(!sugar.contains(" ex "), "{sugar:?}");
+    assert!(!sugar.contains("range 0"), "{sugar:?}");
 }
 
 #[test]

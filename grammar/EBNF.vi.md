@@ -517,118 +517,120 @@ scriptum_expr ::= 'văn_bản_hóa' '(' STRING (',' expression)* ')'
 # [253] lege_expr
 lege_expr ::= 'đọc' 'dòng'?
 # [254] reducta_expr
-reducta_expr ::= 'rút_gọn' 'thông_qua' reducta_op 'từ' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= 'rút_gọn' 'thông_qua' reducta_op ('từ' vel_rhs | implied_range_tight) apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [255] reducta_op
 reducta_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'tất_cả' | 'bất_kỳ' | 'đếm' | 'đầu_tiên'
-# [256] reducta_group
+# [256] implied_range_tight
+implied_range_tight ::= ('trước' | 'tới') unary_expr ('qua' unary_expr)?
+# [257] reducta_group
 reducta_group ::= 'theo' (group_key | '[' expression (',' expression)* ']')
-# [257] group_key
+# [258] group_key
 group_key ::= unary_expr
-# [258] reducta_body
+# [259] reducta_body
 reducta_body ::= ('đặt' | 'biến') IDENTIFIER block_stmt
-# [259] scan_expr
+# [260] scan_expr
 scan_expr ::= 'scan' 'thông_qua' scan_op ('total' ('inclusive' | 'exclusive'))? 'từ' expression apud_clause scan_group? scan_order_clause? filum_clause 'đặt' IDENTIFIER block_stmt
-# [260] scan_op
+# [261] scan_op
 scan_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'tất_cả' | 'bất_kỳ' | 'đếm'
-# [261] scan_group
+# [262] scan_group
 scan_group ::= 'theo' expression
-# [262] scan_order_clause
+# [263] scan_order_clause
 scan_order_clause ::= 'order' ('tăng_dần' | 'giảm_dần')
-# [263] sort_expr
+# [264] sort_expr
 sort_expr ::= 'sắp_xếp' 'thông_qua' sort_direction ('từ' | 'ra') expression sort_body?
-# [264] sort_direction
+# [265] sort_direction
 sort_direction ::= 'tăng_dần' | 'giảm_dần'
-# [265] sort_body
+# [266] sort_body
 sort_body ::= ('đặt' | 'biến') IDENTIFIER block_stmt
-# [266] filum_clause
+# [267] filum_clause
 filum_clause ::= 'sợi' IDENTIFIER
-# [267] capta_expr
+# [268] capta_expr
 capta_expr ::= 'bẫy' block_stmt
-# [268] object_pattern
+# [269] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [269] pattern_property
+# [270] pattern_property
 pattern_property ::= 'còn_lại'? IDENTIFIER ('như' IDENTIFIER)?
-# [270] array_pattern
+# [271] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [271] array_pattern_element
+# [272] array_pattern_element
 array_pattern_element ::= '?' | 'còn_lại'? name_slot
-# [272] nota_stmt
+# [273] nota_stmt
 nota_stmt ::= ('ghi_chú' | 'xem' | 'cảnh_báo' | 'viết') expression (',' expression)*
-# [273] entry_header
+# [274] entry_header
 entry_header ::= ('đối_số' IDENTIFIER)? 'async'? ('thoát' expression)?
-# [274] incipit_stmt
+# [275] incipit_stmt
 incipit_stmt ::= 'bắt_đầu' entry_header block_stmt
-# [275] incipiet_stmt
+# [276] incipiet_stmt
 incipiet_stmt ::= 'bắt_đầu_bất_đồng_bộ' entry_header block_stmt
-# [276] probandum_decl
+# [277] probandum_decl
 probandum_decl ::= 'đối_tượng_kiểm_thử' STRING proba_modifier* '{' probandum_body '}'
-# [277] probandum_body
+# [278] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [278] proba_stmt
+# [279] proba_stmt
 proba_stmt ::= 'kiểm_thử' STRING proba_modifier* block_stmt
-# [279] proba_modifier
+# [280] proba_modifier
 proba_modifier ::= 'mong_đợi_thất_bại' | 'bỏ_qua' STRING | 'việc_cần_làm' STRING | 'chỉ' | 'nhãn' STRING | 'thời_gian' NATURAL | 'đo_lường' | 'lặp_lại' NATURAL | 'mong_manh' NATURAL | 'chỉ_trong' STRING
-# [280] praepara_block
+# [281] praepara_block
 praepara_block ::= ('chuẩn_bị' | 'sẽ_chuẩn_bị' | 'sau_chuẩn_bị' | 'sẽ_sau_chuẩn_bị') 'tất_cả'? 'async'? block_stmt
-# [281] fac_stmt
+# [282] fac_stmt
 fac_stmt ::= 'làm' fac_modifier? block_stmt cape_clause? ('trong_khi' expression)?
-# [282] fac_modifier
+# [283] fac_modifier
 fac_modifier ::= 'tất_cả' | 'gregatim' | 'thiết_bị' | 'đủ_điều_kiện'
-# [283] IDENTIFIER
+# [284] IDENTIFIER
 IDENTIFIER ::=
-# [284] MATH_WORD
+# [285] MATH_WORD
 MATH_WORD ::=
-# [285] NUMBER
+# [286] NUMBER
 NUMBER ::=
-# [286] NATURAL
+# [287] NATURAL
 NATURAL ::=
-# [287] STRING
+# [288] STRING
 STRING ::=
-# [288] ASCII_STRING
+# [289] ASCII_STRING
 ASCII_STRING ::=
-# [289] BACKTICK_STRING
+# [290] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [290] OCTETI_STRING
+# [291] OCTETI_STRING
 OCTETI_STRING ::=
-# [291] REGEX_TYPE_WORD
+# [292] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [292] REGEX_BODY
+# [293] REGEX_BODY
 REGEX_BODY ::=
-# [293] NEWLINE
+# [294] NEWLINE
 NEWLINE ::=
-# [294] WIDTH_MARKER
+# [295] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [295] LISTA_WIDTH_SUGAR
+# [296] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [296] TENSOR_WIDTH_SUGAR
+# [297] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [297] SPARSA_WIDTH_SUGAR
+# [298] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [298] VECTOR_WIDTH_SUGAR
+# [299] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [299] MATRIX_WIDTH_SUGAR
+# [300] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [300] FRONTMATTER_DELIMITER
+# [301] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [301] TOML_LINES
+# [302] TOML_LINES
 TOML_LINES ::=
-# [302] TOML_MARKER
+# [303] TOML_MARKER
 TOML_MARKER ::=
-# [303] FABER_MARKER
+# [304] FABER_MARKER
 FABER_MARKER ::=
-# [304] FABER_TEST_MARKER
+# [305] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [305] STREAM_MARKER
+# [306] STREAM_MARKER
 STREAM_MARKER ::=
-# [306] STREAM_LINES
+# [307] STREAM_LINES
 STREAM_LINES ::=
-# [307] ANNOTATION_NAME
+# [308] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [308] ANNOTATION_FIELD_NAME
+# [309] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [309] NON_NEWLINE_TOKEN
+# [310] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [310] NO_NEWLINE
+# [311] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -919,6 +921,7 @@ NO_NEWLINE ::=
 | [`lege_expr`](#lege-expr) | `#đọc-expr` | live |
 | [`reducta_expr`](#reducta-expr) | `#rút_gọn-expr` | live |
 | [`reducta_op`](#reducta-op) | `#rút_gọn-op` | live |
+| [`implied_range_tight`](#implied-range-tight) | `#implied-range-tight` | live |
 | [`reducta_group`](#reducta-group) | `#rút_gọn-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
 | [`reducta_body`](#reducta-body) | `#rút_gọn-body` | live |

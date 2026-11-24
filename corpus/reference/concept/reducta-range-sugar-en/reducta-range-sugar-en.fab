@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+term = "reducta-range-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_body", "range_expr", "implied_range_tight"]
+canonical = false
+summary = "Reduction ranges can use exclusive and inclusive zero-start head words."
+syntax = "reduce via sum inclusive <end> let <binder> { return <term> }"
+related = ["reduce", "range", "exclusive", "inclusive"]
+
++++ faber
+# The range words are shorthand for the same zero-start source. Each pair
+# prints the long form first and the sugar second.
+main {
+    print reduce via sum from 0 … 4 let k {
+        return k
+    }
+    print reduce via sum inclusive 4 let k {
+        return k
+    }
+
+    print reduce via sum from 0 … 4 let k {
+        return k * 2
+    }
+    print reduce via sum inclusive 4 let k {
+        return k * 2
+    }
+
+    print reduce via sum from 0 ‥ 0 let k {
+        return k
+    }
+    print reduce via sum exclusive 0 let k {
+        return k
+    }
+}
+
++++ text stdout
+10
+10
+20
+20
+0
+0

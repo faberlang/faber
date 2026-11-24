@@ -517,118 +517,120 @@ scriptum_expr ::= 'लिखित' '(' STRING (',' expression)* ')'
 # [253] lege_expr
 lege_expr ::= 'पढ़ो' 'पंक्ति'?
 # [254] reducta_expr
-reducta_expr ::= 'समेटो' 'द्वारा' reducta_op 'सेवन' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= 'समेटो' 'द्वारा' reducta_op ('सेवन' vel_rhs | implied_range_tight) apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [255] reducta_op
 reducta_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'argmax' | 'argmin' | 'सभी' | 'कोई' | 'गिनती' | 'पहला'
-# [256] reducta_group
+# [256] implied_range_tight
+implied_range_tight ::= ('पहले' | 'तक') unary_expr ('प्रति' unary_expr)?
+# [257] reducta_group
 reducta_group ::= 'अनुसार' (group_key | '[' expression (',' expression)* ']')
-# [257] group_key
+# [258] group_key
 group_key ::= unary_expr
-# [258] reducta_body
+# [259] reducta_body
 reducta_body ::= ('बैठा' | 'चर') IDENTIFIER block_stmt
-# [259] scan_expr
+# [260] scan_expr
 scan_expr ::= 'scan' 'द्वारा' scan_op ('total' ('inclusive' | 'exclusive'))? 'सेवन' expression apud_clause scan_group? scan_order_clause? filum_clause 'बैठा' IDENTIFIER block_stmt
-# [260] scan_op
+# [261] scan_op
 scan_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'सभी' | 'कोई' | 'गिनती'
-# [261] scan_group
+# [262] scan_group
 scan_group ::= 'अनुसार' expression
-# [262] scan_order_clause
+# [263] scan_order_clause
 scan_order_clause ::= 'order' ('आरोही' | 'अवरोही')
-# [263] sort_expr
+# [264] sort_expr
 sort_expr ::= 'क्रमबद्ध_करो' 'द्वारा' sort_direction ('सेवन' | 'से') expression sort_body?
-# [264] sort_direction
+# [265] sort_direction
 sort_direction ::= 'आरोही' | 'अवरोही'
-# [265] sort_body
+# [266] sort_body
 sort_body ::= ('बैठा' | 'चर') IDENTIFIER block_stmt
-# [266] filum_clause
+# [267] filum_clause
 filum_clause ::= 'धागा' IDENTIFIER
-# [267] capta_expr
+# [268] capta_expr
 capta_expr ::= 'जाल' block_stmt
-# [268] object_pattern
+# [269] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [269] pattern_property
+# [270] pattern_property
 pattern_property ::= 'बाकी'? IDENTIFIER ('रूपमें' IDENTIFIER)?
-# [270] array_pattern
+# [271] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [271] array_pattern_element
+# [272] array_pattern_element
 array_pattern_element ::= '?' | 'बाकी'? name_slot
-# [272] nota_stmt
+# [273] nota_stmt
 nota_stmt ::= ('दिखाओ' | 'देखो' | 'चेताओ' | 'लिखो') expression (',' expression)*
-# [273] entry_header
+# [274] entry_header
 entry_header ::= ('तर्क' IDENTIFIER)? 'async'? ('निर्गम' expression)?
-# [274] incipit_stmt
+# [275] incipit_stmt
 incipit_stmt ::= 'आरंभ' entry_header block_stmt
-# [275] incipiet_stmt
+# [276] incipiet_stmt
 incipiet_stmt ::= 'आरंभasync' entry_header block_stmt
-# [276] probandum_decl
+# [277] probandum_decl
 probandum_decl ::= 'परीक्षणसमूह' STRING proba_modifier* '{' probandum_body '}'
-# [277] probandum_body
+# [278] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [278] proba_stmt
+# [279] proba_stmt
 proba_stmt ::= 'परीक्षण' STRING proba_modifier* block_stmt
-# [279] proba_modifier
+# [280] proba_modifier
 proba_modifier ::= 'अपेक्षित_विफलता' | 'छोड़ो' STRING | 'लंबित' STRING | 'केवल' | 'टैग' STRING | 'समय' NATURAL | 'मापो' | 'पुनरावृत्ति' NATURAL | 'नाज़ुक' NATURAL | 'केवलमें' STRING
-# [280] praepara_block
+# [281] praepara_block
 praepara_block ::= ('पूर्वतैयार' | 'पूर्वतैयारasync' | 'पश्चतैयार' | 'पश्चतैयारasync') 'सभी'? 'async'? block_stmt
-# [281] fac_stmt
+# [282] fac_stmt
 fac_stmt ::= 'करो' fac_modifier? block_stmt cape_clause? ('जबतक' expression)?
-# [282] fac_modifier
+# [283] fac_modifier
 fac_modifier ::= 'सभी' | 'gregatim' | 'उपकरण' | 'योग्य'
-# [283] IDENTIFIER
+# [284] IDENTIFIER
 IDENTIFIER ::=
-# [284] MATH_WORD
+# [285] MATH_WORD
 MATH_WORD ::=
-# [285] NUMBER
+# [286] NUMBER
 NUMBER ::=
-# [286] NATURAL
+# [287] NATURAL
 NATURAL ::=
-# [287] STRING
+# [288] STRING
 STRING ::=
-# [288] ASCII_STRING
+# [289] ASCII_STRING
 ASCII_STRING ::=
-# [289] BACKTICK_STRING
+# [290] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [290] OCTETI_STRING
+# [291] OCTETI_STRING
 OCTETI_STRING ::=
-# [291] REGEX_TYPE_WORD
+# [292] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [292] REGEX_BODY
+# [293] REGEX_BODY
 REGEX_BODY ::=
-# [293] NEWLINE
+# [294] NEWLINE
 NEWLINE ::=
-# [294] WIDTH_MARKER
+# [295] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [295] LISTA_WIDTH_SUGAR
+# [296] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [296] TENSOR_WIDTH_SUGAR
+# [297] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [297] SPARSA_WIDTH_SUGAR
+# [298] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [298] VECTOR_WIDTH_SUGAR
+# [299] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [299] MATRIX_WIDTH_SUGAR
+# [300] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [300] FRONTMATTER_DELIMITER
+# [301] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [301] TOML_LINES
+# [302] TOML_LINES
 TOML_LINES ::=
-# [302] TOML_MARKER
+# [303] TOML_MARKER
 TOML_MARKER ::=
-# [303] FABER_MARKER
+# [304] FABER_MARKER
 FABER_MARKER ::=
-# [304] FABER_TEST_MARKER
+# [305] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [305] STREAM_MARKER
+# [306] STREAM_MARKER
 STREAM_MARKER ::=
-# [306] STREAM_LINES
+# [307] STREAM_LINES
 STREAM_LINES ::=
-# [307] ANNOTATION_NAME
+# [308] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [308] ANNOTATION_FIELD_NAME
+# [309] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [309] NON_NEWLINE_TOKEN
+# [310] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [310] NO_NEWLINE
+# [311] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -919,6 +921,7 @@ NO_NEWLINE ::=
 | [`lege_expr`](#lege-expr) | `#पढ़ो-expr` | live |
 | [`reducta_expr`](#reducta-expr) | `#समेटो-expr` | live |
 | [`reducta_op`](#reducta-op) | `#समेटो-op` | live |
+| [`implied_range_tight`](#implied-range-tight) | `#implied-range-tight` | live |
 | [`reducta_group`](#reducta-group) | `#समेटो-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
 | [`reducta_body`](#reducta-body) | `#समेटो-body` | live |

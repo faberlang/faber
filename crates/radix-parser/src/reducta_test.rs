@@ -134,6 +134,46 @@ fn the_source_is_one_operand_a_parenthesized_expression_or_a_range() {
 }
 
 #[test]
+fn implied_range_sources_preserve_their_zero_start_identity() {
+    for (source, exclusive) in [
+        ("reducta via summa ante 4 sit k { redde k }", true),
+        ("reducta via summa usque 4 sit k { redde k }", false),
+    ] {
+        let result = parse_ok_la(source);
+        let program = result.program.expect("program");
+        let StmtKind::Expr(statement) = &program.statements[0].kind else {
+            panic!("expected an expression statement");
+        };
+        let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+            panic!("expected a Reduction node");
+        };
+        let ExprKind::Intervallum(range) = &reduction.source.kind else {
+            panic!("expected a range source");
+        };
+        assert!(range.implied_start);
+        assert!(matches!(
+            range.start.kind,
+            ExprKind::Literal(radix_syntax::Literal::Int(0))
+        ));
+        assert_eq!(
+            matches!(range.kind, radix_syntax::RangeKind::Exclusive),
+            exclusive
+        );
+    }
+
+    let result = parse_ok_la("reducta via summa usque 4");
+    let program = result.program.expect("program");
+    let StmtKind::Expr(statement) = &program.statements[0].kind else {
+        panic!("expected an expression statement");
+    };
+    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+        panic!("expected a Reduction node");
+    };
+    assert!(reduction.body.is_none());
+    assert!(matches!(reduction.source.kind, ExprKind::Intervallum(_)));
+}
+
+#[test]
 fn body_lookahead_does_not_claim_a_following_call() {
     let result =
         parse_ok_la("functio t(tensor<numerus, [4]> xs) → numerus { reducta via summa ex xs }");

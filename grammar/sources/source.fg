@@ -1700,13 +1700,16 @@ lege_expr      := 'lege' 'lineam'?
 # General shaped-source reduction. `via` is mandatory; the operator is one of
 # the ten locale-pack words below. Grouping is contextual.
 # The source is tight (ruling 2026-11-16): one operand, a parenthesized
-# expression, or a written range with operand bounds, as on the right of `vel`.
+# expression, a written range with operand bounds, or a zero-start range word.
 # A following operator applies to the reduction's result.
 # The body is claimed only by `(fixum | varia) IDENTIFIER '{'`, so a following
 # declaration remains a separate statement. `reducta` and its operator words
 # stay ordinary identifiers outside their grammar slots.
-reducta_expr := 'reducta' 'via' reducta_op 'ex' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr := 'reducta' 'via' reducta_op ('ex' vel_rhs | implied_range_tight) apud_clause? reducta_group? (filum_clause? reducta_body)?
 reducta_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
+# The reduction form follows `vel_range_tail`: unary bounds keep following operators
+# attached to the reduction result.
+implied_range_tight := ('ante' | 'usque') unary_expr ('per' unary_expr)?
 reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key := unary_expr
 reducta_body := ('sit' | 'varia') IDENTIFIER block_stmt

@@ -2311,14 +2311,20 @@ impl Parser {
             _ => return Err(self.reducta_operator_error("reducta_unknown_operator")),
         };
         self.advance();
-        self.expect_keyword_issue(TokenKind::Ex, "reducta_source")?;
         // Captured before the source parses (see `parse_sort_expr`): a loop
         // head's `fixum name {` binder is not this expression's body.
         let body_barred = self.sort_body_barred_at == Some(self.expression_contexts);
         // The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or
         // a written range with operand bounds. A following operator, including `vel`, applies to
         // the reduction's result, so `reducta via summa ex xs + 1` is `(… ex xs) + 1`.
-        let source = self.parse_vel_rhs()?;
+        let source = if self.check_keyword_ident(TokenKind::Ante)
+            || self.check_keyword_ident(TokenKind::Usque)
+        {
+            self.parse_implied_range(true)?
+        } else {
+            self.expect_keyword_issue(TokenKind::Ex, "reducta_source")?;
+            self.parse_vel_rhs()?
+        };
         let apud = if self.eat_keyword_ident(TokenKind::Apud) {
             self.parse_apud_clause()?
         } else {

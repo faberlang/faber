@@ -1472,9 +1472,34 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 writer.write(surface.contextual_keyword(op.keyword_key()));
                 writer.write(" ");
-                writer.write(surface.keyword(TokenKind::Ex));
-                writer.write(" ");
-                self.write_expr_prec(source, 12, names, surface, writer);
+                let implied_range = if self.implied_range_starts.contains(&source.id) {
+                    match &source.kind {
+                        HirExpressionKind::Intervallum {
+                            kind, end, step, ..
+                        } => Some((*kind, end.as_ref(), step.as_deref())),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some((kind, end, step)) = implied_range {
+                    writer.write(surface.contextual_keyword(match kind {
+                        radix_hir::HirRangeKind::Exclusive => "ante",
+                        radix_hir::HirRangeKind::Inclusive => "usque",
+                    }));
+                    writer.write(" ");
+                    self.write_expr(end, names, surface, writer);
+                    if let Some(step) = step {
+                        writer.write(" ");
+                        writer.write(surface.contextual_keyword("per"));
+                        writer.write(" ");
+                        self.write_expr(step, names, surface, writer);
+                    }
+                } else {
+                    writer.write(surface.keyword(TokenKind::Ex));
+                    writer.write(" ");
+                    self.write_expr_prec(source, 12, names, surface, writer);
+                }
                 self.write_apud_coordinates(coordinates, surface, writer);
                 if let Some(group) = group {
                     writer.write(" ");

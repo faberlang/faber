@@ -3,7 +3,7 @@
 use crate::test_support::parse_program_la;
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
-use radix_syntax::{ExprKind, IteraMode, StmtKind};
+use radix_syntax::{ExprKind, IteraMode, ReductaOp, StmtKind};
 
 struct EnglishRangePack;
 
@@ -19,6 +19,10 @@ impl KeywordPack for EnglishRangePack {
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
             "for" => Some("itera"),
+            "reduce" => Some("reducta"),
+            "via" => Some("via"),
+            "sum" => Some("summa"),
+            "from" => Some("ex"),
             "fn" => Some("functio"),
             "main" => Some("incipit"),
             "return" => Some("redde"),
@@ -79,6 +83,29 @@ fn implied_exclusive_and_inclusive_ranges_preserve_the_zero_start_marker() {
             exclusive
         );
     }
+}
+
+#[test]
+fn reduction_implied_range_preserves_its_identity_on_the_english_surface() {
+    let result = parse_en("reduce via sum inclusive 4 let k { return k }");
+    assert!(result.success(), "{:?}", result.errors);
+    let program = result.program.as_ref().expect("parsed program");
+    let StmtKind::Expr(statement) = &program.statements[0].kind else {
+        panic!("expected expression statement");
+    };
+    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+        panic!("expected reduction expression");
+    };
+    assert_eq!(reduction.op, ReductaOp::Sum);
+    let ExprKind::Intervallum(range) = &reduction.source.kind else {
+        panic!("expected implied range source");
+    };
+    assert!(range.implied_start);
+    assert!(matches!(
+        range.start.kind,
+        ExprKind::Literal(radix_syntax::Literal::Int(0))
+    ));
+    assert!(matches!(range.kind, radix_syntax::RangeKind::Inclusive));
 }
 
 #[test]
