@@ -2422,6 +2422,10 @@ help = "exsecutore MIR, proposito Rust aut emissore fontis Faber utere, donec ho
 message = "folium {leaf} in hoc proposito non adhibetur"
 help = "utere proposito rust aut exsecutore MIR, aut omitte vocationem {route}"
 
+[diagnostics.SEM010.issues.network_server_route_refused_by_policy]
+message = "via retis {route} huic proposito nominatim recusatur"
+help = "clientis route utere; opera retis servientis in hoc proposito non praebentur"
+
 [diagnostics.SEM010.issues.sort_source_unordered]
 message = "elementa ordinem naturalem non habent"
 help = "da ordinationi corpus quod clavem ordinabilem reddat: numerum, textum aut bivalens"

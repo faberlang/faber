@@ -19,6 +19,28 @@ use radix_lexer::Interner;
 use radix_target::{Leaf, Target};
 
 const ISSUE: &str = "leaf_unsupported_on_target";
+const SERVER_ROUTE_ISSUE: &str = "network_server_route_refused_by_policy";
+
+/// Routes whose server-side accept or response loop is intentionally refused on TypeScript.
+fn is_typescript_server_route(route: &str) -> bool {
+    matches!(
+        route,
+        "caelum:ausculta"
+            | "caelum:auscultabit"
+            | "caelum:accipe"
+            | "caelum:accipiet"
+            | "http:listen"
+            | "http:listen_tls"
+            | "http:accept"
+            | "http:respond"
+            | "http:respond_open"
+            | "http:respond_chunk"
+            | "http:respond_finish"
+            | "http:stop"
+            | "http:port"
+            | "websocket:accept"
+    )
+}
 
 /// Append distinct HIR `Ad` routes in visitor encounter order.
 ///
@@ -63,6 +85,16 @@ fn routes_push(routes: &mut Vec<String>, route: &str) {
 /// route, and canonical target labels for the first unsupported recognized leaf.
 pub fn reject_unsupported_leaf(routes: &[String], target: Target) -> Result<(), CodegenError> {
     for route in routes {
+        if target.as_str() == "ts" && is_typescript_server_route(route) {
+            return Err(CodegenError::not_yet(
+                format!("the server route `{route}` is refused on the {target} target"),
+                vec![
+                    DiagnosticArg::new("issue", SERVER_ROUTE_ISSUE),
+                    DiagnosticArg::new("route", route.as_str()),
+                    DiagnosticArg::new("target", target.as_str()),
+                ],
+            ));
+        }
         let Some(leaf) = Leaf::from_route(route) else {
             continue;
         };
