@@ -677,10 +677,9 @@ fn run_case(
     let mut package_modules: Vec<PathBuf> = Vec::new();
     // Emitted host targets bake the worker count into the artifact, so a CPU
     // thread sweep emits and rebuilds once per count instead of appending
-    // `--threads` to the run command. Only a file lane reaches that loop: a
-    // package build emits and links once for the whole case.
+    // `--threads` to the run command. A package build takes `--threads N` on the
+    // build command itself and repeats for each count.
     let thread_sweep = matches!(mode, "external")
-        && !package_build
         && case.target.threads.is_some()
         && recipe
             .emit
@@ -892,18 +891,18 @@ fn run_case(
         row["timing_ms"]["emit"] = json!(emit_ms);
         return row;
     }
-    let paths = Paths {
-        suite,
-        workspace,
-        runtime: recipe.runtime.as_deref(),
-        case_dir: &case_dir,
-        source: &source,
-        artifact: &artifact,
-    };
     let mut row = result(case, target, "fail", "build", None, None, started);
     row["emit_command"] = emit_command;
     row["timing_ms"]["emit"] = json!(emit_ms);
     if !thread_sweep {
+        let paths = Paths {
+            suite,
+            workspace,
+            runtime: recipe.runtime.as_deref(),
+            case_dir: &case_dir,
+            source: &source,
+            artifact: &artifact,
+        };
         let emitted_code = if target == "go" && !emitted_code.contains("func main()") {
             // Go links no runnable artifact from a package without `main`, and
             // corpus sources are frequently library-shaped; give Go an empty one
@@ -954,14 +953,6 @@ fn run_case(
         }
     }
     row["phase"] = json!("run");
-    // A linked package artifact is a binary, not a source file the recipe's
-    // `run` command understands, so it runs through `package_run` when the
-    // recipe provides one.
-    let run_recipe = if package_linked && !recipe.package_run.is_empty() {
-        recipe.package_run.clone()
-    } else {
-        recipe.run.clone()
-    };
     let thread_counts = case.target.threads.clone().map_or_else(
         || vec![None],
         |counts| counts.into_iter().map(Some).collect(),
@@ -977,14 +968,42 @@ fn run_case(
         {
             // The artifact bakes this count, so emit and rebuild in place
             // before the run; the run command itself carries no `--threads`.
-            match emit_build_for_thread_count(case, target, recipe, faber, &paths, threads, started)
-            {
-                Ok((emit_ms, build_ms, emit_record)) => {
-                    row["emit_command"] = emit_record;
-                    row["timing_ms"]["emit"] = json!(emit_ms);
+            let swept = {
+                let paths = Paths {
+                    suite,
+                    workspace,
+                    runtime: recipe.runtime.as_deref(),
+                    case_dir: &case_dir,
+                    source: &source,
+                    artifact: &artifact,
+                };
+                if package_build {
+                    package_build_for_thread_count(
+                        case, target, recipe, faber, &paths, threads, started,
+                    )
+                } else {
+                    emit_build_for_thread_count(
+                        case, target, recipe, faber, &paths, threads, started,
+                    )
+                    .map(|(emit_ms, build_ms, emit_record)| SweptArtifact {
+                        emit_ms,
+                        build_ms,
+                        emit_record,
+                        linked_artifact: None,
+                    })
+                }
+            };
+            match swept {
+                Ok(sweep) => {
+                    row["emit_command"] = sweep.emit_record;
+                    row["timing_ms"]["emit"] = json!(sweep.emit_ms);
                     if !recipe.build.is_empty() {
-                        row["timing_ms"]["build"] = json!(build_ms);
-                        *build_total_ms += build_ms;
+                        row["timing_ms"]["build"] = json!(sweep.build_ms);
+                        *build_total_ms += sweep.build_ms;
+                    }
+                    if let Some(path) = sweep.linked_artifact {
+                        artifact = path;
+                        package_linked = true;
                     }
                 }
                 Err(mut failed) => {
@@ -998,6 +1017,22 @@ fn run_case(
                 }
             }
         }
+        let paths = Paths {
+            suite,
+            workspace,
+            runtime: recipe.runtime.as_deref(),
+            case_dir: &case_dir,
+            source: &source,
+            artifact: &artifact,
+        };
+        // A linked package artifact is a binary, not a source file the recipe's
+        // `run` command understands, so it runs through `package_run` when the
+        // recipe provides one. A sweep determines this per count.
+        let run_recipe = if package_linked && !recipe.package_run.is_empty() {
+            recipe.package_run.clone()
+        } else {
+            recipe.run.clone()
+        };
         let file_output = match super::FileOutputs::prepare(case) {
             Ok(outputs) => outputs,
             Err(reason) => {
@@ -1206,6 +1241,191 @@ fn compile_api_emit_with_host_workers(
         Some(locale_base),
         workers,
     )
+}
+
+/// What one thread-sweep emit left behind: its timings, the emit command
+/// record for the row, and the linked artifact when the emit was a package
+/// build that produced one.
+struct SweptArtifact {
+    emit_ms: f64,
+    build_ms: f64,
+    emit_record: Value,
+    linked_artifact: Option<PathBuf>,
+}
+
+/// Emit and rebuild one thread-sweep count for a package build.
+///
+/// `faber build --threads N` emits and links the package with the count baked
+/// in, so each count gets its own artifact and the caller's run command needs
+/// no flag. A linked binary replaces the recipe build; emitted source goes
+/// through the same staging and recipe build as a single-file emit. A module
+/// set cannot run under an executing recipe, so it fails the way the one-shot
+/// package lane does.
+#[allow(clippy::too_many_arguments)]
+fn package_build_for_thread_count(
+    case: &Case,
+    target: &str,
+    recipe: &SuiteTarget,
+    faber: &Path,
+    paths: &Paths<'_>,
+    threads: u32,
+    started: Instant,
+) -> Result<SweptArtifact, Value> {
+    let case_dir = paths.case_dir;
+    let mut build_args = vec![
+        faber.display().to_string(),
+        "build".to_owned(),
+        "-t".to_owned(),
+        recipe.emit.as_deref().unwrap_or("").to_owned(),
+        case.input.display().to_string(),
+        "--out-dir".to_owned(),
+        case_dir.display().to_string(),
+        "--threads".to_owned(),
+        threads.to_string(),
+    ];
+    if recipe.release {
+        build_args.push("--release".to_owned());
+    }
+    let emitting = Instant::now();
+    let built = run_bounded(
+        Command::new(faber)
+            .args(&build_args[1..])
+            .current_dir(case_dir),
+        Stdio::null(),
+        SUITE_STEP_TIMEOUT,
+    );
+    let emit_ms = ms(emitting);
+    let output = match built {
+        Ok(output) => output,
+        Err(error) => {
+            let mut row = result(
+                case,
+                target,
+                "fail",
+                "build",
+                Some(error.describe("Faber")),
+                Some(&build_args),
+                started,
+            );
+            row["timing_ms"]["emit"] = json!(emit_ms);
+            lower_library_detour(case, faber, &mut row, true);
+            return Err(row);
+        }
+    };
+    let printed = printed_artifact(&output)
+        .map(|path| classify_package_product(path, recipe.extension.as_deref().unwrap_or("")));
+    if !output.status.success() || !case.target.reject_tokens.is_empty() {
+        let verdict = judge_phase(case, "build", &output);
+        let mut row = judged_result(case, target, verdict, "build", Some(&build_args), started);
+        row["exit"] = json!(output.status.code());
+        row["timing_ms"]["emit"] = json!(emit_ms);
+        lower_library_detour(case, faber, &mut row, true);
+        return Err(row);
+    }
+    let mut package_code = String::new();
+    let product = printed.and_then(|product| match product {
+        PackageProduct::Source(path) => fs::read_to_string(&path).ok().map(|code| {
+            package_code = code;
+            PackageProduct::Source(path)
+        }),
+        PackageProduct::Missing => None,
+        other => Some(other),
+    });
+    let emit_record = json!({"argv":build_args,"cwd":case_dir});
+    let mut linked_artifact = None;
+    match product {
+        Some(PackageProduct::Linked(path)) => {
+            linked_artifact = Some(path);
+        }
+        Some(PackageProduct::Modules(_)) => {
+            let mut row = result(
+                case,
+                target,
+                "fail",
+                "build",
+                Some(
+                    "package build produced a directory of modules, which an executing recipe cannot run"
+                        .to_owned(),
+                ),
+                None,
+                started,
+            );
+            row["emit_command"] = emit_record;
+            row["timing_ms"]["emit"] = json!(emit_ms);
+            return Err(row);
+        }
+        Some(PackageProduct::Source(_)) => {}
+        Some(PackageProduct::Missing) | None => {
+            let mut row = result(
+                case,
+                target,
+                "fail",
+                "build",
+                Some("package build printed no usable artifact".to_owned()),
+                Some(&build_args),
+                started,
+            );
+            row["exit"] = json!(output.status.code());
+            row["timing_ms"]["emit"] = json!(emit_ms);
+            lower_library_detour(case, faber, &mut row, true);
+            return Err(row);
+        }
+    }
+    let mut build_ms = 0.0;
+    if linked_artifact.is_none() {
+        let emitted_code = if target == "go" && !package_code.contains("func main()") {
+            format!("{package_code}\nfunc main() {{}}\n")
+        } else if target == "c" {
+            c_check_only_library_entry(case, faber, &package_code)
+        } else {
+            package_code
+        };
+        if let Err(error) = prepare_files(recipe, paths, emitted_code.as_bytes()) {
+            return Err(result(
+                case,
+                target,
+                "fail",
+                "setup",
+                Some(error),
+                None,
+                started,
+            ));
+        }
+        if !recipe.build.is_empty() {
+            let building = Instant::now();
+            let build = run_command(&recipe.build, paths, case_dir, None, case.setup_timeout());
+            build_ms = ms(building);
+            let (argv, output) = match build {
+                Ok(item) => item,
+                Err(reason) => {
+                    let mut row =
+                        result(case, target, "fail", "build", Some(reason), None, started);
+                    row["emit_command"] = emit_record;
+                    row["timing_ms"]["emit"] = json!(emit_ms);
+                    row["timing_ms"]["build"] = json!(build_ms);
+                    lower_library_detour(case, faber, &mut row, true);
+                    return Err(row);
+                }
+            };
+            if !output.status.success() {
+                let verdict = judge_phase(case, "build", &output);
+                let mut row = judged_result(case, target, verdict, "build", Some(&argv), started);
+                row["emit_command"] = emit_record;
+                row["build_command"] = json!({"argv":argv,"cwd":case_dir});
+                row["exit"] = json!(output.status.code());
+                row["timing_ms"]["emit"] = json!(emit_ms);
+                row["timing_ms"]["build"] = json!(build_ms);
+                lower_library_detour(case, faber, &mut row, true);
+                return Err(row);
+            }
+        }
+    }
+    Ok(SweptArtifact {
+        emit_ms,
+        build_ms,
+        emit_record,
+        linked_artifact,
+    })
 }
 
 /// Emit and rebuild one thread-sweep count for an emitted host target.

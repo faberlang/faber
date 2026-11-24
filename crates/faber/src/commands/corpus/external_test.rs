@@ -1354,6 +1354,108 @@ fn external_cpu_thread_sweep_emits_and_builds_each_count_without_run_argv_thread
 
 #[cfg(unix)]
 #[test]
+fn external_package_thread_sweep_builds_once_per_count_without_run_argv_threads() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("external case");
+    let package = dir.path().join("package");
+    std::fs::create_dir(&package).expect("package dir");
+    std::fs::write(package.join("main.fab"), "main {}\n").expect("write source");
+    // The stand-in answers the package build once per count: it bakes the
+    // `--threads N` it received into the emitted source it prints, and logs
+    // every invocation. The runner reference keeps `--threads` in its argv.
+    let probe = dir.path().join("probe.log");
+    let faber = dir.path().join("fake-faber");
+    std::fs::write(
+        &faber,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = build ]; then threads=0; prev=; for arg in \"$@\"; do if [ \"$prev\" = --threads ]; then threads=$arg; fi; prev=$arg; done; printf 'threads %s\\n' \"$threads\" > program.src; printf '%s/program.src\\n' \"$PWD\"; elif [ \"$1\" = run ]; then printf '%s\\n' \"$5\"; fi\n",
+            probe.display()
+        ),
+    )
+    .expect("write emitter stand-in");
+    std::fs::set_permissions(&faber, std::fs::Permissions::from_mode(0o755))
+        .expect("make emitter executable");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = package;
+    test_case.target.threads = Some(vec![1, 2]);
+    test_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: Some("1".to_owned()),
+        stderr_contains: None,
+        check_only: false,
+    });
+    let mut recipe = external_recipe();
+    recipe.emit = Some("go".to_owned());
+    recipe.extension = Some("src".to_owned());
+    recipe.build = vec![
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        format!(
+            "printf 'build %s\\n' \"$(grep -o '[0-9][0-9]*' main.src)\" >> '{}'\ncp main.src built.src",
+            probe.display()
+        ),
+    ];
+    recipe.run = vec![
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        "grep -o '[0-9][0-9]*' \"$1\"".to_owned(),
+        "unused".to_owned(),
+        "built.src".to_owned(),
+    ];
+    let suite = dir.path();
+    let mut build_ms = 0.0;
+    let row = super::run_case(
+        &test_case,
+        0,
+        "custom",
+        "external",
+        &recipe,
+        &faber,
+        suite,
+        &suite.join("workspace"),
+        std::time::Instant::now(),
+        &mut build_ms,
+    );
+    // The run prints the count its own build baked, so only count 1 meets the
+    // `stdout_contains` oracle; the sweep stops naming count 2 as the failure.
+    assert_eq!(row["status"], "fail", "{row}");
+    assert_eq!(row["thread_count"], 2, "{row}");
+    assert!(
+        row["reason"].as_str().unwrap().contains("thread count 2"),
+        "{row}"
+    );
+    let probe_lines = probe_invocations(&probe);
+    let builds: Vec<_> = probe_lines
+        .iter()
+        .filter(|line| line.starts_with("build ") && line.contains("--out-dir"))
+        .collect();
+    assert_eq!(builds.len(), 2, "{probe_lines:?}");
+    assert!(builds[0].contains("--threads 1"), "{}", builds[0]);
+    assert!(builds[1].contains("--threads 2"), "{}", builds[1]);
+    let recipe_builds: Vec<_> = probe_lines
+        .iter()
+        .filter(|line| line.starts_with("build ") && !line.contains("--out-dir"))
+        .collect();
+    assert_eq!(recipe_builds, ["build 1", "build 2"], "{probe_lines:?}");
+    let argv = row["command"]["argv"].as_array().expect("run argv");
+    assert!(
+        !argv.iter().any(|argument| argument == "--threads"),
+        "{argv:?}"
+    );
+    assert!(
+        argv.iter().any(|argument| argument == "built.src"),
+        "{argv:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn external_cpu_thread_sweep_build_failure_keeps_the_failing_count_on_the_row() {
     use std::os::unix::fs::PermissionsExt;
 
