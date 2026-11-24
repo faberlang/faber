@@ -10,6 +10,7 @@ use super::*;
 
 const CALLEE: DefId = DefId(4096);
 const SIZE: Symbol = Symbol(11);
+const LOW: Symbol = Symbol(12);
 const VALUE: DefId = DefId(17);
 
 /// A builder whose entry block is open, with one int local for the deferred source.
@@ -148,6 +149,84 @@ fn deferred_argument_store_carries_value_lo_and_the_sibling_axis_hi() {
         arguments[0],
         MirOperand::Temp(store_temp),
         "the call argument is the converted store value"
+    );
+}
+
+#[test]
+fn a_parameter_low_end_also_binds_at_the_call_site() {
+    let span = Span { start: 90, end: 100 };
+    let mut types = TypeTable::new();
+    let source_ty_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let low = types.intern_index(IndexExpr::Param(LOW));
+    let size = types.intern_index(IndexExpr::Param(SIZE));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, low, size);
+    let sibling = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::CallArgumentAxis { argument: 1, axis: 0 }));
+    types
+        .resolved_generic_calls
+        .push(radix_types::ResolvedGenericCall {
+            call_span: span,
+            callee: Some(CALLEE),
+            bindings: vec![
+                radix_types::ResolvedGenericBinding {
+                    name: LOW,
+                    source: radix_types::GenericBindingSource::Inferred,
+                    witness: radix_types::GenericWitness::Magnitudo(low),
+                },
+                radix_types::ResolvedGenericBinding {
+                    name: SIZE,
+                    source: radix_types::GenericBindingSource::Inferred,
+                    witness: radix_types::GenericWitness::Magnitudo(four),
+                },
+            ],
+        });
+    let source_ty = MirType::semantic(source_ty_id);
+    let mut builder = base(&types, source_ty);
+    Arc::make_mut(&mut builder.context.call_size_bindings).insert(
+        radix_hir::HirId(7),
+        vec![RuntimeSizeBinding { parameter: 0, witness: sibling, span }],
+    );
+
+    let (source, conversion) = expressions(source_ty_id, row_ty, span);
+    let value = builder
+        .lower_conversio(&source, row_ty, &[], None, Some(store_site()), &conversion)
+        .expect("the deferred argument lowers its source only");
+    builder.end_witness_call_frame();
+    let mut arguments = vec![value.clone(), MirOperand::Constant(MirConstant::Int(0))];
+    builder
+        .emit_call_shape_check(radix_hir::HirId(7), &mut arguments, 0, span)
+        .expect("the call site drains the deferred store");
+
+    let (call, _) = argument_store(&builder);
+    assert_eq!(call.args.len(), 3, "the store Convert carries [value, lo, hi]");
+    assert_eq!(call.args[0], value);
+    let (shape, shape_temp) = runtime_call(&builder, |intrinsic| matches!(intrinsic, MirIntrinsic::TensorShapeSize(_)))
+        .expect("the low end reads its run-time extent");
+    assert_eq!(
+        &shape.intrinsic,
+        &MirIntrinsic::TensorShapeSize(MirShapeExpr::TensorAxis { argument: 1, axis: 0 }),
+        "lo is derived from argument 1's axis 0"
+    );
+    let (numerus, numerus_temp) = runtime_call(&builder, |intrinsic| {
+        matches!(intrinsic, MirIntrinsic::Convert(conversion)
+            if conversion.store.is_none()
+                && conversion.target_ty.semantic_id() == builder.types.primitive(Primitive::Numerus)
+                && conversion.source_ty.semantic_id() == builder.types.primitive(Primitive::Fractus))
+    })
+    .expect("the low shape extent converts to numerus");
+    assert_eq!(
+        numerus.args,
+        vec![MirOperand::Temp(shape_temp.expect("the shape read writes a temp"))]
+    );
+    assert_eq!(
+        call.args[1],
+        MirOperand::Temp(numerus_temp.expect("the numerus conversion writes a temp")),
+        "lo is the converted sibling extent"
+    );
+    assert_eq!(
+        call.args[2],
+        MirOperand::Constant(MirConstant::Int(4)),
+        "hi folds the static literal binding"
     );
 }
 
