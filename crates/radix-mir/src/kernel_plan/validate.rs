@@ -144,6 +144,18 @@ fn validate_barrier_dominance(plan: &ReductionPlan) -> Result<(), PlanValidation
 /// that recipe's output shape. This count equality does not analyze stores in emitted code. The
 /// zero-width branch makes the arithmetic total; the preceding barrier check rejects it.
 fn validate_output_write_exclusivity(plan: &ReductionPlan) -> Result<(), PlanValidationError> {
+    // A launch-bound length has no literal partial count to tile: the marker in `length` and
+    // `partials` is a sentinel, not a number, so its arithmetic is skipped. Both counts must
+    // carry the marker; a literal partial count beside a launch-bound length is incoherent.
+    if plan.length == crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+        if plan.partials == crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+            return Ok(());
+        }
+        return Err(PlanValidationError::OutputWriteExclusivity {
+            output_slots: plan.partials,
+            expected_partials: crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT,
+        });
+    }
     let workgroup_x = u64::from(plan.workgroup_x);
     let expected = if workgroup_x == 0 {
         0
@@ -184,6 +196,18 @@ fn validate_shared_memory_sizing(layout: &SharedMemoryLayout) -> Result<(), Plan
 /// establishes the launch-count relation, not physical memory safety or an operator's inactive-lane
 /// identity. It does not inspect the padding tag or shared-memory slot count.
 fn validate_oob_padding_coverage(plan: &ReductionPlan) -> Result<(), PlanValidationError> {
+    // A launch-bound length is checked against the bound extent at launch, never by doing
+    // arithmetic on the run-time-shaped marker here.
+    if plan.length == crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+        if plan.workgroup_x == 0 || plan.partials != crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+            return Err(PlanValidationError::OobPaddingCoverage {
+                length: plan.length,
+                workgroup_x: plan.workgroup_x,
+                covered_until: 0,
+            });
+        }
+        return Ok(());
+    }
     let workgroup_x = u64::from(plan.workgroup_x);
     if workgroup_x == 0 || plan.length == 0 {
         return Err(PlanValidationError::OobPaddingCoverage {

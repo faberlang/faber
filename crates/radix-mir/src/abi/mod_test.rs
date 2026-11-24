@@ -844,7 +844,7 @@ fn result_tuple_unequal_extents_reverse_order_records_per_output_extents() {
 #[test]
 fn reduction_scalar_return_kernel_synthesizes_indexed_view_signature() {
     let mut types = TypeTable::new();
-    let function = mul_mean_scalar_return_function(&mut types);
+    let function = mul_mean_scalar_return_function(&mut types, IndexExpr::Literal(1000));
     let validation = validation_with_device_tensor_layouts(&types);
     let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
         .expect("scalar-return reduction derives a signature");
@@ -873,12 +873,121 @@ fn reduction_scalar_return_kernel_synthesizes_indexed_view_signature() {
     );
 }
 
+/// Rule 11: a run-time-length whole-tensor reduction resolves a contract, with the fixed
+/// maximum workgroup width and marker counts, and that contract builds the same tree-reduction
+/// plan geometry as the literal form. No arithmetic is done on the marker.
+#[test]
+fn runtime_length_reduction_resolves_the_tree_reduction_contract() {
+    let mut types = TypeTable::new();
+    let function = mul_mean_scalar_return_function(&mut types, IndexExpr::Unspecified);
+    let validation = validation_with_device_tensor_layouts(&types);
+    let contract = collection_op_contract(&function, &validation)
+        .expect("a launch-bound length resolves a reduction contract");
+    assert_eq!(
+        contract,
+        Some(CollectionOpContract::Reduction {
+            length: RUNTIME_SHAPED_ELEMENT_COUNT,
+            workgroup_x: 256,
+            partials: RUNTIME_SHAPED_ELEMENT_COUNT,
+        }),
+        "a launch-bound length takes the fixed maximum workgroup and marker counts"
+    );
+
+    let signature = MirKernelSignature {
+        function: function.id,
+        input: MirKernelResource {
+            group: DEFAULT_KERNEL_RESOURCE_GROUP,
+            binding: 0,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role: MirKernelResourceRole::Input,
+            access: MirKernelResourceAccess::Read,
+            element_ty: MirType::semantic(
+                types.sized_numeric(Primitive::Fractus, NumericWidth::F32),
+            ),
+            element_count: RUNTIME_SHAPED_ELEMENT_COUNT,
+            source_local: None,
+            source_name: None,
+            reduced_projection: None,
+        },
+        extra_inputs: Vec::new(),
+        output: MirKernelResource {
+            group: DEFAULT_KERNEL_RESOURCE_GROUP,
+            binding: 1,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role: MirKernelResourceRole::Output,
+            access: MirKernelResourceAccess::Write,
+            element_ty: MirType::semantic(
+                types.sized_numeric(Primitive::Fractus, NumericWidth::F32),
+            ),
+            element_count: RUNTIME_SHAPED_ELEMENT_COUNT,
+            source_local: None,
+            source_name: None,
+            reduced_projection: None,
+        },
+        extra_outputs: Vec::new(),
+        accumulation_buffers: Vec::new(),
+        builtin_inputs: Vec::new(),
+        called_builtins: Vec::new(),
+        workgroup: MirWorkgroupSize { x: 256, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize {
+            x: RUNTIME_SHAPED_ELEMENT_COUNT,
+            y: 1,
+            z: 1,
+        },
+    };
+    let runtime_plan = crate::kernel_plan::CollectionKernelPlan::from_contract(
+        &signature,
+        &contract.expect("contract"),
+        MirCollectionOp::TensorMean,
+        None,
+    )
+    .expect("a launch-bound reduction contract builds a plan");
+    let crate::kernel_plan::CollectionKernelPlan::TreeReduction(runtime) = &runtime_plan else {
+        panic!("expected a tree-reduction plan, got {runtime_plan:?}");
+    };
+    runtime_plan
+        .validate()
+        .expect("runtime tree-reduction plan validates");
+
+    let literal_signature = MirKernelSignature {
+        workgroup: MirWorkgroupSize { x: 256, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize {
+            x: 1000,
+            y: 1,
+            z: 1,
+        },
+        ..signature
+    };
+    let mut literal_signature = literal_signature;
+    literal_signature.input.element_count = 1000;
+    literal_signature.output.element_count = 4;
+    let literal_contract = CollectionOpContract::Reduction {
+        length: 1000,
+        workgroup_x: 256,
+        partials: 4,
+    };
+    let literal_plan = crate::kernel_plan::CollectionKernelPlan::from_contract(
+        &literal_signature,
+        &literal_contract,
+        MirCollectionOp::TensorMean,
+        None,
+    )
+    .expect("literal contract builds a plan");
+    let crate::kernel_plan::CollectionKernelPlan::TreeReduction(literal) = &literal_plan else {
+        panic!("expected a tree-reduction plan, got {literal_plan:?}");
+    };
+    assert_eq!(runtime.op, literal.op);
+    assert_eq!(runtime.workgroup_x, literal.workgroup_x);
+    assert_eq!(runtime.shared_memory, literal.shared_memory);
+    assert_eq!(runtime.barriers, literal.barriers);
+}
+
 /// S3-B1 forward shape:
 /// `functio simple_loss(tf32[1000] x, tf32[1000] w) → f32 {
 ///    sit tensor<f32,[1000]> product ← x.multiplica(w); redde product.media() }`.
-fn mul_mean_scalar_return_function(types: &mut TypeTable) -> MirFunction {
+fn mul_mean_scalar_return_function(types: &mut TypeTable, shape: IndexExpr) -> MirFunction {
     let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let shape = types.intern_index(IndexExpr::Literal(1000));
+    let shape = types.intern_index(shape);
     let tensor_id = types.tensor_with_shape(f32_id, shape);
     let tensor_ty = MirType::semantic(tensor_id);
     let f32_ty = MirType::semantic(f32_id);

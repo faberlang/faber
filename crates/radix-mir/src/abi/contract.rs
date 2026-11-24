@@ -34,7 +34,8 @@ use crate::tensor_type::Dim;
 use super::{
     ERR_KERNEL_BUILTIN_DUPLICATE_NAME, MirAbiError, MirKernelBufferBindingKind, MirKernelBuiltin,
     MirKernelBuiltinInput, MirKernelDispatchSize, MirKernelResourceAccess, MirKernelShaderAccess,
-    MirKernelSignature, MirWorkgroupSize, device_view_element_count, require_u32_index,
+    MirKernelSignature, MirWorkgroupSize, device_view_element_count,
+    device_view_element_count_or_runtime, require_u32_index,
 };
 
 /// Merge parameter and runtime-call builtin requirements in first-seen order.
@@ -125,12 +126,19 @@ pub enum MatMulDispatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollectionOpContract {
     /// Whole-tensor Sum/Mean/Max/Min with one primary output partial per workgroup.
+    ///
+    /// A launch-bound source length carries `RUNTIME_SHAPED_ELEMENT_COUNT` in both `length`
+    /// and `partials`; the marker is not a count and no arithmetic is done on it. Such a
+    /// contract fixes the workgroup at the `reduction_workgroup_x` maximum and leaves the
+    /// dispatch and partial count to the launch-time extent.
     Reduction {
-        /// Positive flat input element count `n`, checked for `u64` product overflow.
+        /// Flat input element count `n`, checked for `u64` product overflow, or the
+        /// run-time-shaped marker for a launch-bound extent.
         length: u64,
         /// Power-of-two lanes per workgroup, capped at 256.
         workgroup_x: u32,
-        /// Primary output element count: `ceil(length / workgroup_x)` partial results.
+        /// Primary output element count: `ceil(length / workgroup_x)` partial results, or the
+        /// run-time-shaped marker when `length` is launch-bound.
         partials: u64,
     },
     /// Dense matmul with tiled workgroups and literal or deferred grid dimensions.
@@ -525,8 +533,17 @@ fn apply_launch_contract(contract: CollectionOpContract, signature: &mut MirKern
             workgroup_x,
             partials,
         } => {
-            set_flat_launch(signature, workgroup_x, length);
-            signature.output.element_count = partials;
+            // A launch-bound length has no literal dispatch or partial count to set: the
+            // workgroup is the fixed maximum and the counts stay launch-time facts.
+            signature.workgroup = MirWorkgroupSize {
+                x: workgroup_x,
+                y: 1,
+                z: 1,
+            };
+            if length != crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+                signature.dispatch_size.x = length;
+                signature.output.element_count = partials;
+            }
         }
         CollectionOpContract::MatMul {
             dispatch:
@@ -679,7 +696,9 @@ fn filum_declaration_launch_facts(
 /// need not be the current statement if earlier calls were skipped.
 ///
 /// Dense matmul accepts literal or runtime extents at ranks 2 through 4 on the left, with a
-/// rank-1/2 right for rank 2 or a rank-2 through left-rank right for batched inputs. Transpose
+/// rank-1/2 right for rank 2 or a rank-2 through left-rank right for batched inputs. Whole-tensor
+/// reductions accept a run-time length, carrying the run-time-shaped marker in their counts and
+/// fixing the workgroup at the reduction maximum. Transpose
 /// accepts literal rank-2/3/4 shapes. Quantized/grouped matmul and state-space operations require
 /// literal shapes and admitted layout constants. Row reductions are gated by recipe admission;
 /// additive-mask softmax matching is structural, not a proof of the mask's numeric contents.
@@ -1037,7 +1056,9 @@ fn quantized_matmul_contract(
 /// Resolve a whole-tensor reduction's input length, lane count, and partial count.
 ///
 /// Dead Max/Min destinations are skipped, as are unresolved operand types. The device-view count
-/// reader refuses zero/runtime extents and overflowing products before workgroup sizing.
+/// reader refuses zero extents and overflowing products before workgroup sizing. A run-time length
+/// takes the fixed maximum workgroup and carries the run-time-shaped marker in both counts; the
+/// partial count is a launch-time fact, not arithmetic on the marker.
 fn reduction_contract(
     op: MirCollectionOp,
     function: &MirFunction,
@@ -1059,15 +1080,25 @@ fn reduction_contract(
         return Ok(None);
     };
     // The count reader refuses zero extents before workgroup sizing; no empty kernel buffer
-    // can acquire a reduction launch contract through this path.
-    let length = device_view_element_count(operand_ty, validation)?;
-    let workgroup_x = reduction_workgroup_x(length);
-    let partials = length.div_ceil(u64::from(workgroup_x));
-    Ok(Some(CollectionOpContract::Reduction {
-        length,
-        workgroup_x,
-        partials,
-    }))
+    // can acquire a reduction launch contract through this path. A launch-bound length keeps
+    // the marker in both counts: the workgroup width is the fixed maximum and the partial count
+    // is derived from the bound extent at launch, never from arithmetic on the marker.
+    match device_view_element_count_or_runtime(operand_ty, validation)? {
+        crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT => Ok(Some(CollectionOpContract::Reduction {
+            length: crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT,
+            workgroup_x: REDUCTION_MAX_WORKGROUP_X,
+            partials: crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT,
+        })),
+        length => {
+            let workgroup_x = reduction_workgroup_x(length);
+            let partials = length.div_ceil(u64::from(workgroup_x));
+            Ok(Some(CollectionOpContract::Reduction {
+                length,
+                workgroup_x,
+                partials,
+            }))
+        }
+    }
 }
 
 /// Resolve rank-2 row facts through the shared transformer shape scan and admission predicate.
@@ -1812,6 +1843,10 @@ fn ssm_scan_contract(
         layout: packed_layout_from_operand(layout_operand)?,
     })
 }
+
+/// Widest reduction workgroup: the cap `reduction_workgroup_x` applies to a literal length.
+/// A launch-bound length has no next power of two to choose, so it takes this width.
+const REDUCTION_MAX_WORKGROUP_X: u32 = 256;
 
 /// Choose `min(256, next_power_of_two(length))`, with a single lane for lengths 0 or 1.
 ///
