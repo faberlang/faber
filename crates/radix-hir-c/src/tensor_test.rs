@@ -91,6 +91,17 @@ fn nested_array_tensor_matrix_conversions_and_matrix_reads_run() {
 }
 
 #[test]
+fn a_bounded_byte_list_decodes_to_a_tensor() {
+    let code = crate::test_support::program(
+        "bounded_byte_list_to_tensor.fab",
+        &crate::test_support::inline(
+            "main {\n    let list<b8, size 8> raw ← |00 00 80 3f 00 00 00 40| ↦ list<b8, size 8>\n    let tensor<f32, [2]> values ← raw ↦ tensor<f32, [2]> via Le\n    print values[[0]], values[[1]]\n}",
+        ),
+    );
+    assert_eq!(run_c_code(&code), "1.0 2.0\n");
+}
+
+#[test]
 fn matrix_bracket_read_traps_on_a_computed_out_of_bounds_coordinate() {
     let stderr = run_c_failure(
         "main {\n    let matrix<f32, [2, 2]> value ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n    let int row ← 5\n    print value[[row, 0]]\n}",
