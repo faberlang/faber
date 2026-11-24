@@ -1118,6 +1118,31 @@ fn indexed_map_insert_scaling_probe() {
 }
 
 #[test]
+fn indexed_map_grows_at_eighty_percent_fill_and_keeps_every_key() {
+    let arena = crate::test_arena_ptr();
+    let set = __faber_clif_v1_map_new(arena, 1);
+    // 2050 keys pass the fill threshold of a 1024-slot index (819) and then of the
+    // 2048-slot one it rebuilds (1638), so the growth path runs twice over a set that
+    // keeps filling afterwards.
+    for key in 0..2050i64 {
+        unsafe { __faber_clif_v1_map_set(arena, set, TAG_INT, key, TAG_INT, 0) };
+    }
+    assert_eq!(unsafe { __faber_clif_v1_map_len(arena, set) }, 2050);
+    for key in 0..2050i64 {
+        assert_eq!(
+            unsafe { __faber_clif_v1_map_has(arena, set, TAG_INT, key) },
+            1,
+            "present key {key}"
+        );
+        assert_eq!(
+            unsafe { __faber_clif_v1_map_has(arena, set, TAG_INT, key + 100_000) },
+            0,
+            "absent key {key}"
+        );
+    }
+}
+
+#[test]
 fn indexed_map_preserves_order_equality_and_delete_probe_chains() {
     let map = __faber_clif_v1_map_new(crate::test_arena_ptr(), 1);
     for key in 0..512 {

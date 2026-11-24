@@ -52,10 +52,8 @@ pub mod sermo;
 
 pub use symbols::runtime_symbols;
 
-use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
 use std::ffi::c_char;
-use std::hash::{Hash, Hasher};
 use std::io::{BufRead, Read, Write};
 use std::sync::Mutex;
 use std::sync::OnceLock;
@@ -848,26 +846,54 @@ fn map_text_in(map: &Map, dynamic: bool) -> String {
     format!("{{{}}}", parts.join(", "))
 }
 
+/// The finalizer every map key hash runs, the splitmix64 mixing step: multiply-and-xor
+/// avalanche, no keyed state. The index verifies every candidate by equality, so the hash
+/// only has to scatter keys across slots; SipHash's per-key setup and rounds cost more than
+/// the probe it serves on these short keys.
+fn map_hash_mix(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+/// Mix a text key's bytes eight at a time, so a long key costs a few multiplies per word.
+fn map_bytes_hash(bytes: &[u8]) -> u64 {
+    let mut hash = 0x517c_c1b7_2722_0a95u64 ^ (bytes.len() as u64);
+    let mut words = bytes.chunks_exact(8);
+    for word in words.by_ref() {
+        let mut cell = [0u8; 8];
+        cell.copy_from_slice(word);
+        hash = map_hash_mix(hash ^ u64::from_ne_bytes(cell));
+    }
+    let tail = words.remainder();
+    let mut cell = [0u8; 8];
+    cell[..tail.len()].copy_from_slice(tail);
+    map_hash_mix(hash ^ u64::from_ne_bytes(cell))
+}
+
 fn map_key_hash(tag: i32, bits: i64) -> Option<u64> {
-    let mut hasher = DefaultHasher::new();
-    tag.hash(&mut hasher);
-    match tag {
-        TAG_INT | TAG_U64 | TAG_BOOL | TAG_BITS => bits.hash(&mut hasher),
+    let tag_salt = (tag as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let key = match tag {
+        TAG_INT | TAG_U64 | TAG_BOOL | TAG_BITS => u64::from_ne_bytes(bits.to_ne_bytes()),
         tag if is_float_tag(tag) => {
             let value = f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes()));
-            let normalized = if value == 0.0 { 0 } else { value.to_bits() };
-            normalized.hash(&mut hasher);
+            if value == 0.0 { 0 } else { value.to_bits() }
         }
-        TAG_TEXT | TAG_CHAR => unsafe { text_bytes(bits as *const u8) }.hash(&mut hasher),
+        TAG_TEXT | TAG_CHAR => map_bytes_hash(unsafe { text_bytes(bits as *const u8) }),
         // Pointer-backed/deep values retain the equality-preserving scan;
         // never use their addresses as a key hash.
         _ => return None,
-    }
-    Some(hasher.finish())
+    };
+    Some(map_hash_mix(tag_salt ^ key))
 }
 
+/// Slots for `count` indexed keys: 80% full, the same threshold `map_index_insert` grows at,
+/// because the power-of-two rounding wastes a whole doubling on a tighter fill and the slot
+/// table is what a probe touches.
 fn map_index_capacity(count: usize) -> Option<usize> {
-    let required = count.checked_mul(10)?.checked_div(7)?.checked_add(1)?;
+    let required = count.checked_mul(5)?.checked_div(4)?.checked_add(1)?;
     required
         .checked_next_power_of_two()
         .map(|capacity| capacity.max(8))
@@ -900,9 +926,8 @@ fn map_index_build(arena: *const Arena, map: &mut Map) {
 }
 
 #[allow(clippy::cast_possible_truncation)] // as map_index_build
-fn map_index_insert(arena: *const Arena, map: &mut Map, position: usize) {
-    let (tag, bits, _, _) = map.entries[position];
-    let Some(hash) = map_key_hash(tag, bits) else {
+fn map_index_insert(arena: *const Arena, map: &mut Map, hash: Option<u64>, position: usize) {
+    let Some(hash) = hash else {
         return;
     };
     let Some(indexed_len) = map.indexed_len.checked_add(1) else {
@@ -919,8 +944,8 @@ fn map_index_insert(arena: *const Arena, map: &mut Map, position: usize) {
     }
     let needs_growth = map
         .indexed_len
-        .checked_mul(10)
-        .zip(map.slots.len().checked_mul(7))
+        .checked_mul(5)
+        .zip(map.slots.len().checked_mul(4))
         .is_none_or(|(count, limit)| count >= limit);
     if needs_growth {
         map_index_build(arena, map);
@@ -933,9 +958,13 @@ fn map_index_insert(arena: *const Arena, map: &mut Map, position: usize) {
     map.slots[slot] = position + 1;
 }
 
-#[allow(clippy::cast_possible_truncation)] // as map_index_build
 fn map_find(map: &Map, tag: i32, bits: i64) -> Option<usize> {
-    if let Some(hash) = map_key_hash(tag, bits).filter(|_| !map.slots.is_empty()) {
+    map_find_hashed(map, map_key_hash(tag, bits), tag, bits)
+}
+
+#[allow(clippy::cast_possible_truncation)] // as map_index_build
+fn map_find_hashed(map: &Map, hash: Option<u64>, tag: i32, bits: i64) -> Option<usize> {
+    if let Some(hash) = hash.filter(|_| !map.slots.is_empty()) {
         let mut slot = hash as usize & map.index_mask;
         loop {
             let encoded = map.slots[slot];
@@ -1033,12 +1062,14 @@ pub unsafe extern "C" fn __faber_clif_v1_map_set(
     value: i64,
 ) {
     let map = unsafe { &mut *map };
-    if let Some(at) = map_find(map, key_tag, key) {
+    // One hash serves both the probe and the index insert.
+    let hash = map_key_hash(key_tag, key);
+    if let Some(at) = map_find_hashed(map, hash, key_tag, key) {
         map.entries[at] = (key_tag, key, value_tag, value);
     } else {
         let position = map.entries.len();
         map.entries.push(arena, (key_tag, key, value_tag, value));
-        map_index_insert(arena, map, position);
+        map_index_insert(arena, map, hash, position);
     }
 }
 
@@ -3399,10 +3430,11 @@ pub unsafe extern "C" fn __faber_clif_v1_list_to_set(
         indexed_len: 0,
     };
     for &(tag, bits) in &unsafe { list_ref(list) }.items {
-        if map_find(&set, tag, bits).is_none() {
+        let hash = map_key_hash(tag, bits);
+        if map_find_hashed(&set, hash, tag, bits).is_none() {
             let position = set.entries.len();
             set.entries.push(arena, (tag, bits, 0, 0));
-            map_index_insert(arena, &mut set, position);
+            map_index_insert(arena, &mut set, hash, position);
         }
     }
     arena.put(set)
@@ -4437,7 +4469,12 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_map_int_default(
         converted
             .entries
             .push(arena, (key_tag, key_bits, TAG_INT, value));
-        map_index_insert(arena, &mut converted, position);
+        map_index_insert(
+            arena,
+            &mut converted,
+            map_key_hash(key_tag, key_bits),
+            position,
+        );
     }
     arena.put(converted)
 }
