@@ -1,5 +1,5 @@
-//! The leaf gate refuses `solum:*` on emit-only targets and admits it on
-//! rust / runner / Faber re-emit.
+//! The leaf gate refuses `solum:*` on targets that declare no fs family and
+//! admits it on rust / runner / Faber re-emit and the TypeScript lane.
 
 use super::*;
 use radix_hir::{HirBlock, HirId, HirStatement, HirStatementKind};
@@ -65,33 +65,32 @@ fn rust_and_runner_admit_the_n2_leaves() {
 }
 
 #[test]
-fn typescript_and_wasm_reject_fs_by_name() {
+fn wasm_rejects_fs_by_name() {
     let mut interner = Interner::new();
     let module = ad_module(&mut interner, "solum:lege");
     let routes = routes_of(&module, &interner);
-    for target in [Target::HirTypeScript, Target::MirWasm] {
-        let error =
-            reject_unsupported_leaf(&routes, target).expect_err("emit-only target refuses fs");
-        assert_eq!(issue_of(&error), Some("leaf_unsupported_on_target_not_yet"));
-        assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "leaf" && arg.value == "fs")
-        );
-        assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "route" && arg.value == "solum:lege")
-        );
-    }
+    let error = reject_unsupported_leaf(&routes, Target::MirWasm).expect_err("wasm refuses fs");
+    assert_eq!(issue_of(&error), Some("leaf_unsupported_on_target_not_yet"));
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "leaf" && arg.value == "fs")
+    );
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "route" && arg.value == "solum:lege")
+    );
 }
 
 #[test]
-fn typescript_admits_clock_entropy_and_process_routes() {
+fn typescript_admits_fs_clock_entropy_and_process_routes() {
     let mut interner = Interner::new();
     for route in [
+        "solum:lege",
+        "solum:scribe",
         "tempus:nunc",
         "tempus:dormiet",
         "aleator:uuid",
@@ -108,19 +107,18 @@ fn typescript_admits_clock_entropy_and_process_routes() {
 }
 
 #[test]
-fn typescript_still_rejects_fs_by_name() {
+fn typescript_still_rejects_tcp_by_name() {
     let mut interner = Interner::new();
-    let module = ad_module(&mut interner, "solum:lege");
+    let module = ad_module(&mut interner, "caelum:necte");
     let routes = routes_of(&module, &interner);
     let error = reject_unsupported_leaf(&routes, Target::HirTypeScript)
-        .expect_err("ts refuses the fs family");
-    assert_eq!(issue_of(&error), Some("leaf_unsupported_on_target_not_yet"));
+        .expect_err("ts refuses the tcp family");
     assert_eq!(issue_of(&error), Some(ISSUE_NOT_YET));
     assert!(
         error
             .args
             .iter()
-            .any(|arg| arg.name == "leaf" && arg.value == "fs")
+            .any(|arg| arg.name == "leaf" && arg.value == "tcp")
     );
 }
 

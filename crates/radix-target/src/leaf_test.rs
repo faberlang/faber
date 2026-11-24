@@ -112,20 +112,21 @@ fn supported_leaves_clif_serves_every_native_leaf() {
 }
 
 #[test]
-fn supported_leaves_typescript_is_stdio_clock_entropy_and_process() {
+fn supported_leaves_typescript_is_fs_stdio_clock_entropy_and_process() {
     assert_eq!(
         Target::HirTypeScript.supported_leaves(),
-        &[Leaf::Stdio, Leaf::Clock, Leaf::Entropy, Leaf::Process]
+        &[
+            Leaf::Fs,
+            Leaf::Stdio,
+            Leaf::Clock,
+            Leaf::Entropy,
+            Leaf::Process,
+        ]
     );
+    assert!(Target::HirTypeScript.supports_leaf(Leaf::Fs));
     assert!(Target::HirTypeScript.supports_leaf(Leaf::Stdio));
     assert!(Target::HirTypeScript.supports_leaf(Leaf::Process));
-    for leaf in [
-        Leaf::Fs,
-        Leaf::Tcp,
-        Leaf::Http,
-        Leaf::Websocket,
-        Leaf::Machine,
-    ] {
+    for leaf in [Leaf::Tcp, Leaf::Http, Leaf::Websocket, Leaf::Machine] {
         assert!(
             !Target::HirTypeScript.supports_leaf(leaf),
             "typescript must refuse {leaf:?}: its runtime does not implement that family"
