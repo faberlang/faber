@@ -633,6 +633,67 @@ fn host_wiring_ignores_device_callers_and_unselected_kernels() {
 }
 
 #[test]
+fn host_wiring_recorded_values_keep_raw_values_with_uncertainty() {
+    let mut interner = Interner::new();
+    let field = interner.intern("field");
+    let mut projected = local(2);
+    projected.projections.push(MirProjection::Field(field));
+    let program = MirProgram {
+        functions: vec![
+            kernel(COLLIGE, &["a", "b"], &mut interner),
+            kernel(RECOLLIGE, &["src"], &mut interner),
+            host(
+                HOST,
+                vec![
+                    call(COLLIGE, None, vec![arg(1), MirOperand::Place(projected)]),
+                    call(RECOLLIGE, None, vec![arg(1)]),
+                    // Passing a selected kernel as data makes it opaque without
+                    // recording another COLLIGE slot.
+                    call(
+                        MirFunctionId(50),
+                        None,
+                        vec![MirOperand::Constant(MirConstant::Function(RECOLLIGE))],
+                    ),
+                ],
+            ),
+        ],
+    };
+    let wiring = collect_host_wiring(&program, &selected());
+
+    let known = Slot::param(COLLIGE, 0);
+    assert_eq!(
+        wiring.known_values(known),
+        Some(&BTreeSet::from([value(HOST, 1)]))
+    );
+    assert_eq!(
+        wiring.recorded_values(known),
+        Some((&BTreeSet::from([value(HOST, 1)]), false))
+    );
+
+    let unknown = Slot::param(COLLIGE, 1);
+    assert!(wiring.known_values(unknown).is_none());
+    let (values, uncertain) = wiring
+        .recorded_values(unknown)
+        .expect("the slot was recorded");
+    assert!(values.is_empty());
+    assert!(uncertain);
+
+    let opaque = Slot::param(RECOLLIGE, 0);
+    assert!(wiring.known_values(opaque).is_none());
+    let (values, uncertain) = wiring
+        .recorded_values(opaque)
+        .expect("the slot was recorded");
+    assert_eq!(*values, BTreeSet::from([value(HOST, 1)]));
+    assert!(uncertain);
+
+    assert!(
+        wiring
+            .recorded_values(Slot::param(MirFunctionId(50), 0))
+            .is_none()
+    );
+}
+
+#[test]
 fn host_wiring_is_invariant_under_parameter_renaming() {
     // The same program with every kernel parameter renamed (fresh symbols,
     // including a name collision in the second build) collects the identical

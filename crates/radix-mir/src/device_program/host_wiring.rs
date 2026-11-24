@@ -168,6 +168,27 @@ impl HostWiring {
         self.opaque.contains(&kernel)
     }
 
+    /// The strict known values of `slot`: `None` for an absent site, an unknown occurrence, or an
+    /// opaque kernel. An empty set is retained rather than filtered.
+    #[must_use]
+    pub(super) fn known_values(&self, slot: Slot) -> Option<&BTreeSet<HostValue>> {
+        self.known(slot).map(|sites| &sites.values)
+    }
+
+    /// The raw recorded values of `slot` and whether host evidence about it is uncertain.
+    ///
+    /// `None` means no direct call recorded the slot, which is outside what host evidence can
+    /// check. Otherwise the values include every known occurrence even alongside an unknown one,
+    /// and `uncertain` is set when any occurrence was unknown or the slot's kernel is opaque.
+    #[must_use]
+    pub(super) fn recorded_values(&self, slot: Slot) -> Option<(&BTreeSet<HostValue>, bool)> {
+        let sites = self.slots.get(&slot)?;
+        Some((
+            &sites.values,
+            sites.unknown || self.opaque.contains(&slot.kernel),
+        ))
+    }
+
     /// Whether two slots have equal, nonempty storage-use sets with no unknown/opaque evidence.
     ///
     /// Partial overlap is insufficient: extra call sites can require distinct buffers. This method
@@ -175,10 +196,10 @@ impl HostWiring {
     /// responsibility. Equal storage sets do not themselves prove value-generation equivalence.
     #[must_use]
     pub(super) fn same_host_values(&self, a: Slot, b: Slot) -> bool {
-        let (Some(a_sites), Some(b_sites)) = (self.known(a), self.known(b)) else {
+        let (Some(a_values), Some(b_values)) = (self.known_values(a), self.known_values(b)) else {
             return false;
         };
-        !a_sites.values.is_empty() && a_sites.values == b_sites.values
+        !a_values.is_empty() && a_values == b_values
     }
 
     /// Whether a known result slot shares any recorded storage with any parameter slot.

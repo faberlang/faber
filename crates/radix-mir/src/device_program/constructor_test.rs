@@ -2369,6 +2369,61 @@ fn training_facts() -> DeviceTrainingFacts {
     }
 }
 
+/// The three training kernels without a host caller.
+fn training_functions_without_host(
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    compute_companion: bool,
+) -> Vec<MirFunction> {
+    let forward = forward_function(types, interner);
+    let step = train_step_function(types, interner);
+    let companion = companion_function(types, interner, compute_companion);
+    vec![forward, step, companion]
+}
+
+/// A host `main` that calls the forward, companion, and step with one host
+/// local for the persistent parameter `w`.
+fn training_host_main(types: &mut TypeTable, interner: &mut Interner) -> MirFunction {
+    let r2 = rank1_tensor_ty(types, 2);
+    let companion_result = MirType::semantic(types.tuple(vec![r2.semantic_id(), r2.semantic_id()]));
+    let step_result = MirType::semantic(types.tuple(vec![r2.semantic_id()]));
+    device_function(
+        4,
+        interner,
+        "main",
+        &[
+            (20, "x", r2),
+            (21, "w", r2),
+            (22, "loss", r2),
+            (23, "gw", r2),
+            (24, "companion_result", companion_result),
+            (25, "step_result", step_result),
+        ],
+        &[],
+        vec![
+            host_call_into(FORWARD_FN, &[20, 21], 22),
+            host_call_into(COMPANION_FN, &[20, 21, 23], 24),
+            host_call_into(STEP_FN, &[21, 23], 25),
+        ],
+        None,
+        Vec::new(),
+        vacuum_ty(types),
+        false,
+    )
+}
+
+/// The three training kernels plus a host caller whose calls all pass the
+/// same persistent-parameter local.
+fn training_functions(
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    compute_companion: bool,
+) -> Vec<MirFunction> {
+    let mut functions = training_functions_without_host(types, interner, compute_companion);
+    functions.push(training_host_main(types, interner));
+    functions
+}
+
 /// `compute_companion` selects the companion's shader stage (Compute when true).
 fn training_fixture<R>(
     compute_companion: bool,
@@ -2377,12 +2432,313 @@ fn training_fixture<R>(
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let tensor_id = rank1_tensor_ty(&mut types, 2).semantic_id();
-    let forward = forward_function(&mut types, &mut interner);
-    let step = train_step_function(&mut types, &mut interner);
-    let companion = companion_function(&mut types, &mut interner, compute_companion);
+    let functions = training_functions(&mut types, &mut interner, compute_companion);
     let companions = training_companions(tensor_id);
-    let validated = validated(&types, vec![forward, step, companion]);
+    let validated = validated(&types, functions);
     run(&interner, &validated, &companions)
+}
+
+/// Build a training fixture from an explicit function set.
+fn build_training_functions(
+    types: &TypeTable,
+    interner: &Interner,
+    functions: Vec<MirFunction>,
+    companions: &MirCompanionMap,
+    facts: &DeviceTrainingFacts,
+) -> Result<(DeviceProgram, DeviceSemantics), super::DeviceProgramBuildError> {
+    let validated = validated(types, functions);
+    build_device_program(
+        &validated,
+        interner,
+        companions,
+        Some(facts),
+        DeviceProgramLifetime::RepeatingStep,
+        100,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .map(|(program, semantics, _)| (program, semantics))
+}
+
+/// Rename every parameter and local, keeping IDs and types unchanged.
+fn rename_every_param_and_local(functions: &mut [MirFunction], interner: &mut Interner) {
+    for function in functions {
+        for param in &mut function.params {
+            param.name =
+                Some(interner.intern(&format!("renamed_p_{}_{}", function.id.0, param.local.0)));
+        }
+        for local in &mut function.locals {
+            local.name =
+                Some(interner.intern(&format!("renamed_l_{}_{}", function.id.0, local.id.0)));
+        }
+    }
+}
+
+/// A host `Call` with arbitrary operand arguments and an optional destination.
+fn host_call_with(callee: u32, args: Vec<MirOperand>, destination: Option<u32>) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::Call {
+            destination: destination.map(|local| MirPlace::local(MirLocalId(local))),
+            callee: crate::MirCallee::Function(MirFunctionId(callee)),
+            args,
+        },
+        span: span(),
+    }
+}
+
+/// Renaming every training parameter and local changes only the names the
+/// built program carries.
+#[test]
+fn training_program_is_invariant_under_parameter_and_local_renaming() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let tensor_id = rank1_tensor_ty(&mut types, 2).semantic_id();
+    let companions = training_companions(tensor_id);
+    let facts = training_facts();
+
+    let original = training_functions(&mut types, &mut interner, false);
+    let (mut original_program, mut original_semantics) =
+        build_training_functions(&types, &interner, original, &companions, &facts)
+            .expect("the original training program builds");
+
+    let mut renamed = training_functions(&mut types, &mut interner, false);
+    rename_every_param_and_local(&mut renamed, &mut interner);
+    let (mut renamed_program, mut renamed_semantics) =
+        build_training_functions(&types, &interner, renamed, &companions, &facts)
+            .expect("the renamed training program builds");
+
+    let names = |program: &DeviceProgram| -> Vec<String> {
+        program
+            .kernels
+            .iter()
+            .flat_map(|kernel| kernel.resources.iter().map(|r| r.buffer.name.clone()))
+            .collect()
+    };
+    assert_ne!(
+        names(&original_program),
+        names(&renamed_program),
+        "the rename really changed the names carried by the program"
+    );
+
+    blank_names(&mut original_program, &mut original_semantics);
+    blank_names(&mut renamed_program, &mut renamed_semantics);
+    assert_eq!(
+        original_program, renamed_program,
+        "the training program differs by more than names"
+    );
+    assert_eq!(
+        original_semantics, renamed_semantics,
+        "the training semantics differ by more than names"
+    );
+}
+
+/// Two same-named reads reached by different host locals stay separate buffers
+/// in a device-resident program.
+#[test]
+fn device_resident_same_named_reads_with_different_host_values_stay_separate() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let tensor_id = rank1_tensor_ty(&mut types, 2).semantic_id();
+    let companions = training_companions(tensor_id);
+    let forward = forward_function(&mut types, &mut interner);
+    let companion = companion_function(&mut types, &mut interner, false);
+    let r2 = rank1_tensor_ty(&mut types, 2);
+    let companion_result = MirType::semantic(types.tuple(vec![r2.semantic_id(), r2.semantic_id()]));
+    let main = device_function(
+        4,
+        &mut interner,
+        "main",
+        &[
+            (20, "x", r2),
+            (21, "w", r2),
+            (22, "loss", r2),
+            (23, "upstream", r2),
+            (24, "companion_result", companion_result),
+            (25, "v", r2),
+        ],
+        &[],
+        vec![
+            host_call_into(FORWARD_FN, &[20, 21], 22),
+            host_call_into(COMPANION_FN, &[20, 25, 23], 24),
+        ],
+        None,
+        Vec::new(),
+        vacuum_ty(&mut types),
+        false,
+    );
+    let validated = validated(&types, vec![forward, companion, main]);
+    let (program, semantics, _) = build_device_program(
+        &validated,
+        &interner,
+        &companions,
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .expect("the device-resident program builds");
+
+    let read_buffer = |function: u32| {
+        program
+            .kernels
+            .iter()
+            .find(|kernel| kernel.function == MirFunctionId(function))
+            .and_then(|kernel| {
+                kernel
+                    .resources
+                    .iter()
+                    .find(|resource| {
+                        resource.buffer.name == "w"
+                            && resource.access == MirKernelResourceAccess::Read
+                    })
+                    .map(|resource| resource.buffer.id)
+            })
+            .expect("the kernel reads a slot named w")
+    };
+    assert_ne!(
+        read_buffer(FORWARD_FN),
+        read_buffer(COMPANION_FN),
+        "different host locals keep same-named reads on separate buffers"
+    );
+    program
+        .validate_with_semantics(&semantics)
+        .expect("the program passes the shared semantic gate");
+}
+
+/// A training program with no host caller has no host evidence for its
+/// persistent parameter reads.
+#[test]
+fn training_persistent_reads_without_a_host_caller_fail() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let tensor_id = rank1_tensor_ty(&mut types, 2).semantic_id();
+    let companions = training_companions(tensor_id);
+    let facts = training_facts();
+    let functions = training_functions_without_host(&mut types, &mut interner, false);
+
+    let error = build_training_functions(&types, &interner, functions, &companions, &facts)
+        .expect_err("the persistent read has no host caller");
+    assert!(
+        matches!(
+            error,
+            super::DeviceProgramBuildError::UnjoinedPersistentRead { kernel, position }
+                if kernel == MirFunctionId(STEP_FN) && position == 0
+        ),
+        "expected the step's persistent slot, got {error:?}"
+    );
+}
+
+/// A call with an operand the collector cannot identify leaves the read
+/// unjoined to the persistent parameter.
+#[test]
+fn training_persistent_read_with_an_unknown_operand_fails() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let tensor_id = rank1_tensor_ty(&mut types, 2).semantic_id();
+    let companions = training_companions(tensor_id);
+    let facts = training_facts();
+    let mut functions = training_functions_without_host(&mut types, &mut interner, false);
+    let r2 = rank1_tensor_ty(&mut types, 2);
+    let companion_result = MirType::semantic(types.tuple(vec![r2.semantic_id(), r2.semantic_id()]));
+    let step_result = MirType::semantic(types.tuple(vec![r2.semantic_id()]));
+    let main = device_function(
+        4,
+        &mut interner,
+        "main",
+        &[
+            (20, "x", r2),
+            (21, "w", r2),
+            (22, "loss", r2),
+            (23, "gw", r2),
+            (24, "companion_result", companion_result),
+            (25, "step_result", step_result),
+            (26, "loss_unknown", r2),
+            (28, "unknown_input", r2),
+        ],
+        &[],
+        vec![
+            copy_statement(28, 21, r2),
+            host_call_into(FORWARD_FN, &[20, 21], 22),
+            host_call_with(
+                FORWARD_FN,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(20))),
+                    MirOperand::Value(crate::MirValueId(28)),
+                ],
+                Some(26),
+            ),
+            host_call_into(COMPANION_FN, &[20, 21, 23], 24),
+            host_call_into(STEP_FN, &[21, 23], 25),
+        ],
+        None,
+        Vec::new(),
+        vacuum_ty(&mut types),
+        false,
+    );
+    functions.push(main);
+
+    let error = build_training_functions(&types, &interner, functions, &companions, &facts)
+        .expect_err("an unknown operand leaves the persistent read unjoined");
+    assert!(
+        matches!(
+            error,
+            super::DeviceProgramBuildError::UnjoinedPersistentRead { kernel, position }
+                if kernel == MirFunctionId(FORWARD_FN) && position == 1
+        ),
+        "expected the forward's w slot, got {error:?}"
+    );
+}
+
+/// A second call to the persistent read with a different host local also
+/// leaves it unjoined.
+#[test]
+fn training_persistent_read_with_a_different_host_local_fails() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let tensor_id = rank1_tensor_ty(&mut types, 2).semantic_id();
+    let companions = training_companions(tensor_id);
+    let facts = training_facts();
+    let mut functions = training_functions_without_host(&mut types, &mut interner, false);
+    let r2 = rank1_tensor_ty(&mut types, 2);
+    let companion_result = MirType::semantic(types.tuple(vec![r2.semantic_id(), r2.semantic_id()]));
+    let step_result = MirType::semantic(types.tuple(vec![r2.semantic_id()]));
+    let main = device_function(
+        4,
+        &mut interner,
+        "main",
+        &[
+            (20, "x", r2),
+            (21, "w", r2),
+            (22, "loss", r2),
+            (23, "gw", r2),
+            (24, "companion_result", companion_result),
+            (25, "v", r2),
+            (26, "loss_v", r2),
+            (27, "step_result", step_result),
+        ],
+        &[],
+        vec![
+            host_call_into(FORWARD_FN, &[20, 21], 22),
+            host_call_into(FORWARD_FN, &[20, 25], 26),
+            host_call_into(COMPANION_FN, &[20, 21, 23], 24),
+            host_call_into(STEP_FN, &[21, 23], 27),
+        ],
+        None,
+        Vec::new(),
+        vacuum_ty(&mut types),
+        false,
+    );
+    functions.push(main);
+
+    let error = build_training_functions(&types, &interner, functions, &companions, &facts)
+        .expect_err("a second host local leaves the persistent read unjoined");
+    assert!(
+        matches!(
+            error,
+            super::DeviceProgramBuildError::UnjoinedPersistentRead { kernel, position }
+                if kernel == MirFunctionId(FORWARD_FN) && position == 1
+        ),
+        "expected the forward's w slot, got {error:?}"
+    );
 }
 
 // ── DPSC-U4a gap 2: param-update/gradient aliasing (oracle: faber

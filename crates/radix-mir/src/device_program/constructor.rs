@@ -23,7 +23,7 @@
 //! remain unchanged and construction performs no file or process I/O. Host partitioning consumes the scheduling view; `crate::device_program::launch_geometry` resolves call-site
 //! geometry, and target consumers remain responsible for emission and execution.
 
-use super::host_wiring::{HostWiring, Slot, collect_host_wiring};
+use super::host_wiring::{HostWiring, Slot, SlotKey, collect_host_wiring};
 use super::{
     Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, CycleCallSite,
     DependencyCycleWitness, DeviceProgram, DeviceProgramError, DeviceProgramLifetime,
@@ -96,6 +96,13 @@ pub enum DeviceProgramBuildError {
         role: String,
         /// The ABI access.
         access: String,
+    },
+    /// A persistent parameter's host value also reaches a slot that resolved to another buffer.
+    UnjoinedPersistentRead {
+        /// The kernel holding the unjoined slot.
+        kernel: MirFunctionId,
+        /// Zero-based parameter position, or `u32::MAX` for a return-form result slot.
+        position: u32,
     },
     /// A companion relation names a device companion absent from MIR.
     MissingCompanion {
@@ -179,6 +186,11 @@ impl fmt::Display for DeviceProgramBuildError {
                 f,
                 "companion DefId({companion}) of device-resident primal DefId({primal}) is missing from the lowered MIR"
             ),
+            Self::UnjoinedPersistentRead { kernel, position } => write!(
+                f,
+                "kernel {} position {position} reads a persistent parameter's host value through a different buffer",
+                kernel.0
+            ),
             Self::Decomposition { function, detail } => {
                 write!(f, "kernel {} decomposition failed: {detail}", function.0)
             }
@@ -257,6 +269,21 @@ struct ResourceBuild {
     /// Literal dimensions from a parameter, local, or result type, if available and applicable.
     /// `None` carries no shape assertion; reconciliation requires all present vectors to agree.
     shape: Option<Vec<u64>>,
+}
+
+/// One built storage slot with a host identity key and the buffer it resolved to.
+#[derive(Debug, Clone, Copy)]
+struct BuiltSlot {
+    /// Host call-site identity key of the slot.
+    host: Slot,
+    /// Kernel whose resource slot this row records.
+    kernel: MirFunctionId,
+    /// Zero-based parameter position; `u32::MAX` for a return-form result slot.
+    position: u32,
+    /// Buffer the slot resolved to during construction.
+    buffer: BufferId,
+    /// Whether the parameter local is a training-facts persistent origin.
+    persistent: bool,
 }
 
 /// One whole function or decomposed child awaiting program materialization.
@@ -818,6 +845,10 @@ pub fn build_device_program_with_emissions(
         }
     }
 
+    if training.is_some() {
+        builder.check_persistent_reads()?;
+    }
+
     // A known result slot sharing host storage with any parameter slot is treated as consumed.
     // This includes chained calls and self-updates across host iterations even when strict set
     // equality cannot join their buffers. The overlap test does not establish call order or which
@@ -1115,13 +1146,15 @@ struct KernelBuilder<'a> {
     /// The type table of the decomposition being emitted, recorded in each
     /// subchain's emission; `None` on the whole-function path.
     subchain_types: Option<radix_types::TypeTableSnapshot>,
-    /// Enable legacy cross-kernel name/type/shape joins when training facts or device-resident
-    /// companions are present. Such joins lack host-value evidence and can conflate unrelated
-    /// same-named values. Otherwise names join only within a source function, and cross-kernel
-    /// joins require equal host-value sets. This switch is independent of program lifetime.
-    cross_kernel_name_join: bool,
+    /// Enable reader-sharing across kernels when training facts or device-resident companions
+    /// are present. Same-named slots still join within one source function; across kernels, a
+    /// strict, equal host-value set may join two readers as well as a writer and a reader. This
+    /// switch is independent of program lifetime.
+    shared_host_reads: bool,
     /// Host call-site value identity of the selected kernels' slots.
     wiring: HostWiring,
+    /// Every built slot carrying a host identity, used to check persistent reads.
+    built_slots: Vec<BuiltSlot>,
     /// Fold a resident transpose into its product's launch (`MatMulPlan::right_transposed`);
     /// set only for a consumer whose matmul body reads the right operand out-major.
     resident_transposes: bool,
@@ -1181,12 +1214,48 @@ impl<'a> KernelBuilder<'a> {
             next_buffer_id: 1,
             builds: Vec::new(),
             subchain_types: None,
-            cross_kernel_name_join: training.is_some()
+            shared_host_reads: training.is_some()
                 || companions.iter().any(|entry| entry.device_resident),
             wiring,
+            built_slots: Vec::new(),
             resident_transposes: false,
             split_recipes: false,
         }
+    }
+
+    /// Check that every training-facts persistent parameter read was joined by host evidence.
+    ///
+    /// Each persistent parameter slot must have known host values. Any other kernel's recorded
+    /// slot that shares one of those raw values must resolve to the same buffer. A missing or
+    /// uncertain persistent slot has no host evidence the constructor can check.
+    fn check_persistent_reads(&self) -> Result<(), DeviceProgramBuildError> {
+        for slot in self.built_slots.iter().filter(|slot| slot.persistent) {
+            let unjoined = || DeviceProgramBuildError::UnjoinedPersistentRead {
+                kernel: slot.kernel,
+                position: slot.position,
+            };
+            let Some((values, uncertain)) = self.wiring.recorded_values(slot.host) else {
+                return Err(unjoined());
+            };
+            if values.is_empty() || uncertain {
+                return Err(unjoined());
+            }
+            for other in &self.built_slots {
+                if other.kernel == slot.kernel || other.buffer == slot.buffer {
+                    continue;
+                }
+                let Some((other_values, _)) = self.wiring.recorded_values(other.host) else {
+                    continue;
+                };
+                if other_values.iter().any(|value| values.contains(value)) {
+                    return Err(DeviceProgramBuildError::UnjoinedPersistentRead {
+                        kernel: other.kernel,
+                        position: other.position,
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Build a whole function when its ABI and plan resolve, otherwise try recipe decomposition.
@@ -1789,22 +1858,19 @@ impl<'a> KernelBuilder<'a> {
             } else if let Some(entry) = self.buffers.iter_mut().find(|entry| {
                 // Only host-storage joins use this writer/reader continuation test: a reader
                 // needs an existing writer; a reverse-declared writer needs a consumed buffer
-                // without a writer. Name joins below instead retain the legacy role/access
-                // policy, which can also merge two readers. Neither route should manufacture
-                // value-generation evidence from a compatible name.
+                // without a writer. The name join below keeps its within-function role/access
+                // policy. Reader sharing across kernels has its own strict host-value gate.
                 let continuation = if resource.access == MirKernelResourceAccess::Read {
                     entry.written
                 } else {
                     !entry.written && entry.consumed
                 };
-                // Legacy name joins span source functions only for training or device-resident
-                // companion programs. Type, shape, and role guards reduce conflicts but cannot
-                // establish that unrelated same-named values have the same origin.
-                let by_name = (self.cross_kernel_name_join || entry.function == kernel_source.id)
+                // Within one source function, a name joins matching type, shape, and role.
+                let by_name = entry.function == kernel_source.id
                     && entry.matches(
                         &name,
                         &SlotFacts {
-                            cross_kernel: entry.function != kernel_source.id,
+                            cross_kernel: false,
                             ..slot_facts
                         },
                     )
@@ -1825,7 +1891,22 @@ impl<'a> KernelBuilder<'a> {
                         ..slot_facts
                     })
                     && unify_roles(entry.role, role);
-                by_name || by_value
+                // Training and device-resident programs may also share one read buffer between
+                // kernels. Equal, strict host-value sets vouch for the shared read; a writer and
+                // reader still use the continuation path above.
+                let by_shared_value = self.shared_host_reads
+                    && host_slot.is_some_and(|slot| {
+                        entry.host_slot.is_some_and(|other| {
+                            other.kernel != slot.kernel && self.wiring.same_host_values(slot, other)
+                        })
+                    })
+                    && entry.matches_value(&SlotFacts {
+                        cross_kernel: true,
+                        ..slot_facts
+                    })
+                    && unify_roles(entry.role, role)
+                    && (resource.access == MirKernelResourceAccess::Read || !entry.written);
+                by_name || by_value || by_shared_value
             }) {
                 merge_slot_facts(entry, role, resource, shape.as_deref(), is_param_input);
                 entry.id
@@ -1857,6 +1938,20 @@ impl<'a> KernelBuilder<'a> {
                 });
                 id
             };
+            if let Some(host) = host_slot {
+                self.built_slots.push(BuiltSlot {
+                    host,
+                    kernel: kernel_source.id,
+                    position: match host.key {
+                        SlotKey::Param(position) => position,
+                        SlotKey::Result => u32::MAX,
+                    },
+                    buffer: buffer_id,
+                    persistent: resource.source_local.is_some_and(|local| {
+                        self.persistent_locals.contains(&(kernel_source.id, local))
+                    }),
+                });
+            }
             if let Some(local) = resource.source_local {
                 self.local_buffers
                     .entry((kernel_source.id, local))
