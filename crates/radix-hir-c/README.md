@@ -40,7 +40,7 @@ report. It checks the runtime first: `faber.h` compiles on its own and
 | `/` and `%` floor; division by zero traps | C truncates; division by zero is UB | floor in `faber_div`, remainder `a - b * floor(a / b)`, zero divisor traps |
 | a trap is `error: <reason>`, with the runner's sysexits class | — | `faber_trap_class` prints the runner's text; generated calls take classes from `radix-runtime-contract`, logic traps and checked stores use `EX_SOFTWARE` (70), and conversion failures use `EX_DATAERR` (65). `faber_trap` keeps the logic default. Stdout already written stays written |
 | `bN` shift by N or more gives zero | shift by ≥ width is UB | shift operators rejected |
-| `↦` reinterprets bits | pointer punning breaks strict aliasing | conversions rejected (the exact form is `memcpy`) |
+| `↦` selects a typed conversion, not arbitrary bit reinterpretation | pointer punning breaks strict aliasing | the named, type-checked conversion routes below are emitted; unsupported pairs are rejected |
 | text is a counted UTF-8 value | `%s` stops at NUL | a text literal containing NUL is rejected |
 
 ## Supported
