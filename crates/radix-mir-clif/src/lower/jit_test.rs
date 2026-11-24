@@ -15,9 +15,10 @@ use radix_mir::{
     MirClosureValue, MirConstant, MirFunction, MirFunctionId, MirLocal, MirLocalId,
     MirNamedOperand, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
     MirProjection, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
-    MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
+    MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId, MirValueKind,
 };
 use radix_types::{Primitive, TypeTable};
+use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Ten integer returns overflow every host's integer return-register budget
 /// (x86-64 `SystemV` returns in two, arm64 in eight), so the callee hands them
@@ -660,6 +661,28 @@ unsafe extern "C" fn record_get_value(
     record.get(position).copied().unwrap_or(0)
 }
 
+static LAST_TENSOR_MAP_OPERATION: AtomicI64 = AtomicI64::new(-1);
+
+/// Open a root frame whose words the image may write; the test leaks it.
+unsafe extern "C" fn frame_enter_value(_arena: *mut std::ffi::c_void, words: i64) -> *mut i64 {
+    let count = usize::try_from(words).unwrap_or(0);
+    Box::into_raw(vec![0_i64; count].into_boxed_slice()).cast::<i64>()
+}
+
+unsafe extern "C" fn frame_leave_value(_arena: *mut std::ffi::c_void, _base: *mut i64) {}
+
+/// `TENSOR_MAP(handle, operation, kind) -> handle`, recording the operation and returning a
+/// handle distinct from the zero an uninitialized tensor local starts with.
+unsafe extern "C" fn tensor_map_value(
+    _arena: *mut std::ffi::c_void,
+    _handle: i64,
+    operation: i64,
+    _kind: i64,
+) -> i64 {
+    LAST_TENSOR_MAP_OPERATION.store(operation, Ordering::SeqCst);
+    77
+}
+
 /// Run a production-lowered value image and return the entry cell it stores.
 fn run_unit_parameter_image(
     types: &TypeTable,
@@ -682,6 +705,18 @@ fn run_unit_parameter_image(
         (crate::abi::RECORD_NEW.name, record_new_value as *const u8),
         (crate::abi::RECORD_SET.name, record_set_value as *const u8),
         (crate::abi::RECORD_GET.name, record_get_value as *const u8),
+        (
+            crate::abi::device::FRAME_ENTER.name,
+            frame_enter_value as *const u8,
+        ),
+        (
+            crate::abi::device::FRAME_LEAVE.name,
+            frame_leave_value as *const u8,
+        ),
+        (
+            crate::abi::device::TENSOR_MAP.name,
+            tensor_map_value as *const u8,
+        ),
     ];
     let input = ProgramInput {
         structs,
@@ -842,6 +877,103 @@ fn unit_parameter_is_erased_from_the_host_abi() {
         &program,
     );
     assert_eq!(cell, [crate::abi::TAG_INT, 42]);
+}
+
+/// A tensor-valued MIR unary (the generated backward companion's gelu) crosses to the
+/// elementwise tensor bridge instead of declining as a scalar-only operation.
+#[test]
+fn tensor_gelu_unary_crosses_to_the_tensor_map() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let tensor = MirType::semantic(types.intern(radix_types::Type::Tensor(float, extent)));
+    let callee = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![owned_param(0, tensor)],
+        locals: vec![integer_local(0, tensor)],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: tensor,
+            span: Span::default(),
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::temp(MirTempId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Unary {
+                            op: MirUnOp::Gelu,
+                            operand: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        },
+                        ty: tensor,
+                        span: Span::default(),
+                    },
+                },
+                span: Span::default(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: tensor,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![integer_local(0, tensor)],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: tensor,
+            span: Span::default(),
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                },
+                span: Span::default(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: tensor,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![entry, callee],
+    };
+    LAST_TENSOR_MAP_OPERATION.store(-1, Ordering::SeqCst);
+    let cell = run_unit_parameter_image(
+        &types,
+        &Interner::new(),
+        &crate::StructMeta::default(),
+        &program,
+    );
+    assert_eq!(cell, [crate::abi::TAG_TENSOR, 77]);
+    assert_eq!(LAST_TENSOR_MAP_OPERATION.load(Ordering::SeqCst), 101);
 }
 
 /// The same erased parameter crosses the function-value ABI: an indirect call through a

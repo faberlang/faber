@@ -15,6 +15,17 @@ fn positive_power_of_two_shift(operand: &MirOperand) -> Option<u32> {
     (*divisor > 0 && divisor.count_ones() == 1).then(|| divisor.trailing_zeros())
 }
 
+/// A tensor-valued `MirUnOp` whose elementwise bridge row `TENSOR_MAP` already carries.
+/// `Exp` keeps its checked code 103; relu and gelu are the activation rows 100 and 101.
+fn tensor_unary_map_code(op: MirUnOp) -> Option<i64> {
+    match op {
+        MirUnOp::Relu => Some(100),
+        MirUnOp::Gelu => Some(101),
+        MirUnOp::Exp => Some(103),
+        _ => None,
+    }
+}
+
 impl FunctionLower<'_, '_> {
     /// Ignore a single NaN operand when selecting maximum.
     pub(super) fn rust_fmax(&mut self, a: Value, b: Value) -> Value {
@@ -731,25 +742,27 @@ impl FunctionLower<'_, '_> {
         let read = self.scalar_wide(operand);
         self.raw_optional_read = previous;
         let (value, rep) = read?;
-        if rep == Rep::Tensor && op == MirUnOp::Exp {
+        if rep == Rep::Tensor
+            && let Some(operation) = tensor_unary_map_code(op)
+        {
             let Type::Tensor(element, _) = resolve(
                 self.state.input.types,
                 self.operand_type(operand)?.semantic_id(),
             ) else {
-                return Err(Decline::new("tensor exp element type"));
+                return Err(Decline::new("tensor unary element type"));
             };
             let kind =
                 super::tensor_kind_code(self.state.input.types, *element).ok_or_else(|| {
                     crate::lower::decline_not_yet!(
-                        "tensor_exp_element_kind",
-                        "tensor exp element kind"
+                        "tensor_unary_element_kind",
+                        "tensor unary element kind"
                     )
                 })?;
-            let operation = self.builder.ins().iconst(types::I64, 103);
+            let operation = self.builder.ins().iconst(types::I64, operation);
             let kind = self.builder.ins().iconst(types::I64, kind);
             let result = self
                 .call_runtime(&abi::device::TENSOR_MAP, &[value, operation, kind])?
-                .ok_or_else(|| Decline::new("tensor exp result"))?;
+                .ok_or_else(|| Decline::new("tensor unary result"))?;
             return Ok((result, Rep::Tensor));
         }
         if rep == Rep::Inf && op == MirUnOp::BitNot {
