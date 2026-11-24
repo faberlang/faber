@@ -684,8 +684,11 @@ fn gpu_control_device_safe_rejects_scalar_return_goto_cycle() {
     );
 }
 
+/// A nested-branch loop kernel whose CFG structurizes: the shared gate no longer refuses the
+/// shape, but the lowering's widened i64 scalars and its widening conversion call keep their
+/// own layout and runtime-call gaps.
 #[test]
-fn gpu_control_device_safe_rejects_side_effecting_nested_indexed_loop_branch() {
+fn gpu_control_device_safe_rejects_kernel_i64_scalars_nested_branch_cfg() {
     let source = r"
 @ nucleum
 functio fill(tf32[4] input, varia tf32[4] output, u32 id) → vacuum {
@@ -701,12 +704,30 @@ functio fill(tf32[4] input, varia tf32[4] output, u32 id) → vacuum {
     }
 }
 ";
-
-    assert!(matches!(classify_source(source), radix_types::Lowerability::Rejected(_)));
+    let radix_types::Lowerability::Rejected(gaps) = classify_source(source) else {
+        panic!("the i64 scalar layouts must keep this kernel rejected");
+    };
+    assert!(
+        gaps.iter()
+            .any(|gap| gap.slug() == "missing-layout-fact" && gap.shape() == "kernel scalar layout i64"),
+        "the widened loop scalars must keep their layout gap: got {gaps:?}"
+    );
+    assert!(
+        gaps.iter()
+            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "kernel runtime call conversio"),
+        "the widening conversion call must keep its runtime-call gap: got {gaps:?}"
+    );
+    assert!(
+        !gaps.iter().any(|gap| gap.shape().starts_with("device ")),
+        "the structurized nested-branch CFG must record no device gap: got {gaps:?}"
+    );
 }
 
+/// A rumpe-control loop kernel whose CFG structurizes: the shared gate no longer refuses the
+/// shape, but the lowering's widened i64 scalars and its widening conversion call keep their
+/// own layout and runtime-call gaps.
 #[test]
-fn gpu_control_device_safe_rejects_side_effecting_nested_indexed_loop_control() {
+fn gpu_control_device_safe_rejects_kernel_i64_scalars_nested_control_cfg() {
     let source = r"
 @ nucleum
 functio fill(tf32[4] input, varia tf32[4] output, u32 id) → vacuum {
@@ -725,8 +746,23 @@ functio fill(tf32[4] input, varia tf32[4] output, u32 id) → vacuum {
     }
 }
 ";
-
-    assert!(matches!(classify_source(source), radix_types::Lowerability::Rejected(_)));
+    let radix_types::Lowerability::Rejected(gaps) = classify_source(source) else {
+        panic!("the i64 scalar layouts must keep this kernel rejected");
+    };
+    assert!(
+        gaps.iter()
+            .any(|gap| gap.slug() == "missing-layout-fact" && gap.shape() == "kernel scalar layout i64"),
+        "the widened loop scalars must keep their layout gap: got {gaps:?}"
+    );
+    assert!(
+        gaps.iter()
+            .any(|gap| gap.slug() == "target-policy-rejection" && gap.shape() == "kernel runtime call conversio"),
+        "the widening conversion call must keep its runtime-call gap: got {gaps:?}"
+    );
+    assert!(
+        !gaps.iter().any(|gap| gap.shape().starts_with("device ")),
+        "the structurized rumpe-control CFG must record no device gap: got {gaps:?}"
+    );
 }
 
 #[test]
