@@ -303,7 +303,19 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         let err_ty = self.fresh_infer();
         let prev_error = self.current_error.replace(ErrorSink::Local(err_ty));
+        let failable_before = self.failable_calls_checked;
+        let proven_before = self.proven_failable_calls;
         let body_ty = self.check_block(body, expected);
+        let failable_delta = self.failable_calls_checked - failable_before;
+        let proven_delta = self.proven_failable_calls - proven_before;
+        // Nested defaults already consumed their own proven calls; keep them from
+        // making an enclosing default look dead.
+        self.proven_failable_calls -= proven_delta;
+        // WHY: a positive delta that is entirely proven means the body cannot reach
+        // the default's error path, so the authored `⊥` value is unreachable.
+        if failable_delta > 0 && failable_delta == proven_delta {
+            self.dead_call_defaults.push(default.span);
+        }
         self.current_error = prev_error;
 
         let resolved_err = self.resolve_inferred_type(err_ty);

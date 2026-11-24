@@ -397,6 +397,10 @@ pub struct SemanticResult {
     /// recoverable call, function-entry, and return boundary checks. An empty
     /// table means no relations were retained, or analysis stopped before checking.
     pub shape_obligations: ShapeObligationTable,
+    /// Spans of `⊥` call defaults whose whole body the interval facts prove in
+    /// range, so the default value is unreachable. Data only: this is not a
+    /// diagnostic, and an empty list means no such default was recorded.
+    pub dead_call_defaults: Vec<radix_lexer::Span>,
     /// Resolved policy callbacks reached through `limes` intrinsic calls; empty
     /// when no policies were recorded, including before typechecking on failure.
     pub tensor_edge_policies: TensorEdgePolicyTable,
@@ -892,6 +896,7 @@ pub fn analyze_with_cli(
     passes::typecheck::intern_place_temporaries(&hir, interner);
     let mut shape_obligations = ShapeObligationTable::default();
     let mut tensor_edge_policies = TensorEdgePolicyTable::default();
+    let mut dead_call_defaults = Vec::new();
     match passes::typecheck::typecheck_with_config(
         &mut hir,
         &resolver,
@@ -903,6 +908,7 @@ pub fn analyze_with_cli(
         Some(&radix_lanes),
         &mut shape_obligations,
         &mut tensor_edge_policies,
+        &mut dead_call_defaults,
     ) {
         Ok(()) => {
             // Embeds need the expected slot type to select text versus bytes;
@@ -1198,6 +1204,7 @@ pub fn analyze_with_cli(
         annotation_contracts,
         gpu_builtins: crate::builtins::gpu::builtin_calls(&resolver),
         shape_obligations,
+        dead_call_defaults,
         tensor_edge_policies,
         kernel_requirements,
         resolver,
@@ -1256,6 +1263,7 @@ pub(crate) fn early_semantic_result(
         radix_lanes,
         annotation_contracts,
         shape_obligations: ShapeObligationTable::default(),
+        dead_call_defaults: Vec::new(),
         tensor_edge_policies: TensorEdgePolicyTable::default(),
         kernel_requirements: passes::kernel_requirements::KernelRequirementsReport::default(),
         kernel_eligibility: passes::kernel_eligibility::KernelEligibilityReport::default(),

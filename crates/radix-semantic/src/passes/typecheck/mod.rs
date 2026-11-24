@@ -50,7 +50,7 @@ use radix_hir::{
     HirPattern, HirPresentation, HirStatement, HirStatementKind, HirStruct, HirTypeForm,
     HirTypeFormArg, HirTypeParam, NucleumRole,
 };
-use radix_lexer::{Interner, Symbol};
+use radix_lexer::{Interner, Span, Symbol};
 use radix_target::Target;
 use radix_types::RuntimeExtentId;
 use std::cell::RefCell;
@@ -767,6 +767,18 @@ pub(crate) struct TypeChecker<'a> {
     /// compares the count around the operand's check.
     pub failable_calls_checked: u32,
 
+    /// Count of `failable_calls_checked` entries whose bounds the interval facts
+    /// already prove, so no handler is needed. A call default consumes its own
+    /// nested proven calls and compares the remaining deltas: equal positive
+    /// deltas mean every failable call in the body was proven, so the default
+    /// value is unreachable.
+    proven_failable_calls: u32,
+
+    /// Spans of `⊥` defaults whose whole failable body was proven in range.
+    /// Recorded as data only: this never becomes a diagnostic. A follow-up
+    /// Norma regression test can assert it stays empty after cleanup.
+    pub dead_call_defaults: Vec<Span>,
+
     /// Arm selected by the innermost checked failable call for function-level
     /// propagation. The expression dispatcher consumes and restores this slot
     /// so nested calls cannot leak their marker to an enclosing call.
@@ -945,6 +957,7 @@ pub(crate) fn typecheck_with_interner(
     let config = crate::PassConfig::for_target(Target::HirRust);
     let mut shape_obligations = crate::ShapeObligationTable::default();
     let mut tensor_edge_policies = crate::TensorEdgePolicyTable::default();
+    let mut dead_call_defaults = Vec::new();
     typecheck_with_config(
         hir,
         resolver,
@@ -956,6 +969,7 @@ pub(crate) fn typecheck_with_interner(
         None,
         &mut shape_obligations,
         &mut tensor_edge_policies,
+        &mut dead_call_defaults,
     )
 }
 
@@ -1001,6 +1015,7 @@ pub(crate) fn typecheck_with_config(
     lanes: Option<&crate::RadixLaneMetadata>,
     shape_obligations: &mut crate::ShapeObligationTable,
     tensor_edge_policies: &mut crate::TensorEdgePolicyTable,
+    dead_call_defaults: &mut Vec<Span>,
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
     checker.check_backend = !config.defer_backend_checks;
@@ -1073,6 +1088,7 @@ pub(crate) fn typecheck_with_config(
     // mere presence of output tables, determines whether this run was diagnostic-free.
     shape_obligations.clone_from(&checker.shape_obligations);
     tensor_edge_policies.clone_from(&checker.tensor_edge_policies);
+    dead_call_defaults.clone_from(&checker.dead_call_defaults);
 
     if checker.errors.is_empty() {
         Ok(())
@@ -1201,6 +1217,8 @@ impl<'a> TypeChecker<'a> {
             current_error: None,
             in_main_frame: false,
             failable_calls_checked: 0,
+            proven_failable_calls: 0,
+            dead_call_defaults: Vec::new(),
             pending_conversion: None,
             current_device_function: false,
             current_nucleum_entry: false,
@@ -1778,6 +1796,9 @@ mod matrix_intrinsic_test;
 #[path = "namespace_shadow_test.rs"]
 mod namespace_shadow_test;
 
+#[cfg(test)]
+#[path = "dead_call_default_test.rs"]
+mod dead_call_default_test;
 #[cfg(test)]
 #[path = "diverging_guard_narrowing_test.rs"]
 mod diverging_guard_narrowing_test;

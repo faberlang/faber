@@ -898,8 +898,11 @@ fn check_registered_intrinsic(
         // still receive its error type: stronger compiler proofs must not make
         // existing recovery syntax ill-typed.
         let value_ty = checker.check_known_method_args(args, params, ret, span);
-        if !checker.list_text_access_proven(entry, receiver, args) || checker.has_local_error_sink()
-        {
+        let access_proven = checker.list_text_access_proven(entry, receiver, args);
+        if !access_proven || checker.has_local_error_sink() {
+            if access_proven {
+                checker.proven_failable_calls += 1;
+            }
             let err = checker.text_type();
             let sig = FuncSig {
                 type_params: Vec::new(),
