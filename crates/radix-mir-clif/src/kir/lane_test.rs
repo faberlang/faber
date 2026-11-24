@@ -1534,6 +1534,41 @@ fn a_lane_reads_back_its_row_however_the_index_is_spelled() {
     assert_eq!(t, [11.0, 33.0, 13.0, 39.0, 15.0, 45.0, 17.0, 51.0]);
 }
 
+/// A lane reads back its own row after a serial inner loop, and a load before its own store
+/// still sees the launch snapshot: the inner loop is an ordinary loop whose stores land in the
+/// lane's own cell, not a second lane region.
+#[test]
+fn a_lane_reads_back_its_row_after_a_serial_inner_loop() {
+    let mut k = KernelBuilder::new("repeat");
+    k.lane_domain();
+    let t = k.buffer("t", ScalarType::F32, Access::ReadWrite);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    // Before the lane's own store below, the cell still holds the launch snapshot.
+    k.store(out.at(i.clone()), t.load(i.clone()));
+    // Three stores to the lane's own cell inside a serial inner loop: after the first, each load
+    // reads back the lane's own previous store.
+    k.for_range(lit_u32(0), lit_u32(3), Size::lit(1), |k, _k| {
+        k.store(t.at(i.clone()), add(t.load(i.clone()), lit_f32(1.0)));
+    });
+    // After the loop, the load sees the last store the loop made.
+    k.store(t.at(i.clone()), mul(t.load(i.clone()), lit_f32(10.0)));
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new()
+        .with_buffer("t", f32_buffer(&[1.0, 2.0, 3.0, 4.0]))
+        .with_buffer("out", f32_buffer(&[0.0; 4]));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+    let got = native(&program, &memory, &whole(&program));
+    let floats = |name: &str| -> Vec<f32> {
+        got.buffers[name]
+            .chunks(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect()
+    };
+    assert_eq!(floats("t"), [40.0, 50.0, 60.0, 70.0]);
+    assert_eq!(floats("out"), [1.0, 2.0, 3.0, 4.0]);
+}
+
 /// Two stages whose kernel names print to the same stem still get the entries the printer gave
 /// them: compiling stage `n` alone must name the entry stage `n` has in the printed program.
 #[test]
