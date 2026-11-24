@@ -575,6 +575,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 &analysis.types,
                 &analysis.interner,
                 cli_program,
+                &analysis.tensor_edge_policies,
                 config.host_worker_count,
             ) {
                 Ok(output) => {

@@ -1268,6 +1268,44 @@ main args args {
 }
 
 #[test]
+fn python_cli_package_uses_the_analyzed_modulus_route() {
+    let dir = test_temp_dir("python-cli-word-route");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-cli-word-route"
+version = "0.1.0"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+@ cli { name = "word-tool" }
+main args args {
+    let wrapping<u32> dividend ← 9
+    let int quotient ← dividend / 2
+    print quotient
+}
+"#,
+    )
+    .expect("entry");
+
+    let (entry, _) = build(&dir);
+    let entry_code = fs::read_to_string(entry).expect("entry code");
+    assert!(
+        entry_code.contains(r#"_faber_div(l_dividend, 2, "modulus")"#),
+        "the CLI package must pass the analyzed word route to Python emission:\n{entry_code}"
+    );
+}
+
+#[test]
 fn python_package_applies_the_single_file_preflight() {
     // The leaf gate is part of the shared preflight: a unit the single-file
     // python compile refuses (`leaf_unsupported_on_target_not_yet`, the python

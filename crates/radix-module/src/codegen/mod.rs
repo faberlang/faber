@@ -2166,7 +2166,7 @@ pub fn generate_ts_cli(
 
 /// Emit Python product source for an analyzed single-command or subcommand CLI.
 ///
-/// HIR, semantic types, interner, and CLI model must be from the same successfully
+/// HIR, semantic types, interner, policy facts, and CLI model must be from the same successfully
 /// analyzed/qualified program. The CLI model is converted to the neutral emitter
 /// form and unavailable declarations are removed. Unlike analyzed dispatch, this
 /// entry does not install imported facts. Locale-selected display tokens are set
@@ -2182,7 +2182,9 @@ pub fn generate_python_cli(
     #[cfg_attr(not(feature = "hir-python"), allow(unused_variables))] hir: &HirModule,
     #[cfg_attr(not(feature = "hir-python"), allow(unused_variables))] types: &TypeTable,
     #[cfg_attr(not(feature = "hir-python"), allow(unused_variables))] interner: &Interner,
-    #[cfg_attr(not(feature = "hir-python"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
+    #[allow(unused_variables)] cli_program: &crate::cli::CliProgram,
+    #[cfg_attr(not(feature = "hir-python"), allow(unused_variables))]
+    tensor_edge_policies: &radix_hir::TensorEdgePolicyTable,
     #[allow(unused_variables)] host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::PythonOutput, CodegenError> {
     #[cfg(feature = "hir-python")]
@@ -2193,6 +2195,7 @@ pub fn generate_python_cli(
         let ir = cli_ir::to_cli_ir(cli_program);
         let hir = hir.without_unavailable_declarations(interner);
         let mut generator = python::PythonCodegen::new(&hir, types, interner);
+        generator.set_word_routes(&tensor_edge_policies.word_routes);
         if let Some(count) = host_worker_count {
             generator.set_host_worker_count(count);
         }

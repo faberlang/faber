@@ -321,6 +321,7 @@ fn generate_python_unit(
     r#gen.set_display_tokens(analysis.display_tokens.clone());
     r#gen.set_failable_facts(&failable_facts(analysis));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies.ordo_order.comparisons);
+    r#gen.set_word_routes(&analysis.tensor_edge_policies.word_routes);
     r#gen.set_package_import_modules(sibling_import_modules(analysis));
     if let Some(count) = host_worker_count {
         r#gen.set_host_worker_count(count);
