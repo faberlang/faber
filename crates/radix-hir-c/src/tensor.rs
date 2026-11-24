@@ -511,89 +511,49 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Tensor(target_elem)).with_effect(effect))
     }
 
+    /// Render a tensor for `print` as the flat row-major list the runner shows.
+    ///
+    /// The operand is always evaluated even when the rendering discards it: a
+    /// rank-zero tensor shows as empty brackets, but a producer with observable
+    /// effects still runs. `release` carries the caller's ownership fact and frees
+    /// the carrier after the copy when nobody else holds it.
     pub(crate) fn tensor_show(
         &mut self,
         value: &Operand,
         type_id: Option<TypeId>,
+        release: u8,
     ) -> Result<String, CodegenError> {
         let Value::Tensor(element) = value.value else {
             return Err(not_yet("showing a tensor outside the tensor carrier"));
         };
-        let Some(type_id) = type_id else {
-            return Err(not_yet("showing a tensor without a resolved shape"));
-        };
         if element == TensorElem::Bool {
             return Err(not_yet("showing a boolean tensor"));
         }
-        if tensor_shape_rank(self.types, type_id) == Some(1) {
-            let list_elem = tensor_list_elem(element)?;
-            let list = self.tensor_flat_list(value, element, list_elem, 0)?;
-            let shown = self.show_list("{}", list_elem)?;
-            return Ok(shown.replacen("{}", &list.text, 1));
-        }
-        let (TensorElem::Float | TensorElem::Float32) = element else {
-            return Err(not_yet(
-                "showing a tensor above rank one outside floating elements",
-            ));
+        let Some(type_id) = type_id else {
+            return Err(not_yet("showing a tensor without a resolved shape"));
         };
-        if !tensor_shape_all_literal(self.types, type_id) {
-            return Err(not_yet("showing a run-time-shaped tensor above rank one"));
+        // The reference route prints a tensor as its flat row-major list at every
+        // rank, so nested punctuation would diverge from the runner's text. A
+        // rank-zero carrier keeps one default cell, but the runner shows it as
+        // the empty brackets because there is no axis to walk.
+        let list_elem = tensor_list_elem(element)?;
+        if tensor_shape_rank(self.types, type_id) == Some(0) {
+            self.support
+                .need(Helper::List(list_elem, crate::helpers::ListOp::New));
+            let suffix = self.elem_suffix(list_elem)?;
+            let mut tensor = value.clone();
+            let prelude = self.bind(&mut tensor)?;
+            let marker = element.marker();
+            let name = tensor.text;
+            let evaluation = format!(
+                "(__extension__ ({{ {prelude} if (({release}u) != 0u) {{ faber_tensor_{marker}_release(&{name}); }} faber_list_{suffix}_new(faber_a, 0); }}))"
+            );
+            let shown = self.show_list("{}", list_elem)?;
+            return Ok(shown.replacen("{}", &evaluation, 1));
         }
-        let dimensions = literal_tensor_dimensions(self.types, type_id)?;
-        let cell_count = dimensions.iter().try_fold(1usize, |count, dimension| {
-            usize::try_from(*dimension)
-                .ok()
-                .and_then(|extent| count.checked_mul(extent))
-        });
-        if cell_count.is_none_or(|count| count > 256) {
-            return Err(not_yet("showing a tensor above the fixed text carrier"));
-        }
-        let open = self.text_literal("[")?;
-        let close = self.text_literal("]")?;
-        let comma = self.text_literal(", ")?;
-        // A rank-zero tensor keeps its single default cell but shows as the empty
-        // brackets, matching the runner: there is no axis to walk, so the
-        // row-major walk below would read past the shape tuple.
-        let mut parts = Vec::new();
-        let mut offset = 0usize;
-        if dimensions.is_empty() {
-            parts.push(open);
-            parts.push(close);
-        } else {
-            append_tensor_text_parts(
-                0,
-                &dimensions,
-                &mut offset,
-                &open,
-                &close,
-                &comma,
-                element,
-                &value.text,
-                &mut parts,
-            )?;
-        }
-        let mut tensor = value.clone();
-        let prelude = self.bind(&mut tensor)?;
-        // Replace the original text in each cell expression with the single bound carrier.
-        for part in &mut parts {
-            *part = part.replace(&value.text, &tensor.text);
-        }
-        self.support.need(Helper::Arena);
-        self.support.need(Helper::FloatText);
-        self.support.need(Helper::Tensor(element.family()));
-        self.need_class(Ty::Tensor(element));
-        let mut args = Vec::with_capacity(parts.len() + 1);
-        args.push(format!("{}", parts.len()));
-        args.extend(parts);
-        let text = format!(
-            "(__extension__ ({{ {prelude}faber_text faber_s{} = faber_join(faber_a, {}, {}); faber_s{}; }}))",
-            self.temps,
-            args[0],
-            args[1..].join(", "),
-            self.temps
-        );
-        self.temps += 1;
-        Ok(text)
+        let list = self.tensor_flat_list(value, element, list_elem, release)?;
+        let shown = self.show_list("{}", list_elem)?;
+        Ok(shown.replacen("{}", &list.text, 1))
     }
 
     /// Copy a flat unbounded numeric list into a tensor with a literal shape.
@@ -1829,55 +1789,6 @@ fn tensor_element_store(source: TensorElem, target: TensorElem, cell: &str) -> O
     }
 }
 
-/// Append static punctuation and row-major cells for a statically shaped tensor display.
-#[allow(clippy::too_many_arguments)]
-fn append_tensor_text_parts(
-    axis: usize,
-    dimensions: &[i64],
-    offset: &mut usize,
-    open: &str,
-    close: &str,
-    comma: &str,
-    element: TensorElem,
-    tensor: &str,
-    parts: &mut Vec<String>,
-) -> Result<(), CodegenError> {
-    parts.push(open.to_owned());
-    let extent = usize::try_from(dimensions[axis])
-        .map_err(|_| impossible("negative literal tensor dimension while showing"))?;
-    for index in 0..extent {
-        if index != 0 {
-            parts.push(comma.to_owned());
-        }
-        if axis + 1 == dimensions.len() {
-            let function = if element == TensorElem::Float32 {
-                "faber_float_text_f32"
-            } else {
-                "faber_float_text"
-            };
-            parts.push(format!(
-                "{function}(faber_a, ({tensor}).storage->data[{}])",
-                *offset
-            ));
-            *offset += 1;
-        } else {
-            append_tensor_text_parts(
-                axis + 1,
-                dimensions,
-                offset,
-                open,
-                close,
-                comma,
-                element,
-                tensor,
-                parts,
-            )?;
-        }
-    }
-    parts.push(close.to_owned());
-    Ok(())
-}
-
 /// Read a literal tensor extent tuple for conversions that materialize a static C carrier.
 fn literal_tensor_dimensions(
     types: &radix_types::TypeTable,
@@ -1929,19 +1840,6 @@ pub(crate) fn tensor_shape_rank(types: &radix_types::TypeTable, ty: TypeId) -> O
         IndexExpr::Tuple(axes) => Some(axes.len()),
         _ => Some(1),
     }
-}
-
-/// Whether every axis of the tensor's shape is a literal extent, after peeling.
-/// A shape that is not an axis tuple counts as not literal.
-fn tensor_shape_all_literal(types: &radix_types::TypeTable, ty: TypeId) -> bool {
-    let Some(shape) = tensor_shape_id(types, ty) else {
-        return false;
-    };
-    let IndexExpr::Tuple(axes) = types.get_index(shape) else {
-        return false;
-    };
-    axes.iter()
-        .all(|axis| matches!(types.get_index(*axis), IndexExpr::Literal(_)))
 }
 
 /// Find the declared tensor shape after transparent aliases and access wrappers.

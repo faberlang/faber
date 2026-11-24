@@ -2292,7 +2292,14 @@ impl Emitter<'_> {
                     Value::Map(..) => return Err(not_yet("printing a map")),
                     Value::Regex => ("%s", self.show(&value)?),
                     Value::Match => return Err(not_yet("printing a regex match value")),
-                    Value::Tensor(_) => ("%s", self.tensor_show(&value, arg.ty)?),
+                    Value::Tensor(_) => (
+                        "%s",
+                        self.tensor_show(
+                            &value,
+                            arg.ty,
+                            u8::from(crate::tensor::is_fresh_tensor(arg)),
+                        )?,
+                    ),
                     Value::Vector(element, width) => {
                         ("%s", self.vector_show(&value, element, width)?)
                     }

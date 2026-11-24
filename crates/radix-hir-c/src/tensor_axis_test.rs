@@ -71,9 +71,17 @@ fn a_sum_result_prints_the_flat_list_without_a_declared_intermediate() {
 }
 
 #[test]
-fn showing_a_run_time_shaped_tensor_above_rank_one_stays_refused() {
-    assert_c_gap(
-        "fn show(tensor<f32, [_, _]> values) → void {\n    print values\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    let tensor<f32, [1, 2]> grid ← flat ↦ tensor<f32, [1, 2]>\n    show(grid)\n}",
+fn showing_a_run_time_shaped_tensor_flattens_the_live_cells() {
+    let body = "fn show(tensor<f32, [_, _]> values) → void {\n    print values\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    let tensor<f32, [1, 2]> grid ← flat ↦ tensor<f32, [1, 2]>\n    show(grid)\n}";
+    assert_eq!(run_c(body), "[1.0, 2.0]\n");
+}
+
+#[test]
+fn rank_three_axis_reductions_print_the_flat_row_major_list() {
+    let body = "main {\n    let list<f64> data ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0]\n    let tensor<f64, [2, 3, 4]> grid ← data ↦ tensor<f64, [2, 3, 4]>\n    print grid.sum(axis 0)\n    print grid.sum(axis 1)\n    print grid.sum(axis 2)\n    print grid.mean(axis 1)\n}";
+    assert_eq!(
+        run_c(body),
+        "[14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0, 34.0, 36.0]\n[15.0, 18.0, 21.0, 24.0, 51.0, 54.0, 57.0, 60.0]\n[10.0, 26.0, 42.0, 58.0, 74.0, 90.0]\n[5.0, 6.0, 7.0, 8.0, 17.0, 18.0, 19.0, 20.0]\n"
     );
 }
 

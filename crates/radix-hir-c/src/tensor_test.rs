@@ -87,7 +87,7 @@ fn nested_array_tensor_matrix_conversions_and_matrix_reads_run() {
             "main {\n    let tensor<f32, [2, 2]> source ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>\n    let matrix<f32, [2, 2]> matrix_value ← source ↦ matrix<f32, [2, 2]>\n    let tensor<f32, [2, 2]> roundtrip ← matrix_value ↦ tensor<f32, [2, 2]>\n    print roundtrip\n    print matrix_value[[1, 0]]\n    print roundtrip[[0, 1]]\n}",
         ),
     );
-    assert_eq!(run_c_code(&code), "[[1.0, 2.0], [3.0, 4.0]]\n3.0\n2.0\n");
+    assert_eq!(run_c_code(&code), "[1.0, 2.0, 3.0, 4.0]\n3.0\n2.0\n");
 }
 
 #[test]
@@ -260,6 +260,12 @@ fn a_rank_zero_tensor_prints_the_runners_empty_brackets() {
     let body =
         "main {\n    let tensor<f32, []> x ← empty\n    print x.shape().length()\n    print x\n}";
     assert_eq!(crate::test_support::run_c(body), "0\n[]\n");
+}
+
+#[test]
+fn a_rank_zero_tensor_operand_still_runs_its_effects() {
+    let body = "fn make() → tensor<f32, []> {\n    print \"made\"\n    return empty\n}\nmain {\n    print make()\n}";
+    assert_eq!(crate::test_support::run_c(body), "made\n[]\n");
 }
 
 #[test]
