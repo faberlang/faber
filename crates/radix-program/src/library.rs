@@ -2499,6 +2499,10 @@ fn hir_item_name_and_kind(
 mod tests;
 
 #[cfg(test)]
+#[path = "norma_dead_defaults_test.rs"]
+mod norma_dead_defaults_test;
+
+#[cfg(test)]
 #[path = "library_transitive_nominal_test.rs"]
 mod transitive_nominal_tests;
 

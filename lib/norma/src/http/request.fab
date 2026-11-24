@@ -59,7 +59,7 @@ fn target_query(string target) → string {
                 j ← j + 1
             }
 
-            return target.slice(start, target.length()) ⊥ ""
+            return target.slice(start, target.length())
         }
     }
 

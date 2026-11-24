@@ -705,7 +705,7 @@ fn remainder_query(string remainder) → string {
                 j ← j + 1
             }
 
-            return remainder.slice(start, remainder.length()) ⊥ ""
+            return remainder.slice(start, remainder.length())
         }
     }
 

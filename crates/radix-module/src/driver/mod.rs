@@ -2039,6 +2039,12 @@ pub struct AnalyzedModule {
     /// identities and index terms cannot drift across analysis stamps.
     pub shape_obligations: semantic::ShapeObligationTable,
 
+    /// Spans of authored `⊥` call defaults whose whole failable body the
+    /// interval facts prove in range. Data only, never a diagnostic; spans use
+    /// this unit's source buffer. Artifact loading starts empty because the
+    /// record is not serialized.
+    pub dead_call_defaults: Vec<radix_lexer::Span>,
+
     /// Per-target kernel width and range requirements inferred from this
     /// module's semantic HIR snapshot. Device routes requiring admission refuse
     /// a kernel with no requirement row; an empty report is not blanket support.
@@ -2195,8 +2201,8 @@ impl AnalyzedModule {
     /// `analysis_stamp`; presentation anchors and semantic IDs must match `hir`.
     /// This function only packages values and does not establish those facts.
     ///
-    /// Shape obligations and kernel requirements start empty, package identities
-    /// are `None`, provider carriage and embedded inputs are empty, and display
+    /// Shape obligations, dead call defaults, and kernel requirements start empty,
+    /// package identities are `None`, provider carriage and embedded inputs are empty, and display
     /// tokens start Latin. Loaders must restore any serialized auxiliary facts
     /// before a consumer relies on them. Diagnostics are retained verbatim,
     /// including errors; target qualification is deferred to the consumer.
@@ -2227,6 +2233,7 @@ impl AnalyzedModule {
             interner,
             types,
             shape_obligations: semantic::ShapeObligationTable::default(),
+            dead_call_defaults: Vec::new(),
             kernel_requirements: semantic::passes::kernel_requirements::KernelRequirementsReport::default(),
             kernel_eligibility,
             tensor_edge_policies,
@@ -3822,6 +3829,7 @@ fn analyzed_unit_from_semantic(
 
     let libraries = LibraryRegistry::default();
     let shape_obligations = semantic_result.shape_obligations.clone();
+    let dead_call_defaults = semantic_result.dead_call_defaults.clone();
     let parts = semantic::AnalyzedApplicationParts {
         hir,
         types: semantic_result.types,
@@ -3859,6 +3867,7 @@ fn analyzed_unit_from_semantic(
         interner,
         types: fields.types,
         shape_obligations,
+        dead_call_defaults,
         kernel_requirements: fields.kernel_requirements,
         kernel_eligibility: fields.kernel_eligibility,
         tensor_edge_policies: fields.tensor_edge_policies,
