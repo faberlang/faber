@@ -1,0 +1,48 @@
++++ toml
+term = "scriptum"
+kind = "existing-home"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "template_argument", "expression", "literal", "nota_stmt"]
+category = "format"
+canonical = false
+summary = "Multi-hole templates over floats and mixed float+text holes as built but warn WARN035 on the numbered-reuse line."
+syntax = "\"§,§\"(<float>, <float>) - float and mixed float+text template holes"
+related = ["scriptum", "template-mixed-holes", "named-holes"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# scriptum — float and mixed float+text template holes
+# =============================================================================
+#
+# What this teaches:
+#   • A template whose holes take floats (`"§,§"(1.5, 2.25)`) and one whose
+#     holes mix a float with text (`"§ §"(1.5, "kg")`, `"§ §"("t", 2.5)`)
+#     print the same text on every target.
+#   • A numbered hole re-reads its argument: `"§ § §0"(1.5, 2.25)` prints
+#     "1.5 2.25 1.5" (WARN035 names the mixed plain/numbered holes).
+#
+# Common mistakes:
+#   • Expecting the mixed hole order to matter — `"§ §"("t", 2.5)` and
+#     `"§ §"(1.5, "kg")` are the same shape with the carriers swapped.
+#
+# See also: scriptum, template-mixed-holes, named-holes
+# =============================================================================
+
+# EXPECTED OUTPUT:
+#   1.5,2.25
+#   1.5 kg
+#   t 2.5
+#   1.5 2.25 1.5
+
+main {
+    print "§,§"(1.5, 2.25)
+    print "§ §"(1.5, "kg")
+    print "§ §"("t", 2.5)
+    print "§ § §0"(1.5, 2.25)
+}
+
++++ text stdout
+1.5,2.25
+1.5 kg
+t 2.5
+1.5 2.25 1.5
