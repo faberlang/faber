@@ -40,7 +40,7 @@ postfix `↑` / `↓` as statements (not expressions).
 | `∨` / `⊻` / `∧` | bitwise OR, XOR, AND on integers and on matching raw-bit widths (`b8`, `b16`, `b32`, `b64`); booleans use `or` / `and` / `not` (la `aut` / `et` / `non`). |
 | `⇐` / `⇒` | left/right shift, unmasked: `x ⇐ n` is `x·2ⁿ`, `x ⇒ n` is `floor(x / 2ⁿ)`; a negative count is `SEM010 shift_count_negative`. |
 | `¬` / `not` | on integers `¬ x` is width-free complement, `-x - 1`; on `b8`/`b16`/`b32`/`b64` it complements within that raw-bit width (`¬ true` is `SEM011`); `not` (la `non`) is boolean not (booleans only); `not is` (la `non est`) is the negated type test. |
-| `‥` / `…` / `before` / `until` / `step` | exclusive/inclusive ranges and their word forms (la `ante` / `usque` / `per`); `step` supplies a stride. A descending `5 ‥ 0` iterates 5,4,3,2,1. |
+| `‥` / `…` / `exclusive` / `inclusive` / `step` | exclusive/inclusive ranges and their word forms (la `ante` / `usque` / `per`); `step` supplies a stride. The old word forms `before` / `until` are retired (`PARSE001 range_keyword_retired`, naming `exclusive`/`inclusive`). A descending `5 ‥ 0` iterates 5,4,3,2,1. |
 | `coalesce` (la `vel`) | nullable coalesce/default; it is not logical `or` (`1 or 2` is `boolean_operands_required`). Binds tighter than `*`, so `n coalesce 2 * 3` is `6`. A `coalesce` right side may carry a range tail. |
 | `or` / `and` | logical OR / AND (la `aut` / `et`). |
 | `✓` `✗` | the one value conditional: `c ✓ a ✗ b`; nesting is rejected. Replaces the retired `?:` and `yields … else` (la `sic … secus`), which report `PARSE030 conditional_question_colon_removed` / `conditional_sic_removed`. `?` still starts optional access. |
