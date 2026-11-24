@@ -680,7 +680,8 @@ impl Target {
                 Leaf::Clock,
                 Leaf::Entropy,
             ],
-            Target::MirWasm | Target::HirTypeScript => &[Leaf::Stdio],
+            Target::HirTypeScript => &[Leaf::Stdio, Leaf::Clock, Leaf::Entropy],
+            Target::MirWasm => &[Leaf::Stdio],
             Target::MirClif => &[
                 Leaf::Fs,
                 Leaf::Stdio,

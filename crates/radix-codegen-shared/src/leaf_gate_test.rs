@@ -5,6 +5,9 @@ use super::*;
 use radix_hir::{HirBlock, HirId, HirStatement, HirStatementKind};
 use radix_lexer::{Interner, Span};
 
+/// The refusal issue the shared gate raises, with the constructors' `_not_yet` suffix.
+const ISSUE_NOT_YET: &str = "leaf_unsupported_on_target_not_yet";
+
 fn ad_module(interner: &mut Interner, route: &str) -> HirModule {
     let route = interner.intern(route);
     let expression = HirExpression {
@@ -83,6 +86,34 @@ fn typescript_and_wasm_reject_fs_by_name() {
                 .any(|arg| arg.name == "route" && arg.value == "solum:lege")
         );
     }
+}
+
+#[test]
+fn typescript_admits_clock_and_entropy_routes() {
+    let mut interner = Interner::new();
+    for route in ["tempus:nunc", "tempus:dormiet", "aleator:uuid"] {
+        let module = ad_module(&mut interner, route);
+        let routes = routes_of(&module, &interner);
+        reject_unsupported_leaf(&routes, Target::HirTypeScript)
+            .unwrap_or_else(|error| panic!("{route} must be admitted on ts: {error:?}"));
+    }
+}
+
+#[test]
+fn typescript_still_rejects_fs_by_name() {
+    let mut interner = Interner::new();
+    let module = ad_module(&mut interner, "solum:lege");
+    let routes = routes_of(&module, &interner);
+    let error = reject_unsupported_leaf(&routes, Target::HirTypeScript)
+        .expect_err("ts refuses the fs family");
+    assert_eq!(issue_of(&error), Some("leaf_unsupported_on_target_not_yet"));
+    assert_eq!(issue_of(&error), Some(ISSUE_NOT_YET));
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "leaf" && arg.value == "fs")
+    );
 }
 
 #[test]

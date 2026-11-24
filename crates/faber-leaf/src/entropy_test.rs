@@ -139,3 +139,39 @@ fn semina_non_positive_unseeds() {
 
     reset_seed();
 }
+
+#[test]
+fn seed_seven_pins_the_first_draws() {
+    // Pins the sequence the TypeScript port (`runtime/typescript/leaf/entropy.ts`)
+    // must reproduce from the same seed: splitmix64 expansion, then
+    // xoshiro256**, then `gen_f64` and `gen_i64_inclusive`.
+    let _guard = lock();
+    reset_seed();
+    seed(7);
+    let mut floats = Vec::new();
+    for _ in 0..4 {
+        floats.push(serve("aleator:fractum", &[]).expect("route").expect("draw"));
+    }
+    let mut ints = Vec::new();
+    for _ in 0..4 {
+        ints.push(
+            serve("aleator:sortire", &[Arg::Int(-5), Arg::Int(5)])
+                .expect("route")
+                .expect("draw"),
+        );
+    }
+    reset_seed();
+    assert_eq!(
+        floats,
+        vec![
+            Reply::Float(0.700_576_482_179_689_6),
+            Reply::Float(0.278_751_229_473_784_17),
+            Reply::Float(0.839_627_461_876_419_7),
+            Reply::Float(0.981_097_725_014_935_1),
+        ]
+    );
+    assert_eq!(
+        ints,
+        vec![Reply::Int(5), Reply::Int(4), Reply::Int(-5), Reply::Int(-4)]
+    );
+}
