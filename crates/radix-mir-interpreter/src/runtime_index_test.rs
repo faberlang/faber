@@ -195,3 +195,65 @@ fn cbrt_is_the_real_cube_root() {
         "cbrt(-0.0) must keep the negative sign"
     );
 }
+
+/// A tensor bracket store outside the shape is the fatal write trap, carrying the declared
+/// `IndexFault.TensorStoreOutOfBounds` identity instead of a bare internal detail.
+#[test]
+fn tensor_store_out_of_range_carries_the_declared_trap_identity() {
+    use crate::value::TensorValue;
+
+    let type_table = TypeTable::new();
+    let vacuum = type_table.primitive(Primitive::Vacuum);
+    let interner = Interner::new();
+    let context = MirValidationContext::new(&type_table);
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![],
+        return_ty: MirType::semantic(vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    });
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &type_table, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    let frame = runner.frames.last_mut().unwrap();
+    frame.values.insert(
+        MirValueId(0),
+        Value::Tensor(Rc::new(RefCell::new(TensorValue::contiguous(
+            vec![Value::Float(0.0)],
+            vec![1],
+        )))),
+    );
+    frame.values.insert(
+        MirValueId(1),
+        Value::Array(Rc::new(RefCell::new(vec![Value::Int(3)]))),
+    );
+    frame.values.insert(MirValueId(2), Value::Float(9.0));
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(1)),
+            MirOperand::Value(MirValueId(2)),
+        ],
+        return_ty: MirType::semantic(vacuum),
+    };
+    let error = runner
+        .eval_runtime_call(&call, Span::default())
+        .expect_err("an out-of-range tensor store must fail");
+    assert_eq!(error.issue, "runner_tensor_ponde_invalid_index");
+    assert_eq!(error.arg("fault_family").as_deref(), Some("IndexFault"));
+    assert_eq!(
+        error.arg("fault_variant").as_deref(),
+        Some("TensorStoreOutOfBounds")
+    );
+}

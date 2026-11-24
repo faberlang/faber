@@ -583,6 +583,8 @@ pub enum Trap {
     TextWindowOutOfBounds { start: i128, end: i128, len: usize },
     /// A byte-list index that is out of range.
     BytesIndexOutOfBounds,
+    /// A checked tensor store whose coordinates do not address a cell.
+    TensorStoreOutOfBounds,
     /// A keyed read of an absent map (or ledger) key.
     MapMissingKey,
     /// A map's size changed while a loop walked it.
@@ -688,6 +690,7 @@ impl Trap {
                 text::text_window_outside(*start, *end, *len)
             }
             Self::BytesIndexOutOfBounds => text::BYTES_INDEX_TRAP.to_owned(),
+            Self::TensorStoreOutOfBounds => crate::tensor::ERR_PONDE_INVALID_INDEX.to_owned(),
             Self::MapMissingKey => text::MAP_MISSING_KEY.to_owned(),
             Self::MapChangedDuringIteration => text::MAP_CHANGED_DURING_ITERATION.to_owned(),
             Self::BoundedCollectionPushAtCapacity => {
@@ -747,6 +750,7 @@ impl Trap {
             Self::TextIndexOutOfBounds => Some(("IndexFault", "TextIndexOutOfBounds")),
             Self::TextWindowOutOfBounds { .. } => Some(("IndexFault", "TextWindowOutOfBounds")),
             Self::BytesIndexOutOfBounds => Some(("IndexFault", "BytesIndexOutOfBounds")),
+            Self::TensorStoreOutOfBounds => Some(("IndexFault", "TensorStoreOutOfBounds")),
             Self::MapMissingKey => Some(("MapFault", "MissingKey")),
             Self::MapChangedDuringIteration => Some(("MapFault", "ChangedDuringIteration")),
             Self::BoundedCollectionPushAtCapacity => Some(("MapFault", "PushAtCapacity")),

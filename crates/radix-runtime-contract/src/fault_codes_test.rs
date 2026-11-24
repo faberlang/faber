@@ -34,6 +34,7 @@ const BUILTIN_FAULT_PAIRS: &[(&str, &str)] = &[
     ("IndexFault", "TextIndexOutOfBounds"),
     ("IndexFault", "TextWindowOutOfBounds"),
     ("IndexFault", "BytesIndexOutOfBounds"),
+    ("IndexFault", "TensorStoreOutOfBounds"),
     ("MapFault", "MissingKey"),
     ("MapFault", "ChangedDuringIteration"),
     ("MapFault", "PushAtCapacity"),

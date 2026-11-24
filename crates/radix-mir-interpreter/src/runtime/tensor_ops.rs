@@ -9,6 +9,7 @@ use super::{
     Value, array_value, matrix_coordinates, tensor_element_count, tensor_flat_offset, tensor_kind,
     tensor_shape_element_count, tensor_value_kind, tensor_value_typed,
 };
+use radix_runtime_contract::trap::Trap;
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
     /// Return a fresh dimension list from a tensor, or `[rows, columns]` from a register matrix.
@@ -203,13 +204,13 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let value = self.eval_operand(value, span)?;
         let borrow = tensor.borrow();
         let Some(offset) = tensor_flat_offset(&borrow.shape, &index) else {
-            return Err(RunnerError::internal(span, ERR_PONDE_INVALID_INDEX));
+            return Err(RunnerError::trap(span, &Trap::TensorStoreOutOfBounds));
         };
         // Physical bounds alone are insufficient for strided/expanded views; use the logical
         // writer.
         borrow
             .set_value_at(offset, value)
-            .ok_or_else(|| RunnerError::internal(span, ERR_PONDE_INVALID_INDEX))?;
+            .ok_or_else(|| RunnerError::trap(span, &Trap::TensorStoreOutOfBounds))?;
         Ok(Value::Unit)
     }
 
@@ -233,7 +234,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     .is_some()
         });
         if !written {
-            return Err(RunnerError::internal(span, ERR_PONDE_INVALID_INDEX));
+            return Err(RunnerError::trap(span, &Trap::TensorStoreOutOfBounds));
         }
         Ok(Value::Unit)
     }

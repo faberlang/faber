@@ -1510,6 +1510,7 @@ A new measurement would replace the frozen record whenever the conversio codegen
 
 - Each aggregate family (`tensor`, `vector`, `matrix`, `sparsa`, `intervallum`) collapses shape/element variance into one cell.
 - `valor ↦ fractus<f32>` (sized) is semantically rejected; `valor ↦ fractus` (unsized) is dedicated. The `fractus` family cell reports the unconditional (unsized) verdict.
+- `valor ↦ tabula` and `tabula ↦ valor` require a text key; a non-text key type is `SEM016 conversio_map_key_not_textus` in both directions, on every target. The `tabula` cells below report the text-key form.
 - `tensor ↦ tensor` reports dedicated when element widths unify; shape or element mismatch is a conditional rejection, not a cell verdict.
 
 ## Decimal-width conversions

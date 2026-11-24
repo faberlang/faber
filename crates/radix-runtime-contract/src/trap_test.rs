@@ -530,6 +530,11 @@ fn familied_traps() -> Vec<(&'static str, Trap, (&'static str, &'static str))> {
             ("IndexFault", "BytesIndexOutOfBounds"),
         ),
         (
+            "tensor store out of bounds",
+            Trap::TensorStoreOutOfBounds,
+            ("IndexFault", "TensorStoreOutOfBounds"),
+        ),
+        (
             "map missing key",
             Trap::MapMissingKey,
             ("MapFault", "MissingKey"),

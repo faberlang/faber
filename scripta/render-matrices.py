@@ -496,6 +496,11 @@ def render_conversio_matrix() -> list[str]:
         "unconditional (unsized) verdict."
     )
     lines.append(
+        "- `valor ↦ tabula` and `tabula ↦ valor` require a text key; a non-text "
+        "key type is `SEM016 conversio_map_key_not_textus` in both directions, on "
+        "every target. The `tabula` cells below report the text-key form."
+    )
+    lines.append(
         "- `tensor ↦ tensor` reports dedicated when element widths unify; shape "
         "or element mismatch is a conditional rejection, not a cell verdict."
     )
