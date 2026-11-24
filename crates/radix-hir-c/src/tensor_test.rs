@@ -18,6 +18,21 @@ fn planata_of_a_nested_literal_tensor_prints_the_row_major_list() {
 }
 
 #[test]
+fn a_nested_integer_literal_tensor_flattens_into_the_int64_list_family() {
+    let code = crate::test_support::program(
+        "tensor_literal_flatten_i64.fab",
+        &crate::test_support::inline(
+            "main {\n    let tensor<int, [2, 2]> t ← [[1, 2], [3, 4]] ↦ tensor<int, [2, 2]>\n    print t.flatten()\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_list_i64_of(faber_a"),
+        "an integer literal tensor must flatten into the i64 list family:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[1, 2, 3, 4]\n");
+}
+
+#[test]
 fn a_ragged_nested_array_literal_is_refused() {
     let result = crate::test_support::compile_c(
         "tensor_ragged_literal.fab",
