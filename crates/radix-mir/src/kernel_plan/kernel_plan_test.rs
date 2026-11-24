@@ -1282,13 +1282,13 @@ fn elementwise_plan_validates() {
 #[test]
 fn runtime_copy_into_with_no_collection_op_plans_elementwise_without_a_contract() {
     use crate::device_program_plans::resolve_subchain_plan;
-    // `o ⇇ a + b` over `[N]` axes read from `main`, with no dispatch contract.
+    // `o ⇇ a + b` over the same runtime `[N]` shape, with no dispatch contract.
     let mut types = TypeTable::new();
     let tensor = runtime_rank1_tensor_ty(&mut types, 0);
-    let local = |id: u32, mutable: bool| MirLocal {
+    let local = |id: u32, ty: MirType, mutable: bool| MirLocal {
         id: MirLocalId(id),
         name: None,
-        ty: tensor,
+        ty,
         mutable,
         span: test_span(),
     };
@@ -1320,7 +1320,11 @@ fn runtime_copy_into_with_no_collection_op_plans_elementwise_without_a_contract(
                 span: test_span(),
             },
         ],
-        locals: vec![local(0, false), local(1, false), local(2, true)],
+        locals: vec![
+            local(0, tensor, false),
+            local(1, tensor, false),
+            local(2, tensor, true),
+        ],
         temps: Vec::new(),
         blocks: vec![MirBlock {
             id: MirBlockId(0),
@@ -1361,7 +1365,102 @@ fn runtime_copy_into_with_no_collection_op_plans_elementwise_without_a_contract(
     );
     assert_eq!(
         resolve_subchain_plan(&function, &function, &context)
-            .expect("a run-time copy-into body resolves"),
+            .expect("a runtime same-shape body resolves"),
+        CollectionKernelPlan::Elementwise
+    );
+}
+
+#[test]
+fn runtime_suffix_bias_copy_into_plans_elementwise_without_a_contract() {
+    use crate::device_program_plans::resolve_subchain_plan;
+    // MIR for `o ⇇ x.added_bias(bias)` over runtime `[B,D]` and `[D]` axes.
+    // The explicit method shares TensorAdd; plain `+` remains same-shape.
+    let mut types = TypeTable::new();
+    let tensor = runtime_rank2_tensor_ty(&mut types, 0);
+    let element = f32_ty(&mut types);
+    let bias_axis =
+        types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+            parameter: 0,
+            axis: 1,
+        }));
+    let bias_shape = types.intern_index(IndexExpr::Tuple(vec![bias_axis]));
+    let bias = MirType::semantic(types.intern(Type::Tensor(element.semantic_id(), bias_shape)));
+    let local = |id: u32, ty: MirType, mutable: bool| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable,
+        span: test_span(),
+    };
+    let place = |id: u32| MirPlace::local(MirLocalId(id));
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: tensor,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: bias,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+            MirParam {
+                local: MirLocalId(2),
+                name: None,
+                ty: tensor,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+        ],
+        locals: vec![
+            local(0, tensor, false),
+            local(1, bias, false),
+            local(2, tensor, true),
+        ],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(place(2)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorAdd),
+                        args: vec![MirOperand::Place(place(0)), MirOperand::Place(place(1))],
+                        return_ty: tensor,
+                    },
+                },
+                span: test_span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: test_span(),
+            },
+            span: test_span(),
+        }],
+        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: test_span(),
+    };
+    let context = MirValidationContext::new(&types);
+    assert_eq!(
+        crate::abi::collection_op_contract(&function, &context)
+            .expect("the body has no recipe contract"),
+        None
+    );
+    assert_eq!(
+        resolve_subchain_plan(&function, &function, &context)
+            .expect("a runtime suffix-bias body resolves"),
         CollectionKernelPlan::Elementwise
     );
 }
