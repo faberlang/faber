@@ -605,7 +605,7 @@ impl FunctionBuilder<'_> {
         });
         let ty = match outer.clone().next().and_then(|element| element.ty) {
             Some(ty) => MirType::semantic(ty),
-            None => view.base_ty.clone(),
+            None => view.base_ty,
         };
         let mut coordinates = Vec::with_capacity(view.axes.len());
         for axis in &view.axes {
@@ -617,7 +617,7 @@ impl FunctionBuilder<'_> {
                         return None;
                     };
                     let coordinate = self.lower_expr_value(element)?;
-                    coordinates.push(self.compose_slice_axis(*start, *step, coordinate, ty.clone(), expr.span)?);
+                    coordinates.push(self.compose_slice_axis(*start, *step, coordinate, ty, expr.span)?);
                 }
                 SliceAxis::Dropped(operand) => coordinates.push(operand.clone()),
             }
