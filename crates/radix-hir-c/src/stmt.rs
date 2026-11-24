@@ -102,7 +102,7 @@ impl Emitter<'_> {
     }
 
     /// Dispatch a statement and attach its byte offset unless a nested error has one.
-    fn statement(
+    pub(crate) fn statement(
         &mut self,
         out: &mut String,
         statement: &HirStatement,

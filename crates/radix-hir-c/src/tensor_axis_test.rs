@@ -1,0 +1,91 @@
+//! Grouped tensor axis reductions, tensor display, and flatten on the C target.
+//!
+//! Each emitter-generated loop nest reuses the scalar lowering: one `for` per
+//! source axis over the carrier's run-time shape, every coordinate bound as an
+//! integer local, and the fold settled through the cell's store rule. The
+//! expected outputs are the MIR runner's oracle texts, so a C run proves the
+//! same behavior the reference route prints.
+
+use crate::test_support::{compile_c, inline, rejected_shaped_lift, run_c};
+
+fn assert_c_gap(body: &str) {
+    let result = compile_c("case.fab", &inline(body));
+    assert!(result.output.is_none());
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == Some("CODEGEN001"))
+        .expect("C emitter rejection");
+    let arg = |name: &str| {
+        diagnostic
+            .args
+            .iter()
+            .find(|arg| arg.name == name)
+            .map(|arg| arg.value.as_str())
+            .expect("diagnostic argument")
+    };
+    assert_eq!(
+        arg("issue"),
+        radix_codegen_shared::not_yet_issue("c_target_unsupported")
+    );
+    assert_eq!(arg("target"), "c");
+}
+
+#[test]
+fn f32_axis_sum_reduces_rows_and_columns() {
+    let body = "main {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n    let tf32[2, 3] grid ← flat ↦ tensor<f32, [2, 3]>\n    let tf32[2] rows ← grid.sum(axis 1)\n    print rows\n    let tf32[3] columns ← grid.sum(axis 0)\n    print columns\n}";
+    assert_eq!(run_c(body), "[6.0, 15.0]\n[5.0, 7.0, 9.0]\n");
+}
+
+#[test]
+fn i32_max_and_min_reduce_over_an_axis() {
+    let body = "main {\n    let list<i32> flat ← [1, 2, 3, 4, 5, 6]\n    let ti32[2, 3] grid ← flat ↦ tensor<i32, [2, 3]>\n    let ti32[2] highs ← grid.max(axis 1)\n    let ti32[2] lows ← grid.min(axis 1)\n    print highs\n    print lows\n}";
+    assert_eq!(run_c(body), "[3, 6]\n[1, 4]\n");
+}
+
+#[test]
+fn integer_axis_mean_prints_float_means_over_rows_and_columns() {
+    let body = "main {\n    let list<i32> flat ← [1, 2, 3, 4, 5, 6]\n    let ti32[2, 3] grid ← flat ↦ tensor<i32, [2, 3]>\n    let tf64[2] rows ← grid.mean(axis 1)\n    print rows\n    let tf64[3] columns ← grid.mean(axis 0)\n    print columns\n}";
+    assert_eq!(run_c(body), "[2.0, 5.0]\n[2.5, 3.5, 4.5]\n");
+}
+
+#[test]
+fn runtime_shaped_parameters_use_each_callers_extents() {
+    // The behavior row `a-runtime-shaped-sum-uses-each-callers-extents`: the
+    // loop bounds come from the carrier's run-time shape, including the empty
+    // `[0, 5]` caller whose buckets are all zero-element.
+    let body = "fn print_row_sums(tensor<f32, [_, _]> values) → void {\n    print values.sum(axis 1)\n}\n\nfn print_row_means(tensor<f32, [_, _]> values) → void {\n    print values.mean(axis 1)\n}\n\nfn print_integer_row_means(tensor<i32, [_, _]> values) → void {\n    print values.mean(axis 1)\n}\n\nmain {\n    let list<f32> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n    let tensor<f32, [2, 3]> first ← values ↦ tensor<f32, [2, 3]>\n    print_row_sums(first)\n    print_row_means(first)\n    let list<i32> integer_values ← [1, 2, 3, 4, 5, 6]\n    let tensor<i32, [2, 3]> integer_grid ← integer_values ↦ tensor<i32, [2, 3]>\n    print_integer_row_means(integer_grid)\n    let list<f32> none ← []\n    let tensor<f32, [0, 5]> empty ← none ↦ tensor<f32, [0, 5]>\n    print_row_sums(empty)\n    print_row_means(empty)\n}";
+    assert_eq!(run_c(body), "[6.0, 15.0]\n[2.0, 5.0]\n[2.0, 5.0]\n[]\n[]\n");
+}
+
+#[test]
+fn rank_one_integer_tensor_prints_and_flattens_to_the_same_list() {
+    let body = "main {\n    let list<i32> flat ← [1, 2, 3]\n    let ti32[3] t ← flat ↦ tensor<i32, [3]>\n    print t\n    print t.flatten()\n    let list<f32> none ← []\n    let tf32[0, 5] empty ← none ↦ tensor<f32, [0, 5]>\n    print empty\n}";
+    assert_eq!(run_c(body), "[1, 2, 3]\n[1, 2, 3]\n[]\n");
+}
+
+#[test]
+fn a_sum_result_prints_the_flat_list_without_a_declared_intermediate() {
+    let body = "main {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n    let tf32[2, 2] grid ← flat ↦ tensor<f32, [2, 2]>\n    print grid.sum(axis 1)\n}";
+    assert_eq!(run_c(body), "[3.0, 7.0]\n");
+}
+
+#[test]
+fn showing_a_run_time_shaped_tensor_above_rank_one_stays_refused() {
+    assert_c_gap(
+        "fn show(tensor<f32, [_, _]> values) → void {\n    print values\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    let tensor<f32, [1, 2]> grid ← flat ↦ tensor<f32, [1, 2]>\n    show(grid)\n}",
+    );
+}
+
+#[test]
+fn integer_tensor_hadamard_stays_refused_next_to_the_lowered_reductions() {
+    assert_c_gap(
+        "main {\n    let tensor<int, [2]> a ← empty\n    let tensor<int, [2]> b ← empty\n    let tensor<int, [2]> c ← a ⊙ b\n    print c.length()\n}",
+    );
+    let op = rejected_shaped_lift(
+        "tensor_int_scalar_lift.corpus.fab",
+        "main {\n    let tensor<int, [2]> a ← empty\n    let tensor<int, [2]> c ← a * 2\n    print c.length()\n}",
+        &radix_codegen_shared::not_yet_issue(radix_codegen_shared::tensor_lift_gate::ISSUE),
+    );
+    assert_eq!(op, "*");
+}

@@ -130,6 +130,8 @@ mod set_membership_test;
 #[cfg(test)]
 mod sized_test;
 #[cfg(test)]
+mod tensor_axis_test;
+#[cfg(test)]
 mod tensor_test;
 #[cfg(test)]
 mod test_support;

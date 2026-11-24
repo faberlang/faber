@@ -567,6 +567,41 @@ impl Emitter<'_> {
         }
     }
 
+    /// Lower the one-local, grouped-sum/count block used by a run-time tensor mean as a C
+    /// statement expression. Other blocks keep the compound-expression refusal.
+    fn block_expression(&mut self, block: &radix_hir::HirBlock) -> Result<Operand, CodegenError> {
+        let Some(tail) = block.expr.as_ref() else {
+            return Err(not_yet("valueless block expression"));
+        };
+        if !matches!(
+            block.statements.as_slice(),
+            [radix_hir::HirStatement {
+                kind: radix_hir::HirStatementKind::Local(_),
+                ..
+            }]
+        ) || !matches!(
+            tail.kind,
+            HirExpressionKind::Binary(
+                HirBinOp::HadamardDiv,
+                ref numerator,
+                ref denominator,
+            ) if matches!(numerator.kind, HirExpressionKind::Reduction { group: Some(_), filum: None, .. })
+                && matches!(denominator.kind, HirExpressionKind::Reduction { group: Some(_), filum: None, .. })
+        ) {
+            return Err(not_yet("block expression outside the run-time tensor mean"));
+        }
+        let mut out = String::new();
+        for statement in &block.statements {
+            self.statement(&mut out, statement)?;
+        }
+        let value = self.expr(tail)?;
+        Ok(Operand::new(
+            format!("(__extension__ ({{ {out}{}; }}))", value.text),
+            value.value,
+        )
+        .with_effect(true))
+    }
+
     /// Dispatch compound forms to their owning emitter, rejecting unhandled HIR by name.
     /// Conditional values require tail-only arms; generic and propagating calls reject.
     /// Statement control flow and error handling belong to `stmt.rs`.
@@ -597,7 +632,19 @@ impl Emitter<'_> {
                 ..
             } => self.tensor_arg_extremum_reduction(expr),
             HirExpressionKind::Reduction { filum: Some(_), .. } => self.grid_float_reduction(expr),
+            HirExpressionKind::Reduction {
+                group: Some(_),
+                filum: None,
+                source,
+                ..
+            } if source.ty.is_some_and(|ty| {
+                classify(self.type_view(), ty).is_ok_and(|class| matches!(class, Ty::Tensor(_)))
+            }) =>
+            {
+                self.tensor_axis_reduction(expr)
+            }
             HirExpressionKind::Reduction { .. } => self.range_sum_reduction(expr),
+            HirExpressionKind::Block(block) => self.block_expression(block),
             HirExpressionKind::Array(elements) => {
                 match expr
                     .ty

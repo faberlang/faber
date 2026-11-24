@@ -5,12 +5,14 @@
 //! arithmetic, shape methods, slices, and other tensor methods remain named refusals.
 
 use crate::Emitter;
+use crate::Local;
 use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use crate::ty::{Elem, IntWidth, TensorElem, Ty, classify};
 use radix_codegen_shared::CodegenError;
-use radix_hir::{HirArrayElement, HirBinOp, HirCallArg, HirExpression, HirExpressionKind};
+use radix_codegen_shared::names::prefixed_binding_name;
+use radix_hir::{DefId, HirArrayElement, HirBinOp, HirCallArg, HirExpression, HirExpressionKind};
 use radix_intrinsics::IntrinsicMirKind;
 use radix_lexer::Symbol;
 use radix_types::{BitsWidth, IndexExpr, IndexId, MirCollectionOp, RuntimeExtentId, Type, TypeId};
@@ -261,6 +263,11 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(target_elem)).with_effect(effect))
     }
 
+    /// Render a tensor as the runner's display text. Rank one shows the flat
+    /// list the runner prints, for every non-boolean family and whatever shape
+    /// spelling, including run-time extents. Rank two and above keep the
+    /// statically shaped floating nested display; other static-rank cells and
+    /// run-time-shaped ranks above one stay named refusals.
     /// Copy a fixed vector's lanes into a rank-one tensor of the same element family.
     /// The crossing is exact: the semantic bridge admits equal elements and equal static
     /// extents only, and this route rechecks both facts against the target shape.
@@ -365,6 +372,22 @@ impl Emitter<'_> {
             // Representation identity: the same family needs no copy.
             return self.expr(source);
         }
+        // A non-tuple target shape has no literal extents to check against; an
+        // integer-to-float copy needs none, because it keeps the source's shape.
+        let non_tuple_target = tensor_shape_id(self.types, target)
+            .is_some_and(|shape| !matches!(self.types.get_index(shape), IndexExpr::Tuple(_)));
+        if non_tuple_target
+            && matches!(
+                source_element,
+                TensorElem::Int
+                    | TensorElem::Sized(_)
+                    | TensorElem::Modular(_)
+                    | TensorElem::Bits(_)
+            )
+            && matches!(target_element, TensorElem::Float | TensorElem::Float32)
+        {
+            return self.tensor_element_conversion(source, source_element, target_element, target);
+        }
         if tensor_conversion_can_fail(source_element, target_element) {
             return Err(not_yet("tensor-to-tensor element conversion that can fail"));
         }
@@ -431,18 +454,91 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(target_element)).with_effect(effect))
     }
 
-    /// Render a statically shaped floating tensor as the runner's nested row-major list text.
+    /// Convert an integer-family tensor to a binary64/binary32 tensor of the same
+    /// static rank, cell by cell, from the source's run-time shape. The semantic
+    /// element conversion has already proven the pair; this route checks the family
+    /// classes and lets the carrier allocation verify the shape at runtime. It is
+    /// the route for a target whose shape is not an axis tuple; every other pair
+    /// keeps the primary conversion's shape checks and refusals.
+    fn tensor_element_conversion(
+        &mut self,
+        source: &HirExpression,
+        source_elem: TensorElem,
+        target_elem: TensorElem,
+        target: TypeId,
+    ) -> Result<Operand, CodegenError> {
+        let integer = matches!(
+            source_elem,
+            TensorElem::Int | TensorElem::Sized(_) | TensorElem::Modular(_) | TensorElem::Bits(_)
+        );
+        let float = matches!(target_elem, TensorElem::Float | TensorElem::Float32);
+        if !(integer && float)
+            || source.ty.and_then(|ty| tensor_shape_rank(self.types, ty))
+                != tensor_shape_rank(self.types, target)
+        {
+            return Err(not_yet(
+                "tensor-to-tensor conversion outside representation identity",
+            ));
+        }
+        let mut tensor = self.expr(source)?;
+        if tensor.value != Value::Tensor(source_elem) {
+            return Err(unsupported("tensor conversion source carrier mismatch"));
+        }
+        let effect = tensor.effect;
+        let prelude = self.bind(&mut tensor)?;
+        let release = u8::from(is_fresh_tensor(source));
+        self.support.need(Helper::Tensor(source_elem.family()));
+        self.support.need(Helper::Tensor(target_elem.family()));
+        self.need_class(Ty::Tensor(target_elem));
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        let out = format!("faber_o{}", self.temps);
+        self.temps += 1;
+        let src = tensor.text.clone();
+        let src_marker = source_elem.marker();
+        let out_marker = target_elem.marker();
+        let cast = if target_elem == TensorElem::Float32 {
+            "(float)"
+        } else {
+            "(double)"
+        };
+        let text = wrap(
+            &prelude,
+            &format!(
+                "(__extension__ ({{ faber_tensor_{out_marker} {out} = faber_tensor_{out_marker}_empty_shape(faber_tensor_{src_marker}_rank({src}), faber_tensor_{src_marker}_shape({src})); for (int64_t {index} = 0; {index} < faber_tensor_{src_marker}_length({src}); ++{index}) {{ {out}.storage->data[{index}] = {cast}faber_tensor_{src_marker}_flat_at({src}, {index}); }} if (({release}u) != 0u) {{ faber_tensor_{src_marker}_release(&{src}); }} {out}; }}))"
+            ),
+        );
+        Ok(Operand::new(text, Value::Tensor(target_elem)).with_effect(effect))
+    }
+
     pub(crate) fn tensor_show(
         &mut self,
         value: &Operand,
         type_id: Option<TypeId>,
     ) -> Result<String, CodegenError> {
-        let Value::Tensor(element @ (TensorElem::Float | TensorElem::Float32)) = value.value else {
-            return Err(not_yet("showing a tensor outside floating elements"));
+        let Value::Tensor(element) = value.value else {
+            return Err(not_yet("showing a tensor outside the tensor carrier"));
         };
         let Some(type_id) = type_id else {
             return Err(not_yet("showing a tensor without a resolved shape"));
         };
+        if element == TensorElem::Bool {
+            return Err(not_yet("showing a boolean tensor"));
+        }
+        if tensor_shape_rank(self.types, type_id) == Some(1) {
+            let list_elem = tensor_list_elem(element)?;
+            let list = self.tensor_flat_list(value, element, list_elem, 0)?;
+            let shown = self.show_list("{}", list_elem)?;
+            return Ok(shown.replacen("{}", &list.text, 1));
+        }
+        let (TensorElem::Float | TensorElem::Float32) = element else {
+            return Err(not_yet(
+                "showing a tensor above rank one outside floating elements",
+            ));
+        };
+        if !tensor_shape_all_literal(self.types, type_id) {
+            return Err(not_yet("showing a run-time-shaped tensor above rank one"));
+        }
         let dimensions = literal_tensor_dimensions(self.types, type_id)?;
         let cell_count = dimensions.iter().try_fold(1usize, |count, dimension| {
             usize::try_from(*dimension)
@@ -999,6 +1095,339 @@ impl Emitter<'_> {
         }
     }
 
+    /// Copy a tensor's flat row-major cells into a new list of the same element
+    /// family, releasing the source when the caller owns it. Used by rank-one
+    /// display, which prints the same flat list the runner does.
+    fn tensor_flat_list(
+        &mut self,
+        tensor: &Operand,
+        elem: TensorElem,
+        list_elem: Elem,
+        release: u8,
+    ) -> Result<Operand, CodegenError> {
+        self.support
+            .need(Helper::List(list_elem, crate::helpers::ListOp::New));
+        self.support
+            .need(Helper::List(list_elem, crate::helpers::ListOp::Push));
+        let source = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let out = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let length = format!("faber_n{}", self.temps);
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        let marker = elem.marker();
+        let suffix = self.elem_suffix(list_elem)?;
+        let expr = tensor.text.clone();
+        let text = format!(
+            "(__extension__ ({{ faber_tensor_{marker} {source} = ({expr}); \
+             int64_t {length} = faber_tensor_{marker}_length({source}); \
+             faber_list_{suffix} *{out} = faber_list_{suffix}_new(faber_a, {length}); \
+             for (int64_t {index} = 0; {index} < {length}; {index}++) {{ \
+             faber_list_{suffix}_push(faber_a, {out}, faber_tensor_{marker}_flat_at({source}, {index})); }} \
+             if (({release}u) != 0u) {{ faber_tensor_{marker}_release(&{source}); }} \
+             {out}; }}))"
+        );
+        Ok(Operand::new(text, Value::List(list_elem)).with_effect(tensor.effect))
+    }
+
+    /// Lower a grouped tensor axis reduction (`sum`/`max`/`min` over named axes).
+    ///
+    /// The emitter generates one loop per source axis over the carrier's run-time
+    /// shape, binds each coordinate as an integer C local, and folds every element
+    /// into the output cell its group keys address. The term is the element itself,
+    /// or `body` with `binding` bound to it, through the ordinary expression
+    /// emitter. Sum starts every cell at zero and folds integers through the
+    /// checked exact helper before the cell's store rule; max/min start from the
+    /// analyzed identity, seed from the bucket's first element, then use the
+    /// runner's number-beats-NaN fold.
+    ///
+    /// # Errors
+    /// Rejects by name: operators outside sum/max/min, a missing or non-tensor
+    /// result type, boolean or optional cells, sources outside tensor storage,
+    /// group keys that are not coordinate paths over the source axes, group ranks
+    /// without a matching result shape, and term classes outside the output cell.
+    pub(crate) fn tensor_axis_reduction(
+        &mut self,
+        expression: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Reduction {
+            op,
+            source,
+            coordinates,
+            group,
+            filum,
+            binding,
+            body,
+            identity,
+            mutable: _,
+        } = &expression.kind
+        else {
+            return Err(not_yet("tensor axis reduction outside its reduction"));
+        };
+        let extremum = matches!(
+            op,
+            radix_hir::HirReductionOp::Max | radix_hir::HirReductionOp::Min
+        );
+        if !matches!(
+            op,
+            radix_hir::HirReductionOp::Sum
+                | radix_hir::HirReductionOp::Max
+                | radix_hir::HirReductionOp::Min
+        ) || coordinates.is_empty()
+            || filum.is_some()
+        {
+            return Err(not_yet(
+                "tensor axis reduction outside the C grouped subset",
+            ));
+        }
+        let Some(group) = group else {
+            return Err(not_yet("tensor axis reduction without a group key"));
+        };
+        let kept = axis_key_positions(group, coordinates)?;
+        let Some(type_id) = expression.ty else {
+            return Err(unsupported("tensor axis reduction without a result type"));
+        };
+        let Ty::Tensor(out_elem) = classify(self.type_view(), type_id)? else {
+            return Err(not_yet("tensor axis reduction result outside a tensor"));
+        };
+        if out_elem == TensorElem::Bool {
+            return Err(not_yet("boolean tensor axis reduction cell"));
+        }
+        if tensor_shape_rank(self.types, type_id) != Some(kept.len()) {
+            return Err(not_yet(
+                "tensor axis reduction group without a matching result shape",
+            ));
+        }
+        let mut tensor = self.expr(source)?;
+        let Value::Tensor(src_elem) = tensor.value else {
+            return Err(unsupported(
+                "tensor axis reduction source outside tensor storage",
+            ));
+        };
+        if src_elem == TensorElem::Bool {
+            return Err(not_yet("boolean tensor axis reduction source"));
+        }
+        let identity = match (extremum, identity) {
+            (true, Some(identity)) => {
+                let mut operand = self.tensor_element(identity, out_elem)?;
+                let prelude = self.bind(&mut operand)?;
+                Some((prelude, operand.text))
+            }
+            (true, None) => {
+                return Err(not_yet("tensor axis extremum without an identity"));
+            }
+            (false, _) => None,
+        };
+        // The term: the element itself, or a body whose binder reads it. The
+        // semantic expansion carries a binding exactly when the authored mean
+        // or count needs one, so an unmatched pair stays a named refusal.
+        let term = match (binding, body) {
+            (None, None) => None,
+            (Some((binding_id, binding_name)), Some(term_body)) => {
+                let term = match (term_body.statements.as_slice(), term_body.expr.as_deref()) {
+                    ([], Some(term)) => term,
+                    ([statement], None) => match &statement.kind {
+                        radix_hir::HirStatementKind::Redde(Some(term)) => term,
+                        _ => return Err(not_yet("tensor axis term outside a single return")),
+                    },
+                    _ => return Err(not_yet("tensor axis term outside a single return")),
+                };
+                let Some(kind) = self.names.binding_kind(*binding_id) else {
+                    return Err(unsupported(
+                        "axis binder the name catalog does not classify",
+                    ));
+                };
+                let raw = self.names.resolve_symbol(*binding_name);
+                let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+                Some((name, *binding_id, term))
+            }
+            _ => return Err(not_yet("tensor axis reduction binding without a body")),
+        };
+        self.support.need(Helper::Tensor(out_elem.family()));
+        self.support.need(Helper::Tensor(src_elem.family()));
+        self.need_class(Ty::Tensor(out_elem));
+        self.support.need_ints();
+        let prelude = self.bind(&mut tensor)?;
+        let src = tensor.text.clone();
+        let src_marker = src_elem.marker();
+        let out_marker = out_elem.marker();
+        let shape_at = |axis: usize| format!("faber_tensor_{src_marker}_shape({src})[{axis}]");
+        // One integer local per source coordinate, claimed under the catalog's
+        // binding spelling. Reduction coordinates are synthetic per-node names,
+        // so claims never collide across sibling reductions.
+        let mut counters = Vec::with_capacity(coordinates.len());
+        for (def_id, name) in coordinates {
+            let Some(kind) = self.names.binding_kind(*def_id) else {
+                return Err(unsupported("coordinate the name catalog does not classify"));
+            };
+            let raw = self.names.resolve_symbol(*name);
+            let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
+            self.locals.insert(
+                *def_id,
+                Local {
+                    name: c_name.clone(),
+                    ty: Ty::Int,
+                    constant: None,
+                },
+            );
+            counters.push(c_name);
+        }
+        let out = format!("faber_o{}", self.temps);
+        self.temps += 1;
+        let lin = format!("faber_s{}", self.temps);
+        self.temps += 1;
+        let cell = format!("faber_c{}", self.temps);
+        self.temps += 1;
+        let release = u8::from(is_fresh_tensor(source));
+        let shape = if kept.is_empty() {
+            "NULL".to_owned()
+        } else {
+            format!(
+                "(int64_t[]){{{}}}",
+                kept.iter()
+                    .map(|&axis| shape_at(axis))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let mut text = format!("(__extension__ ({{ {prelude}");
+        let declared = self.declare(Ty::Tensor(out_elem), &out, false)?;
+        match &identity {
+            Some((identity_prelude, identity)) => text.push_str(&format!(
+                "{identity_prelude} {declared} = faber_tensor_{out_marker}_filled_shape({},{shape},{identity}); ",
+                kept.len(),
+            )),
+            None => text.push_str(&format!(
+                "{declared} = faber_tensor_{out_marker}_empty_shape({}, {shape}); ",
+                kept.len(),
+            )),
+        }
+        text.push_str(&format!("int64_t {lin} = 0; "));
+        for (axis, counter) in counters.iter().enumerate() {
+            text.push_str(&format!(
+                "for (int64_t {counter} = 0; {counter} < {}; ++{counter}) ",
+                shape_at(axis)
+            ));
+        }
+        text.push_str("{ ");
+        let element = format!("faber_tensor_{src_marker}_flat_at({src}, {lin})");
+        text.push_str(&cell_offset(&cell, &kept, &counters, &shape_at));
+        let term_operand = if let Some((name, binding_id, term)) = &term {
+            let binder = self.declare(src_elem.ty(), name, false)?;
+            text.push_str(&format!("{binder} = {element}; "));
+            let previous = self.locals.insert(
+                *binding_id,
+                Local {
+                    name: name.clone(),
+                    ty: src_elem.ty(),
+                    constant: None,
+                },
+            );
+            let lowered = self.expr(term);
+            match previous {
+                Some(previous) => self.locals.insert(*binding_id, previous),
+                None => self.locals.remove(binding_id),
+            };
+            lowered?
+        } else {
+            Operand::new(element, Value::from(src_elem.ty()))
+        };
+        let first_term = (0..coordinates.len())
+            .filter(|axis| !kept.contains(axis))
+            .map(|axis| format!("{} == 0", counters[axis]))
+            .collect::<Vec<_>>()
+            .join(" && ");
+        let first_term = if first_term.is_empty() {
+            "true".to_owned()
+        } else {
+            first_term
+        };
+        let fold = self.axis_fold(
+            op,
+            out_elem,
+            &term_operand,
+            &cur_read(&out, &cell),
+            &first_term,
+        )?;
+        text.push_str(&fold);
+        text.push_str(&format!("{lin}++; "));
+        text.push_str("} ");
+        text.push_str(&format!(
+            "if (({release}u) != 0u) {{ faber_tensor_{src_marker}_release(&{src}); }} {out}; }}))"
+        ));
+        Ok(Operand::new(text, Value::Tensor(out_elem)).with_effect(true))
+    }
+
+    /// Emit the fold of one term into the output cell: float sums add in the
+    /// cell's width, integer sums go through the checked helper and the cell's
+    /// store rule, integer extrema compare exactly, and float extrema follow the
+    /// runner's number-beats-NaN combine. A term outside the output family stays
+    /// a named refusal.
+    fn axis_fold(
+        &mut self,
+        op: &radix_hir::HirReductionOp,
+        out_elem: TensorElem,
+        term: &Operand,
+        cur: &str,
+        first_term: &str,
+    ) -> Result<String, CodegenError> {
+        let float_expect = match out_elem {
+            TensorElem::Float => Some(Value::Float),
+            TensorElem::Float32 => Some(Value::Float32),
+            _ => None,
+        };
+        if let Some(expected) = float_expect {
+            if term.value != expected {
+                return Err(not_yet("tensor axis term outside the float output cell"));
+            }
+        } else if !term.is_integer() {
+            return Err(not_yet("tensor axis term outside the integer output cell"));
+        }
+        let operator = match op {
+            radix_hir::HirReductionOp::Max => ">",
+            _ => "<",
+        };
+        Ok(match op {
+            radix_hir::HirReductionOp::Sum if float_expect == Some(Value::Float) => {
+                format!("{cur} = {cur} + ({}); ", term.text)
+            }
+            radix_hir::HirReductionOp::Sum => {
+                if float_expect.is_some() {
+                    format!(
+                        "{cur} = (float)(((double){cur}) + ((double)({}))); ",
+                        term.text
+                    )
+                } else {
+                    let sum = Operand::new(
+                        format!(
+                            "faber_add((faber_i128)({cur}), (faber_i128)({}))",
+                            term.text
+                        ),
+                        Value::Exact,
+                    );
+                    let stored = self.store_value(sum, out_elem.ty())?;
+                    if stored.value != Value::from(out_elem.ty()) {
+                        return Err(unsupported(
+                            "tensor axis sum stored without an element check",
+                        ));
+                    }
+                    format!("{cur} = {}; ", stored.text)
+                }
+            }
+            _ if float_expect.is_some() => format!(
+                "{cur} = (({first_term}) || (!isnan({}) && (isnan({cur}) || (({}) {operator} ({cur}))))) ? ({}) : ({cur}); ",
+                term.text, term.text, term.text,
+            ),
+            _ => format!(
+                "{cur} = ({})(((((faber_i128)({})) {operator} ((faber_i128)({cur}))) ? ({}) : ({cur}))); ",
+                out_elem.c_type(),
+                term.text,
+                term.text,
+            ),
+        })
+    }
+
     /// Lower `+ - ⊙ ⊘` between tensors, `· ` matrix product, and a scalar lifted over a
     /// tensor with `+ - * /`. Only float element families are admitted: their element math
     /// is plain IEEE with no per-element check, while an integer element would need the
@@ -1484,12 +1913,27 @@ fn tensor_byte_decode(elem: TensorElem, bits: &str) -> Option<String> {
 }
 
 /// The static rank of the tensor type, peeling aliases and access wrappers.
+/// A shape that is not an axis tuple is the bare kept extent of a synthesized
+/// rank-one result, as an axis reduction over all but one axis interns it.
 pub(crate) fn tensor_shape_rank(types: &radix_types::TypeTable, ty: TypeId) -> Option<usize> {
     let shape = tensor_shape_id(types, ty)?;
     match types.get_index(shape) {
         IndexExpr::Tuple(axes) => Some(axes.len()),
-        _ => None,
+        _ => Some(1),
     }
+}
+
+/// Whether every axis of the tensor's shape is a literal extent, after peeling.
+/// A shape that is not an axis tuple counts as not literal.
+fn tensor_shape_all_literal(types: &radix_types::TypeTable, ty: TypeId) -> bool {
+    let Some(shape) = tensor_shape_id(types, ty) else {
+        return false;
+    };
+    let IndexExpr::Tuple(axes) = types.get_index(shape) else {
+        return false;
+    };
+    axes.iter()
+        .all(|axis| matches!(types.get_index(*axis), IndexExpr::Literal(_)))
 }
 
 /// Find the declared tensor shape after transparent aliases and access wrappers.
@@ -1506,9 +1950,96 @@ pub(crate) fn tensor_shape_id(
     }
 }
 
+/// The list element family a tensor family copies into, for `planata` and display.
+/// A boolean tensor has no list carrier and stays a named refusal.
+fn tensor_list_elem(elem: TensorElem) -> Result<Elem, CodegenError> {
+    Ok(match elem {
+        TensorElem::Bool => return Err(not_yet("boolean tensor flatten has no list carrier")),
+        TensorElem::Int => Elem::Int,
+        TensorElem::Float => Elem::Float,
+        TensorElem::Float32 => Elem::Float32,
+        TensorElem::Sized(width) => Elem::Sized(width),
+        TensorElem::Modular(width) => Elem::Modular(width),
+        TensorElem::Bits(width) => Elem::Bits(width),
+    })
+}
+
+/// Map a grouped reduction key onto positions among the source coordinates.
+///
+/// The axis sugar keys each kept axis exactly once by its coordinate path; an
+/// `Array` keys several. Any other key shape, repeat, or unknown coordinate is
+/// a named refusal rather than an arbitrary bucket index.
+fn axis_key_positions(
+    group: &HirExpression,
+    coordinates: &[(DefId, Symbol)],
+) -> Result<Vec<usize>, CodegenError> {
+    let mut keys = Vec::new();
+    match &group.kind {
+        HirExpressionKind::Path(def_id) => keys.push(*def_id),
+        HirExpressionKind::Array(elements) => {
+            for element in elements {
+                let HirArrayElement::Expr(element) = element else {
+                    return Err(not_yet("tensor axis reduction spread key"));
+                };
+                let HirExpressionKind::Path(def_id) = &element.kind else {
+                    return Err(not_yet(
+                        "tensor axis reduction key outside a coordinate path",
+                    ));
+                };
+                keys.push(*def_id);
+            }
+        }
+        _ => {
+            return Err(not_yet(
+                "tensor axis reduction key outside a coordinate path",
+            ));
+        }
+    }
+    let mut kept = Vec::with_capacity(keys.len());
+    for key in keys {
+        let position = coordinates
+            .iter()
+            .position(|(def_id, _)| *def_id == key)
+            .ok_or_else(|| not_yet("tensor axis reduction key without a source coordinate"))?;
+        if kept.contains(&position) {
+            return Err(not_yet("tensor axis reduction key repeating a coordinate"));
+        }
+        kept.push(position);
+    }
+    Ok(kept)
+}
+
+/// The current output-cell read for a fold, addressed by the offset counter.
+fn cur_read(out: &str, cell: &str) -> String {
+    format!("{out}.storage->data[{cell}]")
+}
+
+/// The output-cell offset text: row-major over the kept coordinate counters.
+fn cell_offset(
+    cell: &str,
+    kept: &[usize],
+    counters: &[String],
+    shape_at: &impl Fn(usize) -> String,
+) -> String {
+    let mut text = String::new();
+    match kept.first() {
+        Some(&first) => text.push_str(&format!("int64_t {cell} = {}; ", counters[first])),
+        None => text.push_str(&format!("int64_t {cell} = 0; ")),
+    }
+    for &axis in kept.iter().skip(1) {
+        text.push_str(&format!(
+            "{cell} = {cell} * {} + {}; ",
+            shape_at(axis),
+            counters[axis]
+        ));
+    }
+    text
+}
+
 /// Whether an expression yields a tensor nobody else holds: the direct result of tensor
-/// arithmetic, which allocates its own storage. A path, call or field read may alias a
-/// stored tensor, so those are never released by the operation that reads them.
+/// arithmetic or a grouped axis reduction, which allocate their own storage. A path, call
+/// or field read may alias a stored tensor, so those are never released by the operation
+/// that reads them.
 pub(crate) fn is_fresh_tensor(expr: &HirExpression) -> bool {
     matches!(
         &expr.kind,
@@ -1522,6 +2053,10 @@ pub(crate) fn is_fresh_tensor(expr: &HirExpression) -> bool {
                 | HirBinOp::HadamardDiv
                 | HirBinOp::Dot,
             ..
-        )
+        ) | HirExpressionKind::Reduction {
+            group: Some(_),
+            filum: None,
+            ..
+        }
     )
 }
