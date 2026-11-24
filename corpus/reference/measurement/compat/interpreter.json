@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 529,
-    "analyzable": 607
+    "capable": 527,
+    "analyzable": 605
   },
   "terms": [
     {
@@ -356,12 +356,6 @@
       "rule": "keyword",
       "capable": 15,
       "analyzable": 17
-    },
-    {
-      "term": "futura",
-      "rule": "annotation",
-      "capable": 2,
-      "analyzable": 2
     },
     {
       "term": "futurum",

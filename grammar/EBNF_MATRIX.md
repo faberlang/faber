@@ -33,23 +33,23 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| rust | 593 | 593 | 100% |
-| go | 529 | 593 | 89% |
-| ts | 593 | 593 | 100% |
-| faber | 602 | 602 | 100% |
+| rust | 600 | 600 | 100% |
+| go | 533 | 600 | 89% |
+| ts | 600 | 600 | 100% |
+| faber | 600 | 600 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 553 | 598 | 92% |
-| wasm-text | 477 | 598 | 80% |
-| wasm | 474 | 598 | 79% |
-| metal-text | 6 | 598 | 1% |
-| wgsl-text | 5 | 598 | 1% |
-| sexp-struct | 557 | 598 | 93% |
-| sexp | 553 | 598 | 92% |
-| interpreter | 529 | 607 | 87% |
+| llvm-text | 561 | 605 | 93% |
+| wasm-text | 497 | 605 | 82% |
+| wasm | 497 | 605 | 82% |
+| metal-text | 10 | 605 | 2% |
+| wgsl-text | 5 | 605 | 1% |
+| sexp-struct | 568 | 605 | 94% |
+| sexp | 562 | 605 | 93% |
+| interpreter | 527 | 605 | 87% |
 
 ## Keywords — application lane
 
@@ -197,10 +197,13 @@ pages of the documentation site.
 | <a id="modulus-u64"></a>`modulus<u64>` | ✓ | ✕ | ✓ | ✓ |
 | <a id="modulus-u8"></a>`modulus<u8>` | ✓ | ✕ | ✓ | ✓ |
 | <a id="non-est"></a>`non est` | ✓ | ✓ | ✓ | ✓ |
+| <a id="saturating-w-0-rows"></a>`saturating<W, 0 ‥ ROWS>` | ✓ | ✕ | ✓ | ✓ |
 | <a id="saturating-w-lo-hi"></a>`saturating<W, lo ‥ hi>` | ✓ | ✓ | ✓ | ✓ |
+| <a id="trapping-w-0-rows"></a>`trapping<W, 0 ‥ ROWS>` | ✓ | ✕ | ✓ | ✓ |
 | <a id="trapping-w-lo-hi"></a>`trapping<W, lo ‥ hi>` | ✓ | ✓ | ✓ | ✓ |
 | <a id="vel"></a>`vel` | ✓ | ✓ | ✓ | ✓ |
 | <a id="whole-width-range"></a>`whole-width range` | ✓ | ✕ | ✓ | ✓ |
+| <a id="wrapping-w-0-rows"></a>`wrapping<W, 0 ‥ ROWS>` | ✓ | ✕ | ✓ | ✓ |
 | <a id="wrapping-w-lo-hi"></a>`wrapping<W, lo ‥ hi>` | ✓ | ✕ | ✓ | ✓ |
 | <a id=""></a>`§` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`¬` | ✓ | ✓ | ✓ | ✓ |
@@ -233,9 +236,6 @@ pages of the documentation site.
 | <a id=""></a>`⊥` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊻` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`✓` | ✓ | ✓ | ✓ | ✓ |
-| <a id="saturating-w-0-rows"></a>`saturating<W, 0 ‥ ROWS>` | — | — | — | ✓ |
-| <a id="trapping-w-0-rows"></a>`trapping<W, 0 ‥ ROWS>` | — | — | — | ✓ |
-| <a id="wrapping-w-0-rows"></a>`wrapping<W, 0 ‥ ROWS>` | — | — | — | ✓ |
 
 ## Keywords — systems lane
 
@@ -244,7 +244,7 @@ pages of the documentation site.
 | term | llvm-text | wasm-text | wasm | metal-text | wgsl-text | sexp-struct | sexp | interpreter |
 |---|---|---|---|---|---|---|---|---|
 | <a id="ab"></a>`ab` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="ad"></a>`ad` | ◐ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="ad"></a>`ad` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="adfirma"></a>`adfirma` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="ante"></a>`ante` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="argumenta"></a>`argumenta` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -268,15 +268,15 @@ pages of the documentation site.
 | <a id="errata"></a>`errata` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
 | <a id="erratur"></a>`erratur` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="est"></a>`est` | ✓ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ✓ |
-| <a id="ex"></a>`ex` | ✓ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ✓ |
+| <a id="ex"></a>`ex` | ◐ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ✓ |
 | <a id="exitus"></a>`exitus` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fac"></a>`fac` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="falsum"></a>`falsum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="fient"></a>`fient` | ✕ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="fient"></a>`fient` | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fiet"></a>`fiet` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="figendum"></a>`figendum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="finge"></a>`finge` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="fiunt"></a>`fiunt` | ◐ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="fiunt"></a>`fiunt` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fixum"></a>`fixum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fractus"></a>`fractus` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fragilis"></a>`fragilis` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
@@ -344,7 +344,7 @@ pages of the documentation site.
 | <a id="solum-in"></a>`solum_in` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
 | <a id="sparge"></a>`sparge` | ✓ | ✓ | ✓ | ✕ | ✕ | ◐ | ◐ | ✓ |
 | <a id="sponte"></a>`sponte` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
-| <a id="tabula"></a>`tabula` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
+| <a id="tabula"></a>`tabula` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="tacebit"></a>`tacebit` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="tacet"></a>`tacet` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="tag"></a>`tag` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✕ |
@@ -377,20 +377,23 @@ pages of the documentation site.
 | <a id="aut"></a>`aut` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="ergo"></a>`ergo` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="et"></a>`et` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="list-t-size-lo-hi"></a>`list<T, size lo ‥ hi>` | ◐ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ◐ |
+| <a id="list-t-size-lo-hi"></a>`list<T, size lo ‥ hi>` | ✓ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ◐ |
 | <a id="modulus-u16"></a>`modulus<u16>` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="modulus-u32"></a>`modulus<u32>` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="modulus-u64"></a>`modulus<u64>` | ✓ | ✓ | ✓ | ◐ | ✕ | ✓ | ✓ | ✓ |
 | <a id="modulus-u8"></a>`modulus<u8>` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="non-est"></a>`non est` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="saturating-w-0-rows"></a>`saturating<W, 0 ‥ ROWS>` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="saturating-w-lo-hi"></a>`saturating<W, lo ‥ hi>` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |
+| <a id="trapping-w-0-rows"></a>`trapping<W, 0 ‥ ROWS>` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="trapping-w-lo-hi"></a>`trapping<W, lo ‥ hi>` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ◐ |
 | <a id="vel"></a>`vel` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="whole-width-range"></a>`whole-width range` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="wrapping-w-0-rows"></a>`wrapping<W, 0 ‥ ROWS>` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="wrapping-w-lo-hi"></a>`wrapping<W, lo ‥ hi>` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |
 | <a id=""></a>`§` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`¬` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id=""></a>`·` | ✓ | ◐ | ◐ | ○ | ○ | ✓ | ✓ | ✓ |
+| <a id=""></a>`·` | ✓ | ✓ | ✓ | ○ | ○ | ✓ | ✓ | ✓ |
 | <a id=""></a>`×` | ✓ | ✓ | ✓ | ○ | ○ | ✓ | ✓ | ✓ |
 | <a id=""></a>`‥` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`…` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -412,16 +415,13 @@ pages of the documentation site.
 | <a id=""></a>`≥` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊗` | ✓ | ✓ | ✓ | ○ | ○ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊘` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id=""></a>`⊙` | ✓ | ✕ | ✕ | ○ | ○ | ✓ | ✓ | ✓ |
+| <a id=""></a>`⊙` | ✓ | ✓ | ✓ | ○ | ○ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊚` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊛` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊜` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊥` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊻` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`✓` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="saturating-w-0-rows"></a>`saturating<W, 0 ‥ ROWS>` | — | — | — | — | — | — | — | ✓ |
-| <a id="trapping-w-0-rows"></a>`trapping<W, 0 ‥ ROWS>` | — | — | — | — | — | — | — | ✓ |
-| <a id="wrapping-w-0-rows"></a>`wrapping<W, 0 ‥ ROWS>` | — | — | — | — | — | — | — | ✓ |
 
 ## Types, intrinsics & meta
 

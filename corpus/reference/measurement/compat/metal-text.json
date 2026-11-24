@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 6,
-    "analyzable": 598
+    "capable": 10,
+    "analyzable": 605
   },
   "terms": [
     {
@@ -229,7 +229,7 @@
       "term": "ergo",
       "rule": "operator-group",
       "capable": 0,
-      "analyzable": 2
+      "analyzable": 3
     },
     {
       "term": "errata",
@@ -247,7 +247,7 @@
       "term": "est",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 3
+      "analyzable": 6
     },
     {
       "term": "et",
@@ -306,7 +306,7 @@
     {
       "term": "filum",
       "rule": "concept",
-      "capable": 0,
+      "capable": 1,
       "analyzable": 1
     },
     {
@@ -356,12 +356,6 @@
       "rule": "keyword",
       "capable": 0,
       "analyzable": 17
-    },
-    {
-      "term": "futura",
-      "rule": "annotation",
-      "capable": 0,
-      "analyzable": 2
     },
     {
       "term": "futurum",
@@ -475,7 +469,7 @@
       "term": "itera",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 28
+      "analyzable": 29
     },
     {
       "term": "iuncta",
@@ -751,7 +745,7 @@
       "term": "ratio",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 1
+      "analyzable": 2
     },
     {
       "term": "redde",
@@ -794,6 +788,12 @@
       "rule": "keyword",
       "capable": 0,
       "analyzable": 4
+    },
+    {
+      "term": "saturating<W, 0 ‥ ROWS>",
+      "rule": "operator-group",
+      "capable": 0,
+      "analyzable": 1
     },
     {
       "term": "saturating<W, lo ‥ hi>",
@@ -876,7 +876,7 @@
     {
       "term": "summa",
       "rule": "concept",
-      "capable": 0,
+      "capable": 3,
       "analyzable": 11
     },
     {
@@ -930,6 +930,12 @@
     {
       "term": "trapped",
       "rule": "type",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "trapping<W, 0 ‥ ROWS>",
+      "rule": "operator-group",
       "capable": 0,
       "analyzable": 1
     },
@@ -1019,6 +1025,12 @@
     },
     {
       "term": "whole-width range",
+      "rule": "operator-group",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
+      "term": "wrapping<W, 0 ‥ ROWS>",
       "rule": "operator-group",
       "capable": 0,
       "analyzable": 1

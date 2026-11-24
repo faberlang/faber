@@ -35,6 +35,10 @@ use std::process::ExitCode;
 const COLUMNS: [&str; 2] = ["faber", "interpreter"];
 
 fn main() -> ExitCode {
+    // The exempla carry build-time `praefixum` sites; the matrix harness folds
+    // them through the linked Cranelift JIT, so measure them the same way
+    // instead of refusing them as `praefixum_unsupported`.
+    faber_cli::package::register_clif_runtime();
     let columns: Vec<String> = std::env::args().skip(1).collect();
     if columns.is_empty()
         || columns

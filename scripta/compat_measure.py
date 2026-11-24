@@ -57,7 +57,7 @@ MEASURE_LOG_ENV = "COMPAT_MEASURE_LOG"
 # include them, so the command names them explicitly.
 MEASURE_CMD = [
     "cargo", "run", "-q", "-p", "radix", "--example", "compat_measure",
-    "--features", "interpreter,mir-coverage", "--",
+    "--features", "interpreter,mir-coverage,mir-clif", "--",
 ]
 
 VERDICTS = {"capable", "gap", "n/a", "no-hir"}

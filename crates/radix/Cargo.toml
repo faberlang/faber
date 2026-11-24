@@ -17,6 +17,12 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm")
 radix-module = { path = "../radix-module", default-features = false }
 radix-program = { path = "../radix-program", default-features = false }
 
+[dev-dependencies]
+# The compat measurement example registers the linked CLIF runtime so build-time
+# `praefixum` sites evaluate exactly as they do under the product CLI; the
+# matrix harness takes the same runtime from this crate.
+faber = { path = "../faber", default-features = false, features = ["run", "hir-rust", "hir-faber"] }
+
 [features]
 default = ["mir-clif"]
 full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "interpreter"]

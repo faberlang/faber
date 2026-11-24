@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 477,
-    "analyzable": 598
+    "capable": 497,
+    "analyzable": 605
   },
   "terms": [
     {
@@ -72,7 +72,7 @@
     {
       "term": "ad",
       "rule": "keyword",
-      "capable": 0,
+      "capable": 3,
       "analyzable": 7
     },
     {
@@ -228,8 +228,8 @@
     {
       "term": "ergo",
       "rule": "operator-group",
-      "capable": 2,
-      "analyzable": 2
+      "capable": 3,
+      "analyzable": 3
     },
     {
       "term": "errata",
@@ -246,8 +246,8 @@
     {
       "term": "est",
       "rule": "keyword",
-      "capable": 1,
-      "analyzable": 3
+      "capable": 4,
+      "analyzable": 6
     },
     {
       "term": "et",
@@ -288,7 +288,7 @@
     {
       "term": "fient",
       "rule": "keyword",
-      "capable": 1,
+      "capable": 0,
       "analyzable": 1
     },
     {
@@ -324,7 +324,7 @@
     {
       "term": "fiunt",
       "rule": "keyword",
-      "capable": 2,
+      "capable": 1,
       "analyzable": 2
     },
     {
@@ -356,12 +356,6 @@
       "rule": "keyword",
       "capable": 14,
       "analyzable": 17
-    },
-    {
-      "term": "futura",
-      "rule": "annotation",
-      "capable": 2,
-      "analyzable": 2
     },
     {
       "term": "futurum",
@@ -474,8 +468,8 @@
     {
       "term": "itera",
       "rule": "keyword",
-      "capable": 26,
-      "analyzable": 28
+      "capable": 28,
+      "analyzable": 29
     },
     {
       "term": "iuncta",
@@ -522,7 +516,7 @@
     {
       "term": "matrix",
       "rule": "type",
-      "capable": 2,
+      "capable": 7,
       "analyzable": 7
     },
     {
@@ -750,8 +744,8 @@
     {
       "term": "ratio",
       "rule": "keyword",
-      "capable": 1,
-      "analyzable": 1
+      "capable": 2,
+      "analyzable": 2
     },
     {
       "term": "redde",
@@ -794,6 +788,12 @@
       "rule": "keyword",
       "capable": 4,
       "analyzable": 4
+    },
+    {
+      "term": "saturating<W, 0 ‥ ROWS>",
+      "rule": "operator-group",
+      "capable": 0,
+      "analyzable": 1
     },
     {
       "term": "saturating<W, lo ‥ hi>",
@@ -876,7 +876,7 @@
     {
       "term": "summa",
       "rule": "concept",
-      "capable": 7,
+      "capable": 8,
       "analyzable": 11
     },
     {
@@ -931,6 +931,12 @@
       "term": "trapped",
       "rule": "type",
       "capable": 1,
+      "analyzable": 1
+    },
+    {
+      "term": "trapping<W, 0 ‥ ROWS>",
+      "rule": "operator-group",
+      "capable": 0,
       "analyzable": 1
     },
     {
@@ -990,7 +996,7 @@
     {
       "term": "vector",
       "rule": "type",
-      "capable": 15,
+      "capable": 17,
       "analyzable": 17
     },
     {
@@ -1024,6 +1030,12 @@
       "analyzable": 1
     },
     {
+      "term": "wrapping<W, 0 ‥ ROWS>",
+      "rule": "operator-group",
+      "capable": 0,
+      "analyzable": 1
+    },
+    {
       "term": "wrapping<W, lo ‥ hi>",
       "rule": "operator-group",
       "capable": 0,
@@ -1044,7 +1056,7 @@
     {
       "term": "·",
       "rule": "operator-group",
-      "capable": 1,
+      "capable": 2,
       "analyzable": 2
     },
     {
@@ -1098,7 +1110,7 @@
     {
       "term": "↦",
       "rule": "operator-group",
-      "capable": 21,
+      "capable": 25,
       "analyzable": 46
     },
     {
@@ -1206,7 +1218,7 @@
     {
       "term": "⊙",
       "rule": "operator-group",
-      "capable": 0,
+      "capable": 1,
       "analyzable": 1
     },
     {
