@@ -125,32 +125,61 @@ pub(crate) fn generate_ts_project_files(
             } else {
                 None
             };
-        let code = match radix::module::codegen::generate_from_analyzed_with_worker_count(
-            TS_TARGET,
-            &unit.analysis,
-            &surface,
-            mode,
-            Some(&module_name),
-            worker_count,
-        ) {
-            Ok(Output::TypeScript(output)) => output.code,
-            Ok(_) => {
-                return Err(vec![
-                    crate::package_diagnostic_error(
-                        "TypeScript package codegen returned a non-TypeScript output",
-                    )
-                    .with_file(unit.path.display().to_string())
-                    .with_arg("issue", "package_ts_codegen_failed"),
-                ]);
-            }
-            Err(err) => {
-                let mut diag = crate::package_diagnostic_error(err.message)
-                    .with_file(unit.path.display().to_string())
-                    .with_arg("issue", "package_ts_codegen_failed");
-                for arg in err.args {
-                    diag = diag.with_arg(arg.name, arg.value);
+        // The CLI-aware entry carries `@ cli` parsing, help and exits; the
+        // ordinary analyzed route would emit its args local uninitialized.
+        let cli_entry = if is_entry {
+            unit.analysis.cli_program.as_ref()
+        } else {
+            None
+        };
+        let code = if let Some(program) = cli_entry {
+            match radix::module::codegen::generate_ts_cli(
+                &unit.analysis.hir,
+                &unit.analysis.types,
+                &unit.analysis.interner,
+                program,
+                &unit.analysis.display_tokens,
+                worker_count,
+            ) {
+                Ok(output) => output.code,
+                Err(err) => {
+                    let mut diag = crate::package_diagnostic_error(err.message)
+                        .with_file(unit.path.display().to_string())
+                        .with_arg("issue", "package_ts_codegen_failed");
+                    for arg in err.args {
+                        diag = diag.with_arg(arg.name, arg.value);
+                    }
+                    return Err(vec![diag]);
                 }
-                return Err(vec![diag]);
+            }
+        } else {
+            match radix::module::codegen::generate_from_analyzed_with_worker_count(
+                TS_TARGET,
+                &unit.analysis,
+                &surface,
+                mode,
+                Some(&module_name),
+                worker_count,
+            ) {
+                Ok(Output::TypeScript(output)) => output.code,
+                Ok(_) => {
+                    return Err(vec![
+                        crate::package_diagnostic_error(
+                            "TypeScript package codegen returned a non-TypeScript output",
+                        )
+                        .with_file(unit.path.display().to_string())
+                        .with_arg("issue", "package_ts_codegen_failed"),
+                    ]);
+                }
+                Err(err) => {
+                    let mut diag = crate::package_diagnostic_error(err.message)
+                        .with_file(unit.path.display().to_string())
+                        .with_arg("issue", "package_ts_codegen_failed");
+                    for arg in err.args {
+                        diag = diag.with_arg(arg.name, arg.value);
+                    }
+                    return Err(vec![diag]);
+                }
             }
         };
         let relative = unit

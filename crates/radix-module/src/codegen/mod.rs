@@ -2116,8 +2116,8 @@ pub fn generate_go_cli(
 /// HIR, semantic types, interner, and CLI model must be from the same successfully
 /// analyzed/qualified program. The CLI model is converted to the neutral emitter
 /// form and unavailable declarations are removed. Unlike analyzed dispatch, this
-/// entry does not install imported facts or an explicit display-token override.
-/// It returns source only and does not invoke the target runtime.
+/// entry does not install imported facts. Locale-selected display tokens are set
+/// explicitly by the caller. It returns source only and does not invoke the target runtime.
 ///
 /// # Errors
 ///
@@ -2130,6 +2130,7 @@ pub fn generate_ts_cli(
     #[cfg_attr(not(feature = "hir-ts"), allow(unused_variables))] types: &TypeTable,
     #[cfg_attr(not(feature = "hir-ts"), allow(unused_variables))] interner: &Interner,
     #[cfg_attr(not(feature = "hir-ts"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
+    #[allow(unused_variables)] display_tokens: &radix_codegen_shared::names::DisplayTokens,
     #[allow(unused_variables)] host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::TypeScriptOutput, CodegenError> {
     #[cfg(feature = "hir-ts")]
@@ -2140,6 +2141,7 @@ pub fn generate_ts_cli(
         let ir = cli_ir::to_cli_ir(cli_program);
         let hir = hir.without_unavailable_declarations(interner);
         let mut generator = ts::TsCodegen::new(&hir, types, interner);
+        generator.set_display_tokens(display_tokens.clone());
         if let Some(count) = host_worker_count {
             generator.set_host_worker_count(count);
         }
@@ -2157,8 +2159,8 @@ pub fn generate_ts_cli(
 /// HIR, semantic types, interner, and CLI model must be from the same successfully
 /// analyzed/qualified program. The CLI model is converted to the neutral emitter
 /// form and unavailable declarations are removed. Unlike analyzed dispatch, this
-/// entry does not install imported facts or an explicit display-token override.
-/// It returns source only and does not invoke the target runtime.
+/// entry does not install imported facts. Locale-selected display tokens are set
+/// explicitly by the caller. It returns source only and does not invoke the target runtime.
 ///
 /// # Errors
 ///
