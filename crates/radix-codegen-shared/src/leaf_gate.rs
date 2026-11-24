@@ -21,7 +21,7 @@ use radix_target::{Leaf, Target};
 const ISSUE: &str = "leaf_unsupported_on_target";
 const SERVER_ROUTE_ISSUE: &str = "network_server_route_refused_by_policy";
 
-/// Routes whose server-side accept or response loop is intentionally refused on TypeScript.
+/// Listener and server-response routes intentionally refused on TypeScript.
 fn is_typescript_server_route(route: &str) -> bool {
     matches!(
         route,
@@ -29,6 +29,7 @@ fn is_typescript_server_route(route: &str) -> bool {
             | "caelum:auscultabit"
             | "caelum:accipe"
             | "caelum:accipiet"
+            | "caelum:portus"
             | "http:listen"
             | "http:listen_tls"
             | "http:accept"

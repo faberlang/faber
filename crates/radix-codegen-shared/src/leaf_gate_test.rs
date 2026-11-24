@@ -5,9 +5,6 @@ use super::*;
 use radix_hir::{HirBlock, HirId, HirStatement, HirStatementKind};
 use radix_lexer::{Interner, Span};
 
-/// The refusal issue the shared gate raises, with the constructors' `_not_yet` suffix.
-const ISSUE_NOT_YET: &str = "leaf_unsupported_on_target_not_yet";
-
 fn ad_module(interner: &mut Interner, route: &str) -> HirModule {
     let route = interner.intern(route);
     let expression = HirExpression {
@@ -86,7 +83,7 @@ fn wasm_rejects_fs_by_name() {
 }
 
 #[test]
-fn typescript_admits_fs_clock_entropy_and_process_routes() {
+fn typescript_admits_fs_stdio_clock_entropy_process_and_tcp_routes() {
     let mut interner = Interner::new();
     for route in [
         "solum:lege",
@@ -94,6 +91,15 @@ fn typescript_admits_fs_clock_entropy_and_process_routes() {
         "tempus:nunc",
         "tempus:dormiet",
         "aleator:uuid",
+        "caelum:necte",
+        "caelum:nectet",
+        "caelum:hauri",
+        "caelum:hauriet",
+        "caelum:funde",
+        "caelum:fundet",
+        "caelum:claude",
+        "caelum:remotus",
+        "caelum:locus",
         "processus:lege",
         "processus:genera",
         "processus:exspecta",
@@ -107,29 +113,25 @@ fn typescript_admits_fs_clock_entropy_and_process_routes() {
 }
 
 #[test]
-fn typescript_still_rejects_tcp_by_name() {
+fn typescript_tcp_client_aliases_pass_the_same_route_guard() {
     let mut interner = Interner::new();
-    let module = ad_module(&mut interner, "caelum:necte");
-    let routes = routes_of(&module, &interner);
-    let error = reject_unsupported_leaf(&routes, Target::HirTypeScript)
-        .expect_err("ts refuses the tcp family");
-    assert_eq!(issue_of(&error), Some(ISSUE_NOT_YET));
-    assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "leaf" && arg.value == "tcp")
-    );
+    for route in ["caelum:nectet", "caelum:hauriet", "caelum:fundet"] {
+        let module = ad_module(&mut interner, route);
+        let routes = routes_of(&module, &interner);
+        reject_unsupported_leaf(&routes, Target::HirTypeScript)
+            .unwrap_or_else(|error| panic!("{route} must be admitted: {error:?}"));
+    }
 }
 
 #[test]
-fn typescript_names_server_route_refusals_and_keeps_client_family_guard() {
+fn typescript_names_server_route_refusals_and_admits_client_routes() {
     let mut interner = Interner::new();
     for route in [
         "caelum:ausculta",
         "caelum:auscultabit",
         "caelum:accipe",
         "caelum:accipiet",
+        "caelum:portus",
         "http:listen",
         "http:listen_tls",
         "http:accept",
@@ -161,13 +163,11 @@ fn typescript_names_server_route_refusals_and_keeps_client_family_guard() {
     reject_unsupported_leaf(&tcp_server, Target::HirRust)
         .expect("Rust keeps its declared TCP server route");
 
-    // A neighboring client operation remains governed by whole-family admission until
-    // its worker-backed implementation is complete.
+    // The TCP client route is admitted now that each client operation has a handler.
     let module = ad_module(&mut interner, "caelum:necte");
     let routes = routes_of(&module, &interner);
-    let error = reject_unsupported_leaf(&routes, Target::HirTypeScript)
-        .expect_err("the TCP client family is not yet admitted");
-    assert_eq!(issue_of(&error), Some(ISSUE_NOT_YET));
+    reject_unsupported_leaf(&routes, Target::HirTypeScript)
+        .expect("the TCP client family is implemented");
 }
 
 #[test]

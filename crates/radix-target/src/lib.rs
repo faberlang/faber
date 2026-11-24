@@ -686,6 +686,7 @@ impl Target {
                 Leaf::Clock,
                 Leaf::Entropy,
                 Leaf::Process,
+                Leaf::Tcp,
             ],
             Target::MirWasm => &[Leaf::Stdio],
             Target::MirClif => &[
