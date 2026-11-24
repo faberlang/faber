@@ -2519,12 +2519,7 @@ fn clamp_range(start: i64, end: i64, length: usize) -> (usize, usize) {
 /// the character window is the byte window; other text scans scalar boundaries
 /// directly (the MIR runner's `slice_text_by_characters` semantics), keeping
 /// temporary space constant regardless of input length.
-fn slice_text_characters(bytes: &[u8], start: i64, end: i64) -> String {
-    if bytes.is_ascii() {
-        let (start, end) = clamp_range(start, end, bytes.len());
-        return String::from_utf8_lossy(&bytes[start..end]).into_owned();
-    }
-    let text = text_str(bytes);
+fn char_window_bytes(text: &str, start: i64, end: i64) -> (usize, usize) {
     let start = usize::try_from(start.min(end)).unwrap_or(0);
     let end = usize::try_from(end).unwrap_or(0);
     // End-of-input is both a valid UTF-8 boundary and the clamp for an
@@ -2541,7 +2536,38 @@ fn slice_text_characters(bytes: &[u8], start: i64, end: i64) -> String {
             break;
         }
     }
-    text[start_byte.min(end_byte)..end_byte].to_owned()
+    (start_byte.min(end_byte), end_byte)
+}
+
+fn slice_text_characters(bytes: &[u8], start: i64, end: i64) -> String {
+    if bytes.is_ascii() {
+        let (start, end) = clamp_range(start, end, bytes.len());
+        return String::from_utf8_lossy(&bytes[start..end]).into_owned();
+    }
+    let text = text_str(bytes);
+    let (start_byte, end_byte) = char_window_bytes(&text, start, end);
+    text[start_byte..end_byte].to_owned()
+}
+
+/// The bytes a text slice selects, borrowed from the source text when the
+/// window is exact.
+///
+/// WHY: the slice result is written into the arena right after this scan, so
+/// staging it through an owned `String` allocated on the heap and copied the
+/// bytes a second time. ASCII bytes are scalars one-to-one and a valid UTF-8
+/// window scanned on scalar boundaries is exact, so only text that is not
+/// valid UTF-8 (the defensive path; text handles are well-formed) still goes
+/// through the lossy owned form.
+fn slice_text_byte_window(bytes: &[u8], start: i64, end: i64) -> std::borrow::Cow<'_, [u8]> {
+    if bytes.is_ascii() {
+        let (start, end) = clamp_range(start, end, bytes.len());
+        return std::borrow::Cow::Borrowed(&bytes[start..end]);
+    }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        let (start_byte, end_byte) = char_window_bytes(text, start, end);
+        return std::borrow::Cow::Borrowed(&bytes[start_byte..end_byte]);
+    }
+    std::borrow::Cow::Owned(slice_text_characters(bytes, start, end).into_bytes())
 }
 
 /// A new list of the clamped range `start..end`.
@@ -2573,8 +2599,8 @@ pub unsafe extern "C" fn __faber_clif_v1_text_slice(
     start: i64,
     end: i64,
 ) -> *const u8 {
-    let sliced = slice_text_characters(unsafe { text_bytes(handle) }, start, end);
-    text_new(arena, sliced.as_bytes())
+    let sliced = slice_text_byte_window(unsafe { text_bytes(handle) }, start, end);
+    text_new(arena, &sliced)
 }
 
 /// A new list: 0 take, 1 take-last, 2 drop-first, by count.
