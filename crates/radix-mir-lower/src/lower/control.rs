@@ -280,8 +280,8 @@ struct FilumTermFunction<'a> {
 /// The counter carrier comes from typed body uses or bound/step types; `mutable`
 /// changes binder storage, not the hidden counter's progression.
 struct RangeIteraLowering<'a> {
-    binding: DefId,
-    name: Symbol,
+    binding: Option<DefId>,
+    name: Option<Symbol>,
     /// Copy the counter into a body-local binder so assignment cannot steer the loop.
     mutable: bool,
     start: &'a HirExpression,
@@ -291,7 +291,9 @@ struct RangeIteraLowering<'a> {
     /// An optional reduction identity evaluated after the authored bounds and stride.
     identity: Option<&'a HirExpression>,
     kind: HirRangeKind,
-    body: &'a HirBlock,
+    body: Option<&'a HirBlock>,
+    /// Fold each counter value directly when the reduction has no authored term body.
+    fold_counter: bool,
     span: Span,
 }
 
@@ -657,15 +659,16 @@ impl FunctionBuilder<'_> {
             HirIteraMode::Ab => {
                 if let HirExpressionKind::Intervallum { start, end, step, kind } = &iter.kind {
                     self.lower_range_itera(&RangeIteraLowering {
-                        binding,
-                        name,
+                        binding: Some(binding),
+                        name: Some(name),
                         mutable,
                         start,
                         end,
                         step: step.as_deref(),
                         identity: None,
                         kind: *kind,
-                        body,
+                        body: Some(body),
+                        fold_counter: false,
                         span: expr.span,
                     })?;
                 } else {

@@ -19,8 +19,8 @@ related = ["reduce", "range", "for"]
 #     range walks, exactly the values `for range a ‥ b let k` takes (half-open
 #     `‥`, inclusive `…`, and a range walks down when its end is below its
 #     start), and the term body's `return` folds into the result
-#   • the term body is required: a range supplies positions, not data, so the
-#     term builds the value from them (often by reading tensors at `k`)
+#   • without a term body, sum, product, max and min fold the range values;
+#     other operators and custom terms use a binder body (often reading tensors at `k`)
 #   • sum, product, count, all, any, max and min are admitted; an empty range
 #     gives the operator's identity, and max and min produce `none`
 #   • max and min replace an initial NaN with the following numeric term
@@ -40,7 +40,7 @@ related = ["reduce", "range", "for"]
 #   • `at [i]` on a range — declined (reducta_range_source_apud): the binder
 #     is already the position
 #   • `per`, `thread`, argmax, argmin or first on a range — declined by name
-#   • no term body — declined (reducta_range_source_requires_body)
+#   • count, all and any without a predicate body — declined (reducta_range_source_requires_body)
 #
 # See also: reducta-range-optional-en, reducta-range-kernel-en, reducta-ops-en,
 #           for range

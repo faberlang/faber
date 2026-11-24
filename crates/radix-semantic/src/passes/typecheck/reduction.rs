@@ -1141,8 +1141,8 @@ pub(super) fn check_reduction_expr(
 ///
 /// The binder walks the range as a `for range` binder does, with the same type and the same
 /// interval facts, so a body indexing a tensor by `k` is proved by the range's bounds. The
-/// term body is required: a range's values are positions, not data, and every useful range
-/// reduction builds its term from them.
+/// Numeric ranges can be folded directly when no term body is written; an authored body instead
+/// receives the range value as its binder and yields the term.
 ///
 /// A range has no coordinates, no buckets and no lanes, so `at`, `per` and `thread` are
 /// refused by name. The positional operators (`argmax`, `argmin`, `first`) are refused too:
@@ -1183,28 +1183,44 @@ fn check_range_reduction_expr(
     ) {
         refuse(checker, "reducta_range_source_positional");
     }
-    let (Some(binding), Some(body)) = (binding, body) else {
-        refuse(checker, "reducta_range_source_requires_body");
-        return checker.error_type;
+    let term_ty = match (binding, body) {
+        (None, None)
+            if matches!(
+                op,
+                HirReductionOp::Sum
+                    | HirReductionOp::Product
+                    | HirReductionOp::Max
+                    | HirReductionOp::Min
+            ) =>
+        {
+            checker.constant_range_loop_type(source, bound)
+        }
+        (Some(binding), Some(body)) => {
+            let element = checker.constant_range_loop_type(source, bound);
+            checker.push_scope();
+            checker.insert_binding_with_scalar(binding.0, element, false, false);
+            checker.seed_range_loop_binder(binding.0, binding.1, source);
+            // A term's `redde` infers the fold value, not the enclosing function's return type.
+            let prev_return = checker.current_return.take();
+            let prev_inferred = checker.inferred_return.take();
+            let prev_allow = checker.allow_inferred_return;
+            checker.allow_inferred_return = true;
+            checker.check_block(body, None);
+            let term = checker.inferred_return.unwrap_or(checker.error_type);
+            checker.current_return = prev_return;
+            checker.inferred_return = prev_inferred;
+            checker.allow_inferred_return = prev_allow;
+            check_reducta_body_laws(checker, &[], None, binding, body);
+            let term_ty = checker.resolve_inferred_type(term);
+            checker.release_range_binders(std::iter::once(binding.0));
+            checker.pop_scope();
+            term_ty
+        }
+        _ => {
+            refuse(checker, "reducta_range_source_requires_body");
+            return checker.error_type;
+        }
     };
-    let element = checker.constant_range_loop_type(source, bound);
-    checker.push_scope();
-    checker.insert_binding_with_scalar(binding.0, element, false, false);
-    checker.seed_range_loop_binder(binding.0, binding.1, source);
-    // A term's `redde` infers the fold value, not the enclosing function's return type.
-    let prev_return = checker.current_return.take();
-    let prev_inferred = checker.inferred_return.take();
-    let prev_allow = checker.allow_inferred_return;
-    checker.allow_inferred_return = true;
-    checker.check_block(body, None);
-    let term = checker.inferred_return.unwrap_or(checker.error_type);
-    checker.current_return = prev_return;
-    checker.inferred_return = prev_inferred;
-    checker.allow_inferred_return = prev_allow;
-    check_reducta_body_laws(checker, &[], None, binding, body);
-    let term_ty = checker.resolve_inferred_type(term);
-    checker.release_range_binders(std::iter::once(binding.0));
-    checker.pop_scope();
     let boolean = checker.types.primitive(Primitive::Bivalens);
     if matches!(
         op,

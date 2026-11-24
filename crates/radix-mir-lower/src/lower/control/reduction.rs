@@ -516,9 +516,9 @@ impl FunctionBuilder<'_> {
         Some(result)
     }
 
-    /// Lower `reduce via <op> from a ‥ b let k { … }`: one accumulator, folded by the term
-    /// body's `redde` on every step of the ordinary range loop. The loop owns the stride, the
-    /// direction and the binder, so a range reduction walks exactly what `for range` walks.
+    /// Lower a range reduction with one accumulator on the ordinary range loop. An authored
+    /// body yields terms through `redde`; without one, numeric operators fold the counter value.
+    /// The loop owns stride and direction, so it walks exactly what `for range` walks.
     /// Extrema without an identity are optional unless the checker proved the range nonempty,
     /// which shows as a non-optional result type.
     fn lower_range_reduction_expr(
@@ -534,13 +534,19 @@ impl FunctionBuilder<'_> {
         let radix_hir::HirExpressionKind::Intervallum { start, end, step, kind } = &source.kind else {
             return None;
         };
-        let (Some((binding, name)), Some(body)) = (binding, body) else {
-            self.errors
-                .push(MirError::unsupported(expr.span, "range reduction without a term body"));
-            return None;
+        let (binding, name) = match (binding, body) {
+            (Some((binding, name)), Some(_)) => (Some(*binding), Some(*name)),
+            (None, None) => (None, None),
+            _ => {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "range reduction with incomplete body metadata",
+                ));
+                return None;
+            }
         };
         let result_ty = MirType::semantic(expr.ty?);
-        let term = {
+        let term = if let Some(body) = body {
             struct TermType(Option<TypeId>);
             impl HirVisitor for TermType {
                 fn visit_stmt(&mut self, stmt: &HirStatement) {
@@ -553,6 +559,12 @@ impl FunctionBuilder<'_> {
             let mut term = TermType(None);
             term.visit_block(body);
             term.0?
+        } else {
+            let source_ty = source.ty?;
+            let Type::Intervallum(element, _) = self.normalized_type(source_ty) else {
+                return None;
+            };
+            *element
         };
         let term_ty = MirType::semantic(term);
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
@@ -616,8 +628,8 @@ impl FunctionBuilder<'_> {
         };
         let previous = self.reduction_fold.replace(fold);
         let lowered = self.lower_range_itera(&RangeIteraLowering {
-            binding: *binding,
-            name: *name,
+            binding,
+            name,
             mutable: false,
             start,
             end,
@@ -625,6 +637,7 @@ impl FunctionBuilder<'_> {
             identity,
             kind: *kind,
             body,
+            fold_counter: body.is_none(),
             span: expr.span,
         });
         self.reduction_fold = previous;

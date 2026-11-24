@@ -146,3 +146,25 @@ incipit {
         "an unsigned product total sits at the 64-bit cap"
     );
 }
+
+#[test]
+fn bodyless_range_reductions_fold_numeric_values_only() {
+    use crate::test_support::assert_rejects_with_issue_la;
+
+    assert_accepts_la(
+        r"
+incipit {
+    nota reducta via summa ex 0 … 4
+    nota reducta via summa ex 0 ‥ 0
+    nota reducta via factum ex 1 … 4
+    nota reducta via maxima ex 0 … 4
+    nota reducta via minima ex 0 … 4
+    nota reducta via maxima ex 0 ‥ 0
+}
+",
+    );
+    assert_rejects_with_issue_la(
+        "incipit { nota reducta via numeratio ex 0 ‥ 4 }",
+        "reducta_range_source_requires_body",
+    );
+}

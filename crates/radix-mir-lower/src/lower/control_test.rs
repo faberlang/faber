@@ -727,6 +727,85 @@ fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
 }
 
 #[test]
+fn bodyless_range_reduction_folds_the_counter_without_a_source_binder() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(integer);
+    let source = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(int_literal(0, integer, HirId(1))),
+            end: Box::new(int_literal(4, integer, HirId(2))),
+            step: None,
+            kind: HirRangeKind::Inclusive,
+        },
+        ty: Some(interval),
+        span: Span::default(),
+    };
+    let reduction = HirExpression {
+        id: HirId(4),
+        kind: HirExpressionKind::Reduction {
+            op: radix_hir::HirReductionOp::Sum,
+            source: Box::new(source),
+            coordinates: Vec::new(),
+            group: None,
+            filum: None,
+            binding: None,
+            body: None,
+            identity: None,
+            mutable: false,
+        },
+        ty: Some(integer),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+
+    let lowered = builder
+        .lower_reduction_expr(
+            radix_hir::HirReductionOp::Sum,
+            match &reduction.kind {
+                HirExpressionKind::Reduction { source, .. } => source,
+                _ => unreachable!(),
+            },
+            &[],
+            None,
+            None,
+            None,
+            None,
+            None,
+            &reduction,
+        )
+        .expect("bodyless range reduction lowers");
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+    assert!(matches!(lowered, MirOperand::Temp(_)));
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign {
+                        value: MirValue {
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Temp(_),
+                                rhs: MirOperand::Place(_),
+                            },
+                            ..
+                        },
+                        ..
+                    }
+                )
+            }),
+        "the range counter is folded into the accumulator"
+    );
+}
+
+#[test]
 fn range_increment_stops_before_out_of_bound() {
     // The corpus walk: eight values to the inclusive i64 endpoint with the
     // default stride. The literal bounds ascend, so the top edge guards the

@@ -140,6 +140,39 @@ fn implied_range_reduction_keeps_its_word() {
 }
 
 #[test]
+fn bodyless_implied_range_reduction_keeps_its_word() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("n");
+    let source = range(10, false, DefId(1));
+    let expr = HirExpression {
+        id: HirId(30),
+        kind: HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(source),
+            coordinates: Vec::new(),
+            group: None,
+            filum: None,
+            binding: None,
+            body: None,
+            identity: None,
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let names = FxHashMap::from_iter([(DefId(1), n)]);
+    let mut codegen = FaberCodegen::new(&types, &interner);
+    codegen.implied_range_starts.insert(HirId(10));
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
+    let emitted = writer.finish();
+    assert!(emitted.contains("exclusive n"), "{emitted:?}");
+    assert!(!emitted.contains(" ex "), "{emitted:?}");
+    assert!(!emitted.contains(" let "), "{emitted:?}");
+}
+
+#[test]
 fn implied_range_loop_keeps_its_word_and_explicit_range_keeps_its_glyph() {
     let sugar = emit(false, true);
     assert!(sugar.starts_with("for exclusive n let i {"), "{sugar:?}");

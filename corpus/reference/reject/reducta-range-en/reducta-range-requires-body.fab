@@ -4,7 +4,7 @@ term = "reducta-range-en"
 kind = "reject"
 category = "reduction"
 grammar = ["reducta_expr", "range_expr"]
-summary = "A range supplies positions, not data, so a range reduction needs a term body."
+summary = "A count range reduction needs a predicate body."
 diagnostics = ["SEM010:reducta_range_source_requires_body"]
 
 [case.expect]
@@ -12,7 +12,7 @@ check_only = true
 
 +++ faber
 
-# This exemplum intentionally fails to compile. A range supplies positions, not data, so a range reduction needs a term body.
+# This exemplum intentionally fails to compile. A count range reduction needs a predicate body.
 main {
-    print reduce via sum from 0 ‥ 4
+    print reduce via count from 0 ‥ 4
 }

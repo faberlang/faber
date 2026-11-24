@@ -109,6 +109,37 @@ fn reduction_implied_range_preserves_its_identity_on_the_english_surface() {
 }
 
 #[test]
+fn bodyless_reduction_implied_ranges_keep_the_zero_start_marker() {
+    for (source, exclusive) in [
+        ("reduce via sum exclusive 4", true),
+        ("reduce via sum inclusive 4", false),
+    ] {
+        let result = parse_en(source);
+        assert!(result.success(), "{source}: {:?}", result.errors);
+        let program = result.program.as_ref().expect("parsed program");
+        let StmtKind::Expr(statement) = &program.statements[0].kind else {
+            panic!("expected expression statement");
+        };
+        let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+            panic!("expected reduction expression");
+        };
+        assert!(reduction.body.is_none());
+        let ExprKind::Intervallum(range) = &reduction.source.kind else {
+            panic!("expected implied range source");
+        };
+        assert!(range.implied_start);
+        assert!(matches!(
+            range.start.kind,
+            ExprKind::Literal(radix_syntax::Literal::Int(0))
+        ));
+        assert_eq!(
+            matches!(range.kind, radix_syntax::RangeKind::Exclusive),
+            exclusive
+        );
+    }
+}
+
+#[test]
 fn lockstep_sources_accept_implied_ranges_and_explicit_expressions() {
     for source in [
         "for exclusive n and inclusive m let i and j { print i, j }",

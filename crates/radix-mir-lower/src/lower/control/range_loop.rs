@@ -15,23 +15,38 @@ impl FunctionBuilder<'_> {
     /// carrier from bounds. Mutable binders copy the counter; continue increments, break exits.
     /// Failed bound/step/identity lowering stops before constructing the loop body.
     pub(super) fn lower_range_itera(&mut self, range: &RangeIteraLowering<'_>) -> Option<RangeIteraOutcome> {
-        let index_ty = coordinate_type(range.body, range.binding).map_or_else(
-            || self.range_index_ty(&[Some(range.start), Some(range.end), range.step]),
-            MirType::semantic,
-        );
+        let index_ty = range
+            .body
+            .zip(range.binding)
+            .and_then(|(body, binding)| coordinate_type(body, binding))
+            .map_or_else(
+                || self.range_index_ty(&[Some(range.start), Some(range.end), range.step]),
+                MirType::semantic,
+            );
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
 
         let index = self.next_local_id();
         self.locals.push(MirLocalDecl {
             id: index,
-            name: (!range.mutable).then_some(range.name),
+            name: if range.mutable { None } else { range.name },
             ty: index_ty,
             mutable: true,
             span: range.span,
         });
-        let binder = self.range_binder_local(index, range.mutable, range.name, index_ty, range.span);
-        self.bindings
-            .insert(range.binding, LocalBinding { local: binder, ty: index_ty });
+        let binder = match (range.binding, range.name) {
+            (Some(binding), Some(name)) => {
+                let binder = self.range_binder_local(index, range.mutable, name, index_ty, range.span);
+                self.bindings
+                    .insert(binding, LocalBinding { local: binder, ty: index_ty });
+                Some(binder)
+            }
+            (None, None) => None,
+            _ => {
+                self.errors
+                    .push(MirError::unsupported(range.span, "range walk with incomplete binder metadata"));
+                return None;
+            }
+        };
 
         let end_local = self.next_local_id();
         self.locals
@@ -111,7 +126,7 @@ impl FunctionBuilder<'_> {
             None => None,
         };
 
-        let body_id = self.fresh_block(range.body.span);
+        let body_id = self.fresh_block(range.body.map_or(range.span, |body| body.span));
         let increment_id = self.fresh_block(range.span);
         let after_id = self.fresh_block(range.span);
         self.lower_range_admission(
@@ -136,8 +151,21 @@ impl FunctionBuilder<'_> {
             resource_depth: self.resource_scopes.len(),
         });
         self.switch_to(body_id);
-        self.copy_range_binder(binder, index, index_ty, range.span);
-        self.visit_block(range.body);
+        match (binder, range.body) {
+            (Some(binder), Some(body)) => {
+                self.copy_range_binder(binder, index, index_ty, range.span);
+                self.visit_block(body);
+            }
+            (None, None) if range.fold_counter => {
+                self.fold_reduction_value(MirOperand::Place(MirPlace::local(index)), range.span);
+            }
+            _ => {
+                self.errors
+                    .push(MirError::unsupported(range.span, "range walk without a body"));
+                self.breakables.pop();
+                return None;
+            }
+        }
         self.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
