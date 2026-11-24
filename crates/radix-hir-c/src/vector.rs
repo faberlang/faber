@@ -41,6 +41,18 @@ fn is_bridge(source: TensorElem, target: TensorElem) -> bool {
     )
 }
 
+fn vector_lane_read(text: String, element: TensorElem) -> String {
+    match element {
+        TensorElem::Bool | TensorElem::Float | TensorElem::Float32 => text,
+        TensorElem::Sized(crate::ty::IntWidth::U64)
+        | TensorElem::Modular(crate::ty::IntWidth::U64)
+        | TensorElem::Bits(radix_types::BitsWidth::B64) => format!("((faber_i128){text})"),
+        TensorElem::Int | TensorElem::Sized(_) | TensorElem::Modular(_) | TensorElem::Bits(_) => {
+            format!("((int64_t){text})")
+        }
+    }
+}
+
 /// Read a static unsigned literal used by a typechecked vector range slice.
 fn vector_slice_literal(expr: &HirExpression) -> Option<u64> {
     match &expr.kind {
@@ -139,8 +151,7 @@ impl Emitter<'_> {
         ))
     }
 
-    /// Read a statically selected, in-range lane. Dynamic/out-of-range accesses are named
-    /// refusals because vector bounds traps are deliberately not part of this carrier subset.
+    /// Read an in-range lane, checking a run-time index before selecting its carrier cell.
     pub(crate) fn vector_read(
         &mut self,
         base: &HirExpression,
@@ -148,38 +159,44 @@ impl Emitter<'_> {
         element: TensorElem,
         width: u8,
     ) -> Result<Operand, CodegenError> {
-        let vector = self.expr(base)?;
+        let mut vector = self.expr(base)?;
         if vector.value != Value::Vector(element, width) {
             return Err(unsupported("vector lane read from another carrier"));
         }
-        let position = self.expr(index)?;
+        let mut position = self.expr(index)?;
         if position.effect {
             return Err(not_yet("vector lane index with effects"));
         }
-        let Some(lane) = position.constant.and_then(|n| u8::try_from(n).ok()) else {
+        let lane = position.constant.and_then(|n| u8::try_from(n).ok());
+        if position.constant.is_some() && lane.is_none() {
             return Err(not_yet("vector lane read requiring a runtime bounds trap"));
-        };
-        if lane >= width {
-            return Err(not_yet("vector lane read outside the fixed carrier"));
         }
-        let effect = vector.effect || position.effect;
-        let mut operands = [vector, position];
-        let prelude = self.sequence(&mut operands)?;
-        let [vector, _position] = operands;
-        let text = format!("({}).lanes[{lane}]", vector.text);
-        let value = match element {
-            TensorElem::Bool | TensorElem::Float | TensorElem::Float32 => text.clone(),
-            TensorElem::Sized(crate::ty::IntWidth::U64)
-            | TensorElem::Modular(crate::ty::IntWidth::U64)
-            | TensorElem::Bits(radix_types::BitsWidth::B64) => {
-                format!("((faber_i128){text})")
+        if let Some(lane) = lane {
+            if lane >= width {
+                return Err(not_yet("vector lane read outside the fixed carrier"));
             }
-            TensorElem::Int
-            | TensorElem::Sized(_)
-            | TensorElem::Modular(_)
-            | TensorElem::Bits(_) => format!("((int64_t){text})"),
-        };
-        Ok(Operand::new(wrap(&prelude, &value), Value::from(element.ty())).with_effect(effect))
+            let effect = vector.effect || position.effect;
+            let mut operands = [vector, position];
+            let prelude = self.sequence(&mut operands)?;
+            let [vector, _position] = operands;
+            let text = format!("({}).lanes[{lane}]", vector.text);
+            return Ok(Operand::new(
+                wrap(&prelude, &vector_lane_read(text, element)),
+                Value::from(element.ty()),
+            )
+            .with_effect(effect));
+        }
+
+        let effect = vector.effect || position.effect;
+        let mut prelude = self.bind(&mut vector)?;
+        let (index_prelude, lane) = self.vector_runtime_lane_index(&mut position, width)?;
+        prelude.push_str(&index_prelude);
+        let text = format!("({}).lanes[{lane}]", vector.text);
+        Ok(Operand::new(
+            wrap(&prelude, &vector_lane_read(text, element)),
+            Value::from(element.ty()),
+        )
+        .with_effect(effect))
     }
 
     /// Copy a statically bounded vector range into its analyzed fixed-width carrier.
@@ -268,16 +285,19 @@ impl Emitter<'_> {
         if vector.value != Value::Vector(element, width) {
             return Err(unsupported("vector lane assignment to another carrier"));
         }
-        let position = self.expr(index)?;
+        let mut position = self.expr(index)?;
         if position.effect {
             return Err(not_yet("vector lane index with effects"));
         }
-        let Some(lane) = position.constant.and_then(|n| u8::try_from(n).ok()) else {
+        let lane = position.constant.and_then(|n| u8::try_from(n).ok());
+        if position.constant.is_some() && lane.is_none() {
             return Err(not_yet(
                 "vector lane assignment requiring a runtime bounds trap",
             ));
-        };
-        if lane >= width {
+        }
+        if let Some(lane) = lane
+            && lane >= width
+        {
             return Err(not_yet("vector lane assignment outside the fixed carrier"));
         }
         let value = self.expr(value)?;
@@ -295,7 +315,60 @@ impl Emitter<'_> {
                 "vector lane assignment with calls on multiple sides",
             ));
         }
-        Ok(format!("({}).lanes[{lane}] = {};", vector.text, value.text))
+        if let Some(lane) = lane {
+            return Ok(format!("({}).lanes[{lane}] = {};", vector.text, value.text));
+        }
+        let (prelude, lane) = self.vector_runtime_lane_index(&mut position, width)?;
+        Ok(format!(
+            "{prelude}({}).lanes[{lane}] = {};",
+            vector.text, value.text
+        ))
+    }
+
+    /// Bind a dynamic lane once, then check both signed and upper bounds.
+    /// Exact and unbounded integers are checked before narrowing so large values cannot alias
+    /// an in-range lane through an implementation-defined C conversion.
+    fn vector_runtime_lane_index(
+        &mut self,
+        position: &mut Operand,
+        width: u8,
+    ) -> Result<(String, String), CodegenError> {
+        let mut prelude = String::new();
+        let index_value = position.value;
+        prelude.push_str(&self.bind(position)?);
+        let index_text = position.text.clone();
+        self.support.need(Helper::Trap);
+        let trap = crate::trap::c_trap_lit(
+            "array index out of bounds",
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        );
+        let lane = match index_value {
+            Value::Int => index_text,
+            Value::Exact => {
+                prelude.push_str(&format!(
+                    "if ({index_text} < 0 || {index_text} >= {width}) {trap}; "
+                ));
+                let mut lane = Operand::new(format!("((int64_t)({index_text}))"), Value::Int);
+                prelude.push_str(&self.bind(&mut lane)?);
+                lane.text
+            }
+            Value::Inf => {
+                self.support.need(Helper::Magnus);
+                let mut exact = Operand::new("((faber_i128)0)".to_owned(), Value::Exact);
+                prelude.push_str(&self.bind(&mut exact)?);
+                let upper = i16::from(width) - 1;
+                prelude.push_str(&format!(
+                    "if (faber_magnus_try_int({index_text}, 0, {upper}, &{}) != 0) {trap}; ",
+                    exact.text
+                ));
+                let mut lane = Operand::new(format!("((int64_t){})", exact.text), Value::Int);
+                prelude.push_str(&self.bind(&mut lane)?);
+                lane.text
+            }
+            _ => return Err(unsupported("vector lane index that is not an integer")),
+        };
+        prelude.push_str(&format!("if ({lane} < 0 || {lane} >= {width}) {trap}; "));
+        Ok((prelude, lane))
     }
 
     /// Convert a fixed-lane value to a fresh growable list, preserving lane order.

@@ -1,6 +1,6 @@
 //! C emission coverage for by-value fixed-lane register carriers.
 
-use crate::test_support::{rejected_construct, run_c};
+use crate::test_support::{rejected_construct, run_c, run_c_failure_status};
 
 #[test]
 fn vectors_convert_to_lists_bounded_lists_and_the_two_numeric_bridges() {
@@ -47,15 +47,89 @@ fn printed_range_slice_registers_its_result_width() {
 }
 
 #[test]
-fn dynamic_lane_access_keeps_its_named_bounds_refusal() {
+fn dynamic_lane_reads_and_writes_select_the_requested_lane() {
+    let source = r#"
+fn lane(vector<u32, size 4> value, int index) → u32 {
+    return value[index]
+}
+main {
+    let vector<u32, size 4> values ← [11, 22, 33, 44] ↦ vector<u32, size 4>
+    print lane(values, 2)
+    mut vector<u32, size 4> changed ← [1, 2, 3, 4] ↦ vector<u32, size 4>
+    mut int index ← 1
+    changed[index] ← 99
+    print changed[index]
+}
+"#;
+    assert_eq!(run_c(source), "33\n99\n");
+}
+
+#[test]
+fn dynamic_lane_read_and_write_trap_with_the_program_logic_exit_class() {
+    let read = r#"
+fn lane(vector<u32, size 4> value, int index) → u32 {
+    return value[index]
+}
+main {
+    let vector<u32, size 4> values ← [1, 2, 3, 4] ↦ vector<u32, size 4>
+    let int index ← 4
+    print lane(values, index)
+}
+"#;
+    let (status, stderr) = run_c_failure_status(read);
+    assert_eq!(status, 70, "{stderr}");
+    assert!(stderr.contains("array index out of bounds"), "{stderr}");
+
+    let write = r#"
+main {
+    mut vector<u32, size 4> values ← [1, 2, 3, 4] ↦ vector<u32, size 4>
+    mut int index ← -1
+    values[index] ← 9
+}
+"#;
+    let (status, stderr) = run_c_failure_status(write);
+    assert_eq!(status, 70, "{stderr}");
+    assert!(stderr.contains("array index out of bounds"), "{stderr}");
+}
+
+#[test]
+fn effectful_vector_lane_indexes_keep_the_named_ordering_refusal() {
+    let read = r#"
+fn next() → int {
+    print "index"
+    return 1
+}
+fn lane(vector<u32, size 4> value) → u32 {
+    return value[next()]
+}
+main {}
+"#;
     let construct = rejected_construct(
-        "dynamic_vector_lane.corpus.fab",
-        &crate::test_support::inline(
-            "fn lane(vector<u32, size 4> value, int index) → u32 {\n    return value[index]\n}\nmain {}",
-        ),
+        "effectful_vector_read.corpus.fab",
+        &crate::test_support::inline(read),
     );
     assert!(
-        construct.contains("vector lane read requiring a runtime bounds trap"),
+        construct.contains("vector lane index with effects"),
+        "{construct}"
+    );
+
+    let write = r#"
+fn next() → int {
+    print "index"
+    return 1
+}
+fn store() {
+    mut vector<u32, size 4> value ← [1, 2, 3, 4] ↦ vector<u32, size 4>
+    value[next()] ← 9
+}
+main {}
+"#;
+    let construct = rejected_construct(
+        "effectful_vector_write.corpus.fab",
+        &crate::test_support::inline(write),
+    );
+    assert!(
+        construct.contains("vector lane index with effects"),
         "{construct}"
     );
 }
