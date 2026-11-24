@@ -65,6 +65,22 @@ fn wasm_default_recipe_assembles_then_runs_with_named_wasmtime_runtime() {
 }
 
 #[test]
+fn llvm_default_recipe_assembles_the_emitted_module_without_running_it() {
+    let recipe = default_recipe_in("llvm", None, None)
+        .expect("no error")
+        .expect("llvm default");
+    assert_eq!(recipe.runtime_tool.as_deref(), Some("llvm-as"));
+    assert_eq!(recipe.mode.as_deref(), Some("build"));
+    assert_eq!(recipe.emit.as_deref(), Some("llvm-text"));
+    assert_eq!(recipe.extension.as_deref(), Some("ll"));
+    assert_eq!(recipe.build, ["llvm-as", "{source}", "-o", "{artifact}"]);
+    assert!(
+        recipe.run.is_empty(),
+        "the retired host runtime leaves no execution step"
+    );
+}
+
+#[test]
 fn missing_wasm_runtime_refuses_by_the_runtime_name() {
     let empty_path = tempfile::tempdir().expect("empty PATH directory");
     let path = std::env::join_paths([empty_path.path()]).expect("PATH value");
