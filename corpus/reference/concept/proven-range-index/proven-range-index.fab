@@ -1,0 +1,53 @@
++++ toml
+term = "proven-range-index"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "itera_stmt", "itera_clause", "itera_binding", "expression", "literal", "call_expr", "call_suffix", "member_suffix", "argument_list", "assignment", "equality", "equality_tail", "additive_expr", "array_literal", "nota_stmt", "incipit_stmt"]
+category = "loop"
+summary = "Nested, descending and inclusive literal-bound walks compute flat indices and read them back."
+syntax = "for range 0 ‥ 24 let r { for range 0 ‥ 24 let c { xs[24 * r + c] } }"
+related = ["itera", "lista", "performance-computed-index"]
+locale = "en"
+
++++ faber
+# Nested literal extents prove a flat index, a descending walk proves its
+# offset, and an inclusive walk takes the inclusive hull.
+main {
+    mut list<int> xs ← []
+
+    for range 0 ‥ 24 let r {
+        for range 0 ‥ 24 let c {
+            xs.append(24 * r + c)
+        }
+    }
+
+    mut int nested ← 0
+
+    for range 0 ‥ 24 let r {
+        for range 0 ‥ 24 let c {
+            nested ← nested + xs[24 * r + c]
+        }
+    }
+
+    print nested
+
+    mut int descending ← 0
+
+    for range 10 ‥ 0 let i {
+        descending ← descending + (3 * i + 1)
+    }
+
+    print descending
+
+    mut int inclusive ← 0
+
+    for range 0 … 5 let i {
+        inclusive ← inclusive + (2 * i + 1)
+    }
+
+    print inclusive
+}
+
++++ text stdout
+165600
+175
+36
