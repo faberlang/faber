@@ -19,9 +19,10 @@ Two variants per target:
            targets cannot yet compile cross-module failable calls or constants
            (GAPS.md); it is not a second source of truth.
 
-Everything runs in temporary copies, so no build product lands in the tree.
-Run it where `faber` is built (the studio, through studio-exec). Standard library
-only; needs the toolchain of each target on PATH (node and tsc, go, cargo, python3).
+Everything runs in temporary copies, so no build product lands in the tree.  Run it
+where `faber` is built (the studio, through studio-exec). Standard library only;
+needs the toolchain of each target on PATH (node and tsc, go, cargo, Python 3.10+,
+and a wasm validation tool).
 """
 
 import argparse
@@ -114,8 +115,9 @@ def execute(faber, target, variant, d, tmp, timeout):
         return ("ok", so, "") if rc == 0 else ("run", so, first_error(se))
     if target == "python":
         if variant == "package":
-            return ("unsupported", "", "package build unsupported for this target (PKG001 package_target_assembly_pending)")
-        rc, so, se = sh([faber, "build", "-t", "python", single, "-o", out], tmp, timeout)
+            rc, so, se = sh([faber, "build", "-t", "python", "-o", out, d], tmp, timeout)
+        else:
+            rc, so, se = sh([faber, "build", "-t", "python", single, "-o", out], tmp, timeout)
         if rc != 0:
             return ("build", "", first_error(se))
         rc, so, se = sh([sys.executable, os.path.join(out, "main.py")], tmp, timeout)
