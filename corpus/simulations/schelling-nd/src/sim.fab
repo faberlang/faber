@@ -65,10 +65,10 @@ fn permuted_ranks(mut Rng r, int n) → list<i32> {
     return ranks
 }
 
-fn powi(int base, int exp) → int {
+fn powi(int base, int exponent) → int {
     mut int acc ← 1
 
-    for range 0 ‥ exp let t {
+    for range 0 ‥ exponent let t {
         acc ← acc * base
     }
 

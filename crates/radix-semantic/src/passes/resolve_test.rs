@@ -2972,3 +2972,96 @@ functio f(Punctum ∪ Linea u) → vacuum {
     assert_eq!(arm_arg(&args, "members"), Some("Punctum, Linea"));
     assert_eq!(arm_arg(&args, "suggestion"), Some("Linea"));
 }
+
+fn math_word_arg(err: &crate::SemanticError, name: &str) -> String {
+    err.args
+        .iter()
+        .find(|arg| arg.name == name)
+        .unwrap_or_else(|| panic!("math_word_shadowed arg {name} missing"))
+        .value
+        .clone()
+}
+
+#[test]
+fn math_word_shadowed_by_binding_refuses_every_bare_form() {
+    // Prefix form: the word spans only the word, and the error carries the
+    // binding's identity and span.
+    let errors = compile_and_expect(
+        "incipit {\n    sit fractus cos ← 3.0\n    sit fractus x ← 1.0\n    nota cos x\n}\n",
+        "SEM001",
+        "math_word_shadowed",
+    );
+    let err = expect_structured_error(
+        &errors,
+        SemanticErrorKind::VariableUndefined,
+        "math_word_shadowed",
+    );
+    assert_eq!(math_word_arg(err, "word"), "cos");
+    assert_eq!(math_word_arg(err, "binding"), "cos");
+    assert_eq!(math_word_arg(err, "binding_kind"), "variable");
+    let start: u32 = math_word_arg(err, "binding_start").parse().unwrap();
+    let end: u32 = math_word_arg(err, "binding_end").parse().unwrap();
+    assert!(end > start);
+
+    // Operand form: `cos - x` is refused, never read as a subtraction.
+    compile_and_expect(
+        "incipit {\n    sit fractus cos ← 3.0\n    sit fractus x ← 1.0\n    nota cos - x\n}\n",
+        "SEM001",
+        "math_word_shadowed",
+    );
+
+    // Parameter form.
+    let errors = compile_and_expect(
+        "functio twice(fractus sin) → f64 {\n    redde sin * 2.0\n}\nincipit {\n    nota twice(sin 1.0)\n}\n",
+        "SEM001",
+        "math_word_shadowed",
+    );
+    let err = expect_structured_error(
+        &errors,
+        SemanticErrorKind::VariableUndefined,
+        "math_word_shadowed",
+    );
+    assert_eq!(math_word_arg(err, "binding_kind"), "parameter");
+
+    // Function form: the bare call is refused like any other bare use.
+    let errors = compile_and_expect(
+        "functio cos(fractus v) → f64 {\n    redde v * 2.0\n}\nincipit {\n    nota cos(1.0)\n}\n",
+        "SEM001",
+        "math_word_shadowed",
+    );
+    let err = expect_structured_error(
+        &errors,
+        SemanticErrorKind::VariableUndefined,
+        "math_word_shadowed",
+    );
+    assert_eq!(math_word_arg(err, "binding_kind"), "function");
+
+    // Every key of the closed set is covered, under its reader spelling.
+    for key in radix_lexer::MATH_PREFIX_KEYS {
+        compile_and_expect(
+            &format!(
+                "incipit {{\n    sit numerus {key} ← 3.0\n    sit fractus x ← 1.0\n    nota {key} x\n}}\n"
+            ),
+            "SEM001",
+            "math_word_shadowed",
+        );
+    }
+}
+
+#[test]
+fn math_word_unbound_or_method_or_qualified_stays_legal() {
+    // No binding of the word in scope: the prefix form still reads.
+    compile_ok("incipit {\n    sit fractus x ← 0.5\n    nota sin x ≡ x.sin()\n}\n");
+
+    // A binding spelled like the word in scope: the method form stays legal.
+    compile_ok(
+        "incipit {\n    sit fractus cos ← 3.0\n    sit fractus x ← 0.5\n    nota x.cos()\n}\n",
+    );
+
+    // The words stay unreserved: a binding spelled like the word that is
+    // never used bare refuses nothing, and the word's bare use outside the
+    // binding's scope still reads.
+    compile_ok(
+        "incipit {\n    sit fractus x ← 0.5\n    nota sin x ≡ x.sin()\n    si verum {\n        sit fractus sin ← 3.0\n        nota 1.0 ≡ 1.0\n    }\n}\n",
+    );
+}

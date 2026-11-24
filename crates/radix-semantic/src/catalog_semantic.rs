@@ -1317,6 +1317,12 @@ fn semantic_undefined_variable_help(args: &[DiagnosticArg]) -> Option<String> {
         "variant_ambiguous" => {
             Some("qualify the variant with its union name (e.g. A.X)".to_owned())
         }
+        "math_word_shadowed" => {
+            let word = arg_value(args, "word")?;
+            Some(format!(
+                "rename the binding, or use the method form `x.{word}()`"
+            ))
+        }
         _ => None,
     }
 }

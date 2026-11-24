@@ -69,8 +69,8 @@ main {
     assert quotiens ≡ 5
     let int annorum ← aetas(1990, 2024)
     assert annorum ≡ 34
-    let int abs ← absolutum(-42)
-    assert abs ≡ 42
+    let int absolutus ← absolutum(-42)
+    assert absolutus ≡ 42
 }
 
 +++ text stdout

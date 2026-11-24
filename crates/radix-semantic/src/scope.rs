@@ -1060,6 +1060,12 @@ pub struct Resolver {
     /// and the active pack's aliases). Empty means registry-direct Latin.
     /// Runtime-only hint state for `SEM001.scribe_callee`; excluded from snapshots.
     scribe_family_surfaces: FxHashSet<String>,
+    /// Reader spellings of the math prefix words (`sin`/`cos`/…), keyed by
+    /// canonical Latin key and by interned spelling. Loaded beside the scribe
+    /// surfaces; before a load each canonical key reads as itself.
+    /// Runtime-only rule input; excluded from snapshots.
+    math_word_by_key: FxHashMap<&'static str, LexSymbol>,
+    math_word_by_symbol: FxHashMap<LexSymbol, &'static str>,
     /// Checker-side `iuncta` element labels keyed by binding `DefId`.
     ///
     /// Labels never enter `Type::Tuple`. Runtime-only; excluded from snapshots.
@@ -1152,6 +1158,8 @@ impl Resolver {
             value_class_surfaces: FxHashSet::default(),
             shadowed_builtins: FxHashMap::default(),
             scribe_family_surfaces: FxHashSet::default(),
+            math_word_by_key: FxHashMap::default(),
+            math_word_by_symbol: FxHashMap::default(),
             tuple_element_labels: FxHashMap::default(),
             subject_member_sets: FxHashMap::default(),
             selective_type_imports: FxHashMap::default(),
@@ -1212,6 +1220,41 @@ impl Resolver {
                     | radix_lexer::TokenKind::Scribe
             )
         )
+    }
+
+    /// Record the math prefix word spellings for the active reader pack.
+    ///
+    /// Iterates [`radix_lexer::MATH_PREFIX_KEYS`] (the closed set, never a
+    /// literal list) and takes the pack's method spelling for each key; with no
+    /// pack, or a pack without a row, the canonical key reads as itself,
+    /// matching the scanner's default. Replaces any previous set.
+    pub fn load_math_word_spellings(
+        &mut self,
+        pack: Option<&LocalePack>,
+        interner: &mut radix_lexer::Interner,
+    ) {
+        self.math_word_by_key.clear();
+        self.math_word_by_symbol.clear();
+        for key in radix_lexer::MATH_PREFIX_KEYS {
+            let spelling = pack
+                .and_then(|p| radix_lexer::KeywordPack::intrinsic_spelling(p, key))
+                .unwrap_or(key);
+            let symbol = interner.intern(spelling);
+            self.math_word_by_key.insert(key, symbol);
+            self.math_word_by_symbol.insert(symbol, key);
+        }
+    }
+
+    /// The canonical key of an interned math word spelling, if it is one.
+    #[must_use]
+    pub(crate) fn math_word_key(&self, spelling: LexSymbol) -> Option<&'static str> {
+        self.math_word_by_symbol.get(&spelling).copied()
+    }
+
+    /// The interned reader spelling of a canonical math word key.
+    #[must_use]
+    pub(crate) fn math_word_symbol(&self, key: &str) -> Option<LexSymbol> {
+        self.math_word_by_key.get(key).copied()
     }
 
     /// Install package-supplied file-namespace exports (name → tier) using this

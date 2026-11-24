@@ -33,9 +33,9 @@ main {
     # solum:absolve: a path that does not exist is joined onto the working
     # directory, not rejected.
     let string rel ← "norma-fs-path-rel-§"(process.pid())
-    let string abs ← fs.resolve(rel)
-    assert abs.starts_with("/")
-    assert abs.ends_with(rel)
+    let string resolved ← fs.resolve(rel)
+    assert resolved.starts_with("/")
+    assert resolved.ends_with(rel)
 
     # solum:domus: $HOME when set, "/" when unset.
     let string ∪ none home_env ← process.read_env("HOME")

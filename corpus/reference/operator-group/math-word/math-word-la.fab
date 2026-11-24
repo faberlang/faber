@@ -19,8 +19,10 @@ locale = "la"
 #     as `matmul` and `norm` do: `atan x`, `asinh x`, never a Latin coinage
 #   • `exponentia x`, `logarithmus x` and `absolutum x` are the canonical
 #     method names, so Latin writes them where English writes `exp`, `ln`, `abs`
-#   • A word followed by a keyword stays a name: `itera ex sin sit v` walks a
-#     list called `sin`
+#   • A word followed by a keyword stays a name: after `ex`, `sin` reads as a
+#     name, never a prefix; a binding may still carry a word's spelling, but
+#     every bare use of the word is then refused, so the list below is named
+#     `duae` for that reason
 #
 # See also: math-word, fractus-trig
 # =============================================================================
@@ -40,9 +42,9 @@ incipit {
     nota absolutum n ≡ n.absolutum()
     nota absolutum n
 
-    sit lista<f64> sin ← [1.0, 2.0]
+    sit lista<f64> duae ← [1.0, 2.0]
 
-    itera ex sin sit v {
+    itera ex duae sit v {
         nota v
     }
 }

@@ -1354,6 +1354,10 @@ help = "a `+++ faber test` section sees only `@ public` items of its program sec
 message = "unknown identifier"
 help = "`{spelling}` is the output statement, not a function: import the console function (`{importa} {ex} \"norma:console\" {sit} {{ print }`, then write `print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
 
+[diagnostics.SEM001.issues.math_word_shadowed]
+message = "verbum mathematicum `{word}` a `{binding}` ({binding_kind}) velatum est"
+help = "renoma ligaturam aut utere forma methodi `x.{word}()`"
+
 [diagnostics.SEM001.issues.unknown_record_field]
 message = "unknown record field"
 help = "declare the variable before use{?suggestion|; did you mean |?}"

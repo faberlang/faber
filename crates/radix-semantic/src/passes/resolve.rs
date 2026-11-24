@@ -123,6 +123,7 @@ const ISSUE_UNION_ONLY_NIHIL: &str = "union_only_nihil";
 const ISSUE_EST_VALUE_RHS: &str = "est_value_rhs";
 const ISSUE_UNKNOWN_TYPE_LOWERING: &str = "unknown_type_lowering_error";
 const ISSUE_NAME_NOT_VALUE: &str = "name_not_value";
+const ISSUE_MATH_WORD_SHADOWED: &str = "math_word_shadowed";
 const ISSUE_NAMESPACE_MISSING_EXPORT: &str = "namespace_missing_export";
 const ISSUE_SCRIBE_CALLEE: &str = "scribe_callee";
 const ISSUE_SELECTIVE_IMPORT_MISSING_MEMBER: &str = "selective_import_missing_member";
@@ -1544,6 +1545,45 @@ fn is_enum_iteration_source(resolver: &Resolver, expr: &Expr) -> bool {
         .is_some_and(|symbol| symbol.kind == SymbolKind::Enum)
 }
 
+/// Build the shadowed-math-word refusal for a bare use of a binding-named word.
+///
+/// Only value-name bindings (variables, parameters, constants, functions,
+/// imports) and index parameters refuse; type-kind names keep the existing
+/// `name_not_value` refusal. The binding's location travels as span args; the
+/// `SemanticError` carries no secondary span.
+fn math_word_shadow_error(
+    resolver: &Resolver,
+    interner: &Interner,
+    span: radix_lexer::Span,
+    key: &'static str,
+    def_id: DefId,
+) -> Option<SemanticError> {
+    let symbol = resolver.get_symbol(def_id)?;
+    if !symbol.kind.is_value_name() && symbol.kind != SymbolKind::IndexParam {
+        return None;
+    }
+    let binding_kind = match symbol.kind {
+        SymbolKind::Param => "parameter",
+        SymbolKind::Function | SymbolKind::Method => "function",
+        SymbolKind::Module => "import",
+        SymbolKind::Lane => "lane",
+        SymbolKind::Field => "field",
+        SymbolKind::Variant => "variant",
+        _ => "variable",
+    };
+    let word_symbol = resolver.math_word_symbol(key)?;
+    let word = interner.resolve(word_symbol);
+    Some(
+        SemanticError::structured(SemanticErrorKind::VariableUndefined, span)
+            .with_arg("issue", ISSUE_MATH_WORD_SHADOWED)
+            .with_arg("word", word)
+            .with_arg("binding", interner.resolve(symbol.name))
+            .with_arg("binding_kind", binding_kind)
+            .with_arg("binding_start", symbol.span.start.to_string())
+            .with_arg("binding_end", symbol.span.end.to_string()),
+    )
+}
+
 /// Walk value expressions, recording lexical failures and builtin-shadow decisions.
 ///
 /// Member suffixes generally need receiver types and are deferred to typecheck;
@@ -1592,6 +1632,17 @@ fn resolve_expr(
                         .with_arg("issue", ISSUE_NAME_NOT_VALUE),
                 );
             }
+            // A math word spelled like this live binding is refused bare: the
+            // prefix form, an operand use and a call callee are all bare uses,
+            // and neither reading is chosen. The method form (`x.cos()`) and
+            // qualified names (`m.cos`) never reach this arm as bare names.
+            if let Some(key) = resolver.math_word_key(ident.name)
+                && let Some(error) =
+                    math_word_shadow_error(resolver, interner, ident.span, key, def_id)
+            {
+                errors.push(error);
+                return;
+            }
         }
         ExprKind::Literal(_) | ExprKind::Ego(_) | ExprKind::Insere(_) => {}
         // A value-literal keyword is the fallback when no same-named value
@@ -1604,7 +1655,24 @@ fn resolve_expr(
             resolve_expr(resolver, interner, &expr.lhs, errors);
             resolve_expr(resolver, interner, &expr.rhs, errors);
         }
-        ExprKind::Unary(expr) => resolve_expr(resolver, interner, &expr.operand, errors),
+        ExprKind::Unary(unary) => {
+            // A prefix word whose spelling is a live binding is refused; the
+            // error spans the word alone, and the operand still resolves.
+            if let radix_syntax::UnOp::MathWord(key) = unary.op
+                && let Some(word_symbol) = resolver.math_word_symbol(key)
+                && let Some(def_id) = resolver.lookup(word_symbol)
+            {
+                let word_len = interner.resolve(word_symbol).len() as u32;
+                let span = radix_lexer::Span {
+                    start: expr.span.start,
+                    end: expr.span.start + word_len,
+                };
+                if let Some(error) = math_word_shadow_error(resolver, interner, span, key, def_id) {
+                    errors.push(error);
+                }
+            }
+            resolve_expr(resolver, interner, &unary.operand, errors);
+        }
         ExprKind::Ternary(expr) => {
             resolve_expr(resolver, interner, &expr.cond, errors);
             resolve_expr(resolver, interner, &expr.then, errors);

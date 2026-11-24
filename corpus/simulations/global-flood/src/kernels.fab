@@ -474,7 +474,7 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             # Face terrain and geometry; hydrostatic reconstruction at the sill.
             let f64 zs ← sill_x[[i, j]]
             let f64 om ← open_x[[i, j]]
-            let f64 ln ← x_len[[i, j]]
+            let f64 len ← x_len[[i, j]]
             let f64 nvx ← xn_x[[i, j]]
             let f64 nvy ← xn_y[[i, j]]
             let f64 nvz ← xn_z[[i, j]]
@@ -517,8 +517,8 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
                 ffz ← hll_w(m_l * ulz + px_l * nvz, m_r * urz + px_r * nvz, hls * ulz, hrs * urz, s_l, s_r)
             }
 
-            let f64 open_len ← om * ln
-            let f64 wall_len ← ln - open_len
+            let f64 open_len ← om * len
+            let f64 wall_len ← len - open_len
             fm[[i, j]] ← open_len * m
             fqx[[i, j]] ← open_len * ffx
             fqy[[i, j]] ← open_len * ffy
@@ -641,7 +641,7 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             let f64 urz ← ucz - 0.5 * suz_r
             let f64 zs ← sill_y[[i, j]]
             let f64 om ← open_y[[i, j]]
-            let f64 ln ← y_len[[i, j]]
+            let f64 len ← y_len[[i, j]]
             let f64 nvx ← yn_x[[i, j]]
             let f64 nvy ← yn_y[[i, j]]
             let f64 nvz ← yn_z[[i, j]]
@@ -682,8 +682,8 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
                 ffz ← hll_w(m_l * ulz + px_l * nvz, m_r * urz + px_r * nvz, hls * ulz, hrs * urz, s_l, s_r)
             }
 
-            let f64 open_len ← om * ln
-            let f64 wall_len ← ln - open_len
+            let f64 open_len ← om * len
+            let f64 wall_len ← len - open_len
             fm[[i, j]] ← open_len * m
             fqx[[i, j]] ← open_len * ffx
             fqy[[i, j]] ← open_len * ffy

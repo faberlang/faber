@@ -21,24 +21,21 @@ locale = "en"
 #   • A word binds like unary `-` or `√`: `sin x * y` is `(sin x) * y`, and
 #     `sin (x * y)` takes the parenthesized operand
 #   • The word is a prefix only before a token that can only start an operand,
-#     after a space; it is never reserved, so a function or variable named
-#     `sin`, `exp` or `abs` keeps working: `sin(x)` is a call and `cos - x` a
-#     subtraction
+#     after a space; the words stay unreserved, but when a binding with the
+#     same spelling is in scope, every bare use of the word is refused —
+#     rename the binding or use the method form (`x.cos()`)
 #   • The word is the locale's method name; en and la both use the math names
 #
 # Common mistakes:
 #   • `sin -x` — that is `sin - x`; write `sin (-x)`
-#   • `sin(x)` for the math form — with no space it calls a function named `sin`
+#   • `sin(x)` for the math form — with no space it names a binding, and a
+#     binding that shadows the word is refused
 #
 # See also: fractus-trig, fractus-math, √
 # =============================================================================
 
 # WHY: a word and its method make the same host call, so each check compares
 # them exactly and the output is the same on every target.
-
-fn twice(f64 v) → f64 {
-    return v * 2.0
-}
 
 main {
     let f64 x ← 0.5
@@ -61,13 +58,6 @@ main {
     let int n ← -7
     print abs n ≡ n.abs()
     print abs n
-
-    # A word is never reserved: a binding named like one is still a name.
-    let f64 cos ← 3.0
-    print cos - x
-    print twice(cos)
-    let f64 exp ← 2.0
-    print exp - x
 }
 
 +++ text stdout
@@ -86,6 +76,3 @@ true
 true
 true
 7
-2.5
-6.0
-1.5

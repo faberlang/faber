@@ -1,0 +1,27 @@
++++ toml
+term = "math-word-qualified"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "incipit_stmt", "unary_expr", "MATH_WORD", "equality", "equality_tail", "call_expr", "expression", "literal", "redde_stmt"]
+category = "arithmetic"
+summary = "Qualified (`math.cos(…)`) and method (`x.cos()`) forms stay legal beside the prefix words."
+syntax = "math.cos <args> | x.cos()"
+related = ["math-word"]
+locale = "en"
+
++++ faber
+# WHY: the shadowing refusal covers only bare uses of a math word; a
+# qualified namespace member and a method call are not bare uses.
+
+import from "norma:math"
+
+main {
+    print math.cos(0.0)
+    let f64 x ← 0.5
+    print x.cos()
+    print sin x ≡ x.sin()
+}
+
++++ text stdout
+1.0
+0.8775825618903728
+true

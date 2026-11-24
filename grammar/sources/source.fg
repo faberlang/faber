@@ -795,7 +795,7 @@ tree_sitter_missing = []
 @status capture-pending
 IDENTIFIER ::=
 
-# not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the sixteen keys in radix_lexer::MATH_PREFIX_KEYS (the standard math names sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh, plus sigmoid, exponentia exp, logarithmus ln and absolutum abs, also the en and la spellings); parser math_prefix_word claims it only in the unary_expr slot, separated by whitespace from a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener); never reserved
+# not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the sixteen keys in radix_lexer::MATH_PREFIX_KEYS (the standard math names sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh, plus sigmoid, exponentia exp, logarithmus ln and absolutum abs, also the en and la spellings); parser math_prefix_word claims it only in the unary_expr slot, separated by whitespace from a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener); never reserved; when a binding with the same spelling is in scope (a variable, parameter, constant, function or imported name), the resolver refuses every bare use of the word — prefix (`cos x`), operand (`cos - x`) and call (`cos(x)`) — with `SEM001.math_word_shadowed`, naming the binding and its span; rename the binding or use the method form (`x.cos()`); qualified (`m.cos`) and method (`x.cos()`) uses are not bare
 @status capture-pending
 MATH_WORD ::=
 

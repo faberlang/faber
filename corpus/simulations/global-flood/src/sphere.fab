@@ -82,7 +82,7 @@ kernel tan_of(f64 x) → f64 {
 # arctan, to binary64 accuracy. norma:math has no atan/atan2/acos (a library
 # gap). Two half-angle reductions bring |x| <= tan(pi/16) < 0.2, where the
 # odd series to y^27 is below 1e-19.
-kernel atan(f64 x_in) → f64 {
+kernel arctan(f64 x_in) → f64 {
     mut f64 x ← x_in.abs()
     mut f64 invert ← 0.0
 
@@ -125,7 +125,7 @@ kernel arc(f64 ax, f64 ay, f64 az, f64 bx, f64 by, f64 bz) → f64 {
     let f64 dy ← ay - by
     let f64 dz ← az - bz
     let f64 half ← 0.5 * (dx * dx + dy * dy + dz * dz).sqrt()
-    return 2.0 * atan(half / (1.0 - half * half).sqrt())
+    return 2.0 * arctan(half / (1.0 - half * half).sqrt())
 }
 
 # --- Face frames ------------------------------------------------------------------
@@ -209,14 +209,14 @@ kernel gnomonic_b(f64 f, f64 x, f64 y, f64 z) → f64 {
 
 # Cell index (0 .. N-1) holding gnomonic coordinate g on a face.
 kernel cell_index(f64 g, f64 delta, f64 n) → f64 {
-    let f64 k ← floor_of((atan(g) + QUARTER_PI) / delta)
+    let f64 k ← floor_of((arctan(g) + QUARTER_PI) / delta)
     return k.maximum(0.0).minimum(n - 1.0)
 }
 
 # Spherical-excess primitive: the area of [0, alpha] x [0, beta] on the unit
 # sphere is sigma(tan alpha, tan beta).
 kernel sigma(f64 gx, f64 gy) → f64 {
-    return atan(gx * gy / (1.0 + gx * gx + gy * gy).sqrt())
+    return arctan(gx * gy / (1.0 + gx * gx + gy * gy).sqrt())
 }
 
 # --- Panel coordinates -----------------------------------------------------------

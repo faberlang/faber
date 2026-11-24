@@ -711,6 +711,7 @@ fn prepare_hir_prerequisites(
     )
     .ok()
     .flatten();
+    resolver.load_math_word_spellings(pack.as_ref(), interner);
     if let Err(error) = resolver.set_file_interfaces_from_snapshots_with_locale(
         &contract.file_interfaces,
         interner,

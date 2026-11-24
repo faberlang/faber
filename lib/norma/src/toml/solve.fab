@@ -472,9 +472,9 @@ fn parse_number(string wire, int start) → cursor.Scan ⇥ string {
     }
 
     if index ≺ wire_size {
-        let string exp ← wire.slice(index, index + 1) ⊥ ""
+        let string marker ← wire.slice(index, index + 1) ⊥ ""
 
-        if exp ≡ "e" or exp ≡ "E" {
+        if marker ≡ "e" or marker ≡ "E" {
             is_float ← true
             index ← index + 1
 

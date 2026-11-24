@@ -81,7 +81,7 @@ fn powerTwo(int n) → float {
 fn f32le(list<b8> buf, int off) → f32 {
     let int raw ← leU32(buf, off)
     let int sign ← (raw ⇒ 31) % 2
-    let int exp ← (raw ⇒ 23) % 256
+    let int expo ← (raw ⇒ 23) % 256
     let int frac ← raw % 8388608
     mut float signFactor ← 1.0
 
@@ -91,13 +91,13 @@ fn f32le(list<b8> buf, int off) → f32 {
 
     let float fracRatio ← (frac ↦ float) / 8388608.0
 
-    if exp ≡ 0 {
+    if expo ≡ 0 {
         if frac ≡ 0 then return signFactor * 0.0 ↦ f32
 
         return signFactor * powerTwo(-126) * fracRatio ↦ f32
     }
 
-    let float power ← powerTwo(exp - 127)
+    let float power ← powerTwo(expo - 127)
     return signFactor * power * (1.0 + fracRatio) ↦ f32
 }
 

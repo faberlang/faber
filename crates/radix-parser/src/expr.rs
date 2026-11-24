@@ -1191,7 +1191,8 @@ impl Parser {
     /// a rounding opener.
     /// A token that could also be a binary operator (`-`, `+`) never counts,
     /// so `sin -x` stays `sin - x` for a binding named `sin`; the math form is
-    /// `sin (-x)`. The word is never reserved.
+    /// `sin (-x)`. The word is never reserved; when a binding with the same
+    /// spelling is in scope, the resolver refuses every bare use of the word.
     fn math_prefix_word(&self) -> Option<&'static str> {
         let current = self.peek();
         let TokenKind::Ident(sym) = current.kind else {
