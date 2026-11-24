@@ -44,6 +44,7 @@ mod grid;
 mod helpers;
 mod host_worker_count;
 mod instance;
+mod interval;
 mod items;
 mod lane_kernel;
 mod leaf_routes;
@@ -107,6 +108,8 @@ mod generic_genus_test;
 mod genus_list_test;
 #[cfg(test)]
 mod instans_test;
+#[cfg(test)]
+mod interval_test;
 #[cfg(test)]
 mod item_test;
 #[cfg(test)]
@@ -1271,6 +1274,7 @@ impl Emitter<'_> {
                 self.support.need_ints();
             }
             Ty::Opt(inner) => self.need_class(inner.ty()),
+            Ty::Range => self.support.need_ints(),
             Ty::Bool => self.support.need_bool(),
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),

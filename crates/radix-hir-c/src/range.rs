@@ -97,6 +97,10 @@ struct Axis {
     narrow: Option<bool>,
     /// The bounds and binder use the arbitrary-precision Magnus carrier.
     carrier: Carrier,
+    /// Runtime far-bound flag read from a stored range value. When set, the loop
+    /// condition uses inclusive-style bounds and the advance helper receives this
+    /// expression, so the stored struct's tag decides the endpoint at run time.
+    inclusive_expr: Option<String>,
 }
 
 impl Axis {
@@ -104,10 +108,15 @@ impl Axis {
     /// `narrow` permits an ordinary signed update. `native` uses the checked 64-bit advance;
     /// otherwise the update stays exact. The caller emits the body/brace.
     fn head(&self) -> String {
-        let (below, above) = if self.boundary.inclusive() {
+        let runtime_inclusive = self.inclusive_expr.is_some();
+        let (below, above) = if self.boundary.inclusive() || runtime_inclusive {
             ("<=", ">=")
         } else {
             ("<", ">")
+        };
+        let inclusive_flag = match &self.inclusive_expr {
+            Some(expr) => expr.clone(),
+            None => u8::from(self.boundary.inclusive()).to_string(),
         };
         if self.carrier == Carrier::Magnus {
             return format!(
@@ -148,13 +157,11 @@ impl Axis {
         let done = done.as_str();
         if self.native {
             return format!(
-                "for ({counter_init} = (int64_t){start}; !{done} && ({up} ? {counter} {below} (int64_t){end} : {counter} {above} (int64_t){end}); {counter} = faber_range_advance_i64({counter}, (int64_t){end}, (int64_t){step}, {up}, {}, &{done})) {{",
-                u8::from(self.boundary.inclusive()),
+                "for ({counter_init} = (int64_t){start}; !{done} && ({up} ? {counter} {below} (int64_t){end} : {counter} {above} (int64_t){end}); {counter} = faber_range_advance_i64({counter}, (int64_t){end}, (int64_t){step}, {up}, {inclusive_flag}, &{done})) {{",
             );
         }
         format!(
-            "for ({counter_init} = {start}; !{done} && ({up} ? {counter} {below} {end} : {counter} {above} {end}); {counter} = faber_range_advance({counter}, {end}, {step}, {up}, {}, &{done})) {{",
-            u8::from(self.boundary.inclusive()),
+            "for ({counter_init} = {start}; !{done} && ({up} ? {counter} {below} {end} : {counter} {above} {end}); {counter} = faber_range_advance({counter}, {end}, {step}, {up}, {inclusive_flag}, &{done})) {{",
         )
     }
 }
@@ -320,15 +327,20 @@ impl Emitter<'_> {
     }
 
     /// Emit one axis's held start/end/stride and choose a proved narrow or runtime direction.
-    /// Rejects non-range HIR or noninteger bound expressions. Written strides receive a runtime
-    /// positivity check even when known constants; omitted strides use literal one. Reserves one
-    /// temporary-number group before lowering bounds, which may themselves allocate more names.
+    /// Accepts a stored `intervallum<int>` value as well as a literal range node; a stored
+    /// value drives every bound, the stride, and the far-bound tag at run time. Rejects
+    /// non-range HIR or noninteger bound expressions. Written strides receive a runtime
+    /// positivity check even when known constants; omitted strides use literal one. Reserves
+    /// one temporary-number group before lowering bounds, which may themselves allocate more names.
     /// Returned names refer to declarations already in `out`; folding never skips their evaluation.
     fn range_axis(
         &mut self,
         out: &mut String,
         range: &HirExpression,
     ) -> Result<Axis, CodegenError> {
+        if !matches!(&range.kind, HirExpressionKind::Intervallum { .. }) {
+            return self.stored_range_axis(out, range);
+        }
         let HirExpressionKind::Intervallum {
             start,
             end,
@@ -494,6 +506,102 @@ impl Emitter<'_> {
             } else {
                 Carrier::Exact
             },
+            inclusive_expr: None,
+        })
+    }
+
+    /// Emit one axis whose bounds, stride, and far-bound tag are read from a stored range
+    /// value. The carrier struct is held once, its stride receives the loop positivity abort,
+    /// and the walk is the checked native form: every field already has an `int64_t` read
+    /// form, so condition-satisfying counters fit the binder. The `done` flag starts at the
+    /// start value's non-membership, because the loop condition uses inclusive-style bounds and
+    /// the advance helper owns the stored endpoint tag afterward.
+    ///
+    /// # Errors
+    /// Rejects a non-range value; declaration and expression failures propagate.
+    fn stored_range_axis(
+        &mut self,
+        out: &mut String,
+        range: &HirExpression,
+    ) -> Result<Axis, CodegenError> {
+        let class = range
+            .ty
+            .map(|ty| classify(self.type_view(), ty))
+            .transpose()?;
+        if class != Some(Ty::Range) {
+            return Err(unsupported("range loop over a value that is not a range"));
+        }
+        self.support.need(Helper::Types);
+        self.support.need_bool();
+        let value = self.expr(range)?;
+        let Value::Range = value.value else {
+            return Err(unsupported("range loop over a value that is not a range"));
+        };
+        let n = self.temps;
+        self.temps += 1;
+        let holder = format!("faber_v{n}");
+        let held = self.hold(Ty::Range, &holder, true)?;
+        let name = if self.frame.is_some() {
+            held.clone()
+        } else {
+            holder.clone()
+        };
+        self.line(out, &format!("{held} = {};", value.text));
+        self.support.need(Helper::Trap);
+        let step_check = format!(
+            "if (!({name}.step > 0)) {{ {abort}; }}",
+            abort = crate::trap::c_abort_lit(
+                "range step must be positive",
+                radix_runtime_contract::trap::TrapKind::ProgramLogic
+            )
+        );
+        self.line(out, &step_check);
+        let up_raw = format!("faber_u{n}");
+        let up_held = self.hold(Ty::Bool, &up_raw, true)?;
+        let up = if self.frame.is_some() {
+            self.line(out, &format!("{up_held} = {name}.start <= {name}.end;"));
+            up_held
+        } else {
+            self.line(
+                out,
+                &format!("const bool {up_raw} = {name}.start <= {name}.end;"),
+            );
+            up_raw.clone()
+        };
+        let done_raw = format!("faber_done{n}");
+        let done_held = self.hold(Ty::Bool, &done_raw, true)?;
+        let non_membership = format!(
+            "{up} ? ({name}.inclusive ? {name}.start > {name}.end : {name}.start >= {name}.end) \
+             : ({name}.inclusive ? {name}.start < {name}.end : {name}.start <= {name}.end)"
+        );
+        let done = if self.frame.is_some() {
+            self.line(out, &format!("{done_held} = {non_membership};"));
+            done_held
+        } else {
+            self.line(out, &format!("bool {done_raw} = {non_membership};"));
+            done_raw.clone()
+        };
+        let counter_raw = format!("faber_r{n}");
+        let counter_init = self.hold(Ty::Int, &counter_raw, true)?;
+        let counter = if self.frame.is_some() {
+            counter_init.clone()
+        } else {
+            counter_raw
+        };
+        Ok(Axis {
+            counter,
+            counter_init,
+            start: format!("{name}.start"),
+            end: format!("{name}.end"),
+            up,
+            done,
+            step: format!("{name}.step"),
+            boundary: Boundary::Exclusive,
+            fits: true,
+            native: true,
+            narrow: None,
+            carrier: Carrier::Exact,
+            inclusive_expr: Some(format!("{name}.inclusive")),
         })
     }
 

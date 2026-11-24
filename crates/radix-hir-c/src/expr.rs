@@ -128,6 +128,9 @@ pub(crate) enum Value {
     /// A C function pointer carrying the numeric `TypeId` of its `Type::Func`
     /// signature in the emitter's type table, not a function definition ID.
     Func(u32),
+    /// A by-value stored interval (`faber_range` struct), copied by C struct
+    /// assignment.
+    Range,
 }
 
 impl From<Ty> for Value {
@@ -167,6 +170,7 @@ impl From<Ty> for Value {
             Ty::Opt(inner) => Value::Opt(inner),
             Ty::None => Value::None,
             Ty::Func(id) => Value::Func(id),
+            Ty::Range => Value::Range,
         }
     }
 }
@@ -828,6 +832,20 @@ impl Emitter<'_> {
                 self.call_default(body, default, expr)
             }
             HirExpressionKind::Ad { route, opener } => self.ad_route(*route, opener.as_deref()),
+            // A stored range value (`0 ‥ 6` as a value, not a loop header).
+            HirExpressionKind::Intervallum {
+                start,
+                end,
+                step,
+                kind,
+            } => self.intervallum_value(start, end, step.as_deref(), *kind, expr.ty),
+            // `v ↦ lo‥hi`: clamp into the interval's member span. A range
+            // source takes the target's inclusivity and stride instead.
+            HirExpressionKind::Conversio {
+                source,
+                target: HirConversioTarget::Intervallum(operand),
+                ..
+            } => self.range_clamp(source, operand),
             other => Err(not_yet(construct_name(other))),
         }
     }
@@ -962,6 +980,12 @@ impl Emitter<'_> {
             };
             let emitted = self.expr(receiver)?;
             return self.match_method(emitted, receiver_ty, method, args);
+        }
+        if let Some(Ty::Range) = class {
+            let Some(receiver_ty) = receiver.ty else {
+                return Err(unsupported("range method without a resolved receiver"));
+            };
+            return self.interval_method(receiver_ty, receiver, method, args);
         }
         self.list_method(expr.ty, receiver, method, args)
     }
@@ -2566,6 +2590,7 @@ impl Emitter<'_> {
             },
             Value::Genus(def_id) => self.c_type(Ty::Genus(def_id))?,
             Value::Record(id) => format!("{} ", self.c_type(Ty::Record(id))?),
+            Value::Range => "faber_range ".to_owned(),
             // `Void` also represents call-argument addresses, not a C value to declare.
             Value::Func(_) => "faber_fn ".to_owned(),
             Value::Void => return Ok(String::new()),

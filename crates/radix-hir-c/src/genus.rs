@@ -1403,6 +1403,7 @@ impl Emitter<'_> {
                 | Inner::Bool
                 | Inner::Float
                 | Inner::Float32
+                | Inner::Range
                 | Inner::Matrix(..)
                 | Inner::Modular(_)
                 | Inner::Bits(_) => read.to_owned(),

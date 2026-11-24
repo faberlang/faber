@@ -509,6 +509,7 @@ impl Emitter<'_> {
             | Ty::Modular(_)
             | Ty::Saturating(_)
             | Ty::Bits(_)
+            | Ty::Range
             | Ty::Record(_)
             | Ty::Func(_) => Err(not_yet("equality of a union with a payload of this class")),
         }

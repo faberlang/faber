@@ -409,3 +409,180 @@ typedef struct faber_opt_u64 {
     bool has;
     uint64_t value;
 } faber_opt_u64;
+/* A by-value stored interval `intervallum<int>`: the held bounds, the positive
+ * stride, and whether the far bound is visited. The emitter owns the runtime
+ * positivity of `step`; readers treat a step below one as one, matching the
+ * runner's cardinality contract. */
+typedef struct faber_range {
+    int64_t start;
+    int64_t end;
+    int64_t step;
+    bool inclusive;
+} faber_range;
+typedef struct faber_opt_range {
+    bool has;
+    faber_range value;
+} faber_opt_range;
+
+/* Interval algebra over the stored by-value carrier. These mirror the runner's
+ * `intervallum` methods: containment follows the declared direction, stride and
+ * far-bound tag; a nonpositive step reads as one for membership and counting.
+ * Intersections and unions return step-one inclusive spans in the left operand's
+ * direction, or absence when no member is shared or a gap separates the spans. */
+static inline bool faber_range_contains(faber_range range, int64_t value) {
+    bool ascending = range.start <= range.end;
+    bool inside = ascending
+        ? (value >= range.start && (range.inclusive ? value <= range.end : value < range.end))
+        : (value <= range.start && (range.inclusive ? value >= range.end : value > range.end));
+    if (!inside) {
+        return false;
+    }
+    if (range.step <= 1) {
+        return true;
+    }
+    /* The bounds test already put `value` on the walk side of `start`, so the
+     * plain C remainder is zero exactly when the Euclidean one is. */
+    return (((faber_i128)value - (faber_i128)range.start) % (faber_i128)range.step) == 0;
+}
+
+static inline int64_t faber_range_length(faber_range range) {
+    faber_i128 span = range.start <= range.end
+        ? (faber_i128)range.end - (faber_i128)range.start
+        : (faber_i128)range.start - (faber_i128)range.end;
+    if (span > INT64_MAX) {
+        return INT64_MAX;
+    }
+    int64_t gradus = range.step > 1 ? range.step : 1;
+    int64_t steps = (int64_t)span / gradus;
+    int64_t remainder = (int64_t)span % gradus;
+    bool one_more = range.inclusive || remainder != 0;
+    if (!one_more || steps == INT64_MAX) {
+        return steps;
+    }
+    return steps + 1;
+}
+
+/* Clamp into the interval's held member span. An exclusive far bound shrinks the
+ * valid side by one in the walk direction, and an in-bounds off-step value passes
+ * through unchanged, matching the runner's refinement-target conversio. */
+static inline int64_t faber_range_clamp(faber_range range, int64_t value) {
+    if (faber_range_contains(range, value)) {
+        return value;
+    }
+    bool ascending = range.start <= range.end;
+    int64_t lo = ascending ? range.start : range.end;
+    int64_t hi = ascending ? range.end : range.start;
+    int64_t lo_valid = lo;
+    int64_t hi_valid = hi;
+    if (!range.inclusive) {
+        if (!ascending && lo < INT64_MAX) {
+            lo_valid = lo + 1;
+        }
+        if (ascending && hi > INT64_MIN) {
+            hi_valid = hi - 1;
+        }
+    }
+    if ((faber_i128)value < (faber_i128)lo_valid) {
+        return lo_valid;
+    }
+    if ((faber_i128)value > (faber_i128)hi_valid) {
+        return hi_valid;
+    }
+    return value;
+}
+
+/* Range-to-range clamp: both source bounds coerced into the target interval,
+ * which also donates its far-bound tag and stride. */
+static inline faber_range faber_range_clamp_range(faber_range source, faber_range target) {
+    return (faber_range){ faber_range_clamp(target, source.start),
+                          faber_range_clamp(target, source.end),
+                          target.step,
+                          target.inclusive };
+}
+
+static inline faber_opt_range faber_range_inter(faber_range a, faber_range b) {
+    int64_t lo_a = a.start < a.end ? a.start : a.end;
+    int64_t hi_a = a.start < a.end ? a.end : a.start;
+    int64_t lo_b = b.start < b.end ? b.start : b.end;
+    int64_t hi_b = b.start < b.end ? b.end : b.start;
+    int64_t lo = lo_a > lo_b ? lo_a : lo_b;
+    int64_t hi = hi_a < hi_b ? hi_a : hi_b;
+    if ((faber_i128)lo > (faber_i128)hi) {
+        return (faber_opt_range){0};
+    }
+    int64_t new_lo = lo;
+    while (!(faber_range_contains(a, new_lo) && faber_range_contains(b, new_lo))) {
+        if ((faber_i128)new_lo >= (faber_i128)hi) {
+            return (faber_opt_range){0};
+        }
+        new_lo += 1;
+    }
+    int64_t new_hi = hi;
+    while (!(faber_range_contains(a, new_hi) && faber_range_contains(b, new_hi))) {
+        if ((faber_i128)new_hi <= (faber_i128)new_lo) {
+            return (faber_opt_range){0};
+        }
+        new_hi -= 1;
+    }
+    bool left_descending = a.start > a.end;
+    return (faber_opt_range){ true, (faber_range){ left_descending ? new_hi : new_lo,
+                                                   left_descending ? new_lo : new_hi,
+                                                   1,
+                                                   true } };
+}
+
+/* Adjacency without overlap: shared endpoints that either side admits, or an
+ * ascending span's low end consecutive with a descending span's high end. */
+static inline bool faber_range_touches(faber_range s, faber_range o) {
+    if (s.end == o.start
+        && (faber_range_contains(s, o.start) || faber_range_contains(o, s.end))) {
+        return true;
+    }
+    if (o.end == s.start
+        && (faber_range_contains(o, s.start) || faber_range_contains(s, o.end))) {
+        return true;
+    }
+    int64_t lo_s = s.start < s.end ? s.start : s.end;
+    int64_t hi_s = s.start < s.end ? s.end : s.start;
+    int64_t lo_o = o.start < o.end ? o.start : o.end;
+    int64_t hi_o = o.start < o.end ? o.end : o.start;
+    int64_t actual_hi_s = faber_range_contains(s, hi_s) || hi_s == INT64_MIN ? hi_s : hi_s - 1;
+    int64_t actual_lo_o = faber_range_contains(o, lo_o) || lo_o == INT64_MAX ? lo_o : lo_o + 1;
+    if ((faber_i128)actual_hi_s + 1 == (faber_i128)actual_lo_o) {
+        return true;
+    }
+    int64_t actual_hi_o = faber_range_contains(o, hi_o) || hi_o == INT64_MIN ? hi_o : hi_o - 1;
+    int64_t actual_lo_s = faber_range_contains(s, lo_s) || lo_s == INT64_MAX ? lo_s : lo_s + 1;
+    return (faber_i128)actual_hi_o + 1 == (faber_i128)actual_lo_s;
+}
+
+static inline faber_opt_range faber_range_union(faber_range a, faber_range b) {
+    if (!faber_range_inter(a, b).has && !faber_range_touches(a, b)) {
+        return (faber_opt_range){0};
+    }
+    int64_t lo_a = a.start < a.end ? a.start : a.end;
+    int64_t hi_a = a.start < a.end ? a.end : a.start;
+    int64_t lo_b = b.start < b.end ? b.start : b.end;
+    int64_t hi_b = b.start < b.end ? b.end : b.start;
+    int64_t lo = lo_a < lo_b ? lo_a : lo_b;
+    int64_t hi = hi_a > hi_b ? hi_a : hi_b;
+    int64_t new_lo = lo;
+    while (!(faber_range_contains(a, new_lo) || faber_range_contains(b, new_lo))) {
+        if ((faber_i128)new_lo >= (faber_i128)hi) {
+            return (faber_opt_range){0};
+        }
+        new_lo += 1;
+    }
+    int64_t new_hi = hi;
+    while (!(faber_range_contains(a, new_hi) || faber_range_contains(b, new_hi))) {
+        if ((faber_i128)new_hi <= (faber_i128)new_lo) {
+            return (faber_opt_range){0};
+        }
+        new_hi -= 1;
+    }
+    bool left_descending = a.start > a.end;
+    return (faber_opt_range){ true, (faber_range){ left_descending ? new_hi : new_lo,
+                                                   left_descending ? new_lo : new_hi,
+                                                   1,
+                                                   true } };
+}

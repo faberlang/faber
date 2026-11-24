@@ -2387,6 +2387,7 @@ impl Emitter<'_> {
                     }
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
                     Value::Record(_) => return Err(not_yet("printing a structural record")),
+                    Value::Range => return Err(not_yet("printing a range value")),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),
                     Value::Float => (
                         "%s",

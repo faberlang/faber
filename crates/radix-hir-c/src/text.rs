@@ -266,6 +266,7 @@ impl Emitter<'_> {
             }
             Value::Genus(def_id) => self.show_genus(&operand.text, def_id),
             Value::Record(_) => Err(not_yet("showing a structural record as text")),
+            Value::Range => Err(not_yet("showing a range value as text")),
             Value::Float => {
                 self.support.need(Helper::FloatText);
                 Ok(format!("faber_float_text(faber_a, {})", operand.text))

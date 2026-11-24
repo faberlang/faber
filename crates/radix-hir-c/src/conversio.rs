@@ -375,6 +375,21 @@ impl Emitter<'_> {
         if source_precision.is_some() && target_precision.is_none() {
             return Err(not_yet("time instant type"));
         }
+        // A stored range converts by materialization (`↦ list<int>` or a 1-d tensor);
+        // other targets refuse rather than reinterpreting the carrier's struct.
+        if matches!(
+            source.ty.map(|ty| classify(self.type_view(), ty).ok()),
+            Some(Some(Ty::Range))
+        ) {
+            let class = classify(self.type_view(), target)?;
+            if let Ty::List(elem) = class {
+                return self.range_materialize_list(source, elem);
+            }
+            if let Ty::Tensor(element) = class {
+                return self.range_materialize_tensor(source, target, element);
+            }
+            return Err(not_yet("conversion of a range value to this target"));
+        }
         if let Some(precision) = target_precision {
             return self.instans_conversion(source, precision, source_precision, recovery);
         }

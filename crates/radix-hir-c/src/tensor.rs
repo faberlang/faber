@@ -581,6 +581,40 @@ impl Emitter<'_> {
         if !matches!(list_type, Type::Array(_)) && !bounded_literal {
             return Err(not_yet("list-to-tensor conversion outside list storage"));
         }
+        if matches!(&source.kind, HirExpressionKind::Array(_)) {
+            let literal_elem = match self.types.get(source_ty) {
+                Type::Array(inner) | Type::BoundedArray { element: inner, .. } => *inner,
+                _ => return Err(not_yet("array-to-tensor literal outside list storage")),
+            };
+            if bounded_literal || classify(self.types, literal_elem)? != elem.ty() {
+                return self.tensor_from_array_literal(source, target, elem);
+            }
+        }
+        let flat = self.expr(source)?;
+        let Value::List(source_elem) = flat.value else {
+            return Err(not_yet("list-to-tensor source outside list storage"));
+        };
+        if source_elem.ty() != elem.ty() {
+            return Err(unsupported("list-to-tensor element class mismatch"));
+        }
+        self.tensor_from_list_operand(flat, target, elem)
+    }
+
+    /// Build a 1-d tensor from an already-lowered list value of matching element class.
+    ///
+    /// The tensor header's shape comes from the target's literal dimensions and its
+    /// element count from the list, so a shape the analysis proved equal to the list's
+    /// length is the caller's contract. This is the shared tail of list-to-tensor
+    /// conversion and range materialization.
+    ///
+    /// # Errors
+    /// Rejects a target without a literal shape; binding failures propagate.
+    pub(crate) fn tensor_from_list_operand(
+        &mut self,
+        mut flat: Operand,
+        target: TypeId,
+        elem: TensorElem,
+    ) -> Result<Operand, CodegenError> {
         let Some(shape_id) = tensor_shape_id(self.types, target) else {
             return Err(not_yet("list-to-tensor target without a tensor shape"));
         };
@@ -602,22 +636,6 @@ impl Emitter<'_> {
                 ));
             };
             dimensions.push(dimension);
-        }
-        if matches!(&source.kind, HirExpressionKind::Array(_)) {
-            let literal_elem = match self.types.get(source_ty) {
-                Type::Array(inner) | Type::BoundedArray { element: inner, .. } => *inner,
-                _ => return Err(not_yet("array-to-tensor literal outside list storage")),
-            };
-            if bounded_literal || classify(self.types, literal_elem)? != elem.ty() {
-                return self.tensor_from_array_literal(source, target, elem);
-            }
-        }
-        let mut flat = self.expr(source)?;
-        let Value::List(source_elem) = flat.value else {
-            return Err(not_yet("list-to-tensor source outside list storage"));
-        };
-        if source_elem.ty() != elem.ty() {
-            return Err(unsupported("list-to-tensor element class mismatch"));
         }
         let effect = flat.effect;
         let prelude = self.bind(&mut flat)?;

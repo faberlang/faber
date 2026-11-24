@@ -191,6 +191,10 @@ pub(crate) enum Inner {
     Genus(DefId),
     /// A map (`tabula`) behind a pointer, so `NULL` is none.
     Map(Elem, Elem),
+    /// A by-value stored interval (`intervallum<int>`): the `faber_range`
+    /// struct with its bounds, stride, and far-bound tag. Classification
+    /// restricts the element to the plain signed integer carrier.
+    Range,
 }
 
 impl Inner {
@@ -213,6 +217,7 @@ impl Inner {
             Inner::Matrix(elem, rows, columns) => Ty::Matrix(elem, rows, columns),
             Inner::Genus(def_id) => Ty::Genus(def_id),
             Inner::Map(k, v) => Ty::Map(k, v),
+            Inner::Range => Ty::Range,
         }
     }
 
@@ -236,6 +241,7 @@ impl Inner {
             Ty::Matrix(elem, rows, columns) => Some(Inner::Matrix(elem, rows, columns)),
             Ty::Genus(def_id) => Some(Inner::Genus(def_id)),
             Ty::Map(k, v) => Some(Inner::Map(k, v)),
+            Ty::Range => Some(Inner::Range),
             Ty::Sized(_)
             | Ty::Saturating(_)
             | Ty::Char
@@ -279,6 +285,7 @@ impl Inner {
             Inner::Int | Inner::Modular(_) | Inner::Bits(_) => Some("faber_opt_i64"),
             Inner::Bool => Some("faber_opt_bool"),
             Inner::Float | Inner::Float32 => Some("faber_opt_f64"),
+            Inner::Range => Some("faber_opt_range"),
             Inner::Text
             | Inner::Regex
             | Inner::Match
@@ -361,6 +368,9 @@ pub(crate) enum Ty {
     Genus(DefId),
     /// A by-value structural record identified by its table-local type ID.
     Record(u32),
+    /// A by-value stored interval (`intervallum<int>`): a `faber_range` struct
+    /// with held bounds, a positive stride, and the far-bound tag.
+    Range,
     /// A bare `none` value (the type is `none`): the only value is `null`, and
     /// it prints as the locale's none word. C carries a dummy `int` 0.
     None,
@@ -671,6 +681,7 @@ impl Ty {
             Ty::Float => Some("double"),
             Ty::Float32 => Some("float"),
             Ty::Decimal => Some("faber_dec"),
+            Ty::Range => Some("faber_range"),
             Ty::Map(k, v) => match (k, v) {
                 (Elem::Int, Elem::Int) => Some("faber_map_i64_i64 *"),
                 (Elem::Int, Elem::Text) => Some("faber_map_i64_text *"),
@@ -912,6 +923,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
                 Ty::Vector(..) => Err(not_yet("list of vectors")),
                 Ty::Matrix(..) => Err(not_yet("list of matrices")),
                 Ty::Func(_) => Err(not_yet("list of function values")),
+                Ty::Range => Err(not_yet("list of ranges")),
             }
         }
         // A set is the list storage under the set contract (`add` unique,
@@ -942,6 +954,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
             Ty::Vector(..) => Err(not_yet("set of vectors")),
             Ty::Matrix(..) => Err(not_yet("set of matrices")),
             Ty::Func(_) => Err(not_yet("set of function values")),
+            Ty::Range => Err(not_yet("set of ranges")),
             Ty::Valor => Err(not_yet("set of valor values")),
         },
         // Text-keyed tables with dynamic values are represented by the tagged
@@ -988,6 +1001,12 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         }
         Type::Sparsa(..) => Err(not_yet("sparsa type")),
         Type::TensorEdgePolicy(_) => Err(not_yet("tensor edge policy type")),
+        // The stored interval is the by-value `faber_range` carrier, whose
+        // cells are signed 64-bit, so only the plain integer element admits.
+        Type::Intervallum(element, _) => match classify(types, *element)? {
+            Ty::Int => Ok(Ty::Range),
+            _ => Err(not_yet("range element outside the C integer carrier")),
+        },
         // An enumeration is a genus-shaped value: a tagged pointer.
         Type::Struct(def_id) | Type::Enum(def_id) => Ok(Ty::Genus(*def_id)),
         Type::Record(fields) => {
@@ -1223,6 +1242,7 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Matrix(..)
         | Ty::Record(_)
         | Ty::None
+        | Ty::Range
         | Ty::Func(_) => false,
     }
 }
@@ -1455,7 +1475,6 @@ fn describe(ty: &Type) -> &'static str {
         | Type::Cursor(_)
         | Type::AsyncCursor(..) => "async or generator type",
         Type::Atomic(_) => "atomic type",
-        Type::Intervallum(..) => "range type",
         Type::Bits(_) => "raw-bits type",
         Type::Intersection(_) => "intersection type",
         Type::Set(_) => "set type",
