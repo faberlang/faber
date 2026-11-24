@@ -94,6 +94,8 @@ mod enumeration_test;
 #[cfg(test)]
 mod float32_test;
 #[cfg(test)]
+mod generator_test;
+#[cfg(test)]
 mod generic_genus_test;
 #[cfg(test)]
 mod genus_list_test;

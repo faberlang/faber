@@ -856,7 +856,25 @@ impl Emitter<'_> {
             return Err(not_yet("generic function"));
         }
         if function.is_generator {
-            return Err(not_yet("async or generator function"));
+            if function.is_async {
+                return Err(not_yet("async generator function"));
+            }
+            if receiver.is_some() {
+                return Err(not_yet("generator method"));
+            }
+            if function.err_ty.is_some() {
+                return Err(not_yet("failable generator"));
+            }
+            if function
+                .params
+                .iter()
+                .any(|param| matches!(param.mode, HirParamMode::De | HirParamMode::In))
+            {
+                return Err(not_yet("generator with a reference parameter"));
+            }
+            // Keep sync generators closed until frame lowering is present. The named
+            // signature refusals above remain useful independently of that implementation.
+            return Err(not_yet("sync generator frame lowering"));
         }
         if function.is_async && receiver.is_some() {
             return Err(not_yet("async method"));
