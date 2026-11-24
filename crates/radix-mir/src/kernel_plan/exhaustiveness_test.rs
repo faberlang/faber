@@ -151,11 +151,11 @@ fn dummy_rms() -> RmsNormalizationPlan {
 
 fn dummy_rope() -> RopePlan {
     RopePlan {
-        pos: 0,
-        dim: 2,
-        width: 2,
+        pos: PlanDim::Literal(0),
+        dim: PlanDim::Literal(2),
+        width: PlanDim::Literal(2),
         per_row: false,
-        rows: 0,
+        rows: PlanDim::Literal(0),
         rotate_half: false,
     }
 }

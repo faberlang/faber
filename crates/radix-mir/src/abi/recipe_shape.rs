@@ -133,11 +133,11 @@ pub fn transformer_recipe_shape(
 
 /// Read row-recipe dimensions while retaining `Dim::Runtime` and resolve the last axis.
 ///
-/// Softmax admits ranks 1-4, layer norm/RMS norm ranks 1-2 with an agreeing const axis, and
-/// causal softmax rank 2. Layer norm also checks epsilon and affine operands. Other recipes
-/// use the literal helper instead. `None` means an unsupported op, unavailable type facts,
-/// or a failed rank/const constraint, not an empty shape. Call arity must already be valid;
-/// runtime softmax ranks 3-4 are refused later by the public plan constructor.
+/// Softmax admits ranks 1-4, layer norm/RMS norm ranks 1-2 with an agreeing const axis, RoPE
+/// ranks 1-2 over its last axis, and causal softmax rank 2. Layer norm also checks epsilon and
+/// affine operands. Other recipes use the literal helper instead. `None` means an unsupported op,
+/// unavailable type facts, or a failed rank/const constraint, not an empty shape. Call arity must
+/// already be valid; runtime softmax ranks 3-4 are refused later by the public plan constructor.
 pub fn transformer_recipe_shape_typed(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -183,6 +183,17 @@ pub fn transformer_recipe_shape_typed(
                 return None;
             }
             Some((dims, axis))
+        }
+        MirCollectionOp::TensorRope | MirCollectionOp::TensorRopeHalf => {
+            // Keep the literal helper's last-axis law while retaining a
+            // launch-bound row width and table extent.
+            let args = transformer_statement_args(function, op)?;
+            let dims = transformer_operand_dims_typed(function, &args[0], validation)?;
+            let rank = dims.len();
+            if rank == 0 || rank > 2 {
+                return None;
+            }
+            Some((dims, (rank - 1) as u64))
         }
         MirCollectionOp::TensorCausalMaskedSoftmax => {
             // The causal masked-row softmax consumes a score matrix, or (ranks 3-4)

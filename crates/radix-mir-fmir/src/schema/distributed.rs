@@ -676,11 +676,14 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
             })
         }
         WireCollectionKernelPlan::Rope(plan) => CollectionKernelPlan::Rope(RopePlan {
-            pos: plan.pos,
-            dim: plan.dim,
-            width: plan.width,
+            // Rebuild the literal extents the wire carries, not a
+            // launch-bound extent an encoder left unavailable (zero), the same
+            // reconstruction as the gather mirror.
+            pos: PlanDim::Literal(plan.pos),
+            dim: PlanDim::Literal(plan.dim),
+            width: PlanDim::Literal(plan.width),
             per_row: plan.per_row,
-            rows: plan.rows,
+            rows: PlanDim::Literal(plan.rows),
             rotate_half: plan.rotate_half,
         }),
         WireCollectionKernelPlan::CausalMaskedSoftmax(plan) => {

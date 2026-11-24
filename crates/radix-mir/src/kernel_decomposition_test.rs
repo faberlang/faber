@@ -3199,8 +3199,16 @@ fn rope_body_decomposes_into_one_rope_subchain() {
             decomposition.subchains[0].plan
         );
     };
-    assert_eq!(plan.pos, 0, "position comes from the const operand");
-    assert_eq!(plan.dim, 64, "rotated width comes from the const operand");
+    assert_eq!(
+        plan.pos,
+        crate::kernel_plan::PlanDim::Literal(0),
+        "position comes from the const operand"
+    );
+    assert_eq!(
+        plan.dim,
+        crate::kernel_plan::PlanDim::Literal(64),
+        "rotated width comes from the const operand"
+    );
     decomposition.subchains[0]
         .plan
         .validate()

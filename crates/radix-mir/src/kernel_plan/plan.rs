@@ -356,21 +356,23 @@ pub struct RmsNormalizationPlan {
 /// the frequency base; the plan supplies no model-specific default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RopePlan {
-    /// Non-negative position constant retained from the MIR call. Per-row construction takes angles
-    /// from the explicit rank-3 table; consumer use of this constant in that mode is not verified
-    /// here.
-    pub pos: u64,
-    /// Rotated width (from the const operand; positive and even).
-    pub dim: u64,
-    /// Row width (the last-axis extent; elements beyond `dim` preserved).
-    pub width: u64,
+    /// Non-negative position constant retained from the MIR call, or a launch-bound scalar operand
+    /// (Gradus decode passes the current token position). Per-row construction takes angles from
+    /// the explicit rank-3 table; consumer use of this value in that mode is not verified here.
+    pub pos: PlanDim,
+    /// Rotated width: a literal const (positive and even) or a launch-bound scalar operand. A
+    /// literal must not exceed `width`; the launch re-checks a bound value.
+    pub dim: PlanDim,
+    /// Row width (the last-axis extent; elements beyond `dim` preserved), literal or bound through
+    /// the input's `TensorAxisExtent` resource.
+    pub width: PlanDim,
     /// Whether each row uses its own position from the explicit angle table. The current
     /// constructor always sets this to `true` and accepts `[rows, dim/2, 3]` tables. `false` is
     /// representable, but construction of single-position mode is not implemented.
     pub per_row: bool,
-    /// Per-row table row count; zero denotes no per-row count in the representable single-position
-    /// mode.
-    pub rows: u64,
+    /// Per-row table row count, literal or bound at launch; zero denotes no per-row count in the
+    /// representable single-position mode.
+    pub rows: PlanDim,
     /// Pairing selected by the MIR operation: `true` for `TensorRopeHalf`, `false` for `TensorRope`
     /// consecutive pairs. It is not inferred from model or resource names.
     pub rotate_half: bool,

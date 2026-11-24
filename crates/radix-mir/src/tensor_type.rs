@@ -29,6 +29,19 @@ pub(crate) enum Dim {
     Runtime,
 }
 
+impl Dim {
+    /// Return `Some(extent)` for a literal, or `None` for a launch-bound extent.
+    ///
+    /// This accessor does not enforce positivity or any recipe's extent floor.
+    #[must_use]
+    pub(crate) const fn literal(self) -> Option<u64> {
+        match self {
+            Self::Literal(value) => Some(value),
+            Self::Runtime => None,
+        }
+    }
+}
+
 /// The stable message a caller gets when a shape has a run-time extent where a
 /// literal one is required. The ABI count reader matches on it to keep the
 /// lane-form runtime-shaped marker.

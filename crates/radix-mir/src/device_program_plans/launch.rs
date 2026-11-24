@@ -36,7 +36,8 @@ use crate::device_program::{
     Binding, BufferRole, DeviceProgram, DeviceProgramError, DeviceResource, KernelUnit,
 };
 use crate::kernel_plan::{
-    BatchedAttentionKind, CollectionKernelPlan, DECODE_GEMV_SELECTION_ENABLED, SharedMemoryLayout,
+    BatchedAttentionKind, CollectionKernelPlan, DECODE_GEMV_SELECTION_ENABLED, PlanDim,
+    SharedMemoryLayout,
 };
 use crate::layout::MirTensorStorageLayout;
 use crate::{MirKernelDispatchSize, MirKernelWorkgroupCount, MirType, MirWorkgroupSize};
@@ -177,12 +178,12 @@ pub enum BindLayout {
     Strided,
     /// `RoPE` consecutive-pair layout: elements `2i` and `2i+1` of a row
     /// form one rotated pair. `rotated_width` is the per-row count of
-    /// rotated elements.
-    RopeConsecutivePair { rotated_width: u64 },
+    /// rotated elements, literal or bound at launch.
+    RopeConsecutivePair { rotated_width: PlanDim },
     /// `RoPE` rotate-half layout: the first and second halves of a row's
     /// rotated segment are swapped and negated. `rotated_width` is the
-    /// per-row count of rotated elements.
-    RopeRotateHalf { rotated_width: u64 },
+    /// per-row count of rotated elements, literal or bound at launch.
+    RopeRotateHalf { rotated_width: PlanDim },
 }
 
 /// Dimensions, strides, layout, and grid bound to one library body.
@@ -1677,12 +1678,20 @@ fn bind_dimensions(plan: &CollectionKernelPlan, output_extent: u64) -> (Vec<u64>
                     rotated_width: plan.dim,
                 }
             };
-            let rows = if plan.width > 0 && output_extent.is_multiple_of(plan.width) {
-                output_extent / plan.width
-            } else {
-                plan.rows.max(1)
-            };
-            (vec![rows, plan.width.max(1)], layout)
+            // A launch-bound row width has no literal row split here; the
+            // descriptor stays flat and the call-site shape binding supplies
+            // the extents.
+            match plan.width.literal() {
+                Some(width) if width > 0 => {
+                    let rows = if output_extent.is_multiple_of(width) {
+                        output_extent / width
+                    } else {
+                        plan.rows.literal().unwrap_or(1).max(1)
+                    };
+                    (vec![rows, width], layout)
+                }
+                _ => (vec![output_extent.max(1)], layout),
+            }
         }
         CollectionKernelPlan::CausalMaskedSoftmax(plan) => {
             (vec![plan.rows, plan.cols], BindLayout::RowMajor)

@@ -413,14 +413,18 @@ pub(super) fn validate_rms_normalization_plan(
 /// Require positive rotated/row widths and, in per-row mode, a positive table row count.
 ///
 /// Construction checks even `dim`, `dim <= width`, and the explicit angle-table shape. Those
-/// relations, the position, and pairing mode are not validated by this floor check.
+/// relations, the position, and pairing mode are not validated by this floor check. A
+/// launch-bound extent has no static value, so its floor is the call-site launch's check.
 ///
 /// # Errors
 ///
-/// Returns [`PlanValidationError::RopeZeroDimension`] for a zero required extent.
+/// Returns [`PlanValidationError::RopeZeroDimension`] for a literal zero required extent.
 /// `rows == 0` is accepted when the representable `per_row` flag is false.
 pub(super) fn validate_rope_plan(plan: &RopePlan) -> Result<(), PlanValidationError> {
-    if plan.dim == 0 || plan.width == 0 || (plan.per_row && plan.rows == 0) {
+    if plan.dim.literal() == Some(0)
+        || plan.width.literal() == Some(0)
+        || (plan.per_row && plan.rows.literal() == Some(0))
+    {
         return Err(PlanValidationError::RopeZeroDimension {
             pos: plan.pos,
             dim: plan.dim,
@@ -837,14 +841,14 @@ pub enum PlanValidationError {
     RmsNormalizationZeroWidth { width: u64 },
     /// A required rotation extent is zero; per-row mode also requires positive rows.
     RopeZeroDimension {
-        /// Carried position constant for context; zero position is not itself invalid.
-        pos: u64,
+        /// Carried position for context; a zero position is not itself invalid.
+        pos: PlanDim,
         /// Number of row elements to rotate.
-        dim: u64,
+        dim: PlanDim,
         /// Full row element extent.
-        width: u64,
+        width: PlanDim,
         /// Per-row table count; zero is only refused in per-row mode.
-        rows: u64,
+        rows: PlanDim,
     },
     /// Literal causal score rows or columns are zero. `rows` counts query positions and `cols`
     /// counts key positions.
@@ -1041,7 +1045,7 @@ impl fmt::Display for PlanValidationError {
                 rows,
             } => write!(
                 f,
-                "RoPE requires a positive rotated width, row width, and per-row count, got pos={pos}, dim={dim}, width={width}, rows={rows}"
+                "RoPE requires a positive rotated width, row width, and per-row count, got pos={pos:?}, dim={dim:?}, width={width:?}, rows={rows:?}"
             ),
             Self::CausalMaskedSoftmaxZeroDimension { rows, cols } => write!(
                 f,

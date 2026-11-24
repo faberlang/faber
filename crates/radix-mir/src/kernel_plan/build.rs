@@ -934,10 +934,20 @@ fn rope_plan(
     // parameter is eligible as a table. `TensorRopeHalf` selects
     // Qwen/NeoX rotate_half pairing; `TensorRope` stays llama
     // consecutive-pair.
-    let (dims, axis) = transformer_recipe_shape(function, validation, op)?;
-    let count = dims_product(&dims)?;
-    if !signature_matches_transformer_counts(signature, count, count) {
-        return None;
+    let (dims, axis) = transformer_recipe_shape_typed(function, validation, op)?;
+    let literal_dims: Option<Vec<u64>> = dims.iter().map(|dim| dim.literal()).collect();
+    match literal_dims {
+        Some(literal_dims) => {
+            let count = dims_product(&literal_dims)?;
+            if !signature_matches_transformer_counts(signature, count, count) {
+                return None;
+            }
+        }
+        // A launch-bound axis is a call-site fact: the count is not
+        // statically known, so both primary resources must carry the
+        // run-time shape marker instead of an invented literal count.
+        None if signature.input.is_runtime_shaped() && signature.output.is_runtime_shaped() => {}
+        None => return None,
     }
     let (pos, dim, width, per_row, rows) = rope_plan_facts(function, validation, op, &dims, axis)?;
     Some(CollectionKernelPlan::Rope(RopePlan {
@@ -1708,20 +1718,23 @@ fn rms_norm_const_facts(
     Some((epsilon, norm_dim, gamma_local))
 }
 
-/// Resolve `(position, rotated_width, row_width, per_row, rows)` for a literal `RoPE` call.
+/// Resolve `(position, rotated_width, row_width, per_row, rows)` for a `RoPE` call.
 ///
-/// Position must be a direct nonnegative integer const, and rotated width a positive even
-/// const no larger than the selected axis. The fourth operand must be a local tensor with
-/// literal shape `[rows, rotated_width / 2, 3]`, where rows is the leading-dimension product.
-/// `per_row` is always true: only per-row tables are constructed here. Unsupported ops or
-/// failed operand/table checks return `None`; dimension products must fit `u64`.
+/// Position must be a direct nonnegative integer const or a scalar operand bound at launch, and
+/// rotated width a const no larger than the selected axis or a launch-bound scalar. A literal
+/// rotated width is required to be positive and even here; a launch-bound one is checked at
+/// launch. The fourth operand must be a local tensor with shape `[rows, rotated_width / 2, 3]`,
+/// where rows is the leading-dimension product; literal extents are compared and a launch-bound
+/// pair is carried as [`PlanDim::Runtime`]. `per_row` is always true: only per-row tables are
+/// constructed here. Unsupported ops or failed operand/table checks return `None`; dimension
+/// products must fit `u64`.
 fn rope_plan_facts(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     op: MirCollectionOp,
-    dims: &[u64],
+    dims: &[Dim],
     axis: u64,
-) -> Option<(u64, u64, u64, bool, u64)> {
+) -> Option<(PlanDim, PlanDim, PlanDim, bool, PlanDim)> {
     if !op.is_rope() {
         return None;
     }
@@ -1729,33 +1742,83 @@ fn rope_plan_facts(
     if args.len() != 4 {
         return None;
     }
-    let pos = const_non_negative(args.get(1)?)?;
-    let dim = const_non_negative(args.get(2)?)?;
-    if dim == 0 || !dim.is_multiple_of(2) {
+    let pos = rope_scalar_fact(args.get(1)?)?;
+    let dim = rope_scalar_fact(args.get(2)?)?;
+    // A literal rotated width is checked here; a launch-bound one is
+    // checked at launch, where the caller also applies the even and
+    // `dim <= width` floors.
+    if let PlanDim::Literal(dim) = dim
+        && (dim == 0 || !dim.is_multiple_of(2))
+    {
         return None;
     }
     let axis_index = usize::try_from(axis)
         .ok()
         .filter(|index| *index < dims.len())?;
-    let width = dims[axis_index];
-    if dim > width {
+    let width = plan_dim(dims[axis_index]);
+    if let (PlanDim::Literal(dim), PlanDim::Literal(width)) = (dim, width)
+        && dim > width
+    {
         return None;
     }
     let table_local = crate::read_analysis::operand_local(args.get(3)?)?;
     let table_ty = crate::local_ty::local_ty(function, table_local)?;
-    let table_dims = crate::tensor_type::tensor_literal_dims(table_ty, validation).ok()?;
+    let table_dims = crate::tensor_type::tensor_dims(table_ty, validation).ok()?;
+    let [table_rows, table_pairs, table_lanes] = <[Dim; 3]>::try_from(table_dims).ok()?;
+    // The interleaved table's last axis is the compile-time `(cos, sin, 0)`
+    // triple, so it stays a literal three; only its row and pair extents may
+    // be launch-bound.
+    if table_lanes != Dim::Literal(3) {
+        return None;
+    }
     let expected_rows = dims
         .iter()
         .take(dims.len().saturating_sub(1))
         .copied()
-        .product::<u64>();
-    let expected_pairs = dim / 2;
-    if table_dims != [expected_rows, expected_pairs, 3] {
+        .try_fold(PlanDim::Literal(1), |product, dim| {
+            match (product, plan_dim(dim)) {
+                (PlanDim::Literal(product), PlanDim::Literal(dim)) => {
+                    product.checked_mul(dim).map(PlanDim::Literal)
+                }
+                _ => Some(PlanDim::Runtime),
+            }
+        })?;
+    let expected_pairs = match dim {
+        PlanDim::Literal(dim) => PlanDim::Literal(dim / 2),
+        PlanDim::Runtime => PlanDim::Runtime,
+    };
+    if !plan_dims_agree(plan_dim(table_rows), expected_rows)
+        || !plan_dims_agree(plan_dim(table_pairs), expected_pairs)
+    {
+        return None;
+    }
+    if table_lanes != Dim::Literal(3) {
         return None;
     }
     // Only the per-row table shape is admitted above. Preserve that fact
     // explicitly so consumers need not infer table addressing from `pos`.
     Some((pos, dim, width, true, expected_rows))
+}
+
+/// A `RoPE` position or rotated-width operand: a literal nonnegative integer const, or a scalar
+/// operand whose value the launch binds.
+fn rope_scalar_fact(operand: &MirOperand) -> Option<PlanDim> {
+    if matches!(operand, MirOperand::Place(_) | MirOperand::Temp(_)) {
+        return Some(PlanDim::Runtime);
+    }
+    const_non_negative(operand).map(PlanDim::Literal)
+}
+
+/// Whether two paired extents agree where the source can prove it.
+///
+/// Only a literal pair is compared at compile time; a run-time extent is bound at launch, where
+/// the caller checks the pair it actually supplies. Returning `true` for a mixed pair is therefore
+/// "not decidable here", not a proof of agreement.
+fn plan_dims_agree(left: PlanDim, right: PlanDim) -> bool {
+    match (left, right) {
+        (PlanDim::Literal(left), PlanDim::Literal(right)) => left == right,
+        _ => true,
+    }
 }
 
 /// Resolve table rows/columns and id count from the first gather's typed operands and result.

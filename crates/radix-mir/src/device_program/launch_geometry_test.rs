@@ -631,11 +631,11 @@ fn uncovered_plan_is_a_named_error() {
     use MirKernelResourceAccess::{Read, Write};
     // Keep this fixture on a plan without a geometry arm so it guards the named fall-through.
     let plan = CollectionKernelPlan::Rope(crate::kernel_plan::RopePlan {
-        pos: 0,
-        dim: 4,
-        width: 4,
+        pos: crate::kernel_plan::PlanDim::Literal(0),
+        dim: crate::kernel_plan::PlanDim::Literal(4),
+        width: crate::kernel_plan::PlanDim::Literal(4),
         per_row: true,
-        rows: 3,
+        rows: crate::kernel_plan::PlanDim::Literal(3),
         rotate_half: false,
     });
     let unit = unit(

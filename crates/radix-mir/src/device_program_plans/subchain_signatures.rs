@@ -813,6 +813,8 @@ pub fn transformer_shape_signature(
             | MirCollectionOp::TensorLayerNorm
             | MirCollectionOp::TensorRmsNorm
             | MirCollectionOp::TensorCausalMaskedSoftmax
+            | MirCollectionOp::TensorRope
+            | MirCollectionOp::TensorRopeHalf
     )
     .then(|| crate::abi::recipe_shape::transformer_recipe_shape_typed(function, validation, op))
     .flatten()
@@ -921,7 +923,10 @@ pub fn transformer_shape_signature(
             )
         })?;
         let table_ty = function_local_ty(function, table_local)?;
-        let (table_element_ty, table_count) = data_flow_element_ty_and_count(table_ty, validation)?;
+        // The table's row and pair extents may be launch-bound, so its
+        // element count follows the runtime-shaped marker.
+        let (table_element_ty, table_count) =
+            data_flow_element_ty_and_count_or_runtime(table_ty, validation)?;
         signature.extra_inputs.push(storage_input_with_local(
             1,
             table_element_ty,

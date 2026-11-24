@@ -30,8 +30,8 @@ use crate::device_semantics::{
 };
 use crate::kernel_plan::PlanEpsilon;
 use crate::kernel_plan::{
-    CausalMaskedSoftmaxPlan, CollectionKernelPlan, GatherPlan, MatMulShapes, RmsNormalizationPlan,
-    RopePlan, RowOpDims,
+    CausalMaskedSoftmaxPlan, CollectionKernelPlan, GatherPlan, MatMulShapes, PlanDim,
+    RmsNormalizationPlan, RopePlan, RowOpDims,
 };
 use crate::layout::MirTensorStorageLayout;
 use crate::{MirCollectionOp, MirFunctionId, MirLocalId, MirType};
@@ -1347,11 +1347,11 @@ fn whole_recipe_rope_position_head() {
     for (name, heads) in [("q_rot", 15u64), ("k_rot", 5u64)] {
         let count = T * heads * HEAD_DIM;
         let plan = CollectionKernelPlan::Rope(RopePlan {
-            pos: 0,
-            dim: HEAD_DIM,
-            width: HEAD_DIM,
+            pos: PlanDim::Literal(0),
+            dim: PlanDim::Literal(HEAD_DIM),
+            width: PlanDim::Literal(HEAD_DIM),
             per_row: true,
-            rows: T,
+            rows: PlanDim::Literal(T),
             rotate_half: false,
         });
         plan.validate()

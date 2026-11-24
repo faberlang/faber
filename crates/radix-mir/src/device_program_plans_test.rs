@@ -3865,22 +3865,195 @@ fn rope_function_resolves_rope_plan() {
         panic!("rope body must derive a rope plan, got {derived:?}");
     };
     assert_eq!(
-        plan.pos, 0,
+        plan.pos,
+        crate::kernel_plan::PlanDim::Literal(0),
         "position comes from the trailing const operand"
     );
-    assert_eq!(plan.dim, 64, "rotated width comes from the const operand");
-    assert_eq!(plan.width, 64, "row width is the last-axis extent");
+    assert_eq!(
+        plan.dim,
+        crate::kernel_plan::PlanDim::Literal(64),
+        "rotated width comes from the const operand"
+    );
+    assert_eq!(
+        plan.width,
+        crate::kernel_plan::PlanDim::Literal(64),
+        "row width is the last-axis extent"
+    );
     assert!(!plan.rotate_half, "TensorRope stays llama consecutive-pair");
     derived.validate().expect("the derived plan validates");
     let carried = CollectionKernelPlan::Rope(crate::kernel_plan::RopePlan {
-        pos: 0,
-        dim: 64,
-        width: 64,
+        pos: crate::kernel_plan::PlanDim::Literal(0),
+        dim: crate::kernel_plan::PlanDim::Literal(64),
+        width: crate::kernel_plan::PlanDim::Literal(64),
         per_row: true,
-        rows: 2,
+        rows: crate::kernel_plan::PlanDim::Literal(2),
         rotate_half: false,
     });
     assert!(carried_plan_agrees(&carried, Some(&derived)));
+}
+
+/// A size-generic `RoPE` kernel: `t = rope(x, pos, dim, table)` over a launch-bound
+/// `[T, N]` row shape, the launch-bound `[T, dim/2, 3]` table, and a scalar `pos`
+/// operand (a decode step carries the token position).
+fn runtime_rope_function(types: &mut TypeTable) -> MirFunction {
+    let input = rank2_tensor_ty_mixed(types, [Err(0), Err(1)]);
+    let table = batched_tensor_ty_mixed::<3>(types, [Err(0), Err(1), Ok(3)]);
+    let scalar = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: input,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: table,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+            MirParam {
+                local: MirLocalId(2),
+                name: None,
+                ty: scalar,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: input,
+                mutable: false,
+                span: test_span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: table,
+                mutable: false,
+                span: test_span(),
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: scalar,
+                mutable: false,
+                span: test_span(),
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: None,
+                ty: input,
+                mutable: true,
+                span: test_span(),
+            },
+        ],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(3))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorRope),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        ],
+                        return_ty: input,
+                    },
+                },
+                span: test_span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(3),
+                )))),
+                span: test_span(),
+            },
+            span: test_span(),
+        }],
+        return_ty: input,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: test_span(),
+    }
+}
+
+#[test]
+fn runtime_rope_selects_the_same_plan_as_the_literal_form() {
+    // The run-time form binds `pos`, the row width and the table extent at
+    // launch, but selects the same recipe as the literal form: the pairing
+    // mode, the per-row table law, and the rotated width's class line up.
+    let mut types = TypeTable::new();
+    let literal_function = rope_function(&mut types, 0, 64);
+    let runtime_function = runtime_rope_function(&mut types);
+    let validation = MirValidationContext::new(&types);
+    let literal_signature =
+        transformer_shape_signature(&literal_function, MirCollectionOp::TensorRope, &validation)
+            .expect("literal rope signature resolves");
+    let literal = kernel_plan_for_function(&literal_function, &literal_signature, &validation)
+        .expect("literal rope facts resolve")
+        .expect("literal rope carries a recipe plan");
+    let runtime_signature =
+        transformer_shape_signature(&runtime_function, MirCollectionOp::TensorRope, &validation)
+            .expect("run-time rope signature resolves");
+    let runtime = kernel_plan_for_function(&runtime_function, &runtime_signature, &validation)
+        .expect("run-time rope facts resolve")
+        .expect("run-time rope carries a recipe plan");
+    let (CollectionKernelPlan::Rope(literal), CollectionKernelPlan::Rope(runtime)) =
+        (&literal, &runtime)
+    else {
+        panic!("both rope bodies must derive a rope plan, got {literal:?} and {runtime:?}");
+    };
+    assert_eq!(
+        literal.rotate_half, runtime.rotate_half,
+        "pairing mode is not an extent fact"
+    );
+    assert_eq!(
+        literal.per_row, runtime.per_row,
+        "both forms build the per-row table law"
+    );
+    assert_eq!(
+        literal.pos,
+        crate::kernel_plan::PlanDim::Literal(0),
+        "the literal form keeps its const position"
+    );
+    assert_eq!(
+        runtime.pos,
+        crate::kernel_plan::PlanDim::Runtime,
+        "a scalar pos operand is bound at launch"
+    );
+    assert_eq!(
+        runtime.dim,
+        crate::kernel_plan::PlanDim::Runtime,
+        "a scalar rotated width is bound at launch"
+    );
+    assert_eq!(
+        runtime.width,
+        crate::kernel_plan::PlanDim::Runtime,
+        "a run-time row axis is bound at launch"
+    );
+    assert_eq!(
+        runtime.rows,
+        crate::kernel_plan::PlanDim::Runtime,
+        "a run-time table row extent is bound at launch"
+    );
+    CollectionKernelPlan::Rope(runtime.clone())
+        .validate()
+        .expect("a launch-bound rope plan has no static extent floor");
 }
 
 #[test]
@@ -3901,8 +4074,8 @@ fn rope_half_function_resolves_rotate_half_plan() {
         plan.rotate_half,
         "TensorRopeHalf must select rotate_half pairing"
     );
-    assert_eq!(plan.dim, 64);
-    assert_eq!(plan.width, 64);
+    assert_eq!(plan.dim, crate::kernel_plan::PlanDim::Literal(64));
+    assert_eq!(plan.width, crate::kernel_plan::PlanDim::Literal(64));
     derived.validate().expect("the derived plan validates");
 }
 
@@ -4144,11 +4317,11 @@ fn inference_recipe_kinds_are_typed() {
     );
     assert_eq!(
         RecipeKind::from_plan(&CollectionKernelPlan::Rope(crate::kernel_plan::RopePlan {
-            pos: 0,
-            dim: 64,
-            width: 64,
+            pos: crate::kernel_plan::PlanDim::Literal(0),
+            dim: crate::kernel_plan::PlanDim::Literal(64),
+            width: crate::kernel_plan::PlanDim::Literal(64),
             per_row: false,
-            rows: 0,
+            rows: crate::kernel_plan::PlanDim::Literal(0),
             rotate_half: false,
         })),
         RecipeKind::Rope
@@ -5644,19 +5817,32 @@ fn literal_data_flow_sites_still_fail_closed() {
         "kernel collection op requires literal dimensions"
     );
 
-    // The table-peer reader in the transformer signature keeps the same
-    // literal-only policy (this is the current call site for table resources).
+    // RoPE's angle table follows the gather rule: a run-time row extent
+    // builds a runtime-shaped table resource while every literal extent it
+    // does carry is still compared. A literal rotated width against a table
+    // whose pair axis disagrees still refuses the recipe.
     let mut rope_types = TypeTable::new();
     let mut rope = rope_function(&mut rope_types, 0, 64);
     let runtime_table = rank2_tensor_ty_mixed(&mut rope_types, [Err(0), Ok(4)]);
     rope.params[1].ty = runtime_table;
     rope.locals[1].ty = runtime_table;
     let validation = MirValidationContext::new(&rope_types);
-    let error = transformer_shape_signature(&rope, MirCollectionOp::TensorRope, &validation)
-        .expect_err("runtime table peer stays literal-demanding");
+    let rope_signature =
+        transformer_shape_signature(&rope, MirCollectionOp::TensorRope, &validation)
+            .expect("a run-time table row extent receives a run-time resource marker");
     assert_eq!(
-        error.message,
-        "kernel collection op requires literal dimensions"
+        rope_signature.extra_inputs[0].element_count, RUNTIME_SHAPED_ELEMENT_COUNT,
+        "the table resource carries the run-time shape marker"
+    );
+    assert!(
+        CollectionKernelPlan::from_transformer_op(
+            &rope_signature,
+            &rope,
+            &validation,
+            MirCollectionOp::TensorRope,
+        )
+        .is_none(),
+        "a literal rotated width still refuses a disagreeing literal table pair axis"
     );
 
     // The gather table's transformer shape reader is the rule-11 exception:
