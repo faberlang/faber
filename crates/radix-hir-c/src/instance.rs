@@ -3,8 +3,9 @@
 //! The table is built from the analyzed type arena before emission. It owns deterministic
 //! synthetic genus identities and the substitutions needed to lay out fields, plus one
 //! synthetic method identity per declared method and concrete instance. Unsupported,
-//! unresolved, size-argument, and nested generic applications are deliberately absent.
-//! This module does not mutate semantic types or infer missing arguments.
+//! unresolved, and size-argument applications are deliberately absent, and so is a nested
+//! application whose own concrete instance the arena never yields. This module does not
+//! mutate semantic types or infer missing arguments.
 //! WHY: C genus tags reserve sixteen payload bits, so synthetic IDs must stay in that window.
 //! WHY: instance discovery is type-arena ordered to make layout names and output deterministic.
 
@@ -61,56 +62,73 @@ impl InstanceTable {
             }
         }
         let mut next = 0xffffu32;
-        for ty in types.types() {
-            let Type::Applied(base, args) = ty else {
-                continue;
-            };
-            let base = peel_alias(types, *base);
-            let Type::Struct(base_id) = types.get(base) else {
-                continue;
-            };
-            let Some(params) = table.generic_bases.get(base_id) else {
-                continue;
-            };
-            if args.len() != params.len() {
-                continue;
-            }
-            let mut concrete = Vec::with_capacity(args.len());
-            let mut rejected = false;
-            for arg in args {
-                let AppliedArg::Type(arg) = arg else {
-                    rejected = true;
-                    break;
+        // A nested application (`Genus<Genus<T>>`) names its argument's instance, so an
+        // outer layout can only be collected after the inner one is. The arena walk
+        // repeats until a pass adds nothing; every pass keeps arena order, so layout
+        // names and numbering stay deterministic.
+        loop {
+            let mut grew = false;
+            for ty in types.types() {
+                let Type::Applied(base, args) = ty else {
+                    continue;
                 };
-                let arg = peel_alias(types, *arg);
-                if unsafe_argument(types, arg, &table.generic_bases, &mut Vec::new()) {
-                    rejected = true;
-                    break;
+                let base = peel_alias(types, *base);
+                let Type::Struct(base_id) = types.get(base) else {
+                    continue;
+                };
+                let Some(params) = table.generic_bases.get(base_id) else {
+                    continue;
+                };
+                if args.len() != params.len() {
+                    continue;
                 }
-                concrete.push(arg);
+                let mut concrete = Vec::with_capacity(args.len());
+                let mut rejected = false;
+                for arg in args {
+                    let AppliedArg::Type(arg) = arg else {
+                        rejected = true;
+                        break;
+                    };
+                    let arg = peel_alias(types, *arg);
+                    if unsafe_argument(
+                        types,
+                        arg,
+                        &table.generic_bases,
+                        &mut Vec::new(),
+                        &table.by_key,
+                    ) {
+                        rejected = true;
+                        break;
+                    }
+                    concrete.push(arg);
+                }
+                if rejected {
+                    continue;
+                }
+                let key = InstanceKey {
+                    base: *base_id,
+                    args: concrete,
+                };
+                if table.by_key.contains_key(&key) {
+                    continue;
+                }
+                if next <= largest_real {
+                    return Err(not_yet("generic genus instance id space"));
+                }
+                let id = DefId(next);
+                next -= 1;
+                let subst = params
+                    .iter()
+                    .copied()
+                    .zip(key.args.iter().copied())
+                    .collect();
+                table.by_key.insert(key.clone(), id);
+                table.by_id.push((id, key, subst));
+                grew = true;
             }
-            if rejected {
-                continue;
+            if !grew {
+                break;
             }
-            let key = InstanceKey {
-                base: *base_id,
-                args: concrete,
-            };
-            if table.by_key.contains_key(&key) {
-                continue;
-            }
-            if next <= largest_real {
-                return Err(not_yet("generic genus instance id space"));
-            }
-            let id = DefId(next);
-            next -= 1;
-            let subst = params
-                .iter()
-                .copied()
-                .zip(key.args.iter().copied())
-                .collect();
-            table.by_key.insert(key.clone(), id);
-            table.by_id.push((id, key, subst));
         }
         // Method identities come after every layout identity, so adding a method
         // to one base cannot renumber another base's instances.
@@ -168,23 +186,45 @@ fn unsafe_argument(
     id: TypeId,
     generic_bases: &FxHashMap<DefId, Vec<Symbol>>,
     seen: &mut Vec<TypeId>,
+    collected: &FxHashMap<InstanceKey, DefId>,
 ) -> bool {
     if seen.contains(&id) {
         return false;
     }
     seen.push(id);
-    let child = |child, seen: &mut Vec<TypeId>| unsafe_argument(types, child, generic_bases, seen);
+    let child = |child, seen: &mut Vec<TypeId>| {
+        unsafe_argument(types, child, generic_bases, seen, collected)
+    };
     match types.get(id) {
         Type::Param(_) | Type::Infer(_) => true,
         Type::Applied(base, args) => {
             let base = peel_alias(types, *base);
-            let is_generic =
-                matches!(types.get(base), Type::Struct(def) if generic_bases.contains_key(def));
-            is_generic
-                || args.iter().any(|arg| match arg {
-                    AppliedArg::Size(_) => true,
-                    AppliedArg::Type(arg) => child(*arg, seen),
-                })
+            if let Type::Struct(def) = types.get(base)
+                && generic_bases.contains_key(def)
+            {
+                // A nested concrete application is admissible once its own instance
+                // exists; until then this pass defers the outer layout rather than
+                // rejecting it, and a pass that collects nothing ends the walk.
+                let mut key_args = Vec::with_capacity(args.len());
+                for arg in args {
+                    let AppliedArg::Type(arg) = arg else {
+                        return true;
+                    };
+                    let arg = peel_alias(types, *arg);
+                    if unsafe_argument(types, arg, generic_bases, seen, collected) {
+                        return true;
+                    }
+                    key_args.push(arg);
+                }
+                return !collected.contains_key(&InstanceKey {
+                    base: *def,
+                    args: key_args,
+                });
+            }
+            args.iter().any(|arg| match arg {
+                AppliedArg::Size(_) => true,
+                AppliedArg::Type(arg) => child(*arg, seen),
+            })
         }
         Type::Array(t)
         | Type::Queue(t)

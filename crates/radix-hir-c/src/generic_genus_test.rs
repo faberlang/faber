@@ -74,6 +74,30 @@ fn a_generic_genus_method_parameter_and_result_follow_the_instance() {
 }
 
 #[test]
+fn a_nested_application_lays_out_its_argument_instance() {
+    let code = emitted(
+        "class Box<T> {\n    mut T value\n}\nmain {\n    let Box<Box<int>> outer ← Box<Box<int>> { value = Box<int> { value = 5 } }\n    print outer.value.value\n}",
+    );
+    // The argument application is laid out first, then the application over it.
+    assert!(code.contains("typedef struct g_Box_0 g_Box_0;"), "{code}");
+    assert!(code.contains("typedef struct g_Box_1 g_Box_1;"), "{code}");
+    // The outer layout stores a pointer to the argument's own instance layout.
+    assert!(
+        code.contains("struct g_Box_1 {\n    g_Box_0 *m_value;"),
+        "{code}"
+    );
+}
+
+#[test]
+fn a_nested_instance_field_write_copies_through_the_argument_instance() {
+    let code = emitted(
+        "class Box<T> {\n    mut T value\n}\nmain {\n    mut Box<Box<int>> outer ← Box<Box<int>> { value = Box<int> { value = 5 } }\n    outer.value ← Box<int> { value = 7 }\n    print outer.value.value\n}",
+    );
+    assert!(code.contains("typedef struct g_Box_0 g_Box_0;"), "{code}");
+    assert!(code.contains("typedef struct g_Box_1 g_Box_1;"), "{code}");
+}
+
+#[test]
 fn an_unrecorded_nested_application_keeps_its_named_refusal() {
     let result = compile_c(
         "nested-application.fab",
