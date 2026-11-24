@@ -27,7 +27,7 @@ Faber puts the fold into the expression itself:
 `reduce via sum from t at [i] let s { return term }` (the distributed
 `thread f` clause is admitted only inside a kernel entry;
 `corpus/reference/concept/summa/summa-en.fab`). It
-`for range 0 ‥ m, range 0 ‥ n let i, j` nests two loops in one definition:
+`for exclusive m, exclusive n let i, j` nests two loops in one definition:
 the comma opens the next loop inward, so `i` is outer and `j` inner. For a
 zero-start single loop, prefer `for exclusive n` or `for inclusive n` over
 writing the explicit zero endpoint. Aligned
@@ -304,7 +304,7 @@ information, not a style preference.
 let list<int> f ← x.shape
 let int rows ← f.get(0) coalesce 1
 let int cols ← f.get(1) coalesce 1
-for range 0 ‥ rows let i {
+for exclusive rows let i {
     …
     let f32 v ← x.data.get(i * cols + j) coalesce 0.0
 }
@@ -365,7 +365,7 @@ dropped and `0 - 1` negation was written as `-1`.
 **Bad — index variable + `while` + manual increment (`matmul`):**
 
 ```text
-for range 0 ‥ m let i {
+for exclusive m let i {
     mut int j ← 0
     while j ≺ n {
         mut f32 s ← 0.0
@@ -385,10 +385,10 @@ for range 0 ‥ m let i {
 **Good — the span is declared, not maintained:**
 
 ```text
-for range 0 ‥ m let i {
-    for range 0 ‥ n let j {
+for exclusive m let i {
+    for exclusive n let j {
         mut f32 s ← 0.0
-        for range 0 ‥ k let p {
+        for exclusive k let p {
             let f32 va ← a.data.get(i * k + p) coalesce 0.0
             let f32 vb ← b.data.get(p * n + j) coalesce 0.0
             s ← s + va * vb
@@ -400,7 +400,7 @@ for range 0 ‥ m let i {
 
 Sub-forms:
 
-- Inclusive bound becomes an exclusive end `+ 1`: `mut int k ← 0; while k ≤ k_max { …; k ← k + 1 }` → `for range 0 ‥ (k_max + 1) let k`.
+- Inclusive bound becomes an exclusive end `+ 1`: `mut int k ← 0; while k ≤ k_max { …; k ← k + 1 }` → `for exclusive (k_max + 1) let k`.
 - Non-zero start rides the range: `mut int k ← 7; while k ≺ parts.length() { … }` → `for range 7 ‥ parts.length() let k`.
 - An unused loop name is `?`, not `_`: `mut int j3 ← end; while j3 ≺ cols { out.append(0.0); j3 ← j3 + 1 }` → `for range end ‥ cols ? { out.append(0.0) }`. `?` binds nothing; `_` remains a type/shape hole and a `case _` catch-all. The `let` particle may be omitted from any `for` head.
 
@@ -428,7 +428,7 @@ mut int bound ← target_ids.length()
 if candidate_ids.length() ≺ bound {
     bound ← candidate_ids.length()
 }
-for range 0 ‥ bound let i {
+for exclusive bound let i {
     if (target_ids.get(i) coalesce -1) ≢ (candidate_ids.get(i) coalesce -1) {
         return GreedyAcceptance {accepted_prefix = i, divergence = i}
     }
@@ -436,7 +436,7 @@ for range 0 ‥ bound let i {
 ```
 
 Write the hoisted
-`bound` binding plus `for range 0 ‥ bound`, not a two-clause `while`.
+`bound` binding plus `for exclusive bound`, not a two-clause `while`.
 
 ### 3. Keep-class: open predicates, shrinking searches and data-dependent strides
 
@@ -453,13 +453,13 @@ while length ≥ MIN_SUFFIX_LENGTH {
 
 Flagging that for `for range` conversion is a false finding. A constant
 positive stride has a range spelling, so a counter that only re-derives a
-stride is convert-class: `for range 0 ‥ d step 2 let col`. The step may be a
+stride is convert-class: `for exclusive d step 2 let col`. The step may be a
 run-time value; it is checked at loop entry and must be positive
 (`corpus/reference/operator-group/itera/range-runtime-step.fab`).
 
 ```fab
 main {
-    for range 0 ‥ 8 step 2 let col {
+    for exclusive 8 step 2 let col {
         print col
     }
 }
@@ -470,7 +470,7 @@ main {
 **Bad — the range exists only to `get` the same collection:**
 
 ```text
-for range 0 ‥ checkpoint.layers().length() let i {
+for exclusive checkpoint.layers().length() let i {
     let kv.KVCache layer ← checkpoint.layers().get(i) coalesce kv.default()
     let int layer_remaining ← layer.capacity() - checkpoint.prefix_length()
     …
@@ -489,7 +489,7 @@ main {
 ```
 
 An index test for "not the first element" converts to a
-flag under the element walk: `if i ≻ 0 { out ← out + "," }` inside `for range 0 ‥ n` becomes
+flag under the element walk: `if i ≻ 0 { out ← out + "," }` inside `for exclusive n` becomes
 `mut bool first ← true` with `if not first { … }; first ← false` inside
 `for from f let dim`. This is the flat-carrier sibling of the rank-2
 container-walk rule above.
@@ -725,8 +725,8 @@ pinning turns it into a dimensional tensor type.
 fn transpose(tensor.NumericBlock t) → tensor.NumericBlock ⇥ DenseError {
     let list<int> f ← t.shape
     …
-    for range 0 ‥ cols let j {
-        for range 0 ‥ rows let i {
+    for exclusive cols let j {
+        for exclusive rows let i {
             out.append(t.data.get(i * cols + j) coalesce 0.0)
         }
     }

@@ -573,7 +573,7 @@ non-preferred · Evidence: `corpus/reference/concept/reducta-range-en/`, `corpus
 ```text
 # ✗ a hand-written accumulator
 mut f32 acc ← 0.0
-for range 0 ‥ K let k {
+for exclusive K let k {
     acc ← acc + x[[t, k]] * w[[k, c]]
 }
 y[[t, c]] ← acc
@@ -740,7 +740,7 @@ main {
 
 **Index loops over a known span are `for range a ‥ b let i` (la `itera ab`), not open-ended `while` with a manual counter — the range states the bounds and stride directly (compile-time-known bounds may enable unrolling; ordinary bounds and steps may be run-time values). A zero-start loop prefers `for exclusive n` / `for inclusive n`; other starts use the explicit `for range a ‥ b` / `for range a … b` forms. A constant stride is spelled `per` (en `step`): `for range a ‥ b step n let i`.**
 
-non-preferred · Evidence: the range states bounds and stride directly; a run-time step is checked at loop entry and must be positive (`corpus/reference/operator-group/itera/range-runtime-step.fab`); `grammar/EBNF.md` `range_tail` / `itera_stmt`. Probed and run: `for range 0 ‥ values.length() step 3 let i` checks, and `faber run` over seven elements sums indices 0, 3, 6.
+non-preferred · Evidence: the range states bounds and stride directly; a run-time step is checked at loop entry and must be positive (`corpus/reference/operator-group/itera/range-runtime-step.fab`); `grammar/EBNF.md` `range_tail` / `itera_stmt`. Probed and run: `for exclusive values.length() step 3 let i` checks, and `faber run` over seven elements sums indices 0, 3, 6.
 
 ```text
 # ✗ open-ended counter walk over a fixed span
@@ -751,12 +751,12 @@ while i ≺ values.length() {
 }
 
 # ✓ range loop; the span is declared, not maintained
-for range 0 ‥ values.length() let i {
+for exclusive values.length() let i {
     out ← out + values[i]
 }
 
 # ✓ constant stride is part of the range, not a hand-advanced counter
-for range 0 ‥ values.length() step 3 let i {
+for exclusive values.length() step 3 let i {
     out ← out + values[i]
 }
 ```
@@ -764,7 +764,7 @@ for range 0 ‥ values.length() step 3 let i {
 ```fab
 fn sum_step(list<int> values) → int {
     mut int out ← 0
-    for range 0 ‥ values.length() step 3 let i {
+    for exclusive values.length() step 3 let i {
         out ← out + values[i]
     }
     return out
@@ -926,13 +926,13 @@ The mirror direction is equally binding: when the left side carries the type, th
 
 Scope: bindings whose other side is explicit. Public signatures — parameters, returns, fields — state their types; `?` can replace a parameter name but never supplies or infers its type.
 
-**The holes name different slots.** `_` remains a type/shape hole (`let _ x ← expr`, `_ { … }`, `tf32[_]`, `ascii<_>`, `_ /pattern/`) and the match catch-all (`case _`). `?` occupies a positional name slot and creates no binding: `let int ? ← expr`, `fn f(int ?) { … }`, `let [head, ?] ← pair`, `case Rect let ?, h`, or `for range 0 ‥ n ? { … }`. It cannot be read, may repeat in one scope, and raises no unused warning. `_` never names a binding: any name slot that receives it — a loop binder, a parameter, a `catch` binding — is `PARSE001 underscore_name_refused`, and the loop binder is simply omitted instead; `_` as an array-pattern element is `PARSE010 underscore_name_slot_retired` (write `?`) (`let` may be omitted from any `for` head).
+**The holes name different slots.** `_` remains a type/shape hole (`let _ x ← expr`, `_ { … }`, `tf32[_]`, `ascii<_>`, `_ /pattern/`) and the match catch-all (`case _`). `?` occupies a positional name slot and creates no binding: `let int ? ← expr`, `fn f(int ?) { … }`, `let [head, ?] ← pair`, `case Rect let ?, h`, or `for exclusive n ? { … }`. It cannot be read, may repeat in one scope, and raises no unused warning. `_` never names a binding: any name slot that receives it — a loop binder, a parameter, a `catch` binding — is `PARSE001 underscore_name_refused`, and the loop binder is simply omitted instead; `_` as an array-pattern element is `PARSE010 underscore_name_slot_retired` (write `?`) (`let` may be omitted from any `for` head).
 
 ```text
 let int ? ← value
 fn f(int ?) { … }
 let [head, ?] ← pair
-for range 0 ‥ n ? { … }
+for exclusive n ? { … }
 ```
 
 ## labeled-tuple-elements

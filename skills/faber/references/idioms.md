@@ -558,7 +558,7 @@ exercised by `lib/norma/exempla/error-conversio/` (`faber check` on the director
 
 ## Container walks preserve the bound
 
-`for range 0 ‥ rows` is the wrong construct when `rows` was re-derived from the
+`for exclusive rows` is the wrong construct when `rows` was re-derived from the
 extent of the bounded or shaped container that the body then indexes. This is
 a **LOST STATIC FACT**, not a style preference: the range form severs the loop
 from the thing it iterates. The stride math is no longer mechanically
@@ -574,8 +574,8 @@ fn sum_bad(list<f32> data, list<int> shape) → f32 {
     let int rows ← shape.get(0) coalesce 1
     let int cols ← shape.get(1) coalesce 1
     mut f32 total ← 0.0
-    for range 0 ‥ rows let i {
-        for range 0 ‥ cols let j {
+    for exclusive rows let i {
+        for exclusive cols let j {
             total ← total + (data.get(i * cols + j) coalesce 0.0 ∷ f32)
         }
     }
