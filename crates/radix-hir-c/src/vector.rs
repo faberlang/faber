@@ -151,7 +151,7 @@ impl Emitter<'_> {
         ))
     }
 
-    /// Read an in-range lane, checking a run-time index before selecting its carrier cell.
+    /// Read an in-range lane directly or check its run-time index before selecting.
     pub(crate) fn vector_read(
         &mut self,
         base: &HirExpression,
@@ -167,14 +167,11 @@ impl Emitter<'_> {
         if position.effect {
             return Err(not_yet("vector lane index with effects"));
         }
-        let lane = position.constant.and_then(|n| u8::try_from(n).ok());
-        if position.constant.is_some() && lane.is_none() {
-            return Err(not_yet("vector lane read requiring a runtime bounds trap"));
-        }
+        let lane = position
+            .constant
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|lane| *lane < width);
         if let Some(lane) = lane {
-            if lane >= width {
-                return Err(not_yet("vector lane read outside the fixed carrier"));
-            }
             let effect = vector.effect || position.effect;
             let mut operands = [vector, position];
             let prelude = self.sequence(&mut operands)?;
@@ -272,7 +269,7 @@ impl Emitter<'_> {
         .with_effect(effect))
     }
 
-    /// Replace a statically selected vector lane, preserving its element store rule.
+    /// Replace an in-range lane directly or check its run-time index before storing.
     pub(crate) fn vector_write(
         &mut self,
         base: &HirExpression,
@@ -289,17 +286,10 @@ impl Emitter<'_> {
         if position.effect {
             return Err(not_yet("vector lane index with effects"));
         }
-        let lane = position.constant.and_then(|n| u8::try_from(n).ok());
-        if position.constant.is_some() && lane.is_none() {
-            return Err(not_yet(
-                "vector lane assignment requiring a runtime bounds trap",
-            ));
-        }
-        if let Some(lane) = lane
-            && lane >= width
-        {
-            return Err(not_yet("vector lane assignment outside the fixed carrier"));
-        }
+        let lane = position
+            .constant
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|lane| *lane < width);
         let value = self.expr(value)?;
         let value = self.settle(value, element.ty())?;
         if value.value != Value::from(element.ty()) {

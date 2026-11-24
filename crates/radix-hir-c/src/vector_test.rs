@@ -93,6 +93,49 @@ main {
 }
 
 #[test]
+fn folded_named_lane_inside_the_width_reads_and_writes() {
+    let source = r#"
+main {
+    mut vector<u32, size 3> values ← [11, 22, 33] ↦ vector<u32, size 3>
+    let int index ← 2
+    print values[index]
+    values[index] ← 99
+    print values[index]
+}
+"#;
+    assert_eq!(run_c(source), "33\n99\n");
+}
+
+#[test]
+fn folded_named_lane_outside_the_width_traps_on_read() {
+    for index in ["3", "-1", "300"] {
+        let source = format!(
+            "main {{\n    let vector<u32, size 3> values ← [1, 2, 3] ↦ vector<u32, size 3>\n    let int index ← {index}\n    print values[index]\n}}"
+        );
+        let (status, stderr) = run_c_failure_status(&source);
+        assert_eq!(status, 70, "index {index}: {stderr}");
+        assert!(
+            stderr.contains("array index out of bounds"),
+            "index {index}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn folded_named_lane_outside_the_width_traps_on_write() {
+    let source = r#"
+main {
+    mut vector<u32, size 3> values ← [1, 2, 3] ↦ vector<u32, size 3>
+    let int index ← 4
+    values[index] ← 9
+}
+"#;
+    let (status, stderr) = run_c_failure_status(source);
+    assert_eq!(status, 70, "{stderr}");
+    assert!(stderr.contains("array index out of bounds"), "{stderr}");
+}
+
+#[test]
 fn effectful_vector_lane_indexes_keep_the_named_ordering_refusal() {
     let read = r#"
 fn next() → int {
