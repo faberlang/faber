@@ -373,6 +373,7 @@ impl<'a> Lowerer<'a> {
                 entry_start_anchor: None,
                 entry_explicit: false,
                 guard_si_ids: Vec::new(),
+                implied_range_starts: Vec::new(),
                 elige_expr_ids: Vec::new(),
                 glyph_ids: Vec::new(),
                 coalesce_each_ids: Vec::new(),
@@ -1706,6 +1707,9 @@ mod pattern_import_test;
 #[path = "import_clause_retired_test.rs"]
 mod import_clause_retired_test;
 
+#[cfg(test)]
+#[path = "implied_range_test.rs"]
+mod implied_range_test;
 #[cfg(test)]
 #[path = "radical_glyph_test.rs"]
 mod radical_glyph_test;

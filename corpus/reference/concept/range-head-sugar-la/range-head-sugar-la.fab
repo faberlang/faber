@@ -1,0 +1,51 @@
++++ toml
+locale = "la"
+term = "range-head-sugar-la"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = true
+summary = "Intervalla a zero incipientia verbis ante et usque in capite iterationis scribuntur."
+syntax = "itera ante n sit i { … }"
+related = ["itera", "range"]
+
++++ faber
+incipit {
+    sit numerus terminus ← 4
+
+    itera ante terminus sit i {
+        nota i
+    }
+
+    itera ab 0 ‥ terminus sit i {
+        nota i
+    }
+
+    itera usque terminus sit i {
+        nota i
+    }
+
+    itera ab 0 … terminus sit i {
+        nota i
+    }
+}
+
++++ text stdout
+0
+1
+2
+3
+0
+1
+2
+3
+0
+1
+2
+3
+4
+0
+1
+2
+3
+4

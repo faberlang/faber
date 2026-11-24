@@ -772,25 +772,52 @@ impl super::FaberCodegen<'_> {
             } => {
                 writer.write(surface.keyword(TokenKind::Itera));
                 writer.write(" ");
-                writer.write(match mode {
-                    radix_hir::HirIteraMode::Ex => surface.keyword(TokenKind::Ex),
-                    radix_hir::HirIteraMode::De => surface.keyword(TokenKind::De),
-                    // `ab` is a contextual keyword (tokenless); localize it
-                    // through the reader pack like `iuncta`, with Latin
-                    // fallback when a pack has no row.
-                    radix_hir::HirIteraMode::Ab => surface.contextual_keyword("ab"),
-                });
-                writer.write(" ");
-                // An ordo enumeration iterable lowers to a bare type `Path`,
-                // but in value position that arm prints `ego` (the def is a
-                // self def). Print the type name here instead: the iteratee is
-                // a type, not a value, and `ego` is illegal outside a method.
-                if let radix_hir::HirExpressionKind::Path(def_id) = &iter.kind
-                    && self.ordo_enums.contains_key(def_id)
+                let implied_range = if *mode == radix_hir::HirIteraMode::Ab
+                    && self.implied_range_starts.contains(&iter.id)
                 {
-                    writer.write(&self.name_for_def_imported(*def_id, names));
+                    match &iter.kind {
+                        HirExpressionKind::Intervallum {
+                            kind, end, step, ..
+                        } => Some((*kind, end.as_ref(), step.as_deref())),
+                        _ => None,
+                    }
                 } else {
-                    self.write_expr(iter, names, surface, writer);
+                    None
+                };
+                if let Some((kind, end, step)) = implied_range {
+                    writer.write(surface.contextual_keyword(match kind {
+                        radix_hir::HirRangeKind::Exclusive => "ante",
+                        radix_hir::HirRangeKind::Inclusive => "usque",
+                    }));
+                    writer.write(" ");
+                    self.write_expr(end, names, surface, writer);
+                    if let Some(step) = step {
+                        writer.write(" ");
+                        writer.write(surface.contextual_keyword("per"));
+                        writer.write(" ");
+                        self.write_expr(step, names, surface, writer);
+                    }
+                } else {
+                    writer.write(match mode {
+                        radix_hir::HirIteraMode::Ex => surface.keyword(TokenKind::Ex),
+                        radix_hir::HirIteraMode::De => surface.keyword(TokenKind::De),
+                        // `ab` is a contextual keyword (tokenless); localize it
+                        // through the reader pack like `iuncta`, with Latin
+                        // fallback when a pack has no row.
+                        radix_hir::HirIteraMode::Ab => surface.contextual_keyword("ab"),
+                    });
+                    writer.write(" ");
+                    // An ordo enumeration iterable lowers to a bare type `Path`,
+                    // but in value position that arm prints `ego` (the def is a
+                    // self def). Print the type name here instead: the iteratee is
+                    // a type, not a value, and `ego` is illegal outside a method.
+                    if let HirExpressionKind::Path(def_id) = &iter.kind
+                        && self.ordo_enums.contains_key(def_id)
+                    {
+                        writer.write(&self.name_for_def_imported(*def_id, names));
+                    } else {
+                        self.write_expr(iter, names, surface, writer);
+                    }
                 }
                 self.write_apud_coordinates(coordinates, surface, writer);
                 self.write_thread_clause(*thread_clause, surface, writer);

@@ -795,6 +795,10 @@ help = "write `{glyph}` (or `∉` to negate) between the element and the collect
 message = "`{keyword}` is a retired range operator; write `{replacement}`"
 help = "write `{replacement}` as the range operator"
 
+[diagnostics.PARSE001.issues.range_start_required]
+message = "`{keyword}` needs an explicit start outside a loop head"
+help = "write a complete range such as `0 … bound`, or use the word after `for`"
+
 [diagnostics.PARSE001.issues.equality_non_missing_est]
 message = "expected '{est}' after '{non}' in equality expression"
 help = "write identity negation as `not is`"

@@ -3912,6 +3912,7 @@ fn empty_presentation() -> HirPresentation {
         entry_start_anchor: None,
         entry_explicit: false,
         guard_si_ids: Vec::new(),
+        implied_range_starts: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
         coalesce_each_ids: Vec::new(),

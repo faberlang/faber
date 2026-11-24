@@ -3276,6 +3276,10 @@ pub struct HirPresentation {
     /// structurally identical authored conditionals stay braced.
     pub guard_si_ids: Vec<HirId>,
 
+    /// Ids of intervals whose zero start was implied by an `ante`/`usque` loop head.
+    /// Faber emission restores the range word only for these authored forms.
+    pub implied_range_starts: Vec<HirId>,
+
     /// Ids of `Discerne` expressions lowered from `elige` (en `switch`)
     /// statements. Emission re-sugars exactly these back to the `elige`
     /// vocabulary with a `ceterum` default arm; authored `discerne`

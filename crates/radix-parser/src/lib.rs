@@ -2188,6 +2188,10 @@ mod async_surface_retired_test;
 mod size_extent_test;
 
 #[cfg(test)]
+#[path = "implied_range_test.rs"]
+mod implied_range_test;
+
+#[cfg(test)]
 #[path = "comparison_ascii_retired_test.rs"]
 mod comparison_ascii_retired_test;
 

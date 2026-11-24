@@ -1,0 +1,98 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = true
+summary = "Zero-start range loops use exclusive or inclusive directly in the loop head."
+syntax = "for exclusive n let i { … }"
+related = ["itera", "range", "exclusive", "inclusive"]
+
++++ faber
+main {
+    let int exclusive_bound ← 5
+    print "exclusive step 2"
+
+    for exclusive exclusive_bound step 2 let i {
+        print i
+    }
+
+    for range 0 ‥ exclusive_bound step 2 let i {
+        print i
+    }
+
+    let int inclusive_bound ← 4
+    print "inclusive step 2"
+
+    for inclusive inclusive_bound step 2 let i {
+        print i
+    }
+
+    for range 0 … inclusive_bound step 2 let i {
+        print i
+    }
+
+    print "exclusive zero"
+
+    for exclusive 0 let i {
+        print i
+    }
+
+    for range 0 ‥ 0 let i {
+        print i
+    }
+
+    let int negative_bound ← -3
+    print "negative bound"
+
+    for exclusive negative_bound let i {
+        print i
+    }
+
+    for range 0 ‥ negative_bound let i {
+        print i
+    }
+
+    let u64 wide_bound ← 3
+    print "u64 bound"
+
+    for exclusive wide_bound let i {
+        print i
+    }
+
+    for range 0 ‥ wide_bound let i {
+        print i
+    }
+}
+
++++ text stdout
+exclusive step 2
+0
+2
+4
+0
+2
+4
+inclusive step 2
+0
+2
+4
+0
+2
+4
+exclusive zero
+negative bound
+0
+-1
+-2
+0
+-1
+-2
+u64 bound
+0
+1
+2
+0
+1
+2

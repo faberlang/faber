@@ -213,7 +213,11 @@ impl Parser {
             }
         } else {
             loop {
-                let mode = if self.eat_keyword_ident(TokenKind::Ex) {
+                let implied_range_clause = self.check_keyword_ident(TokenKind::Ante)
+                    || self.check_keyword_ident(TokenKind::Usque);
+                let mode = if implied_range_clause {
+                    IteraMode::Ab
+                } else if self.eat_keyword_ident(TokenKind::Ex) {
                     IteraMode::Ex
                 } else if self.eat_identifier_text("ab") {
                     IteraMode::Ab
@@ -234,9 +238,21 @@ impl Parser {
                     )
                     .with_arg("issue", "itera_bare_comma_source"));
                 };
-                let mut sources = vec![self.parse_itera_source()?];
+                let first_source = if implied_range_clause {
+                    self.parse_implied_range(false)?
+                } else {
+                    self.parse_itera_source()?
+                };
+                let mut sources = vec![first_source];
                 while self.eat_keyword_ident(TokenKind::Et) {
-                    sources.push(self.parse_itera_source()?);
+                    let source = if self.check_keyword_ident(TokenKind::Ante)
+                        || self.check_keyword_ident(TokenKind::Usque)
+                    {
+                        self.parse_implied_range(false)?
+                    } else {
+                        self.parse_itera_source()?
+                    };
+                    sources.push(source);
                 }
                 clauses.push(IteraClause { mode, sources });
                 if !self.eat(&TokenKind::Comma) {

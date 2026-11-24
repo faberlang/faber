@@ -2373,6 +2373,8 @@ pub enum ObjectKey {
 pub struct IntervallumExpr {
     /// Written lower/start endpoint expression.
     pub start: Box<Expr>,
+    /// Whether the start was synthesized as zero from a range word.
+    pub implied_start: bool,
     /// Written upper/end endpoint expression.
     pub end: Box<Expr>,
     /// Explicit step expression, or `None` when omitted; defaulting belongs to lowering.

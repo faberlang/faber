@@ -858,33 +858,67 @@ impl Parser {
     /// step chosen here. Without a range operator, returns the first bound unchanged;
     /// open-ended intervals are not handled by this production.
     fn parse_range(&mut self) -> Result<Expr, ParseError> {
-        let start = self.current_span();
         let left = self.parse_range_bound()?;
-
         let kind = self.parse_range_kind();
+        self.parse_range_tail(left, kind, false, false)
+    }
 
-        if let Some(kind) = kind {
-            let end = Box::new(self.parse_range_bound()?);
-            let step = if self.eat_keyword_ident(TokenKind::Per) {
-                Some(Box::new(self.parse_range_bound()?))
+    /// Parse an implied zero-start range and its shared tail.
+    ///
+    /// GRAMMAR: `implied_range := ('ante' | 'usque') additive_expr ('per' additive_expr)?`.
+    /// The synthesized zero has an empty source span at the range word so authored
+    /// diagnostics still point at the word and HIR can verify the presentation marker.
+    pub(super) fn parse_implied_range(&mut self, tight: bool) -> Result<Expr, ParseError> {
+        let word_span = self.current_span();
+        let Some(kind) = self.parse_range_kind() else {
+            return Err(self.expected_expression_error("range_start_required"));
+        };
+        let zero_span = Span::new(word_span.start, word_span.start);
+        let zero = Expr {
+            id: self.next_id(),
+            kind: ExprKind::Literal(Literal::Int(0)),
+            span: zero_span,
+        };
+        self.parse_range_tail(zero, Some(kind), tight, true)
+    }
+
+    /// Parse the shared endpoint and optional-step tail for a range.
+    fn parse_range_tail(
+        &mut self,
+        left: Expr,
+        kind: Option<RangeKind>,
+        tight: bool,
+        implied_start: bool,
+    ) -> Result<Expr, ParseError> {
+        let Some(kind) = kind else {
+            return Ok(left);
+        };
+        let parse_bound = |parser: &mut Self| {
+            if tight {
+                parser.parse_unary_inner()
             } else {
-                None
-            };
-            let span = start.merge(self.previous_span());
-            let id = self.next_id();
-            return Ok(Expr {
-                id,
-                kind: ExprKind::Intervallum(IntervallumExpr {
-                    start: Box::new(left),
-                    end,
-                    step,
-                    kind,
-                }),
-                span,
-            });
-        }
-
-        Ok(left)
+                parser.parse_range_bound()
+            }
+        };
+        let end = Box::new(parse_bound(self)?);
+        let step = if self.eat_keyword_ident(TokenKind::Per) {
+            Some(Box::new(parse_bound(self)?))
+        } else {
+            None
+        };
+        let span = left.span.merge(self.previous_span());
+        let id = self.next_id();
+        Ok(Expr {
+            id,
+            kind: ExprKind::Intervallum(IntervallumExpr {
+                start: Box::new(left),
+                implied_start,
+                end,
+                step,
+                kind,
+            }),
+            span,
+        })
     }
 
     /// Parse a range/bound expression, then fold any conversion suffixes leftward.
@@ -1094,31 +1128,9 @@ impl Parser {
     /// Interval bounds stay unary-tight so broad bound expressions require
     /// parentheses: `maybeRange vel (lo + 1‥hi - 1)`.
     fn parse_vel_rhs(&mut self) -> Result<Expr, ParseError> {
-        let start = self.current_span();
         let left = self.parse_unary_inner()?;
-
-        if let Some(kind) = self.parse_range_kind() {
-            let end = Box::new(self.parse_unary_inner()?);
-            let step = if self.eat_keyword_ident(TokenKind::Per) {
-                Some(Box::new(self.parse_unary_inner()?))
-            } else {
-                None
-            };
-            let span = start.merge(self.previous_span());
-            let id = self.next_id();
-            return Ok(Expr {
-                id,
-                kind: ExprKind::Intervallum(IntervallumExpr {
-                    start: Box::new(left),
-                    end,
-                    step,
-                    kind,
-                }),
-                span,
-            });
-        }
-
-        Ok(left)
+        let kind = self.parse_range_kind();
+        self.parse_range_tail(left, kind, true, false)
     }
 
     /// Parse unary prefix operators.
@@ -2686,6 +2698,20 @@ impl Parser {
         }
         if let Some(expr) = self.try_parse_compact_clausura_expr()? {
             return Ok(expr);
+        }
+
+        if (self.check_keyword_ident(TokenKind::Ante) || self.check_keyword_ident(TokenKind::Usque))
+            && self.operand_starts_same_line()
+            && self.peek_at_one_starts_prefix_operand()
+        {
+            if let TokenKind::Ident(sym) = self.peek().kind {
+                return Err(
+                    ParseError::structured(ParseErrorKind::Expected, self.current_span())
+                        .with_arg("issue", "range_start_required")
+                        .with_arg("keyword", self.interner.resolve(sym).to_owned()),
+                );
+            }
+            return Err(self.expected_expression_error("range_start_required"));
         }
 
         let start = self.current_span();

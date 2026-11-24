@@ -1,0 +1,160 @@
+//! Parser identity and refusal proofs for zero-start loop-head range words.
+
+use crate::test_support::parse_program_la;
+use crate::{ParseResult, parse};
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
+use radix_syntax::{ExprKind, IteraMode, StmtKind};
+
+struct EnglishRangePack;
+
+impl KeywordPack for EnglishRangePack {
+    fn pack_id(&self) -> &'static str {
+        "en"
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        match text {
+            "for" => Some("itera"),
+            "range" => Some("ab"),
+            "exclusive" => Some("ante"),
+            "inclusive" => Some("usque"),
+            "let" => Some("sit"),
+            "print" => Some("nota"),
+            "and" => Some("et"),
+            "step" => Some("per"),
+            _ => None,
+        }
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+fn parse_en(source: &str) -> ParseResult {
+    parse(lex_with_locale_pack(source, &EnglishRangePack))
+}
+
+fn issue(result: &ParseResult, name: &str, value: &str) -> bool {
+    result.errors.iter().any(|error| {
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == name && arg.value == value)
+    })
+}
+
+#[test]
+fn implied_exclusive_and_inclusive_ranges_preserve_the_zero_start_marker() {
+    for (word, exclusive) in [("exclusive", true), ("inclusive", false)] {
+        let source = format!("for {word} n step 2 let i {{ print i }}");
+        let result = parse_en(&source);
+        assert!(result.success(), "{word}: {:?}", result.errors);
+        let program = result.program.as_ref().expect("parsed program");
+        let StmtKind::Itera(loop_stmt) = &program.statements[0].kind else {
+            panic!("expected loop statement");
+        };
+        assert!(matches!(loop_stmt.clauses[0].mode, IteraMode::Ab));
+        let ExprKind::Intervallum(range) = &loop_stmt.clauses[0].sources[0].kind else {
+            panic!("expected range source");
+        };
+        assert!(range.implied_start);
+        assert!(matches!(
+            range.step.as_deref().map(|step| &step.kind),
+            Some(ExprKind::Literal(radix_syntax::Literal::Int(2)))
+        ));
+        assert!(matches!(
+            &range.start.kind,
+            ExprKind::Literal(radix_syntax::Literal::Int(0))
+        ));
+        assert_eq!(
+            matches!(range.kind, radix_syntax::RangeKind::Exclusive),
+            exclusive
+        );
+    }
+}
+
+#[test]
+fn lockstep_sources_accept_implied_ranges_and_explicit_expressions() {
+    for source in [
+        "for exclusive n and inclusive m let i and j { print i, j }",
+        "for exclusive n and values let i and value { print i, value }",
+    ] {
+        let result = parse_en(source);
+        assert!(result.success(), "{source}: {:?}", result.errors);
+        let program = result.program.as_ref().expect("parsed program");
+        let StmtKind::Itera(loop_stmt) = &program.statements[0].kind else {
+            panic!("expected loop statement");
+        };
+        assert!(matches!(loop_stmt.clauses[0].mode, IteraMode::Ab));
+        assert_eq!(loop_stmt.clauses[0].sources.len(), 2);
+    }
+}
+
+#[test]
+fn implied_ranges_open_nested_comma_clauses() {
+    for (source, first_implied) in [
+        ("for exclusive m, exclusive n let i, j { print i, j }", true),
+        ("for range 0‥m, exclusive n let i, j { print i, j }", false),
+    ] {
+        let result = parse_en(source);
+        assert!(result.success(), "{source}: {:?}", result.errors);
+        let program = result.program.as_ref().expect("parsed program");
+        let StmtKind::Itera(loop_stmt) = &program.statements[0].kind else {
+            panic!("expected loop statement");
+        };
+        assert_eq!(loop_stmt.clauses.len(), 2, "{source}");
+        assert!(
+            loop_stmt
+                .clauses
+                .iter()
+                .all(|clause| matches!(clause.mode, IteraMode::Ab))
+        );
+        for (index, implied) in [first_implied, true].into_iter().enumerate() {
+            let ExprKind::Intervallum(range) = &loop_stmt.clauses[index].sources[0].kind else {
+                panic!("expected range source in clause {index}: {source}");
+            };
+            assert_eq!(range.implied_start, implied, "clause {index}: {source}");
+        }
+    }
+}
+
+#[test]
+fn range_words_refuse_expression_primary_but_remain_identifiers_across_lines() {
+    for (source, keyword) in [
+        ("hh ∈ inclusive 1024", "inclusive"),
+        ("let _ r ← exclusive n", "exclusive"),
+    ] {
+        let result = parse_en(source);
+        assert!(
+            issue(&result, "issue", "range_start_required"),
+            "{source}: {:?}",
+            result.errors
+        );
+        assert!(
+            issue(&result, "keyword", keyword),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+
+    let result = parse_en("print exclusive\nprint inclusive");
+    assert!(result.success(), "{:?}", result.errors);
+    let program = result.program.as_ref().expect("parsed program");
+    assert_eq!(program.statements.len(), 2);
+
+    let result = parse_en("let _ r ← exclusive print");
+    assert!(!issue(&result, "issue", "range_start_required"));
+
+    let result = parse_program_la("nota x ∈ usque 1024");
+    assert!(
+        issue(&result, "issue", "range_start_required"),
+        "{:?}",
+        result.errors
+    );
+    assert!(issue(&result, "keyword", "usque"), "{:?}", result.errors);
+}

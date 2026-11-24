@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-membership-reject-en"
+kind = "reject"
+category = "range"
+grammar = ["expression", "comparison", "implied_range"]
+canonical = false
+summary = "A range word in membership expression position requires an explicit start."
+no_expected = "rejects"
+diagnostic = "PARSE001:range_start_required"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    print hh ∈ inclusive 1024
+}

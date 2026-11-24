@@ -144,7 +144,12 @@ fn artifact_shape_covers_nested_presentation_fields() {
         panic!("HirPresentation must be reachable from HirArtifact");
     };
     let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
-    for expected in ["radical_quarta_ids", "template_holes", "test_hooks"] {
+    for expected in [
+        "radical_quarta_ids",
+        "template_holes",
+        "test_hooks",
+        "implied_range_starts",
+    ] {
         assert!(names.contains(&expected), "missing {expected} in {names:?}");
     }
     let Some(ContainerFormat::Struct(root)) = registry.get("HirArtifact") else {

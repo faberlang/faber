@@ -54,6 +54,8 @@ mod await_variant_test;
 #[cfg(test)]
 mod commune_emit_test;
 #[cfg(test)]
+mod implied_range_test;
+#[cfg(test)]
 mod insere_node_test;
 #[cfg(test)]
 mod ordo_order_test;

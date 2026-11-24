@@ -60,6 +60,9 @@ pub mod types;
 pub mod wrap;
 
 #[cfg(test)]
+mod implied_range_emit_test;
+
+#[cfg(test)]
 mod closure_body_emit_test;
 #[cfg(test)]
 mod fac_omnia_emit_test;

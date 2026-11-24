@@ -331,6 +331,65 @@ impl radix_hir::visit::HirVisitor for AwaitBindingCollector {
     }
 }
 
+/// Index range expressions and whether each start is the required literal zero.
+#[derive(Default)]
+struct ImpliedRangeStartCollector {
+    /// Each interval's authored HIR id and zero-start witness.
+    ranges: handroll::FxHashMap<radix_hir::HirId, bool>,
+}
+
+impl radix_hir::visit::HirVisitor for ImpliedRangeStartCollector {
+    /// Record interval roots, then visit endpoint and step expressions.
+    fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+        if let radix_hir::HirExpressionKind::Intervallum { start, .. } = &expr.kind {
+            self.ranges.insert(
+                expr.id,
+                matches!(
+                    &start.kind,
+                    radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0))
+                ),
+            );
+        }
+        radix_hir::visit::walk_expr(self, expr);
+    }
+}
+
+/// Require each implied-range witness to name a unique interval with literal zero start.
+fn validate_implied_range_starts(
+    artifact: &HirArtifact,
+    presentation: &radix_hir::HirPresentation,
+    checks: &IntegrityChecks<'_>,
+) -> Result<(), HirArtifactError> {
+    let mut collector = ImpliedRangeStartCollector::default();
+    radix_hir::visit::walk_program(&mut collector, &artifact.hir);
+    let mut seen = FxHashSet::default();
+    for id in &presentation.implied_range_starts {
+        checks.check_hir(*id)?;
+        if !seen.insert(*id) {
+            return Err(HirArtifactError::InvalidPresentation {
+                issue: "duplicate_implied_range_start",
+                anchor: id.0,
+            });
+        }
+        match collector.ranges.get(id) {
+            Some(true) => {}
+            Some(false) => {
+                return Err(HirArtifactError::InvalidPresentation {
+                    issue: "implied_range_start_not_zero",
+                    anchor: id.0,
+                });
+            }
+            None => {
+                return Err(HirArtifactError::InvalidPresentation {
+                    issue: "implied_range_start_not_range",
+                    anchor: id.0,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Register generic parameters, value parameters, and nested sites in defaults
 /// or the body; the caller registers the function and its annotations. Defaults
 /// can introduce closures, `itera` bindings, and `cape` bindings; skipping them
@@ -2759,6 +2818,7 @@ pub(crate) fn validate_referential_integrity(
             checks.check_def(binding.local)?;
         }
         validate_presentation_attachments(presentation, &owner_ids, checks)?;
+        validate_implied_range_starts(artifact, presentation, checks)?;
 
         validate_presentation_structural_ends(presentation)?;
 

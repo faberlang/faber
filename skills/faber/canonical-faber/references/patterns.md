@@ -738,7 +738,7 @@ main {
 
 ## range-loop-over-open-while
 
-**Index loops over a known span are `for range a ‥ b let i` (la `itera ab`), not open-ended `while` with a manual counter — the range states the bounds and stride directly (compile-time-known bounds may enable unrolling; ordinary bounds and steps may be run-time values). A constant stride is spelled `per` (en `step`): `for range a ‥ b step n let i`.**
+**Index loops over a known span are `for range a ‥ b let i` (la `itera ab`), not open-ended `while` with a manual counter — the range states the bounds and stride directly (compile-time-known bounds may enable unrolling; ordinary bounds and steps may be run-time values). A zero-start loop prefers `for exclusive n` / `for inclusive n`; other starts use the explicit `for range a ‥ b` / `for range a … b` forms. A constant stride is spelled `per` (en `step`): `for range a ‥ b step n let i`.**
 
 non-preferred · Evidence: the range states bounds and stride directly; a run-time step is checked at loop entry and must be positive (`corpus/reference/operator-group/itera/range-runtime-step.fab`); `grammar/EBNF.md` `range_tail` / `itera_stmt`. Probed and run: `for range 0 ‥ values.length() step 3 let i` checks, and `faber run` over seven elements sums indices 0, 3, 6.
 
