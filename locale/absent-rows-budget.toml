@@ -31,10 +31,12 @@
 # 2026-11-24: +4 each for the `before`/`until` retired range-word keyword rows and
 # the PARSE001.range_keyword_retired message/help pair; en owns the words, la owns
 # the diagnostic rows, and translated packs budget the absent translation.
+# 2026-11-24: +4 each for the two Rust projected/contract alias conflict rows
+# (message + help each); en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 783
-hi = 784
-"th-TH" = 784
-vi = 785
-"zh-Hans" = 790
-"zh-Hant" = 792
+ar = 787
+hi = 788
+"th-TH" = 788
+vi = 789
+"zh-Hans" = 794
+"zh-Hant" = 796

@@ -667,6 +667,14 @@ help = "read one line at a time, or run the program with a target that has a std
 message = "the WebAssembly target has no host row for reading one line of stdin"
 help = "run the program with a target that has a stdin read-line row"
 
+[diagnostics.CODEGEN001.issues.rust_projected_alias_conflict_unsupported_not_yet]
+message = "Rust cannot keep projected alias `{local}` live while its source is accessed"
+help = "use the alias without accessing its source root until the alias's last use"
+
+[diagnostics.CODEGEN001.issues.rust_contract_alias_conflict_unsupported_not_yet]
+message = "Rust cannot keep contract alias `{local}` live while its source is accessed"
+help = "use the alias without accessing its source root until the alias's last use"
+
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
 help = "fix the lexer error first; parsing continues from clean tokens"

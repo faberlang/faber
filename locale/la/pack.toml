@@ -5994,6 +5994,14 @@ help = "unam lineam ad tempus lege, aut programma scopo qui rowem legendi stdin 
 message = "scopum WebAssembly rowem hospitis ad unam lineam stdin legendam non habet"
 help = "programma scopo qui rowem legendi lineam stdin habet exsequere"
 
+[diagnostics.CODEGEN001.issues.rust_projected_alias_conflict_unsupported_not_yet]
+message = "Rust ligamen proiectum `{local}` servare non potest dum radix eius aditur"
+help = "ligamen utere sine radice eius adeunda, donec ultimum eius usum perfeceris"
+
+[diagnostics.CODEGEN001.issues.rust_contract_alias_conflict_unsupported_not_yet]
+message = "Rust ligamen contractus `{local}` servare non potest dum radix eius aditur"
+help = "ligamen utere sine radice eius adeunda, donec ultimum eius usum perfeceris"
+
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "native resource leases are not implemented for this target"
 help = "execute resource scopes with the runner or generated Rust"
