@@ -449,7 +449,7 @@ main {
 }
 
 #[test]
-fn bracket_range_slice_reads_and_vector_locals_run_at_fixed_1_2_and_7() {
+fn bracket_range_slice_reads_and_vector_locals_match_at_corpus_and_fixed_workers() {
     let source = r#"
 @ public
 kernel pick(tensor<f32, [4, 8]> src, mut tensor<f32, [4]> out) → void {
@@ -460,11 +460,11 @@ kernel pick(tensor<f32, [4, 8]> src, mut tensor<f32, [4]> out) → void {
         let vf32[2] pair ← v[0 ‥ 2]
         mut f32 total ← lane_value
 
-        for range 0 ‥ 8 let k {
+        for exclusive 8 let k {
             total ← total + row[[k]]
         }
 
-        for range 0 ‥ 4 let k {
+        for exclusive 4 let k {
             total ← total + stepped[[k]]
         }
 
@@ -476,21 +476,22 @@ main {
     mut tensor<f32, [4, 8]> src ← tf32[4, 8] {}
     mut tensor<f32, [4]> out ← tf32[4] {}
 
-    for range 0 ‥ 4 let i {
-        for range 0 ‥ 8 let j {
+    for exclusive 4 let i {
+        for exclusive 8 let j {
             src[[i, j]] ← (i * 8 + j) ↦ f32
         }
     }
 
     pick(src, mut out)
 
-    for range 0 ‥ 4 let i {
+    for exclusive 4 let i {
         print "§"(out[[i]])
     }
 }
 "#;
     let expected = "46.0\n143.0\n240.0\n337.0\n";
-    for count in [1, 2, 7] {
+    // Counts 1 and 3 are the corpus recipe; 2 and 7 pin the earlier KS4 matrix.
+    for count in [1, 2, 3, 7] {
         assert_eq!(
             run_c_with_worker_count(source, workers(count)),
             expected,

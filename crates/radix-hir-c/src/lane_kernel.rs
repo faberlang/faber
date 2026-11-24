@@ -41,9 +41,9 @@ pub(crate) const LANE_FAULT_REFUSAL: &str = "lane kernel fault channel";
 pub(crate) const LANE_SCAN_REFUSAL: &str = "lane kernel scan";
 /// Named refusal: a throw raises a fault the launch cannot record yet.
 pub(crate) const LANE_THROW_REFUSAL: &str = "lane kernel throw";
-/// Named refusal: window and offset addressing is a later lane-access form.
+/// Named refusal: direct windows and unsupported slice access forms lack a lane address plan.
 pub(crate) const LANE_WINDOW_REFUSAL: &str = "lane kernel window or offset";
-/// Named refusal: nested loops inside a lane body are not part of the verified subset.
+/// Named refusal: lane-body iteration outside plain range loops is not in the verified subset.
 pub(crate) const LANE_NESTED_LOOP_REFUSAL: &str = "lane kernel nested loop";
 /// Named refusal: a `return` inside the lane body would exit the chunk, not the kernel.
 pub(crate) const LANE_RETURN_REFUSAL: &str = "lane kernel return inside the lane loop";
