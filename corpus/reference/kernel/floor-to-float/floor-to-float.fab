@@ -1,0 +1,50 @@
++++ toml
+term = "floor-to-float"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "kernel_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "shape_suffix", "expression", "conversio_expr", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "A kernel converts integer-valued floor results back to f32 with both the glyph and method spellings."
+related = ["nucleum", "fractus", "↦", "floor"]
+locale = "en"
+
++++ faber
+@ public
+kernel floor_glyph<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> cells) → void {
+    for from qs at [i] thread lane let q {
+        cells[[i]] ← ⌊q⌋ ↦ f32
+    }
+}
+
+@ public
+kernel floor_method<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> cells) → void {
+    for from qs at [i] thread lane let q {
+        cells[[i]] ← q.floor() ↦ f32
+    }
+}
+
+main {
+    let list<f32, size 4> values ← [2.5, -2.5, 0.0, 7.0]
+    let tensor<f32, [4]> qs ← values ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> glyph ← tf32[4] {}
+    mut tensor<f32, [4]> method ← tf32[4] {}
+    floor_glyph(qs, mut glyph)
+    floor_method(qs, mut method)
+
+    for range 0 ‥ 4 let i {
+        print glyph[[i]]
+    }
+
+    for range 0 ‥ 4 let i {
+        print method[[i]]
+    }
+}
+
++++ text stdout
+2.0
+-3.0
+0.0
+7.0
+2.0
+-3.0
+0.0
+7.0

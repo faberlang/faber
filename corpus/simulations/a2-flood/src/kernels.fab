@@ -558,9 +558,8 @@ kernel advance(params.Params p, mut tensor<f32, [24]> clock) relaxed → void {
     let f32 dt_prev ← clock[params.CLK_DT]
     let f32 f ← clock[params.CLK_T_FRAC] + dt_prev
     # The clock advances by a nonnegative dt; keep its split in f32. `⌊f⌋ ↦ f32`
-    # is the native split but is not admitted on the device today: the floor is
-    # an `int` (a 64-bit lane no device emitter computes yet), and
-    # `f ↦ i32 via Floor` has no Metal lane conversion.
+    # is now admitted inside device kernels; keep this form so the split stays
+    # in the float carrier.
     let f32 whole ← f - f % 1.0
     clock[params.CLK_T_WHOLE] ← clock[params.CLK_T_WHOLE] + whole
     clock[params.CLK_T_FRAC] ← f - whole

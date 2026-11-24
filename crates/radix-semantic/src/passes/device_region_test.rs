@@ -90,6 +90,33 @@ fn assert_region_rejects(body: &str, expected: &str) {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn floor_then_float_conversion_is_legal_inside_kernel() {
+    let source = r"
+@ public
+kernel floor_glyph<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> out) → void {
+    for from qs at [i] thread lane let q {
+        let f32 w ← ⌊q⌋ ↦ f32
+        out[[i]] ← w
+    }
+}
+
+@ public
+kernel floor_method<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> out) → void {
+    for from qs at [i] thread lane let q {
+        let f32 w ← q.floor() ↦ f32
+        out[[i]] ← w
+    }
+}
+";
+    let unit = analyze_for_target(source, Target::MirStepper);
+    assert!(
+        unit.is_ok(),
+        "⌊f⌋ ↦ f32 and f.floor() ↦ f32 should not produce SEM008 or other errors: {:?}",
+        unit.diagnostics
+    );
+}
+
+#[test]
 fn a_do_device_while_tail_keeps_host_control() {
     // The `while` condition is host control and sits outside the region, so a
     // device read in it is not a region refusal.
