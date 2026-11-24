@@ -9,6 +9,8 @@ syntax = "scan via sum from xs at [i] per i % 2 - 3 order desc thread lane let v
 related = ["scan", "sum", "thread"]
 locale = "en"
 
+[case.targets.python]
+
 +++ faber
 # Grouped scans keep one accumulator for each key, including recurring keys.
 @ public

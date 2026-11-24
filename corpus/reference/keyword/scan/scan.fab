@@ -9,6 +9,8 @@ syntax = "scan via sum [total exclusive] from xs at [i] thread lane let value { 
 related = ["sum", "thread", "tensor"]
 locale = "en"
 
+[case.targets.python]
+
 +++ faber
 # A scan preserves the source shape and includes the current term by default.
 # An exclusive sum emits the identity before incorporating each current term.
