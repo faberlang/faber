@@ -10,7 +10,7 @@ use crate::Emitter;
 use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
-use crate::ty::{Inner, TensorElem, Ty, classify};
+use crate::ty::{Elem, Inner, TensorElem, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirArrayElement, HirBinOp, HirCallArg, HirExpression, HirExpressionKind};
 use std::fmt::Write as _;
@@ -131,9 +131,48 @@ impl Emitter<'_> {
         let value = self.expr(source)?;
         if value.value == Value::Matrix(element, rows, columns) {
             Ok(value)
+        } else if let Value::List(source_element) = value.value {
+            self.list_to_matrix(value, source_element, element, rows, columns)
         } else {
             Err(not_yet("conversion to matrix from this value"))
         }
+    }
+
+    /// Materialize a runtime list into a fixed matrix: the semantic check has proved the
+    /// element class and static shape, so this route only checks the live length against
+    /// the cell count through the fault route and copies row-major.
+    fn list_to_matrix(
+        &mut self,
+        list: Operand,
+        source_element: Elem,
+        element: TensorElem,
+        rows: u8,
+        columns: u8,
+    ) -> Result<Operand, CodegenError> {
+        if source_element.ty() != element.ty() {
+            return Err(unsupported("list-to-matrix element class mismatch"));
+        }
+        let mut list = list;
+        let effect = list.effect;
+        let prelude = self.bind(&mut list)?;
+        let payload = self.text_literal("list to matrix conversion failed")?;
+        let route = self.fault_route(&payload);
+        let cells = (0..usize::from(rows) * usize::from(columns))
+            .map(|index| {
+                Operand::new(
+                    format!("({})->items[{index}]", list.text),
+                    Value::from(element.ty()),
+                )
+            })
+            .collect::<Vec<_>>();
+        let matrix = self.allocate_matrix(element, rows, columns, cells)?;
+        let checked = format!(
+            "(__extension__ ({{ if (({})->len != INT64_C({})) {{ {route} }} {}; }}))",
+            list.text,
+            usize::from(rows) * usize::from(columns),
+            matrix.text
+        );
+        Ok(Operand::new(wrap(&prelude, &checked), matrix.value).with_effect(effect))
     }
 
     /// Lower the checked scalar-coordinate matrix bracket read `m[[r, c]]`.

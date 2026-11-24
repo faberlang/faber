@@ -122,12 +122,15 @@ impl Emitter<'_> {
             (Some(Ty::List(_)), Some(Ty::Tensor(element)), false) => {
                 self.tensor_from_list(source, target, element).map(Some)
             }
-            (Some(Ty::Tensor(_)), Some(Ty::Tensor(_)), _) => Err(not_yet(
-                "tensor-to-tensor conversion outside representation identity",
-            )),
-            (Some(Ty::Vector(_, _)), Some(Ty::Tensor(_)), _) => Err(not_yet(
-                "vector-to-tensor conversion outside the C carrier subset",
-            )),
+            (Some(Ty::Tensor(source_element)), Some(Ty::Tensor(target_element)), _) => self
+                .tensor_to_tensor(source, target, source_element, target_element)
+                .map(Some),
+            (Some(Ty::Tensor(_)), Some(Ty::List(list_element)), _) => {
+                self.tensor_to_list(source, list_element).map(Some)
+            }
+            (Some(Ty::Vector(source_element, width)), Some(Ty::Tensor(target_element)), _) => self
+                .vector_to_tensor(source, target, source_element, width, target_element)
+                .map(Some),
             (_, Some(Ty::Tensor(_)), false) => {
                 Err(not_yet("tensor conversion from this source carrier"))
             }
@@ -241,6 +244,176 @@ impl Emitter<'_> {
             matrix.text
         );
         Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(target_elem)).with_effect(effect))
+    }
+
+    /// Copy a fixed vector's lanes into a rank-one tensor of the same element family.
+    /// The crossing is exact: the semantic bridge admits equal elements and equal static
+    /// extents only, and this route rechecks both facts against the target shape.
+    fn vector_to_tensor(
+        &mut self,
+        source: &HirExpression,
+        target: TypeId,
+        source_element: TensorElem,
+        width: u8,
+        target_element: TensorElem,
+    ) -> Result<Operand, CodegenError> {
+        if source_element != target_element {
+            return Err(not_yet(
+                "vector-to-tensor conversion with element conversion",
+            ));
+        }
+        if source_element == TensorElem::Bool {
+            // `tensor_element` refuses boolean cells; a bool lane tensor would need its
+            // own store family first.
+            return Err(not_yet("boolean vector-to-tensor conversion"));
+        }
+        let dimensions = literal_tensor_dimensions(self.types, target)?;
+        if dimensions.as_slice() != [i64::from(width)] {
+            return Err(not_yet(
+                "vector-to-tensor target shape differs from the lane count",
+            ));
+        }
+        let mut vector = self.expr(source)?;
+        if vector.value != Value::Vector(source_element, width) {
+            return Err(unsupported("vector-to-tensor source carrier mismatch"));
+        }
+        let effect = vector.effect;
+        let prelude = self.bind(&mut vector)?;
+        self.support.need(Helper::Tensor(target_element.family()));
+        self.need_class(Ty::Tensor(target_element));
+        let shape = format!("(int64_t[]){{INT64_C({width})}}");
+        let text = format!(
+            "faber_tensor_{}_from(INT64_C({width}), ({}).lanes, 1, {shape})",
+            target_element.marker(),
+            vector.text
+        );
+        Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(target_element)).with_effect(effect))
+    }
+
+    /// Allocate a list of the tensor's element class from its data and length.
+    /// The row-major cell order is the list order, exactly as the `planata` method.
+    fn tensor_to_list(
+        &mut self,
+        source: &HirExpression,
+        list_element: Elem,
+    ) -> Result<Operand, CodegenError> {
+        let mut tensor = self.expr(source)?;
+        let Value::Tensor(element) = tensor.value else {
+            return Err(unsupported("tensor-to-list source carrier mismatch"));
+        };
+        if element.ty() != list_element.ty() {
+            return Err(unsupported("tensor-to-list element class mismatch"));
+        }
+        let list_elem = list_element;
+        self.support
+            .need(Helper::List(list_elem, crate::helpers::ListOp::New));
+        self.support
+            .need(Helper::List(list_elem, crate::helpers::ListOp::Push));
+        let effect = tensor.effect;
+        let prelude = self.bind(&mut tensor)?;
+        let release = u8::from(is_fresh_tensor(source));
+        let suffix = self.elem_suffix(list_elem)?;
+        let marker = element.marker();
+        let source_name = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let out = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let length = format!("faber_n{}", self.temps);
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        let text = format!(
+            "(__extension__ ({{ faber_tensor_{marker} {source_name} = {tensor_expr}; \
+             int64_t {length} = faber_tensor_{marker}_length({source_name}); \
+             faber_list_{suffix} *{out} = faber_list_{suffix}_new(faber_a, {length}); \
+             for (int64_t {index} = 0; {index} < {length}; {index}++) {{ \
+             faber_list_{suffix}_push(faber_a, {out}, faber_tensor_{marker}_flat_at({source_name}, {index})); }} \
+             if (({release}u) != 0u) {{ faber_tensor_{marker}_release(&{source_name}); }} \
+             {out}; }}))",
+            tensor_expr = tensor.text
+        );
+        Ok(Operand::new(wrap(&prelude, &text), Value::List(list_elem)).with_effect(effect))
+    }
+
+    /// Copy a tensor into another element class, one cell at a time through the same store
+    /// rule as `tensor_element`. Integer pairs whose source range can exceed a checked
+    /// destination retain a named refusal until their per-cell failure can select recovery
+    /// or the conversion's fault channel. A floating source has no store rule here without a
+    /// rounding hint, so that pair also keeps a named refusal.
+    fn tensor_to_tensor(
+        &mut self,
+        source: &HirExpression,
+        target: TypeId,
+        source_element: TensorElem,
+        target_element: TensorElem,
+    ) -> Result<Operand, CodegenError> {
+        if source_element == target_element {
+            // Representation identity: the same family needs no copy.
+            return self.expr(source);
+        }
+        if tensor_conversion_can_fail(source_element, target_element) {
+            return Err(not_yet("tensor-to-tensor element conversion that can fail"));
+        }
+        let dimensions = literal_tensor_dimensions(self.types, target)?;
+        let rank = dimensions.len();
+        let mut tensor = self.expr(source)?;
+        if tensor.value != Value::Tensor(source_element) {
+            return Err(unsupported("tensor-to-tensor source carrier mismatch"));
+        }
+        let effect = tensor.effect;
+        let prelude = self.bind(&mut tensor)?;
+        self.support.need(Helper::Tensor(source_element.family()));
+        self.support.need(Helper::Tensor(target_element.family()));
+        self.need_class(Ty::Tensor(target_element));
+        let payload = self.text_literal("tensor conversion failed")?;
+        let route = self.fault_route(&payload);
+        let source_name = format!("faber_t{}", self.temps);
+        let cell = format!("faber_s{}", self.temps);
+        self.temps += 1;
+        let out = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        let shape = if dimensions.is_empty() {
+            "NULL".to_owned()
+        } else {
+            format!(
+                "(int64_t[]){{{}}}",
+                dimensions
+                    .iter()
+                    .map(|dimension| format!("INT64_C({dimension})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let stored = match tensor_element_store(source_element, target_element, &cell) {
+            Some(text) => text,
+            None => {
+                return Err(not_yet(
+                    "tensor-to-tensor element conversion without a rounding hint",
+                ));
+            }
+        };
+        let shape_checks = dimensions
+            .iter()
+            .enumerate()
+            .map(|(axis, dimension)| {
+                format!(" || {source_name}.storage->shape[{axis}] != INT64_C({dimension})")
+            })
+            .collect::<String>();
+        let text = format!(
+            "(__extension__ ({{ faber_tensor_{m} {source_name} = ({tensor}); \
+             if ({source_name}.storage == NULL || {source_name}.storage->rank != INT64_C({rank}){shape_checks}) {{ {route} }} \
+             faber_tensor_{n} {out} = faber_tensor_{n}_filled_shape(INT64_C({rank}), {shape}, ({c_type})0); \
+             for (size_t {index} = 0; {index} < {out}.storage->data_length; {index}++) {{ \
+             {source_c_type} {cell} = {source_name}.storage->data[{index}]; \
+             {out}.storage->data[{index}] = {stored}; }} {out}; }}))",
+            m = source_element.marker(),
+            n = target_element.marker(),
+            c_type = target_element.c_type(),
+            source_c_type = source_element.c_type(),
+            tensor = tensor.text,
+        );
+        Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(target_element)).with_effect(effect))
     }
 
     /// Render a statically shaped floating tensor as the runner's nested row-major list text.
@@ -1145,6 +1318,59 @@ impl Emitter<'_> {
             return Err(unsupported("value stored without a tensor element check"));
         }
         Ok(value)
+    }
+}
+
+/// Whether integer tensor elements can exceed a checked integer destination's range.
+/// Such conversions remain refused until per-cell failure can select the conversion's
+/// recovery or fault channel; emitting `faber_fit_*` would instead terminate the process.
+fn tensor_conversion_can_fail(source: TensorElem, target: TensorElem) -> bool {
+    let source_range = match source {
+        TensorElem::Int => (i128::from(i64::MIN), i128::from(i64::MAX)),
+        TensorElem::Sized(width) | TensorElem::Modular(width) => width.range(),
+        TensorElem::Bits(width) => crate::ty::int_width_of_bits(width).range(),
+        TensorElem::Bool | TensorElem::Float | TensorElem::Float32 => return false,
+    };
+    let target_range = match target {
+        TensorElem::Int => (i128::from(i64::MIN), i128::from(i64::MAX)),
+        TensorElem::Sized(width) => width.range(),
+        TensorElem::Bool
+        | TensorElem::Float
+        | TensorElem::Float32
+        | TensorElem::Modular(_)
+        | TensorElem::Bits(_) => return false,
+    };
+    source_range.0 < target_range.0 || source_range.1 > target_range.1
+}
+
+/// The per-cell store rule of a tensor element conversion, as C text over the source
+/// cell. This is the `tensor_element` rule applied cell by cell: a checked store into a
+/// sized or modular width, the wrapping store into a modular width, the plain width cast
+/// into raw bits, and the C cast between float widths and from any integer cell into a
+/// float. A floating source has no store rule without a rounding hint, so `None` names
+/// that pair's refusal at the caller.
+fn tensor_element_store(source: TensorElem, target: TensorElem, cell: &str) -> Option<String> {
+    match (source, target) {
+        (TensorElem::Float, TensorElem::Float32) => Some(format!("((float)({cell}))")),
+        (TensorElem::Float32, TensorElem::Float) => Some(format!("((double)({cell}))")),
+        (TensorElem::Bool, _) | (_, TensorElem::Bool) => None,
+        // A floating source has no store rule without a rounding hint: `fit`
+        // and the width stores take integer cells only.
+        (TensorElem::Float | TensorElem::Float32, _) => None,
+        (_, TensorElem::Float) => Some(format!("((double)({cell}))")),
+        (_, TensorElem::Float32) => Some(format!("((float)({cell}))")),
+        (_, TensorElem::Int) => Some(format!("((int64_t)({cell}))")),
+        (_, TensorElem::Sized(width)) => {
+            Some(format!("((int64_t)faber_fit_{}({cell}))", width.marker()))
+        }
+        (_, TensorElem::Modular(width)) => Some(format!(
+            "((int64_t)faber_store_wrapping_{}({cell}))",
+            width.marker()
+        )),
+        (_, TensorElem::Bits(width)) => {
+            let cell_type = crate::ty::int_width_of_bits(width).c_type();
+            Some(format!("(({cell_type})({cell}))"))
+        }
     }
 }
 

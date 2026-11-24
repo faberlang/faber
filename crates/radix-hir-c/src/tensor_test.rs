@@ -415,6 +415,99 @@ fn integer_tensor_flatten_uses_the_matching_int64_list_family() {
 }
 
 #[test]
+fn a_vector_converts_to_a_rank_one_tensor_and_prints_the_lanes() {
+    let code = crate::test_support::program(
+        "vector_to_tensor.fab",
+        &crate::test_support::inline(
+            "main {\n    let vector<f32, size 3> w ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n    let tf32[3] t ← w ↦ tensor<f32, [3]>\n    print t\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_tensor_f32_from"),
+        "the vector lanes must copy into the tensor constructor:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[1.0, 2.0, 3.0]\n");
+}
+
+#[test]
+fn a_tensor_converts_to_a_list_of_its_element_class() {
+    let code = crate::test_support::program(
+        "tensor_to_list.fab",
+        &crate::test_support::inline(
+            "main {\n    let list<int> xs ← [7, 8, 9]\n    let ti64[3] t ← xs ↦ tensor<int, [3]>\n    let list<int> ys ← t ↦ list<int>\n    print ys\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_list_i64_push"),
+        "the conversion must build the i64 list family in carrier order:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[7, 8, 9]\n");
+}
+
+#[test]
+fn a_tensor_element_change_copies_cell_by_cell_through_the_store_rule() {
+    let code = crate::test_support::program(
+        "tensor_element_change.fab",
+        &crate::test_support::inline(
+            "main {\n    let list<float> xs ← [1.0, 2.0]\n    let tf64[2] t ← xs ↦ tensor<float, [2]>\n    let tf32[2] half ← t ↦ tensor<f32, [2]>\n    print half\n    let list<int> ys ← [7, 8]\n    let ti64[2] n ← ys ↦ tensor<int, [2]>\n    let tf64[2] wide ← n ↦ tensor<float, [2]>\n    print wide\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_tensor_f32_filled_shape"),
+        "the element change must allocate the destination family:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[1.0, 2.0]\n[7.0, 8.0]\n");
+}
+
+#[test]
+fn tensor_element_conversions_that_may_overflow_remain_named_refusals() {
+    let channel = rejected_construct(
+        "tensor_narrowing_channel.fab",
+        &crate::test_support::inline(
+            "fn narrow(tensor<int, [2]> source) → tensor<i8, [2]> ⇥ string {\n    return source ↦ tensor<i8, [2]>\n}\nmain {}",
+        ),
+    );
+    assert!(
+        channel.contains("tensor-to-tensor element conversion that can fail"),
+        "a fallible cell conversion must not emit trapping fit code: {channel}"
+    );
+
+    let recovery = rejected_construct(
+        "tensor_narrowing_recovery.fab",
+        &crate::test_support::inline(
+            "fn narrow(tensor<int, [2]> source, tensor<i8, [2]> fallback) → tensor<i8, [2]> {\n    return source ↦ tensor<i8, [2]> ⊥ fallback\n}\nmain {}",
+        ),
+    );
+    assert!(
+        recovery.contains("tensor-to-tensor element conversion that can fail"),
+        "a fallible cell conversion with a recovery must remain refused until recovery is lowered: {recovery}"
+    );
+}
+
+#[test]
+fn a_range_safe_tensor_integer_element_change_runs() {
+    let output = crate::test_support::run_c(
+        "main {\n    let list<i8> values ← [7, 8]\n    let tensor<i8, [2]> narrow ← values ↦ tensor<i8, [2]>\n    let tensor<i16, [2]> wide ← narrow ↦ tensor<i16, [2]>\n    print wide[[0]], wide[[1]]\n}",
+    );
+    assert_eq!(output, "7 8\n");
+}
+
+#[test]
+fn a_runtime_list_materializes_into_a_matrix_with_a_length_check() {
+    let code = crate::test_support::program(
+        "list_to_matrix.fab",
+        &crate::test_support::inline(
+            "main {\n    let list<f32> xs ← [1.0, 2.0, 3.0, 4.0]\n    let matrix<f32, [2, 2]> m ← xs ↦ matrix<f32, [2, 2]>\n    print m[[1, 1]]\n}",
+        ),
+    );
+    assert!(
+        code.contains("->len != INT64_C(4)"),
+        "the materialization must check the live length against the cell count:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "4.0\n");
+}
+
+#[test]
 fn flatten_of_a_fresh_tensor_releases_it_after_copying_the_cells() {
     let code = crate::test_support::program(
         "tensor_flatten_fresh.fab",
