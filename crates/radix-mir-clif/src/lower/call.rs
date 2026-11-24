@@ -942,6 +942,12 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("list new result"))?;
         let mut values = vec![self.arena.expect("arena entry parameter"), list];
         for (position, arg) in args.iter().enumerate() {
+            // A unit parameter has no ABI slot, so its argument crosses as nothing. Read the
+            // operand for its placeholder anyway, as an ordinary call does.
+            if params.get(position) == Some(&Rep::Unit) {
+                self.scalar_pattern(arg)?;
+                continue;
+            }
             let (value, have) = self.scalar(arg)?;
             let value = match params.get(position) {
                 Some(want) => self.coerce(value, have, *want)?,

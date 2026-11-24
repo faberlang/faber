@@ -88,8 +88,23 @@ unsafe extern "C" fn trap(_: *const c_void, _: *const u8, _: i64) {}
 unsafe extern "C" fn print_i64(_: *const c_void, _: i32, value: i64) {
     PRINTED.lock().unwrap().push(value);
 }
-unsafe extern "C" fn list_push(_: *const c_void, _: *mut c_void, _: i32, _: i64) {
+unsafe extern "C" fn list_new(_: *const c_void) -> *mut c_void {
+    Box::into_raw(Box::new(Vec::<i64>::new())).cast()
+}
+unsafe extern "C" fn list_push(_: *const c_void, list: *mut c_void, _: i32, bits: i64) {
+    // SAFETY: the handle came from `list_new` in this same call.
+    unsafe { (*list.cast::<Vec<i64>>()).push(bits) };
     COUNTS.lock().unwrap().pushes += 1;
+}
+unsafe extern "C" fn list_get(_: *const c_void, list: *mut c_void, index: i64) -> i64 {
+    // SAFETY: the handle came from `list_new` in this same call.
+    let list = unsafe { &*list.cast::<Vec<i64>>() };
+    list[usize::try_from(index).expect("list index")]
+}
+unsafe extern "C" fn list_len(_: *const c_void, list: *mut c_void) -> i64 {
+    // SAFETY: the handle came from `list_new` in this same call.
+    let list = unsafe { &*list.cast::<Vec<i64>>() };
+    i64::try_from(list.len()).unwrap_or(i64::MAX)
 }
 
 unsafe extern "C" fn producer_start(_: *const c_void, body: Option<Body>, env: *mut c_void) -> i64 {
@@ -720,7 +735,10 @@ fn run(program: &MirProgram, types: &TypeTable) -> (Vec<i64>, Counts) {
         (crate::abi::PRINT_I64.name, print_i64 as *const u8),
         (crate::abi::PRINT_WIDE.name, print_wide as *const u8),
         (crate::abi::TRAP.name, trap as *const u8),
+        (crate::abi::LIST_NEW.name, list_new as *const u8),
         (crate::abi::LIST_PUSH.name, list_push as *const u8),
+        (crate::abi::LIST_GET.name, list_get as *const u8),
+        (crate::abi::LIST_LEN.name, list_len as *const u8),
         (crate::abi::PRODUCER_START.name, producer_start as *const u8),
         (crate::abi::PRODUCER_NEXT.name, producer_next as *const u8),
         (crate::abi::PRODUCER_YIELD.name, producer_yield as *const u8),
@@ -842,6 +860,44 @@ fn bounded_effectful_producer_runs_to_completion_in_step() {
         counts.live_finishes, 0,
         "an exhausted producer is already retired; no finish reaches its handle"
     );
+}
+
+#[test]
+fn eager_cursor_stream_erases_a_unit_producer_parameter() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut types = TypeTable::new();
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut entry = consumer(
+        &mut types,
+        vec![MirOperand::Constant(MirConstant::Unit), int(3)],
+        -1,
+    );
+    let MirStatementKind::RuntimeCall { call, .. } = &mut entry.blocks[0].statements[0].kind else {
+        panic!("the consumer starts with its cursor stream");
+    };
+    let MirIntrinsic::CursorStream(stream) = &mut call.intrinsic else {
+        panic!("the consumer starts with its cursor stream");
+    };
+    stream.stepped = false;
+    let mut producer = generator(&types, true);
+    producer.params.insert(
+        0,
+        MirParam {
+            local: MirLocalId(2),
+            name: None,
+            ty: unit,
+            mode: MirParamMode::Owned,
+            span: span(),
+        },
+    );
+    producer.locals.push(local(2, unit));
+    let program = MirProgram {
+        functions: vec![entry, producer],
+    };
+    let (printed, _) = run(&program, &types);
+    assert_eq!(printed, [100, 101, 102, 0, 1, 2]);
 }
 
 #[test]
