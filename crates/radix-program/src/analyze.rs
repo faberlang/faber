@@ -733,6 +733,12 @@ fn analyze_package_spec_with_deadline(
     let mut library_cache =
         LibraryInterfaceCache::with_config(&session.config).with_locale_loader(seams.locale_loader);
     let mut nodes = BTreeMap::new();
+    // Under the neutral FHIR target the published nodes keep authored units,
+    // while this parallel map holds every module's evaluated shadow, so a
+    // deferred importer's linked evaluation reads evaluated providers without
+    // touching the authored units a neutral artifact serializes.
+    #[cfg(feature = "mir-clif")]
+    let mut shadow_nodes = BTreeMap::<ModuleId, AnalyzedProgramNode>::new();
     let mut analyzed_interfaces_by_path = BTreeMap::new();
     // A failed provider already has an authoritative diagnostic. Importers
     // that depend on it cannot be analyzed, but should not add the secondary
@@ -880,6 +886,10 @@ fn analyze_package_spec_with_deadline(
             .get(&file.path)
             .map(PackageKernelTemplateAdmissions::from_export_surface)
             .unwrap_or_default();
+        // The neutral target's evaluated shadow of this unit: `Some` when the
+        // module has `comptime` sites whose values importers read through the
+        // interface. The published node keeps the authored unit.
+        let mut evaluated_shadow: Option<AnalyzedModule> = None;
         let analyzed = analyze_source_with_kernel_template_admissions(
             &file_session,
             &file.path.display().to_string(),
@@ -908,18 +918,26 @@ fn analyze_package_spec_with_deadline(
             },
             &kernel_template_admissions,
         )
-        .and_then(|mut unit| {
+        .and_then(|unit| {
             // Importers read this module's exported constants while they are
             // analyzed, so under the neutral target (a manifest's implicit
-            // portable default) its `comptime` constants still evaluate here;
-            // folding and the import binding stay with the consumer.
+            // portable default) its `comptime` constants still need values;
+            // folding and the import binding stay with the consumer. The unit
+            // itself stays authored for the neutral artifact, so evaluation
+            // runs on a shadow clone and only the interface facts carry back.
+            // Without the Cranelift JIT nothing evaluates here.
             if file_session.config.target == radix_module::codegen::Target::HirFhir {
-                radix_module::driver::evaluate_praefixum_for_importers(
-                    &mut unit,
-                    &file_session.config,
-                    &file.path.display().to_string(),
-                    &analysis_source,
-                )?;
+                #[cfg(feature = "mir-clif")]
+                if holds_deferred_praefixum(&unit) {
+                    let mut shadow = unit.clone();
+                    radix_module::driver::evaluate_praefixum_for_importers(
+                        &mut shadow,
+                        &file_session.config,
+                        &file.path.display().to_string(),
+                        &analysis_source,
+                    )?;
+                    evaluated_shadow = Some(shadow);
+                }
             }
             Ok(unit)
         });
@@ -995,7 +1013,7 @@ fn analyze_package_spec_with_deadline(
         // re-extracts the interface, so builds without `mir-clif` never reassign.
         #[cfg_attr(not(feature = "mir-clif"), allow(unused_mut))]
         let mut file_interface = match crate::file_interface::extract_file_interface_with_identity(
-            &analysis,
+            evaluated_shadow.as_ref().unwrap_or(&analysis),
             &export_names,
             &file.path.display().to_string(),
             Some(&export_identity),
@@ -1028,21 +1046,36 @@ fn analyze_package_spec_with_deadline(
         // Closure cloning/linking is paid per site only for modules that defer.
         // If many deferred sites make this costly, measure whether sharing one
         // link per module is worthwhile before widening the cache lifetime.
+        //
+        // Under the neutral target the published node keeps authored bodies, so
+        // the evaluation and the facts it republishes (interface values,
+        // provider carriage) come from the evaluated shadow, linked over shadow
+        // nodes holding every module's evaluated view. Other targets evaluate
+        // the published node itself, as before.
+        #[cfg(feature = "mir-clif")]
+        let (deferred_analysis, deferred_nodes): (
+            &mut AnalyzedModule,
+            &mut BTreeMap<ModuleId, AnalyzedProgramNode>,
+        ) = if let Some(shadow) = evaluated_shadow.as_mut() {
+            (shadow, &mut shadow_nodes)
+        } else {
+            (&mut analysis, &mut nodes)
+        };
         #[cfg(feature = "mir-clif")]
         if file_session.config.target != radix_module::codegen::Target::HirFaber
-            && holds_deferred_praefixum(&analysis)
+            && holds_deferred_praefixum(deferred_analysis)
         {
             // The import-effect resolver answers from the analyzed nodes, so
             // the unit under evaluation must appear there. This node is the
             // template the final insertion below replaces with the evaluated
             // analysis.
-            nodes.insert(
+            deferred_nodes.insert(
                 module_id.clone(),
                 AnalyzedProgramNode {
                     path: file.path.clone(),
                     module_segments: file.module_segments.clone(),
                     is_entry,
-                    analysis: analysis.clone(),
+                    analysis: deferred_analysis.clone(),
                     file_interface: file_interface.clone(),
                     export_names: export_names.clone(),
                     namespace_exports: namespace_exports.clone(),
@@ -1053,18 +1086,18 @@ fn analyze_package_spec_with_deadline(
                 &crate::mir::praefixum_link::DeferredLink {
                     spec: &spec,
                     imports: &imports,
-                    nodes: &nodes,
+                    nodes: deferred_nodes,
                     config: &file_session.config,
                     library_resolver,
                 },
                 &module_id,
-                &mut analysis,
+                deferred_analysis,
                 &file.path,
                 &analysis_source,
                 &mut library_cache,
             );
             if let Err(mut deferred_diagnostics) = deferred {
-                nodes.remove(&module_id);
+                deferred_nodes.remove(&module_id);
                 analyzed_interfaces_by_path.remove(&file.path);
                 radix_module::driver::adjust_diagnostic_lines_for_body(
                     &mut deferred_diagnostics,
@@ -1077,17 +1110,21 @@ fn analyze_package_spec_with_deadline(
             }
             // Later provider emission must see the folded values. Re-analysis
             // cannot reproduce this package-level fold in isolation, so carry
-            // the evaluated unit, including its nested provider view.
+            // the evaluated unit, including its nested provider view. The
+            // unit's own diagnostics already drained into the package above,
+            // so the carried copy keeps none of them.
+            let mut carriage = deferred_analysis.clone();
+            std::mem::take(&mut carriage.diagnostics);
             provider_carriage_minted.insert(
                 (file.path.clone(), false),
-                carried_provider_unit_from_evaluated(analysis.clone()),
+                carried_provider_unit_from_evaluated(carriage),
             );
             // The interface extracted above predates the fold: an exported
             // `comptime` constant still reads as non-constant there. Importers
             // read `analyzed_interfaces_by_path`, so republish the interface
             // from the evaluated analysis.
             file_interface = match crate::file_interface::extract_file_interface_with_identity(
-                &analysis,
+                deferred_analysis,
                 &export_names,
                 &file.path.display().to_string(),
                 Some(&export_identity),
@@ -1103,6 +1140,25 @@ fn analyze_package_spec_with_deadline(
             analyzed_interfaces_by_path.insert(file.path.clone(), file_interface.clone());
         }
 
+        #[cfg(feature = "mir-clif")]
+        if file_session.config.target == radix_module::codegen::Target::HirFhir {
+            // The published node keeps the authored unit; the shadow map takes
+            // the evaluated view later deferred importers link against.
+            let shadow = evaluated_shadow.take().unwrap_or_else(|| analysis.clone());
+            shadow_nodes.insert(
+                module_id.clone(),
+                AnalyzedProgramNode {
+                    path: file.path.clone(),
+                    module_segments: file.module_segments.clone(),
+                    is_entry,
+                    analysis: shadow,
+                    file_interface: file_interface.clone(),
+                    export_names: export_names.clone(),
+                    namespace_exports: namespace_exports.clone(),
+                    expanded_library_imports: file.expanded_library_imports.clone(),
+                },
+            );
+        }
         nodes.insert(
             module_id,
             AnalyzedProgramNode {

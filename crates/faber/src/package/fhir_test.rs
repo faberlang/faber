@@ -1128,6 +1128,9 @@ fn write_neutral_comptime_envelope(dir: &Path, entry: &Path) -> PathBuf {
 
 #[test]
 fn loaded_package_evaluates_cross_module_comptime_after_load() {
+    // The test binary links the runtime but no startup hook registers it; the
+    // product binary does this in `main`. Registration is process-wide.
+    crate::package::register_clif_runtime();
     let dir = test_temp_dir("fhir-comptime");
     let entry = write_comptime_package(&dir);
     let config = Config::default();
@@ -1157,6 +1160,121 @@ fn loaded_package_evaluates_cross_module_comptime_after_load() {
     let mut loaded_host = BufferHost::default();
     run_loaded_package_fhir(&config, loaded, &dir, &mut loaded_host).expect("loaded FMIR run");
     assert_eq!(loaded_host.stdout_lines, direct_host.stdout_lines);
+}
+
+const COMPTIME_PROVIDER_UTIL: &str =
+    "+++\nlocale = \"en\"\n+++\n\n@ public\nconst int BASE = comptime {\n    return 5\n}\n";
+const COMPTIME_IMPORTER_MAIN: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./util\" util\n\nconst int D = comptime {\n    return util.BASE * 2\n}\n\nmain {\n    print D\n}\n";
+
+/// Package whose provider exports a `comptime` constant and whose entry reads
+/// it through its own `comptime` site: the importer-constant resolution the
+/// neutral analysis must carry through interface facts while both published
+/// units stay authored.
+fn write_comptime_provider_package(dir: &std::path::Path) -> std::path::PathBuf {
+    let src = dir.join("src");
+    fs::create_dir_all(&src).expect("create package src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "fhir-comptime-provider"
+version = "1.0.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+"#,
+    )
+    .expect("write faber.toml");
+    fs::write(src.join("util.fab"), COMPTIME_PROVIDER_UTIL).expect("write util.fab");
+    fs::write(src.join("main.fab"), COMPTIME_IMPORTER_MAIN).expect("write main.fab");
+    src.join("main.fab")
+}
+
+/// The neutral analysis keeps both units authored while the importer's own
+/// site still resolves the provider's evaluated `comptime` constant: no
+/// SEM060, no other error, and both the concrete-target and the
+/// neutral-analysis-plus-runner-qualification runs print the linked value.
+#[test]
+fn neutral_package_resolves_importer_constant_over_authored_units() {
+    // Build-time evaluation runs on the linked JIT; register it as `main` does.
+    crate::package::register_clif_runtime();
+    let dir = test_temp_dir("fhir-comptime-provider");
+    let entry = write_comptime_provider_package(&dir);
+    let neutral = Config::default().with_target(Target::HirFhir);
+
+    let program = analyze_with_faber_seams(&neutral, &entry).expect("neutral package analysis");
+    assert!(
+        !program
+            .diagnostics
+            .iter()
+            .any(|diag| diag.code == Some("SEM060")),
+        "the importer's constant must resolve without SEM060: {:?}",
+        program.diagnostics
+    );
+    assert!(
+        !program
+            .diagnostics
+            .iter()
+            .any(radix::module::diagnostics::Diagnostic::is_error),
+        "neutral analysis must stay error-free: {:?}",
+        program.diagnostics
+    );
+    assert_eq!(
+        unevaluated_sites(&program),
+        2,
+        "both published units must keep their authored comptime bodies"
+    );
+
+    let mut direct_host = BufferHost::default();
+    run_mir_with_faber_seams(&Config::default(), &entry, &mut direct_host)
+        .expect("direct FMIR run resolves the importer constant");
+    assert_eq!(direct_host.stdout_lines, ["10"]);
+
+    // A no-target manifest's run analyzes neutral and qualifies for the
+    // runner: qualification evaluates the authored sites over the linked
+    // package without the artifact route.
+    let mut neutral_host = BufferHost::default();
+    run_mir_with_faber_seams(&neutral, &entry, &mut neutral_host)
+        .expect("neutral-analysis FMIR run resolves the importer constant");
+    assert_eq!(neutral_host.stdout_lines, ["10"]);
+}
+
+/// The package writer's own artifact carries the `comptime` bodies
+/// unevaluated, and a loaded build still evaluates and runs them.
+#[test]
+fn package_fhir_artifact_carries_unevaluated_comptime_bodies() {
+    // Build-time evaluation runs on the linked JIT; register it as `main` does.
+    crate::package::register_clif_runtime();
+    let dir = test_temp_dir("fhir-comptime-provider-artifact");
+    let entry = write_comptime_provider_package(&dir);
+    let neutral = Config::default().with_target(Target::HirFhir);
+
+    let artifact =
+        build_fhir_with_faber_seams(&neutral, &entry).expect("build neutral FHIR package");
+    let loaded = load_package_fhir(&artifact.package_path).expect("load FHIR package");
+    let mut adapted = loaded_package_to_analyzed(loaded, &dir).expect("adapt loaded package");
+    assert_eq!(
+        unevaluated_sites(&adapted),
+        2,
+        "the package artifact must carry the comptime bodies unevaluated"
+    );
+
+    // Qualification links the package and evaluates the carried bodies.
+    let config = Config::default();
+    radix::program::qualify::qualify_program(&mut adapted, &config)
+        .expect("qualify loaded package");
+    assert_eq!(unevaluated_sites(&adapted), 0);
+
+    // The loaded package runs to the linked value.
+    let loaded = load_package_fhir(&artifact.package_path).expect("reload FHIR package");
+    let mut loaded_host = BufferHost::default();
+    run_loaded_package_fhir(&config, loaded, &dir, &mut loaded_host).expect("loaded FMIR run");
+    assert_eq!(loaded_host.stdout_lines, ["10"]);
 }
 
 #[test]
