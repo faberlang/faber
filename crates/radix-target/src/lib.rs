@@ -687,6 +687,7 @@ impl Target {
                 Leaf::Entropy,
                 Leaf::Process,
                 Leaf::Tcp,
+                Leaf::Http,
                 Leaf::Websocket,
             ],
             Target::MirWasm => &[Leaf::Stdio],

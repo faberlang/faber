@@ -126,31 +126,28 @@ fn typescript_tcp_client_aliases_pass_the_same_route_guard() {
 #[test]
 fn typescript_refuses_undeclared_families_by_name() {
     let mut interner = Interner::new();
-    for (route, leaf) in [
-        ("http:get", Leaf::Http),
-        ("machina:specimen", Leaf::Machine),
-    ] {
-        let module = ad_module(&mut interner, route);
-        let routes = routes_of(&module, &interner);
-        let error = reject_unsupported_leaf(&routes, Target::HirTypeScript)
-            .expect_err("families without a ts handler are refused");
-        assert_eq!(issue_of(&error), Some("leaf_unsupported_on_target_not_yet"));
-        assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "leaf" && arg.value == leaf.as_str()),
-            "{route} must be refused as the {} family: {error:?}",
-            leaf.as_str()
-        );
-        assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "route" && arg.value == route),
-            "{route} must be named in the refusal: {error:?}"
-        );
-    }
+    let route = "machina:specimen";
+    let leaf = Leaf::Machine;
+    let module = ad_module(&mut interner, route);
+    let routes = routes_of(&module, &interner);
+    let error = reject_unsupported_leaf(&routes, Target::HirTypeScript)
+        .expect_err("families without a ts handler are refused");
+    assert_eq!(issue_of(&error), Some("leaf_unsupported_on_target_not_yet"));
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "leaf" && arg.value == leaf.as_str()),
+        "{route} must be refused as the {} family: {error:?}",
+        leaf.as_str()
+    );
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "route" && arg.value == route),
+        "{route} must be named in the refusal: {error:?}"
+    );
 }
 
 #[test]
@@ -198,6 +195,26 @@ fn typescript_names_server_route_refusals_and_admits_client_routes() {
     let routes = routes_of(&module, &interner);
     reject_unsupported_leaf(&routes, Target::HirTypeScript)
         .expect("the TCP client family is implemented");
+
+    // Every HTTP client operation is admitted now that its route table is complete.
+    for route in [
+        "http:agent",
+        "http:get",
+        "http:delete",
+        "http:post",
+        "http:put",
+        "http:patch",
+        "http:request",
+        "http:request_open",
+        "http:read",
+        "http:request_send",
+        "http:request_head",
+    ] {
+        let module = ad_module(&mut interner, route);
+        let routes = routes_of(&module, &interner);
+        reject_unsupported_leaf(&routes, Target::HirTypeScript)
+            .unwrap_or_else(|error| panic!("{route} must be admitted: {error:?}"));
+    }
 
     // WebSocket client routes are declared only with worker-backed handlers; accept remains a
     // named server-route refusal above.
