@@ -47,12 +47,18 @@ route does not lower. No partitioned result is claimed.
 
 ## Timing record
 
-No separate timing receipt is retained for this simulation in the repository,
-so this README makes no timing claim. The table records that evidence status
-rather than inferring timing values from prose notes.
+The historical runner baseline was 495 s for 500 ticks (see
+`corpus/acceptance/swarm-decimal/GAPS.md`, measured 2026-10-28). A follow-up on
+2026-11-24 on `studio-02` (Apple arm64, macOS 27.2.1) used `faber 1.19.1` and
+`compare.py --targets runner`: 73.9 s run time for all 500 ticks. The command
+reported byte-for-byte matches for hashes, summary, and snapshots 0, 100, and
+500. The executable was the installed `faber` selected by `command -v faber`,
+not a binary built from this checkout; the receipt is an observed runner run,
+not a source-build verification.
 
 | Route | Timing | Date / hardware | Receipt |
 | --- | --- | --- | --- |
+| Runner (500 ticks) | 495 s before; 73.9 s after | 2026-11-24, studio-02, Apple arm64, macOS 27.2.1 | `compare.py --faber "$(command -v faber)" --targets runner`; `faber 1.19.1`; all five output sections matched |
 | Reference | not reported | — | no retained timing receipt |
 | CPU device | not reported | — | no retained timing receipt |
 | Metal | not reported | — | no retained timing receipt |
