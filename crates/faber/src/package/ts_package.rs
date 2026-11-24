@@ -73,13 +73,22 @@ pub(crate) fn generate_package_ts_result(
     let mut generated: Vec<(&AnalyzedProgramNode, String)> = Vec::new();
     for unit in package.nodes.values() {
         let is_entry = unit.path == entry.path;
+        // A merged sibling that emits a lane launch names the generated
+        // worker budget, so it needs the configured count too. A sibling
+        // without one carries no declaration, so the fold cannot redeclare it.
+        let worker_count =
+            if is_entry || radix::module::codegen::ts::module_has_lane_launch(&unit.analysis.hir) {
+                host_worker_count
+            } else {
+                None
+            };
         let raw = match radix::module::codegen::generate_from_analyzed_with_worker_count(
             TS_TARGET,
             &unit.analysis,
             &surface,
             radix::module::codegen::OutputMode::Application,
             None,
-            if is_entry { host_worker_count } else { None },
+            worker_count,
         ) {
             Ok(Output::TypeScript(output)) => output.code,
             Ok(_) => {

@@ -235,7 +235,10 @@ fn namespaces_are_unique_lower_snake_and_alphabetical_in_sets() {
     let spelled: BTreeSet<&str> = Namespace::ALL.iter().map(|ns| ns.as_str()).collect();
     assert_eq!(spelled.len(), Namespace::ALL.len());
     for name in &spelled {
-        assert!(name.chars().all(|c| c.is_ascii_lowercase()), "{name}");
+        assert!(
+            name.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+            "{name}"
+        );
     }
 }
 

@@ -1204,6 +1204,21 @@ pub const REGEX_COMPILE_OR_TRAP: RuntimeItem =
 pub const REGEX_LITERAL_OR_TRAP: RuntimeItem =
     regex_row("literal_or_trap", RuntimeKind::Fn, &[Target::HirRust]);
 
+/// `lane_launch.run`: TypeScript deterministic chunk-semantics lane executor.
+pub const LANE_LAUNCH_RUN: RuntimeItem = RuntimeItem {
+    ns: Namespace::LaneLaunch,
+    name: "run",
+    kind: RuntimeKind::Fn,
+    targets: DISPLAY_TS,
+};
+/// `lane_launch.publish`: TypeScript lane-write log publisher.
+pub const LANE_LAUNCH_PUBLISH: RuntimeItem = RuntimeItem {
+    ns: Namespace::LaneLaunch,
+    name: "publish",
+    kind: RuntimeKind::Fn,
+    targets: DISPLAY_TS,
+};
+
 /// `routes.table`: TypeScript route registry accessor entry.
 pub const ROUTES_TABLE: RuntimeItem = RuntimeItem {
     ns: Namespace::Routes,
@@ -1233,6 +1248,8 @@ pub const ROUTES_REGISTRY: RuntimeItem = RuntimeItem {
 /// The slice is not a runtime export/signature manifest and neither spelling API requires
 /// membership in it. Keep canonical IDs and target spellings distinct when checking collisions.
 pub const TABLE: &[RuntimeItem] = &[
+    LANE_LAUNCH_RUN,
+    LANE_LAUNCH_PUBLISH,
     ROUTES_TABLE,
     ROUTES_HANDLER,
     ROUTES_REGISTRY,
@@ -1692,6 +1709,8 @@ pub enum Namespace {
     Matrix,
     /// Interval carriers and construction.
     Intervallum,
+    /// Deterministic chunk-semantics lane execution and write publication.
+    LaneLaunch,
     /// Time-value parsing and representation.
     Instans,
     /// Compiled patterns, match carriers and regex operations.
@@ -1727,7 +1746,7 @@ pub enum Namespace {
 impl Namespace {
     /// Every logical namespace in declaration order, including families with no catalog rows.
     /// This order is not alphabetical and does not imply target availability.
-    pub const ALL: [Namespace; 27] = [
+    pub const ALL: [Namespace; 28] = [
         Namespace::Exact,
         Namespace::Dec,
         Namespace::Inf,
@@ -1740,6 +1759,7 @@ impl Namespace {
         Namespace::Vector,
         Namespace::Matrix,
         Namespace::Intervallum,
+        Namespace::LaneLaunch,
         Namespace::Instans,
         Namespace::Regex,
         Namespace::Json,
@@ -1774,6 +1794,7 @@ impl Namespace {
             Namespace::Vector => "vector",
             Namespace::Matrix => "matrix",
             Namespace::Intervallum => "intervallum",
+            Namespace::LaneLaunch => "lane_launch",
             Namespace::Instans => "instans",
             Namespace::Regex => "regex",
             Namespace::Json => "json",

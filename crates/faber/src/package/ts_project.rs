@@ -119,13 +119,19 @@ pub(crate) fn generate_ts_project_files(
         } else {
             radix::module::codegen::OutputMode::Library
         };
+        let worker_count =
+            if is_entry || radix::module::codegen::ts::module_has_lane_launch(&unit.analysis.hir) {
+                host_worker_count
+            } else {
+                None
+            };
         let code = match radix::module::codegen::generate_from_analyzed_with_worker_count(
             TS_TARGET,
             &unit.analysis,
             &surface,
             mode,
             Some(&module_name),
-            if is_entry { host_worker_count } else { None },
+            worker_count,
         ) {
             Ok(Output::TypeScript(output)) => output.code,
             Ok(_) => {

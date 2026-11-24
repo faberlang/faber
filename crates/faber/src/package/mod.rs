@@ -117,6 +117,9 @@ mod test_route;
 mod ts_build;
 #[cfg(feature = "hir-ts")]
 mod ts_package;
+#[cfg(all(test, feature = "hir-ts"))]
+#[path = "ts_package_test.rs"]
+mod ts_package_test;
 #[cfg(feature = "hir-ts")]
 mod ts_project;
 #[cfg(feature = "hir-ts")]
