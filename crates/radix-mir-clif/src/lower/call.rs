@@ -2178,9 +2178,11 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<Vec<(StackSlot, usize, Rep, CopyOut)>> {
         let mut returns = Vec::new();
         for (position, arg) in args.iter().enumerate() {
-            // A unit parameter has no ABI slot, so its argument is never evaluated: a backward
-            // companion's `nil()` residual and a unit-armed trap result cross as nothing.
+            // A unit parameter has no ABI slot, so its argument crosses as nothing. Read the
+            // operand for its placeholder anyway, so a unit-armed trap result is still lowered;
+            // a backward companion's `nil()` residual then adds no value to the call.
             if param_reps.get(position) == Some(&Rep::Unit) {
+                self.scalar_pattern(arg)?;
                 continue;
             }
             let u64_parameter = callee

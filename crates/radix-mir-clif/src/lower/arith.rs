@@ -548,6 +548,9 @@ impl FunctionLower<'_, '_> {
             return self.scalar(operand);
         }
         let (value, rep) = self.scalar_pattern(operand)?;
+        if rep == Rep::Unit {
+            return Err(Decline::new("unit operand"));
+        }
         if rep == Rep::Int && self.is_wide(value) {
             return Ok((self.builder.ins().ireduce(types::I64, value), rep));
         }

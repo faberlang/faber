@@ -348,6 +348,9 @@ impl FunctionLower<'_, '_> {
     /// its raw 64-bit pattern: it is a bit pattern in the `i64` carrier, not a signed value.
     pub(super) fn scalar(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
         let (value, rep) = self.scalar_pattern(operand)?;
+        if rep == Rep::Unit {
+            return Err(Decline::new("unit operand"));
+        }
         if rep == Rep::Int {
             if self.u64_word_operand(operand) && self.is_wide(value) {
                 return Ok((self.builder.ins().ireduce(types::I64, value), rep));
@@ -365,6 +368,9 @@ impl FunctionLower<'_, '_> {
     /// display and conversions; the slot holds the same bits in an `i64`.
     pub(super) fn scalar_wide(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
         let (value, rep) = self.scalar_pattern(operand)?;
+        if rep == Rep::Unit {
+            return Err(Decline::new("unit operand"));
+        }
         if rep == Rep::Int
             && !self.is_wide(value)
             && (self.u64_word_operand(operand)
@@ -411,11 +417,17 @@ impl FunctionLower<'_, '_> {
         Ok(low)
     }
 
-    /// Reject unit; the operand's carrier value as stored, with no extension.
+    /// The operand's carrier value as stored, with no extension. A unit operand has no
+    /// carrier, so it yields a zero placeholder in `Rep::Unit`; a consumer that needs a real
+    /// value still refuses it through [`Self::scalar`] or [`Self::scalar_wide`].
     pub(super) fn scalar_pattern(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
         match self.operand(operand)? {
             (Some(value), rep) => Ok((value, rep)),
-            (None, _) => Err(Decline::new("unit operand")),
+            (None, Rep::Unit) => {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                Ok((zero, Rep::Unit))
+            }
+            (None, rep) => Err(Decline::new(format!("unit operand {rep:?}"))),
         }
     }
 
