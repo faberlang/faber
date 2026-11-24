@@ -5837,6 +5837,10 @@ help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterat
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
 
+[diagnostics.PKG001.issues.E_DEVICE_INTERNAL]
+message = "error compilatoris machinae internum {code}: {detail}"
+help = "Hunc defectum compilatoris internum cum factis machinae et programmatis refer."
+
 [diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."

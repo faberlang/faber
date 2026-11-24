@@ -6465,6 +6465,10 @@ help = "Check the named device, worker, resource, or budget facts before retryin
 message = "device operation {code} failed: {detail}"
 help = "Check the named device, worker, resource, or budget facts before retrying."
 
+[diagnostics.PKG001.issues.E_DEVICE_INTERNAL]
+message = "internal device compiler error {code}: {detail}"
+help = "Report this internal compiler failure with the device and program details."
+
 [diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
 message = "device operation {code} failed: {detail}"
 help = "Check the named device, worker, resource, or budget facts before retrying."
