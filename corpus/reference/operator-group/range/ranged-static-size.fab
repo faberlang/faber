@@ -5,7 +5,7 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "additive_expr"]
 category = "arithmetic"
 canonical = true
-summary = "A module-scope static size ends a ranged policy's range; an affine size term writes an interior."
+summary = "A module-scope static size ends a ranged policy's range; an affine size term writes an interior, and a size witness may end it at run time."
 syntax = "trapping<i32, 0 ‥ ROWS>"
 related = ["trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>", "praefixum"]
 locale = "en"
@@ -22,8 +22,11 @@ locale = "en"
 #   • Every policy takes the form, and its ordinary store rule applies to the
 #     resolved range: trapping checks, wrapping wraps, saturating clamps.
 #
-# A run-time value cannot end a range yet: bind a `let size` witness or name an
-# `int` and the checker refuses it as `ranged_policy_bound_not_constant`.
+# A size witness ends the range at run time instead of snapshotting it: a `size`
+# parameter (`fn keep<size A>(trapping<i32, 0 ‥ A> row, …)`) or a write-once
+# `let size N ← n`. The type checks and an index proves against the witness, but
+# storing into it is not built yet (`ranged_witness_store_not_built`). An
+# ordinary value name is `ranged_policy_bound_value_name`.
 # =============================================================================
 
 const size ROWS = 8
