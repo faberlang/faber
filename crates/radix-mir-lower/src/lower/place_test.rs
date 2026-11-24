@@ -113,6 +113,51 @@ fn a_proven_tensor_coordinate_list_lowers_to_a_proven_index_projection() {
 }
 
 #[test]
+fn an_unproven_tensor_coordinate_list_lowers_to_a_checked_index_projection() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let row_extent = types.intern_index(IndexExpr::Literal(8));
+    let one = types.intern_index(IndexExpr::Literal(1));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![row_extent, one]));
+    let tensor_ty = types.tensor_with_shape(f32_ty, shape);
+    let list_capacity = types.intern_index(IndexExpr::Literal(2));
+    let coordinate_list_ty = types.bounded_array(i32_ty, list_capacity);
+
+    let row_def = DefId(17);
+    let witness = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(1)));
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, witness);
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.kernel_lowering = KernelLowering::Host;
+    builder.add_test_binding(row_def, MirType::semantic(row_ty), false);
+    let row =
+        HirExpression { id: HirId(1), kind: HirExpressionKind::Path(row_def), ty: Some(row_ty), span: Span::default() };
+    let literal = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+        ty: Some(i32_ty),
+        span: Span::default(),
+    };
+    let index_list = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Array(vec![HirArrayElement::Expr(row), HirArrayElement::Expr(literal)]),
+        ty: Some(coordinate_list_ty),
+        span: Span::default(),
+    };
+
+    // The checker recorded no proof for this access, which is what a coordinate
+    // whose range ends at another witness than the indexed axis produces.
+    let projection = builder
+        .lower_index_projection(&MirPlace::local(MirLocalId(0)), Some(tensor_ty), &index_list, HirId(4))
+        .expect("unproven tensor coordinate list lowers");
+    assert!(
+        matches!(projection, MirProjection::Index(_)),
+        "an access the checker did not prove stays a checked Index, got {projection:?}"
+    );
+}
+
+#[test]
 fn literal_range_enumeration_stops_on_overflow_and_keeps_inclusive_endpoint() {
     assert_eq!(enumerate_literal_range(1, 4, i128::MAX, false), Some(vec![1]));
     assert_eq!(enumerate_literal_range(i128::MAX, i128::MAX, 1, true), Some(vec![i128::MAX]));

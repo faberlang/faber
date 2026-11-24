@@ -5,6 +5,14 @@
 //! its checker proof into a `ProvenIndex` projection when its end is the indexed
 //! axis; a mismatched witness stays a checked `Index`. A store into such a cell
 //! still refuses MIR lowering by name.
+//!
+//! A host tensor coordinate read lowers through the `TensorGet` runtime call,
+//! which carries no index proof, so a host `fetch` has no index place projection
+//! whether or not the checker proved the access. `ProvenIndex` appears on the
+//! place-projection paths only, which means device and host-kernel lowering; that
+//! half is pinned in `radix-mir-lower`'s `place_test`. A witness-ended cell also
+//! has no store lowering, so no host program can call a witness-ranged reader and
+//! the read never reaches a host MIR unit at all.
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzedModule, Config, Session};
@@ -141,9 +149,37 @@ main {
 }
 "#;
     assert_eq!(checker_proofs(source), vec![true]);
-    // A host tensor coordinate read lowers through `TensorGet`, not a place
-    // projection; the projection half is pinned in `place_test`.
-    index_projections(source);
+    // The proof stops at the checker on this route: `fetch` is not reached from
+    // `main`, so it lowers to no body at all. The projection half for this very
+    // access is pinned in `radix-mir-lower`'s `place_test`.
+    assert_eq!(index_projections(source), (0, 0));
+}
+
+#[test]
+fn a_host_call_to_a_witness_ranged_reader_has_no_store_lowering() {
+    // The only way to reach `fetch` from `main` is to pass a value into its
+    // witness-ended parameter, which is a store. MIR lowering refuses that by
+    // name before any body lowers, so no host program ever carries the read.
+    let source = r#"
+fn fetch<size A>(trapping<i32, 0 ‥ A> row, tensor<f32, [A, 16]> table) → f32 {
+    return table[[row, 1]]
+}
+
+main {
+    let tensor<f32, [4, 16]> table ← empty
+    print fetch(1, table)
+}
+"#;
+    let unit = analyze(source);
+    let errors = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .err()
+        .expect("a witness-ended store must refuse lowering");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "ranged_witness_store_not_built"),
+        "expected the witness store refusal, got {errors:?}"
+    );
 }
 
 #[test]
@@ -158,6 +194,7 @@ main {
 }
 "#;
     assert_eq!(checker_proofs(source), vec![false]);
+    assert_eq!(index_projections(source), (0, 0));
 }
 
 #[test]
