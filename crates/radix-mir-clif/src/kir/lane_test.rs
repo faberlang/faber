@@ -1386,7 +1386,7 @@ fn another_target_kind_is_not_implemented_and_an_invalid_program_is_invalid() {
     p.stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
     let error = ClifPrinter.print(&p.build(), &metal).unwrap_err();
     assert!(
-        matches!(&error, PrintError::NotImplemented { feature, printer: "clif" } if feature.contains("metal")),
+        matches!(&error, PrintError::NotImplemented { feature, printer: "clif", .. } if feature.contains("metal")),
         "{error:?}"
     );
 

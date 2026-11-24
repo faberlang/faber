@@ -79,7 +79,19 @@ fn a_target_of_another_kind_is_not_implemented() {
         .print(&copy_program(&metal), &metal)
         .unwrap_err();
     assert!(
-        matches!(&error, PrintError::NotImplemented { feature, printer: "clif" } if feature.contains("metal")),
+        matches!(&error, PrintError::NotImplemented { feature, printer: "clif", .. } if feature.contains("metal")),
         "{error:?}"
+    );
+}
+
+/// The Cranelift printer's not-implemented refusal carries a not-yet diagnostic issue.
+#[test]
+fn not_implemented_refusals_carry_a_not_yet_issue() {
+    let error = PrintError::not_implemented("a construct", "clif");
+    assert_eq!(error.issue(), Some("clif_not_yet"));
+    assert!(
+        error
+            .issue()
+            .is_some_and(|issue| issue.ends_with("_not_yet"))
     );
 }
