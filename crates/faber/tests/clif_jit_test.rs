@@ -497,8 +497,10 @@ fn clif_jit_runs_an_importing_lone_file_like_the_runner() {
 
 #[test]
 fn clif_jit_refuses_what_clif_refuses_with_the_same_diagnostics() {
+    // A failable generator stays refused by name (its error channel has no lazy
+    // suspension); the conversation exemplar this test originally used now lowers.
     let declined = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/reference/type/sermo/sermo-channel.fab")
+        .join("../../corpus/reference/concept/failable-generator/failable-generator.fab")
         .canonicalize()
         .expect("corpus exemplar");
     let dir = tempfile::tempdir().expect("scratch");

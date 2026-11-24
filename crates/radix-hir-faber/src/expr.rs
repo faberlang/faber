@@ -798,6 +798,9 @@ impl super::FaberCodegen<'_> {
                 // plus a leading run of pattern locals; re-sugar that run.
                 let pattern = self.destructure_run(&block.statements);
                 let start = pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
+                // The header separator is written only when a binder follows:
+                // a synthetic binder prints nothing and the `{` closes the head
+                // with its own leading space (`for range 0 ‥ 3 {`).
                 if let Some((binding, _)) = pattern {
                     writer.write(" ");
                     write_loop_binder_marker(writer, *mutable, surface);

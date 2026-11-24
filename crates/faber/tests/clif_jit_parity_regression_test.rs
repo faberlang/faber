@@ -480,13 +480,29 @@ fn effectful_and_infinite_sync_cursors_run_lazily_on_the_resumable_producer() {
     }
 }
 
+/// An async stepped cursor lowers through the resumable producer exactly like a
+/// synchronous one (#1435 removed the `is_async` refusal from
+/// `stepped_producer_refusal`), so the endless async corpus case must run
+/// lazily and match its golden stdout.
 #[test]
-fn async_infinite_cursors_still_decline_before_execution() {
+fn async_infinite_cursors_run_lazily_on_the_resumable_producer() {
     let source = root()
         .join("corpus/behavior/lazy-cursor")
         .join("infinite-async-cursor-with-early-break-terminates")
         .join("main.fab");
-    assert_refused(&source, "stepped cursor stream");
+    let text = fs::read_to_string(&source).expect("corpus case");
+    let expected = radix::module::driver::stream_section_text(
+        &text,
+        radix::module::driver::SectionStream::Stdout,
+    )
+    .expect("corpus stdout");
+    let jit = run(&source, "clif-jit");
+    assert_eq!(jit.status.code(), Some(0), "{jit:?}");
+    assert_eq!(
+        jit.stdout,
+        expected.as_bytes(),
+        "producer and consumer effects interleave lazily"
+    );
 }
 
 #[cfg(feature = "interpreter")]

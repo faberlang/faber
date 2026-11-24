@@ -245,6 +245,16 @@ fn blank_lines_survive_inside_nested_blocks() {
     assert_eq!(format_idempotent(source), expected);
 }
 
+/// A loop head keeps exactly one space before its binder and before the `{`:
+/// a named binder over a range and over a list, and a synthetic (binderless)
+/// header each render with no doubled separator.
+#[test]
+fn loop_heads_keep_one_separator_before_the_binder_and_the_brace() {
+    let source = "main {\n    for range 0 ‥ 3 {\n        print 1\n    }\n\n    for range 0 ‥ 3 let i {\n        print i\n    }\n\n    let list<int> xs ← [0, 1, 2]\n\n    for from xs let v {\n        print v\n    }\n}\n";
+    let expected = "main {\n    for range 0 ‥ 3 {\n        print 1\n    }\n\n    for range 0 ‥ 3 let i {\n        print i\n    }\n\n    let list<int> xs ← [0, 1, 2]\n\n    for from xs let v {\n        print v\n    }\n}\n";
+    assert_eq!(format_idempotent(source), expected);
+}
+
 #[test]
 fn blank_line_after_an_opening_brace_is_dropped() {
     let source = "main {

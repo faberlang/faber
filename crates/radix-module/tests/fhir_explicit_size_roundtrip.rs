@@ -123,18 +123,19 @@ fn rust_emit_never_spells_a_size_or_shape_as_a_type() {
     // The mixed and whole-shape calls keep only their type argument in the
     // turbofish; the shape-only call has nothing left to spell. A
     // shape-returning generic takes its shape at run time (a value argument),
-    // never as a type.
+    // never as a type — including a one-axis shape over a size parameter
+    // (9410c8b802: a short list must fail the element count, not zero-pad).
     assert!(
-        rust.contains("make::<i64>(l_data.clone())"),
-        "mixed call keeps the type only:\n{rust}"
+        rust.contains("make::<i64>(l_data.clone(), &[Some(4)])"),
+        "mixed call keeps the type only in the turbofish and passes its shape at run time:\n{rust}"
     );
     assert!(
         rust.contains("shaped::<i64>(l_data.clone(), &[Some(2), Some(2)])"),
         "shape call keeps the type only in the turbofish and passes its shape at run time:\n{rust}"
     );
     assert!(
-        rust.contains("make(l_data.clone())"),
-        "a shape-only call has no turbofish:\n{rust}"
+        rust.contains("make(l_data.clone(), &[Some(4)])"),
+        "a shape-only call has no turbofish and passes its shape at run time:\n{rust}"
     );
     assert!(!rust.contains("::<i64, "), "no size or shape beside the type:\n{rust}");
 }
