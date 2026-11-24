@@ -1561,13 +1561,25 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(ty);
         // `vacua` or a tuple literal landing in an optional / union slot is the
         // slot's single collection / tuple member; the store widens it.
-        let resolved = match expr.kind {
+        let mut resolved = match expr.kind {
             HirExpressionKind::Vacua => self.vacua_collection_member(resolved).unwrap_or(resolved),
             HirExpressionKind::Tuple(..) => self
                 .single_slot_member(resolved, |ty| matches!(ty, Type::Tuple(_)))
                 .unwrap_or(resolved),
             _ => resolved,
         };
+        // A text method call records the callee's own result type, not the slot it
+        // widened into: the widening belongs to the store boundary (`⊥` default,
+        // return, declaration), and the text intrinsic contract checks — here and
+        // in MIR validation — read the node. A refused call keeps the slot type so
+        // cascades stay suppressed.
+        if matches!(expr.kind, HirExpressionKind::MethodCall(..))
+            && ty != self.error_type
+            && resolved != self.resolve_inferred_type(synthesized)
+            && self.resolve_inferred_type(synthesized) == self.text_type()
+        {
+            resolved = self.resolve_inferred_type(synthesized);
+        }
         // A binding that received an unresolved tensor edge-policy view keeps
         // that context; a path expression reading it is marked in turn, so
         // access and intrinsic checks see the shift through names.

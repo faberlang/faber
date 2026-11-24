@@ -6675,3 +6675,47 @@ main {
         "run calls the use_weights instance"
     );
 }
+
+#[test]
+fn text_slice_return_into_nullable_result_lowers_without_a_contract_diagnostic() {
+    // A `sectio` slice returned straight into a `textus ∪ nihil` result, in
+    // both recovery forms (`⊥` default and the `fac`/`cape` handler). The
+    // checked call records its own textus type; the union widening belongs to
+    // the `⊥` default / return boundary, so MIR validation sees the exact
+    // intrinsic contract instead of `text slice result is not textus`.
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let source = r#"
+fn element_tag(string text, int a, int b) → string ∪ none {
+    return text.slice(a, b) ⊥ null
+}
+fn tag_catch(string text, int a, int b) → string ∪ none {
+    do { return text.slice(a, b) } catch err { return null }
+}
+fn main() → int { return 0 }
+"#;
+    let unit = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default())
+        .expect("analysis succeeds");
+    let lowered = match lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()) {
+        Ok(lowered) => lowered,
+        Err(errors) => {
+            assert!(
+                errors
+                    .iter()
+                    .all(|error| error.issue != "invalid_mir_text_slice_result_is_not_textus"),
+                "MIR must not report invalid_mir_text_slice_result_is_not_textus: {errors:?}"
+            );
+            panic!("MIR lowering failed: {errors:?}");
+        }
+    };
+    assert!(
+        lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .filter(|function| function.name.is_some())
+            .count()
+            >= 3,
+        "the lowered unit carries main and both slice-returning functions"
+    );
+}
