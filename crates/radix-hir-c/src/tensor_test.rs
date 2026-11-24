@@ -579,3 +579,63 @@ fn flatten_of_a_fresh_tensor_releases_it_after_copying_the_cells() {
     );
     assert_eq!(run_c_code(&code), "[3.0, -5.0]\n");
 }
+
+/// A `mut` tensor parameter is a pointer to the caller's handle, so a whole rebind
+/// in the callee reaches the caller. `ref` and by-value tensor parameters are not.
+#[test]
+fn a_mut_tensor_parameter_takes_the_callers_handle_by_pointer() {
+    let code = crate::test_support::program(
+        "tensor_mut_parameter_pointer.fab",
+        &crate::test_support::inline(
+            "fn take(mut tf32[2] b) → void {\n    print b[[0]]\n}\nmain {\n    mut tf32[2] g ← empty\n    take(mut g)\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_tensor_f32 *p_b)"),
+        "a mut tensor parameter is a pointer to the caller's handle:\n{code}"
+    );
+    let by_value = crate::test_support::program(
+        "tensor_value_parameter.fab",
+        &crate::test_support::inline(
+            "fn take(tf32[2] b) → void {\n    print b[[0]]\n}\nmain {\n    mut tf32[2] g ← empty\n    take(g)\n}",
+        ),
+    );
+    assert!(
+        by_value.contains("faber_tensor_f32 p_b)"),
+        "a by-value tensor parameter keeps the handle carrier:\n{by_value}"
+    );
+    let borrowed = crate::test_support::program(
+        "tensor_ref_parameter.fab",
+        &crate::test_support::inline(
+            "fn take(ref tf32[2] b) → void {\n    print b[[0]]\n}\nmain {\n    mut tf32[2] g ← empty\n    take(ref g)\n}",
+        ),
+    );
+    assert!(
+        borrowed.contains("faber_tensor_f32 p_b)"),
+        "a ref tensor reference keeps the handle carrier:\n{borrowed}"
+    );
+}
+
+#[test]
+fn a_whole_rebind_of_a_mut_tensor_parameter_reaches_the_caller() {
+    let body = "fn twice(mut tf32[2] b) → void {\n    b ← b + b\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    mut tf32[2] g ← flat ↦ tensor<f32, [2]>\n    twice(mut g)\n    print g[[0]], g[[1]]\n}";
+    assert_eq!(crate::test_support::run_c(body), "2.0 4.0\n");
+}
+
+#[test]
+fn a_whole_rebind_of_a_mut_tensor_parameter_leaves_old_aliases_on_the_old_storage() {
+    let body = "fn retag(mut tf32[2] b) → void {\n    b ← empty\n    b[[0]] ← 9.0\n    b[[1]] ← 9.0\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    mut tf32[2] g ← flat ↦ tensor<f32, [2]>\n    let tf32[2] alias ← g\n    retag(mut g)\n    print alias[[0]], alias[[1]]\n    print g[[0]], g[[1]]\n}";
+    assert_eq!(crate::test_support::run_c(body), "1.0 2.0\n9.0 9.0\n");
+}
+
+#[test]
+fn an_index_store_through_a_mut_tensor_parameter_reaches_the_caller() {
+    let body = "fn bump(mut tf32[2] b) → void {\n    b[[0]] ← 5.0\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    mut tf32[2] g ← flat ↦ tensor<f32, [2]>\n    bump(mut g)\n    print g[[0]], g[[1]]\n}";
+    assert_eq!(crate::test_support::run_c(body), "5.0 2.0\n");
+}
+
+#[test]
+fn a_mut_tensor_parameter_forwarded_to_another_mut_parameter_keeps_its_pointer() {
+    let body = "fn twice(mut tf32[2] b) → void {\n    b ← b + b\n}\nfn relay(mut tf32[2] b) → void {\n    twice(mut b)\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    mut tf32[2] g ← flat ↦ tensor<f32, [2]>\n    relay(mut g)\n    print g[[0]], g[[1]]\n}";
+    assert_eq!(crate::test_support::run_c(body), "2.0 4.0\n");
+}

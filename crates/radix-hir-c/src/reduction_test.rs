@@ -34,6 +34,42 @@ fn float_grid_sum_keeps_the_canonical_block_order_at_every_worker_count() {
 }
 
 #[test]
+fn float_grid_snapshots_a_mut_tensor_parameter_capture() {
+    let source = r#"
+@ public
+kernel total(tensor<f32, [4]> xs, mut tensor<f32, [1]> bias) → f32 {
+    return reduce via sum from xs at [i] thread lane let x {
+        return x + bias[0]
+    }
+}
+main {
+    mut tensor<f32, [4]> xs ← tf32[4] {}
+    mut tensor<f32, [1]> bias ← tf32[1] {}
+    xs[[0]] ← 1.0
+    xs[[1]] ← 2.0
+    xs[[2]] ← 3.0
+    xs[[3]] ← 4.0
+    bias[[0]] ← 2.0
+    print total(xs, mut bias)
+}
+"#;
+    assert_eq!(
+        run_c_with_worker_count(source, HostWorkerCount::Fixed(NonZeroU32::new(2).unwrap())),
+        "18.0\n"
+    );
+}
+
+#[test]
+fn grid_capture_keeps_ref_scalar_parameters_refused() {
+    assert_eq!(
+        crate::test_support::rejected(
+            "kernel total(tensor<f32, [1]> xs, ref f32 bias) → f32 { return reduce via sum from xs at [i] thread lane let x { return x + bias } }\nmain { }"
+        ),
+        "grid capture without a by-value read-only carrier"
+    );
+}
+
+#[test]
 fn float_grid_full_body_captures_and_rank_two_output_abi() {
     let source = r#"
 @ public

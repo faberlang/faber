@@ -2033,7 +2033,8 @@ impl Emitter<'_> {
             let pointer = pointees.get(index).copied().unwrap_or(false);
             operands.push(self.invoke_argument(*param, pointer, expr, marker)?);
         }
-        let (bindings, guard) = self.size_guard(size_axes, params, &mut operands, size_offset)?;
+        let (bindings, guard) =
+            self.size_guard(size_axes, params, pointees, &mut operands, size_offset)?;
         let prelude = format!("{bindings}{}", self.sequence(&mut operands)?);
         let prelude = format!("{prelude}{guard}");
         let channel = err.map(|_| {
@@ -2098,13 +2099,15 @@ impl Emitter<'_> {
     ///
     /// Each size parameter's `(argument, axis)` places come from the callee declaration;
     /// every place is bound to a temporary first, so an argument expression is evaluated
-    /// once. Extents then read the argument tensor's carrier shape. A disagreeing call
+    /// once. Extents then read the argument tensor's carrier shape, through the pointer
+    /// when the parameter takes the caller's handle (`pointees`). A disagreeing call
     /// traps with the runner's shape-mismatch words. The returned binding text precedes
     /// ordinary call sequencing, and the guard text follows it.
     fn size_guard(
         &mut self,
         size_axes: Option<&[Vec<(usize, usize)>]>,
         params: &[Ty],
+        pointees: &[bool],
         operands: &mut [Operand],
         offset: usize,
     ) -> Result<(String, String), CodegenError> {
@@ -2140,10 +2143,15 @@ impl Emitter<'_> {
                     return Err(not_yet("size parameter bound by a non-tensor argument"));
                 };
                 self.support.need(Helper::Tensor(elem.family()));
+                let place = if pointees.get(*index).copied().unwrap_or(false) {
+                    format!("(*{})", operand.text)
+                } else {
+                    operand.text.clone()
+                };
                 extents.push(format!(
                     "faber_tensor_{}_shape({})[{}]",
                     elem.marker(),
-                    operand.text,
+                    place,
                     axis
                 ));
             }

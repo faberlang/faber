@@ -170,3 +170,11 @@ fn effectful_function_factories_are_bound_in_argument_order() {
         "{code}"
     );
 }
+
+#[test]
+fn a_closure_over_a_mut_tensor_parameter_snapshots_the_handle_it_names() {
+    let source = "fn keep(mut tf32[2] b) → void {\n    let () → void show ← () → void ∴ do {\n        print b[[0]]\n    }\n    b ← empty\n    b[[0]] ← 9.0\n    show()\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    mut tf32[2] g ← flat ↦ tensor<f32, [2]>\n    keep(mut g)\n    print g[[0]]\n}";
+    // A `mut` tensor parameter is a caller-handle pointer, but a closure capture
+    // copies the handle it names, so a later rebind in the callee leaves it alone.
+    assert_eq!(run_c(source), "1.0\n9.0\n");
+}

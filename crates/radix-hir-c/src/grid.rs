@@ -227,6 +227,23 @@ impl Emitter<'_> {
             .copied()
             .collect();
         captures.sort_by_key(|id| id.0);
+        for def_id in &captures {
+            let Some(local) = self.locals.get(def_id) else {
+                continue;
+            };
+            if local.name.starts_with("k_") {
+                continue;
+            }
+            let snapshot = self.ref_params.contains(def_id) && matches!(local.ty, Ty::Tensor(_));
+            if (self.ref_params.contains(def_id) && !snapshot)
+                || !matches!(
+                    local.ty,
+                    Ty::Float | Ty::Float32 | Ty::Int | Ty::Sized(_) | Ty::Bool | Ty::Tensor(_)
+                )
+            {
+                return Err(not_yet("grid capture without a by-value read-only carrier"));
+            }
+        }
         let outer_locals = std::mem::take(&mut self.locals);
         let outer_scope = std::mem::replace(&mut self.scope, Namer::program_scope());
         let outer_returns = std::mem::replace(&mut self.returns, Returns::Value(elem_ty));
@@ -234,6 +251,7 @@ impl Emitter<'_> {
         let outer_loops = std::mem::take(&mut self.loops);
         let outer_depth = std::mem::take(&mut self.depth);
         let outer_exits = std::mem::take(&mut self.fac_exits);
+        let mut lifted_ref_params = Vec::new();
         let mut helper = format!(
             "static {scalar} {helper_name}(void *opaque, size_t linear) {{\n    const {context_name} *ctx = opaque;\n    (void)ctx;\n"
         );
@@ -252,14 +270,7 @@ impl Emitter<'_> {
                 );
                 continue;
             }
-            if self.ref_params.contains(&def_id)
-                || !matches!(
-                    local.ty,
-                    Ty::Float | Ty::Float32 | Ty::Int | Ty::Sized(_) | Ty::Bool | Ty::Tensor(_)
-                )
-            {
-                return Err(not_yet("grid capture without a by-value read-only carrier"));
-            }
+            let snapshot = self.ref_params.contains(&def_id) && matches!(local.ty, Ty::Tensor(_));
             let field = format!("capture_{}", def_id.0);
             writeln!(
                 context_decl,
@@ -267,7 +278,12 @@ impl Emitter<'_> {
                 self.declare(local.ty, &field, false)?
             )
             .ok();
-            initializers.push(local.name.clone());
+            initializers.push(if snapshot {
+                lifted_ref_params.push(def_id);
+                format!("(*{})", local.name)
+            } else {
+                local.name.clone()
+            });
             self.locals.insert(
                 def_id,
                 Local {
@@ -319,7 +335,15 @@ impl Emitter<'_> {
             },
         );
         // Explicit returns, declarations, loops and branches all use the ordinary typed ABI.
+        // Tensor reference parameters are copied into the launch context. In the helper the
+        // context field is an ordinary handle, so lift its parameter identity while emitting it.
+        for def_id in &lifted_ref_params {
+            self.ref_params.remove(def_id);
+        }
         let result = self.block(&mut helper, body);
+        for def_id in &lifted_ref_params {
+            self.ref_params.insert(*def_id);
+        }
         self.locals = outer_locals;
         self.scope = outer_scope;
         self.returns = outer_returns;

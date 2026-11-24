@@ -769,7 +769,9 @@ fn map_elem(ty: Ty) -> Option<Elem> {
 /// The ID and all referents must belong to `types`, with terminating wrapper
 /// chains. Aliases and copy wrappers are transparent; noncopy references retain
 /// only already-shared list/genus/text/tensor forms, including optional genera.
-/// Scalar parameter references have a separate path through `classify_ref`.
+/// Scalar parameter references have a separate path through `classify_ref`, and so
+/// does a `mut` tensor parameter, which is a pointer to the caller's handle while
+/// every other tensor reference stays the by-value shared cell classified here.
 /// Collection payloads and function signatures are recursively checked, but genus
 /// declarations are not looked up. Bounded list/text capacities do not change the
 /// cell class, and are not validated here. Genus and function identities remain
@@ -790,9 +792,10 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
         Type::Alias(_, inner) | Type::Ref(SemanticMutability::Copy, inner) => {
             classify(types, *inner)
         }
-        // These reference forms already pass an object pointer. Scalar views
-        // instead need a pointer to a cell, handled only by `classify_ref` at
-        // signature boundaries; treating them as scalar values would lose writes.
+        // These reference forms already pass an object pointer. Scalar views and a
+        // `mut` tensor view instead need a pointer to a cell or a caller handle,
+        // handled only by `classify_ref` at signature boundaries; treating them as
+        // values would lose writes or a rebind.
         Type::Ref(_, inner) => match classify(types, *inner)? {
             shared @ (Ty::List(_)
             | Ty::Genus(_)
@@ -1098,9 +1101,12 @@ fn classify_func<'a>(types: TypeView<'a>, sig: &FuncSig, id: u32) -> Result<Ty, 
 /// Determine whether a parameter needs a pointer to the caller's stored cell.
 ///
 /// `Some(class)` describes the pointee, not the C pointer itself. `None` means an
-/// ordinary/copy parameter, or a list/text/genus/tensor reference (including optional
-/// genera) whose existing pointer already supplies its representation. Alias
-/// wrappers are followed recursively.
+/// ordinary/copy parameter, or a list/text/genus reference (including optional
+/// genera) whose existing pointer already supplies its representation. A `mut`
+/// tensor reference is `Some(Ty::Tensor(_))`: its handle is a by-value struct, so
+/// the callee needs a pointer to the caller's handle for a whole rebind to reach
+/// back. `ref` and `own` tensor references stay by value. Alias wrappers are
+/// followed recursively.
 /// This does not verify that a call supplies the required access marker, or request
 /// a C declaration. It must precede ordinary classification at signature boundaries:
 /// passing the same scalar reference straight to `classify` would reject it.
@@ -1118,6 +1124,19 @@ pub(crate) fn classify_ref<'a>(
     match types.get(ty) {
         Type::Alias(_, inner) => classify_ref(types, *inner),
         Type::Ref(SemanticMutability::Copy, _) => Ok(None),
+        Type::Ref(SemanticMutability::Mutable, inner) => match classify(types, *inner)? {
+            // A `mut` tensor parameter points at the caller's handle, so a whole
+            // rebind in the callee is visible there while old aliases keep the
+            // storage they already named.
+            tensor @ Ty::Tensor(_) => Ok(Some(tensor)),
+            Ty::List(_)
+            | Ty::Matrix(..)
+            | Ty::Genus(_)
+            | Ty::Opt(Inner::Genus(_))
+            | Ty::Text
+            | Ty::Regex => Ok(None),
+            class => Ok(Some(class)),
+        },
         Type::Ref(_, inner) => match classify(types, *inner)? {
             Ty::List(_)
             | Ty::Tensor(_)

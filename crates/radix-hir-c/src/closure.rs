@@ -81,6 +81,10 @@ pub(crate) struct Capture {
     pub(crate) def_id: DefId,
     /// The enclosing function's C name for the binding, read when the closure is created.
     pub(crate) name: String,
+    /// The enclosing C place read into the environment. It is `name` for an ordinary
+    /// binding, and `(*name)` for a snapshot of a `mut` tensor parameter, whose pointer
+    /// the callee holds. The copied handle names the same storage it did at capture.
+    pub(crate) source: String,
     /// Storage class of the binding.
     pub(crate) ty: Ty,
     /// Folded value of an immutable integer, kept so the body folds as the enclosing code does.
@@ -204,7 +208,7 @@ impl Emitter<'_> {
             self.temps += 1;
             let mut fields = String::new();
             for (index, capture) in captures.iter().enumerate() {
-                fields.push_str(&format!("{env}->c{index} = {}; ", capture.name));
+                fields.push_str(&format!("{env}->c{index} = {}; ", capture.source));
             }
             format!(
                 "(__extension__ ({{ struct {name}_env *{env} = faber_alloc(faber_a, sizeof *{env}); {fields}((faber_fn){{{code}, {env}}}); }}))"
@@ -359,7 +363,12 @@ impl Emitter<'_> {
             // pointer, is shared: the environment takes the pointer, never a copy.
             let by_cell = self.captured_cells.contains(&def_id)
                 || (self.mutable_defs.contains(&def_id) && self.ref_params.contains(&def_id));
-            if !by_cell {
+            // A `mut` tensor parameter holds the caller's handle pointer. Captures keep
+            // the by-value handle ABI, so the environment snapshot copies `(*name)` and
+            // the body reads the copy; an escaping closure never keeps the pointer.
+            let snapshot =
+                !by_cell && self.ref_params.contains(&def_id) && matches!(local.ty, Ty::Tensor(_));
+            if !by_cell && !snapshot {
                 if self.mutable_defs.contains(&def_id) {
                     return Err(not_yet("closure capturing a mutable binding"));
                 }
@@ -370,6 +379,11 @@ impl Emitter<'_> {
             captures.push(Capture {
                 def_id,
                 name: local.name.clone(),
+                source: if snapshot {
+                    format!("(*{})", local.name)
+                } else {
+                    local.name.clone()
+                },
                 ty: local.ty,
                 constant: if by_cell { None } else { local.constant },
                 by_cell,
@@ -396,7 +410,12 @@ impl Emitter<'_> {
             if param.optional {
                 return Err(not_yet("optional closure parameter"));
             }
-            let pointee = crate::ty::classify_ref(self.type_view(), param.ty)?;
+            // A `mut` tensor parameter is a caller-handle pointer in a named signature,
+            // but function values keep the by-value tensor handle ABI: the indirect call
+            // and the definition must agree. A snapshot by-value carrier stays here until
+            // that ABI carries pointees.
+            let pointee = crate::ty::classify_ref(self.type_view(), param.ty)?
+                .filter(|class| !matches!(class, Ty::Tensor(_)));
             let class = match pointee {
                 Some(class) => class,
                 None => classify(self.type_view(), param.ty)?,
@@ -560,7 +579,22 @@ impl Emitter<'_> {
             env_struct.push_str("};\n");
         }
         let mut body = String::new();
-        self.closure_body(&mut body, &pending.body, pending.ret)?;
+        // A snapshot capture of a `mut` tensor parameter is a plain handle copy inside
+        // the body, so its definition must not be read through the enclosing pointer.
+        let lifted: Vec<DefId> = pending
+            .captures
+            .iter()
+            .filter(|capture| !capture.by_cell && capture.source != capture.name)
+            .map(|capture| capture.def_id)
+            .collect();
+        for def_id in &lifted {
+            self.ref_params.remove(def_id);
+        }
+        let result = self.closure_body(&mut body, &pending.body, pending.ret);
+        for def_id in &lifted {
+            self.ref_params.insert(*def_id);
+        }
+        result?;
         let capture_names = names.split_off(pending.params.len());
         for name in capture_names {
             if !crate::mentions_name(&body, &name) {
