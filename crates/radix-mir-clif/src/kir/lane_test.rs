@@ -172,10 +172,7 @@ pub(super) fn oracle(program: &Program, memory: &Memory) -> (Memory, radix_kir_o
 
 pub(super) fn lane_count(program: &Program) -> u32 {
     let launch = &program.stages[0].launch;
-    let value = |size: &Size| {
-        size.eval(&radix_kir::ExtentBindings::new())
-            .expect("literal")
-    };
+    let value = |size: &Size| size.eval(&radix_kir::NamedExtents::new()).expect("literal");
     u32::try_from(value(&launch.workgroup[0]) * value(&launch.grid[0])).expect("small grid")
 }
 
