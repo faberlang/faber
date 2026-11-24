@@ -60,19 +60,18 @@ functio add(modulus<u32> x, modulus<u32> y) → modulus<u32> {
     assert!(output.code.contains("modulus<u32>"), "{}", output.code);
 }
 
-#[cfg(all(feature = "hir-go", feature = "mir-llvm", feature = "mir-wasm"))]
+#[cfg(all(feature = "hir-go", feature = "mir-wasm"))]
 #[test]
-fn go_llvm_and_wasm_accept_modular_words_at_emit() {
+fn go_and_wasm_accept_modular_words_at_emit() {
     let source = r"
 functio add(modulus<u32> x, modulus<u32> y) → modulus<u32> {
     redde x + y
 }
 ";
     // TypeScript was de-gated in the S7-U6 sweep (TS4-1) and Go lifted its
-    // wrapping gate in U6g (0d498f28c). LLVM text and Wasm text lift the
-    // modular-word gate at their emit boundaries: `modulus<W>` lowers as an
-    // unsigned integral family there.
-    for target in [Target::HirGo, Target::MirLlvm, Target::MirWasm] {
+    // wrapping gate in U6g (0d498f28c). Wasm text lifts the modular-word gate
+    // at its emit boundary: `modulus<W>` lowers as an unsigned integral family.
+    for target in [Target::HirGo, Target::MirWasm] {
         let result = test_support::compile_for_target_and_get_result_la(source, target);
         assert!(result.success(), "{target:?} now emits modular words: {:?}", result.diagnostics);
     }
@@ -98,14 +97,13 @@ functio wordAdd(modulus<u32> value) → modulus<u32> {
     );
 }
 
-#[cfg(all(feature = "hir-go", feature = "mir-llvm", feature = "mir-wasm"))]
+#[cfg(all(feature = "hir-go", feature = "mir-wasm"))]
 #[test]
-fn go_wasm_and_llvm_accept_every_modular_width() {
+fn go_and_wasm_accept_every_modular_width() {
     const WIDTHS: [&str; 4] = ["u8", "u16", "u32", "u64"];
-    // Go lifted its gate in U6g (0d498f28c); Wasm text and LLVM text lower the
-    // whole modular-word family (Stage 3B B1 / llvm-text emit boundary)
-    // as unsigned integral scalars.
-    for target in [Target::HirGo, Target::MirWasm, Target::MirLlvm] {
+    // Go lifted its gate in U6g (0d498f28c); Wasm text lowers the whole
+    // modular-word family as unsigned integral scalars.
+    for target in [Target::HirGo, Target::MirWasm] {
         for width in WIDTHS {
             let source = format!(
                 "functio add(modulus<{width}> x, modulus<{width}> y) → modulus<{width}> {{\n    redde x + y\n}}\n"

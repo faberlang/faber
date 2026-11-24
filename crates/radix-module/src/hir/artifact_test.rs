@@ -3322,7 +3322,6 @@ fn tensor_sum(tf32[4] x) → f32 {
         Target::HirPython,
         Target::HirHaskell,
         Target::MirWasm,
-        Target::MirLlvm,
         Target::MirClif,
         Target::MirMetal,
         Target::MirWgsl,

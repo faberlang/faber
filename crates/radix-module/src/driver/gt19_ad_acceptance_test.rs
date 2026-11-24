@@ -102,7 +102,7 @@ incipit {
 
 #[test]
 fn gt19_rope_backward_companion_compiles() {
-    let session = test_session_la(Target::MirLlvm);
+    let session = test_session_la(Target::MirClif);
     let mut analysis = analyze_source(&session, "gt19_rope_backward.fab", GT19_ROPE_SOURCE, AnalyzeRequest::default())
         .expect("rope backward should analyze cleanly");
     let lowered = expect_codegen_ok(
@@ -126,7 +126,7 @@ functio rot(tf32[2, 8] x, tf32[2, 4, 3] table) → fractus {
 }
 incipit { tacet }
 "#;
-    let session = test_session_la(Target::MirLlvm);
+    let session = test_session_la(Target::MirClif);
     let mut analysis = analyze_source(&session, "rope_constant_carriers.fab", source, AnalyzeRequest::default())
         .expect("rope primal without source lists should analyze cleanly");
     let bundle = expect_codegen_ok(

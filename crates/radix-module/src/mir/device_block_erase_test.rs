@@ -89,7 +89,7 @@ fn wasm_erases_the_markers_and_keeps_the_handler() {
 /// marker intrinsic.
 #[test]
 fn device_text_targets_never_refuse_on_a_marker() {
-    for target in [Target::MirLlvm, Target::MirWgsl] {
+    for target in [Target::MirWgsl] {
         let result = compile_target_result(target, "markers.fab", &en(TENSOR));
         let facts = super::test_support::diagnostic_facts_message(&result.diagnostics);
         assert_no_markers(&facts);

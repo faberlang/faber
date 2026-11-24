@@ -25,7 +25,7 @@ fn refused_by_capability_gate(diagnostics: &[Diagnostic]) -> bool {
 
 #[test]
 fn cli_capability_gate_refuses_incapable_targets_by_name() {
-    for target in [Target::MirLlvm] {
+    for target in [Target::MirWgsl] {
         if !target.is_available() {
             continue;
         }

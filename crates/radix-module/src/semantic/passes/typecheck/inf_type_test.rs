@@ -274,11 +274,11 @@ fn the_faber_reemitter_prints_nothing_for_an_implicit_widening() {
 }
 
 /// MIR-backed targets without an `inf` carrier fail closed at their own layer:
-/// LLVM and Wasm reject `numerus<inf>` by their unsupported-shape diagnostic
-/// (sexp carries `inf` since inf-U6x).
+/// Wasm rejects `numerus<inf>` by its unsupported-shape diagnostic (sexp
+/// carries `inf` since inf-U6x).
 #[test]
 fn every_mir_backend_fails_closed() {
-    for target in [Target::MirLlvm, Target::MirWasm] {
+    for target in [Target::MirWasm] {
         let result = compile_for_target_and_get_result_la(INF_FILE, target);
         let code = result
             .diagnostics

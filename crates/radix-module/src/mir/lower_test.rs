@@ -5218,7 +5218,7 @@ fn analyze_example_for_mir_async(rel: &str) -> AnalyzedModule {
     let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
     let session = Session::new(
         la_config()
-            .with_target(Target::MirLlvm)
+            .with_target(Target::MirClif)
             .with_dev_locale_root(),
     );
     crate::program::analyze_prepared_program_path(&session, &path, &source).unwrap_or_else(|diagnostics| {
