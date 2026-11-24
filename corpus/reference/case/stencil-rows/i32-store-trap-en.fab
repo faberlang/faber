@@ -17,8 +17,8 @@ main {
     mut tensor<i32, [3, 3]> source ← ti32[3, 3] {}
     mut tensor<i32, [3, 3]> destination ← ti32[3, 3] {}
 
-    for range 0 ‥ rows let r {
-        for range 0 ‥ cols let c {
+    for exclusive rows let r {
+        for exclusive cols let c {
             source[[r, c]] ← 2147483647
         }
     }

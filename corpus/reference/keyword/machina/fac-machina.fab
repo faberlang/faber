@@ -51,7 +51,7 @@ incipit {
     sit tensor<f32, [4]> z ← tf32[4] {}
 
     fac machina {
-        itera ab 0 ‥ 8 sit k {
+        itera ante 8 sit k {
             bump(z, varia t, k ↦ i32)
 
             si k % 2 ≡ 0 {

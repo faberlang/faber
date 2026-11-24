@@ -41,7 +41,7 @@ check_only = true
 #
 # Admitted Line 1 shape: literal range gives concrete lanes (route ab, 4 lanes).
 fn unroll_admit() → void {
-    for range 0 ‥ 4 let i {
+    for exclusive 4 let i {
     }
 }
 

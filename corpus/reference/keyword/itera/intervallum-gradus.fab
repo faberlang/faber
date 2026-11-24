@@ -40,17 +40,17 @@ locale = "en"
 
 main {
     # Step by 2 (exclusive: 0, 2, 4, 6, 8)
-    for range 0 ‥ 10 step 2 let i {
+    for exclusive 10 step 2 let i {
         print i
     }
 
     # Step by 2 (inclusive: 0, 2, 4, 6, 8, 10)
-    for range 0 … 10 step 2 let i {
+    for inclusive 10 step 2 let i {
         print i
     }
 
     # Step by 3
-    for range 0 ‥ 15 step 3 let i {
+    for exclusive 15 step 3 let i {
         print i
     }
 

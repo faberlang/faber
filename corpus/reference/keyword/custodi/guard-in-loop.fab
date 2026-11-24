@@ -55,7 +55,7 @@ fn f(int a, string s) → string {
 fn g(int a) → int {
     mut int t ← 0
 
-    for range 0 ‥ a let i {
+    for exclusive a let i {
         guard {
             if i ≡ 2 {
                 continue

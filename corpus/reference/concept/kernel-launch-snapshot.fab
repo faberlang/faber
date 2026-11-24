@@ -26,14 +26,14 @@ main {
     const size N = 1024
     mut tensor<f32, [size N]> src ← tf32[size N] {}
 
-    for range 0 ‥ N let i {
+    for exclusive N let i {
         src[[i]] ← 0.0
     }
 
     mut tensor<f32, [size N]> dst ← tf32[size N] {}
     snapshot(src, mut dst)
 
-    for range 0 ‥ 5 let i {
+    for exclusive 5 let i {
         print dst[[i]]
     }
 }

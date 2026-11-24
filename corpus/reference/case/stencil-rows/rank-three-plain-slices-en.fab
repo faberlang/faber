@@ -19,9 +19,9 @@ main {
     mut tensor<i32, [2, 3, 4]> destination ← ti32[2, 3, 4] {}
     mut int total ← 0
 
-    for range 0 ‥ frames let frame {
-        for range 0 ‥ rows let row {
-            for range 0 ‥ cols let column {
+    for exclusive frames let frame {
+        for exclusive rows let row {
+            for exclusive cols let column {
                 let i32 cell ← source[[frame, row, column]]
                 destination[[frame, row, column]] ← cell * 2
                 total ← total + cell
@@ -29,9 +29,9 @@ main {
         }
     }
 
-    for range 0 ‥ frames let frame {
-        for range 0 ‥ rows let row {
-            for range 0 ‥ cols let column {
+    for exclusive frames let frame {
+        for exclusive rows let row {
+            for exclusive cols let column {
                 print destination[[frame, row, column]]
             }
         }

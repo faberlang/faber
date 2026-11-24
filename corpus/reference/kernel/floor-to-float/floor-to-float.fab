@@ -30,11 +30,11 @@ main {
     floor_glyph(qs, mut glyph)
     floor_method(qs, mut method)
 
-    for range 0 ‥ 4 let i {
+    for exclusive 4 let i {
         print glyph[[i]]
     }
 
-    for range 0 ‥ 4 let i {
+    for exclusive 4 let i {
         print method[[i]]
     }
 }

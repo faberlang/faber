@@ -42,7 +42,7 @@ locale = "en"
 #   ergo-body.expected — 0..3 from the range head, then the doubled values.
 
 main {
-    for range 0 ‥ 4 let i {
+    for exclusive 4 let i {
         print i
     }
 

@@ -40,7 +40,7 @@ locale = "en"
 #   failable-generator.expected — one line per print.
 
 fn gen(int n) generator → int ⇥ string {
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         if i ≡ 2 {
             throw "two"
         }
@@ -50,7 +50,7 @@ fn gen(int n) generator → int ⇥ string {
 }
 
 fn agen(int n) async generator → int ⇥ string {
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         if i ≡ 2 {
             throw "two"
         }

@@ -61,7 +61,7 @@ main {
     }
 
     # the throw at i = 0 exits the whole loop; the handler fires once
-    for range 0 ‥ 4 let i {
+    for exclusive 4 let i {
         print divisio(10, i)
     } catch err {
         print "captum: §"(err)

@@ -45,7 +45,7 @@ locale = "en"
 fn dump(list<b8> buf) → string {
     mut string line ← ""
 
-    for range 0 ‥ buf.length() let i {
+    for exclusive buf.length() let i {
         let u8 piece ← buf.get(i) coalesce 0 ∷ b8 ↦ u8
         line ← "§§ "(line, piece ¶ "02x")
     }

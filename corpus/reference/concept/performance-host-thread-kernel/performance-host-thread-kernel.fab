@@ -11,7 +11,7 @@ locale = "en"
 +++ faber
 # Sequential, host-threaded, and kernel forms perform the same elementwise map.
 fn map_sequential(tensor<f32, [16]> source, mut tensor<f32, [16]> output) → void {
-    for range 0 ‥ 16 let i {
+    for exclusive 16 let i {
         output[[i]] ← source[[i]] * 2.0
     }
 }
@@ -33,7 +33,7 @@ main args args {
     mut tensor<f32, [16]> source ← tf32[16] {}
     mut tensor<f32, [16]> output ← tf32[16] {}
 
-    for range 0 ‥ 16 let i {
+    for exclusive 16 let i {
         source[[i]] ← i ↦ f32
     }
 

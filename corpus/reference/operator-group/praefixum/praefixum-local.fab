@@ -81,7 +81,7 @@ fn dash_line() → string {
     const string dashes = comptime {
         mut string acc ← ""
 
-        for range 0 ‥ 6 let i {
+        for exclusive 6 let i {
             acc ← acc + "-"
         }
 

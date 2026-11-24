@@ -73,7 +73,7 @@ main {
     # Loop bindings are fresh per iteration.
     mut list<() → int> fs ← empty
 
-    for range 0 ‥ 3 let i {
+    for exclusive 3 let i {
         fs.append(() → int ∴ i * 10)
     }
 

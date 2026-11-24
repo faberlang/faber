@@ -46,14 +46,14 @@ locale = "en"
 
 # Multi-value sync stream function that yields values via cede
 fn grena(int n) generator → int {
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         yield i
     }
 }
 
 # Multi-value async stream function that yields values via cede
 fn grena_futurum(int n) async generator → int {
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         yield i
     }
 }

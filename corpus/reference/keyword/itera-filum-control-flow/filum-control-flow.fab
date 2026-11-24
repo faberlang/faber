@@ -52,7 +52,7 @@ main {
     let tf32[2, 2] src ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
     mut tf32[2, 2] dst ← tf32[2, 2] {}
 
-    for range 0 ‥ 3 let round {
+    for exclusive 3 let round {
         for from src at [i, j] thread lane let v {
             if v ≻ 2.5 {
                 continue
@@ -60,7 +60,7 @@ main {
 
             mut int k ← 0
 
-            for range 0 ‥ 5 let n {
+            for exclusive 5 let n {
                 if n ≡ 2 {
                     break
                 }

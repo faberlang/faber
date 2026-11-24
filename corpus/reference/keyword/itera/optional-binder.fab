@@ -31,7 +31,7 @@ main {
         total ← total + 1
     }
 
-    for range 0 ‥ 3 {
+    for exclusive 3 {
         total ← total + 1
     }
 
@@ -39,7 +39,7 @@ main {
         total ← total + 1
     }
 
-    for from values, range 0 ‥ 2 {
+    for from values, exclusive 2 {
         total ← total + 1
     }
 
@@ -53,7 +53,7 @@ main {
         total ← total + value
     }
 
-    for range 0 ‥ 3 index {
+    for exclusive 3 index {
         total ← total + index
     }
 
@@ -61,7 +61,7 @@ main {
         total ← total + left + right
     }
 
-    for from values, range 0 ‥ 2 value, index {
+    for from values, exclusive 2 value, index {
         total ← total + value + index
     }
 

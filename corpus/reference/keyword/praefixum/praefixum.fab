@@ -89,7 +89,7 @@ const list<int> PRIMI = comptime {
 const string LINEA = comptime {
     mut string stripe ← ""
 
-    for range 0 ‥ 8 let i {
+    for exclusive 8 let i {
         stripe ← stripe + "="
     }
 

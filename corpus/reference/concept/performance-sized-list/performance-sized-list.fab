@@ -47,7 +47,7 @@ fn sized_total(list<int> input) → int ⇥ string {
 main args args {
     mut list<int> input ← []
 
-    for range 0 ‥ 200000 let i {
+    for exclusive 200000 let i {
         input.append(i)
     }
 
@@ -59,7 +59,7 @@ main args args {
 
     mut int total ← 0
 
-    for range 0 ‥ repeats let repeat {
+    for exclusive repeats let repeat {
         if args.length() ≻ 0 and args[0] ≡ "dynamic" {
             total ← total + dynamic_total(input)
         }

@@ -61,7 +61,7 @@ main {
     }
 
     # exclusive ascending with a stride: 0, 4, 8
-    for range 0 ‥ 10 step 4 let i {
+    for exclusive 10 step 4 let i {
         print i
     }
 

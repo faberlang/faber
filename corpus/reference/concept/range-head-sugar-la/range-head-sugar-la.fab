@@ -17,7 +17,7 @@ incipit {
         nota i
     }
 
-    itera ab 0 ‥ terminus sit i {
+    itera ante terminus sit i {
         nota i
     }
 
@@ -25,7 +25,7 @@ incipit {
         nota i
     }
 
-    itera ab 0 … terminus sit i {
+    itera usque terminus sit i {
         nota i
     }
 }

@@ -77,7 +77,7 @@ main {
     let list<f32> got ← xs.sigmoid().flatten()
     let list<f64> want ← [0.5, 0.7310585786300049, 0.2689414213699951, 0.8807970779778823]
 
-    for range 0 ‥ 4 let i {
+    for exclusive 4 let i {
         print close_f32("tensor", got[i] ↦ f64, want[i])
     }
 }

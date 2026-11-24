@@ -61,7 +61,7 @@ main {
     mut int s ← -2
     print "start"
 
-    for range 0 ‥ 5 step s let i {
+    for exclusive 5 step s let i {
         print i
     }
 }

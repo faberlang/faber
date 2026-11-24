@@ -51,7 +51,7 @@ main {
     let tensor<f32, [4]> z ← tf32[4] {}
 
     do device {
-        for range 0 ‥ 8 let k {
+        for exclusive 8 let k {
             bump(z, mut t, k ↦ i32)
 
             if k % 2 ≡ 0 {

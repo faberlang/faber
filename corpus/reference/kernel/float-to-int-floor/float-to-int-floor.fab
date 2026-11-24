@@ -45,7 +45,7 @@ main {
     mut tensor<i32, [7]> cells ← ti32[7] {}
     floornum(qs, mut cells)
 
-    for range 0 ‥ 7 let k {
+    for exclusive 7 let k {
         print cells[[k]]
     }
 }

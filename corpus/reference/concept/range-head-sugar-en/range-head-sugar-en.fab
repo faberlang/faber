@@ -18,7 +18,7 @@ main {
         print i
     }
 
-    for range 0 ‥ exclusive_bound step 2 let i {
+    for exclusive exclusive_bound step 2 let i {
         print i
     }
 
@@ -29,7 +29,7 @@ main {
         print i
     }
 
-    for range 0 … inclusive_bound step 2 let i {
+    for inclusive inclusive_bound step 2 let i {
         print i
     }
 
@@ -39,7 +39,7 @@ main {
         print i
     }
 
-    for range 0 ‥ 0 let i {
+    for exclusive 0 let i {
         print i
     }
 
@@ -50,7 +50,7 @@ main {
         print i
     }
 
-    for range 0 ‥ negative_bound let i {
+    for exclusive negative_bound let i {
         print i
     }
 
@@ -61,7 +61,7 @@ main {
         print i
     }
 
-    for range 0 ‥ wide_bound let i {
+    for exclusive wide_bound let i {
         print i
     }
 }

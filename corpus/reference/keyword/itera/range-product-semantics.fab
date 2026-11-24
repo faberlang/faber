@@ -159,14 +159,14 @@ main {
 
     # zero-start step on the inner axis (inner form of 0‥10 step 2), twins
     for range 3 ‥ 5 let i {
-        for range 0 ‥ 10 step 2 let j {
+        for exclusive 10 step 2 let j {
             print i
             print j
         }
     }
 
     for range 3 … 5 let i {
-        for range 0 … 10 step 2 let j {
+        for inclusive 10 step 2 let j {
             print i
             print j
         }

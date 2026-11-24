@@ -47,7 +47,7 @@ fn accipe() async → string {
 }
 
 fn paria(int finis) generator → int {
-    for range 0 ‥ finis let i {
+    for exclusive finis let i {
         if i % 2 ≡ 0 {
             yield i
         }

@@ -42,7 +42,7 @@ main {
     mut list<int> ys ← [1, 2, 3]
     let list<int> xs ← ys
 
-    for range 0 ‥ xs.length() let i {
+    for exclusive xs.length() let i {
         shrink(mut ys)
         print xs[i]
     }

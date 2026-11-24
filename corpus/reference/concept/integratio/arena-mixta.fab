@@ -71,7 +71,7 @@ main {
 
     mut list<int> gradus ← empty
 
-    for range 0 … 6 step 2 let i {
+    for inclusive 6 step 2 let i {
         gradus.append(i * 3)
     }
 

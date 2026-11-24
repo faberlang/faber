@@ -32,7 +32,7 @@ locale = "en"
 # =============================================================================
 
 main {
-    for range 0 ‥ 3 let i {
+    for exclusive 3 let i {
         do {
             if i ≡ 1 {
                 continue

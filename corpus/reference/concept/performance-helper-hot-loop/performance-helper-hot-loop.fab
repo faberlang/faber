@@ -37,7 +37,7 @@ fn sum_inlined(list<int> values) → int {
 main args args {
     mut list<int> values ← []
 
-    for range 0 ‥ 100000 let i {
+    for exclusive 100000 let i {
         values.append(i)
     }
 

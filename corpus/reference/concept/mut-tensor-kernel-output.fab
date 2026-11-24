@@ -29,7 +29,7 @@ main {
     mut tensor<f32, [size N]> a ← tf32[size N] {}
     mut tensor<f32, [size N]> b ← tf32[size N] {}
 
-    for range 0 ‥ 20 let t {
+    for exclusive 20 let t {
         step(a, mut b)
         step(b, mut a)
     }

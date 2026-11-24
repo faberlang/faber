@@ -42,7 +42,7 @@ main {
 
     print "failed-bounds"
 
-    for range 0 ‥ 2 let failure {
+    for exclusive 2 let failure {
         do {
             print reduce via max from bound("start", 0, failure ≡ 0) ‥ bound("end", 2, failure ≡ 1) step 1 let k {
                 return k

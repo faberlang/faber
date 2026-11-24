@@ -28,8 +28,8 @@ main {
         }
     }
 
-    for range 0 ‥ rows let r {
-        for range 0 ‥ cols let c {
+    for exclusive rows let r {
+        for exclusive cols let c {
             print destination[[r, c]]
         }
     }

@@ -15,9 +15,9 @@ locale = "en"
 fn sum_computed(list<int> values, int node_count, int repeats) → int {
     mut int total ← 0
 
-    for range 0 ‥ repeats let pass {
-        for range 0 ‥ node_count let node {
-            for range 0 ‥ 3 let component {
+    for exclusive repeats let pass {
+        for exclusive node_count let node {
+            for exclusive 3 let component {
                 total ← total + values[3 * node + component]
             }
         }
@@ -31,7 +31,7 @@ fn sum_computed(list<int> values, int node_count, int repeats) → int {
 fn sum_direct(list<int> values, int repeats) → int {
     mut int total ← 0
 
-    for range 0 ‥ repeats let pass {
+    for exclusive repeats let pass {
         for from values let value {
             total ← total + value
         }
@@ -45,8 +45,8 @@ fn sum_direct(list<int> values, int repeats) → int {
 main args args {
     mut list<int> values ← []
 
-    for range 0 ‥ 200000 let node {
-        for range 0 ‥ 3 let component {
+    for exclusive 200000 let node {
+        for exclusive 3 let component {
             values.append(3 * node + component)
         }
     }

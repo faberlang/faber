@@ -14,16 +14,16 @@ locale = "en"
 main {
     mut list<int> xs ← []
 
-    for range 0 ‥ 24 let r {
-        for range 0 ‥ 24 let c {
+    for exclusive 24 let r {
+        for exclusive 24 let c {
             xs.append(24 * r + c)
         }
     }
 
     mut int nested ← 0
 
-    for range 0 ‥ 24 let r {
-        for range 0 ‥ 24 let c {
+    for exclusive 24 let r {
+        for exclusive 24 let c {
             nested ← nested + xs[24 * r + c]
         }
     }
@@ -40,7 +40,7 @@ main {
 
     mut int inclusive ← 0
 
-    for range 0 … 5 let i {
+    for inclusive 5 let i {
         inclusive ← inclusive + (2 * i + 1)
     }
 

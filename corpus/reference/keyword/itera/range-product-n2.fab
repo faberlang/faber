@@ -29,8 +29,8 @@ locale = "en"
 # =============================================================================
 
 main {
-    for range 0 ‥ 2 let i {
-        for range 0 ‥ 2 let j {
+    for exclusive 2 let i {
+        for exclusive 2 let j {
             print i
             print j
         }

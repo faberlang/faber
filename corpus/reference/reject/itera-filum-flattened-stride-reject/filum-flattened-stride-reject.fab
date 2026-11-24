@@ -27,7 +27,7 @@ main {
         let i32 base ← k * pitch
         let i32 hi ← 4
 
-        for range 0‥hi let j {
+        for exclusive hi let j {
             scratch[[base + j]] ← value
         }
     }
