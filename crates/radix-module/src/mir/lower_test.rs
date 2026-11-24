@@ -968,11 +968,11 @@ functio caller() → vacuum ⇥ Destinatio { fail() }
 }
 
 #[test]
-fn lowers_panic_to_panic_runtime_call_and_unreachable() {
+fn lowers_mori_to_abort_runtime_call_and_unreachable() {
     let dump = dump_source(r#"functio impossible() → vacuum { mori "impossible state" }"#);
 
     assert!(dump.contains("function f0 -> ty#5 {\n"));
-    assert!(dump.contains("runtime panic(const string sym#"));
+    assert!(dump.contains("runtime abort(const string sym#"));
     assert!(dump.contains(") -> ty#6\n"));
     assert!(dump.contains("    unreachable\n"));
 }
@@ -3767,7 +3767,7 @@ fn stage3_mir_closeout_preserves_interval_and_channel_operations() {
     );
     assert!(sermo.contains("runtime sermo_view_tuus("), "{sermo}");
     assert!(sermo.contains("runtime sermo_cursor("), "{sermo}");
-    assert!(sermo.contains("runtime sermo_drain_cursor("), "{sermo}");
+    assert!(sermo.contains("runtime sermo_receive("), "{sermo}");
 }
 
 #[test]

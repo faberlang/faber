@@ -231,7 +231,7 @@ fn callee_argument_out_of_range_remains_rejected() {
     assert!(
         errors
             .iter()
-            .any(|error| error.issue == "unsupported_mir_lowering_runtime_shape_call_argument_is_out_of_range"),
+            .any(|error| error.issue == "unsupported_mir_lowering_runtime_shape_call_argument_is_out_of_range_not_yet"),
         "the call-argument admission guard must remain fail-closed: {errors:?}"
     );
 }

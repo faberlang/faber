@@ -61,7 +61,7 @@ main {
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.code == Some("CODEGEN001")
-                && diagnostic.issue() == Some("wasm_genus_collection_key_unsupported")),
+                && diagnostic.issue() == Some("wasm_genus_collection_key_unsupported_not_yet")),
         "Wasm must name its class-key gap: {:?}",
         result
             .diagnostics
@@ -84,7 +84,7 @@ fn wasm_file_compile_refuses_class_collection_keys_by_name() {
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.code == Some("CODEGEN001")
-                && diagnostic.issue() == Some("wasm_genus_collection_key_unsupported")),
+                && diagnostic.issue() == Some("wasm_genus_collection_key_unsupported_not_yet")),
         "Wasm file compile must name its class-key gap: {:?}",
         result
             .diagnostics

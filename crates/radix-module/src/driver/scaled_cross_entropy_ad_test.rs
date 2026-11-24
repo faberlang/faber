@@ -68,7 +68,7 @@ main {
     let tensor<f32, [4, 3]> tg ← tf ↦ tensor<f32, [4, 3]>
     let f32 loss ← cross_entropy_masked_dense_objective(lg, tg, 3.0)
     print "§"(loss)
-    let [g, _] ← cross_entropy_masked_dense_backward(lg, tg, 3.0, nil(), 1.0)
+    let [g, ?] ← cross_entropy_masked_dense_backward(lg, tg, 3.0, nil(), 1.0)
     for range 0 ‥ 4 let r {
         for range 0 ‥ 3 let c {
             print "§"(g[[r, c]])
@@ -102,7 +102,7 @@ main {
     let tensor<f32, [4, 3]> tg ← tf ↦ tensor<f32, [4, 3]>
     let f32 loss ← cross_entropy_masked_dense_objective(lg, tg, 3.0)
     print "§"(loss)
-    let [g, _] ← cross_entropy_masked_dense_backward(lg, tg, 3.0, nil(), 1.0)
+    let [g, ?] ← cross_entropy_masked_dense_backward(lg, tg, 3.0, nil(), 1.0)
     for range 0 ‥ 4 let r {
         for range 0 ‥ 3 let c {
             print "§"(g[[r, c]])

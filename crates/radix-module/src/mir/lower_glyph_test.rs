@@ -257,7 +257,7 @@ fn rejects_glyph_matrix_tensor_product_kronecker() {
     assert_eq!(builder.errors.len(), 1, "{:?}", builder.errors);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_matrix_tensor_product_kronecker_is_not_supported_on_the_mir_target"
+        "unsupported_mir_lowering_matrix_tensor_product_kronecker_is_not_supported_on_the_mir_target_not_yet"
     );
 }
 
@@ -278,7 +278,7 @@ fn rejects_glyph_tensor_tensor_product_kronecker() {
     assert_eq!(builder.errors.len(), 1, "{:?}", builder.errors);
     assert_eq!(
         builder.errors[0].issue,
-        "unsupported_mir_lowering_tensor_tensor_product_kronecker_is_not_supported_on_the_mir_target"
+        "unsupported_mir_lowering_tensor_tensor_product_kronecker_is_not_supported_on_the_mir_target_not_yet"
     );
 }
 

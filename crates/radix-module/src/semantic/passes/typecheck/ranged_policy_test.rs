@@ -343,7 +343,7 @@ fn bound(int n) → void {
     print x
 }
 ",
-        "ranged_policy_bound_not_constant",
+        "ranged_policy_bound_value_name",
     );
 }
 

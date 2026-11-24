@@ -156,7 +156,7 @@ fn grouped_key_read_through_a_key_tensor_of_another_extent_is_refused_by_name() 
 }
 
 #[test]
-fn a_thread_first_reduction_in_a_value_function_stays_a_sequential_fold() {
+fn a_thread_first_reduction_in_a_value_function_is_refused_by_name() {
     let source = r"
 @ kernel
 @ public
@@ -165,6 +165,6 @@ fn k(tensor<f32, [32]> a) → f32 ∪ none {
 }
 main {}
 ";
-    let dump = lower(source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
-    assert!(!dump.contains("filum_reduce"), "{dump}");
+    let errors = lower(source, KernelLowering::Device).expect_err("a `thread` first reduction has no device lowering");
+    assert!(issues(&errors).contains(&"first_reduce_device_unsupported"), "{errors:?}");
 }

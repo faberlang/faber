@@ -87,7 +87,7 @@ fn haskell_fails_closed_for_every_function() {
         // numeric in the signature before any body.
         let diagnostics = failure_diagnostics(Target::HirHaskell, &source(function.latin_name(), "fractus"));
         assert!(
-            has_args(&diagnostics, &[("issue", "haskell_target_scalar_math_unsupported")]),
+            has_args(&diagnostics, &[("issue", "haskell_target_scalar_math_unsupported_not_yet")]),
             "Haskell {}: {diagnostics:?}",
             function.name()
         );

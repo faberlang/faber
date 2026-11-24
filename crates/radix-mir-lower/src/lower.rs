@@ -1244,6 +1244,10 @@ fn ensure_map_iteration_array_types(types: &mut TypeTable) {
     }
     for element in elements {
         types.ensure_array(element);
+        // The inbound sermo receive-pull walk reads `Option(element)` per frame; a body
+        // that never spells the optional frame would otherwise have no interned row
+        // and the builder could not lower its loop.
+        types.option(element);
     }
 }
 
