@@ -15,7 +15,7 @@ use crate::lexer::Interner;
 use crate::semantic::{Primitive, Resolver, Type, TypeTable, passes};
 
 fn lower_source_result(source: &str) -> (crate::hir::LoweredProgram, Vec<crate::hir::LowerError>, Interner, TypeTable) {
-    let lex_result = crate::lexer::lex(source);
+    let lex_result = crate::lexer::lex_with_locale_pack(source, &crate::locale::latin_locale_pack());
     let parse_result = crate::parser::parse(lex_result);
     assert!(
         parse_result.success(),
@@ -941,7 +941,7 @@ fn reversed_interface_posture_words_are_a_named_parse_error() {
     let source = r"implendum Streamer {
   functio next() fiunt fiet → numerus
 }";
-    let parsed = crate::parser::parse(crate::lexer::lex(source));
+    let parsed = crate::parser::parse(crate::lexer::lex_with_locale_pack(source, &crate::locale::latin_locale_pack()));
     assert!(
         parsed.errors.iter().any(|error| {
             error

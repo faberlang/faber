@@ -5,7 +5,7 @@ use crate::hir::{HirExpressionKind, HirStatementKind};
 use crate::semantic::{Resolver, TypeTable, passes};
 
 fn prepare_lower_pipeline(source: &str) -> (crate::syntax::Program, Resolver, TypeTable, crate::lexer::Interner) {
-    let lex_result = crate::lexer::lex(source);
+    let lex_result = crate::lexer::lex_with_locale_pack(source, &crate::locale::latin_locale_pack());
     let parse_result = crate::parser::parse(lex_result);
     assert!(parse_result.success(), "parse failed: {:?}", parse_result.errors);
 

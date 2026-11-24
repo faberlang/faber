@@ -6,9 +6,11 @@
 //! the typechecker. Returned diagnostics flatten success and failure arms;
 //! `analyze_ok` instead preserves the analyzed module and its coherent arenas.
 //!
-//! Sources use the default reader policy unless an `_la` helper installs a
-//! Latin session default. Source frontmatter can still override that default;
-//! `_la` is not an explicit reader override. All use `test.fab` as diagnostic
+//! Every compile/analyze entry point names its reader: the `_la` helpers select
+//! Latin as the session default, and the `_with_config` helpers take whatever
+//! pack their caller built. No helper lexes pack-less. Source frontmatter can
+//! still override a session default; `_la` is not a per-source reader override.
+//! All use `test.fab` as diagnostic
 //! identity, not an input file to load, and supply no discovered import contract
 //! even if a file with that name exists. Configuration may still load locale
 //! data. No helper executes emitted programs or invokes a host target compiler,
@@ -32,11 +34,6 @@ use crate::{CompileResult, Compiler, Config};
 /// File name used for diagnostic identity in compile/analyse calls.
 const TEST_NAME: &str = "test.fab";
 
-/// Select a target while retaining the default reader and diagnostic policy.
-fn config_for(target: Target) -> Config {
-    Config::default().with_target(target)
-}
-
 /// Select Latin as the fallback reader; source frontmatter can still select another pack.
 fn latin_config_for(target: Target) -> Config {
     Config::default().with_target(target).with_latin_locale()
@@ -56,10 +53,6 @@ fn compile_with_config(config: Config, source: &str) -> CompileResult {
 /// Returns output and all diagnostics without asserting success. An unavailable
 /// target or front-end/emission failure is represented in `CompileResult`.
 #[must_use]
-pub fn compile_and_get_result(source: &str) -> CompileResult {
-    compile_with_config(config_for(Target::HirRust), source)
-}
-
 /// Compile for Rust with a Latin default reader; otherwise use
 /// `compile_and_get_result`'s result and failure contract.
 #[must_use]
@@ -72,10 +65,6 @@ pub fn compile_and_get_result_la(source: &str) -> CompileResult {
 /// Uses the default reader policy and performs no assertion of target availability
 /// or compilation success. No generated program is built or run.
 #[must_use]
-pub fn compile_for_target_and_get_result(source: &str, target: Target) -> CompileResult {
-    compile_with_config(config_for(target), source)
-}
-
 /// Compile for `target` with a Latin default reader, returning the same result
 /// carrier as `compile_for_target_and_get_result` without asserting success.
 #[must_use]
@@ -87,10 +76,6 @@ pub fn compile_for_target_and_get_result_la(source: &str, target: Target) -> Com
 ///
 /// An empty list alone is not an assertion that target output was produced.
 #[must_use]
-pub fn compile_and_get_diagnostics(source: &str) -> Vec<Diagnostic> {
-    compile_and_get_result(source).diagnostics
-}
-
 /// Return Rust compile diagnostics under a Latin default reader, discarding output.
 #[must_use]
 pub fn compile_and_get_diagnostics_la(source: &str) -> Vec<Diagnostic> {
@@ -116,10 +101,6 @@ fn analyze_with_config(config: Config, source: &str) -> Vec<Diagnostic> {
 /// `Err(Vec<Diagnostic>)` arms so callers always receive a flat list. Uses the
 /// Rust target's analysis policy; warnings are retained and HIR is discarded.
 #[must_use]
-pub fn analyze_and_get_diagnostics(source: &str) -> Vec<Diagnostic> {
-    analyze_with_config(config_for(Target::HirRust), source)
-}
-
 /// Return analysis diagnostics under the Rust policy and a Latin default reader;
 /// both success and failure arms are flattened as in `analyze_and_get_diagnostics`.
 #[must_use]
@@ -137,17 +118,6 @@ fn analyze_ok_with_config(config: Config, source: &str) -> AnalyzedModule {
         unit.diagnostics
     );
     unit
-}
-
-/// Analyze under the Rust policy and return HIR with its matching arenas and facts.
-///
-/// Warnings are permitted; no code is generated.
-///
-/// # Panics
-///
-/// Panics if analysis fails or the returned module carries any error diagnostic.
-pub fn analyze_ok(source: &str) -> AnalyzedModule {
-    analyze_ok_with_config(config_for(Target::HirRust), source)
 }
 
 /// Return an analyzed module under a Latin default reader, allowing warnings.
@@ -191,15 +161,6 @@ fn assert_result_accepts(result: &CompileResult) {
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
 }
 
-/// Require Rust compilation to produce output without error diagnostics.
-///
-/// # Panics
-///
-/// Panics when `CompileResult::success` is false; warnings alone are allowed.
-pub fn assert_accepts(source: &str) {
-    assert_result_accepts(&compile_and_get_result(source));
-}
-
 /// Require Rust compile acceptance with a Latin default reader.
 ///
 /// # Panics
@@ -207,15 +168,6 @@ pub fn assert_accepts(source: &str) {
 /// Panics if compilation produces no output or any error diagnostic.
 pub fn assert_accepts_la(source: &str) {
     assert_result_accepts(&compile_and_get_result_la(source));
-}
-
-/// Require compilation for `target` to produce output without error diagnostics.
-///
-/// # Panics
-///
-/// Panics if compilation fails, including when the target is unavailable.
-pub fn assert_accepts_for_target(source: &str, target: Target) {
-    assert_result_accepts(&compile_for_target_and_get_result(source, target));
 }
 
 /// Require compile acceptance for `target` with a Latin default reader.
@@ -240,19 +192,6 @@ fn assert_rejects_result_with_issue(result: &CompileResult, issue: &str) {
     );
 }
 
-/// Compile for the Rust target, assert failure, and assert at least
-/// one ERROR-level diagnostic carries the given issue tag.
-///
-/// Does **not** match warnings — only diagnostics where `is_error()` is true.
-/// Uses the default reader policy and matches the issue tag exactly.
-///
-/// # Panics
-///
-/// Panics if compilation succeeds or no error carries `issue`.
-pub fn assert_rejects_with_issue(source: &str, issue: &str) {
-    assert_rejects_result_with_issue(&compile_and_get_result(source), issue);
-}
-
 /// Require Rust compile rejection with an error carrying `issue`, using a Latin reader default.
 ///
 /// # Panics
@@ -260,16 +199,6 @@ pub fn assert_rejects_with_issue(source: &str, issue: &str) {
 /// Panics on successful compilation or absence of the expected error issue.
 pub fn assert_rejects_with_issue_la(source: &str, issue: &str) {
     assert_rejects_result_with_issue(&compile_and_get_result_la(source), issue);
-}
-
-/// Compile for a specific target, assert failure, and assert an ERROR
-/// diagnostic carries the given issue tag.
-///
-/// # Panics
-///
-/// Panics on successful compilation or absence of an error carrying `issue`.
-pub fn assert_rejects_with_issue_for_target(source: &str, target: Target, issue: &str) {
-    assert_rejects_result_with_issue(&compile_for_target_and_get_result(source, target), issue);
 }
 
 /// Require rejection for `target` with an error carrying `issue`, using a Latin reader default.
@@ -293,18 +222,6 @@ fn assert_warns_result_with_issue(result: &CompileResult, issue: &str) {
     );
 }
 
-/// Compile for Rust and require a non-error diagnostic carrying `issue`.
-///
-/// Despite the helper's name, any non-error severity matches, and unrelated
-/// errors or missing output do not fail this assertion.
-///
-/// # Panics
-///
-/// Panics if no non-error diagnostic carries the expected issue.
-pub fn assert_warns_with_issue(source: &str, issue: &str) {
-    assert_warns_result_with_issue(&compile_and_get_result(source), issue);
-}
-
 /// Require a non-error compile diagnostic carrying `issue`, using a Latin reader default.
 ///
 /// Does not require compile success or exclude unrelated errors.
@@ -323,15 +240,6 @@ pub fn assert_warns_with_issue_la(source: &str, issue: &str) {
 /// Check severity only; these assertions do not inspect HIR or target output.
 fn assert_diagnostics_accept(diagnostics: &[Diagnostic]) {
     assert!(!diagnostics.iter().any(Diagnostic::is_error), "diagnostics: {diagnostics:?}");
-}
-
-/// Require analysis diagnostics to contain no errors; warnings and an empty list pass.
-///
-/// # Panics
-///
-/// Panics if any returned diagnostic is an error.
-pub fn assert_analysis_accepts(source: &str) {
-    assert_diagnostics_accept(&analyze_and_get_diagnostics(source));
 }
 
 /// Require no analysis error diagnostics with a Latin default reader.
@@ -355,16 +263,6 @@ fn assert_diagnostics_reject_with_issue(diagnostics: &[Diagnostic], issue: &str)
             .any(|diag| diag.is_error() && diag.issue() == Some(issue)),
         "expected diagnostic issue {issue:?}, got: {diagnostics:?}",
     );
-}
-
-/// Run analysis-only, assert at least one error diagnostic, and assert an
-/// error diagnostic carries the given issue tag.
-///
-/// # Panics
-///
-/// Panics if there are no errors or no error carries `issue`.
-pub fn assert_analysis_rejects_with_issue(source: &str, issue: &str) {
-    assert_diagnostics_reject_with_issue(&analyze_and_get_diagnostics(source), issue);
 }
 
 /// Require an analysis error carrying `issue`, using a Latin default reader.

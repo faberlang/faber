@@ -27,7 +27,7 @@ use radix_module::semantic::{Resolver, TypeTable, passes};
 // =============================================================================
 
 fn lower_source(source: &str) -> (LoweredProgram, Vec<LowerError>, Interner) {
-    let lex_result = radix_module::lexer::lex(source);
+    let lex_result = radix_module::lexer::lex_with_locale_pack(source, &radix_module::locale::latin_locale_pack());
     let parse_result = radix_module::parser::parse(lex_result);
     assert!(parse_result.success(), "parse failed: {:?}", parse_result.errors);
     let program = parse_result.program.expect("expected parsed program");
@@ -363,7 +363,7 @@ fn comment_before_class_close_attaches_as_class_end_trivia() {
     // genuinely unnamed points and is covered parser-side (e.g. a comment
     // between annotations).
     let source = "genus Canis {\n  varia textus nomen\n  # before close\n}\n";
-    let lex_result = radix_module::lexer::lex(source);
+    let lex_result = radix_module::lexer::lex_with_locale_pack(source, &radix_module::locale::latin_locale_pack());
     let parse_result = radix_module::parser::parse(lex_result);
     assert!(parse_result.success(), "expected parse success: {:?}", parse_result.errors);
     assert!(

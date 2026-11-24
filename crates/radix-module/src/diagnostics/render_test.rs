@@ -909,6 +909,8 @@ fn fragment_instantiation_message_carries_type_and_call_site_context() {
 #[test]
 fn mixed_script_advisory_renders_prose_in_every_installed_pack() {
     let source = "let _ аdd ← 1\n";
+    // Registry-direct on purpose: the advisory is identified the same way under
+    // every pack; only its rendered prose varies below.
     let advisory = crate::lexer::lex(source)
         .mixed_script_advisories
         .first()

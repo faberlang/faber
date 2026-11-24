@@ -20,6 +20,8 @@ use radix_diagnostics::{Diagnostic, DiagnosticArg};
 #[test]
 fn lex_error_normalization_carries_identity_and_facts_only() {
     let source = "nota x +  # explains\n";
+    // Registry-direct on purpose: this test pins lex-error normalization, not
+    // a pack's keyword surface.
     let parsed = crate::parser::parse(lex(source));
     let err = parsed
         .errors
@@ -286,6 +288,7 @@ fn line_lookup_on_single_line_returns_whole_source() {
 #[test]
 fn lex_error_at_end_of_file_has_no_source_line() {
     let source = "nota x";
+    // Registry-direct on purpose: an EOF lex error has no pack-dependent surface.
     let lex_result = lex(source);
     // EOF position (past last char)
     if let Some(err) = lex_result.errors.first() {
@@ -294,7 +297,9 @@ fn lex_error_at_end_of_file_has_no_source_line() {
     }
 }
 
-fn first_mixed_script_advisory(source: &str) -> crate::lexer::MixedScriptAdvisory {
+fn first_mixed_script_advisory_registry_direct(source: &str) -> crate::lexer::MixedScriptAdvisory {
+    // Registry-direct on purpose: mixed-script advisories scan raw text and do
+    // not depend on a pack's keyword surface.
     lex(source)
         .mixed_script_advisories
         .first()
@@ -305,7 +310,7 @@ fn first_mixed_script_advisory(source: &str) -> crate::lexer::MixedScriptAdvisor
 #[test]
 fn mixed_script_advisory_normalizes_to_nonfatal_warning() {
     let source = "let _ аdd ← 1\n";
-    let advisory = first_mixed_script_advisory(source);
+    let advisory = first_mixed_script_advisory_registry_direct(source);
 
     let diagnostic = from_mixed_script_advisory("advisory.fab", source, &advisory);
 

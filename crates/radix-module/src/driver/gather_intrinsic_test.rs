@@ -33,10 +33,12 @@ use radix_types::Type;
 /// The same frontend but expecting the HIR→AIR construction site to reject the
 /// source with the typed gather contract diagnostic.
 fn air_lower_errors(source: &str) -> Vec<crate::air::AirLowerError> {
-    let lex = crate::lexer::lex(source);
+    let la_pack = crate::locale::latin_locale_pack();
+    let lex = crate::lexer::lex_with_locale_pack(source, &la_pack);
     let mut parse = crate::parser::parse(lex);
     let program = parse.program.expect("parse");
-    let config = PassConfig::for_target(Target::MirWasm);
+    let mut config = PassConfig::for_target(Target::MirWasm);
+    config.locale_pack = Some(la_pack.clone());
     let result = semantic::analyze(&program, &config, &mut parse.interner);
     assert!(result.success(), "semantic analysis failed: {:?}", result.diagnostics);
     let semantic::SemanticResult { hir, types, radix_lanes, .. } = result;

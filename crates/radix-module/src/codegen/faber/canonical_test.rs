@@ -1858,7 +1858,7 @@ fn re_emits_self_as_self_keyword_not_type_name() {
 // ── Conversion-directed assignment (↤, U+21A4) round-trip ───────────────────
 
 fn canonical_lex_parse(code: &str) {
-    let lex = crate::lexer::lex(code);
+    let lex = crate::lexer::lex_with_locale_pack(code, &crate::locale::latin_locale_pack());
     assert!(lex.success(), "emitted code should lex: {:?}", lex.errors);
     let parse = crate::parser::parse(lex);
     assert!(parse.success(), "emitted code should parse: {:?}", parse.errors);

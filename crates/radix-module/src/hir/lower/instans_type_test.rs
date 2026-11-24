@@ -8,7 +8,7 @@ use crate::lexer::Interner;
 use crate::semantic::{InstansPrecision, Primitive, Resolver, Type, TypeTable, passes};
 
 fn lower_source(source: &str) -> (crate::hir::LoweredProgram, Interner, TypeTable) {
-    let lex_result = crate::lexer::lex(source);
+    let lex_result = crate::lexer::lex_with_locale_pack(source, &crate::locale::latin_locale_pack());
     let parse_result = crate::parser::parse(lex_result);
     assert!(parse_result.success(), "parse failed: {:?}", parse_result.errors);
 
