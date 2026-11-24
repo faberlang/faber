@@ -92,12 +92,14 @@ impl Emitter<'_> {
     /// A `None` result leaves ordinary non-tensor conversions to the general dispatcher.
     /// Every tensor-related pair either selects a concrete route or returns its own named
     /// refusal; matrix targets remain dispatched by `matrix_conversion` before this router.
+    /// A byte-list source (unbounded or bounded octeti) is decoded, never copied element by
+    /// element, so it takes its own arm before the general list copy.
     pub(crate) fn tensor_conversion(
         &mut self,
         source: &HirExpression,
         target: TypeId,
-        _params: &[Symbol],
-        _recovery: Option<&HirExpression>,
+        params: &[Symbol],
+        recovery: Option<&HirExpression>,
     ) -> Result<Option<Operand>, CodegenError> {
         let source_class = source.ty.and_then(|ty| classify(self.types, ty).ok());
         let target_class = classify(self.types, target).ok();
@@ -113,6 +115,9 @@ impl Emitter<'_> {
                 .map(Some),
             (_, Some(Ty::Tensor(element)), true) => self
                 .tensor_from_nested_array(source, target, element)
+                .map(Some),
+            (Some(Ty::List(Elem::Bits(BitsWidth::B8))), Some(Ty::Tensor(element)), _) => self
+                .tensor_from_byte_list(source, target, element, params, recovery)
                 .map(Some),
             (Some(Ty::List(_)), Some(Ty::Tensor(element)), false) => {
                 self.tensor_from_list(source, target, element).map(Some)
@@ -373,6 +378,161 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(elem)).with_effect(effect))
     }
 
+    /// Decode a byte list into a tensor of the target element width and shape.
+    ///
+    /// A bounded octeti source widens through the ordinary byte-list copy first. Each
+    /// extent renders through [`Self::extent_text`], so a `size n` shape is evaluated at
+    /// run time. The byte length must equal the element count times the element width;
+    /// a mismatch takes the shared conversion payload through the channel handler when
+    /// one is active, a supplied `recovery` instead, or the runner's conversion trap.
+    /// Only after that proof does the constructor run. A one-byte element has no byte
+    /// order and copies the bytes as they are; a wider one needs a `Le`/`Be` hint and is
+    /// decoded byte by byte in the requested order.
+    ///
+    /// # Errors
+    /// Rejects a missing source type, an element outside the endian widths, a missing
+    /// hint on a wider element, an unusable target shape, and a recovery of another
+    /// class. Expression, binding and extent errors propagate.
+    fn tensor_from_byte_list(
+        &mut self,
+        source: &HirExpression,
+        target: TypeId,
+        elem: TensorElem,
+        params: &[Symbol],
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        let Some(source_ty) = source.ty else {
+            return Err(unsupported(
+                "byte-list-to-tensor source without a resolved type",
+            ));
+        };
+        let Some(width) = tensor_element_byte_width(elem) else {
+            return Err(not_yet(
+                "byte-list-to-tensor element outside the endian widths",
+            ));
+        };
+        let be = self.endian_hint(params);
+        if width > 1 && be.is_none() {
+            return Err(not_yet(
+                "byte-list-to-tensor conversion without an endian hint",
+            ));
+        }
+        let Some(shape_id) = tensor_shape_id(self.types, target) else {
+            return Err(not_yet("byte-list-to-tensor target without a tensor shape"));
+        };
+        let IndexExpr::Tuple(axes) = self.types.get_index(shape_id) else {
+            return Err(not_yet(
+                "byte-list-to-tensor conversion with a non-tuple shape",
+            ));
+        };
+        let rank = axes.len();
+        let mut dimensions = Vec::with_capacity(rank);
+        for axis in axes {
+            dimensions.push(self.extent_text(*axis)?);
+        }
+        let mut value = self.expr(source)?;
+        if value.value != Value::List(Elem::Bits(BitsWidth::B8)) {
+            return Err(not_yet(
+                "byte-list-to-tensor source outside byte-list storage",
+            ));
+        }
+        if crate::conversio::is_bounded_byte_list_type(self.types, source_ty) {
+            value = self.bounded_bytes_to_unbounded(&value);
+        }
+        let mut effect = value.effect;
+        let prelude = self.bind(&mut value)?;
+        self.support.need(Helper::Tensor(elem.family()));
+        self.need_class(Ty::Tensor(elem));
+        let n = self.temps;
+        self.temps += 1;
+        let count = format!("faber_bytes_count{n}");
+        let length = format!("faber_bytes_length{n}");
+        let shape = format!("faber_bytes_shape{n}");
+        let endian_name = if be.unwrap_or(false) { "true" } else { "false" };
+        let marker = elem.marker();
+        let calls = format!("faber_tensor_{marker}_from");
+        let c_type = elem.c_type();
+        let shape_decl = if rank == 0 {
+            String::new()
+        } else {
+            format!("const int64_t {shape}[] = {{{}}}; ", dimensions.join(", "))
+        };
+        let shape_arg = if rank == 0 {
+            "NULL".to_owned()
+        } else {
+            shape.clone()
+        };
+        let build = if width == 1 {
+            format!(
+                "{calls}((int64_t){length}, (const {c_type} *)({source})->items, {rank}, {shape_arg})",
+                source = value.text,
+            )
+        } else {
+            let data = format!("faber_bytes_data{n}");
+            let index = format!("faber_bytes_index{n}");
+            let inner = format!("faber_bytes_inner{n}");
+            let bits = format!("faber_bytes_bits{n}");
+            let shift = format!("faber_bytes_shift{n}");
+            let result = format!("faber_bytes_result{n}");
+            let Some(decoded) = tensor_byte_decode(elem, &bits) else {
+                return Err(not_yet(
+                    "byte-list-to-tensor element outside the endian widths",
+                ));
+            };
+            self.support.need(Helper::Trap);
+            format!(
+                "(__extension__ ({{ {c_type} *{data} = NULL; \
+                 if ({count} > 0) {{ \
+                 if ({count} > SIZE_MAX / sizeof *{data}) {{ faber_trap(\"tensor element count overflow\"); }} \
+                 {data} = malloc((size_t){count} * sizeof *{data}); \
+                 if ({data} == NULL) {{ faber_trap(\"out of memory\"); }} \
+                 for (size_t {index} = 0; {index} < {count}; ++{index}) {{ \
+                 uint64_t {bits} = 0; \
+                 for (size_t {inner} = 0; {inner} < {width}; ++{inner}) {{ \
+                 size_t {shift} = {endian_name} ? (size_t)({width} - 1 - {inner}) : {inner}; \
+                 {bits} |= (uint64_t)({source})->items[{index} * {width} + {inner}] << ({shift} * 8); }} \
+                 {data}[{index}] = ({c_type})({decoded}); }} }} \
+                 faber_tensor_{marker} {result} = {calls}((int64_t){count}, {data}, {rank}, {shape_arg}); \
+                 free({data}); {result}; }}))",
+                source = value.text,
+            )
+        };
+        let ok = if width == 1 {
+            format!("(uint64_t){length} == (uint64_t){count}")
+        } else {
+            format!(
+                "{length} % {width} == 0 && (uint64_t)({length} / {width}) == (uint64_t){count}"
+            )
+        };
+        let head = format!(
+            "{prelude}{shape_decl}const size_t {count} = faber_tensor_{marker}_shape_count({rank}, {shape_arg}); \
+             const int64_t {length} = (int64_t)({source})->len; ",
+            source = value.text,
+        );
+        let text = match recovery {
+            Some(recovery) => {
+                let fallback = self.expr(recovery)?;
+                if fallback.value != Value::Tensor(elem) {
+                    return Err(unsupported("recovery value of a different class"));
+                }
+                effect |= fallback.effect;
+                format!(
+                    "(__extension__ ({{ {head} ({ok}) ? {build} : {}; }}))",
+                    fallback.text
+                )
+            }
+            None => {
+                let payload = self.text_literal(
+                    radix_runtime_contract::trap::text::BYTES_TENSOR_LENGTH_MISMATCH,
+                )?;
+                let route = self
+                    .fault_route_kind(&payload, radix_runtime_contract::trap::TrapKind::Conversion);
+                format!("(__extension__ ({{ {head} if (!({ok})) {{ {route} }} {build}; }}))")
+            }
+        };
+        Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
+    }
+
     /// Construct a zero-initialized tensor with the resolved shape of its expression type.
     /// Axes backed by unsupported runtime origins remain named refusals.
     pub(crate) fn empty_tensor(
@@ -504,7 +664,7 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
     }
 
-    /// Lower the catalogued count, `accipe`, `ponde`, and `flatten` tensor methods.
+    /// Lower the catalogued count, shape, `accipe`, `ponde`, and `flatten` tensor methods.
     /// All other tensor methods retain the explicit C-carrier refusal.
     pub(crate) fn tensor_method(
         &mut self,
@@ -571,6 +731,38 @@ impl Emitter<'_> {
                     Value::Float,
                 )
                 .with_effect(tensor.effect))
+            }
+            // `magnitudines`/`shape`: a fresh `list<int>` of the live extents, read
+            // from the carrier's rank and shape so run-time extents stay correct.
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorShape) if args.is_empty() => {
+                self.support
+                    .need(Helper::List(Elem::Int, crate::helpers::ListOp::New));
+                self.support
+                    .need(Helper::List(Elem::Int, crate::helpers::ListOp::Push));
+                let release = u8::from(is_fresh_tensor(receiver));
+                let source = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let out = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let rank = format!("faber_n{}", self.temps);
+                self.temps += 1;
+                let index = format!("faber_i{}", self.temps);
+                self.temps += 1;
+                let extents = format!("faber_s{}", self.temps);
+                self.temps += 1;
+                let marker = elem.marker();
+                let expr = tensor.text.clone();
+                let text = format!(
+                    "(__extension__ ({{ faber_tensor_{marker} {source} = ({expr}); \
+                     int64_t {rank} = faber_tensor_{marker}_rank({source}); \
+                     const int64_t *{extents} = faber_tensor_{marker}_shape({source}); \
+                     faber_list_i64 *{out} = faber_list_i64_new(faber_a, {rank}); \
+                     for (int64_t {index} = 0; {index} < {rank}; {index}++) {{ \
+                     faber_list_i64_push(faber_a, {out}, {extents}[{index}]); }} \
+                     if (({release}u) != 0u) {{ faber_tensor_{marker}_release(&{source}); }} \
+                     {out}; }}))"
+                );
+                Ok(Operand::new(text, Value::List(Elem::Int)).with_effect(tensor.effect))
             }
             // `planata`/`flatten`: the flat carrier already holds the row-major
             // cell order, so the list copies that order element by element.
@@ -1025,6 +1217,26 @@ fn literal_tensor_dimensions(
                 .map_err(|_| impossible("tensor dimension outside the C shape range"))
         })
         .collect()
+}
+
+/// Byte width of one tensor element in the bulk byte-list decode.
+///
+/// The one-byte integer classes have no byte-order row in `byte_scalar_decode`,
+/// so they are named here; every wider class takes that decode row's width.
+fn tensor_element_byte_width(elem: TensorElem) -> Option<usize> {
+    match elem.ty() {
+        Ty::Sized(IntWidth::I8 | IntWidth::U8) => Some(1),
+        class => crate::conversio::byte_scalar_decode(class, "").map(|(width, _)| width),
+    }
+}
+
+/// C expression decoding a collected `bits` pattern into one tensor cell.
+fn tensor_byte_decode(elem: TensorElem, bits: &str) -> Option<String> {
+    match elem.ty() {
+        Ty::Sized(IntWidth::I8) => Some(format!("faber_bits_read_i8((uint8_t){bits})")),
+        Ty::Sized(IntWidth::U8) => Some(format!("(uint8_t){bits}")),
+        class => crate::conversio::byte_scalar_decode(class, bits).map(|(_, decoded)| decoded),
+    }
 }
 
 /// The static rank of the tensor type, peeling aliases and access wrappers.

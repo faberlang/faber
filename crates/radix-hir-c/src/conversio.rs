@@ -229,7 +229,7 @@ fn bytes_list_element(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<
 }
 
 /// Whether a type is the dedicated bounded byte-list shape, following aliases and access markers.
-fn is_bounded_byte_list_type(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
+pub(crate) fn is_bounded_byte_list_type(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
     loop {
         ty = types.peel_access_marker(ty).1;
         match types.get(ty) {
@@ -284,7 +284,7 @@ fn byte_scalar_representation(class: Ty) -> Option<(&'static str, usize)> {
 }
 
 /// Decode one supported scalar from an endian-ordered byte list, using `bits` as its u64 pattern.
-fn byte_scalar_decode(class: Ty, bits: &str) -> Option<(usize, String)> {
+pub(crate) fn byte_scalar_decode(class: Ty, bits: &str) -> Option<(usize, String)> {
     let (width, decoded) = match class {
         Ty::Int => (8, format!("faber_bits_read_i64((uint64_t){bits})")),
         Ty::Sized(IntWidth::I16) => (
@@ -1746,7 +1746,7 @@ impl Emitter<'_> {
     }
 
     /// Widen bounded octeti to an unbounded byte list by copying into growable storage.
-    fn bounded_bytes_to_unbounded(&mut self, value: &Operand) -> Operand {
+    pub(crate) fn bounded_bytes_to_unbounded(&mut self, value: &Operand) -> Operand {
         let elem = Elem::Bits(BitsWidth::B8);
         self.support.need(Helper::List(elem, ListOp::Of));
         Operand::new(

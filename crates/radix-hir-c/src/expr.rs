@@ -2274,11 +2274,28 @@ impl Emitter<'_> {
 
     /// The failure route for one raised channel fault whose payload is text: the
     /// active handler's channel and its label, else the caller's `faber_e` and
-    /// `faber_fail`, else a trap with the payload. Callers place the returned
-    /// statements behind their own guard and never assume the route returns. A
-    /// handled route names the handler label, so registration in
+    /// `faber_fail`, else a program-logic abort with the payload. Callers place the
+    /// returned statements behind their own guard and never assume the route returns.
+    /// A handled route names the handler label, so registration in
     /// `channel_handlers` is what makes the enclosing block emit that label.
     pub(crate) fn fault_route(&mut self, payload: &str) -> String {
+        self.fault_route_kind(
+            payload,
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        )
+    }
+
+    /// [`Self::fault_route`] with the uncaught failure kind chosen by the caller.
+    ///
+    /// Handled and propagating routes carry only the payload, so the kind matters
+    /// only when neither exists. A conversion failure reaches the same handler as
+    /// any other channel fault but ends an uncaught run with the runner's
+    /// conversion class instead of the program-logic default.
+    pub(crate) fn fault_route_kind(
+        &mut self,
+        payload: &str,
+        kind: radix_runtime_contract::trap::TrapKind,
+    ) -> String {
         if let Some(active_channel) = self.channels.last().cloned() {
             self.channel_handlers.insert(active_channel.clone());
             return format!(
@@ -2295,7 +2312,11 @@ impl Emitter<'_> {
             );
         }
         self.support.need(Helper::Trap);
-        format!("faber_abort_dynamic({payload});")
+        if kind == radix_runtime_contract::trap::TrapKind::ProgramLogic {
+            format!("faber_abort_dynamic({payload});")
+        } else {
+            format!("{};", crate::trap::c_trap(payload, kind))
+        }
     }
 
     /// Wrap a call with its optional `faber_chan` and preserve the normal result.

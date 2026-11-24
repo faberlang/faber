@@ -187,6 +187,22 @@ pub(crate) fn run_c_failure(body: &str) -> String {
     String::from_utf8(run.stderr).expect("generated C stderr is UTF-8")
 }
 
+/// Compile and execute a C program expected to fail, returning its exit code
+/// and stderr so a test can pin the runner's sysexits class.
+pub(crate) fn run_c_failure_status(body: &str) -> (i32, String) {
+    let code = program("run-c-failure-status.fab", &inline(body));
+    let run = run_c_output(&code);
+    assert!(
+        !run.status.success(),
+        "generated C program unexpectedly succeeded with stdout: {}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+    (
+        run.status.code().unwrap_or(-1),
+        String::from_utf8(run.stderr).expect("generated C stderr is UTF-8"),
+    )
+}
+
 /// Compile and execute generated C, retaining the process status and streams for assertions.
 fn run_c_output(code: &str) -> std::process::Output {
     let sequence = NEXT_C_PROGRAM.fetch_add(1, Ordering::Relaxed);

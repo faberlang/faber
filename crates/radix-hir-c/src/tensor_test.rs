@@ -1,7 +1,9 @@
 //! The C tensor carrier admission boundary and generated family instantiations.
 
 use crate::helpers::{Helper, Support};
-use crate::test_support::{rejected_construct, rejected_shaped_lift, run_c_code, run_c_failure};
+use crate::test_support::{
+    rejected_construct, rejected_shaped_lift, run_c_code, run_c_failure, run_c_failure_status,
+};
 use crate::ty::{IntWidth, TensorElem};
 
 #[test]
@@ -21,6 +23,59 @@ fn matrix_bracket_read_traps_on_a_computed_out_of_bounds_coordinate() {
         "main {\n    let matrix<f32, [2, 2]> value ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n    let int row ← 5\n    print value[[row, 0]]\n}",
     );
     assert_eq!(stderr, "error: tensor accipe invalid index\n");
+}
+
+#[test]
+fn byte_list_le_decode_and_one_byte_copy_run() {
+    let code = crate::test_support::program(
+        "byte_list_decode.fab",
+        &crate::test_support::inline(
+            "main {\n    let list<b8> raw ← [0, 0, 128, 63, 0, 0, 0, 64]\n    let tensor<f32, [2]> v ← raw ↦ tensor<f32, [2]> via Le\n    print v[[0]]\n    print v[[1]]\n    let tensor<u8, [8]> b ← raw ↦ tensor<u8, [8]>\n    print b[[3]]\n}",
+        ),
+    );
+    assert_eq!(run_c_code(&code), "1.0\n2.0\n63\n");
+}
+
+#[test]
+fn byte_list_be_decode_and_recovery_branch_run() {
+    let code = crate::test_support::program(
+        "byte_list_decode_be.fab",
+        &crate::test_support::inline(
+            "main {\n    let list<b8> raw ← [63, 128, 0, 0]\n    let tensor<f32, [1]> v ← raw ↦ tensor<f32, [1]> via Be\n    print v[[0]]\n    let list<b8> short ← [0, 0]\n    let tensor<f32, [2]> zero ← tf32[2] {}\n    let tensor<f32, [2]> w ← short ↦ tensor<f32, [2]> via Le ⊥ zero\n    print w[[0]]\n    print w[[1]]\n}",
+        ),
+    );
+    assert_eq!(run_c_code(&code), "1.0\n0.0\n0.0\n");
+}
+
+#[test]
+fn byte_list_length_mismatch_inside_do_catch_prints_caught() {
+    let code = crate::test_support::program(
+        "byte_list_decode_catch.fab",
+        &crate::test_support::inline(
+            "main {\n    let list<b8> raw ← [0, 0, 128, 63]\n    do {\n        let tensor<f32, [2]> bad ← raw ↦ tensor<f32, [2]> via Le\n        print bad[[0]]\n    }\n    catch err {\n        print \"caught\"\n    }\n}",
+        ),
+    );
+    assert_eq!(run_c_code(&code), "caught\n");
+}
+
+#[test]
+fn an_uncaught_byte_list_length_mismatch_exits_as_a_conversion_failure() {
+    let (status, stderr) = run_c_failure_status(
+        "main {\n    let list<b8> raw ← [0, 0, 128, 63]\n    let tensor<f32, [2]> bad ← raw ↦ tensor<f32, [2]> via Le\n    print bad[[0]]\n}",
+    );
+    assert_eq!(stderr, "error: list<b8> tensor length mismatch\n");
+    assert_eq!(status, 65, "an uncaught conversion failure is EX_DATAERR");
+}
+
+#[test]
+fn tensor_shape_returns_the_live_extent_list() {
+    let code = crate::test_support::program(
+        "tensor_shape.fab",
+        &crate::test_support::inline(
+            "main {\n    let tensor<f32, [2, 3]> value ← tf32[2, 3] {}\n    print value.shape()[0]\n    print value.shape()[1]\n    print value.shape().length()\n    let list<int, size 2> dims ← value.shape()\n    print dims[1]\n}",
+        ),
+    );
+    assert_eq!(run_c_code(&code), "2\n3\n2\n3\n");
 }
 
 #[test]
