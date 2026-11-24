@@ -5,8 +5,9 @@ use super::*;
 use handroll::FxHashMap;
 use radix_lexer::{Interner, Span};
 use radix_mir::{
-    MirBlockId, MirCollectionOp, MirFunction, MirFunctionId, MirIntrinsic, MirOperand, MirProgram,
-    MirRuntimeCall, MirType, MirTypeCheckOp, MirValidationContext, MirValueId,
+    MirBlockId, MirCollectionOp, MirFunction, MirFunctionId, MirIntrinsic, MirLocal, MirLocalId,
+    MirOperand, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirRuntimeCall, MirType,
+    MirTypeCheckOp, MirValidationContext, MirValueId,
 };
 use radix_types::{IndexExpr, Primitive, TypeTable};
 
@@ -255,5 +256,64 @@ fn tensor_store_out_of_range_carries_the_declared_trap_identity() {
     assert_eq!(
         error.arg("fault_variant").as_deref(),
         Some("TensorStoreOutOfBounds")
+    );
+}
+
+/// A list bracket store outside the live length is the fatal write trap, carrying the same
+/// declared `IndexFault.ListIndexOutOfBounds` identity as the bracket read.
+#[test]
+fn list_store_out_of_range_carries_the_read_trap_identity() {
+    let mut type_table = TypeTable::new();
+    let numerus = type_table.primitive(Primitive::Numerus);
+    let list = type_table.array(numerus);
+    let vacuum = type_table.primitive(Primitive::Vacuum);
+    let interner = Interner::new();
+    let context = MirValidationContext::new(&type_table);
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: MirType::semantic(list),
+            mutable: true,
+            span: Span::default(),
+        }],
+        temps: vec![],
+        blocks: vec![],
+        return_ty: MirType::semantic(vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    });
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &type_table, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    let frame = runner.frames.last_mut().unwrap();
+    frame.locals[0] = Some(Value::Array(Rc::new(RefCell::new(vec![
+        Value::Int(1),
+        Value::Int(2),
+    ]))));
+    frame.values.insert(MirValueId(0), Value::Int(2));
+    let place = MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![MirProjection::Index(MirOperand::Value(MirValueId(0)))],
+    };
+    let error = runner
+        .write_place(&place, Value::Int(9), Span::default())
+        .expect_err("an out-of-range list store must fail");
+    assert_eq!(
+        error.arg("detail").as_deref(),
+        Some("array index out of bounds")
+    );
+    assert_eq!(error.arg("fault_family").as_deref(), Some("IndexFault"));
+    assert_eq!(
+        error.arg("fault_variant").as_deref(),
+        Some("ListIndexOutOfBounds")
     );
 }
