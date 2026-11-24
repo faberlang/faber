@@ -15,7 +15,8 @@ fn snapshot<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
     for from src at [i] thread lane let v {
         if i ≡ 0 {
             dst[[i]] ← v
-        } else {
+        }
+        else {
             dst[[i]] ← src[[i - 1]] + 1.0
         }
     }
