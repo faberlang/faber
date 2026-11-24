@@ -1,9 +1,9 @@
 //! C tensor carrier operations for indexing and row-major iteration.
 //!
 //! The carrier owns a flat, shape-carrying heap buffer. Empty construction, element count,
-//! full-coordinate reads and writes, checked `accipe`/`ponde`, iteration, and materialized
-//! rank-two transpose use that carrier; arithmetic, other shape methods, slices, and other tensor
-//! methods remain named refusals.
+//! rank and shape queries, full-coordinate reads and writes, checked `accipe`/`ponde`,
+//! iteration, and materialized rank-two transpose use that carrier; arithmetic, `norm` and
+//! `forma`, slices, and other tensor methods remain named refusals.
 
 use crate::Emitter;
 use crate::Local;
@@ -974,6 +974,13 @@ impl Emitter<'_> {
         match entry.mir_kind {
             IntrinsicMirKind::Collection(MirCollectionOp::Length) => Ok(Operand::new(
                 format!("faber_tensor_{}_length({})", elem.marker(), tensor.text),
+                Value::Int,
+            )
+            .with_effect(tensor.effect)),
+            // `rank`: the number of axes, read from the carrier's stored rank so
+            // a run-time rank stays correct.
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorRank) => Ok(Operand::new(
+                format!("faber_tensor_{}_rank({})", elem.marker(), tensor.text),
                 Value::Int,
             )
             .with_effect(tensor.effect)),

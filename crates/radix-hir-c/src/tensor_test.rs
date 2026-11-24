@@ -280,10 +280,18 @@ fn a_rank_zero_tensor_operand_still_runs_its_effects() {
 }
 
 #[test]
+fn tensor_rank_reads_the_carrier_stored_rank() {
+    let body = "main {\n    let tensor<f32, []> value ← empty\n    print value.rank()\n}";
+    assert_eq!(crate::test_support::run_c(body), "0\n");
+    let body = "main {\n    let tensor<f32, [2, 3]> value ← empty\n    print value.rank()\n}";
+    assert_eq!(crate::test_support::run_c(body), "2\n");
+}
+
+#[test]
 fn tensor_methods_outside_the_carrier_subset_remain_named_refusals() {
     let issue = rejected_construct(
-        "tensor_rank.corpus.fab",
-        "main {\n    let tensor<f32, []> value ← empty\n    print value.rank()\n}",
+        "tensor_norm.corpus.fab",
+        "main {\n    let tensor<f32, []> value ← empty\n    print value.norm()\n}",
     );
     assert!(
         issue.contains("tensor method outside the C carrier subset"),
