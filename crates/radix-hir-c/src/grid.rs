@@ -470,6 +470,8 @@ pub(crate) enum KernelPlan {
     GridReduction,
     /// The body is exactly one lane loop over a tensor parameter, lowered onto the chunk pool.
     LaneLaunch,
+    /// A scalar-only kernel body with no iterator, emitted as an ordinary C helper function.
+    ScalarHelper,
     /// No verified execution plan; the reason names the nearest gap.
     Refused(&'static str),
 }
@@ -513,6 +515,9 @@ pub(crate) fn classify_kernel(
         } else {
             KernelPlan::GridReduction
         });
+    }
+    if crate::lane_kernel::scalar_helper_plan(emitter, function)? {
+        return Ok(KernelPlan::ScalarHelper);
     }
     Ok(
         match crate::lane_kernel::lane_launch_plan(emitter, function)? {

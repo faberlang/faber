@@ -182,18 +182,34 @@ main { }
         ),
         "lane kernel allocation"
     );
-    assert_eq!(
-        rejected(
-            r#"
-kernel total(tensor<f32, [4]> xs) → f32 ⇥ string {
-    if xs[[2]] ≺ 0.0 { throw "lane two" }
-    return reduce via sum from xs at [i] thread lane let x { return x }
+    let failable_lane = r#"
+@ public
+kernel total(tensor<i32, [4]> xs, mut tensor<i32, [4]> out) → void ⇥ string {
+    for from xs at [i] thread lane let x {
+        out[[i]] ← x
+        if i ≡ 2 { throw "lane two" }
+    }
 }
-main { }
-"#
-        ),
-        "kernel without a verified C grid-reduction execution plan"
-    );
+main {
+    mut tensor<i32, [4]> xs ← ti32[4] {}
+    mut tensor<i32, [4]> out ← ti32[4] {}
+    for range 0 ‥ 4 let i { xs[[i]] ← i + 1 }
+    do all { total(xs, mut out) }
+    catch err { print err }
+    print out[[2]]
+    print out[[3]]
+}
+"#;
+    for workers in [1, 2, 7] {
+        assert_eq!(
+            crate::test_support::run_c_with_worker_count(
+                failable_lane,
+                HostWorkerCount::Fixed(NonZeroU32::new(workers).unwrap())
+            ),
+            "lane two\n3\n0\n",
+            "failable lane channel with {workers} workers"
+        );
+    }
     let result = crate::test_support::compile_c(
         "unverified-call.fab",
         &crate::test_support::inline(

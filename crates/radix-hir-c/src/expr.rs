@@ -2423,28 +2423,34 @@ impl Emitter<'_> {
         unhandled: Option<&str>,
     ) -> Result<String, CodegenError> {
         if let Some(channel) = channel {
-            let caller_has_channel = self
-                .current
-                .and_then(|current| self.functions.get(&current))
-                .is_some_and(|current| current.err.is_some());
-            let failure = if let Some(active_channel) = self.channels.last().cloned() {
-                self.channel_handlers.insert(active_channel.clone());
+            let failure = if self.lane_store_log.is_some() {
                 format!(
-                    "if ({channel}.set) {{ {active_channel} = {channel}; goto {active_channel}_handler; }}"
+                    "if ({channel}.set) {{ *fault_lane = linear; *fault_error = (void *)({channel}).value; return 1; }}"
                 )
-            } else if caller_has_channel {
-                format!("if ({channel}.set) {{ *faber_e = {channel}; goto faber_fail; }}")
-            } else if let Some(with_payload) = unhandled {
-                format!("if ({channel}.set) {with_payload}")
             } else {
-                self.support.need(Helper::Trap);
-                format!(
-                    "if ({channel}.set) {{ {} }}",
-                    crate::trap::c_trap_lit(
-                        "unhandled error",
-                        radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                let caller_has_channel = self
+                    .current
+                    .and_then(|current| self.functions.get(&current))
+                    .is_some_and(|current| current.err.is_some());
+                if let Some(active_channel) = self.channels.last().cloned() {
+                    self.channel_handlers.insert(active_channel.clone());
+                    format!(
+                        "if ({channel}.set) {{ {active_channel} = {channel}; goto {active_channel}_handler; }}"
                     )
-                )
+                } else if caller_has_channel {
+                    format!("if ({channel}.set) {{ *faber_e = {channel}; goto faber_fail; }}")
+                } else if let Some(with_payload) = unhandled {
+                    format!("if ({channel}.set) {with_payload}")
+                } else {
+                    self.support.need(Helper::Trap);
+                    format!(
+                        "if ({channel}.set) {{ {} }}",
+                        crate::trap::c_trap_lit(
+                            "unhandled error",
+                            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                        )
+                    )
+                }
             };
             let channel_init = format!("faber_chan {channel} = {{false, NULL}}; ");
             if value == Value::Void {

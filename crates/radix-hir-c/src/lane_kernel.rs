@@ -1,13 +1,13 @@
 //! Lane kernels lowered onto the host chunk pool (`runtime/c/faber_lane_launch.h`).
 //!
 //! Admission is deliberately narrower than ordinary host emission: the kernel body is exactly one
-//! lane loop over a tensor parameter, the kernel cannot fail (fault records are a later protocol),
-//! and the lane body may hold only scalar locals, structured `if`/`while` control flow, stores to
-//! mutable tensor parameters and reads from tensor parameters. Everything else keeps a named
-//! refusal. Lowering emits one context typedef with the tensor handles, one chunk callback that
-//! walks its lane range in row-major order and logs element stores, and a launch call in the
-//! kernel's own C function. Reads stay on the untouched storage, which is the launch-start
-//! snapshot, because nothing publishes until after the join.
+//! lane loop over a tensor parameter, and the lane body may hold only scalar locals, structured
+//! `if`/`while` control flow, stores to mutable tensor parameters, reads from tensor parameters,
+//! static-text throws, and calls to verified scalar helpers. Everything else keeps a named refusal.
+//! Lowering emits one context typedef with the tensor handles, one chunk callback that walks its lane
+//! range in row-major order and logs element stores, and a launch call in the kernel's own C
+//! function. Reads stay on the untouched storage, which is the launch-start snapshot, because
+//! nothing publishes until after the join.
 
 use crate::error::{not_yet, unsupported};
 use crate::helpers::Helper;
@@ -32,8 +32,10 @@ pub(crate) const GRID_PLAN_REFUSAL: &str =
 
 /// Named refusal: statements around the lane loop change what a launch would have to order.
 pub(crate) const LANE_STATEMENTS_REFUSAL: &str = "lane kernel statements around the lane loop";
-/// Named refusal: faults are a later launch protocol.
+/// Named refusal: a lane fault needs a failable kernel channel.
 pub(crate) const LANE_FAULT_REFUSAL: &str = "lane kernel fault channel";
+/// Named refusal: a lane fault payload must not allocate in the chunk callback.
+pub(crate) const LANE_FAULT_ALLOCATION_REFUSAL: &str = "lane kernel fault payload allocation";
 /// Named refusal: a lane body that allocates cannot run inside a launch chunk.
 pub(crate) const LANE_ALLOCATION_REFUSAL: &str = "lane kernel allocation";
 /// Named refusal: a scan needs cross-lane ordering the chunk pool does not carry yet.
@@ -149,6 +151,10 @@ struct LaneFacts<'a> {
     types: TypeView<'a>,
     /// Every tensor parameter, with whether the launch may write it.
     tensor_params: FxHashMap<DefId, bool>,
+    /// Scalar kernel helpers available to direct calls from this lane body; value says failable.
+    scalar_helpers: FxHashMap<DefId, bool>,
+    /// Whether this lane kernel can deliver a fault to its caller.
+    failable: bool,
     declared: FxHashSet<DefId>,
     local_types: Vec<radix_types::TypeId>,
     coordinate_depth: usize,
@@ -297,8 +303,40 @@ impl HirVisitor for LaneFacts<'_> {
                 self.refuse(LANE_SCAN_REFUSAL);
                 return;
             }
-            E::Throw(_)
-            | E::Handled { .. }
+            E::Throw(payload) => {
+                if !self.failable {
+                    self.refuse(LANE_THROW_REFUSAL);
+                    return;
+                }
+                if !matches!(&payload.kind, E::Literal(HirLiteral::String(_))) {
+                    self.refuse(LANE_FAULT_ALLOCATION_REFUSAL);
+                    return;
+                }
+                return;
+            }
+            E::Call(callee, type_args, args, arm) => {
+                let E::Path(def_id) = &callee.kind else {
+                    self.refuse(LANE_CALL_REFUSAL);
+                    return;
+                };
+                let Some(failable) = self.scalar_helpers.get(def_id).copied() else {
+                    self.refuse(LANE_CALL_REFUSAL);
+                    return;
+                };
+                if !type_args.is_empty() || arm.is_some() {
+                    self.refuse(LANE_CALL_REFUSAL);
+                    return;
+                }
+                if failable && !self.failable {
+                    self.refuse(LANE_FAULT_REFUSAL);
+                    return;
+                }
+                for arg in args {
+                    self.visit_expr(&arg.expr);
+                }
+                return;
+            }
+            E::Handled { .. }
             | E::Trap(_)
             | E::CallDefault { .. }
             | E::Panic(_)
@@ -306,7 +344,7 @@ impl HirVisitor for LaneFacts<'_> {
                 self.refuse(LANE_THROW_REFUSAL);
                 return;
             }
-            E::Call(..) | E::MethodCall(..) => {
+            E::MethodCall(..) => {
                 self.refuse(LANE_CALL_REFUSAL);
                 return;
             }
@@ -362,17 +400,171 @@ impl HirVisitor for LaneFacts<'_> {
     }
 }
 
+/// Facts that keep a scalar helper safe to call from a chunk callback.
+struct ScalarHelperFacts<'a> {
+    types: TypeView<'a>,
+    reason: Option<&'static str>,
+    local_types: Vec<radix_types::TypeId>,
+}
+
+impl HirVisitor for ScalarHelperFacts<'_> {
+    fn visit_local(&mut self, local: &HirLocal) {
+        if self.reason.is_some() {
+            return;
+        }
+        match local
+            .ty
+            .or_else(|| local.init.as_ref().and_then(|init| init.ty))
+        {
+            Some(ty) => self.local_types.push(ty),
+            None => self.reason = Some(LANE_LOCAL_REFUSAL),
+        }
+        walk_local(self, local);
+    }
+
+    fn visit_stmt(&mut self, statement: &HirStatement) {
+        if self.reason.is_some() {
+            return;
+        }
+        if matches!(
+            statement.kind,
+            HirStatementKind::ReddeFilum(_)
+                | HirStatementKind::Custodi(_)
+                | HirStatementKind::Rumpe
+                | HirStatementKind::Perge
+        ) {
+            self.reason = Some(LANE_RETURN_REFUSAL);
+            return;
+        }
+        walk_stmt(self, statement);
+    }
+
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        use HirExpressionKind as E;
+        if self.reason.is_some() {
+            return;
+        }
+        match &expr.kind {
+            E::Path(_)
+            | E::Literal(
+                HirLiteral::Int(_)
+                | HirLiteral::Float(_)
+                | HirLiteral::FloatText { .. }
+                | HirLiteral::Bool(_)
+                | HirLiteral::String(_),
+            ) => {}
+            E::Binary(..) | E::Unary(..) => {
+                if !expr
+                    .ty
+                    .map(|ty| classify(self.types, ty).is_ok_and(scalar_carrier))
+                    .unwrap_or(false)
+                {
+                    self.reason = Some(LANE_BODY_REFUSAL);
+                    return;
+                }
+            }
+            E::Block(_) | E::Dum(..) | E::Loop(_) => {}
+            E::Si {
+                then_catch: None, ..
+            } => {}
+            E::Throw(payload) => {
+                if !matches!(&payload.kind, E::Literal(HirLiteral::String(_))) {
+                    self.reason = Some(LANE_FAULT_ALLOCATION_REFUSAL);
+                    return;
+                }
+            }
+            E::Conversio { .. } => {
+                if !expr
+                    .ty
+                    .map(|ty| classify(self.types, ty).is_ok_and(scalar_carrier))
+                    .unwrap_or(false)
+                {
+                    self.reason = Some(LANE_ALLOCATION_REFUSAL);
+                    return;
+                }
+            }
+            E::Widen { .. } | E::Verte { .. } => {}
+            E::Scan { .. } => {
+                self.reason = Some(LANE_SCAN_REFUSAL);
+                return;
+            }
+            E::Itera { .. }
+            | E::IteraRange { .. }
+            | E::IteraLockstep { .. }
+            | E::Reduction { .. } => {
+                self.reason = Some(LANE_NESTED_LOOP_REFUSAL);
+                return;
+            }
+            E::Array(_)
+            | E::Tuple(..)
+            | E::Struct(..)
+            | E::Vacua
+            | E::Scriptum(..)
+            | E::Scribe(..)
+            | E::Clausura(..) => {
+                self.reason = Some(LANE_ALLOCATION_REFUSAL);
+                return;
+            }
+            E::Call(..) | E::MethodCall(..) => {
+                self.reason = Some(LANE_CALL_REFUSAL);
+                return;
+            }
+            _ => {
+                self.reason = Some(LANE_BODY_REFUSAL);
+                return;
+            }
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Whether a kernel function is safe to lower as an ordinary scalar helper function.
+pub(crate) fn scalar_helper_plan(
+    emitter: &Emitter,
+    function: &HirFunction,
+) -> Result<bool, CodegenError> {
+    if !function.is_kernel || !function.type_params.is_empty() || function.body.is_none() {
+        return Ok(false);
+    }
+    for param in &function.params {
+        if classify_ref(emitter.type_view(), param.ty)?.is_some()
+            || !scalar_carrier(classify(emitter.type_view(), param.ty)?)
+        {
+            return Ok(false);
+        }
+    }
+    if let Some(ret_ty) = function.ret_ty
+        && crate::ty::returns(emitter.type_view(), ret_ty)?.is_some_and(|ret| !scalar_carrier(ret))
+    {
+        return Ok(false);
+    }
+    let mut facts = ScalarHelperFacts {
+        types: emitter.type_view(),
+        reason: None,
+        local_types: Vec::new(),
+    };
+    if let Some(body) = &function.body {
+        facts.visit_block(body);
+    }
+    if facts.reason.is_some() {
+        return Ok(false);
+    }
+    for ty in facts.local_types {
+        if !scalar_carrier(classify(emitter.type_view(), ty)?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Work out the lane-launch plan for one kernel: the body must be exactly one lane loop over
-/// a tensor parameter, the kernel cannot fail, the launch carries no result, and every
-/// parameter must be a tensor or a by-value scalar. Each refusal keeps a named reason.
+/// a tensor parameter, the launch carries no result, and every parameter must be a tensor or a
+/// by-value scalar. Each refusal keeps a named reason.
 pub(crate) fn lane_launch_plan(
     emitter: &Emitter,
     function: &HirFunction,
 ) -> Result<Result<(), &'static str>, CodegenError> {
     let shape = lane_shape(function).map_err(|reason| not_yet(reason))?;
-    if function.err_ty.is_some() {
-        return Ok(Err(LANE_FAULT_REFUSAL));
-    }
     let Some(ret_ty) = function.ret_ty else {
         return Ok(Err(GRID_PLAN_REFUSAL));
     };
@@ -413,7 +605,7 @@ pub(crate) fn lane_launch_plan(
     // The source may be a mutable parameter; its lane reads stay on the launch-start
     // snapshot, so admission needs no ordering beyond the write-independence rule.
     Ok(emitter
-        .lane_body_refusal(&shape, &tensors, &writable)?
+        .lane_body_refusal(&shape, &tensors, &writable, function.err_ty.is_some())?
         .map_or(Ok(()), Err))
 }
 
@@ -425,6 +617,7 @@ impl Emitter<'_> {
         shape: &LaneShape<'_>,
         tensors: &FxHashSet<DefId>,
         writable: &FxHashSet<DefId>,
+        failable: bool,
     ) -> Result<Option<&'static str>, CodegenError> {
         let mut facts = LaneFacts {
             types: self.type_view(),
@@ -432,6 +625,8 @@ impl Emitter<'_> {
                 .iter()
                 .map(|id| (*id, writable.contains(id)))
                 .collect(),
+            scalar_helpers: self.scalar_helpers.clone(),
+            failable,
             declared: FxHashSet::default(),
             local_types: Vec::new(),
             coordinate_depth: 0,
@@ -479,6 +674,11 @@ impl Emitter<'_> {
         // writes name their mutable destination by launch-local ordinal, counting from 0.
         let mut context_decl = format!("typedef struct {context_name} {{\n");
         let mut initializers = Vec::new();
+        // Helper signatures keep the program-wide arena ABI inside this separate callback.
+        if self.arena {
+            context_decl.push_str("    faber_arena *arena;\n");
+            initializers.push("faber_a".to_owned());
+        }
         let mut writes: Vec<(DefId, u32)> = Vec::new();
         let mut next_ordinal = 0u32;
         for param in &function.params {
@@ -526,8 +726,14 @@ impl Emitter<'_> {
         let outer_loops = std::mem::take(&mut self.loops);
         let outer_depth = std::mem::take(&mut self.depth);
         let outer_exits = std::mem::take(&mut self.fac_exits);
+        let lane_fault_class = function
+            .err_ty
+            .map(|ty| classify(self.type_view(), ty))
+            .transpose()?;
         let outer_lane_log = self.lane_store_log.take();
+        let outer_lane_fault_class = self.lane_fault_class.take();
         self.lane_store_log = Some(writes.iter().copied().collect());
+        self.lane_fault_class = lane_fault_class;
         // Module constants stay readable inside the callback.
         for (def_id, local) in &outer_locals {
             if local.name.starts_with("k_") {
@@ -557,8 +763,13 @@ impl Emitter<'_> {
             );
         }
 
+        let arena = if self.arena {
+            "    faber_arena *faber_a = ctx->arena;\n"
+        } else {
+            ""
+        };
         let mut helper = format!(
-            "static int {chunk_name}(void *opaque, size_t lo, size_t hi, faber_lane_log *log, size_t *fault_lane, void **fault_error) {{\n    const {context_name} *ctx = opaque;\n    (void)ctx;\n    (void)fault_lane;\n    (void)fault_error;\n"
+            "static int {chunk_name}(void *opaque, size_t lo, size_t hi, faber_lane_log *log, size_t *fault_lane, void **fault_error) {{\n    const {context_name} *ctx = opaque;\n    (void)ctx;\n    (void)fault_lane;\n    (void)fault_error;\n{arena}"
         );
         if writes.is_empty() {
             helper.push_str("    (void)log;\n");
@@ -645,6 +856,7 @@ impl Emitter<'_> {
         self.depth = outer_depth;
         self.fac_exits = outer_exits;
         self.lane_store_log = outer_lane_log;
+        self.lane_fault_class = outer_lane_fault_class;
         result?;
         self.depth = 2;
         self.line(&mut helper, "}");
@@ -667,12 +879,19 @@ impl Emitter<'_> {
         self.line(out, &format!("size_t {fault_lane};"));
         self.line(out, &format!("void *{fault_error};"));
         if writes.is_empty() {
-            self.line(
-                out,
-                &format!(
-                    "(void)faber_lane_launch(faber_tensor_{marker}_length({ctx_local}.{source_field}), faber_generated_worker_count(), &{ctx_local}, {chunk_name}, NULL, 0, &{fault_lane}, &{fault_error});"
-                ),
+            let launch = format!(
+                "faber_lane_launch(faber_tensor_{marker}_length({ctx_local}.{source_field}), faber_generated_worker_count(), &{ctx_local}, {chunk_name}, NULL, 0, &{fault_lane}, &{fault_error})"
             );
+            if function.err_ty.is_some() {
+                self.line(
+                    out,
+                    &format!(
+                        "if ({launch} != 0) {{ *faber_e = (faber_chan){{true, (const void *){fault_error}}}; goto faber_fail; }}"
+                    ),
+                );
+            } else {
+                self.line(out, &format!("(void){launch};"));
+            }
         } else {
             let buffers: Vec<String> = writes
                 .iter()
@@ -685,13 +904,20 @@ impl Emitter<'_> {
                     buffers.join(", ")
                 ),
             );
-            self.line(
-                out,
-                &format!(
-                    "(void)faber_lane_launch(faber_tensor_{marker}_length({ctx_local}.{source_field}), faber_generated_worker_count(), &{ctx_local}, {chunk_name}, faber_lane_buffers_{id}, {}, &{fault_lane}, &{fault_error});",
-                    writes.len()
-                ),
+            let launch = format!(
+                "faber_lane_launch(faber_tensor_{marker}_length({ctx_local}.{source_field}), faber_generated_worker_count(), &{ctx_local}, {chunk_name}, faber_lane_buffers_{id}, {}, &{fault_lane}, &{fault_error})",
+                writes.len()
             );
+            if function.err_ty.is_some() {
+                self.line(
+                    out,
+                    &format!(
+                        "if ({launch} != 0) {{ *faber_e = (faber_chan){{true, (const void *){fault_error}}}; goto faber_fail; }}"
+                    ),
+                );
+            } else {
+                self.line(out, &format!("(void){launch};"));
+            }
         }
         Ok(())
     }

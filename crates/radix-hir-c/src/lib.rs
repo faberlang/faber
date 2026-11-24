@@ -678,6 +678,7 @@ impl CCodegen<'_> {
             items_scope: Namer::program_scope(),
             locals: FxHashMap::default(),
             functions: FxHashMap::default(),
+            scalar_helpers: FxHashMap::default(),
             generator_functions: hir
                 .items
                 .iter()
@@ -702,6 +703,7 @@ impl CCodegen<'_> {
             grid_reduction_seq: 0,
             lane_kernel_seq: 0,
             lane_store_log: None,
+            lane_fault_class: None,
             lane_kernel_helpers: Vec::new(),
             arena,
             genera: FxHashMap::default(),
@@ -788,6 +790,8 @@ pub(crate) struct Emitter<'a> {
     locals: FxHashMap<DefId, Local>,
     /// All accepted same-module signatures, collected before constants and bodies are emitted.
     functions: FxHashMap<DefId, Function>,
+    /// Verified scalar helper kernels, with whether each has a failure channel.
+    scalar_helpers: FxHashMap<DefId, bool>,
     /// Same-module generator function identities, collected before signatures for body checks.
     generator_functions: FxHashSet<DefId>,
     /// Functions and methods some written call reaches; the rest are marked
@@ -832,6 +836,8 @@ pub(crate) struct Emitter<'a> {
     /// launch writes, each with its launch-local buffer ordinal. `None` outside one, so a
     /// nested function body never inherits the launch protocol.
     lane_store_log: Option<FxHashMap<DefId, u32>>,
+    /// Error carrier expected by a lane callback while its body is emitted.
+    lane_fault_class: Option<Ty>,
     /// Translation-unit-unique names for synthesized lane-kernel callbacks.
     lane_kernel_seq: u32,
     /// The concrete fixed-lane vector struct families reached by signatures and expressions.

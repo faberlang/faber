@@ -661,6 +661,15 @@ impl Emitter<'_> {
     pub(crate) fn items(&mut self, hir: &HirModule) -> Result<Items, CodegenError> {
         let mut references = FunctionReferences::default();
         references.visit_program(hir);
+        self.scalar_helpers.clear();
+        for item in &hir.items {
+            if let HirItemKind::Function(function) = &item.kind
+                && crate::lane_kernel::scalar_helper_plan(self, function)?
+            {
+                self.scalar_helpers
+                    .insert(item.def_id, function.err_ty.is_some());
+            }
+        }
         let mut order = Vec::new();
         for item in &hir.items {
             match &item.kind {
@@ -1104,7 +1113,9 @@ impl Emitter<'_> {
             return Err(not_yet("device function"));
         }
         match crate::grid::classify_kernel(self, function)? {
-            crate::grid::KernelPlan::GridReduction | crate::grid::KernelPlan::LaneLaunch => {}
+            crate::grid::KernelPlan::GridReduction
+            | crate::grid::KernelPlan::LaneLaunch
+            | crate::grid::KernelPlan::ScalarHelper => {}
             crate::grid::KernelPlan::Refused(reason) => return Err(not_yet(reason)),
         };
         let err = if let Some(err_ty) = function.err_ty {

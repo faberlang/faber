@@ -697,7 +697,8 @@ impl Emitter<'_> {
         let function_error = self
             .current
             .and_then(|def_id| self.functions.get(&def_id))
-            .and_then(|function| function.err);
+            .and_then(|function| function.err)
+            .or(self.lane_fault_class);
         let error_class = channel
             .as_ref()
             .and_then(|channel| self.channel_types.get(channel).copied())
@@ -713,6 +714,16 @@ impl Emitter<'_> {
         };
         if error_class.is_some_and(|class| value.value != Value::from(class)) {
             return Err(unsupported("error payload stored without a store check"));
+        }
+        if self.lane_store_log.is_some() {
+            self.line(
+                out,
+                &format!(
+                    "*fault_lane = linear; *fault_error = (void *)({}); return 1;",
+                    value.text
+                ),
+            );
+            return Ok(());
         }
         if let Some(channel) = channel {
             self.channel_handlers.insert(channel.clone());

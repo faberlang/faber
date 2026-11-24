@@ -1,19 +1,65 @@
 //! C emission and execution proofs for lane kernels on the pthread chunk pool.
 //!
-//! The case programs are copied from
-//! `corpus/behavior/kernel-launch/disjoint-writes-stay-byte-identical-at-every-worker-count`
-//! and `corpus/behavior/kernel-launch/two-mut-outputs-are-written-independently`. Corpus files
-//! carry TOML front matter, so their text is inlined here and the exact corpus stdout is
-//! asserted at fixed worker counts 1, 2 and 7. Refusal tests pin the named not-yet reasons
-//! by diagnostic identity.
+//! The case programs are copied from the kernel-launch corpus. Corpus files carry TOML front
+//! matter, so their text is inlined here and the exact corpus stdout is asserted at fixed worker
+//! counts 1, 2 and 7. Refusal tests pin the named not-yet reasons by diagnostic identity.
 
 use crate::lane_kernel::{
-    LANE_ALLOCATION_REFUSAL, LANE_FAULT_REFUSAL, LANE_NESTED_LOOP_REFUSAL, LANE_STATEMENTS_REFUSAL,
-    LANE_WINDOW_REFUSAL,
+    LANE_ALLOCATION_REFUSAL, LANE_FAULT_ALLOCATION_REFUSAL, LANE_NESTED_LOOP_REFUSAL,
+    LANE_STATEMENTS_REFUSAL, LANE_WINDOW_REFUSAL,
 };
-use crate::test_support::{emitted, rejected, run_c_with_worker_count};
+use crate::test_support::{emitted, inline, program, rejected, run_c_with_worker_count};
 use radix_codegen_shared::HostWorkerCount;
 use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT_STRICT_COMPILE: AtomicUsize = AtomicUsize::new(0);
+
+/// Compile generated C under the strict warning set of the repo's C build recipe
+/// (`-Wall -Wextra -Werror -Wno-unused-variable`), asserting it builds.
+///
+/// The shared unit harness compiles with plain `-std=gnu11`, which leaves an
+/// unused parameter a non-fatal warning, so only this mirror of the corpus
+/// recipe's flags turns a dropped `(void)` mark into a failure.
+fn strict_compile_succeeds(name: &str, code: &str) {
+    let sequence = NEXT_STRICT_COMPILE.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!(
+        "radix-hir-c-strict-{}-{sequence}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).expect("create strict-compile directory");
+    let source = directory.join("main.c");
+    let artifact = directory.join("main");
+    std::fs::write(&source, code).expect("write strict-compile source");
+    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/c");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let build = Command::new(compiler)
+        .args([
+            "-std=c11",
+            "-pedantic",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-variable",
+            "-pthread",
+        ])
+        .arg("-I")
+        .arg(&runtime)
+        .arg(&source)
+        .arg("-lm")
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .expect("run C compiler for strict compile");
+    let stderr = String::from_utf8_lossy(&build.stderr).into_owned();
+    let _ = std::fs::remove_dir_all(&directory);
+    assert!(
+        build.status.success(),
+        "strict compilation of {name} failed:\n{stderr}"
+    );
+}
 
 fn workers(count: u32) -> HostWorkerCount {
     HostWorkerCount::Fixed(NonZeroU32::new(count).expect("positive worker count"))
@@ -100,6 +146,34 @@ fn two_mut_outputs_are_written_independently_at_fixed_1_2_and_7() {
 }
 
 #[test]
+fn non_failing_lane_kernels_compile_under_strict_warnings() {
+    // A lane kernel that cannot fail never writes `fault_lane`/`fault_error`;
+    // the callback must still mark those parameters used or the recipe's
+    // `-Wextra -Werror` rejects the unused parameters.
+    strict_compile_succeeds("scatter", &program("scatter.fab", &inline(SCATTER)));
+    strict_compile_succeeds("split", &program("split.fab", &inline(SPLIT)));
+    // A failable lane kernel writes the fault stores; the `(void)` marks must
+    // not disturb that path either.
+    let thrower = r#"
+@ public
+kernel thrower(tensor<i32, [8]> src, mut tensor<i32, [8]> out) → void ⇥ string {
+    for from src at [i] thread lane let v {
+        out[[i]] ← v
+        if i ≡ 3 { throw "strict" }
+    }
+}
+main {
+    mut tensor<i32, [8]> src ← ti32[8] {}
+    mut tensor<i32, [8]> out ← ti32[8] {}
+    for range 0 ‥ 8 let i { src[[i]] ← i }
+    do all { thrower(src, mut out) }
+    catch err { print err }
+}
+"#;
+    strict_compile_succeeds("thrower", &program("thrower.fab", &inline(thrower)));
+}
+
+#[test]
 fn a_lane_writing_kernel_is_a_positive_run_at_fixed_1_2_and_7() {
     // The lane-writing kernel the grid slice refused now runs on the chunk pool.
     let source = r#"
@@ -125,6 +199,136 @@ main {
             "lane writes with {count} workers"
         );
     }
+}
+
+#[test]
+fn lowest_lane_fault_commits_only_the_prefix_at_fixed_1_2_and_7() {
+    let source = r#"
+@ public
+kernel thrower(tensor<i32, [64]> src, mut tensor<i32, [64]> out) → void ⇥ string {
+    for from src at [i] thread lane let v {
+        out[[i]] ← v
+        if i ≡ 51 { throw "site at lane 51" }
+        if i ≡ 37 { throw "site at lane 37" }
+        if i ≡ 52 { throw "site at lane 52" }
+    }
+}
+main {
+    mut tensor<i32, [64]> src ← ti32[64] {}
+    mut tensor<i32, [64]> out ← ti32[64] {}
+    for range 0 ‥ 64 let i { src[[i]] ← (i + 1) * 10 }
+    do all { thrower(src, mut out) }
+    catch err { print err }
+    print out[[0]]
+    print out[[36]]
+    print out[[37]]
+    print out[[38]]
+    print out[[63]]
+}
+"#;
+    for count in [1, 2, 7] {
+        assert_eq!(
+            run_c_with_worker_count(source, workers(count)),
+            "site at lane 37\n10\n370\n380\n0\n0\n",
+            "lowest-lane fault with {count} workers"
+        );
+    }
+}
+
+#[test]
+fn a_lane_fault_reaches_the_next_host_read_and_handler() {
+    let source = r#"
+@ public
+kernel thrower(tensor<i32, [32]> src, mut tensor<i32, [32]> out) → void ⇥ string {
+    for from src at [i] thread lane let v {
+        out[[i]] ← v
+        if i ≡ 8 { throw "fault at lane 8" }
+    }
+}
+main {
+    mut tensor<i32, [32]> src ← ti32[32] {}
+    mut tensor<i32, [32]> out ← ti32[32] {}
+    for range 0 ‥ 32 let i { src[[i]] ← i + 1 }
+    do all {
+        thrower(src, mut out)
+        print out[[0]]
+        print "read returned"
+    }
+    catch err { print err }
+    print out[[0]]
+}
+"#;
+    for count in [1, 2, 7] {
+        assert_eq!(
+            run_c_with_worker_count(source, workers(count)),
+            "fault at lane 8\n1\n",
+            "host read after fault with {count} workers"
+        );
+    }
+}
+
+#[test]
+fn failable_scalar_helper_preserves_the_first_site_at_fixed_1_2_and_7() {
+    let source = r#"
+@ public
+kernel guard(f32 v) → f32 ⇥ string {
+    if v + 2.5 ≺ 0.0 { throw "first site: very negative lane" }
+    if v ≺ 0.0 { throw "second site: negative lane" }
+    return v * 2.0
+}
+@ public
+kernel scale(tensor<f32, [32]> src, mut tensor<f32, [32]> dst) → void ⇥ string {
+    for from src at [k] thread lane let v { dst[[k]] ← guard(v) }
+}
+main {
+    let string note ← "main"
+    let string suffix ← " allocation"
+    let string combined ← note + suffix
+    mut tensor<f32, [32]> both ← tf32[32] {}
+    mut tensor<f32, [32]> late ← tf32[32] {}
+    for range 0 ‥ 32 let k {
+        both[[k]] ← (k + 1) ↦ f32
+        late[[k]] ← (k + 1) ↦ f32
+    }
+    both[[5]] ← -3.0
+    late[[5]] ← -1.0
+    mut tensor<f32, [32]> both_out ← tf32[32] {}
+    mut tensor<f32, [32]> late_out ← tf32[32] {}
+    do all { scale(both, mut both_out) }
+    catch err { print err }
+    print both_out[[4]]
+    print both_out[[5]]
+    do all { scale(late, mut late_out) }
+    catch err { print err }
+    print late_out[[4]]
+    print late_out[[5]]
+}
+"#;
+    for count in [1, 2, 7] {
+        assert_eq!(
+            run_c_with_worker_count(source, workers(count)),
+            "first site: very negative lane\n10.0\n0.0\nsecond site: negative lane\n10.0\n0.0\n",
+            "scalar helper fault order with {count} workers"
+        );
+    }
+}
+
+#[test]
+fn a_dynamic_lane_fault_payload_keeps_the_allocation_refusal() {
+    assert_eq!(
+        rejected(
+            r#"
+kernel throwing(tensor<i32, [4]> src, mut tensor<i32, [4]> out) → void ⇥ string {
+    for from src at [i] thread lane let v {
+        out[[i]] ← v
+        if i ≡ 1 { throw "prefix " + "allocation" }
+    }
+}
+main { }
+"#
+        ),
+        LANE_FAULT_ALLOCATION_REFUSAL
+    );
 }
 
 #[test]
@@ -183,17 +387,6 @@ main { }
 "#
         ),
         LANE_NESTED_LOOP_REFUSAL
-    );
-    assert_eq!(
-        rejected(
-            r#"
-kernel failable(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void ⇥ string {
-    for from src at [i] thread lane let x { out[[i]] ← x }
-}
-main { }
-"#
-        ),
-        LANE_FAULT_REFUSAL
     );
 }
 
