@@ -700,6 +700,7 @@ impl MirLowerer<'_> {
                     lane_role: super::lane_form::LaneFormRole::Call,
                     target: CallableLoweringTarget::Function(&variant),
                     def_id: item.def_id,
+                    kernel_slice_aliases_admitted: false,
                 },
             );
             if !parts.errors.is_empty() {

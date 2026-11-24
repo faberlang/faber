@@ -616,6 +616,12 @@ pub(crate) struct TypeChecker<'a> {
     pub(crate) current_shape_param_call_sources: FxHashMap<Symbol, IndexId>,
     /// Runtime shape relations discovered by typechecking.
     pub(crate) shape_obligations: ShapeObligationTable,
+    /// Kernel-local bindings whose initializer is an admitted tensor range slice.
+    /// A bare use of one has no value; only a proven element access is admitted.
+    pub(crate) kernel_slice_bindings: FxHashSet<DefId>,
+    /// Set while checking the receiver of a bracket access, so a kernel slice
+    /// binding may be named there but nowhere else.
+    pub(crate) allow_kernel_slice_receiver: bool,
     /// Resolved edge-policy callbacks selected by tensor `limes` calls.
     pub(crate) tensor_edge_policies: crate::TensorEdgePolicyTable,
     /// Generic call bindings retained until deferred edge-policy obligations
@@ -1215,6 +1221,8 @@ impl<'a> TypeChecker<'a> {
             trap_error_holes: FxHashSet::default(),
             index_infer,
             shape_witnesses: FxHashMap::default(),
+            kernel_slice_bindings: FxHashSet::default(),
+            allow_kernel_slice_receiver: false,
             static_collection_lengths: FxHashMap::default(),
             coordinate_binder_extents: FxHashMap::default(),
             errored_exprs: FxHashSet::default(),

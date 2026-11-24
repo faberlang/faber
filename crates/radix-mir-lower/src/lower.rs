@@ -1666,6 +1666,9 @@ struct CallableLoweringConfig<'input> {
     lane_role: lane_form::LaneFormRole,
     target: CallableLoweringTarget<'input>,
     def_id: DefId,
+    /// Whether the source body was checked as a declared kernel entry. Inferred variants may
+    /// carry a kernel MIR role without having been checked under that admission context.
+    kernel_slice_aliases_admitted: bool,
 }
 
 /// Source body and receiver metadata needed to share free-function and method construction.
@@ -1971,7 +1974,15 @@ impl<'a> MirLowerer<'a> {
             returned_grid_reduction,
         } = self.lower_callable_body(
             body_ctx,
-            &CallableLoweringConfig { error_ty, parent_function_id, device_role, lane_role, target, def_id },
+            &CallableLoweringConfig {
+                error_ty,
+                parent_function_id,
+                device_role,
+                lane_role,
+                target,
+                def_id,
+                kernel_slice_aliases_admitted: function.is_kernel,
+            },
         );
         // A launched body whose grid result is a whole-grid reduction needs a second, sequential
         // lowering for any device caller, because the grid does not compose into another kernel's
@@ -2090,6 +2101,7 @@ impl<'a> MirLowerer<'a> {
             shader_stage,
         );
         builder.air_coordinates = self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic::RadixLane::Air);
+        builder.kernel_slice_aliases_admitted = config.kernel_slice_aliases_admitted;
         builder.function_shape_relations = function_shape_relations;
         builder.formal_parameter_offset = formal_parameter_offset;
         builder.size_params = size_param_names(&callable.type_params);
@@ -2895,6 +2907,9 @@ pub struct FunctionBuilder<'a> {
     /// Definition-to-local bindings established by declaration/parameter lowering. Entries may
     /// refer to deferred, uninitialized storage and are not a definite-assignment proof.
     pub bindings: FxHashMap<DefId, LocalBinding>,
+    /// Kernel-local tensor range slices, keyed by binding. A slice is an alias:
+    /// it has no local storage, and an access composes into its base's address.
+    device_slice_views: FxHashMap<DefId, place::DeviceSliceView>,
     /// While lowering `casu A aut B`, every alternative binds the same `DefId`s: payload bindings
     /// reuse the local an earlier alternative made.
     shared_pattern_bindings: bool,
@@ -2981,6 +2996,8 @@ pub struct FunctionBuilder<'a> {
     bound_methods: FxHashMap<(Symbol, Symbol), DefId>,
     parent_function_id: MirFunctionId,
     device_role: Option<MirDeviceRole>,
+    /// The checker admitted kernel slice aliases only for source bodies with this entry context.
+    kernel_slice_aliases_admitted: bool,
     /// AIR's shape-derived coordinate carrier takes precedence over the portable kernel carrier, as
     /// it does during semantic checking.
     air_coordinates: bool,
@@ -3025,6 +3042,7 @@ impl<'a> FunctionBuilder<'a> {
             error_ty,
             context,
             bindings: FxHashMap::default(),
+            device_slice_views: FxHashMap::default(),
             shared_pattern_bindings: false,
             params: Vec::new(),
             locals: Vec::new(),
@@ -3065,6 +3083,7 @@ impl<'a> FunctionBuilder<'a> {
             bound_methods: FxHashMap::default(),
             parent_function_id,
             device_role,
+            kernel_slice_aliases_admitted: false,
             air_coordinates: false,
             shader_stage,
             copy_param_entries: Vec::new(),
@@ -3081,6 +3100,16 @@ impl<'a> FunctionBuilder<'a> {
     /// route does not ask for host kernel lowering.
     fn is_device_lowering(&self) -> bool {
         self.device_role.is_some() && self.context.kernel_lowering == KernelLowering::Device
+    }
+
+    /// Whether this body is a kernel entry lowered in device-translatable form.
+    ///
+    /// The checker admits kernel range slices only in a kernel entry (`current_nucleum_entry`), so
+    /// lowering records and composes them only there. A device helper refuses a slice as a value,
+    /// matching the checker's refusal outside an entry rather than turning it into an unchecked
+    /// alias.
+    fn is_device_kernel_entry_lowering(&self) -> bool {
+        self.kernel_slice_aliases_admitted && self.is_device_lowering()
     }
 
     /// Whether the route lowers kernels as ordinary host functions. Unlike `is_device_lowering`,

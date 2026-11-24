@@ -1199,7 +1199,14 @@ impl TypeChecker<'_> {
     /// and kernel-index checks; specialized routes return through their own
     /// helpers. A static bounds error need not replace the element result type.
     pub fn check_index(&mut self, object: &mut HirExpression, index: &mut HirExpression) -> TypeId {
+        let slice_receiver = matches!(
+            &object.kind,
+            HirExpressionKind::Path(def_id) if self.kernel_slice_bindings.contains(def_id)
+        );
+        let previous_slice_receiver = self.allow_kernel_slice_receiver;
+        self.allow_kernel_slice_receiver = slice_receiver;
         let obj_ty = self.check_expr(object);
+        self.allow_kernel_slice_receiver = previous_slice_receiver;
         if self
             .tensor_edge_policies
             .shifted_expressions
@@ -1395,12 +1402,20 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         // `p.xs[0] ← …` writes through the field `xs`.
         self.place_write = matches!(object.kind, HirExpressionKind::Field(..));
+        let slice_receiver = matches!(
+            &object.kind,
+            HirExpressionKind::Path(def_id) if self.kernel_slice_bindings.contains(def_id)
+        );
+        let previous_slice_receiver = self.allow_kernel_slice_receiver;
+        self.allow_kernel_slice_receiver = slice_receiver;
         let obj_ty = self.check_expr(object);
+        self.allow_kernel_slice_receiver = previous_slice_receiver;
         self.place_write = false;
         let idx_ty = match self.check_tuple_key_bracket(obj_ty, index) {
             Some(ty) => ty,
             None => self.check_expr_allowing_direct_intervallum_step(index),
         };
+        super::tensor_index::check_kernel_slice_access(self, object, index);
         // The access marker (`copy`, `own`, ...) is a binding fact: peel it so
         // a marked tensor takes the same element write as an unmarked one.
         let resolved = self
@@ -1706,6 +1721,16 @@ impl TypeChecker<'_> {
     /// cannot bypass a function's gate. This method does not annotate a path node;
     /// expression dispatch owns that.
     pub fn check_path(&mut self, def_id: DefId, span: radix_lexer::Span) -> TypeId {
+        // A kernel range slice is an alias with no value of its own: only the
+        // receiver position of an element access may name it.
+        if self.kernel_slice_bindings.contains(&def_id) && !self.allow_kernel_slice_receiver {
+            self.error_issue_with_args(
+                SemanticErrorKind::TypeMismatch,
+                super::tensor_index::ISSUE_KERNEL_SLICE_UNPROVEN,
+                span,
+                &[("slot", "binding used as a value".to_owned())],
+            );
+        }
         // Any use of an `@ nondum` function — call target or value — is refused.
         if self.report_unavailable_path(def_id, span) {
             return self.error_type;

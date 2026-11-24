@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn inferred_kernel_role_alone_does_not_enable_slice_alias_lowering() {
+    let types = TypeTable::new();
+    let mut builder = FunctionBuilder::new(&types);
+    builder.device_role = Some(MirDeviceRole::Kernel);
+    assert!(!builder.is_device_kernel_entry_lowering());
+
+    builder.kernel_slice_aliases_admitted = true;
+    assert!(builder.is_device_kernel_entry_lowering());
+}
+
+#[test]
 fn only_checker_recorded_access_ids_lower_to_proven_indexes() {
     let mut types = TypeTable::new();
     let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
@@ -333,6 +344,75 @@ fn kernel_slice_with_a_non_literal_start_is_refused_by_name() {
     builder.add_test_binding(DefId(21), MirType::semantic(tensor_ty), false);
     builder.add_test_binding(DefId(23), MirType::semantic(i32_ty), false);
     assert_eq!(builder.lower_device_range_bracket(&base, &inner, &outer, &outer), None);
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value"
+    );
+}
+
+#[test]
+fn fragment_body_range_slice_is_refused_instead_of_becoming_an_alias() {
+    let mut types = TypeTable::new();
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let shape = types.intern_index(IndexExpr::Literal(8));
+    let tensor_ty = types.tensor_with_shape(f32_ty, shape);
+    let span = Span::default();
+    let literal = |id: u32, value: u64| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(value)),
+        ty: Some(i32_ty),
+        span,
+    };
+    let slot = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(literal(4, 0)),
+            end: Box::new(literal(5, 8)),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+        },
+        ty: Some(i32_ty),
+        span,
+    };
+    let inner = HirExpression {
+        id: HirId(6),
+        kind: HirExpressionKind::Array(vec![HirArrayElement::Expr(slot)]),
+        ty: None,
+        span,
+    };
+    let base_def = DefId(21);
+    let base = HirExpression { id: HirId(7), kind: HirExpressionKind::Path(base_def), ty: Some(tensor_ty), span };
+    let init = HirExpression {
+        id: HirId(8),
+        kind: HirExpressionKind::Index(Box::new(base), Box::new(inner)),
+        ty: Some(tensor_ty),
+        span,
+    };
+    let local_def = DefId(22);
+    let local = HirLocal {
+        def_id: local_def,
+        name: radix_lexer::Symbol(99),
+        ty: Some(tensor_ty),
+        init: Some(init),
+        mutable: false,
+        is_await: false,
+        runtime_provided: false,
+        await_store: None,
+        size: radix_hir::HirLocalSize::None,
+    };
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.kernel_lowering = KernelLowering::Device;
+    builder.device_role = Some(MirDeviceRole::Fragment);
+    builder.add_test_binding(base_def, MirType::semantic(tensor_ty), false);
+
+    assert!(builder.lower_local(&local, span).is_none());
+    assert!(
+        !builder.device_slice_views.contains_key(&local_def),
+        "a helper body must not record a slice view the checker never admitted"
+    );
     assert_eq!(builder.errors.len(), 1);
     assert_eq!(
         builder.errors[0].issue,

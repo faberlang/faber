@@ -2464,3 +2464,90 @@ main {}
         KernelRequirementFailure::DivideByZeroPossible { .. }
     )));
 }
+
+const KERNEL_SLICE_UNPROVEN: &str = "kernel_slice_unproven";
+
+fn kernel_slice_issues(source: &str) -> usize {
+    let fixture = analyze_en(source);
+    fixture
+        .diagnostics
+        .iter()
+        .filter(|diag| diag.issue() == Some(KERNEL_SLICE_UNPROVEN))
+        .count()
+}
+
+#[test]
+fn kernel_range_slice_bindings_are_admitted_for_proven_accesses() {
+    let source = r"
+@ kernel
+fn pick(tensor<f32, [2, 8]> src, mut tensor<f32, [2]> out) → void {
+    for from out at [i] thread lane let value {
+        let _ row ← src[[i, 0 ‥ 8]]
+        let _ stepped ← src[[i, 1 ‥ 8 step 2]]
+        let vf32[4] v ← [value, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+        let vf32[2] pair ← v[0 ‥ 2]
+        out[[i]] ← row[[0]] + row[[1]] + stepped[[0]] + pair[0]
+    }
+}
+";
+    let fixture = analyze_en(source);
+    assert!(
+        fixture.diagnostics.iter().all(|diag| !diag.is_error()),
+        "{:?}",
+        fixture.diagnostics
+    );
+    assert_eq!(kernel_slice_issues(source), 0);
+}
+
+#[test]
+fn kernel_range_slice_refuses_a_size_generic_base() {
+    let source = r"
+@ kernel
+fn pick<size N>(tensor<f32, [N, 8]> src, mut tensor<f32, [1]> out) → void {
+    let _ row ← src[[0, 0 ‥ 8]]
+    out[[0]] ← row[[0]]
+}
+";
+    assert!(kernel_slice_issues(source) > 0);
+}
+
+#[test]
+fn kernel_range_slice_refuses_an_unproven_access_and_dropped_coordinate() {
+    let access = r"
+@ kernel
+fn pick(tensor<f32, [2, 8]> src, int p, mut tensor<f32, [1]> out) → void {
+    let _ row ← src[[0, 0 ‥ 8]]
+    out[[0]] ← row[[p]]
+}
+";
+    assert!(kernel_slice_issues(access) > 0);
+    let dropped = r"
+@ kernel
+fn pick(tensor<f32, [2, 8]> src, int p, mut tensor<f32, [1]> out) → void {
+    let _ row ← src[[p, 0 ‥ 8]]
+    out[[0]] ← row[[0]]
+}
+";
+    assert!(kernel_slice_issues(dropped) > 0);
+}
+
+#[test]
+fn kernel_range_slice_refuses_helper_use_and_a_mut_binding() {
+    let helper = r"
+fn consume(tensor<f32, [8]> row) → f32 { row[0] }
+@ kernel
+fn pick(tensor<f32, [2, 8]> src, mut tensor<f32, [1]> out) → void {
+    let _ row ← src[[0, 0 ‥ 8]]
+    out[[0]] ← consume(row)
+}
+";
+    assert!(kernel_slice_issues(helper) > 0);
+    let mutable = r"
+@ kernel
+fn pick(tensor<f32, [2, 8]> src, mut tensor<f32, [1]> out) → void {
+    mut _ row ← src[[0, 0 ‥ 8]]
+    out[[0]] ← row[[0]]
+}
+";
+    assert!(kernel_slice_issues(mutable) > 0);
+}

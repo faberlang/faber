@@ -29,6 +29,27 @@
 // parent module provides shared imports for lowering
 use super::*;
 
+/// One axis of a kernel tensor range slice.
+#[derive(Debug, Clone)]
+pub(super) enum SliceAxis {
+    /// An `a ‥ b step s` slot: the outer coordinate `k` maps to `a + k*s`.
+    Kept { start: i64, step: i64 },
+    /// An integer slot: the axis is dropped and contributes this coordinate.
+    Dropped(MirOperand),
+}
+
+/// The base tensor and per-axis composition of one kernel range slice.
+///
+/// A slice binding has no storage of its own; every access through it composes
+/// into `base`'s row-major linear index. `extents` stay the base's own extents.
+#[derive(Debug, Clone)]
+pub(super) struct DeviceSliceView {
+    pub(super) base: MirPlace,
+    pub(super) base_ty: MirType,
+    pub(super) extents: Vec<Option<i64>>,
+    pub(super) axes: Vec<SliceAxis>,
+}
+
 impl FunctionBuilder<'_> {
     /// Lower a field read, preserving a projected place for ordinary record fields.
     ///
@@ -104,8 +125,16 @@ impl FunctionBuilder<'_> {
             .ty
             .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty));
         // A kernel range slice is an alias, not a value: an access whose receiver is such a
-        // bracket (`base[[i, a ‥ b]][[k]]`) composes into `base`'s row-major linear index.
-        if self.is_device_lowering()
+        // binding or bracket (`row[[k]]`, `base[[i, a ‥ b]][[k]]`) composes into the base's
+        // row-major linear index.
+        if self.is_device_kernel_entry_lowering()
+            && let HirExpressionKind::Path(def_id) = &object.kind
+            && self.device_slice_views.contains_key(def_id)
+        {
+            let place = self.lower_device_slice_binding_place(*def_id, index, expr)?;
+            return Some(MirOperand::Place(place));
+        }
+        if self.is_device_kernel_entry_lowering()
             && let Some((base, inner)) = self.device_range_bracket_receiver(object)
         {
             return self.lower_device_range_bracket(base, inner, index, expr);
@@ -451,31 +480,39 @@ impl FunctionBuilder<'_> {
         index: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let (HirExpressionKind::Array(slots), HirExpressionKind::Array(elements)) = (&inner_index.kind, &index.kind)
-        else {
+        let view = self.device_slice_view(base, inner_index, expr.span)?;
+        let place = self.lower_device_slice_place(&view, index, expr)?;
+        Some(MirOperand::Place(place))
+    }
+
+    /// Build the view for a direct `base[[…range…]]` slice expression.
+    ///
+    /// The base must have statically known extents and every slot must state a
+    /// literal kept window or a dropped coordinate. Malformed shapes are refused
+    /// by name as a kernel tensor slice used as a value.
+    fn device_slice_view(
+        &mut self,
+        base: &HirExpression,
+        inner_index: &HirExpression,
+        span: Span,
+    ) -> Option<DeviceSliceView> {
+        let HirExpressionKind::Array(slots) = &inner_index.kind else {
             self.errors
-                .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
+                .push(MirError::unsupported(span, "kernel tensor slice used as a value"));
             return None;
         };
-        let mut elements = elements.iter().map(|element| match element {
-            HirArrayElement::Expr(element) => Some(element),
-            HirArrayElement::Spread(_) | HirArrayElement::Infer(_) => None,
-        });
+        let base_place = self.lower_projectable_place(base)?;
         let Some(extents) = self.device_tensor_extents(base.ty) else {
             self.errors
                 .push(MirError::unsupported(base.span, "kernel tensor slice used as a value"));
             return None;
         };
-        let ty = match elements
-            .clone()
-            .flatten()
-            .next()
-            .and_then(|element| element.ty)
-        {
-            Some(ty) => MirType::semantic(ty),
-            None => MirType::semantic(self.types.primitive(Primitive::Numerus)),
-        };
-        let mut coordinates = Vec::with_capacity(slots.len());
+        if extents.len() != slots.len() {
+            self.errors
+                .push(MirError::unsupported(inner_index.span, "kernel tensor slice used as a value"));
+            return None;
+        }
+        let mut axes = Vec::with_capacity(slots.len());
         for slot in slots {
             let HirArrayElement::Expr(slot) = slot else {
                 self.errors
@@ -492,8 +529,8 @@ impl FunctionBuilder<'_> {
                 };
                 let step = match step.as_deref().map(radix_semantic::passes::const_int_value) {
                     Some(Some(step)) => match i64::try_from(step) {
-                        Ok(step) => step,
-                        Err(_) => {
+                        Ok(step) if step != 0 => step,
+                        _ => {
                             self.errors
                                 .push(MirError::unsupported(slot.span, "kernel tensor slice used as a value"));
                             return None;
@@ -506,27 +543,95 @@ impl FunctionBuilder<'_> {
                     }
                     None => 1,
                 };
-                let Some(Some(element)) = elements.next() else {
-                    self.errors
-                        .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
-                    return None;
-                };
-                let coordinate = self.lower_expr_value(element)?;
-                coordinates.push(self.compose_slice_axis(start, step, coordinate, ty, expr.span)?);
+                axes.push(SliceAxis::Kept { start, step });
             } else {
-                coordinates.push(self.lower_expr_value(slot)?);
+                axes.push(SliceAxis::Dropped(self.lower_expr_value(slot)?));
             }
         }
-        if elements.next().is_some() {
+        let base_ty = match base.ty {
+            Some(ty) => MirType::semantic(ty),
+            None => MirType::semantic(self.types.primitive(Primitive::Numerus)),
+        };
+        Some(DeviceSliceView { base: base_place, base_ty, extents, axes })
+    }
+
+    /// Recognize a kernel-local initializer that is a direct range slice.
+    pub(super) fn device_slice_view_from_init(&mut self, init: &HirExpression) -> Option<DeviceSliceView> {
+        let (base, inner) = self.device_range_bracket_receiver(init)?;
+        self.device_slice_view(base, inner, init.span)
+    }
+
+    /// Lower `row[[k]]` through a recorded slice binding.
+    fn lower_device_slice_binding_place(
+        &mut self,
+        def_id: DefId,
+        index: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirPlace> {
+        let view = self.device_slice_views.get(&def_id)?.clone();
+        self.lower_device_slice_place(&view, index, expr)
+    }
+
+    /// Compose one outer element access through a slice view into the base place.
+    ///
+    /// A kept axis maps to `start + k*step` and a dropped axis contributes its
+    /// recorded operand; the row-major fold uses the base's extents. The access
+    /// result is a `ProvenIndex` on the base, because only proven slices are
+    /// admitted.
+    fn lower_device_slice_place(
+        &mut self,
+        view: &DeviceSliceView,
+        index: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirPlace> {
+        let HirExpressionKind::Array(elements) = &index.kind else {
+            self.errors
+                .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
+            return None;
+        };
+        let kept = view
+            .axes
+            .iter()
+            .filter(|axis| matches!(axis, SliceAxis::Kept { .. }))
+            .count();
+        if elements.len() != kept {
             self.errors
                 .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
             return None;
         }
-        let place = self.lower_projectable_place(base)?;
-        let linear = self.lower_row_major_linear_index_operands(&place, &coordinates, ty, &extents, expr.span)?;
-        let mut place = place;
+        let mut outer = elements.iter().filter_map(|element| match element {
+            HirArrayElement::Expr(element) => Some(element),
+            HirArrayElement::Spread(_) | HirArrayElement::Infer(_) => None,
+        });
+        let ty = match outer.clone().next().and_then(|element| element.ty) {
+            Some(ty) => MirType::semantic(ty),
+            None => view.base_ty.clone(),
+        };
+        let mut coordinates = Vec::with_capacity(view.axes.len());
+        for axis in &view.axes {
+            match axis {
+                SliceAxis::Kept { start, step } => {
+                    let Some(element) = outer.next() else {
+                        self.errors
+                            .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
+                        return None;
+                    };
+                    let coordinate = self.lower_expr_value(element)?;
+                    coordinates.push(self.compose_slice_axis(*start, *step, coordinate, ty.clone(), expr.span)?);
+                }
+                SliceAxis::Dropped(operand) => coordinates.push(operand.clone()),
+            }
+        }
+        if outer.next().is_some() {
+            self.errors
+                .push(MirError::unsupported(index.span, "kernel tensor slice used as a value"));
+            return None;
+        }
+        let linear =
+            self.lower_row_major_linear_index_operands(&view.base, &coordinates, ty, &view.extents, expr.span)?;
+        let mut place = view.base.clone();
         place.projections.push(MirProjection::ProvenIndex(linear));
-        Some(MirOperand::Place(place))
+        Some(place)
     }
 
     /// Emit `start + k*step` for one kept slice axis, dropping `*1` and `+0`.
@@ -1128,6 +1233,17 @@ impl FunctionBuilder<'_> {
                 Some(place)
             }
             HirExpressionKind::Index(object, index) => {
+                if self.is_device_kernel_entry_lowering() {
+                    if let HirExpressionKind::Path(def_id) = &object.kind
+                        && self.device_slice_views.contains_key(def_id)
+                    {
+                        return self.lower_device_slice_binding_place(*def_id, index, expr);
+                    }
+                    if let Some((base, inner)) = self.device_range_bracket_receiver(object) {
+                        let view = self.device_slice_view(base, inner, expr.span)?;
+                        return self.lower_device_slice_place(&view, index, expr);
+                    }
+                }
                 if let Some(result) = self.lower_record_tensor_element_place(object, index, expr) {
                     return result.ok();
                 }

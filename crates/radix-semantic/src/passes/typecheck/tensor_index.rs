@@ -45,6 +45,9 @@ const ISSUE_UNPROVEN_KERNEL_INDEX: &str = "unproven_kernel_index";
 /// Callers attach `index`, `bound`, and zero-based `axis` arguments at the index span.
 pub(super) const ISSUE_PROVABLY_OUT_OF_BOUNDS: &str = "index_provably_out_of_bounds";
 const ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED: &str = "bracket_range_static_bounds_required";
+/// A kernel range slice must be fully proven at compile time; it is an alias,
+/// not a runtime value.
+pub(super) const ISSUE_KERNEL_SLICE_UNPROVEN: &str = "kernel_slice_unproven";
 
 // Shape rules dispatch on canonical intrinsic names, not localized source spellings.
 const TENSOR_FORMA: &str = "forma";
@@ -1261,7 +1264,6 @@ pub(super) fn check_matrix_bracket_slot_list_index(
             },
         );
     }
-
     // The bracket list lowers as a single coordinate list; retain its typed
     // list annotation even though range expressions are handled axis-wise.
     let index_elem = index_elem_ty.unwrap_or_else(|| checker.types.primitive(Primitive::Numerus));
@@ -1482,6 +1484,9 @@ pub(super) fn check_tensor_bracket_slot_list_index(
             },
         );
     }
+    if has_range && checker.current_nucleum_entry {
+        check_kernel_slice_slots(checker, shape, index);
+    }
     // Slot-wise checking bypasses the ordinary array-literal checker, but MIR still
     // consumes this bracket list as one `lista` value. Preserve a list annotation from
     // scalar slots and range endpoints; steps are checked independently above. The
@@ -1502,6 +1507,244 @@ pub(super) fn check_tensor_bracket_slot_list_index(
     // WHY: dynamic range bounds leave the retained axes' extents unknown;
     // preserve the tensor family with a fresh shape hole rather than guessing.
     tensor_with_fresh_shape(checker, elem)
+}
+
+/// Literal bounds of a tensor shape, or `None` when any axis is not literal.
+fn static_shape_bounds(checker: &mut TypeChecker<'_>, shape: IndexId) -> Option<Vec<u64>> {
+    let shape = checker.resolve_index(shape);
+    match checker.types.get_index(shape).clone() {
+        IndexExpr::Literal(value) => Some(vec![value]),
+        IndexExpr::Tuple(dims) => dims
+            .into_iter()
+            .map(|dim| match checker.types.get_index(dim) {
+                IndexExpr::Literal(value) => Some(*value),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    }
+}
+
+/// Whether a bracket index contains a range slot.
+fn index_contains_range(index: &HirExpression) -> bool {
+    match &index.kind {
+        HirExpressionKind::Intervallum { .. } => true,
+        HirExpressionKind::Array(elements) => elements.iter().any(|element| {
+            matches!(
+                element,
+                HirArrayElement::Expr(expr)
+                    if matches!(expr.kind, HirExpressionKind::Intervallum { .. })
+            )
+        }),
+        _ => false,
+    }
+}
+
+/// Whether every component of a bracket index is a compile-time value.
+fn index_is_all_static(checker: &TypeChecker<'_>, index: &HirExpression) -> bool {
+    static_index_values(checker, index).is_some()
+}
+
+/// Whether a kernel range bracket is fully proven: every base axis has a
+/// literal extent, every kept slot has literal bounds and step, and every
+/// dropped slot is a literal or proven against its own axis.
+fn kernel_slice_index_admitted(
+    checker: &mut TypeChecker<'_>,
+    shape: IndexId,
+    index: &HirExpression,
+) -> bool {
+    let HirExpressionKind::Array(slots) = &index.kind else {
+        return false;
+    };
+    let Some(bounds) = static_shape_bounds(checker, shape) else {
+        return false;
+    };
+    if slots.len() != bounds.len() {
+        return false;
+    }
+    let axis_bounds = checker.axis_bounds(shape);
+    for (axis, slot) in slots.iter().enumerate() {
+        let HirArrayElement::Expr(slot) = slot else {
+            return false;
+        };
+        match &slot.kind {
+            HirExpressionKind::Intervallum {
+                start, end, step, ..
+            } => {
+                if static_signed_number_literal(start).is_none()
+                    || static_signed_number_literal(end).is_none()
+                    || step
+                        .as_deref()
+                        .is_some_and(|step| static_signed_number_literal(step).is_none())
+                {
+                    return false;
+                }
+            }
+            _ => {
+                if static_signed_number_literal(slot).is_some() {
+                    continue;
+                }
+                let Some(Some(bound)) = axis_bounds.as_ref().and_then(|bounds| bounds.get(axis))
+                else {
+                    return false;
+                };
+                if !checker.component_proven(slot, bound) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Report the first unproven part of a kernel range bracket.
+fn check_kernel_slice_slots(checker: &mut TypeChecker<'_>, shape: IndexId, index: &HirExpression) {
+    let HirExpressionKind::Array(slots) = &index.kind else {
+        return;
+    };
+    let Some(bounds) = static_shape_bounds(checker, shape) else {
+        checker.error_issue_with_args(
+            SemanticErrorKind::TypeMismatch,
+            ISSUE_KERNEL_SLICE_UNPROVEN,
+            index.span,
+            &[("slot", "base axis".to_owned())],
+        );
+        return;
+    };
+    let axis_bounds = checker.axis_bounds(shape);
+    for (axis, slot) in slots.iter().enumerate() {
+        let HirArrayElement::Expr(slot) = slot else {
+            checker.error_issue_with_args(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_KERNEL_SLICE_UNPROVEN,
+                index.span,
+                &[("slot", format!("slot {axis}"))],
+            );
+            return;
+        };
+        let proven = match &slot.kind {
+            HirExpressionKind::Intervallum {
+                start, end, step, ..
+            } => {
+                static_signed_number_literal(start).is_some()
+                    && static_signed_number_literal(end).is_some()
+                    && step
+                        .as_deref()
+                        .is_none_or(|step| static_signed_number_literal(step).is_some())
+            }
+            _ => {
+                static_signed_number_literal(slot).is_some()
+                    || axis_bounds
+                        .as_ref()
+                        .and_then(|bounds| bounds.get(axis))
+                        .and_then(Option::as_ref)
+                        .is_some_and(|bound| checker.component_proven(slot, bound))
+            }
+        };
+        if !proven {
+            checker.error_issue_with_args(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_KERNEL_SLICE_UNPROVEN,
+                slot.span,
+                &[("slot", format!("slot {axis}"))],
+            );
+            return;
+        }
+    }
+    if slots.len() != bounds.len() {
+        checker.error_issue_with_args(
+            SemanticErrorKind::TypeMismatch,
+            ISSUE_KERNEL_SLICE_UNPROVEN,
+            index.span,
+            &[("slot", "base rank".to_owned())],
+        );
+    }
+}
+
+/// Record a kernel-local binding whose initializer is an admitted tensor range
+/// bracket. A `mut` binding or an unadmitted shape is refused by name.
+pub(super) fn record_kernel_slice_binding(
+    checker: &mut TypeChecker<'_>,
+    def_id: DefId,
+    mutable: bool,
+    init: Option<&HirExpression>,
+) {
+    if !checker.current_nucleum_entry {
+        return;
+    }
+    let Some(init) = init else {
+        return;
+    };
+    let HirExpressionKind::Index(base, index) = &init.kind else {
+        return;
+    };
+    if !index_contains_range(index) {
+        return;
+    }
+    let Some(base_ty) = base.ty else {
+        return;
+    };
+    if !crate::tensor_bracket::is_coordinate_bracket_receiver(checker.types, base_ty) {
+        return;
+    }
+    if mutable {
+        checker.error_issue_with_args(
+            SemanticErrorKind::TypeMismatch,
+            ISSUE_KERNEL_SLICE_UNPROVEN,
+            init.span,
+            &[("slot", "mut binding".to_owned())],
+        );
+        return;
+    }
+    let Some(shape) = tensor_shape_of_type(checker, base_ty) else {
+        return;
+    };
+    if kernel_slice_index_admitted(checker, shape, index) {
+        checker.kernel_slice_bindings.insert(def_id);
+    }
+}
+
+/// The tensor shape of a receiver type after peeling access markers.
+fn tensor_shape_of_type(checker: &mut TypeChecker<'_>, ty: TypeId) -> Option<IndexId> {
+    let resolved = checker.resolve_inferred_type(ty);
+    let (_, payload) = checker.types.peel_access_marker(resolved);
+    match checker.types.get(payload) {
+        Type::Tensor(_, shape) => Some(*shape),
+        _ => None,
+    }
+}
+
+/// Require an access through a kernel slice binding to be a proven element read
+/// or store. Every other use of the binding is refused by name.
+pub(super) fn check_kernel_slice_access(
+    checker: &mut TypeChecker<'_>,
+    object: &HirExpression,
+    index: &HirExpression,
+) {
+    let HirExpressionKind::Path(def_id) = &object.kind else {
+        return;
+    };
+    if !checker.kernel_slice_bindings.contains(def_id) {
+        return;
+    }
+    if index_contains_range(index) {
+        checker.error_issue_with_args(
+            SemanticErrorKind::TypeMismatch,
+            ISSUE_KERNEL_SLICE_UNPROVEN,
+            index.span,
+            &[("slot", "re-slice".to_owned())],
+        );
+        return;
+    }
+    if index_is_all_static(checker, index) || checker.kernel_slice_access_proven(object, index) {
+        return;
+    }
+    checker.error_issue_with_args(
+        SemanticErrorKind::TypeMismatch,
+        ISSUE_KERNEL_SLICE_UNPROVEN,
+        index.span,
+        &[("slot", "access".to_owned())],
+    );
 }
 
 /// Check a direct rank-one tensor range, retaining the tensor family.

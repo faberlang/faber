@@ -418,6 +418,17 @@ impl Aliases {
             {
                 Facts::fresh(root)
             }
+            // A kernel range bracket is an alias of its base, not fresh
+            // storage. The per-axis composition is not modelled here, so the
+            // view is unknown: it may certify reads from a tensor the lane
+            // never writes, while a written base still needs an address proof.
+            HirExpressionKind::Index(object, index) if index_has_slice_range(index) => {
+                let mut facts = self.facts(object, types, interner);
+                for storage in &mut facts.storage {
+                    storage.transforms.push(Transform::Unknown);
+                }
+                facts
+            }
             HirExpressionKind::Struct(_, fields) => {
                 for (name, value) in fields {
                     let facts = self.facts(value, types, interner);
@@ -1263,6 +1274,21 @@ fn permuted_lane_store(
             .position(|candidate| candidate == binder)
             .is_some_and(|domain_axis| types.index_equals(destination[axis], domain[domain_axis]))
     })
+}
+
+/// Whether a bracket index contains a range slot or is itself a range.
+fn index_has_slice_range(index: &HirExpression) -> bool {
+    match &index.kind {
+        HirExpressionKind::Intervallum { .. } => true,
+        HirExpressionKind::Array(elements) => elements.iter().any(|element| {
+            matches!(
+                element,
+                HirArrayElement::Expr(expr)
+                    if matches!(expr.kind, HirExpressionKind::Intervallum { .. })
+            )
+        }),
+        _ => false,
+    }
 }
 
 /// Convert view-local components to root-storage coordinates; `None` means an unknown transform,

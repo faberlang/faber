@@ -51,6 +51,17 @@ impl FunctionBuilder<'_> {
             return None;
         };
 
+        // A kernel range-slice binding is an alias, not storage: record the
+        // view its accesses compose through, and emit neither a local nor a
+        // statement. The checker admits only fully proven slices here.
+        if self.is_device_kernel_entry_lowering()
+            && let Some(init) = &local.init
+            && let Some(view) = self.device_slice_view_from_init(init)
+        {
+            self.device_slice_views.insert(local.def_id, view);
+            return Some(());
+        }
+
         // Local slots store access-marker payloads so projections and method receivers see values,
         // not wrappers.
         let copy_bind = self.types.is_copy_view(ty);

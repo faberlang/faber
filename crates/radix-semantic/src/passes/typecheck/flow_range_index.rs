@@ -141,6 +141,16 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether a kernel slice binding's element access has the whole-access
+    /// interval proof lowering trusts.
+    pub(super) fn kernel_slice_access_proven(
+        &mut self,
+        object: &HirExpression,
+        index: &HirExpression,
+    ) -> bool {
+        self.index_access_proven(object, index)
+    }
+
     /// Whether the index is a window or other non-scalar value.
     fn is_range_valued(&self, index: &HirExpression) -> bool {
         matches!(index.kind, HirExpressionKind::Intervallum { .. }) || !self.is_integer_expr(index)

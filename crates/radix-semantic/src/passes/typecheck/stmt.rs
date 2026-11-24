@@ -349,6 +349,12 @@ impl TypeChecker<'_> {
         if local.ty.is_none() {
             local.ty = Some(inferred);
         }
+        super::tensor_index::record_kernel_slice_binding(
+            self,
+            local.def_id,
+            local.mutable,
+            local.init.as_ref(),
+        );
 
         // An initializer that is an unresolved shifted view carries that mark
         // onto the binding, so a later use of the local is still refused until

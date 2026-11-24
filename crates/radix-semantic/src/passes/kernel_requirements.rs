@@ -2237,16 +2237,23 @@ impl BodyFacts<'_> {
             }
             HirExpressionKind::Path(def_id) => self.path_range(*def_id, expr.ty),
             HirExpressionKind::Index(base, index) => {
+                let sliced = self.index_contains_slice_range(index);
                 let index_range = self.evaluate_index_coordinates(index);
-                let index_range = self
-                    .linear_tensor_index_range(base, index)
-                    .unwrap_or(index_range);
-                // Generated device address arithmetic is part of the kernel
-                // requirement even when the source never stores the lane id.
-                // In particular, an `apud` binder keeps its `int` source type
-                // but contributes a symbolic [0, E) requirement for the u32
-                // device index path.
-                self.check_intermediate(index.span, index_range);
+                if sliced {
+                    // A range bracket is a compile-time slice alias, not a
+                    // stored address: its endpoints and step are evaluated
+                    // above, and the composed access carries the guard.
+                } else {
+                    let index_range = self
+                        .linear_tensor_index_range(base, index)
+                        .unwrap_or(index_range);
+                    // Generated device address arithmetic is part of the kernel
+                    // requirement even when the source never stores the lane id.
+                    // In particular, an `apud` binder keeps its `int` source type
+                    // but contributes a symbolic [0, E) requirement for the u32
+                    // device index path.
+                    self.check_intermediate(index.span, index_range);
+                }
                 if let HirExpressionKind::Path(def_id) = base.kind
                     && let Some(axes) = self.coordinate_ranges.get(&def_id)
                     && is_integer_value_type(expr.ty, self.types)
@@ -2437,7 +2444,9 @@ impl BodyFacts<'_> {
                     && matches!(index.kind, HirExpressionKind::Array(_))
                 {
                     self.evaluate(index);
-                    if let Some(address) = self.linear_tensor_index_range(base, index) {
+                    if !self.index_contains_slice_range(index)
+                        && let Some(address) = self.linear_tensor_index_range(base, index)
+                    {
                         self.check_intermediate(index.span, address);
                     }
                 }
@@ -2994,6 +3003,21 @@ impl BodyFacts<'_> {
         match &index.kind {
             HirExpressionKind::Array(elements) => self.evaluate_array_elements(index.id, elements),
             _ => self.evaluate(index),
+        }
+    }
+
+    /// Whether a bracket index contains a range slot or is itself a range.
+    fn index_contains_slice_range(&self, index: &HirExpression) -> bool {
+        match &index.kind {
+            HirExpressionKind::Intervallum { .. } => true,
+            HirExpressionKind::Array(elements) => elements.iter().any(|element| {
+                matches!(
+                    element,
+                    HirArrayElement::Expr(expr)
+                        if matches!(expr.kind, HirExpressionKind::Intervallum { .. })
+                )
+            }),
+            _ => false,
         }
     }
 

@@ -3646,6 +3646,10 @@ help = "use a literal integer index such as pair[0] or pair[1]"
 message = "index {index} is out of bounds for a bound of {bound}"
 help = "use an index from 0 up to one below the bound"
 
+[diagnostics.SEM011.issues.kernel_slice_unproven]
+message = "kernel tensor slice requires a proven slot or axis at {slot}"
+help = "use literal range bounds and a static base extent, and index the slice only with proven coordinates"
+
 [diagnostics.SEM011.issues.copy_into_target_not_tensor]
 message = "the left side of '⇇' must be tensor storage"
 help = "'⇇' copies into an existing tensor; a scalar, list, matrix, or vector is written with '←'"

@@ -2,8 +2,11 @@
 //! lowers to the `TensorSliceNd` collection op and runs on the MIR runner.
 
 use crate::codegen::Target;
+use crate::driver::AnalyzedModule;
 use crate::driver::{Config, Session};
-use crate::mir::{BufferHost, run_source};
+use crate::mir::{BufferHost, KernelLowering, MirLoweringOptions, lower_analyzed_unit, run_source};
+use crate::program::analyze_prepared_program_name;
+use radix_mir::dump::dump_program;
 
 /// Corpus-style English source: the TOML head selects the code locale.
 fn english(source: &str) -> String {
@@ -59,4 +62,78 @@ fn tensor_slice_legal_empty_full_and_stepped_windows_are_unchanged() {
                 let int end ← 2\n\
                 do { print grid.slice(start, end).flatten() } catch err { print err }";
     assert_eq!(ok(body), ["[]", "[10.0, 20.0]", "[10.0]", "[20.0]"]);
+}
+
+fn analyze_kernel(source: &str) -> AnalyzedModule {
+    analyze_prepared_program_name(&session(), "kernel-range-slice.fab", &english(source))
+        .unwrap_or_else(|errors| panic!("source must analyze: {errors:?}"))
+}
+
+#[test]
+fn kernel_range_slice_access_is_composed_into_the_base_proven_index() {
+    let source = r"
+@ kernel
+fn pick(tensor<f32, [1, 8]> src, mut tensor<f32, [1, 1]> dst) → void {
+    for from dst at [i, j] thread lane let value {
+        let _ row ← src[[i, 0 ‥ 8]]
+        let _ stepped ← src[[i, 1 ‥ 8 step 2]]
+        dst[[i, j]] ← row[[1]] + stepped[[1]] + value
+    }
+}
+";
+    let unit = analyze_kernel(source);
+    let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
+    let lowered = lower_analyzed_unit(unit.application_view(), options)
+        .unwrap_or_else(|errors| panic!("device lowering: {errors:?}"));
+    let program = lowered.validated.program();
+    let dump = dump_program(program);
+    assert!(dump.contains(" * const int 2"), "stepped axis must multiply by two:\n{dump}");
+    assert!(dump.contains(" + const int 1"), "slice start must be composed:\n{dump}");
+    assert!(dump.contains("_0["), "the composed read must use the base tensor:\n{dump}");
+    assert!(!dump.contains("tensor_slice_nd"), "{dump}");
+    let debug = format!("{program:?}");
+    assert!(debug.contains("ProvenIndex"), "a kernel slice access is proven on the base");
+    assert!(
+        !debug.contains("TensorSliceNd"),
+        "a kernel slice emits no collection slice call"
+    );
+    assert!(!debug.contains("Collection("), "a kernel slice emits no collection call");
+    let kernel = program
+        .functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|name| lowered.interner.resolve(name) == "pick")
+        })
+        .expect("lowered kernel");
+    assert!(
+        kernel
+            .locals
+            .iter()
+            .filter_map(|local| local.name)
+            .all(|name| !matches!(lowered.interner.resolve(name), "row" | "stepped")),
+        "slice bindings must not allocate MIR locals"
+    );
+}
+
+#[test]
+fn device_vector_slice_lowers_as_register_lane_aggregate() {
+    let source = r"
+@ kernel
+fn take(vector<f32, size 4> values) → f32 {
+    let vector<f32, size 2> picked ← values[0 ‥ 4 step 2]
+    return picked[1]
+}
+";
+    let unit = analyze_kernel(source);
+    let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
+    let lowered = lower_analyzed_unit(unit.application_view(), options)
+        .unwrap_or_else(|errors| panic!("device lowering: {errors:?}"));
+    let debug = format!("{:?}", lowered.validated.program());
+    assert!(!debug.contains("TensorSliceNd"), "vector slice stays a register aggregate");
+    assert!(
+        !debug.contains("Collection(Index)"),
+        "vector slice uses lane projections, not collection calls"
+    );
 }

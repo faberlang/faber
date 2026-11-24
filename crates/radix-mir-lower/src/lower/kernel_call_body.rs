@@ -125,6 +125,7 @@ impl MirLowerer<'_> {
                     lane_role: lane_form::LaneFormRole::Call,
                     target: CallableLoweringTarget::Function(&variant_body),
                     def_id,
+                    kernel_slice_aliases_admitted: variant_body.is_kernel,
                 },
             );
             if !parts.errors.is_empty() {

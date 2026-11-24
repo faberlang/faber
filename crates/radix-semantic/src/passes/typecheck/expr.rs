@@ -1062,6 +1062,7 @@ impl TypeChecker<'_> {
             HirExpressionKind::Field(object, name) => self.check_field(object, *name),
             HirExpressionKind::Index(object, index) => {
                 let ty = self.check_index(object, index);
+                super::tensor_index::check_kernel_slice_access(self, object, index);
                 // An index read whose components are all proven records its
                 // proof, keyed by node id, for the shape-obligation discharge.
                 self.record_index_proof(expr.id, object, index);
