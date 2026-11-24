@@ -595,7 +595,7 @@ fn apply_launch_contract(contract: CollectionOpContract, signature: &mut MirKern
                 );
             }
         }
-        CollectionOpContract::TransposeRuntime { rank: _, .. } => {
+        CollectionOpContract::TransposeRuntime { .. } => {
             signature.workgroup = MirWorkgroupSize {
                 x: crate::abi::kernel_vocabulary::TRANSPOSE_WORKGROUP_X,
                 y: 1,
