@@ -952,7 +952,7 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | Terminal | Status | Capture notes |
 |---|---|---|
 | `IDENTIFIER` | `capture-pending` | Lexical tier. Empty RHS; status is capture-pending. radix-lexer / driver / parser is the authority (crates/radix-lexer/src/). Not a second lexer spec. scan.rs scan_identifier; Unicode XID_Start or '_' then XID_Continue or '_'; NFKC intern; TokenKind::Ident (keywords also lex as identifiers) |
-| `MATH_WORD` | `capture-pending` | not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the twelve keys in radix_lexer::MATH_PREFIX_KEYS (the standard math names sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh, also the en and la spellings); parser math_prefix_word claims it only in the unary_expr slot, separated by whitespace from a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener); never reserved |
+| `MATH_WORD` | `capture-pending` | not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the fifteen keys in radix_lexer::MATH_PREFIX_KEYS (the standard math names sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh, plus exponentia exp, logarithmus ln and absolutum abs, also the en and la spellings); parser math_prefix_word claims it only in the unary_expr slot, separated by whitespace from a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener); never reserved |
 | `NUMBER` | `capture-pending` | scan.rs scan_number; decimal/hex/bin/oct integers and floats with '_' separators; TokenKind::Integer(u64) when the value fits u64, TokenKind::BigInteger(text) when an integer literal is longer (no upper bound on length; inf track, F9 ruling 34) or Float(f64); a BigInteger is legal only where an expression literal or a `حالة` constant pattern stands (its value must then fit the receiving slot: always an `inf` slot, otherwise the slot's range) and is a parse error in a NATURAL, enum-member or JSON-literal position (a JSON integer keeps the signed 64-bit wire range: `json_integer_overflow` / `json_integer_underflow`); scan.rs also lexes the glyph '∞' as Float(+inf), never an `inf` value |
 | `NATURAL` | `capture-pending` | not a distinct lexer token; TokenKind::Integer (so at most u64::MAX; a BigInteger here is a parse error) used as magnitudo capacity in type position, as the count of a `اختبر` modifier (`زمني`, `معاد`, `هش`; a float is `test_modifier_integer`), and as a function's `مخرج` code (no fraction/exponent) |
 | `STRING` | `capture-pending` | scan.rs scan_string / scan_guillemet_block_string; double-quoted or guillemet block; TokenKind::String |
@@ -2766,12 +2766,17 @@ binding named `e` is unaffected. There is no implicit multiplication:
 prefix words that bind like the radicals, so `وإلاإذا x * y` is `(وإلاإذا x) * y` and
 `وإلاإذا (x * y)` takes the parenthesized operand. A word is sugar for the method
 of the same name exactly where that method is legal: `وإلاإذا x` is `x.وإلاإذا()`,
-`atanh x` is `x.atanh()`. The set is closed: `وإلاإذا cos tan`, the inverses
+`atanh x` is `x.atanh()`, and the same holds for `exp x`, `ln x` and `abs x`
+(`x.exp()`, `x.ln()`, `x.abs()`). The set is closed: `وإلاإذا cos tan`, the inverses
 `asin acos atan`, the hyperbolics `sinh cosh tanh` and their inverses
-`asinh acosh atanh`. These are the standard math names, and the canonical
-catalog keys, so en and la spell them alike, as they do `matmul` and `norm`.
+`asinh acosh atanh`, plus the exponential `exp`, the natural logarithm `ln`
+and the absolute value `abs`. The trigonometric words are the standard math
+names, and the canonical catalog keys, so en and la spell them alike, as they
+do `matmul` and `norm`; the three numeric words are the canonical keys
+`exponentia logarithmus absolutum`, which en spells `exp ln abs`.
 Each word is the code locale's method name, so a pack that translates the
-method translates the word too. A word is
+method translates the word too. `abs` keeps the receiver's meaning: on an
+integer it is the integer `abs`. A word is
 a prefix only in a unary operand slot, when whitespace separates it from a
 token on the same line that can only start an operand: a non-keyword name, a
 number, `(`, a radical or a rounding opener. It is never reserved, so a

@@ -138,6 +138,25 @@ fn math_word_lowers_to_its_method_twin() {
 }
 
 #[test]
+fn absolute_word_on_an_integer_keeps_the_integer_method() {
+    // The word is sugar for the same method, so an integer receiver keeps the
+    // integer `abs` (unlike `exp`/`ln`, which are float-only methods). The
+    // declared return slot normalizes the method result, as it does for
+    // `x.abs()`.
+    let fixture = analyze_ok_la("functio f(i32 x) → i32 {\n    redde absolutum x\n}");
+    let expr = returned_expr(&fixture);
+    let call = match &expr.kind {
+        HirExpressionKind::Conversio { source, .. } => source.as_ref(),
+        _ => &expr,
+    };
+    assert_method_twin(&fixture, call, "absolutum");
+    assert!(
+        fixture.result.presentation.glyph_ids.contains(&call.id),
+        "the authored `absolutum x` id is recorded for re-emission"
+    );
+}
+
+#[test]
 fn math_word_int_operand_inherits_the_method_error() {
     let word = first_issue("functio f(numerus x) → f64 {\n    redde sin x\n}");
     let method = first_issue("functio f(numerus x) → f64 {\n    redde x.sin()\n}");

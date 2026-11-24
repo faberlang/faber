@@ -1614,12 +1614,17 @@ binding named `e` is unaffected. There is no implicit multiplication:
 prefix words that bind like the radicals, so `sin x * y` is `(sin x) * y` and
 `sin (x * y)` takes the parenthesized operand. A word is sugar for the method
 of the same name exactly where that method is legal: `sin x` is `x.sin()`,
-`atanh x` is `x.atanh()`. The set is closed: `sin cos tan`, the inverses
+`atanh x` is `x.atanh()`, and the same holds for `exp x`, `ln x` and `abs x`
+(`x.exp()`, `x.ln()`, `x.abs()`). The set is closed: `sin cos tan`, the inverses
 `asin acos atan`, the hyperbolics `sinh cosh tanh` and their inverses
-`asinh acosh atanh`. These are the standard math names, and the canonical
-catalog keys, so en and la spell them alike, as they do `matmul` and `norm`.
+`asinh acosh atanh`, plus the exponential `exp`, the natural logarithm `ln`
+and the absolute value `abs`. The trigonometric words are the standard math
+names, and the canonical catalog keys, so en and la spell them alike, as they
+do `matmul` and `norm`; the three numeric words are the canonical keys
+`exponentia logarithmus absolutum`, which en spells `exp ln abs`.
 Each word is the code locale's method name, so a pack that translates the
-method translates the word too. A word is
+method translates the word too. `abs` keeps the receiver's meaning: on an
+integer it is the integer `abs`. A word is
 a prefix only in a unary operand slot, when whitespace separates it from a
 token on the same line that can only start an operand: a non-keyword name, a
 number, `(`, a radical or a rounding opener. It is never reserved, so a

@@ -1,5 +1,6 @@
-//! Prefix math words: `sin x` (la `sin x`) and the rest of the closed
-//! trigonometric family in `radix_lexer::MATH_PREFIX_KEYS`.
+//! Prefix math words: `sin x` (la `sin x`), the closed trigonometric family of
+//! `radix_lexer::MATH_PREFIX_KEYS`, and its exponent, logarithm and absolute
+//! value members (`exp x`, la `exponentia x`).
 //!
 //! A word is a prefix only in a unary operand slot, separated by whitespace
 //! from a token that can only start an operand. Everywhere else it is an
@@ -7,8 +8,46 @@
 //! word followed by a keyword is a name.
 
 use super::ParseResult;
+use crate::parse;
 use crate::test_support::parse_program_la;
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{BinOp, ExprKind, Literal, StmtKind, UnOp};
+
+/// English method spellings of the exponential, logarithm and absolute value.
+const EN_NUMERIC_WORDS: &[(&str, &str)] = &[
+    ("exp", "exponentia"),
+    ("ln", "logarithmus"),
+    ("abs", "absolutum"),
+];
+
+/// English rows for the numeric math words these fixtures write; every other
+/// intrinsic has no row and reads as its canonical key.
+struct EnNumericMathPack;
+
+impl KeywordPack for EnNumericMathPack {
+    fn pack_id(&self) -> &'static str {
+        "en"
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn intrinsic_spelling(&self, latin_key: &str) -> Option<&str> {
+        EN_NUMERIC_WORDS
+            .iter()
+            .find(|(_, latin)| *latin == latin_key)
+            .map(|(surface, _)| *surface)
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+fn parse_en(source: &str) -> ParseResult {
+    parse(lex_with_locale_pack(source, &EnNumericMathPack))
+}
 
 fn parse_source(source: &str) -> ParseResult {
     parse_program_la(source)
@@ -114,6 +153,37 @@ fn a_following_keyword_keeps_the_word_a_name() {
 fn a_word_does_not_reach_across_a_line_break() {
     let result = parse_source("incipit {\n    sit _ a ← sin\n    nota 1\n}");
     assert!(result.errors.is_empty(), "{:?}", result.errors);
+}
+
+#[test]
+fn english_numeric_words_are_prefix_words() {
+    for (surface, key) in EN_NUMERIC_WORDS {
+        let result = parse_en(&format!("{surface} x"));
+        assert!(result.errors.is_empty(), "{surface}: {:?}", result.errors);
+        assert!(
+            matches!(first_expr(&result), ExprKind::Unary(unary)
+                if unary.op == UnOp::MathWord(key)
+                    && matches!(unary.operand.kind, ExprKind::Ident(_))),
+            "{surface} x must be a prefix carrying {key}: {:?}",
+            first_expr(&result)
+        );
+    }
+}
+
+#[test]
+fn english_numeric_word_takes_a_parenthesized_operand() {
+    let result = parse_en("ln (a / b)");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let ExprKind::Unary(unary) = first_expr(&result) else {
+        panic!("expected a prefix: {:?}", first_expr(&result));
+    };
+    assert_eq!(unary.op, UnOp::MathWord("logarithmus"));
+    assert!(
+        matches!(&unary.operand.kind, ExprKind::Paren(inner)
+            if matches!(&inner.kind, ExprKind::Binary(binary) if binary.op == BinOp::Div)),
+        "the parenthesized operand keeps its division: {:?}",
+        unary.operand.kind
+    );
 }
 
 #[test]
