@@ -1033,6 +1033,7 @@ fn a_partition_window_offsets_the_lane_and_stops_at_its_end() {
         lanes: Size::lit(16),
         owned: vec![radix_kir::OwnedWrite {
             target: radix_kir::WriteTarget::Buffer("out".into()),
+            order: radix_kir::UnitOrder::Ascending,
             bytes_per_unit: Size::lit(4),
             total_bytes: Size::lit(64),
         }],

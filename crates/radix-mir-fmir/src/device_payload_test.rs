@@ -3784,6 +3784,7 @@ fn kir_class(
                 workgroups_per_unit: 1,
                 owned: vec![OwnedWrite {
                     target: WriteTarget::Buffer("b1".to_owned()),
+                    order: radix_kir::UnitOrder::Ascending,
                     bytes_per_unit: Size::Mul(Box::new(Size::lit(4)), Box::new(width.clone())),
                     total_bytes: Size::Mul(
                         Box::new(Size::lit(4)),
