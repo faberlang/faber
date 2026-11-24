@@ -561,6 +561,28 @@ support_flags()`. Write the `∈` form (the original used the retired
 `between` keyword; `∉` is the first-class negation); do not carry a
 per-module membership helper.
 
+### 7b. Bounds check is `x ∈ lo … hi`
+
+**Bad — two comparisons joined by `and`:**
+
+```fab
+fn in_window(int hh) → bool {
+    return hh ≥ 0 and hh ≤ 1024
+}
+```
+
+**Good — the inclusive range membership:**
+
+```fab
+fn in_window(int hh) → bool {
+    return hh ∈ 0 … 1024
+}
+```
+
+The `…` form includes both ends (`0` and `1024` are in); `‥` and `before` are
+half-open and exclude the high end. `∈` over a range runs, including in kernels;
+write `∉` for the negation instead of `not (…)`.
+
 ### 8. Reserved-character scans are `s.contains`, not per-character walks
 
 **Bad — walk the string to find one separator:**

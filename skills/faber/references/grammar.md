@@ -613,9 +613,11 @@ expr`); at a call site it follows the call. `⊥` replaced the retired `⇥ valu
 Grounded in `EBNF.md` and probes against the built binary.
 
 - Ranges: `a ‥ b` (exclusive), `a … b` and `a until b` (inclusive), `a before b` (exclusive), optional `step k` (la `usque`, `ante`, `per`).
-  `x ∈ list` is collection membership and `x ∈ lo ‥ hi` is range containment; `x ∉ …` negates either. Membership over a
-  range checks and emits on Rust, Go, Swift, and TS, but `faber run` fails with `unsupported MIR lowering: binary operator
-  without a MIR primitive` (no MIR lowering for range containment yet) — do not rely on running it.
+  `x ∈ list` is collection membership and `x ∈ lo … hi` is the inclusive bounds check (`lo`
+  and `hi` both count); `‥` and `before` are half-open; `x ∉ …` negates either. Membership over a
+  range checks, emits on Rust, Go, Swift, and TS, and runs on `clif-jit` and in kernels (see
+  `corpus/behavior/membership/inclusive-literal-range-includes-both-ends/` and
+  `corpus/behavior/membership/range-membership-runs-inside-a-lane-loop-kernel/`).
   A char-range form such as `x ∈ '0' … '9'` is not supported (a known gap).
 - `a ⤒ b` / `a ⤓ b` — max / min (additive tier, left-associative). `↑` / `↓` — postfix increment / decrement
   statements (checked store of the slot's policy).
