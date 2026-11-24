@@ -1,0 +1,55 @@
++++ toml
+term = "bracket-range-slice-lane-read"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "annotation_sugar", "kernel_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "spelled_lift", "lift_extent", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "range_expr", "range_tail", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "additive_expr", "multiplicative_expr", "conversio_expr", "array_literal", "array_element_list", "array_element", "member_suffix", "call_expr", "call_suffix", "argument_list", "argument", "typed_constructor", "literal", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "A kernel bracket range slice reads through its base and agrees across the reference, CPU device, and Metal routes."
+related = ["nucleum", "tensor", "vector"]
+locale = "en"
+
++++ faber
+# A kernel range bracket is an alias: reads compose into the base tensor's
+# row-major address, and a vector slice builds its lanes from the same body.
+@ public
+kernel pick(tensor<f32, [4, 8]> src, mut tensor<f32, [4]> out) → void {
+    for from out at [i] thread lane let lane_value {
+        let _ row ← src[[i, 0 ‥ 8]]
+        let _ stepped ← src[[i, 1 ‥ 8 step 2]]
+        let vf32[4] v ← [i ↦ f32, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+        let vf32[2] pair ← v[0 ‥ 2]
+        mut f32 total ← lane_value
+
+        for range 0 ‥ 8 let k {
+            total ← total + row[[k]]
+        }
+
+        for range 0 ‥ 4 let k {
+            total ← total + stepped[[k]]
+        }
+
+        out[[i]] ← total + pair[0] + pair[1]
+    }
+}
+
+main {
+    mut tensor<f32, [4, 8]> src ← tf32[4, 8] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+
+    for range 0 ‥ 4 let i {
+        for range 0 ‥ 8 let j {
+            src[[i, j]] ← (i * 8 + j) ↦ f32
+        }
+    }
+
+    pick(src, mut out)
+
+    for range 0 ‥ 4 let i {
+        print "§"(out[[i]])
+    }
+}
+
++++ text stdout
+46.0
+143.0
+240.0
+337.0

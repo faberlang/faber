@@ -298,7 +298,7 @@ pages of the documentation site.
 | <a id="itera"></a>`itera` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="iuncta"></a>`iuncta` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lege"></a>`lege` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="lineam"></a>`lineam` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="lineam"></a>`lineam` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="list-b8"></a>`list<b8>` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lista"></a>`lista` | ◐ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ◐ |
 | <a id="mone"></a>`mone` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
