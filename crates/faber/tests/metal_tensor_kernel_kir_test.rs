@@ -25,6 +25,11 @@ kernel flip(tf32[2, 3] a) → tf32[3, 2] {
 }
 
 @ public
+kernel select_math(tf32[4] x) → tf32[4] {
+    return (x ≻ 0.0) ✓ x.sin() ⊙ (-x).exp() ✗ x
+}
+
+@ public
 kernel average(tf32[600] x) → f32 {
     return x.mean()
 }
@@ -39,6 +44,11 @@ main {
     let tf32[2, 3] b ← [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]] ↦ tensor<f32, [2, 3]>
     let tf32[2, 3] out ← scaled(a, b, 2.0)
     print out[[1, 2]]
+    let tf32[4] selected ← select_math([-1.0, 0.0, 1.0, 2.0] ↦ tf32[4])
+    print selected[0]
+    print selected[1]
+    print selected[2]
+    print selected[3]
     let tf32[3, 2] t ← flip(a)
     print t[[2, 1]]
     mut tensor<f32, [600]> x ← tf32[600] {}
@@ -138,23 +148,90 @@ fn tensor_expression_kernels_launch_through_kir_on_metal() {
         output.status.success(),
         "stdout={stdout:?} stderr={stderr:?}"
     );
-    // (6 + 60) * 6 = 396; the transpose of [[1,2,3],[4,5,6]] at [2, 1] is 6;
-    // the mean of 600 copies of 1.5; the vector's last lane less its first.
+    // (6 + 60) * 6 = 396; the select returns x for nonpositive cells and
+    // sin(x) * exp(-x) otherwise; the transpose at [2, 1] is 6; the mean of
+    // 600 copies of 1.5; the vector's last lane less its first.
     let printed: Vec<&str> = stdout
         .lines()
         .filter(|line| !line.starts_with("device:") && !line.starts_with("engine:"))
         .collect();
-    assert_eq!(printed, ["396.0", "6.0", "1.5", "6.5"], "{stdout}");
+    assert_eq!(printed.first(), Some(&"396.0"), "{stdout}");
+    let selected: Vec<f32> = printed[1..5]
+        .iter()
+        .map(|value| value.parse().expect("selected tensor element"))
+        .collect();
+    for (actual, expected) in selected
+        .iter()
+        .zip([-1.0, 0.0, 0.309_559_88, 0.123_060_025])
+    {
+        assert!((actual - expected).abs() < 1e-5, "{selected:?}");
+    }
+    assert_eq!(&printed[5..], ["6.0", "1.5", "6.5"], "{stdout}");
 
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
     let kir = &artifact["device"]["kir"];
     let launches = kir["launches"].as_array().expect("KIR launches");
-    assert_eq!(launches.len(), 4, "{kir}");
+    assert_eq!(launches.len(), 5, "{kir}");
     assert!(
         kir.get("old_path")
             .is_none_or(|rows| rows.as_array().is_some_and(Vec::is_empty)),
         "no launch takes the old path: {kir}"
+    );
+}
+
+const SUMMA_PROOF_SOURCE: &str =
+    include_str!("../../../corpus/reference/kernel/cuda/summa-proof.fab");
+
+#[test]
+fn summa_proof_scalar_return_launches_through_kir_on_metal() {
+    if !metal_device_present() {
+        eprintln!("no Metal device: skipped");
+        return;
+    }
+    let directory = tempfile::tempdir().expect("create package");
+    let source_dir = directory.path().join("src");
+    fs::create_dir_all(&source_dir).expect("create source directory");
+    let source = format!(
+        "{SUMMA_PROOF_SOURCE}\nmain {{\n    let tf32[256] xs ← tf32[256] {{}}.fill(2.0)\n    print summa(xs)\n}}\n"
+    );
+    fs::write(source_dir.join("main.fab"), source).expect("write source");
+    fs::write(
+        directory.path().join("faber.toml"),
+        "[package]\nname = \"summa-proof-kir\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+         [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write manifest");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "metal", "--stats-file"])
+        .arg(&stats)
+        .arg(directory.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    let printed: Vec<&str> = stdout
+        .lines()
+        .filter(|line| !line.starts_with("device:") && !line.starts_with("engine:"))
+        .collect();
+    assert_eq!(printed, ["512.0"], "{stdout}");
+
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 1, "{kir}");
+    assert_eq!(launches[0]["target"], "metal", "{kir}");
+    assert!(
+        kir.get("old_path")
+            .is_none_or(|rows| rows.as_array().is_some_and(Vec::is_empty)),
+        "the scalar reduction must not take the old path: {kir}"
     );
 }
 
