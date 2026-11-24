@@ -1,0 +1,60 @@
++++ toml
+term = "numerus"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "expression", "literal", "redde_stmt", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "A proven sum divided by a strictly positive divisor stores the floor quotient and remainder without a trap."
+syntax = "<i32> / <i32>"
+related = ["numerus", "/", "%", "wrapping"]
+locale = "en"
+
+[case.expect]
+exit = 0
+
++++ faber
+# =============================================================================
+# numerus — Floor `/` and `%` by a strictly positive divisor over a proven sum.
+# =============================================================================
+#
+# What this teaches:
+#   • Floor division — `q ← s / 2` is the mathematical floor quotient, and
+#     `r ← s % 2` is the floor remainder: `s = 2*q + r` with `0 ≤ r < 2`
+#     holds for negative `s` too, so (-7)/2 is -4 with remainder 1.
+#   • Exact sums — `let int s ← a + b` is the exact mathematical sum; the
+#     extremes a + a stay far inside `int`, so nothing traps before the store.
+#   • Stored through `i32` — the quotient and remainder of the extremes
+#     (-2147483648 and 2147483647 sums halved) land exactly on the `i32`
+#     cell bounds, printing them without a trap.
+#
+# Common mistakes:
+#   • Expecting truncation toward zero: (-7)/2 is -4, not -3.
+#   • Expecting a negative remainder: (-7)%2 is 1, not -1.
+#
+# See also: /, %, numerus
+# =============================================================================
+
+fn halves(i32 a, i32 b) {
+    let int s ← a + b
+    let i32 q ← s / 2
+    let i32 r ← s % 2
+    print q
+    print r
+}
+
+main {
+    halves(-7, 0)
+    halves(7, 0)
+    halves(-2147483648, -2147483648)
+    halves(2147483647, 2147483647)
+}
+
++++ text stdout
+-4
+1
+3
+1
+-2147483648
+0
+2147483647
+0

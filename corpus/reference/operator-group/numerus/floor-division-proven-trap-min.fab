@@ -1,0 +1,46 @@
++++ toml
+term = "numerus"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "expression", "literal", "redde_stmt", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "A proven negative sum divided by one stores a value past the declared i32 width and traps."
+syntax = "<i32> / 1"
+related = ["numerus", "/", "wrapping"]
+locale = "en"
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 70
+stderr_contains = "does not fit in `i32` (declaration of `cell`)"
+
++++ faber
+# =============================================================================
+# numerus — `s / 1` over a negative exact sum still traps at the store.
+# =============================================================================
+#
+# What this teaches:
+#   • Division by one on the negative side — the quotient of the exact sum
+#     `-2147483648 + -2147483648` is -4294967296, past `i32`'s low bound.
+#   • Trap at the store — the `let i32 cell` declaration traps with
+#     "-4294967296 does not fit in `i32`" and never wraps.
+#
+# Common mistakes:
+#   • Assuming the negative side is safe because -2147483648 itself fits:
+#     the exact sum is twice that, and the store sees the quotient.
+#
+# See also: /, numerus, floor-division-proven-carrier
+# =============================================================================
+
+fn halve(i32 a, i32 b) {
+    let int s ← a + b
+    let i32 cell ← s / 1
+    print cell
+}
+
+main {
+    halve(-2147483648, -2147483648)
+}
+
++++ text stderr
+error: -4294967296 does not fit in `i32` (declaration of `cell`)

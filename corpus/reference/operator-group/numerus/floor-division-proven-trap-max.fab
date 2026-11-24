@@ -1,0 +1,46 @@
++++ toml
+term = "numerus"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "expression", "literal", "redde_stmt", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "A proven sum divided by one stores a value past the declared i32 width and traps."
+syntax = "<i32> / 1"
+related = ["numerus", "/", "wrapping"]
+locale = "en"
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 70
+stderr_contains = "does not fit in `i32` (declaration of `cell`)"
+
++++ faber
+# =============================================================================
+# numerus — `s / 1` over an exact sum still traps at the declared store.
+# =============================================================================
+#
+# What this teaches:
+#   • Division by one proves nothing about the destination — the quotient of
+#     the exact sum `2147483647 + 2147483647` is 4294967294, far past `i32`.
+#   • Trap at the store — the `let i32 cell` declaration traps with
+#     "4294967294 does not fit in `i32`" and never wraps.
+#
+# Common mistakes:
+#   • Assuming `x / 1` is free of the destination check: the width is a
+#     property of the slot, so the store still applies the i32 policy.
+#
+# See also: /, numerus, floor-division-proven-carrier
+# =============================================================================
+
+fn halve(i32 a, i32 b) {
+    let int s ← a + b
+    let i32 cell ← s / 1
+    print cell
+}
+
+main {
+    halve(2147483647, 2147483647)
+}
+
++++ text stderr
+error: 4294967294 does not fit in `i32` (declaration of `cell`)
