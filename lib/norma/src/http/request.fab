@@ -53,8 +53,8 @@ fn target_query(string target) → string {
             let int start ← i + 1
             mut int j ← start
 
-            while j ≺ target.length() {
-                if (target.slice(j, j + 1) ⊥ "") ≡ "#" then return target.slice(start, j) ⊥ ""
+            while j ≥ 0 and j ≺ target.length() {
+                if target.slice(j, j + 1) ≡ "#" then return target.slice(start, j) ⊥ ""
 
                 j ← j + 1
             }

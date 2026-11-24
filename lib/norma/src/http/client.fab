@@ -584,8 +584,8 @@ fn port_of(string hostport, string scheme) → int ∪ none {
         mut int i ← 1
         mut bool closed ← false
 
-        while i ≺ hostport.length() {
-            if (hostport.slice(i, i + 1) ⊥ "") ≡ "]" {
+        while i ≥ 0 and i ≺ hostport.length() {
+            if hostport.slice(i, i + 1) ≡ "]" {
                 closed ← true
                 i ← i + 1
                 break
