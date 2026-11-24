@@ -128,9 +128,9 @@ pub enum CollectionKernelPlan {
     ///   workgroup per outer-coordinate element of that same source shape, whose lanes stride
     ///   the reduction's inner extent in chunks of the width. The nested node owns no second
     ///   stage, launch split, or `Lane` parameter of its own, so the recipe stays in the
-    ///   `LaneGrid` family. The current KIR lane consumer has launch plumbing but still refuses
-    ///   nested reduction sites until it emits and validates the cooperative body; it must never
-    ///   retain the ordinary one-thread-per-element launch.
+    ///   `LaneGrid` family. The KIR lane consumer currently refuses nested plans until the
+    ///   element-only reduction emitter has operator and oracle coverage; grouped and term-body
+    ///   forms are also refused. It must never retain the ordinary one-thread-per-element launch.
     LaneGrid {
         source_resource: usize,
         rank: u8,
