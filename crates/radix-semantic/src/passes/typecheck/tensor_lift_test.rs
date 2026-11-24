@@ -119,14 +119,20 @@ fn non_numeric_elements_do_not_lift() {
 }
 
 #[test]
-fn runtime_suffix_bias_requires_the_explicit_method() {
+fn runtime_suffix_bias_plain_addition_typechecks_but_other_shapes_stay_rejected() {
+    rejects(
+        "functio f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [D]> bias) → tensor<f32, [B, D]> { redde x + bias }",
+        SemanticErrorKind::TypeMismatch,
+        "incompatible_tensor_index",
+        &[],
+    );
+    accepts(
+        "nucleum f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [D]> bias, in tensor<f32, [B, D]> o) { o ⇇ x + bias }",
+    );
     accepts(
         "functio f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [D]> bias) → tensor<f32, [B, D]> { redde x.addita_bias(bias) }",
     );
-    accepts(
-        "nucleum f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [D]> bias, in tensor<f32, [B, D]> o) { o ⇇ x.addita_bias(bias) }",
-    );
-    for expression in ["x + bias", "bias + x", "x - bias", "bias - x"] {
+    for expression in ["bias + x", "x - bias", "bias - x"] {
         rejects(
             &format!(
                 "functio f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [D]> bias) → tensor<f32, [B, D]> {{ redde {expression} }}"
@@ -145,7 +151,31 @@ fn runtime_suffix_bias_requires_the_explicit_method() {
         );
     }
     rejects(
+        "nucleum f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [B]> bias, in tensor<f32, [B, D]> o) { o ⇇ x + bias }",
+        SemanticErrorKind::TypeMismatch,
+        "incompatible_tensor_index",
+        &[],
+    );
+    rejects(
+        "nucleum f<magnitudo D>(tensor<f32, [D, D]> x, tensor<f32, [D]> bias, in tensor<f32, [D, D]> o) { o ⇇ x + bias }",
+        SemanticErrorKind::TypeMismatch,
+        "incompatible_tensor_index",
+        &[],
+    );
+    rejects(
         "functio f(tensor<f32, [2, 3]> x, tensor<f32, [3]> bias) → tensor<f32, [2, 3]> { redde x + bias }",
+        SemanticErrorKind::TypeMismatch,
+        "incompatible_tensor_index",
+        &[],
+    );
+    rejects(
+        "functio f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [B]> bias) → tensor<f32, [B, D]> { redde x + bias }",
+        SemanticErrorKind::TypeMismatch,
+        "incompatible_tensor_index",
+        &[],
+    );
+    rejects(
+        "functio f<magnitudo D>(tensor<f32, [D, D]> x, tensor<f32, [D]> bias) → tensor<f32, [D, D]> { redde x + bias }",
         SemanticErrorKind::TypeMismatch,
         "incompatible_tensor_index",
         &[],

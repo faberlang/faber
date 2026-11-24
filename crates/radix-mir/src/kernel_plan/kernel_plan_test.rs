@@ -1373,8 +1373,7 @@ fn runtime_copy_into_with_no_collection_op_plans_elementwise_without_a_contract(
 #[test]
 fn runtime_suffix_bias_copy_into_plans_elementwise_without_a_contract() {
     use crate::device_program_plans::resolve_subchain_plan;
-    // MIR for `o ⇇ x.added_bias(bias)` over runtime `[B,D]` and `[D]` axes.
-    // The explicit method shares TensorAdd; plain `+` remains same-shape.
+    // MIR for `o ⇇ x + bias` over runtime `[B,D]` and `[D]` axes.
     let mut types = TypeTable::new();
     let tensor = runtime_rank2_tensor_ty(&mut types, 0);
     let element = f32_ty(&mut types);

@@ -2294,13 +2294,15 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Dispatch equal-shape aggregate `+`/`-` before scalar lifting.
+    /// Dispatch equal-shape aggregate `+`/`-` before scalar lifting, with the runtime
+    /// trailing-suffix exception limited to device tensor `+` on the right operand.
     ///
     /// Resolves aliases/substitutions and peels access markers. Two tensors constrain
-    /// their shapes; two vectors or matrices require equal complete operand types.
+    /// their shapes, except for `+` with a runtime identity-equal strict trailing suffix on
+    /// the right; two vectors or matrices require equal complete operand types.
     /// `None` means no matching carrier pair, leaving scalar/aggregate lifting to the
     /// caller. `Some(error_type)` means this path rejected its pair, with diagnostics.
-    /// There is no implicit broadcasting between these paired aggregates.
+    /// There is no implicit broadcasting outside the narrow run-time tensor-add suffix.
     fn check_addita_plus(
         &mut self,
         op: HirBinOp,
@@ -2348,7 +2350,8 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Compute a numeric tensor `+`/`-` element, then constrain operand shapes equal.
+    /// Compute a numeric tensor `+`/`-` element, then require equal shapes unless `+` has
+    /// an identity-equal, unambiguous run-time suffix on the right.
     ///
     /// Element range arithmetic precedes shape equality so the result describes
     /// computed values, not a store back to the original element width. Returns a
@@ -2375,6 +2378,16 @@ impl TypeChecker<'_> {
         if self.is_error(elem) {
             return self.error_type;
         }
+        // Runtime extent identities support the lane's strict trailing-suffix read. Keep this
+        // narrow to addition: subtraction, literal rank extension, prefix shapes, and ambiguous
+        // prefix/suffix shapes still require equal complete shapes.
+        if self.current_device_function
+            && op == HirBinOp::Add
+            && self.runtime_identity_suffix(lhs_shape, rhs_shape)
+        {
+            let shape = self.resolve_index(lhs_shape);
+            return self.types.intern(Type::Tensor(elem, shape));
+        }
         // Attribute failure to this shape check, not to diagnostics from earlier operands.
         let before = self.errors.len();
         self.constrain_index_equal(lhs_shape, rhs_shape, span);
@@ -2383,6 +2396,45 @@ impl TypeChecker<'_> {
         }
         let shape = self.resolve_index(lhs_shape);
         self.types.intern(Type::Tensor(elem, shape))
+    }
+
+    /// Whether `rhs` is a strict, unambiguous trailing suffix of `lhs` by axis identity,
+    /// with at least one runtime-capable axis. This is the semantic counterpart of the
+    /// device elementwise lane's modulo-by-operand-extent read; it does not infer size-one or
+    /// literal broadcasting.
+    fn runtime_identity_suffix(&mut self, lhs_shape: IndexId, rhs_shape: IndexId) -> bool {
+        let lhs_shape = self.canonicalize_index(lhs_shape);
+        let rhs_shape = self.canonicalize_index(rhs_shape);
+        let (IndexExpr::Tuple(lhs_axes), IndexExpr::Tuple(rhs_axes)) = (
+            self.types.get_index(lhs_shape).clone(),
+            self.types.get_index(rhs_shape).clone(),
+        ) else {
+            return false;
+        };
+        if rhs_axes.is_empty() || rhs_axes.len() >= lhs_axes.len() {
+            return false;
+        }
+        let lhs_axes: Vec<_> = lhs_axes
+            .into_iter()
+            .map(|axis| {
+                let axis = self.canonicalize_index(axis);
+                self.types.get_index(axis).clone()
+            })
+            .collect();
+        let rhs_axes: Vec<_> = rhs_axes
+            .into_iter()
+            .map(|axis| {
+                let axis = self.canonicalize_index(axis);
+                self.types.get_index(axis).clone()
+            })
+            .collect();
+        let suffix = &lhs_axes[lhs_axes.len() - rhs_axes.len()..];
+        if suffix != rhs_axes || lhs_axes.starts_with(&rhs_axes) {
+            return false;
+        }
+        rhs_axes
+            .iter()
+            .any(|axis| matches!(axis, IndexExpr::Param(_) | IndexExpr::Runtime(_)))
     }
 
     /// Apply `+`/`-` range arithmetic to structurally equal vector/matrix operands.
