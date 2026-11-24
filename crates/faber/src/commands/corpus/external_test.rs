@@ -1569,3 +1569,37 @@ fn emit_worker_flag_bakes_a_fixed_host_worker_count_into_go() {
         "the no-flag emit must keep the existing worker policy:\n{code}"
     );
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn in_process_emit_resolves_frontmatter_locale_without_a_dev_root() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let input = dir.path().join("locale.fab");
+    fs::write(
+        &input,
+        "+++ toml\nlocale = \"en\"\n+++ faber\nmain {\n    print 1\n}\n",
+    )
+    .expect("write source");
+    let mut case = case(Outcome::Pass, None);
+    case.input = input;
+    // Model a release binary whose build checkout is gone: the configured
+    // root holds no pack, so only the product's embedded reader packs can
+    // serve the source's declared locale.
+    let base = super::corpus_locale_base().with_locale_root(dir.path().join("absent-locale-root"));
+    let results = [
+        super::compile_api_emit(&case, radix::module::Target::MirClif, &base),
+        super::compile_api_emit_with_host_workers(
+            &case,
+            radix::module::Target::MirClif,
+            &base,
+            radix::module::driver::HostWorkerCount::Fixed(std::num::NonZeroU32::new(2).expect("2")),
+        ),
+    ];
+    for result in results {
+        assert!(
+            result.success(),
+            "frontmatter locale must resolve through the product packs: {:?}",
+            result.diagnostics
+        );
+    }
+}

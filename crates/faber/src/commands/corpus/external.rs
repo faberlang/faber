@@ -286,13 +286,13 @@ fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started:
 /// or phase is inherited. Every completed run prints a summary and returns normally.
 #[cfg(feature = "hir-faber")]
 fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: Instant) {
-    use radix::module::driver::{AnalyzeRequest, Config, Session, analyze_source, reemit_faber};
+    use radix::module::driver::{AnalyzeRequest, Session, analyze_source, reemit_faber};
     use radix::module::locale::latin_locale_pack;
 
-    let first_session = Session::new(Config::default());
+    let first_session = Session::new(corpus_locale_base());
     let emit_pack = latin_locale_pack();
     let second_session =
-        Session::new(Config::default().with_resolved_locale_pack(emit_pack.clone()));
+        Session::new(corpus_locale_base().with_resolved_locale_pack(emit_pack.clone()));
     let mut passed = 0;
     let mut refusals = super::RefusalTally::default();
     let mut not_applicable = 0;
@@ -771,21 +771,7 @@ fn run_case(
             json!({"argv":build_args,"cwd":case_dir}),
         )
     } else if let Some(api_target) = api_target {
-        // A `clif` file input that imports sibling modules compiles through
-        // the package-MIR object emitter — the route `faber build -t clif`
-        // gives it — because a lone-file object carries no linked sibling
-        // code and the imported call would decline as CODEGEN001
-        // `external definition call`.
-        #[cfg(feature = "mir-clif")]
-        let compilation = if api_target == radix::module::Target::MirClif
-            && faber_cli::package::use_package_compiler(api_target, &case.input, false)
-        {
-            faber_cli::package::compile_clif_package_input(&case.input)
-        } else {
-            radix::services::compile_cli_path(&case.input, false, api_target)
-        };
-        #[cfg(not(feature = "mir-clif"))]
-        let compilation = radix::services::compile_cli_path(&case.input, false, api_target);
+        let compilation = compile_api_emit(case, api_target, &corpus_locale_base());
         let emit_ms = ms(emitting);
         let diagnostics = emit_diagnostic_summaries(&compilation.diagnostics);
         let emitted_code = match compilation.output {
@@ -1147,6 +1133,66 @@ fn run_case(
     row
 }
 
+/// Locale lookup base for corpus in-process compilation.
+///
+/// The corpus harness emits API-route targets in process, unlike the child
+/// `faber emit` route that installs the product's reader packs. A release
+/// `faber` may run where its build checkout no longer stands, so the default
+/// config discovers no `locale/` root; without the embedded packs every case
+/// declaring a frontmatter locale stops at `LOCALE003:no_root`. Use the same
+/// base the emit command uses for those cases.
+fn corpus_locale_base() -> radix::module::driver::Config {
+    crate::commands::emit::emit_locale_base()
+}
+
+/// Compile one case through the in-process compiler API at `api_target`.
+///
+/// A `clif` file input that imports sibling modules compiles through the
+/// package-MIR object emitter — the route `faber build -t clif` gives it —
+/// because a lone-file object carries no linked sibling code and the imported
+/// call would decline as CODEGEN001 `external definition call`. Every other
+/// input uses the single-file route with the product locale lookup sources.
+fn compile_api_emit(
+    case: &Case,
+    api_target: radix::module::Target,
+    locale_base: &radix::module::driver::Config,
+) -> radix::CompileResult {
+    #[cfg(feature = "mir-clif")]
+    if api_target == radix::module::Target::MirClif
+        && faber_cli::package::use_package_compiler(api_target, &case.input, false)
+    {
+        return faber_cli::package::compile_clif_package_input(&case.input);
+    }
+    radix::services::compile_cli_input_with_locale_pack(
+        &[case.input.display().to_string()],
+        false,
+        api_target,
+        None,
+        radix::module::codegen::OutputMode::Application,
+        None,
+        Some(locale_base),
+    )
+}
+
+/// Compile one case in process with a fixed host worker count baked in.
+fn compile_api_emit_with_host_workers(
+    case: &Case,
+    api_target: radix::module::Target,
+    locale_base: &radix::module::driver::Config,
+    workers: radix::module::driver::HostWorkerCount,
+) -> radix::CompileResult {
+    radix::services::compile_cli_input_with_host_workers(
+        &[case.input.display().to_string()],
+        false,
+        api_target,
+        None,
+        radix::module::codegen::OutputMode::Application,
+        None,
+        Some(locale_base),
+        workers,
+    )
+}
+
 /// Emit and rebuild one thread-sweep count for an emitted host target.
 ///
 /// The count is fixed on the emit itself — `--threads N` on `faber emit` for
@@ -1172,13 +1218,10 @@ fn emit_build_for_thread_count(
     let (emitted_code, emit_ms, emit_record) = match external_target(target) {
         Some(api_target) => {
             let emitting = Instant::now();
-            let compilation = radix::services::compile_cli_path_with_host_workers(
-                &case.input,
-                false,
+            let compilation = compile_api_emit_with_host_workers(
+                case,
                 api_target,
-                None,
-                radix::module::codegen::OutputMode::Application,
-                None,
+                &corpus_locale_base(),
                 workers,
             );
             let emit_ms = ms(emitting);
