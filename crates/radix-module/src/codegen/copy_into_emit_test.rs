@@ -1,8 +1,9 @@
 //! `target ⇇ value` through the HIR-backed source emitters: the Faber source
 //! emitter prints it back (the `faber format` round trip); the remaining
-//! source targets other than Rust, TypeScript and Go fail closed instead of
-//! emitting a wrong program; Rust emits the runtime's `write_values` call,
-//! TypeScript the carrier's `writeValues` and Go the carrier's `Impone` fill.
+//! source targets other than Rust, TypeScript, Go and Python fail closed
+//! instead of emitting a wrong program; Rust emits the runtime's
+//! `write_values` call, TypeScript and Python the carrier's `writeValues`, and
+//! Go the carrier's `Impone` fill.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
@@ -110,7 +111,14 @@ fn rust_emits_the_write_values_carrier() {
 
 #[cfg(feature = "hir-python")]
 #[test]
-fn python_fails_closed() {
+fn python_emits_the_write_values_carrier() {
     let result = compile(Target::HirPython, SOURCE);
-    assert!(result.output.is_none(), "Python must not emit a copy-into");
+    let Some(crate::Output::Python(output)) = result.output else {
+        panic!("Python must emit a copy-into: {:?}", result.diagnostics);
+    };
+    assert!(
+        output.code.contains(".writeValues("),
+        "the copy-into is the carrier's writeValues call:\n{}",
+        output.code
+    );
 }
