@@ -1327,6 +1327,11 @@ pub struct RunArgs {
     #[arg(long)]
     pub deterministic: bool,
 
+    /// Request the host/device streaming chunk size, in bytes.
+    /// `[device] stream_chunk_bytes` in `faber.toml` sets it for the package; no environment variable does.
+    #[arg(long = "stream-chunk-bytes", value_name = "BYTES")]
+    pub stream_chunk_bytes: Option<u64>,
+
     /// Emit diagnostic runner statistics after a package run.
     #[arg(long)]
     pub stats: bool,

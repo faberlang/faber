@@ -271,6 +271,18 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     artifact.device = Some(run_stats::DeviceMetadata {
         cluster: None,
         kir: None,
+        stream: run_stats::DeviceStreamMetadata {
+            launches: 3,
+            chunks: 5,
+            h2d_bytes: 2048,
+            d2h_bytes: 1024,
+            eligible: 7,
+            fallbacks: vec![run_stats::DeviceStreamFallbackMetadata {
+                entry: "k0".to_owned(),
+                reason: "fault_record".to_owned(),
+                calls: 2,
+            }],
+        },
         admit_ns: 11,
         prepare_ns: 12,
         host_compile_ns: Some(23),
@@ -352,6 +364,12 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     assert_eq!(value["device"]["host_fresh_output_bytes"], 96);
     assert_eq!(value["device"]["gpu_timer_available"], true);
     assert_eq!(value["device"]["gpu_sample_launch_capacity"], 1_024);
+    assert_eq!(value["device"]["stream"]["launches"], 3);
+    assert_eq!(value["device"]["stream"]["eligible"], 7);
+    assert_eq!(
+        value["device"]["stream"]["fallbacks"][0]["reason"],
+        "fault_record"
+    );
     assert_eq!(value["device"]["runtime"]["cpu_launch_count"], 0);
     assert_eq!(value["device"]["runtime"]["gpu_launch_count"], 4);
     assert_eq!(value["device"]["runtime"]["launch_count"], 4);
@@ -383,6 +401,7 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     device.remove("transfer_write_api_ns");
     device.remove("transfer_read_api_ns");
     device.remove("host_fresh_output_bytes");
+    device.remove("stream");
     let runtime = device
         .get_mut("runtime")
         .and_then(|runtime| runtime.as_object_mut())
@@ -403,6 +422,10 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     let old_device = old_decoded.device.expect("old device metadata");
     assert_eq!(old_device.gpu_timer_available, None);
     assert_eq!(old_device.gpu_sample_launch_capacity, None);
+    assert_eq!(
+        old_device.stream,
+        run_stats::DeviceStreamMetadata::default()
+    );
     assert!(old_device.runtime.gpu_steps.is_empty());
     // An artifact from before the encode/blocked split reads as unsplit: its
     // `host_encode_ns` still includes the waits.
@@ -1004,6 +1027,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
     artifact.device = Some(run_stats::DeviceMetadata {
         cluster: None,
         kir: None,
+        stream: run_stats::DeviceStreamMetadata::default(),
         admit_ns: 1,
         prepare_ns: 1,
         host_compile_ns: Some(1),

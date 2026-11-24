@@ -284,6 +284,31 @@ pub(crate) struct DeviceMetadata {
     /// absent when the run had neither and in artifacts from before the block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) kir: Option<DeviceKirMetadata>,
+    /// Streaming accounting; defaults for device-stat artifacts written before this block.
+    #[serde(default)]
+    pub(crate) stream: DeviceStreamMetadata,
+}
+
+/// Chunked-streaming counters and eligibility audit copied from the device receipt.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct DeviceStreamMetadata {
+    pub(crate) launches: u64,
+    pub(crate) chunks: u64,
+    pub(crate) h2d_bytes: u64,
+    pub(crate) d2h_bytes: u64,
+    pub(crate) eligible: u64,
+    #[serde(default)]
+    pub(crate) fallbacks: Vec<DeviceStreamFallbackMetadata>,
+}
+
+/// Aggregated reason a stream-eligible candidate remained on the existing dispatch path.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceStreamFallbackMetadata {
+    pub(crate) entry: String,
+    pub(crate) reason: String,
+    pub(crate) calls: u64,
 }
 
 /// Which kernels ran from KIR programs (`device.kir`): the evidence a check
@@ -1320,6 +1345,23 @@ impl DeviceMetadata {
                 .as_ref()
                 .map(DeviceClusterMetadata::from_stats),
             kir: DeviceKirMetadata::from_receipt(receipt),
+            stream: DeviceStreamMetadata {
+                launches: receipt.stream.launches,
+                chunks: receipt.stream.chunks,
+                h2d_bytes: receipt.stream.h2d_bytes,
+                d2h_bytes: receipt.stream.d2h_bytes,
+                eligible: receipt.stream.eligible,
+                fallbacks: receipt
+                    .stream
+                    .fallbacks
+                    .iter()
+                    .map(|fallback| DeviceStreamFallbackMetadata {
+                        entry: fallback.entry.clone(),
+                        reason: fallback.reason.clone(),
+                        calls: fallback.calls,
+                    })
+                    .collect(),
+            },
             runtime: DeviceRuntimeMetadata {
                 cpu_launch_count: runtime.cpu_launch_count,
                 gpu_launch_count: runtime.gpu_launch_count,

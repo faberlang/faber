@@ -5575,6 +5575,7 @@ fn emit_jit_device_stats(
         kir_not_yet: crate::package::mir::kir_not_yet(&receipt),
         kir_stage_launches: receipt.kir_stage_launches,
         old_path: crate::package::mir::old_path(&receipt),
+        stream: crate::package::mir::StreamReceipt::default(),
     };
     reporter(device_receipt, None, exit);
 }

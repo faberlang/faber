@@ -631,6 +631,38 @@ pub struct DeviceRunReceipt {
     pub kir_stage_launches: u64,
     /// The kernel calls whose launch was not KIR's, by entry and reason.
     pub old_path: Vec<OldPathLaunch>,
+    /// Chunked-streaming work and admission/fallback audit counters.
+    pub stream: StreamReceipt,
+}
+
+/// Chunked-streaming counters attached to one device run.
+#[cfg(all(feature = "run", feature = "device-runtime"))]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StreamReceipt {
+    /// Physical streaming chunks issued.
+    pub launches: u64,
+    /// Logical chunks selected by the streaming planner.
+    pub chunks: u64,
+    /// Bytes uploaded for streaming inputs.
+    pub h2d_bytes: u64,
+    /// Bytes downloaded for streaming outputs.
+    pub d2h_bytes: u64,
+    /// Calls admitted by the eligibility decision (whether or not routing is enabled yet).
+    pub eligible: u64,
+    /// Stable per-entry fallback classifications.
+    pub fallbacks: Vec<StreamFallbackReceipt>,
+}
+
+/// Aggregated fallback reason for one entry.
+#[cfg(all(feature = "run", feature = "device-runtime"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamFallbackReceipt {
+    /// Device image entry.
+    pub entry: String,
+    /// Stable fallback identifier.
+    pub reason: String,
+    /// Calls rejected for this reason.
+    pub calls: u64,
 }
 
 /// Kernel calls that ran an older body instead of a KIR class program.
@@ -1283,6 +1315,7 @@ impl DeviceRunPhases {
             kir_not_yet: kir_not_yet(&self.dispatcher),
             kir_stage_launches: self.dispatcher.kir_stage_launches,
             old_path: old_path(&self.dispatcher),
+            stream: StreamReceipt::default(),
         }
     }
 }

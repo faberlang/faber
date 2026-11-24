@@ -145,6 +145,83 @@ fn threads_beside_a_non_cpu_device_fail_closed() {
 }
 
 #[test]
+fn manifest_stream_chunk_bytes_requires_a_positive_u64() {
+    let absent = device_table("");
+    assert_eq!(
+        manifest_device_stream_chunk_bytes(&absent, Path::new("faber.toml"))
+            .expect("absent stream size"),
+        None
+    );
+    let valid = device_table("stream_chunk_bytes = 4096\n");
+    assert_eq!(
+        manifest_device_stream_chunk_bytes(&valid, Path::new("faber.toml"))
+            .expect("positive stream size")
+            .map(std::num::NonZeroU64::get),
+        Some(4096)
+    );
+    for value in ["0", "-1", "1.5", "\"large\""] {
+        let device = device_table(&format!("stream_chunk_bytes = {value}\n"));
+        let error = manifest_device_stream_chunk_bytes(&device, Path::new("faber.toml"))
+            .expect_err("invalid stream size");
+        assert_eq!(
+            error.issue(),
+            Some("package_device_stream_chunk_bytes_invalid")
+        );
+        assert!(
+            error
+                .args
+                .contains(&DiagnosticArg::new("key", "device.stream_chunk_bytes"))
+        );
+    }
+}
+
+#[test]
+fn stream_chunk_bytes_resolution_cli_overrides_manifest_and_absence_is_off() {
+    let configured = threads_package("stream-configured", "stream_chunk_bytes = 4096\n");
+    assert_eq!(
+        resolve_stream_chunk_bytes(None, &configured)
+            .expect("manifest stream size")
+            .map(std::num::NonZeroU64::get),
+        Some(4096)
+    );
+    assert_eq!(
+        resolve_stream_chunk_bytes(Some(1024), &configured)
+            .expect("CLI override")
+            .map(std::num::NonZeroU64::get),
+        Some(1024)
+    );
+    let malformed = threads_package("stream-malformed", "stream_chunk_bytes = 0\n");
+    assert_eq!(
+        resolve_stream_chunk_bytes(Some(2048), &malformed)
+            .expect("CLI override bypasses manifest value")
+            .map(std::num::NonZeroU64::get),
+        Some(2048)
+    );
+    assert_eq!(
+        resolve_stream_chunk_bytes(None, &threads_package("stream-absent", ""))
+            .expect("stream off"),
+        None
+    );
+    let zero = resolve_stream_chunk_bytes(Some(0), &configured)
+        .expect_err("CLI zero must be rejected before reading the manifest");
+    assert_eq!(
+        zero.issue(),
+        Some("package_device_stream_chunk_bytes_invalid")
+    );
+}
+
+#[test]
+fn validate_manifest_rejects_invalid_stream_chunk_bytes() {
+    let manifest = manifest_with_target_tables("\n[device]\nstream_chunk_bytes = 0\n");
+    let err = validate_manifest(&manifest, Path::new("faber.toml"))
+        .expect_err("zero stream size must fail package validation");
+    assert_eq!(
+        err.issue(),
+        Some("package_device_stream_chunk_bytes_invalid")
+    );
+}
+
+#[test]
 fn validate_manifest_rejects_zero_threads() {
     let manifest = manifest_with_target_tables("\n[device]\nthreads = 0\n");
     let err = validate_manifest(&manifest, Path::new("faber.toml"))

@@ -113,6 +113,26 @@ pub(super) fn cmd_run(args: &RunArgs) {
         eprintln!("error: {message}");
         exit_status::exit_usage();
     }
+    // Resolve and validate the package's transfer policy at the CLI boundary. Dispatch still uses
+    // its existing path; the resolved value is the configuration building block for streaming.
+    let _stream_chunk_bytes =
+        match package::resolve_stream_chunk_bytes(args.stream_chunk_bytes, &input_path) {
+            Ok(bytes) => bytes,
+            Err(diagnostic) => {
+                let status = exit_status::status_for_run_diagnostic(&diagnostic);
+                eprint_run_diagnostics(
+                    std::slice::from_ref(diagnostic.as_ref()),
+                    if args.no_diagnostics {
+                        radix::services::DiagnosticMode::Normal
+                    } else {
+                        radix::services::DiagnosticMode::Diagnostics
+                    },
+                    None,
+                    eprint_route_diagnostics,
+                );
+                std::process::exit(status);
+            }
+        };
 
     // Explicit compiled targets own dispatch and do not return. Name them before handing off.
     match args.target {

@@ -253,6 +253,12 @@ pub struct ManifestDevice {
     /// `ORed` with the command's `--deterministic` flag.
     #[serde(default)]
     pub deterministic: bool,
+
+    /// Maximum host/device transfer chunk size for eligible device kernels.
+    /// Raw TOML is retained so `manifest_device_stream_chunk_bytes` can diagnose
+    /// non-positive and non-integer values at the package boundary.
+    #[serde(default)]
+    pub stream_chunk_bytes: Option<toml::Value>,
 }
 
 /// Optional recipe for copying precompiled shader artifacts into a browser product.
@@ -667,6 +673,39 @@ pub fn manifest_device_threads(
     Ok(Some(count))
 }
 
+/// Validate `[device] stream_chunk_bytes` without performing package discovery.
+///
+/// `None` when the key is absent. A present value must be a positive integer that fits `u64`.
+///
+/// # Errors
+/// Returns a package diagnostic naming `device.stream_chunk_bytes` for zero, negative,
+/// non-integer, or out-of-range values.
+#[cfg(feature = "run")]
+pub fn manifest_device_stream_chunk_bytes(
+    device: &ManifestDevice,
+    path: &Path,
+) -> Result<Option<std::num::NonZeroU64>, Box<Diagnostic>> {
+    let Some(value) = device.stream_chunk_bytes.as_ref() else {
+        return Ok(None);
+    };
+    let Some(bytes) = value
+        .as_integer()
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .and_then(std::num::NonZeroU64::new)
+    else {
+        return Err(Box::new(
+            crate::package_diagnostic_error(format!(
+                "faber.toml device.stream_chunk_bytes must be a positive integer, found {value}"
+            ))
+            .with_file(path.display().to_string())
+            .with_arg("issue", "package_device_stream_chunk_bytes_invalid")
+            .with_arg("key", "device.stream_chunk_bytes")
+            .with_arg("stream_chunk_bytes", value.to_string()),
+        ));
+    };
+    Ok(Some(bytes))
+}
+
 /// The `[device] cuda_libdevice` path of a manifest, resolved against the
 /// manifest's directory. `None` when the key is absent. Nonblank values are joined
 /// verbatim without canonicalization, whitespace removal, or existence checks.
@@ -793,6 +832,40 @@ pub fn resolve_amd_device_libs(
     }
     let manifest = read_manifest(&layout.manifest_path)?;
     manifest_device_amd_device_libs(&manifest.device, &layout.manifest_path)
+}
+
+/// Resolve streaming chunk bytes: CLI `--stream-chunk-bytes` > manifest key > off.
+///
+/// A CLI choice short-circuits manifest reads; zero is invalid. Discovery failure or absent
+/// manifest means streaming is off. This option is device-neutral policy; dispatch eligibility
+/// is decided by the device runner.
+///
+/// # Errors
+/// Returns a package diagnostic for an invalid CLI value or a malformed manifest value when no
+/// CLI override is supplied.
+#[cfg(feature = "run")]
+pub fn resolve_stream_chunk_bytes(
+    cli: Option<u64>,
+    input_path: &Path,
+) -> Result<Option<std::num::NonZeroU64>, Box<Diagnostic>> {
+    if let Some(bytes) = cli {
+        return std::num::NonZeroU64::new(bytes).map(Some).ok_or_else(|| {
+            Box::new(
+                crate::package_diagnostic_error("--stream-chunk-bytes must be a positive integer")
+                    .with_arg("issue", "package_device_stream_chunk_bytes_invalid")
+                    .with_arg("key", "--stream-chunk-bytes")
+                    .with_arg("stream_chunk_bytes", bytes.to_string()),
+            )
+        });
+    }
+    let Ok(layout) = super::discover_build_layout(input_path) else {
+        return Ok(None);
+    };
+    if !layout.manifest_path.exists() {
+        return Ok(None);
+    }
+    let manifest = read_manifest(&layout.manifest_path)?;
+    manifest_device_stream_chunk_bytes(&manifest.device, &layout.manifest_path)
 }
 
 /// Resolve CPU workers: CLI `--threads N` > manifest `[device] threads` > route default.
@@ -1001,6 +1074,8 @@ pub(crate) fn validate_manifest(
     // Worker defaults must be well formed even when the selected route will not use them.
     #[cfg(feature = "run")]
     manifest_device_threads(&manifest.device, path)?;
+    #[cfg(feature = "run")]
+    manifest_device_stream_chunk_bytes(&manifest.device, path)?;
 
     // A repeating program must drive at least one step. Reject zero here before the
     // image constructor compares the declaration with the source loop.
