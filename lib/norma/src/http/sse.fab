@@ -145,7 +145,7 @@ fn data_lines(string data) → list<string> {
     mut int start ← 0
 
     for range 0 ‥ data.length() let i {
-        if (data.slice(i, i + 1)) ≡ "\n" {
+        if data.slice(i, i + 1) ≡ "\n" {
             lines.append(data.slice(start, i) ⊥ "")
             start ← i + 1
         }
@@ -183,7 +183,7 @@ fn after_line(string s, int line_end) → int {
 
 fn colon_at(string line) → int {
     for range 0 ‥ line.length() let i {
-        if (line.slice(i, i + 1)) ≡ ":" then return i
+        if line.slice(i, i + 1) ≡ ":" then return i
     }
 
     return -1
@@ -192,7 +192,7 @@ fn colon_at(string line) → int {
 fn has_nul(string s) → bool {
     for range 0 ‥ s.length() let i {
         # NUL is valid UTF-8, so the conversion cannot fail; the default only satisfies D17.8.
-        if (s.slice(i, i + 1)) ≡ (|00| ↦ string ⊥ "") then return true
+        if s.slice(i, i + 1) ≡ (|00| ↦ string ⊥ "") then return true
     }
 
     return false

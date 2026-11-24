@@ -562,14 +562,14 @@ fn host_of(string hostport) → string {
 
     if (hostport.slice(0, 1) ⊥ "") ≡ "[" {
         for range 0 ‥ hostport.length() let i {
-            if i ≻ 0 and (hostport.slice(i, i + 1)) ≡ "]" then return hostport.slice(1, i)
+            if i ≻ 0 and hostport.slice(i, i + 1) ≡ "]" then return hostport.slice(1, i)
         }
 
         return ""
     }
 
     for range 0 ‥ hostport.length() let i {
-        if (hostport.slice(i, i + 1)) ≡ ":" then return hostport.slice(0, i)
+        if hostport.slice(i, i + 1) ≡ ":" then return hostport.slice(0, i)
     }
 
     return hostport
@@ -606,7 +606,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
         mut int colon ← -1
 
         for range 0 ‥ hostport.length() let i {
-            if (hostport.slice(i, i + 1)) ≡ ":" {
+            if hostport.slice(i, i + 1) ≡ ":" {
                 if colon ≥ 0 then return null
 
                 colon ← i
@@ -661,7 +661,7 @@ fn is_host(string host) → bool {
 
 fn host_literal(string host) → string {
     for range 0 ‥ host.length() let i {
-        if (host.slice(i, i + 1)) ≡ ":" then return "[§]"(host)
+        if host.slice(i, i + 1) ≡ ":" then return "[§]"(host)
     }
 
     return host
