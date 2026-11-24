@@ -6,11 +6,11 @@ locale = "en"
 # written step, inclusive ends, the counter running past i64, and list position.
 # Nested range clauses are omitted because the runner rejects them before C emission.
 main {
-    for range 0 ‥ 4 let i {
+    for exclusive 4 let i {
         print i
     }
 
-    for range 0 … 4 let i {
+    for inclusive 4 let i {
         print i
     }
 
@@ -26,7 +26,7 @@ main {
         print i
     }
 
-    for range 0 … 10 step 5 let i {
+    for inclusive 10 step 5 let i {
         print i
     }
 
@@ -42,7 +42,7 @@ main {
         print i
     }
 
-    for range 0 ‥ 6 let i {
+    for exclusive 6 let i {
         if i ≡ 1 {
             continue
         }
