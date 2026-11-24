@@ -1550,7 +1550,10 @@ manifest) to run these kernels natively on the CPU device"
             crate::exit_status::CLASS_ARG,
             crate::exit_status::CLASS_UNAVAILABLE,
         );
-        if code == "E_DEVICE_UNSUPPORTED" {
+        if matches!(
+            code,
+            "E_DEVICE_UNSUPPORTED" | "E_DEVICE_UNSUPPORTED_not_yet"
+        ) {
             let interner = validated
                 .validation()
                 .interner

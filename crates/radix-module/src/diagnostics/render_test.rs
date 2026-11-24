@@ -115,6 +115,7 @@ fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
             | "E_DEVICE_BUDGET_EXCEEDED"
             | "E_DEVICE_OUT_OF_MEMORY"
             | "E_DEVICE_UNSUPPORTED"
+            | "E_DEVICE_UNSUPPORTED_not_yet"
             | "E_DEVICE_INVALID_HANDLE"
             | "E_DEVICE_KERNEL_FAULT"
             | "E_INTERNAL"

@@ -6449,6 +6449,10 @@ help = "Check the named device, worker, resource, or budget facts before retryin
 message = "device operation {code} failed: {detail}"
 help = "Check the named device, worker, resource, or budget facts before retrying."
 
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED_not_yet]
+message = "device operation {code} failed: {detail}"
+help = "Check the named device, worker, resource, or budget facts before retrying."
+
 [diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
 message = "device operation {code} failed: {detail}"
 help = "Check the named device, worker, resource, or budget facts before retrying."

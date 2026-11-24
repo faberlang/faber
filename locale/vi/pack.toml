@@ -4764,6 +4764,10 @@ help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặ
 message = "thao tác thiết bị {code} thất bại: {detail}"
 help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
 
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED_not_yet]
+message = "thao tác thiết bị {code} thất bại: {detail}"
+help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
+
 [diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
 message = "thao tác thiết bị {code} thất bại: {detail}"
 help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"

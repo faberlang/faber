@@ -5829,6 +5829,10 @@ help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterat
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
 
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED_not_yet]
+message = "operatio machinae {code} defecit: {detail}"
+help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
+
 [diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."

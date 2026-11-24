@@ -4725,6 +4725,10 @@ help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。
 message = "裝置操作 {code} 失敗：{detail}"
 help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
 
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED_not_yet]
+message = "裝置操作 {code} 失敗：{detail}"
+help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
+
 [diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
 message = "裝置操作 {code} 失敗：{detail}"
 help = "重試前請檢查所述裝置、工作節點、資源或預算資訊。"
