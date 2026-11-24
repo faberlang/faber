@@ -672,6 +672,16 @@ impl CCodegen<'_> {
             items_scope: Namer::program_scope(),
             locals: FxHashMap::default(),
             functions: FxHashMap::default(),
+            generator_functions: hir
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    radix_hir::HirItemKind::Function(function) if function.is_generator => {
+                        Some(item.def_id)
+                    }
+                    _ => None,
+                })
+                .collect(),
             called: FxHashSet::default(),
             current: None,
             entry_args: None,
@@ -767,6 +777,8 @@ pub(crate) struct Emitter<'a> {
     locals: FxHashMap<DefId, Local>,
     /// All accepted same-module signatures, collected before constants and bodies are emitted.
     functions: FxHashMap<DefId, Function>,
+    /// Same-module generator function identities, collected before signatures for body checks.
+    generator_functions: FxHashSet<DefId>,
     /// Functions and methods some written call reaches; the rest are marked
     /// unused so `-Wunused-function` stays quiet.
     called: FxHashSet<DefId>,

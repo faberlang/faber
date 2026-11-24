@@ -33,7 +33,7 @@ use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
     DefId, HirAnnotation, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem,
-    HirItemKind, HirLiteral, HirModule, HirParamMode, HirStatementKind,
+    HirItemKind, HirIteraMode, HirLiteral, HirModule, HirParamMode, HirStatementKind,
 };
 use radix_lexer::Symbol;
 use radix_types::{Type, TypeTable};
@@ -192,6 +192,69 @@ impl HirVisitor for FunctionReferences {
         }
         walk_expr(self, expr);
     }
+}
+
+/// Find generator-body forms whose continuation or environment is not represented by this
+/// backend yet. This scan runs before the general sync-frame refusal so unsupported forms retain
+/// their more useful construct identity.
+fn generator_body_refusal(
+    body: Option<&radix_hir::HirBlock>,
+    generators: &FxHashSet<DefId>,
+) -> Option<&'static str> {
+    struct Admission<'a> {
+        generators: &'a FxHashSet<DefId>,
+        match_depth: usize,
+        refusal: Option<&'static str>,
+    }
+
+    impl HirVisitor for Admission<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.refusal.is_some() {
+                return;
+            }
+            match &expr.kind {
+                HirExpressionKind::Clausura(..) => {
+                    self.refusal = Some("closure in a generator body");
+                    return;
+                }
+                HirExpressionKind::Yield(_) if self.match_depth > 0 => {
+                    self.refusal = Some("yield inside match");
+                    return;
+                }
+                HirExpressionKind::Itera {
+                    mode: HirIteraMode::Ex,
+                    iter,
+                    ..
+                } => {
+                    if let HirExpressionKind::Call(callee, ..) = &iter.kind
+                        && let HirExpressionKind::Path(def_id) = &callee.kind
+                        && self.generators.contains(def_id)
+                    {
+                        self.refusal = Some("generator consuming a generator");
+                        return;
+                    }
+                }
+                HirExpressionKind::Discerne { .. } => {
+                    self.match_depth += 1;
+                    walk_expr(self, expr);
+                    self.match_depth -= 1;
+                    return;
+                }
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut admission = Admission {
+        generators,
+        match_depth: 0,
+        refusal: None,
+    };
+    if let Some(body) = body {
+        admission.visit_block(body);
+    }
+    admission.refusal
 }
 
 /// Whether a function signature contains a deferred/stream carrier unsupported by C.
@@ -871,6 +934,11 @@ impl Emitter<'_> {
                 .any(|param| matches!(param.mode, HirParamMode::De | HirParamMode::In))
             {
                 return Err(not_yet("generator with a reference parameter"));
+            }
+            if let Some(construct) =
+                generator_body_refusal(function.body.as_ref(), &self.generator_functions)
+            {
+                return Err(not_yet(construct));
             }
             // Keep sync generators closed until frame lowering is present. The named
             // signature refusals above remain useful independently of that implementation.

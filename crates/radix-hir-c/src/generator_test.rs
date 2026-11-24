@@ -55,6 +55,33 @@ fn ordinary_mutable_reference_parameter_remains_supported() {
 }
 
 #[test]
+fn yield_inside_match_has_a_named_refusal() {
+    let construct = rejected_construct(
+        "yield-in-match.fab",
+        "fn values() generator → int {\n    let int n ← 1\n    match n {\n        case _ { yield n }\n    }\n}\nmain { for from values() let value {} }",
+    );
+    assert_eq!(construct, "yield inside match");
+}
+
+#[test]
+fn closure_in_generator_body_has_a_named_refusal() {
+    let construct = rejected_construct(
+        "closure-in-generator.fab",
+        "fn values() generator → int {\n    let () → void noop ← () → void ∴ do {}\n    yield 1\n}\nmain { for from values() let value {} }",
+    );
+    assert_eq!(construct, "closure in a generator body");
+}
+
+#[test]
+fn generator_consuming_a_generator_has_a_named_refusal() {
+    let construct = rejected_construct(
+        "generator-consuming-generator.fab",
+        "fn values() generator → int {\n    for from source() let n { yield n }\n}\nfn source() generator → int { yield 1 }\nmain { for from values() let value {} }",
+    );
+    assert_eq!(construct, "generator consuming a generator");
+}
+
+#[test]
 fn plain_sync_generator_stays_closed_until_frame_lowering_exists() {
     let construct = rejected_construct(
         "sync-generator.fab",
