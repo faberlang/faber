@@ -2,13 +2,13 @@
 //!
 //! Every case asserts the structured issue slug, never rendered prose.
 
-use crate::test_support::analyze_source;
+use crate::test_support::analyze_source_la;
 use crate::{SemanticErrorKind, WarningKind};
 
 const UNPROVEN: &str = "unproven_kernel_index";
 
 fn unproven_count(source: &str) -> usize {
-    let analysis = analyze_source(source);
+    let analysis = analyze_source_la(source);
     let hits: Vec<_> = analysis
         .diagnostics
         .iter()
@@ -81,7 +81,7 @@ functio dot<magnitudo N>(tensor<f32, [N]> a, tensor<f32, [N]> b, varia tensor<f3
     out[0] ← reducta via summa ex a apud [i] filum lane sit x { redde x * b[i] }
 }
 ";
-    let analysis = analyze_source(source);
+    let analysis = analyze_source_la(source);
     assert!(
         analysis.diagnostics.iter().all(|diag| !diag.is_error()),
         "{:?}",
@@ -102,7 +102,7 @@ functio matmul<magnitudo M, magnitudo K, magnitudo N>(tensor<f32, [M, K]> left, 
     }
 }
 ";
-    let analysis = analyze_source(source);
+    let analysis = analyze_source_la(source);
     assert!(
         analysis.diagnostics.iter().all(|diag| !diag.is_error()),
         "{:?}",
@@ -126,7 +126,7 @@ functio k(tensor<f32, [12]> src) → vacuum {
     }
 }
 ";
-    let analysis = analyze_source(source);
+    let analysis = analyze_source_la(source);
     assert!(
         analysis.diagnostics.iter().all(|diag| !diag.is_error()),
         "{:?}",
@@ -197,7 +197,7 @@ functio dot<magnitudo N, magnitudo M>(tensor<f32, [N]> a, tensor<f32, [M]> b, va
     out[0] ← reducta via summa ex a apud [i] filum lane sit x { redde x * b[i] }
 }
 ";
-    let analysis = analyze_source(source);
+    let analysis = analyze_source_la(source);
     assert!(
         analysis.diagnostics.iter().all(|diag| !diag.is_error()),
         "{:?}",
@@ -304,7 +304,7 @@ functio k(tensor<f32, [8]> src) → f32 ∪ nihil {
     redde src[K]
 }
 ";
-    let analysis = analyze_source(source);
+    let analysis = analyze_source_la(source);
     assert!(
         analysis
             .diagnostics

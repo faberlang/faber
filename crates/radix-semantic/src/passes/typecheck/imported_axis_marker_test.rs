@@ -93,7 +93,7 @@ fn analyze_imported(source: &str) -> AnalyzedFixture {
         ("rows".to_owned(), VisibilityTier::Publica),
         ("Row".to_owned(), VisibilityTier::Publica),
     ]);
-    test_support::analyze_source_with_import_contract(
+    test_support::analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([("lib".to_owned(), rows)]),
         BTreeMap::from([("lib".to_owned(), axis_rows_interface())]),
@@ -104,7 +104,7 @@ fn analyze_imported(source: &str) -> AnalyzedFixture {
 
 #[test]
 fn local_axis_parameter_requires_the_marker() {
-    let unit = test_support::analyze_source(
+    let unit = test_support::analyze_source_la(
         "functio rows(axis numerus a) → numerus { redde a + 1 }\n\
 incipit {\n    sit numerus x ← rows(1)\n}",
     );
@@ -117,7 +117,7 @@ incipit {\n    sit numerus x ← rows(1)\n}",
 
 #[test]
 fn local_instance_method_axis_parameter_requires_the_marker() {
-    let unit = test_support::analyze_source(
+    let unit = test_support::analyze_source_la(
         "genus Row {\n    functio rows(axis numerus a) → numerus { redde a + 1 }\n}\n\
 functio use(Row r) → numerus { redde r.rows(1) }",
     );

@@ -45,7 +45,7 @@ fn band(lo: i128, hi: i128) -> IntRange {
 /// each read of `name`, in source order.
 fn reads(source: &str, name: &str) -> Vec<Option<IntRange>> {
     clear_reads();
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     reads_of(name)
 }

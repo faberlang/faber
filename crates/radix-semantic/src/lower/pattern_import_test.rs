@@ -14,7 +14,7 @@ use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceStructExport, InterfaceStructField,
     InterfaceTypeSnapshot,
 };
-use crate::test_support::analyze_source_with_import_contract;
+use crate::test_support::analyze_source_with_import_contract_la;
 
 /// Producer-shaped file interface: a public genus with one field exports as a
 /// `Struct`, exactly as the CLI export assembly records `genus Circle` today.
@@ -56,7 +56,7 @@ fn analyze_geo_consumer(source: &str) -> Vec<crate::SemanticError> {
             )]),
         )
     };
-    let fixture = analyze_source_with_import_contract(
+    let fixture = analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([public_circle("geo"), public_circle("./geo")]),
         BTreeMap::from([

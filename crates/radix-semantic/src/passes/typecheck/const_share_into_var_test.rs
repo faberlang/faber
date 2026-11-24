@@ -15,7 +15,7 @@ const MUTATING_RECEIVER_ISSUE: &str = "imperativus_operator_method_requires_vari
 #[test]
 fn const_list_shared_into_var_is_rejected() {
     let source = "incipit {\n    sit lista<numerus> xs ← [1]\n    varia lista<numerus> ys ← xs\n    ys.appende(2)\n    nota xs\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -28,7 +28,7 @@ fn const_list_shared_into_var_is_rejected() {
 #[test]
 fn module_constant_list_shared_into_var_is_rejected() {
     let source = "fixum lista<numerus> XS = [1, 2]\nincipit {\n    varia lista<numerus> ys ← XS\n    ys.appende(3)\n    nota XS\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -41,7 +41,7 @@ fn module_constant_list_shared_into_var_is_rejected() {
 #[test]
 fn const_record_shared_into_var_is_rejected() {
     let source = "genus Custos {\n    varia lista<numerus> res\n}\nincipit {\n    sit Custos c ← Custos { res = [1, 2] }\n    varia Custos d ← c\n    nota d\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -54,7 +54,7 @@ fn const_record_shared_into_var_is_rejected() {
 #[test]
 fn const_record_field_shared_into_var_is_rejected() {
     let source = "genus Custos {\n    varia lista<numerus> res\n}\nincipit {\n    sit Custos c ← Custos { res = [1, 2] }\n    varia lista<numerus> ys ← c.res\n    ys.appende(3)\n    nota c\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -67,7 +67,7 @@ fn const_record_field_shared_into_var_is_rejected() {
 #[test]
 fn module_constant_record_field_shared_into_var_is_rejected() {
     let source = "genus Custos {\n    varia lista<numerus> res\n}\nfixum Custos C = Custos { res = [1, 2] }\nincipit {\n    varia lista<numerus> ys ← C.res\n    ys.appende(3)\n    nota C\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -80,7 +80,7 @@ fn module_constant_record_field_shared_into_var_is_rejected() {
 #[test]
 fn call_result_of_const_list_shared_into_var_is_rejected() {
     let source = "functio pick(de lista<numerus> xs) → de lista<numerus> {\n    redde xs\n}\nincipit {\n    sit lista<numerus> xs ← [1, 2]\n    varia lista<numerus> ys ← pick(xs)\n    ys.appende(3)\n    nota ys\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -93,7 +93,7 @@ fn call_result_of_const_list_shared_into_var_is_rejected() {
 #[test]
 fn const_nested_list_element_shared_into_var_is_rejected() {
     let source = "incipit {\n    sit lista<lista<numerus>> xs ← [[1], [2]]\n    itera ex xs sit r {\n        varia lista<numerus> ys ← r\n        ys.appende(3)\n        nota ys\n    }\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -106,7 +106,7 @@ fn const_nested_list_element_shared_into_var_is_rejected() {
 #[test]
 fn window_from_const_source_value_elements_passes() {
     let source = "incipit {\n    sit lista<numerus> xs ← [1, 2, 3]\n    varia lista<numerus> ys ← xs[0‥2]\n    ys.appende(4)\n    nota ys\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         !has_const_shared_into_var(&result),
         "a value-element window owns its slots, got {:?}",
@@ -125,7 +125,7 @@ fn window_from_const_source_value_elements_passes() {
 #[test]
 fn window_from_const_source_reference_elements_keeps_sem065() {
     let source = "genus Punctum {\n    varia numerus x\n}\nincipit {\n    sit lista<Punctum> xs ← [Punctum { x = 1 }, Punctum { x = 2 }]\n    varia lista<Punctum> ys ← xs[0‥2]\n    nota ys\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         has_const_shared_into_var(&result),
         "expected SEM065 {ISSUE}, got {:?}",
@@ -136,7 +136,7 @@ fn window_from_const_source_reference_elements_keeps_sem065() {
 #[test]
 fn window_of_nested_list_elements_keeps_sem065() {
     let source = "incipit {\n    sit lista<lista<numerus>> xs ← [[1], [2]]\n    varia lista<lista<numerus>> ys ← xs[0‥1]\n    nota ys\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         has_const_shared_into_var(&result),
         "expected SEM065 {ISSUE}, got {:?}",
@@ -147,7 +147,7 @@ fn window_of_nested_list_elements_keeps_sem065() {
 #[test]
 fn reference_param_record_shared_into_var_is_rejected() {
     let source = "genus Punctum {\n    varia numerus x\n}\nfunctio prend(de Punctum q) → vacuum {\n    varia Punctum b ← q\n    nota b.x\n}\nincipit { }";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -160,7 +160,7 @@ fn reference_param_record_shared_into_var_is_rejected() {
 #[test]
 fn reference_param_list_shared_into_var_is_rejected() {
     let source = "functio prend(de lista<numerus> xs) → numerus {\n    varia lista<numerus> ys ← xs\n    redde ys.longitudo()\n}\nincipit { }";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     let found = result
         .diagnostics
         .iter()
@@ -182,7 +182,7 @@ fn reference_param_list_shared_into_var_is_rejected() {
 #[test]
 fn unmarked_param_record_shared_into_var_is_rejected() {
     let source = "genus Punctum {\n    varia numerus x\n}\nfunctio prend(Punctum q) → vacuum {\n    varia Punctum b ← q\n    nota b.x\n}\nincipit { }";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -195,7 +195,7 @@ fn unmarked_param_record_shared_into_var_is_rejected() {
 #[test]
 fn parameter_source_arg_is_parameter() {
     let source = "functio prend(de lista<numerus> xs) → numerus {\n    varia lista<numerus> ys ← xs\n    redde ys.longitudo()\n}\nincipit { }";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     let err = result
         .diagnostics
         .iter()
@@ -218,7 +218,7 @@ fn parameter_source_arg_is_parameter() {
 #[test]
 fn immutable_await_binding_is_a_deep_const_source() {
     let source = "functio fetch() fiet → lista<numerus> {\n    redde [1]\n}\nfunctio caller() fiet → vacuum {\n    sit lista<numerus> xs ↢ fetch()\n    varia lista<numerus> ys ← xs\n}\nincipit { }";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -231,7 +231,7 @@ fn immutable_await_binding_is_a_deep_const_source() {
 #[test]
 fn const_local_source_arg_is_constant() {
     let source = "incipit {\n    sit lista<numerus> xs ← [1]\n    varia lista<numerus> ys ← xs\n    ys.appende(2)\n    nota xs\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     let err = result
         .diagnostics
         .iter()
@@ -254,7 +254,7 @@ fn const_local_source_arg_is_constant() {
 #[test]
 fn iteration_binder_source_over_parameter_is_parameter() {
     let source = "functio f(lista<lista<numerus>> xss) → numerus {\n    itera ex xss sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     let found = result
         .diagnostics
         .iter()
@@ -278,7 +278,7 @@ fn iteration_binder_source_over_parameter_is_parameter() {
 #[test]
 fn iteration_binder_source_over_const_local_is_constant() {
     let source = "incipit {\n    sit lista<lista<numerus>> xs ← [[1], [2]]\n    itera ex xs sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     let found = result
         .diagnostics
         .iter()
@@ -309,7 +309,7 @@ fn iteration_binder_source_over_const_local_is_constant() {
 #[test]
 fn reassign_from_parameter_is_rejected() {
     let source = "functio f(lista<numerus> xs) → numerus {\n    varia lista<numerus> ys ← []\n    ys ← xs\n    ys.appende(1)\n    redde ys.longitudo()\n}\nincipit { }";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ImmutableAssignment)
@@ -341,7 +341,7 @@ fn reassign_from_parameter_is_rejected() {
 // through the conditional branch tails, which lower to blocks.
 
 fn assert_wrapped_source_into_var_rejected(source: &str) {
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -385,7 +385,7 @@ fn wrapped_source_into_var_conditional_parameter_is_rejected() {
 // aggregate still copies by value and stays legal.
 
 fn assert_aggregate_into_var_rejected(source: &str) {
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -417,7 +417,7 @@ fn shareable_payload_union_with_list_into_var_is_rejected() {
 // all stay accepted.
 
 fn assert_method_source_into_var_rejected(source: &str) {
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -480,7 +480,7 @@ fn values_view_detection_is_pack_first() {
 #[test]
 fn iteration_map_values_alias_still_rejected_with_user_method_present() {
     let source = "genus Cista {\n    varia lista<numerus> res\n    functio valores() → lista<lista<numerus>> {\n        redde [[1]]\n    }\n}\nfunctio f(tabula<textus, lista<numerus>> m) → numerus {\n    itera ex m.valores() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         has_const_shared_into_var(&result),
         "expected SEM065 {ISSUE}, got {:?}",
@@ -498,7 +498,7 @@ fn iteration_map_values_alias_still_rejected_with_user_method_present() {
 #[test]
 fn reference_result_alias_method_call_receiver_over_parameter_is_rejected() {
     let source = "genus Custos {\n    varia lista<numerus> res\n    functio sume() → de lista<numerus> {\n        redde ego.res\n    }\n}\nfunctio f(Custos p) → numerus {\n    varia lista<numerus> y ← p.sume()\n    redde y.longitudo()\n}\nincipit { }";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -511,7 +511,7 @@ fn reference_result_alias_method_call_receiver_over_parameter_is_rejected() {
 #[test]
 fn reference_result_alias_free_function_two_reference_params_over_parameter_is_rejected() {
     let source = "functio pick(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {\n    redde a\n}\nfunctio f(lista<numerus> xs) → numerus {\n    sit lista<numerus> clean ← [1, 2]\n    varia lista<numerus> y ← pick(xs, clean)\n    redde y.longitudo()\n}\nincipit { }";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
@@ -523,14 +523,14 @@ fn reference_result_alias_free_function_two_reference_params_over_parameter_is_r
 
 #[test]
 fn reference_result_alias_free_function_two_reference_params_over_fresh_locals_is_accepted() {
-    test_support::assert_accepts(
+    test_support::assert_accepts_la(
         "functio pick(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {\n    redde a\n}\nfunctio f() → numerus {\n    varia lista<numerus> a ← [1]\n    varia lista<numerus> b ← [2]\n    varia lista<numerus> y ← pick(a, b)\n    redde y.longitudo()\n}\nincipit { }",
     );
 }
 
 #[test]
 fn reference_result_alias_method_call_over_fresh_receiver_is_accepted() {
-    test_support::assert_accepts(
+    test_support::assert_accepts_la(
         "genus Custos {\n    varia lista<numerus> res\n    functio sume() → de lista<numerus> {\n        redde ego.res\n    }\n}\nfunctio f() → numerus {\n    varia Custos p ← Custos { res = [1, 2] }\n    varia lista<numerus> y ← p.sume()\n    redde y.longitudo()\n}\nincipit { }",
     );
 }

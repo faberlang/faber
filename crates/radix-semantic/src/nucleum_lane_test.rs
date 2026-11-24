@@ -3,10 +3,10 @@
 //! Every spelling of the old surface must fail with the migration diagnostic,
 //! never parse as its former meaning.
 
-use crate::test_support::analyze_source;
+use crate::test_support::analyze_source_la;
 
 fn issues(source: &str) -> Vec<String> {
-    analyze_source(source)
+    analyze_source_la(source)
         .diagnostics
         .iter()
         .filter_map(|diagnostic| {
@@ -20,7 +20,7 @@ fn issues(source: &str) -> Vec<String> {
 }
 
 fn removed_name(source: &str) -> Option<String> {
-    analyze_source(source)
+    analyze_source_la(source)
         .diagnostics
         .iter()
         .find(|diagnostic| diagnostic.issue() == Some("nucleum_lane_removed"))

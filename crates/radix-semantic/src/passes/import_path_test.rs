@@ -12,7 +12,7 @@ use radix_parser::ParseErrorKind;
 use std::collections::BTreeMap;
 
 fn parse_program(source: &str) -> (radix_syntax::Program, radix_lexer::Interner) {
-    let lex = radix_lexer::lex(source);
+    let lex = crate::test_support::lex_latin(source);
     let parse = radix_parser::parse(lex);
     let interner = parse.interner;
     let program = parse.program.expect("parse");
@@ -337,7 +337,7 @@ importa ex "https://cdn/pkg" pkg
 
 #[test]
 fn reject_empty_import_path() {
-    let parse = radix_parser::parse(radix_lexer::lex(r#"importa ex "" empty"#));
+    let parse = radix_parser::parse(crate::test_support::lex_latin(r#"importa ex "" empty"#));
     assert!(
         parse
             .errors

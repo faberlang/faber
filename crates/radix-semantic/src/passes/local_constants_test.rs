@@ -12,13 +12,13 @@
 
 use crate::PassConfig;
 use crate::locale::LocalePack;
-use crate::test_support::analyze_source_with_config;
+use crate::test_support::{analyze_source_with_config, analyze_source_with_config_la};
 use radix_hir::HirStatementKind;
 use radix_target::Target;
 
 #[test]
 fn constant_is_recorded_in_the_presentation_sidecar() {
-    let fixture = analyze_source_with_config(
+    let fixture = analyze_source_with_config_la(
         "functio f() → numerus {\n    fixum numerus n = 4\n    sit numerus m ← 5\n    redde n + m\n}\n",
         PassConfig::for_target(Target::HirRust),
     );

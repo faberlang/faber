@@ -16,7 +16,7 @@ struct Findings {
 
 fn analyze(body: &str) -> Findings {
     let source = format!("{body}\nincipit {{ }}\n");
-    let lex = radix_lexer::lex(&source);
+    let lex = crate::test_support::lex_latin(&source);
     let mut parsed = radix_parser::parse(lex);
     assert!(parsed.success(), "parse: {:?}", parsed.errors);
     let program = parsed.program.take().expect("program");

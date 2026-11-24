@@ -13,12 +13,12 @@ const TAB: &str = "genus Tab {\n    fixum numerus Z = 3\n    varia numerus w = 1
 
 #[test]
 fn static_field_read_through_type_name_is_accepted() {
-    test_support::assert_accepts(&format!("{TAB}functio g() → numerus {{ redde Tab.Z + 1 }}"));
+    test_support::assert_accepts_la(&format!("{TAB}functio g() → numerus {{ redde Tab.Z + 1 }}"));
 }
 
 #[test]
 fn static_field_read_through_instance_is_named() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &format!("{TAB}functio g(Tab t) → numerus {{ redde t.Z }}"),
         "static_field_read_through_instance",
     );
@@ -26,7 +26,7 @@ fn static_field_read_through_instance_is_named() {
 
 #[test]
 fn static_field_read_of_instance_field_through_type_is_named() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &format!("{TAB}functio g() → numerus {{ redde Tab.w }}"),
         "instance_field_read_through_type",
     );
@@ -34,7 +34,7 @@ fn static_field_read_of_instance_field_through_type_is_named() {
 
 #[test]
 fn store_into_const_member_through_type_name_is_named() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &format!("{TAB}functio g() {{ Tab.Z ← 9 }}"),
         "assignment_to_const_member",
     );
@@ -42,11 +42,11 @@ fn store_into_const_member_through_type_name_is_named() {
 
 #[test]
 fn store_into_const_member_through_instance_or_receiver_is_named() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &format!("{TAB}functio g(varia Tab t) {{ t.Z ← 9 }}"),
         "assignment_to_const_member",
     );
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         "genus Tab {\n    fixum numerus Z = 3\n    functio f() → vacuum { ego.Z ← 1 }\n}\n",
         "assignment_to_const_member",
     );
@@ -54,12 +54,12 @@ fn store_into_const_member_through_instance_or_receiver_is_named() {
 
 #[test]
 fn store_into_per_instance_field_stays_accepted() {
-    test_support::assert_accepts(&format!("{TAB}functio g(varia Tab t) {{ t.w ← 9 }}"));
+    test_support::assert_accepts_la(&format!("{TAB}functio g(varia Tab t) {{ t.w ← 9 }}"));
 }
 
 #[test]
 fn static_field_read_of_unknown_field_through_type_is_unknown_struct_field() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &format!("{TAB}functio g() → numerus {{ redde Tab.nope }}"),
         "unknown_struct_field",
     );
@@ -67,7 +67,7 @@ fn static_field_read_of_unknown_field_through_type_is_unknown_struct_field() {
 
 #[test]
 fn static_field_read_call_through_type_name_keeps_name_not_value() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &format!("{TAB}functio g() → numerus {{ redde Tab.f() }}"),
         "name_not_value",
     );
@@ -119,7 +119,7 @@ mod imported {
     }
 
     fn analyze(body: &str) -> AnalyzedFixture {
-        test_support::analyze_source_with_import_contract(
+        test_support::analyze_source_with_import_contract_la(
             &format!("importa ex \"./fons\" fons\n{body}"),
             BTreeMap::from([(
                 "fons".to_owned(),

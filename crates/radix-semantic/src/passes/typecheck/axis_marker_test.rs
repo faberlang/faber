@@ -5,7 +5,7 @@
 //! Fixtures use latin spellings because the radix unit-test harness compiles
 //! bare source without the en-locale lex pack.
 
-use crate::test_support::{analyze_ok, assert_rejects_with_issue};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
 
 const DEFS: &str = "functio rows(axis numerus a) → numerus { redde a + 1 }\n\
 functio plain(numerus a) → numerus { redde a }\n\
@@ -21,17 +21,17 @@ fn axis_marker_marked_call_is_accepted() {
 functio plain(numerus a) → numerus { redde a }\n\
 functio pass(axis numerus a) → numerus { redde rows(axis a) }\n\
 incipit {\n    sit numerus x ← rows(axis 1)\n    sit numerus y ← plain(2)\n    sit numerus z ← pass(axis 3)\n}";
-    let _ = analyze_ok(source);
+    let _ = analyze_ok_la(source);
 }
 
 #[test]
 fn axis_marker_bare_argument_to_axis_parameter_is_required() {
-    assert_rejects_with_issue(&call("sit numerus x ← rows(1)"), "axis_marker_required");
+    assert_rejects_with_issue_la(&call("sit numerus x ← rows(1)"), "axis_marker_required");
 }
 
 #[test]
 fn axis_marker_on_plain_parameter_is_unexpected() {
-    assert_rejects_with_issue(
+    assert_rejects_with_issue_la(
         &call("sit numerus x ← plain(axis 1)"),
         "axis_marker_unexpected",
     );
@@ -42,7 +42,7 @@ fn axis_builtin_rms_norm_axis_marker_accepted() {
     let source = r"functio norm(tf32[2, 8] x, tf32[8] gamma) → tf32[2, 8] {
     redde x.rms_norm(axis 1, 1e-5, gamma)
 }";
-    let _ = analyze_ok(source);
+    let _ = analyze_ok_la(source);
 }
 
 #[test]
@@ -50,13 +50,13 @@ fn axis_builtin_laminatio_axis_marker_accepted() {
     let source = r"functio norm(tf32[2, 8] x, tf32[8] gamma, tf32[8] beta) → tf32[2, 8] {
     redde x.laminatio(axis 1, 1e-5, gamma, beta)
 }";
-    let _ = analyze_ok(source);
+    let _ = analyze_ok_la(source);
 }
 
 #[test]
 fn axis_marker_parameter_is_a_plain_int_inside() {
     let source = "functio rows(axis numerus a) → numerus {\n    sit numerus b ← a * 2\n    redde b + a\n}\nincipit {\n    sit numerus x ← rows(axis 2)\n}";
-    let _ = analyze_ok(source);
+    let _ = analyze_ok_la(source);
 }
 
 // --- SOFTAXIS: `softmax(axis n)` names the last axis only ---
@@ -80,7 +80,7 @@ fn softmax_axis_last_is_accepted_and_cleared() {
     let source = r"functio rows(tf32[2, 8] x) → tf32[2, 8] {
     redde x.activatio_softmax(axis 1)
 }";
-    let fixture = analyze_ok(source);
+    let fixture = analyze_ok_la(source);
     let mut collector = MethodCallCollector { calls: Vec::new() };
     radix_hir::visit::walk_program(&mut collector, fixture.hir.as_ref().expect("hir"));
     assert!(
@@ -97,7 +97,7 @@ fn softmax_axis_bare_call_stays_accepted() {
     let source = r"functio rows(tf32[2, 8] x) → tf32[2, 8] {
     redde x.activatio_softmax()
 }";
-    let _ = analyze_ok(source);
+    let _ = analyze_ok_la(source);
 }
 
 #[test]
@@ -105,5 +105,5 @@ fn softmax_axis_rank_one_last_is_accepted() {
     let source = r"functio vector(tf32[8] x) → tf32[8] {
     redde x.activatio_softmax(axis 0)
 }";
-    let _ = analyze_ok(source);
+    let _ = analyze_ok_la(source);
 }

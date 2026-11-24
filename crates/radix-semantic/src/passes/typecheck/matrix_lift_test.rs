@@ -9,13 +9,13 @@
 //! (operator ruling 2026-10-15, need; width applies only at the
 //! store).
 
-use crate::test_support::analyze_source;
+use crate::test_support::analyze_source_la;
 use crate::{SemanticError, SemanticErrorKind};
 
 const M: &str = "matrix<f32, [2, 3]>";
 
 fn accepts(source: &str) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(
         result.is_ok(),
         "expected typecheck ok: {:?}\n{source}",
@@ -31,7 +31,7 @@ fn issue_of(err: &SemanticError) -> Option<&str> {
 }
 
 fn rejects(source: &str, kind: SemanticErrorKind, issue: &str) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
         "expected typecheck failure, but source was accepted:\n{source}"
@@ -168,7 +168,7 @@ fn matrix_by_matrix_division_and_remainder_point_at_the_alternatives() {
         ("%", "elementwise_remainder_requires_scalar"),
     ] {
         let source = function(&format!("{M} a, {M} b"), M, &format!("a {op} b"));
-        let result = analyze_source(&source);
+        let result = analyze_source_la(&source);
         assert!(
             result.diagnostics.iter().any(|err| err.is_error()
                 && err.kind == SemanticErrorKind::OperandTypesInvalid
@@ -240,7 +240,7 @@ fn approximate_equality_waits_for_the_tensor_ruling_over_a_matrix() {
 #[test]
 fn a_matrix_beside_a_tensor_or_vector_keeps_its_own_rule() {
     for peer in ["tensor<f32, [2, 3]> t", "vector<f32, magnitudo 3> t"] {
-        let result = analyze_source(&function(&format!("{M} a, {peer}"), M, "a * t"));
+        let result = analyze_source_la(&function(&format!("{M} a, {peer}"), M, "a * t"));
         assert!(!result.is_ok(), "{peer}: {:?}", result.diagnostics);
     }
 }

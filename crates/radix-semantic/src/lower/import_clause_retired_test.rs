@@ -7,7 +7,7 @@
 //! target-native imports never warn. Assertions compare issue and named facts,
 //! never rendered message text.
 
-use crate::test_support::{analyze_and_get_diagnostics, issue};
+use crate::test_support::{analyze_and_get_diagnostics_la, issue};
 
 fn retired_form(diags: &[crate::SemanticError]) -> Option<Vec<String>> {
     let mut forms = Vec::new();
@@ -27,7 +27,7 @@ fn retired_form(diags: &[crate::SemanticError]) -> Option<Vec<String>> {
 }
 
 fn assert_no_retirement_warning(source: &str, why: &str) {
-    let diags = analyze_and_get_diagnostics(source);
+    let diags = analyze_and_get_diagnostics_la(source);
     assert!(
         retired_form(&diags).is_none(),
         "{why} must not warn import_binding_retired, got: {diags:?}"
@@ -36,7 +36,7 @@ fn assert_no_retirement_warning(source: &str, why: &str) {
 
 #[test]
 fn bare_name_import_warns_with_the_name_form() {
-    let diags = analyze_and_get_diagnostics("importa ex \"norma:text\" chorda\n");
+    let diags = analyze_and_get_diagnostics_la("importa ex \"norma:text\" chorda\n");
     assert_eq!(
         retired_form(&diags),
         Some(vec!["name".to_owned()]),
@@ -46,7 +46,7 @@ fn bare_name_import_warns_with_the_name_form() {
 
 #[test]
 fn bare_alias_import_warns_with_the_name_as_alias_form() {
-    let diags = analyze_and_get_diagnostics("importa ex \"norma:text\" chorda ut t\n");
+    let diags = analyze_and_get_diagnostics_la("importa ex \"norma:text\" chorda ut t\n");
     assert_eq!(
         retired_form(&diags),
         Some(vec!["name as alias".to_owned()]),
@@ -56,7 +56,7 @@ fn bare_alias_import_warns_with_the_name_as_alias_form() {
 
 #[test]
 fn wildcard_import_warns_with_the_wildcard_form() {
-    let diags = analyze_and_get_diagnostics("importa ex \"norma:text\" * ut omne\n");
+    let diags = analyze_and_get_diagnostics_la("importa ex \"norma:text\" * ut omne\n");
     assert_eq!(
         retired_form(&diags),
         Some(vec!["* as alias".to_owned()]),
@@ -66,7 +66,7 @@ fn wildcard_import_warns_with_the_wildcard_form() {
 
 #[test]
 fn const_selector_import_warns_with_the_const_form() {
-    let diags = analyze_and_get_diagnostics("importa ex \"norma:consolum\" fixum dic, funde\n");
+    let diags = analyze_and_get_diagnostics_la("importa ex \"norma:consolum\" fixum dic, funde\n");
     assert_eq!(
         retired_form(&diags),
         Some(vec!["const".to_owned()]),
@@ -113,7 +113,7 @@ fn retired_imports_still_lower_without_new_errors() {
         "importa ex \"norma:text\" * ut omne\n",
         "importa ex \"norma:consolum\" fixum dic, funde\n",
     ] {
-        let diags = analyze_and_get_diagnostics(source);
+        let diags = analyze_and_get_diagnostics_la(source);
         assert!(
             !diags.iter().any(|diag| diag.is_error()),
             "the retired form must stay accepted during migration: {source} -> {diags:?}"

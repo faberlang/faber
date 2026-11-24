@@ -39,7 +39,7 @@ fn function(body: &str) -> String {
 }
 
 fn has_warning_issue(source: &str, expected: &str) -> bool {
-    test_support::analyze_and_get_diagnostics(source)
+    test_support::analyze_and_get_diagnostics_la(source)
         .iter()
         .any(|err| !err.is_error() && test_support::issue(err) == Some(expected))
 }
@@ -47,27 +47,27 @@ fn has_warning_issue(source: &str, expected: &str) -> bool {
 #[test]
 fn overlap_method_call_is_accepted_without_teaching_warning() {
     let source = function("functio f(Figura x) → fractus { redde x.area() }");
-    test_support::assert_accepts(&source);
+    test_support::assert_accepts_la(&source);
     assert!(!has_warning_issue(&source, "union_nominal_members"));
 }
 
 #[test]
 fn overlap_field_read_is_accepted_without_teaching_warning() {
     let source = function("functio f(Figura x) → textus { redde x.nomen }");
-    test_support::assert_accepts(&source);
+    test_support::assert_accepts_la(&source);
     assert!(!has_warning_issue(&source, "union_nominal_members"));
 }
 
 #[test]
 fn overlap_field_write_is_accepted() {
-    test_support::assert_accepts(&function(
+    test_support::assert_accepts_la(&function(
         "functio f(Figura x) → textus {\n    varia Figura y ← copy x\n    y.nomen ← \"z\"\n    redde y.nomen\n}",
     ));
 }
 
 #[test]
 fn field_outside_overlap_names_lacking_member() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         &function("functio f(Figura x) → fractus { redde x.radius }"),
         &[
             DiagnosticArg::new("issue", "union_member_not_common"),
@@ -79,7 +79,7 @@ fn field_outside_overlap_names_lacking_member() {
 
 #[test]
 fn field_type_mismatch_names_each_member() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         concat!(
             "genus Circulus {\n    varia fractus area\n}\n\n",
             "genus Quadratum {\n    varia numerus area\n}\n\n",
@@ -95,7 +95,7 @@ fn field_type_mismatch_names_each_member() {
 
 #[test]
 fn field_write_type_mismatch_is_rejected() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         concat!(
             "genus Circulus {\n    varia fractus area\n}\n\n",
             "genus Quadratum {\n    varia numerus area\n}\n\n",
@@ -107,7 +107,7 @@ fn field_write_type_mismatch_is_rejected() {
 
 #[test]
 fn method_signature_mismatch_names_each_member() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         concat!(
             "genus Circulus {\n    functio area() → fractus { redde 1.0 }\n}\n\n",
             "genus Quadratum {\n    functio area() → numerus { redde 1 }\n}\n\n",
@@ -126,7 +126,7 @@ fn method_signature_mismatch_names_each_member() {
 
 #[test]
 fn method_outside_overlap_names_lacking_member() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         concat!(
             "genus Circulus {\n    functio area() → fractus { redde 1.0 }\n}\n\n",
             "genus Quadratum {\n    varia textus nomen\n}\n\n",

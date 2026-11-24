@@ -6,7 +6,7 @@
 //! uses carry the authored name beside the semantic `DefId`, and whose
 //! witnesses are canonicalized after inference.
 
-use crate::test_support::{AnalyzedFixture, analyze_ok};
+use crate::test_support::{AnalyzedFixture, analyze_ok_la};
 use radix_hir::{
     HirItemKind, HirOwnerRef, HirStatement, HirStatementKind, HirTypeForm, HirTypeFormArg,
     HirTypeFormHead, HirTypeSlot,
@@ -82,7 +82,7 @@ fn single_type_child(form: &HirTypeForm) -> &HirTypeForm {
 
 #[test]
 fn declared_forms_match_authored_spelling_and_canonical_witness() {
-    let fixture = analyze_ok(concat!(
+    let fixture = analyze_ok_la(concat!(
         "functio probe() {\n",
         "    sit lista<u32> long_form ← vacua\n",
         "    sit lu32 fused ← vacua\n",
@@ -124,7 +124,7 @@ fn declared_forms_match_authored_spelling_and_canonical_witness() {
 
 #[test]
 fn named_type_forms_retain_interleaved_size_arguments() {
-    let fixture = analyze_ok(concat!(
+    let fixture = analyze_ok_la(concat!(
         "genus Shelf<T, magnitudo N> { varia T item }\n",
         "functio consume<magnitudo N>(Shelf<numerus, magnitudo N> value) → vacuum {}\n",
         "incipit {}\n"
@@ -201,7 +201,7 @@ fn list_bits_forms_share_witnesses_with_long_spellings() {
 
 #[test]
 fn optional_union_preserves_authored_ranged_list_form() {
-    let fixture = analyze_ok(concat!(
+    let fixture = analyze_ok_la(concat!(
         "functio show(lista<numerus, magnitudo 0…3> ∪ nihil xs) → vacuum {\n",
         "    nota xs\n",
         "}\n",
@@ -296,7 +296,7 @@ fn authored_affine_range_bounds_keep_their_offsets() {
 
 #[test]
 fn tensor_forms_record_shape_children() {
-    let fixture = analyze_ok(concat!(
+    let fixture = analyze_ok_la(concat!(
         "functio probe() {\n",
         "    sit tensor<f32, [2, 2]> board ← vacua\n",
         "}\n"
@@ -309,7 +309,7 @@ fn tensor_forms_record_shape_children() {
 
 #[test]
 fn hole_annotations_record_infer_heads() {
-    let fixture = analyze_ok("functio probe() {\n    sit _ holed ← 1\n}");
+    let fixture = analyze_ok_la("functio probe() {\n    sit _ holed ← 1\n}");
     let (form, _) = first_declared_form(&fixture, "holed");
     assert_eq!(form.head, HirTypeFormHead::Infer);
     assert!(form.args.is_empty(), "hole heads carry no children");
@@ -317,7 +317,7 @@ fn hole_annotations_record_infer_heads() {
 
 #[test]
 fn alias_uses_carry_named_heads_and_alias_bodies_stay_semantic() {
-    let fixture = analyze_ok(concat!(
+    let fixture = analyze_ok_la(concat!(
         "typus Word = modulus<u32>\n",
         "functio probe() {\n",
         "    sit Word w ← 1\n",
@@ -358,7 +358,7 @@ fn alias_uses_carry_named_heads_and_alias_bodies_stay_semantic() {
 /// by-label read records its authored label against the rewritten index node.
 #[test]
 fn tuple_labels_ride_the_form_and_by_label_reads_record_their_label() {
-    let fixture = analyze_ok(concat!(
+    let fixture = analyze_ok_la(concat!(
         "functio probe() {\n",
         "    sit iuncta<gx: numerus, gw: numerus> par ← iuncta<numerus, numerus> [1, 2]\n",
         "    sit numerus w ← par.gw\n",
@@ -469,7 +469,7 @@ fn stream_authored_head_is_named() {
 /// the bare carrier.
 #[test]
 fn typed_stream_annotation_keeps_its_authored_children() {
-    let fixture = analyze_ok(concat!(
+    let fixture = analyze_ok_la(concat!(
         "@ ad 'numeri:twice'\n",
         "functio twice(numerus n) → numerus {\n",
         "    redde n * 2\n",
@@ -523,7 +523,7 @@ fn typed_stream_annotation_keeps_its_authored_children() {
 
 #[test]
 fn witness_canonicalization_survives_inference_solving() {
-    let fixture = analyze_ok("functio probe() {\n    sit u32 bare ← 1\n}");
+    let fixture = analyze_ok_la("functio probe() {\n    sit u32 bare ← 1\n}");
     let (form, local_ty) = first_declared_form(&fixture, "bare");
     assert_eq!(form.head, HirTypeFormHead::Semantic(TypeFormLevel::SHORT));
     assert_eq!(Some(form.ty), local_ty);
@@ -577,7 +577,7 @@ fn imported_authored_type_carries_named_heads() {
             )]),
         )
     };
-    let fixture = crate::test_support::analyze_source_with_import_contract(
+    let fixture = crate::test_support::analyze_source_with_import_contract_la(
         concat!(
             "importa ex \"./geo\" fixum Circle\n",
             "importa ex \"./geo\" geo\n",

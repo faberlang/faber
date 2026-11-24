@@ -6,7 +6,6 @@
 use super::{Resolver, SemanticErrorKind, SymbolKind, TypeTable, collect};
 use crate::SemanticError;
 use crate::test_support::args_have_no_legacy_message;
-use radix_lexer::lex;
 use radix_lexer::{Interner, Span, Symbol};
 use radix_parser::parse;
 use radix_syntax::{
@@ -147,7 +146,7 @@ fn inferred_import_name_collision_requests_explicit_alias() {
 }
 
 fn collect_source(source: &str) -> Result<(), Vec<SemanticError>> {
-    let parsed = parse(lex(source));
+    let parsed = parse(crate::test_support::lex_latin(source));
     assert!(parsed.success(), "{:?}", parsed.errors);
     let program = parsed.program.expect("program");
     let mut resolver = Resolver::new();
@@ -573,7 +572,7 @@ discretio PhaseErrorKind {
     Semantic
 }
 ";
-    let mut parsed = parse(lex(source));
+    let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -629,7 +628,9 @@ discretio PhaseErrorKind {
 
 #[test]
 fn eot_namespace_import_collection_baseline_remains_green() {
-    let parsed = parse(lex(r#"importa ex "norma:consolum" consolum"#));
+    let parsed = parse(crate::test_support::lex_latin(
+        r#"importa ex "norma:consolum" consolum"#,
+    ));
     assert!(
         parsed.errors.is_empty(),
         "legacy namespace import parse errors: {:?}",
@@ -648,7 +649,7 @@ fn eot_namespace_import_collection_baseline_remains_green() {
 
 #[test]
 fn eot_selective_import_collection_red_driver() {
-    let parsed = parse(lex(
+    let parsed = parse(crate::test_support::lex_latin(
         r#"importa ex "norma:consolum" fixum dic ut output, funde ut output_bytes,"#,
     ));
     assert!(
@@ -672,7 +673,7 @@ fn eot_selective_import_collection_red_driver() {
 
 #[test]
 fn selective_import_duplicate_alias_fails_with_named_issue() {
-    let parsed = parse(lex(
+    let parsed = parse(crate::test_support::lex_latin(
         r#"importa ex "norma:consolum" fixum dic ut output, funde ut output,"#,
     ));
     assert!(
@@ -695,8 +696,10 @@ fn selective_import_duplicate_alias_fails_with_named_issue() {
 
 #[test]
 fn selective_import_local_collision_reports_ordinary_duplicate() {
-    let parsed = parse(lex(r#"functio output() → vacuum { tacet }
-importa ex "norma:consolum" fixum dic ut output,"#));
+    let parsed = parse(crate::test_support::lex_latin(
+        r#"functio output() → vacuum { tacet }
+importa ex "norma:consolum" fixum dic ut output,"#,
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",

@@ -1,12 +1,12 @@
 //! Focused proofs for ARC-4 Tier-B closure lifting.
 
 use crate::SemanticErrorKind;
-use crate::test_support::analyze_source_for_target;
+use crate::test_support::analyze_source_for_target_la;
 use radix_hir::HirItemKind;
 use radix_target::Target;
 
 fn air_errors(source: &str) -> Vec<crate::SemanticError> {
-    analyze_source_for_target(source, Target::MirWasm)
+    analyze_source_for_target_la(source, Target::MirWasm)
         .result
         .diagnostics
         .into_iter()
@@ -16,7 +16,7 @@ fn air_errors(source: &str) -> Vec<crate::SemanticError> {
 
 #[test]
 fn capture_free_combine_becomes_an_air_module_item() {
-    let fixture = analyze_source_for_target(
+    let fixture = analyze_source_for_target_la(
         r#"
 @ radix lane "air"
 functio loss(tf32[2, 2] x) → fractus {

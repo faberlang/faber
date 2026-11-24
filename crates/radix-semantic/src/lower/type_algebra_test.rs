@@ -320,7 +320,7 @@ fn qualified_generic_union_interface() -> crate::file_interface::FileInterface {
 }
 
 fn analyze_lib_consumer(source: &str) -> AnalyzedFixture {
-    crate::test_support::analyze_source_with_import_contract(
+    crate::test_support::analyze_source_with_import_contract_la(
         source,
         std::collections::BTreeMap::from([(
             "lib".to_owned(),

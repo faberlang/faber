@@ -13,7 +13,9 @@
 //!   (D5.7: the library sweep landed, so the migration warning is now an
 //!   error).
 
-use crate::test_support::{analyze_source, analyze_source_for_target, assert_rejects_with_issue};
+use crate::test_support::{
+    analyze_source_for_target_la, analyze_source_la, assert_rejects_with_issue_la,
+};
 use radix_hir::{
     HirConst, HirExpression, HirExpressionKind, HirItemKind, HirLiteral, HirStatic, HirUnOp,
 };
@@ -32,7 +34,7 @@ fn static_const_for_target(
     name: &str,
     target: Target,
 ) -> (HirConst, radix_lexer::Interner) {
-    let fixture = analyze_source_for_target(source, target);
+    let fixture = analyze_source_for_target_la(source, target);
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
     let hir = fixture.result.hir.as_ref().expect("hir");
     let konst = hir
@@ -144,7 +146,7 @@ fn shifts_fold_as_pure_math() {
     let (big, _) = static_const("fixum numerus S = 5 ⇒ 200\n", "S");
     assert_eq!(int_value(&big.value), 0);
     // 2^64 is a constant in an `=` position: refused at the store.
-    assert_rejects_with_issue("fixum u64 S = 1 ⇐ 64\n", "store_constant_out_of_range");
+    assert_rejects_with_issue_la("fixum u64 S = 1 ⇐ 64\n", "store_constant_out_of_range");
 }
 
 #[test]
@@ -282,7 +284,7 @@ fn collection_literal_of_constants_is_accepted() {
 
 #[test]
 fn top_level_static_does_not_reject() {
-    let fixture = analyze_source("fixum numerus N = 4\n");
+    let fixture = analyze_source_la("fixum numerus N = 4\n");
     assert!(
         fixture.diagnostics.is_empty(),
         "diagnostics: {:?}",
@@ -329,7 +331,7 @@ fn analyze_with_consts(
 ) -> crate::test_support::AnalyzedFixture {
     use crate::passes::visibility_annotation::VisibilityTier::Publica;
     use std::collections::BTreeMap;
-    crate::test_support::analyze_source_with_import_contract(
+    crate::test_support::analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([(
             "consts".to_owned(),
@@ -415,7 +417,7 @@ fn imported_function_call_stays_not_constant() {
 fn export_value_reads_folded_literals_by_declared_type() {
     use crate::file_interface::InterfaceConstValue;
     let (konst, interner) = static_const("fixum numerus LIMES = 4 * 1024\n", "LIMES");
-    let fixture = analyze_source("fixum numerus LIMES = 4 * 1024\n");
+    let fixture = analyze_source_la("fixum numerus LIMES = 4 * 1024\n");
     assert_eq!(
         super::statica::export_value(&konst.value, konst.ty, &fixture.types, &interner),
         Some(InterfaceConstValue::Int(4096))

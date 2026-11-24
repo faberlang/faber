@@ -5,7 +5,7 @@
 
 use super::format_faber_type;
 use crate::{NumericWidth, Primitive, Type, TypeTable, index::IndexExpr};
-use radix_lexer::{Interner, lex};
+use radix_lexer::Interner;
 use radix_parser::parse;
 
 #[test]
@@ -106,7 +106,7 @@ fn format_faber_type_latin_record_surface_round_trips_through_parser() {
     let rendered = format_faber_type(record, &types, &interner, &name);
     assert_eq!(rendered, "ratio<g: f32, w: numerus>");
     let source = format!("functio f({rendered} value) → vacuum {{}}");
-    let parsed = parse(lex(&source));
+    let parsed = parse(crate::test_support::lex_latin(&source));
     assert!(
         parsed.success(),
         "ratio diagnostic form must re-parse, got {rendered:?}: {:?}",

@@ -11,7 +11,7 @@ fn wide_element_with_a_clause_is_accepted() {
         "functio f(lista<b8> a) → tensor<u16, [2]> ⇥ textus { redde a ↦ tensor<u16, [2]> via Le }",
         "functio f(lista<b8> a) → tensor<f32, [2]> ⇥ textus { redde a ↦ tensor<f32, [2]> via Be }",
     ] {
-        test_support::assert_accepts(source);
+        test_support::assert_accepts_la(source);
     }
 }
 
@@ -21,7 +21,7 @@ fn wide_element_without_a_clause_is_refused() {
         "functio f(lista<b8> a) → tensor<u16, [2]> ⇥ textus { redde a ↦ tensor<u16, [2]> }",
         "functio f(lista<b8> a) → tensor<i32, [2]> ⇥ textus { redde a ↦ tensor<i32, [2]> }",
     ] {
-        test_support::assert_rejects_with_issue(source, "list_b8_to_tensor_unspecified");
+        test_support::assert_rejects_with_issue_la(source, "list_b8_to_tensor_unspecified");
     }
 }
 
@@ -31,7 +31,7 @@ fn eight_bit_element_takes_no_clause() {
         "functio f(lista<b8> a) → tensor<u8, [4]> ⇥ textus { redde a ↦ tensor<u8, [4]> }",
         "functio f(lista<b8> a) → tensor<i8, [4]> ⇥ textus { redde a ↦ tensor<i8, [4]> }",
     ] {
-        test_support::assert_accepts(source);
+        test_support::assert_accepts_la(source);
     }
 }
 
@@ -41,6 +41,6 @@ fn eight_bit_element_with_a_clause_is_refused() {
         "functio f(lista<b8> a) → tensor<u8, [4]> ⇥ textus { redde a ↦ tensor<u8, [4]> via Le }",
         "functio f(lista<b8> a) → tensor<i8, [4]> ⇥ textus { redde a ↦ tensor<i8, [4]> via Be }",
     ] {
-        test_support::assert_rejects_with_issue(source, "bits_via_clause_not_allowed");
+        test_support::assert_rejects_with_issue_la(source, "bits_via_clause_not_allowed");
     }
 }

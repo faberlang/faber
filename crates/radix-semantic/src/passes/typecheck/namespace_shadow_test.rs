@@ -83,7 +83,7 @@ fn shape_namespace_interface() -> FileInterface {
 
 fn analyze_shape_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
     let publica = crate::passes::visibility_annotation::VisibilityTier::Publica;
-    crate::test_support::analyze_source_with_import_contract(
+    crate::test_support::analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([(
             "shape".to_owned(),
@@ -225,7 +225,7 @@ functio _numel_forma(lista<numerus> forma) → numerus ⇥ TensorError {
 fn shadowed_namespace_name_without_surface_types_as_local_value() {
     // (The shadowing name is `cura`, not `nulla`: D23.4 revived `nulla` as the
     // null value literal, so it is no longer an ordinary identifier.)
-    let unit = crate::test_support::analyze_source_with_import_contract(
+    let unit = crate::test_support::analyze_source_with_import_contract_la(
         r#"importa ex "./cura" cura
 
 functio _probe(lista<numerus> cura) → numerus {

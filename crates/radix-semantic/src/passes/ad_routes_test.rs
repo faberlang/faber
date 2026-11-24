@@ -2,7 +2,7 @@
 
 use super::{ad_route_is_reserved, ad_route_shape_is_valid, route_exports};
 use crate::file_interface::{InterfaceTypeSnapshot, RouteHandlerKind};
-use crate::test_support::analyze_ok;
+use crate::test_support::analyze_ok_la;
 use radix_types::Primitive;
 
 #[test]
@@ -17,7 +17,7 @@ fn route_shape_and_reservation_rules() {
 
 #[test]
 fn route_exports_record_handler_shape() {
-    let fixture = analyze_ok(
+    let fixture = analyze_ok_la(
         "@ ad 'clock:now'\nfunctio nunc() → numerus { redde 1 }\n\
          @ ad 'orders:list'\nfunctio liste(textus f) fiunt → numerus { cede 1 }\n\
          @ ad 'log:write'\nfunctio scribe(textus s) ⇥ textus { }\n\
@@ -61,7 +61,7 @@ fn route_exports_record_handler_shape() {
 
 #[test]
 fn route_handler_is_not_an_unused_function() {
-    let fixture = analyze_ok("@ ad 'clock:now'\nfunctio nunc() → numerus { redde 1 }");
+    let fixture = analyze_ok_la("@ ad 'clock:now'\nfunctio nunc() → numerus { redde 1 }");
     assert!(
         !fixture
             .result

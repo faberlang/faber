@@ -35,7 +35,7 @@ fn first_loop_flag(unit: &AnalyzedFixture) -> (&'static str, bool) {
 }
 
 fn assert_flag(source: &str, node: &'static str, mutable: bool) {
-    let unit = test_support::analyze_ok(source);
+    let unit = test_support::analyze_ok_la(source);
     assert_eq!(first_loop_flag(&unit), (node, mutable));
 }
 
@@ -68,7 +68,7 @@ fn iteration_lockstep_carries_binder_mutability() {
 
 #[test]
 fn itera_nested_range_clauses_make_every_binder_mutable() {
-    let unit = crate::test_support::analyze_ok(
+    let unit = crate::test_support::analyze_ok_la(
         r"
 functio f() {
     itera ab 0‥2, ab 0‥3 varia i, j { nota i, j }

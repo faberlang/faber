@@ -99,7 +99,7 @@ fn errors_of(source: &str) -> Vec<(SemanticErrorKind, String)> {
         .collect()
 }
 
-fn assert_accepts(carrier: &Carrier, body: &str) {
+fn assert_accepts_la(carrier: &Carrier, body: &str) {
     let found = errors_of(&program(carrier, body));
     assert!(
         found.is_empty(),
@@ -200,9 +200,9 @@ fn alias_of_an_alias_overlaps_transitively() {
 fn aliased_read_arguments_stay_legal() {
     for c in ALL {
         let body = bind(c, "alias", "g") + "    read_read(g, alias)";
-        assert_accepts(c, &body);
+        assert_accepts_la(c, &body);
         let body = bind(c, "alias", "g") + "    read_read(alias, g)";
-        assert_accepts(c, &body);
+        assert_accepts_la(c, &body);
     }
 }
 
@@ -210,9 +210,9 @@ fn aliased_read_arguments_stay_legal() {
 fn copy_bind_does_not_alias() {
     for c in ALL {
         let dup = format!("    mut {} dup ← copy g\n", c.ty);
-        assert_accepts(c, &(dup.clone() + "    mut_read(mut g, dup)"));
-        assert_accepts(c, &(dup.clone() + "    mut_read(mut dup, g)"));
-        assert_accepts(c, &(dup + "    mut_mut(mut g, mut dup)"));
+        assert_accepts_la(c, &(dup.clone() + "    mut_read(mut g, dup)"));
+        assert_accepts_la(c, &(dup.clone() + "    mut_read(mut dup, g)"));
+        assert_accepts_la(c, &(dup + "    mut_mut(mut g, mut dup)"));
     }
 }
 
@@ -239,11 +239,11 @@ fn own_bind_does_not_alias() {
 fn alias_of_another_value_does_not_overlap_this_one() {
     for c in ALL {
         let body = bind(c, "alias", "fresh") + "    mut_read(mut g, alias)";
-        assert_accepts(c, &body);
+        assert_accepts_la(c, &body);
         let body = bind(c, "alias", "fresh") + "    mut_mut(mut alias, mut g)";
-        assert_accepts(c, &body);
+        assert_accepts_la(c, &body);
         let body = bind(c, "alias", "g") + "    mut_mut(mut alias, mut fresh)";
-        assert_accepts(c, &body);
+        assert_accepts_la(c, &body);
     }
 }
 
@@ -252,7 +252,7 @@ fn sequential_calls_release_call_scoped_borrows() {
     for c in ALL {
         let body = bind(c, "alias", "g")
             + "    mut_read(mut g, fresh)\n    mut_read(mut alias, fresh)\n    mut_mut(mut fresh, mut g)\n    mut_read(mut fresh, alias)";
-        assert_accepts(c, &body);
+        assert_accepts_la(c, &body);
     }
 }
 

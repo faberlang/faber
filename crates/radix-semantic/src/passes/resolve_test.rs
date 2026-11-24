@@ -12,7 +12,6 @@ use crate::file_interface::{
 use crate::passes::collect;
 use crate::test_support::args_have_no_legacy_message;
 use crate::{Primitive, SemanticParamMode, Type};
-use radix_lexer::lex;
 use radix_lexer::{Interner, Span};
 use radix_parser::parse;
 use radix_syntax::{
@@ -86,7 +85,7 @@ fn expect_diagnostic<'a>(
 }
 
 fn compile_and_expect(source: &str, code: &str, label: &str) -> Vec<crate::SemanticError> {
-    let result = crate::test_support::analyze_source(source);
+    let result = crate::test_support::analyze_source_la(source);
     if code.starts_with("PARSE") {
         assert!(
             result.diagnostics.iter().any(|d| d.issue() == Some(label)),
@@ -100,7 +99,7 @@ fn compile_and_expect(source: &str, code: &str, label: &str) -> Vec<crate::Seman
 }
 
 fn compile_ok(source: &str) -> crate::test_support::AnalyzedFixture {
-    crate::test_support::analyze_ok(source)
+    crate::test_support::analyze_ok_la(source)
 }
 
 fn named_type(name: radix_syntax::Ident) -> TypeExpr {
@@ -159,12 +158,14 @@ fn func_with_param_type(interner: &mut Interner, ty: TypeExpr) -> Program {
 
 #[test]
 fn semantic_undefined_variable_suggests_visible_name() {
-    let parsed = parse(lex(r#"
+    let parsed = parse(crate::test_support::lex_latin(
+        r#"
 incipit {
   sit _ greeting ← "salve"
   nota greting
 }
-"#));
+"#,
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -197,12 +198,14 @@ incipit {
 
 #[test]
 fn semantic_undefined_variable_does_not_suggest_distant_visible_name() {
-    let parsed = parse(lex(r#"
+    let parsed = parse(crate::test_support::lex_latin(
+        r#"
 incipit {
   sit _ greeting ← "salve"
   nota zz
 }
-"#));
+"#,
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -229,11 +232,13 @@ incipit {
 
 #[test]
 fn semantic_name_suggestion_skips_edit_distance_for_impossible_lengths() {
-    let parsed = parse(lex(r#"
+    let parsed = parse(crate::test_support::lex_latin(
+        r#"
 incipit {
   sit _ greeting ← "salve"
 }
-"#));
+"#,
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -253,14 +258,16 @@ incipit {
 
 #[test]
 fn semantic_undefined_variables_reuse_suggestion_cache() {
-    let parsed = parse(lex(r#"
+    let parsed = parse(crate::test_support::lex_latin(
+        r#"
 incipit {
   sit _ greeting ← "salve"
   sit _ farewell ← "vale"
   nota greting
   nota farewel
 }
-"#));
+"#,
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -306,12 +313,14 @@ incipit {
 
 #[test]
 fn semantic_undefined_variable_suggests_unicode_fold_parity() {
-    let parsed = parse(lex(r"
+    let parsed = parse(crate::test_support::lex_latin(
+        r"
 incipit {
   sit _ rēs ← 1
   nota res
 }
-"));
+",
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -344,12 +353,14 @@ incipit {
 
 #[test]
 fn reports_duplicate_local_definition_with_structured_event() {
-    let parsed = parse(lex(r"
+    let parsed = parse(crate::test_support::lex_latin(
+        r"
 incipit {
   sit numerus value ← 1
   sit numerus value ← 2
 }
-"));
+",
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -389,7 +400,7 @@ fn reports_return_outside_function() {
 
 #[test]
 fn resolves_type_alias_to_builtin() {
-    let mut parsed = parse(lex("typus Numeri = numerus"));
+    let mut parsed = parse(crate::test_support::lex_latin("typus Numeri = numerus"));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -410,7 +421,7 @@ fn resolves_type_alias_to_builtin() {
 
 #[test]
 fn resolves_fn_type_param_modes_from_type_position() {
-    let mut parsed = parse(lex(
+    let mut parsed = parse(crate::test_support::lex_latin(
         "typus Handler = (de textus, varia lista<numerus>, own lista<numerus>, copy lista<numerus>) → vacuum",
     ));
     assert!(
@@ -451,7 +462,7 @@ fn resolves_generic_type_alias_own_type_params() {
     // body is lowered. Before the fix, `resolve_alias_types` lowered the body
     // after `resolve_stmt` had exited the alias scope, so the body's `T`
     // resolved to nothing (SEM008.unknown_type_name).
-    let mut parsed = parse(lex("typus X<T> = T"));
+    let mut parsed = parse(crate::test_support::lex_latin("typus X<T> = T"));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -488,7 +499,9 @@ fn reports_alias_lowering_error_with_structured_event() {
 
 #[test]
 fn reports_unknown_type_with_structured_event() {
-    let parsed = parse(lex("functio f(Missing value) → vacuum {}"));
+    let parsed = parse(crate::test_support::lex_latin(
+        "functio f(Missing value) → vacuum {}",
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -509,7 +522,9 @@ fn reports_unknown_type_with_structured_event() {
 /// type spelling, so a type position that says `match` is an unknown type.
 #[test]
 fn match_carrier_has_no_source_type_name() {
-    let parsed = parse(lex("functio f(match value) → vacuum {}"));
+    let parsed = parse(crate::test_support::lex_latin(
+        "functio f(match value) → vacuum {}",
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -588,7 +603,7 @@ fn reports_incomplete_tensor_type_with_structured_event() {
 
 #[test]
 fn resolves_local_runtime_value_as_function_extent() {
-    let parsed = parse(lex(
+    let parsed = parse(crate::test_support::lex_latin(
         "functio f(numerus value) → numerus {\n    sit numerus n ← value\n    sit tf32[n, 2] shaped ← value\n    redde n\n}",
     ));
     assert!(parsed.success(), "parse errors: {:?}", parsed.errors);
@@ -1289,10 +1304,12 @@ fn ambiguous_nominal_fields_do_not_bind_to_last_namespace() {
 
 #[test]
 fn resolves_qualified_type_through_file_interface() {
-    let parsed = parse(lex(r#"
+    let parsed = parse(crate::test_support::lex_latin(
+        r#"
 importa ex "./terminus" terminus
 functio f(terminus.Terminus value) → vacuum {}
-"#));
+"#,
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -1331,11 +1348,13 @@ functio f(terminus.Terminus value) → vacuum {}
 
 #[test]
 fn rejects_qualified_type_prefix_that_is_not_module_binding() {
-    let parsed = parse(lex(r"
+    let parsed = parse(crate::test_support::lex_latin(
+        r"
 genus terminus {}
 genus Terminus {}
 functio f(terminus.Terminus value) → vacuum {}
-"));
+",
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -1359,7 +1378,7 @@ functio f(terminus.Terminus value) → vacuum {}
 #[test]
 fn type_alias_union_deduplicates_structurally_equal_compound_members() {
     let source = "typus Numerorum = lista<numerus> ∪ lista<numerus>";
-    let mut parsed = parse(lex(source));
+    let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -1385,7 +1404,7 @@ fn type_alias_union_dedups_alias_with_peeled_target_member() {
     // arena entries, so `Id ∪ numerus` must collapse to a single member through
     // the canonical sort key — otherwise the union carries a redundant member.
     let source = "typus Id = numerus\ntypus Numerorum = Id ∪ numerus";
-    let mut parsed = parse(lex(source));
+    let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -1418,7 +1437,7 @@ fn type_alias_union_dedups_alias_even_when_not_typeid_adjacent() {
     // first. `L`'s alias is interned before `Id`'s, so the raw ordinals are
     // `numerus < L < Id` — the exact defect class.
     let source = "typus L = textus\ntypus Id = numerus\ntypus Numerorum = L ∪ Id ∪ numerus";
-    let mut parsed = parse(lex(source));
+    let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -1455,7 +1474,7 @@ fn type_alias_union_spellings_with_and_without_alias_member_are_equal() {
     // direct spelling `numerus ∪ L` resolve to the identical union (the alias
     // member is redundant), so the two resolved types must be equal.
     let source = "typus L = textus\ntypus Id = numerus\ntypus Numerorum = numerus ∪ L ∪ Id\ntypus NumerorumAliter = numerus ∪ L";
-    let mut parsed = parse(lex(source));
+    let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -1675,7 +1694,7 @@ functio exemplo() → numerus {
     redde 1
 }
 ";
-    let lex_result = radix_lexer::lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let parse_result = radix_parser::parse(lex_result);
     assert!(
         parse_result.success(),
@@ -1710,7 +1729,7 @@ functio exemplo(bivalens condicio) → numerus {
     redde 1
 }
 ";
-    let lex_result = radix_lexer::lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let parse_result = radix_parser::parse(lex_result);
     assert!(
         parse_result.success(),
@@ -2230,7 +2249,7 @@ fn probe() → string {
 }
 
 fn resolve_ok(source: &str) -> (Program, Resolver, Interner) {
-    let parsed = parse(lex(source));
+    let parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -2724,7 +2743,7 @@ fn width_issue_literals_are_not_duplicated_in_semantic_production_sources() {
 const ARM_NOT_MEMBER: &str = "discerne_arm_not_member";
 
 fn arm_not_member_args(source: &str) -> Vec<(String, String)> {
-    let result = crate::test_support::analyze_source(source);
+    let result = crate::test_support::analyze_source_la(source);
     let diag = result
         .diagnostics
         .iter()
@@ -2909,7 +2928,7 @@ fn arm_not_member_match_misspelled_enum_case_lists_members_and_suggests() {
     let source = format!(
         "{ARM_COLOR}\nfunctio f(Color c) → vacuum {{\n    elige c {{\n        casu Rubrum {{ nota 1 }}\n        casu Viridiss {{ nota 2 }}\n        ceterum {{ nota 3 }}\n    }}\n}}"
     );
-    let result = crate::test_support::analyze_source(&source);
+    let result = crate::test_support::analyze_source_la(&source);
     let diag = result
         .diagnostics
         .iter()
@@ -2938,7 +2957,7 @@ functio f(Punctum ∪ Linea u) → vacuum {
         ceterum { nota 3 }
     }
 }";
-    let result = crate::test_support::analyze_source(source);
+    let result = crate::test_support::analyze_source_la(source);
     let diag = result
         .diagnostics
         .iter()

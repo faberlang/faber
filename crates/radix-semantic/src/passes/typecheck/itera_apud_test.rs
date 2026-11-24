@@ -34,7 +34,7 @@ fn assert_code_and_arg(err: &crate::SemanticError, code: &str, name: &str, value
 }
 
 fn assert_rejects_arity(source: &str, expected: &str, actual: &str) {
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         !result.is_ok(),
         "expected arity rejection, got: {:?}",
@@ -122,7 +122,7 @@ functio grid(matrix<f32, [2, 3]> m) → vacuum {
 
 #[test]
 fn indexed_on_from_rejects_with_mode_issue() {
-    let result = test_support::analyze_source(
+    let result = test_support::analyze_source_la(
         r"
 functio count() → vacuum {
     itera ab 0‥3 apud [i] sit x {
@@ -142,7 +142,7 @@ functio count() → vacuum {
 
 #[test]
 fn indexed_on_reference_rejects_with_mode_issue() {
-    let result = test_support::analyze_source(
+    let result = test_support::analyze_source_la(
         r"
 functio indices(lista<numerus> xs) → vacuum {
     itera de xs apud [i] sit k {
@@ -191,7 +191,7 @@ functio sales(tabula<iuncta<textus, numerus>, numerus> m) → vacuum {
 }
 
 fn assert_rejects_indexed(source: &str) {
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     let err = find_error(&result, "itera_apud_requires_indexed_iterable").unwrap_or_else(|| {
         panic!(
             "missing itera_apud_requires_indexed_iterable in {:?}",

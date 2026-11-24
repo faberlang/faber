@@ -11,7 +11,7 @@
 //! - a genus `generis` field folds the same way.
 
 use crate::insere::{InsereFiles, InsereRejection, InsereSource};
-use crate::test_support::{analyze_source_with_config, issue};
+use crate::test_support::{analyze_source_with_config_la, issue};
 use crate::{PassConfig, SemanticErrorKind};
 use radix_hir::{HirExpression, HirExpressionKind, HirItemKind, HirLiteral};
 use radix_target::Target;
@@ -29,7 +29,7 @@ fn static_value(
     config: PassConfig,
     name: &str,
 ) -> (HirExpression, radix_lexer::Interner) {
-    let fixture = analyze_source_with_config(source, config);
+    let fixture = analyze_source_with_config_la(source, config);
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
     let hir = fixture.result.hir.as_ref().expect("hir");
     let value = hir
@@ -46,7 +46,7 @@ fn static_value(
 }
 
 fn rejects_with(source: &str, config: PassConfig, expected: &str) {
-    let fixture = analyze_source_with_config(source, config);
+    let fixture = analyze_source_with_config_la(source, config);
     assert!(
         fixture.diagnostics.iter().any(|err| {
             err.kind == SemanticErrorKind::InsereInvalid && issue(err) == Some(expected)
@@ -152,7 +152,7 @@ fn analysis_without_driver_context_has_no_source_root() {
 #[test]
 fn record_static_field_embed_folds() {
     let config = config_with("n.txt", InsereSource::Bytes(b"salve".to_vec()));
-    let fixture = analyze_source_with_config(
+    let fixture = analyze_source_with_config_la(
         "genus Nuntius {\n    fixum textus SALUTATIO = insere \"n.txt\"\n}\n",
         config,
     );

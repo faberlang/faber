@@ -59,7 +59,7 @@ fn token_union_interface() -> FileInterface {
 }
 
 fn analyze_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
-    crate::test_support::analyze_source_with_import_contract(
+    crate::test_support::analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([(
             "token".to_owned(),
@@ -281,7 +281,7 @@ fn two_import_interfaces() -> BTreeMap<String, FileInterface> {
 }
 
 fn analyze_two_import_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
-    crate::test_support::analyze_source_with_import_contract(
+    crate::test_support::analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([
             (
@@ -504,7 +504,7 @@ fn colliding_import_interface() -> FileInterface {
 }
 
 fn analyze_collision_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
-    crate::test_support::analyze_source_with_import_contract(
+    crate::test_support::analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([(
             "token".to_owned(),

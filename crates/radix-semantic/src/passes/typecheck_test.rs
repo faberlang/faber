@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 // ---------------------------------------------------------------------------
 
 fn compile_and_diagnostics(source: &str) -> Vec<crate::SemanticError> {
-    test_support::compile_and_get_diagnostics(source)
+    test_support::compile_and_get_diagnostics_la(source)
 }
 
 // ---------------------------------------------------------------------------
@@ -42,17 +42,17 @@ fn compile_and_diagnostics(source: &str) -> Vec<crate::SemanticError> {
 // ---------------------------------------------------------------------------
 
 fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
-    crate::test_support::analyze_source(source)
+    crate::test_support::analyze_source_la(source)
 }
 
 #[test]
 fn inferred_name_hole_initializer_type_is_resolved() {
-    test_support::assert_accepts("incipit { sit _ ? ← verum }");
+    test_support::assert_accepts_la("incipit { sit _ ? ← verum }");
 }
 
 #[test]
 fn typed_name_hole_initializers_are_checked_against_the_annotation() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         "incipit { sit numerus ? ← verum }",
         "initializer_annotation_mismatch",
     );
@@ -60,7 +60,7 @@ fn typed_name_hole_initializers_are_checked_against_the_annotation() {
 
 #[test]
 fn failable_name_hole_initializer_still_requires_a_handler() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         "functio may_fail() → numerus ⇥ textus { iace \"failed\" }\n\
          functio discard() → vacuum { sit numerus ? ← may_fail() }\n\
          incipit { discard() }",
@@ -100,28 +100,28 @@ fn awaited_name_hole_lowers_to_one_awaited_discard_and_keeps_arrow_form() {
 
 #[test]
 fn awaited_name_hole_checks_the_payload_against_its_annotation() {
-    test_support::assert_accepts(
+    test_support::assert_accepts_la(
         "functio fetch() fiet → vacuum { }\n\
          functio caller() fiet → vacuum { figendum vacuum ? ← fetch() }",
     );
-    test_support::assert_accepts(
+    test_support::assert_accepts_la(
         "functio fetch() fiet → textus { redde \"data\" }\n\
          functio caller() fiet → vacuum { figendum textus ? ← fetch() }",
     );
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         "functio fetch() fiet → textus { redde \"data\" }\n\
          functio caller() fiet → vacuum { figendum numerus ? ← fetch() }",
         "initializer_annotation_mismatch",
     );
-    test_support::assert_accepts(
+    test_support::assert_accepts_la(
         "functio fetch() fiet → vacuum { }\n\
          functio caller() fiet → vacuum { sit vacuum ? ↢ fetch() }",
     );
-    test_support::assert_accepts(
+    test_support::assert_accepts_la(
         "functio fetch() fiet → textus { redde \"data\" }\n\
          functio caller() fiet → vacuum { sit textus ? ↢ fetch() }",
     );
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         "functio fetch() fiet → textus { redde \"data\" }\n\
          functio caller() fiet → vacuum { sit numerus ? ↢ fetch() }",
         "initializer_annotation_mismatch",
@@ -164,7 +164,7 @@ fn main_exit_expression_must_be_integer_and_posix_range() {
         "incipit exitus 255 { }",
         "functio status() → numerus { redde 256 }\nincipit exitus status() { }",
     ] {
-        test_support::assert_accepts(source);
+        test_support::assert_accepts_la(source);
     }
 }
 
@@ -355,7 +355,7 @@ fn use_call() → Headers {
 #[test]
 fn unknown_receiver_method_call_still_infers() {
     // Dynamic/Ignotum receivers keep inferring unknown methods.
-    test_support::assert_accepts("functio probe(ignotum s) → ignotum { redde s.from_flat(3) }");
+    test_support::assert_accepts_la("functio probe(ignotum s) → ignotum { redde s.from_flat(3) }");
 }
 
 #[test]
@@ -391,7 +391,7 @@ functio caller() fiet → textus {
 
 #[test]
 fn accepts_stored_failable_async_future_without_immediate_alternate_exit() {
-    test_support::assert_accepts(
+    test_support::assert_accepts_la(
         r#"functio fetch() fiet → numerus ⇥ textus {
   iace "bad"
 }
@@ -404,7 +404,7 @@ functio store() → promissum<numerus ⇥ textus> {
 
 #[test]
 fn implendum_async_method_call_returns_promise() {
-    test_support::assert_accepts(
+    test_support::assert_accepts_la(
         r"implendum Source {
   functio read() fiet → numerus
 }
@@ -419,7 +419,7 @@ functio caller(Source source) → promissum<numerus> {
 // ====================================================================
 #[test]
 fn rejects_return_in_async_stream_function() {
-    test_support::assert_rejects_with_issue_for_target(
+    test_support::assert_rejects_with_issue_for_target_la(
         r#"functio fetch() fiet → textus {
   redde "data"
 }
@@ -434,7 +434,7 @@ functio stream() fient → textus {
 
 #[test]
 fn future_call_has_async_cursor_type_boundary() {
-    let unit = crate::test_support::analyze_source(
+    let unit = crate::test_support::analyze_source_la(
         r"functio stream() fient → numerus ⇥ textus {
   cede 1
 }
@@ -861,7 +861,7 @@ fn named_import_module_binding_called_bare_is_refused() {
     // backend refuses (runner PKG001, Rust missing symbol, Go redeclaration);
     // check must refuse it first so check and run agree.
     let (exports, interfaces) = duplico_import_contract();
-    let result = test_support::analyze_source_with_import_contract(
+    let result = test_support::analyze_source_with_import_contract_la(
         r#"importa ex "./util" duplico
 
 incipit {
@@ -898,7 +898,7 @@ fn aliased_module_binding_called_bare_is_refused_too() {
     // The refusal keys on the callee being a module binding, not on the
     // binding's spelling: `util as u` called bare is the same namespace call.
     let (exports, interfaces) = duplico_import_contract();
-    let result = test_support::analyze_source_with_import_contract(
+    let result = test_support::analyze_source_with_import_contract_la(
         r#"importa ex "./util" util ut u
 
 incipit {
@@ -924,7 +924,7 @@ incipit {
 #[test]
 fn local_alias_of_module_binding_called_bare_is_refused() {
     let (exports, interfaces) = duplico_import_contract();
-    let result = test_support::analyze_source_with_import_contract(
+    let result = test_support::analyze_source_with_import_contract_la(
         r#"importa ex "./util" util ut u
 
 incipit {
@@ -953,7 +953,7 @@ fn member_call_through_import_binding_still_checks() {
     // The legal spellings stay green: members are reached through the binding
     // (`u.duplico(21)`), or imported selectively (`const duplico`).
     let (exports, interfaces) = duplico_import_contract();
-    let result = test_support::analyze_source_with_import_contract(
+    let result = test_support::analyze_source_with_import_contract_la(
         r#"importa ex "./util" util ut u
 
 incipit {
@@ -989,7 +989,7 @@ fn rejects_unknown_method_on_imported_struct_receiver() {
             annotation_contract: None,
         }),
     });
-    let result = test_support::analyze_source_with_import_contract(
+    let result = test_support::analyze_source_with_import_contract_la(
         r#"importa ex "./train" train
 
 functio probe(train.Seed seed) → tensor<f32, [2]> {
@@ -1129,7 +1129,7 @@ fn literal_pattern_type_mismatch_uses_structured_issue_arg() {
 // ====================================================================
 #[test]
 fn structured_catch_consumes_local_raise_without_function_alternate_exit() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"functio handled() → numerus { fac { iace "bad" } cape err { redde 0 } redde 1 }"#,
     );
 
@@ -1141,7 +1141,7 @@ fn structured_catch_consumes_local_raise_without_function_alternate_exit() {
 
 #[test]
 fn gpu_builtin_call_rejects_non_device_function() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r"functio host() → u32 { redde global_invocation_x() }",
     );
     assert!(!result.is_ok(), "host builtin call should reject");
@@ -1159,7 +1159,7 @@ fn gpu_builtin_call_rejects_non_device_function() {
 
 #[test]
 fn gpu_builtin_call_typechecks_inside_device_function_but_is_a_raw_lane_id() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r"
 @ nucleum fragment
 functio helper() → u32 {
@@ -1186,7 +1186,7 @@ functio helper() → u32 {
 
 #[test]
 fn structured_catch_consumes_failable_direct_call() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
 functio handled() → numerus { fac { redde fail() } cape err { redde 0 } }
@@ -1201,7 +1201,7 @@ functio handled() → numerus { fac { redde fail() } cape err { redde 0 } }
 
 #[test]
 fn structured_catch_rejects_incompatible_handler_error_types() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 functio fail_text() → numerus ⇥ textus { iace "bad" }
 functio fail_num() → numerus ⇥ numerus { iace 1 }
@@ -1230,7 +1230,7 @@ functio handled() → numerus {
 
 #[test]
 fn failable_call_rejects_enclosing_error_type_mismatch() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
 functio caller() → numerus ⇥ numerus {
@@ -1257,7 +1257,7 @@ functio caller() → numerus ⇥ numerus {
 
 #[test]
 fn rejects_sum_on_non_numeric_list_elements() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 incipit {
     sit _ names ← ["Aulus", "Balbus"] ∷ lista<textus>
@@ -1280,7 +1280,7 @@ incipit {
 
 #[test]
 fn literal_patterns_use_scrutinee_integer_width() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r"
 functio choose(u32 id) → u32 {
     elige id {
@@ -1303,7 +1303,7 @@ functio choose(u32 id) → u32 {
 
 #[test]
 fn failable_call_propagates_via_return_in_failable_function() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
 functio caller() → numerus ⇥ textus { redde fail() }
@@ -1318,7 +1318,7 @@ functio caller() → numerus ⇥ textus { redde fail() }
 
 #[test]
 fn failable_call_propagates_when_binding_in_failable_function() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
 functio caller() → numerus ⇥ textus {
@@ -1336,7 +1336,7 @@ functio caller() → numerus ⇥ textus {
 
 #[test]
 fn failable_call_propagates_as_operand_in_failable_function() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
 functio caller() → numerus ⇥ textus { redde fail() + 1 }
@@ -1351,7 +1351,7 @@ functio caller() → numerus ⇥ textus { redde fail() + 1 }
 
 #[test]
 fn failable_call_propagates_as_statement_in_failable_function() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 functio fail() → vacuum ⇥ textus { iace "bad" }
 functio caller() → vacuum ⇥ textus {
@@ -1368,7 +1368,7 @@ functio caller() → vacuum ⇥ textus {
 
 #[test]
 fn failable_call_still_rejected_in_closure_without_alternate_exit() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
 functio caller() → numerus ⇥ textus {
@@ -1685,7 +1685,7 @@ fn eot_selective_test_interface() -> crate::file_interface::FileInterface {
 }
 
 fn eot_analyze_with_selective_interface(source: &str) -> test_support::AnalyzedFixture {
-    test_support::analyze_source_with_import_contract(
+    test_support::analyze_source_with_import_contract_la(
         source,
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::from([(
@@ -1762,7 +1762,7 @@ fn imported_omittable_param_interface(sponte: bool) -> crate::file_interface::Fi
 }
 
 fn analyze_optional_argument_into_imported_param(sponte: bool) -> test_support::AnalyzedFixture {
-    test_support::analyze_source_with_import_contract(
+    test_support::analyze_source_with_import_contract_la(
         r#"importa ex "norma:consolum" fixum prende
 functio g(numerus ∪ nihil x) { prende(x) }
 incipit { tacet }"#,
@@ -1899,7 +1899,7 @@ incipit { tacet }"#,
     );
 
     // Legacy namespace imports keep the unmarked shape.
-    let legacy = test_support::analyze_source(
+    let legacy = test_support::analyze_source_la(
         r#"importa ex "norma:consolum" consolum
 incipit { tacet }"#,
     );
@@ -1920,7 +1920,7 @@ incipit { tacet }"#,
 // ====================================================================
 #[test]
 fn typed_zero_accepts_every_register_and_tensor_spelling() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r"
 incipit {
     sit vf32[4] short_vector ← vf32[4] {}

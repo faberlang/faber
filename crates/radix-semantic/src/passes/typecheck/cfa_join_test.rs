@@ -23,7 +23,7 @@ fn early_return_eliminates_the_tested_member_for_later_statements() {
          }}",
         decls = nominal_union(),
     );
-    test_support::assert_accepts(&source);
+    test_support::assert_accepts_la(&source);
 }
 
 #[test]
@@ -35,7 +35,7 @@ fn diverging_edge_does_not_block_the_surviving_else_fact() {
          }}",
         decls = nominal_union(),
     );
-    test_support::assert_accepts(&source);
+    test_support::assert_accepts_la(&source);
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn branch_specific_facts_drop_at_a_normal_join() {
          }}",
         decls = nominal_union(),
     );
-    test_support::assert_rejects_with_issue(&source, "union_member_not_common");
+    test_support::assert_rejects_with_issue_la(&source, "union_member_not_common");
 }
 
 #[test]
@@ -59,5 +59,5 @@ fn member_subset_intersection_keeps_a_fact_common_to_both_edges() {
          }}",
         decls = three_nominal_union(),
     );
-    test_support::assert_accepts(&source);
+    test_support::assert_accepts_la(&source);
 }

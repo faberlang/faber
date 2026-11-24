@@ -9,7 +9,7 @@ fn alias_over_a_binding_pattern_naming_a_non_member_is_rejected() {
     // the scrutinee as `x` and alias it as `y`. A bare arm name now names a
     // member of the closed set or it is an error, so the pair never reaches
     // typechecking as a binding pattern.
-    let result = test_support::analyze_source(
+    let result = test_support::analyze_source_la(
         r"functio probe(numerus n) → numerus {
     discerne n {
         casu x ut y { redde y }

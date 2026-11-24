@@ -21,7 +21,7 @@ functio effundo<T implet Sink<T>>(T v) → vacuum {
 
 #[test]
 fn sinking_contract_local_shape_ok() {
-    let result = test_support::analyze_ok(SINK);
+    let result = test_support::analyze_ok_la(SINK);
     assert!(
         result.result.types.sinking_contract.is_some(),
         "the marked implendum must claim types.sinking_contract"
@@ -39,5 +39,5 @@ implendum Altera<T> {{
 }}
 "
     );
-    test_support::assert_rejects_with_issue(&source, "radix_contract_duplicate");
+    test_support::assert_rejects_with_issue_la(&source, "radix_contract_duplicate");
 }

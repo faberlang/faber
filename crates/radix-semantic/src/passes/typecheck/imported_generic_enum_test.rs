@@ -42,7 +42,7 @@ fn generic_union_interface() -> FileInterface {
 }
 
 fn analyze_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
-    crate::test_support::analyze_source_with_import_contract(
+    crate::test_support::analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([(
             "lib".to_owned(),

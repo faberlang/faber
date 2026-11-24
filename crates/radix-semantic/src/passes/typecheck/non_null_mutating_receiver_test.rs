@@ -29,7 +29,7 @@ fn constant_optional_list_non_null_append_is_rejected() {
     let source = format!(
         "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil xs ← forte()\n    xs!.appende(1)\n}}"
     );
-    let result = test_support::analyze_source(&source);
+    let result = test_support::analyze_source_la(&source);
     let err = result
         .diagnostics
         .iter()
@@ -45,7 +45,7 @@ fn constant_optional_list_non_null_remove_is_rejected() {
     let source = format!(
         "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil xs ← forte()\n    xs!.detrahe()\n}}"
     );
-    test_support::assert_rejects_with_issue(&source, ISSUE);
+    test_support::assert_rejects_with_issue_la(&source, ISSUE);
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn mutable_optional_list_non_null_append_is_accepted() {
     let source = format!(
         "{PRELUDE}incipit {{\n    varia lista<numerus> ∪ nihil xs ← forte()\n    xs!.appende(1)\n    nota xs\n}}"
     );
-    let result = test_support::analyze_source(&source);
+    let result = test_support::analyze_source_la(&source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     assert!(
         !result.diagnostics.iter().any(|diag| matches!(
@@ -70,12 +70,12 @@ fn constant_optional_list_non_null_read_is_accepted() {
     let source = format!(
         "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil xs ← forte()\n    nota xs!.longitudo()\n}}"
     );
-    test_support::assert_accepts(&source);
+    test_support::assert_accepts_la(&source);
 }
 
 #[test]
 fn sem020_names_binding_and_method_on_direct_receiver() {
-    let result = test_support::analyze_source(
+    let result = test_support::analyze_source_la(
         "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.appende(4)\n}",
     );
     let err = result
@@ -92,7 +92,7 @@ fn sem020_names_binding_and_method_through_non_null() {
     let source = format!(
         "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil ys ← forte()\n    ys!.appende(1)\n}}"
     );
-    let result = test_support::analyze_source(&source);
+    let result = test_support::analyze_source_la(&source);
     let err = result
         .diagnostics
         .iter()

@@ -10,7 +10,7 @@ fn every_scalar_function_of_a_literal_stores_into_f32_and_f64() {
     for function in MirMathFunction::SCALAR {
         let name = function.latin_name();
         for ty in ["f32", "f64"] {
-            test_support::assert_accepts(&format!(
+            test_support::assert_accepts_la(&format!(
                 "functio lit() → {ty} {{\n    sit {ty} y ← (8.0).{name}()\n    redde y\n}}"
             ));
         }
@@ -20,7 +20,7 @@ fn every_scalar_function_of_a_literal_stores_into_f32_and_f64() {
 #[test]
 fn glyph_radicals_of_a_literal_store_into_f32() {
     for glyph in ["√", "∛", "∜"] {
-        test_support::assert_accepts(&format!(
+        test_support::assert_accepts_la(&format!(
             "functio lit() → f32 {{\n    sit f32 y ← {glyph} 81.0\n    redde y\n}}"
         ));
     }

@@ -129,7 +129,7 @@ fn frame_member_only_in_entrypoint_exit_is_a_use() {
 #[test]
 fn frame_type_annotation_registers_builtins_without_a_frame_member_call() {
     let source = "genus ResourceBox {\n    sit sermo lease\n}\n";
-    let mut parsed = radix_parser::parse(radix_lexer::lex(source));
+    let mut parsed = radix_parser::parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -144,7 +144,7 @@ fn frame_type_annotation_registers_builtins_without_a_frame_member_call() {
 
 #[test]
 fn registered_frame_identities_do_not_inject_an_unused_frame_preamble() {
-    let mut parsed = radix_parser::parse(radix_lexer::lex("print(1)\n"));
+    let mut parsed = radix_parser::parse(crate::test_support::lex_latin("print(1)\n"));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -187,7 +187,9 @@ fn registered_frame_identities_do_not_inject_an_unused_frame_preamble() {
 
 #[test]
 fn norma_db_import_registers_frame_types_for_resource_ownership() {
-    let mut parsed = radix_parser::parse(radix_lexer::lex("importa ex \"norma:db\" db\n"));
+    let mut parsed = radix_parser::parse(crate::test_support::lex_latin(
+        "importa ex \"norma:db\" db\n",
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",

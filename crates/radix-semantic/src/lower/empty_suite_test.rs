@@ -1,10 +1,10 @@
 //! A suite that holds no test case lowers to no items; it is not an
 //! executable statement, so it must not report `unhandled_statement_kind`.
 
-use crate::test_support::analyze_and_get_diagnostics;
+use crate::test_support::analyze_and_get_diagnostics_la;
 
 fn issues(source: &str) -> Vec<String> {
-    analyze_and_get_diagnostics(source)
+    analyze_and_get_diagnostics_la(source)
         .iter()
         .filter_map(|diag| crate::test_support::issue(diag).map(str::to_owned))
         .collect()

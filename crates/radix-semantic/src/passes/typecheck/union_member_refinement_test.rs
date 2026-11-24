@@ -36,7 +36,7 @@ genus Bonum {
 fn union_common_field_has_real_signature() {
     // Both constituents expose `nuntius : textus` — a common member with a
     // real signature, not ignotum.
-    test_support::assert_accepts(concat!(
+    test_support::assert_accepts_la(concat!(
         "genus Errata {\n    varia textus nuntius\n}\n\n",
         "genus Signum {\n    varia textus nuntius\n    varia textus nota\n}\n\n",
         "functio f(Errata ∪ Signum r) → textus { redde r.nuntius }",
@@ -47,7 +47,7 @@ fn union_common_field_has_real_signature() {
 fn union_field_type_disagreement_is_not_common() {
     // Same field name, different types across constituents: not a common
     // member; D9.2 names each constituent's type.
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         concat!(
             "genus A {\n    varia textus commune\n}\n\n",
             "genus B {\n    varia numerus commune\n}\n\n",
@@ -61,7 +61,7 @@ fn union_field_type_disagreement_is_not_common() {
 fn union_common_method_has_real_signature() {
     // Same-name methods with agreeing signatures across constituents are
     // callable with a real signature.
-    test_support::assert_accepts(concat!(
+    test_support::assert_accepts_la(concat!(
         "genus A {\n    functio code() → numerus { redde 1 }\n}\n\n",
         "genus B {\n    functio code() → numerus { redde 2 }\n}\n\n",
         "functio f(A ∪ B r) → numerus { redde r.code() }",
@@ -72,7 +72,7 @@ fn union_common_method_has_real_signature() {
 fn union_shadowed_method_is_not_common() {
     // Incompatible same-name signatures remove the method from the common
     // set; the call rejects naming each constituent's signature (D9.2).
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         concat!(
             "genus A {\n    functio code(numerus n) → numerus { redde n }\n}\n\n",
             "genus B {\n    functio code(textus s) → numerus { redde 1 }\n}\n\n",
@@ -86,7 +86,7 @@ fn union_shadowed_method_is_not_common() {
 fn union_alias_receiver_follows_member_rule() {
     // `typus U = A ∪ B` is the same type as its unfolded union (BO-S-4 alias
     // transparency); the member rule sees through the alias.
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         concat!(
             "genus A {\n    varia textus commune\n}\n\n",
             "genus B {\n    varia textus commune\n}\n\n",
@@ -105,7 +105,7 @@ fn union_alias_receiver_follows_member_rule() {
 fn if_is_narrows_then_branch() {
     // Fails without the TypeCheck arm (nuntius is not a common member); the
     // taken branch narrows `r` to Errata.
-    test_support::assert_accepts(&errata_bonum(
+    test_support::assert_accepts_la(&errata_bonum(
         "functio f(Errata ∪ Bonum r) → textus {\n    si r est Errata { redde r.nuntius }\n    redde \"\"\n}",
     ));
 }
@@ -114,7 +114,7 @@ fn if_is_narrows_then_branch() {
 fn if_is_else_branch_is_union_minus_member() {
     // The fallthrough of `r est Errata` keeps every member except Errata —
     // here exactly Bonum, so the Bonum-only member is available there.
-    test_support::assert_accepts(&errata_bonum(
+    test_support::assert_accepts_la(&errata_bonum(
         "functio f(Errata ∪ Bonum r) → textus {\n    si r est Errata {\n        redde r.nuntius\n    } secus {\n        redde r.fructus\n    }\n}",
     ));
 }
@@ -123,7 +123,7 @@ fn if_is_else_branch_is_union_minus_member() {
 fn if_non_is_mirrors() {
     // `r non est Bonum` narrows the taken branch to the union minus Bonum
     // (Errata) and the fallthrough to Bonum.
-    test_support::assert_accepts(&errata_bonum(
+    test_support::assert_accepts_la(&errata_bonum(
         "functio f(Errata ∪ Bonum r) → textus {\n    si r non est Bonum {\n        redde r.nuntius\n    } secus {\n        redde r.fructus\n    }\n}",
     ));
 }
@@ -132,7 +132,7 @@ fn if_non_is_mirrors() {
 fn if_refinement_does_not_leak_past_normal_join() {
     // Both edges continue, so a branch-only refinement must not escape the
     // `si`; the incoming union remains the only sound continuation type.
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &errata_bonum(
             "functio f(Errata ∪ Bonum r) → textus {\n    si r est Errata { nota r.nuntius }\n    redde r.nuntius\n}",
         ),
@@ -144,10 +144,10 @@ fn if_refinement_does_not_leak_past_normal_join() {
 fn if_is_compound_conjunction_narrows_taken_branch_only() {
     // nn-u2 conservatism carries to member tests: `r est Errata et cond`
     // narrows the taken branch; the fallthrough stays un-narrowed.
-    test_support::assert_accepts(&errata_bonum(
+    test_support::assert_accepts_la(&errata_bonum(
         "functio f(Errata ∪ Bonum r, bivalens c) → textus {\n    si r est Errata et c { redde r.nuntius }\n    redde \"\"\n}",
     ));
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &errata_bonum(
             "functio f(Errata ∪ Bonum r, bivalens c) → textus {\n    si r est Errata et c { redde \"\" } secus { redde r.nuntius }\n}",
         ),
@@ -161,7 +161,7 @@ fn mutable_binding_is_not_refined() {
     // cell can be reassigned inside the branch, so the refinement would lie.
     // (A `varia` local carries the union annotation; the mutable-parameter
     // spelling does not compose with union annotations in the grammar.)
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &errata_bonum(
             "functio f(Errata ∪ Bonum seed) {\n    varia Errata ∪ Bonum r ← seed\n    si r est Errata { nota r.nuntius }\n}",
         ),
@@ -177,7 +177,7 @@ fn mutable_binding_is_not_refined() {
 fn assert_is_narrows_rest_of_block() {
     // The adopted two-line idiom: `assert r is Errata` then `r.nuntius`.
     // Provable before UT on a hand-annotated union.
-    test_support::assert_accepts(&errata_bonum(
+    test_support::assert_accepts_la(&errata_bonum(
         "functio f(Errata ∪ Bonum r) → textus {\n    adfirma r est Errata\n    adfirma r.nuntius ≡ \"boom\"\n    redde r.nuntius\n}",
     ));
 }
@@ -186,7 +186,7 @@ fn assert_is_narrows_rest_of_block() {
 fn assert_refinement_restored_at_block_exit() {
     // The override lives exactly for the rest of its block; after the block,
     // `r` is the full union again.
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &errata_bonum(
             "functio f(Errata ∪ Bonum r) → textus {\n    {\n        adfirma r est Errata\n        adfirma r.nuntius ≡ \"boom\"\n    }\n    redde r.nuntius\n}",
         ),
@@ -196,7 +196,7 @@ fn assert_refinement_restored_at_block_exit() {
 
 #[test]
 fn assert_non_is_narrows_to_union_minus_member() {
-    test_support::assert_accepts(&errata_bonum(
+    test_support::assert_accepts_la(&errata_bonum(
         "functio f(Errata ∪ Bonum r) → textus {\n    adfirma r non est Errata\n    redde r.fructus\n}",
     ));
 }
@@ -209,7 +209,7 @@ fn assert_non_is_narrows_to_union_minus_member() {
 fn is_member_absent_from_union_warns() {
     // `est M` where M is not a union member is a statically dead test — a
     // WARN, never an error, so value-equality Binary(Is) stays untouched.
-    test_support::assert_warns_with_issue(
+    test_support::assert_warns_with_issue_la(
         &errata_bonum("functio f(Errata ∪ Bonum r) → bivalens { redde r est numerus }"),
         "type_test_member_absent",
     );
@@ -222,7 +222,7 @@ fn is_member_absent_from_union_warns() {
 #[test]
 fn empty_common_member_union_warns_store_only() {
     // Guardrail 3: constituents sharing no members are store-only.
-    test_support::assert_warns_with_issue(
+    test_support::assert_warns_with_issue_la(
         &errata_bonum("functio f(Errata ∪ Bonum r) → textus { redde \"\" }"),
         "union_no_common_members",
     );
@@ -232,7 +232,7 @@ fn empty_common_member_union_warns_store_only() {
 fn shared_field_union_is_quiet() {
     // Common members exist, so guardrail 3 stays quiet, and the retired
     // guardrail 1 (WARN024) no longer teaches narrowing (D9.2).
-    let result = test_support::analyze_and_get_diagnostics(concat!(
+    let result = test_support::analyze_and_get_diagnostics_la(concat!(
         "genus A {\n    varia textus commune\n}\n\n",
         "genus B {\n    varia textus commune\n}\n\n",
         "functio f(A ∪ B r) → textus { redde r.commune }",
@@ -252,7 +252,7 @@ fn shared_field_union_is_quiet() {
 fn payload_free_enum_annotation_draws_no_union_warning() {
     // A declared enum is not a written `∪`: neither the bare annotation nor
     // `E ∪ nihil` draws a union guardrail warning.
-    let result = test_support::analyze_and_get_diagnostics(concat!(
+    let result = test_support::analyze_and_get_diagnostics_la(concat!(
         "ordo Kind { plain, fizz }\n\n",
         "functio f(Kind k, Kind ∪ nihil m) → numerus {\n",
         "    sit Kind j ← Kind.fizz\n",
@@ -270,7 +270,7 @@ fn payload_free_enum_annotation_draws_no_union_warning() {
 fn shadowed_method_union_warns_at_annotation() {
     // Guardrail 4: same-name method with incompatible signatures names the
     // collision at the `∪` site.
-    test_support::assert_warns_with_issue(
+    test_support::assert_warns_with_issue_la(
         concat!(
             "genus A {\n    functio code(numerus n) → numerus { redde n }\n}\n\n",
             "genus B {\n    functio code(textus s) → numerus { redde 1 }\n}\n\n",
@@ -285,7 +285,7 @@ fn primitive_union_annotation_does_not_warn() {
     // Guardrails 3/4 are the ∪-of-nominal family: a primitive union has no
     // nominal members and no declared-member view, so nothing fires.
     let result =
-        test_support::analyze_and_get_diagnostics("functio f(numerus ∪ textus u) { nota u }");
+        test_support::analyze_and_get_diagnostics_la("functio f(numerus ∪ textus u) { nota u }");
     assert!(!result
         .iter()
         .any(|err| !err.is_error() && test_support::issue(err) == Some("union_nominal_members")));
@@ -308,14 +308,14 @@ discretio Carrier {
 
 #[test]
 fn enum_variant_refinement_reaches_return_funnel() {
-    test_support::assert_accepts(&format!(
+    test_support::assert_accepts_la(&format!(
         "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r est DetailCarrier\n    redde r.detail.body\n}}"
     ));
 }
 
 #[test]
 fn enum_variant_refinement_reaches_initializer_funnel() {
-    test_support::assert_accepts(&format!(
+    test_support::assert_accepts_la(&format!(
         "{CARRIER}functio probe(Carrier r) → textus {{\n    adfirma r est DetailCarrier\n    sit textus body ← r.detail.body\n    redde body\n}}"
     ));
 }

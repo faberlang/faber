@@ -10,7 +10,7 @@
 //! programs are excluded from comparison.
 
 use super::borrow_region;
-use crate::test_support::analyze_source;
+use crate::test_support::analyze_source_la;
 use crate::{Resolver, SemanticError};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -59,7 +59,7 @@ enum Parity {
 }
 
 fn parity_check(source: &str, label: &str) -> Parity {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     let Some(hir) = result.hir.as_ref() else {
         return Parity::Skipped;
     };
@@ -280,7 +280,7 @@ fn divergence_corpus_runs_through_production_path() {
     // production-path run per divergence fixture so the corpus cannot drift
     // away from the driver wiring.
     for (label, source) in divergence_corpus() {
-        let _ = analyze_source(source);
+        let _ = analyze_source_la(source);
         let _ = label;
     }
 }

@@ -23,7 +23,7 @@ fn program(fns: &str, main: &str) -> String {
     format!("{DECLS}{fns}\nmain {{\n{main}\n}}\n")
 }
 
-fn assert_accepts(source: &str) {
+fn assert_accepts_la(source: &str) {
     let result = analyze_en(source);
     assert!(
         !result
@@ -52,7 +52,7 @@ fn const_list_into_mut_param_is_rejected() {
         "",
         "    let list<int> a ← [1, 2]\n    bl(mut a)\n    print a",
     ));
-    assert_accepts(&program(
+    assert_accepts_la(&program(
         "",
         "    mut list<int> a ← [1, 2]\n    bl(mut a)\n    print a",
     ));
@@ -64,7 +64,7 @@ fn const_tensor_into_mut_param_is_rejected() {
         "",
         "    let tf32[2] a ← tf32[2] {}\n    bt(mut a)\n    print a[0]",
     ));
-    assert_accepts(&program(
+    assert_accepts_la(&program(
         "",
         "    mut tf32[2] a ← tf32[2] {}\n    bt(mut a)\n    print a[0]",
     ));
@@ -76,7 +76,7 @@ fn const_object_into_mut_param_is_rejected() {
         "",
         "    let Counter a ← Counter {}\n    bc(mut a)\n    print a.n",
     ));
-    assert_accepts(&program(
+    assert_accepts_la(&program(
         "",
         "    mut Counter a ← Counter {}\n    bc(mut a)\n    print a.n",
     ));
@@ -88,7 +88,7 @@ fn const_scalar_into_mut_param_is_rejected() {
         "",
         "    let int a ← 1\n    bi(mut a)\n    print a",
     ));
-    assert_accepts(&program(
+    assert_accepts_la(&program(
         "",
         "    mut int a ← 1\n    bi(mut a)\n    print a",
     ));
@@ -99,7 +99,7 @@ fn field_of_const_object_into_mut_param_is_rejected() {
     let main = "    let Holder h ← Holder {}\n    bc(mut h.c)\n    bl(mut h.xs)";
     assert_rejects(&program("", main));
     let main = "    mut Holder h ← Holder {}\n    bc(mut h.c)\n    bl(mut h.xs)";
-    assert_accepts(&program("", main));
+    assert_accepts_la(&program("", main));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn element_of_const_list_into_mut_param_is_rejected() {
     let main = "    let list<int> a ← [1, 2]\n    bi(mut a[0])";
     assert_rejects(&program("", main));
     let main = "    mut list<int> a ← [1, 2]\n    bi(mut a[0])";
-    assert_accepts(&program("", main));
+    assert_accepts_la(&program("", main));
 }
 
 #[test]
@@ -158,14 +158,14 @@ fn unmarked_param_forwarded_to_mut_param_is_rejected() {
         );
         let fns = format!("fn fwd(mut {ty} p) → void {{\n    {callee}(mut p)\n}}\n");
         let main = format!("    mut {ty} a ← {value}\n    fwd(mut a)");
-        assert_accepts(&program(&fns, &main));
+        assert_accepts_la(&program(&fns, &main));
     }
 }
 
 #[test]
 fn mut_param_field_and_element_are_writable() {
     let fns = "fn fwd(mut Holder h) → void {\n    bc(mut h.c)\n    bl(mut h.xs)\n}\n";
-    assert_accepts(&program(
+    assert_accepts_la(&program(
         fns,
         "    mut Holder h ← Holder {}\n    fwd(mut h)",
     ));

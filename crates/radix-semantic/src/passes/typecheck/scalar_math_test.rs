@@ -8,7 +8,7 @@
 use radix_types::MirMathFunction;
 
 fn accepts(source: &str) {
-    let result = crate::test_support::analyze_source(source);
+    let result = crate::test_support::analyze_source_la(source);
     assert!(
         result.is_ok(),
         "expected typecheck ok: {:?}\n{source}",
@@ -17,7 +17,7 @@ fn accepts(source: &str) {
 }
 
 fn error_issues(source: &str) -> Vec<String> {
-    crate::test_support::analyze_source(source)
+    crate::test_support::analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|d| d.is_error())

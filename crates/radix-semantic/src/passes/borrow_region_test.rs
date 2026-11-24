@@ -16,14 +16,14 @@
 use super::borrow_region;
 use super::borrow_region_cfg::{CfgEdgeKind, CfgNodeKind};
 use crate::SemanticErrorKind;
-use crate::test_support::{analyze_ok, analyze_source, analyze_source_with_config, issue};
+use crate::test_support::{analyze_ok_la, analyze_source_la, analyze_source_with_config, issue};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirId};
 
 fn assert_region_accepted(source: &str, label: &str) {
     // POST-BRI-3: the production path consults the region facts, so the old
     // false `write_while_borrowed` conflict must be gone.
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(
         result.is_ok(),
         "{label} must be region-accepted; diagnostics: {:?}",
@@ -244,7 +244,7 @@ main {
 }
 
 fn analyzed_region(source: &str) -> borrow_region::RegionFacts {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     let hir = result
         .hir
         .as_ref()
@@ -330,7 +330,7 @@ incipit {
 fn cyclic_release_does_not_weaken_conflict_when_borrow_still_live() {
     // Same cyclic shape, but the source write precedes the borrow's last
     // use: the region is live at the write and SEM052 must still fire.
-    let result = analyze_source(
+    let result = analyze_source_la(
         r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -356,7 +356,7 @@ incipit {
 fn production_path_consumes_the_handoff_table() {
     // The pipeline result carries the one access-fact table, and the region
     // facts the borrow path consulted were derived from that same table.
-    let result = analyze_ok(
+    let result = analyze_ok_la(
         r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -386,7 +386,7 @@ incipit {
     }
 }
 ";
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     let hir = result.hir.as_ref().expect("HIR");
     let mut shapes = ControlShapes::default();
     shapes.visit_program(hir);
@@ -431,7 +431,7 @@ incipit {
     } dum verum
 }
 ";
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     let hir = result.hir.as_ref().expect("HIR");
     let mut shapes = ControlShapes::default();
     shapes.visit_program(hir);
@@ -520,7 +520,7 @@ fn reduced(
     crate::capability::FunctionProvenanceTable,
     radix_hir::HirModule,
 ) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     let hir = result
         .hir
         .as_ref()
@@ -628,7 +628,7 @@ incipit { }
 
 #[test]
 fn absent_regions_fail_closed_for_borrow_returning_function() {
-    let result = analyze_source(
+    let result = analyze_source_la(
         r"
 functio mutator(lista<numerus> xs) → in lista<numerus> {
     varia in lista<numerus> view ← xs
@@ -647,7 +647,7 @@ incipit { }
 
 #[test]
 fn foreign_region_facts_are_incoherent_for_borrow_returning_function() {
-    let borrowing = analyze_source(
+    let borrowing = analyze_source_la(
         r"
 functio mutator(lista<numerus> xs) → in lista<numerus> {
     varia in lista<numerus> view ← xs
@@ -656,7 +656,7 @@ functio mutator(lista<numerus> xs) → in lista<numerus> {
 incipit { }
 ",
     );
-    let other = analyze_source(
+    let other = analyze_source_la(
         r"
 functio alia(numerus n) → numerus {
     redde n
@@ -711,7 +711,7 @@ impl HirVisitor for FacDumShape {
 }
 
 fn assert_continue_edges_target_while_test(source: &str) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     let hir = result.hir.as_ref().expect("HIR");
     let mut shape = FacDumShape::default();
     shape.visit_program(hir);
@@ -784,7 +784,7 @@ fn try_while_continue_keeps_borrow_live_into_condition() {
     // The only path from the write to the condition is `perge`. Under ruling
     // R3 the condition runs next and reads `view`, so the loan is live at the
     // write and SEM052 must fire.
-    let result = analyze_source(
+    let result = analyze_source_la(
         r"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -812,7 +812,7 @@ incipit {
 }
 
 fn has_tensor_view_escape(source: &str) -> (bool, Vec<crate::SemanticError>) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     let escaped = result.diagnostics.iter().any(|diagnostic| {
         diagnostic.kind == SemanticErrorKind::ModeMismatch
             && issue(diagnostic) == Some("tensor_view_escape")
@@ -920,7 +920,7 @@ incipit { }
 
 #[test]
 fn nested_borrow_return_with_differing_provenance_is_incoherent() {
-    let result = analyze_source(
+    let result = analyze_source_la(
         r"
 functio mixta(bivalens b, lista<numerus> xs, lista<numerus> ys) → in lista<numerus> {
     varia in lista<numerus> a ← xs
@@ -949,7 +949,7 @@ incipit { }
 
 #[test]
 fn returned_borrow_with_two_regions_of_different_provenance_is_incoherent() {
-    let result = analyze_source(
+    let result = analyze_source_la(
         r"
 functio duo(tf32[2, 2] a, tf32[2, 2] b, bivalens cond) → de tf32[2, 2] {
     sit de tf32[2, 2] view ← cond ✓ a.transpone() ✗ b.transpone()
@@ -1288,7 +1288,7 @@ fn has_write_conflict(result: &crate::test_support::AnalyzedFixture) -> bool {
 /// silently passing because the use lives in a disconnected CFG component.
 #[test]
 fn first_use_inside_closure_keeps_write_conflict() {
-    let result = analyze_source(
+    let result = analyze_source_la(
         r#"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -1311,7 +1311,7 @@ incipit {
 /// the region and the inner anchoring alone would not reach the write.
 #[test]
 fn first_use_inside_nested_closure_keeps_write_conflict() {
-    let result = analyze_source(
+    let result = analyze_source_la(
         r#"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -1333,7 +1333,7 @@ incipit {
 /// borrower must anchor at the reduction site.
 #[test]
 fn first_use_inside_reduction_lane_keeps_write_conflict() {
-    let result = analyze_source(
+    let result = analyze_source_la(
         r#"
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -1475,7 +1475,7 @@ fn closure_in_condition_body_gets_real_regions() {
         }
     }
 
-    let result = analyze_source(
+    let result = analyze_source_la(
         r#"
 functio usatur(() → numerus f) → numerus {
     redde f()
@@ -1523,7 +1523,7 @@ incipit {
 /// back edge and the body write stays a conflict.
 #[test]
 fn closure_in_while_condition_stays_live_around_the_back_edge() {
-    let result = analyze_source(
+    let result = analyze_source_la(
         r#"
 functio usatur(() → numerus f) → numerus {
     redde f()
@@ -1549,7 +1549,7 @@ incipit {
 /// capture at the call site.
 #[test]
 fn chain_call_argument_closure_gets_real_regions() {
-    let result = analyze_source(
+    let result = analyze_source_la(
         r#"
 functio usatur(() → numerus f) → numerus {
     redde f()

@@ -5,7 +5,7 @@ use crate::{NumericWidth, Primitive, Type};
 
 #[test]
 fn infinity_and_nan_literals_follow_contextual_float_width() {
-    let unit = test_support::analyze_ok(
+    let unit = test_support::analyze_ok_la(
         r"incipit {
     sit f32 narrow ← ∞
     sit f64 wide ← ∞
@@ -50,7 +50,7 @@ fn non_finite_literals_fail_closed_in_integer_contexts() {
         "incipit { sit numerus bad ← nonnumerus }",
         "incipit { sit fractus bad ← nan }",
     ] {
-        let result = test_support::analyze_source(source);
+        let result = test_support::analyze_source_la(source);
         assert!(
             !result.success(),
             "numerus/wrong-locale source unexpectedly accepted: {source}"

@@ -7,14 +7,14 @@
 //! conversion for dynamic patterns is unchanged. Assertions are structured
 //! (acceptance), never message text.
 
-use crate::test_support::assert_accepts;
+use crate::test_support::assert_accepts_la;
 
 #[test]
 fn engine_specific_patterns_pass_check_unchecked() {
     // Lookahead and a backreference: legal in some target engines, rejected
     // by the Rust engine; the checker does not inspect the body.
-    assert_accepts(r"incipit { sit regex a ← regex /(?=a)b/ }");
-    assert_accepts(r"incipit { sit regex b ← regex /(a)\1/ }");
+    assert_accepts_la(r"incipit { sit regex a ← regex /(?=a)b/ }");
+    assert_accepts_la(r"incipit { sit regex b ← regex /(a)\1/ }");
 }
 
 // `_ /pat/` is an inferred-constructor hole: it takes its type from the

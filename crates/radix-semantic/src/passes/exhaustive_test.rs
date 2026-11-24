@@ -895,7 +895,7 @@ fn definitely_covered_enum_without_variant_list_needs_catchall() {
 // ---------------------------------------------------------------------------
 
 fn union_probe_diagnostics(source: &str) -> Vec<crate::SemanticError> {
-    crate::test_support::analyze_source(source)
+    crate::test_support::analyze_source_la(source)
         .diagnostics
         .clone()
 }
@@ -1115,7 +1115,7 @@ fn or_pattern_union_covers_each_alternative() {
 }
 
 fn duplicate_literal_errors(source: &str) -> Vec<SemanticError> {
-    let result = crate::test_support::analyze_source(source);
+    let result = crate::test_support::analyze_source_la(source);
     result
         .diagnostics
         .iter()

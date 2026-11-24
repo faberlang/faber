@@ -4,7 +4,7 @@
 
 use crate::Type;
 use crate::locale::LocalePack;
-use crate::test_support::{analyze_ok, assert_rejects_with_issue};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
 use radix_diagnostics::Diagnostic;
 use radix_target::Target;
 
@@ -12,7 +12,7 @@ use radix_target::Target;
 fn numeric_list_multiplication_is_broadcast_not_repetition() {
     // The result remains a fresh list expression, not an integer repetition
     // count. A2 supplies the elementwise lowering; A1 only admits its type.
-    let fixture = analyze_ok(
+    let fixture = analyze_ok_la(
         r"incipit {
     sit lista<numerus> xs ← [1, 2]
     sit lista<numerus> scaled ← xs * 3
@@ -66,7 +66,7 @@ fn numeric_list_operator_law_is_localized_in_en_and_la() {
 
 #[test]
 fn numeric_list_operator_law_uses_rust_semantic_pipeline() {
-    let result = crate::test_support::analyze_source_for_target(
+    let result = crate::test_support::analyze_source_for_target_la(
         "functio addita(lista<numerus> a, lista<numerus> b) → lista<numerus> { redde a + b }",
         Target::HirRust,
     );
@@ -151,7 +151,7 @@ fn list_bits_whole_equality_only_is_localized_in_en_and_la() {
 #[test]
 fn approx_over_non_numeric_lists_is_a_named_check_error() {
     for (element, glyph) in [("textus", "≈"), ("bivalens", "≉"), ("lista<numerus>", "≈")] {
-        assert_rejects_with_issue(
+        assert_rejects_with_issue_la(
             &format!(
                 r"functio near(lista<{element}> a, lista<{element}> b) → bivalens {{
     redde a {glyph} b
@@ -192,7 +192,7 @@ fn numeric_list_comparison_capacity_mismatch_adds_no_scalar_operand_diagnostic()
     redde a {glyph} b
 }}"
         );
-        let issues: Vec<String> = crate::test_support::analyze_and_get_diagnostics(&source)
+        let issues: Vec<String> = crate::test_support::analyze_and_get_diagnostics_la(&source)
             .iter()
             .filter(|err| err.is_error())
             .filter_map(|err| crate::test_support::issue(err).map(str::to_owned))

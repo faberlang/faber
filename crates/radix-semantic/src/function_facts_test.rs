@@ -398,7 +398,7 @@ fn function_fact_table_get_returns_expected_fact() {
 
 /// Captures recorded for one named top-level function.
 fn function_captures(source: &str, wanted: &str) -> Vec<CaptureFact> {
-    let fixture = crate::test_support::analyze_ok(source);
+    let fixture = crate::test_support::analyze_ok_la(source);
     let hir = fixture.result.hir.as_ref().expect("typed HIR");
     let table = analyze_function_facts(hir, &fixture.result.types);
     let def_id = hir
@@ -689,7 +689,7 @@ incipit { }
 
 #[test]
 fn entry_row_captures_stay_empty() {
-    let fixture = crate::test_support::analyze_ok(
+    let fixture = crate::test_support::analyze_ok_la(
         r"
 functio helper() → numerus {
     redde 1

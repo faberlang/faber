@@ -42,7 +42,7 @@ fn with_contract(body: &str) -> String {
 
 #[test]
 fn conforming_types_instantiate_the_bound() {
-    test_support::assert_accepts(&with_contract(
+    test_support::assert_accepts_la(&with_contract(
         "incipit {\n    sit Arca x ← maior(Arca { pondus = 3 }, Arca { pondus = 5 })\n    \
          sit Saccus y ← maior(Saccus { massa = 2 }, Saccus { massa = 1 })\n    \
          nota x.pondus\n    nota y.massa\n}\n",
@@ -51,7 +51,7 @@ fn conforming_types_instantiate_the_bound() {
 
 #[test]
 fn non_conforming_type_names_type_and_contract() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         &with_contract(
             "incipit {\n    sit Lapis z ← maior(Lapis { massa = 1 }, Lapis { massa = 2 })\n    \
              nota z.massa\n}\n",
@@ -67,7 +67,7 @@ fn non_conforming_type_names_type_and_contract() {
 
 #[test]
 fn contract_with_other_arguments_does_not_satisfy_the_bound() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &with_contract(
             "genus Mixtum implet Comparabile<Arca> {\n    varia numerus m\n\n    \
              functio confer(Arca alius) → numerus { redde 0 }\n}\n\n\
@@ -80,7 +80,7 @@ fn contract_with_other_arguments_does_not_satisfy_the_bound() {
 
 #[test]
 fn bounded_parameter_satisfies_the_same_bound_at_a_nested_call() {
-    test_support::assert_accepts(&with_contract(
+    test_support::assert_accepts_la(&with_contract(
         "functio maximus<U implet Comparabile<U>>(U a, U b, U c) → U {\n    \
          redde maior(maior(a, b), c)\n}\n",
     ));
@@ -88,7 +88,7 @@ fn bounded_parameter_satisfies_the_same_bound_at_a_nested_call() {
 
 #[test]
 fn unbounded_parameter_does_not_satisfy_a_bound_at_a_nested_call() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &with_contract("functio maximus<U>(U a, U b) → U {\n    redde maior(a, b)\n}\n"),
         "generic_type_arg_bound",
     );
@@ -96,7 +96,7 @@ fn unbounded_parameter_does_not_satisfy_a_bound_at_a_nested_call() {
 
 #[test]
 fn generic_contract_requires_its_type_arguments() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         "implendum Comparabile<T> {\n    functio confer(T alius) → numerus\n}\n\n\
          genus Arca implet Comparabile {\n    varia numerus pondus\n\n    \
          functio confer(Arca alius) → numerus { redde 0 }\n}\n",
@@ -111,7 +111,7 @@ fn generic_contract_requires_its_type_arguments() {
 
 #[test]
 fn implements_missing_method_names_record_contract_method() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         "implendum Salutans {\n    functio saluta() → textus\n    functio vale() → textus\n}\n\n\
          genus Persona implet Salutans {\n    varia textus nomen\n\n    \
          functio saluta() → textus { redde ego.nomen }\n}\n\nincipit { }\n",

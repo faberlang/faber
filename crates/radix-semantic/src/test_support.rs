@@ -17,9 +17,10 @@
 //! issue-only rejection checks deliberately allow unrelated diagnostics to coexist. Use exact
 //! argument assertions when argument order and the complete payload are part of the proof.
 //!
-//! `_la` variants load the built-in Latin reader pack from the workspace on each call and
-//! panic if it cannot be loaded; other variants use a caller-configured pack or the lexer's
-//! default reader. Pack loading is the explicit filesystem effect of the Latin wrappers.
+//! Every compiling helper names its locale explicitly: `_la` variants load the built-in Latin
+//! reader pack from the workspace on each call (the explicit filesystem effect of those
+//! wrappers), and `analyze_source_with_config` requires the caller's configured pack. No
+//! helper lexes pack-less, so no fixture rides on an implicit locale.
 
 #![allow(dead_code)]
 #![cfg(test)]
@@ -28,7 +29,7 @@ use std::collections::BTreeMap;
 
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::HirStatementKind;
-use radix_lexer::{Span, lex};
+use radix_lexer::Span;
 use radix_parser::parse;
 use radix_target::Target;
 
@@ -100,28 +101,10 @@ impl std::ops::DerefMut for AnalyzedFixture {
     }
 }
 
-/// Analyze raw source with `PassConfig::for_target(target)`, retaining its interner.
-///
-/// Target choice configures analysis, not backend availability or execution. Parse failures
-/// return diagnostics as described by `analyze_source_with_config`, including its parser
-/// invariant panic. No file/import discovery is performed by this wrapper.
-#[must_use]
-pub fn analyze_source_for_target(source: &str, target: Target) -> AnalyzedFixture {
-    analyze_source_with_config(source, PassConfig::for_target(target))
-}
-
-/// Analyze raw source with the Rust-shaped configuration, requesting its borrow path.
-///
-/// Uses the default reader and no driver/backend. Parse failure and parser invariant handling
-/// are the same as `analyze_source_with_config`; warnings alone do not imply failure.
-#[must_use]
-pub fn analyze_source(source: &str) -> AnalyzedFixture {
-    analyze_source_for_target(source, Target::HirRust)
-}
-
 /// Parse raw source and run semantic analysis with the supplied `PassConfig`.
 ///
-/// A configured locale pack controls lexing; without one, uses `lex`'s default reader. Parse
+/// `config.locale_pack` is required and controls lexing; there is no pack-less reader, so a
+/// Latin fixture reaches this through an `_la` wrapper. Parse
 /// errors return an early semantic result with fresh type/resolver state, no region facts,
 /// and lowering-error diagnostics retaining each parse error's arguments and byte span.
 /// Otherwise analysis mutates the parser's interner, which is returned beside the result.
@@ -136,14 +119,15 @@ pub fn analyze_source(source: &str) -> AnalyzedFixture {
 /// Panics if parsing reports no errors but supplies no program, an expected parser invariant.
 #[must_use]
 pub fn analyze_source_with_config(source: &str, config: PassConfig) -> AnalyzedFixture {
-    let mut parsed = if let Some(pack) = config.locale_pack.as_ref() {
-        parse(radix_lexer::lex_with_locale_pack(
-            source,
-            pack as &dyn radix_lexer::KeywordPack,
-        ))
-    } else {
-        parse(lex(source))
+    let Some(pack) = config.locale_pack.as_ref() else {
+        panic!(
+            "analyze_source_with_config requires config.locale_pack; use an _la wrapper or configure the pack explicitly"
+        );
     };
+    let mut parsed = parse(radix_lexer::lex_with_locale_pack(
+        source,
+        pack as &dyn radix_lexer::KeywordPack,
+    ));
     // Preserve parser argument identity for structured assertions. A recovered tree is not
     // a valid semantic fixture, so failure starts with fresh arenas and no region facts.
     if !parsed.errors.is_empty() {
@@ -175,34 +159,6 @@ pub fn analyze_source_with_config(source: &str, config: PassConfig) -> AnalyzedF
         result,
         interner: parsed.interner,
     }
-}
-
-/// Analyze with explicit imported namespace visibility and typed file-interface contracts.
-///
-/// Installs both maps on the Rust-shaped configuration and delegates to
-/// `analyze_source_with_config`, including its parse-failure/panic behavior. Keys are import
-/// binding names; no driver discovers or loads imports on the caller's behalf.
-#[must_use]
-pub fn analyze_source_with_import_contract(
-    source: &str,
-    namespace_exports: BTreeMap<String, BTreeMap<String, VisibilityTier>>,
-    file_interfaces: BTreeMap<String, FileInterface>,
-) -> AnalyzedFixture {
-    let mut config = PassConfig::for_target(Target::HirRust);
-    config.namespace_exports = namespace_exports;
-    config.file_interfaces = file_interfaces;
-    analyze_source_with_config(source, config)
-}
-
-/// Return a successful default-config fixture, permitting warning diagnostics.
-///
-/// # Panics
-/// Panics if analysis lacks required output, reports an error, or violates the parser invariant.
-#[must_use]
-pub fn analyze_ok(source: &str) -> AnalyzedFixture {
-    let result = analyze_source(source);
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-    result
 }
 
 /// Collect types of direct entry-block local statements in source order.
@@ -272,159 +228,6 @@ pub fn test_span_between(start: u32, end: u32) -> Span {
     Span::new(start, end)
 }
 
-/// Assert default-config analysis provides HIR and access facts without error diagnostics.
-///
-/// # Panics
-/// Panics unless analysis succeeds; warning diagnostics are permitted.
-/// Parser invariant failures also propagate from the shared analysis helper.
-pub fn assert_accepts(source: &str) {
-    let result = analyze_source(source);
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
-/// Assert analysis succeeds for a specific target.
-///
-/// # Panics
-/// Panics unless target-configured analysis succeeds; no backend acceptance is tested.
-/// Parser invariant failures also propagate from the shared analysis helper.
-pub fn assert_accepts_for_target(source: &str, target: Target) {
-    let result = analyze_source_for_target(source, target);
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
-/// Assert analysis fails for `target` with an error diagnostic carrying `issue`.
-///
-/// One matching diagnostic suffices; this does not constrain other diagnostics, their order,
-/// or their code/kind beyond error severity. It does not apply `semantic_error_has_issue`'s
-/// separate legacy-message check.
-///
-/// # Panics
-/// Panics unless analysis fails and an error diagnostic has the requested first `issue`.
-/// Parser invariant failures also propagate from the shared analysis helper.
-pub fn assert_rejects_with_issue_for_target(source: &str, target: Target, expected: &str) {
-    let result = analyze_source_for_target(source, target);
-    assert!(
-        !result.is_ok(),
-        "expected failure, got: {:?}",
-        result.diagnostics
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error() && issue(err) == Some(expected)),
-        "expected diagnostic issue {expected:?}, got: {:?}",
-        result.diagnostics
-    );
-}
-
-/// Assert analysis fails with an error diagnostic carrying `issue`.
-///
-/// # Panics
-/// Panics unless analysis fails and an error diagnostic has the requested first `issue`.
-/// Parser invariant failures also propagate from the shared analysis helper.
-pub fn assert_rejects_with_issue(source: &str, expected: &str) {
-    let result = analyze_source(source);
-    assert!(
-        !result.is_ok(),
-        "expected failure, got: {:?}",
-        result.diagnostics
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error() && issue(err) == Some(expected)),
-        "expected diagnostic issue {expected:?}, got: {:?}",
-        result.diagnostics
-    );
-}
-
-/// Assert analysis fails with an error diagnostic whose args equal `args`.
-///
-/// The diagnostic kind/code is not compared: use a separate assertion if that identity matters.
-///
-/// # Panics
-/// Panics unless analysis fails and an error has exactly `args`, including order and values.
-/// Parser invariant failures also propagate from the shared analysis helper.
-pub fn assert_rejects_with_args(source: &str, args: &[DiagnosticArg]) {
-    let result = analyze_source(source);
-    assert!(
-        !result.is_ok(),
-        "expected failure, got: {:?}",
-        result.diagnostics
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error() && err.args == args),
-        "expected diagnostic with args {args:?}, got: {:?}",
-        result.diagnostics
-    );
-}
-
-/// Assert analysis emits a warning carrying `issue`.
-///
-/// # Panics
-/// Panics unless a warning has the requested first `issue`; errors may coexist.
-/// Parser invariant failures also propagate from the shared analysis helper.
-pub fn assert_warns_with_issue(source: &str, expected: &str) {
-    let result = analyze_source(source);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| !err.is_error() && issue(err) == Some(expected)),
-        "expected warning with issue {expected:?}, got: {:?}",
-        result.diagnostics
-    );
-}
-
-/// Analysis-path alias of [`assert_accepts`].
-///
-/// # Panics
-/// Panics under the same conditions as `assert_accepts`.
-/// Parser invariant failures also propagate from the shared analysis helper.
-pub fn assert_analysis_accepts(source: &str) {
-    assert_accepts(source);
-}
-
-/// Analysis-path alias of [`assert_rejects_with_issue`].
-///
-/// # Panics
-/// Panics under the same conditions as `assert_rejects_with_issue`.
-/// Parser invariant failures also propagate from the shared analysis helper.
-pub fn assert_analysis_rejects_with_issue(source: &str, expected: &str) {
-    assert_rejects_with_issue(source, expected);
-}
-
-/// Return all default-config analysis diagnostics in pipeline order, including warnings.
-/// Empty means no diagnostics, not independently that required semantic output exists.
-#[must_use]
-pub fn analyze_and_get_diagnostics(source: &str) -> Vec<SemanticError> {
-    analyze_source(source).diagnostics.clone()
-}
-
-/// Alias of `analyze_source`: returns analysis and its interner, with no emission or execution.
-/// Inherits that helper's reader policy, partial-result behavior, and parser invariant panic.
-#[must_use]
-pub fn compile_and_get_result(source: &str) -> AnalyzedFixture {
-    analyze_source(source)
-}
-
-/// Alias of `analyze_and_get_diagnostics`, not a driver compilation or backend proof.
-#[must_use]
-pub fn compile_and_get_diagnostics(source: &str) -> Vec<SemanticError> {
-    analyze_and_get_diagnostics(source)
-}
-
-/// Alias of `analyze_source_for_target`, selecting analysis policy only, not backend support.
-#[must_use]
-pub fn compile_for_target_and_get_result(source: &str, target: Target) -> AnalyzedFixture {
-    analyze_source_for_target(source, target)
-}
-
 // ---------------------------------------------------------------------------
 // Latin (`la`) reader-pack variants
 // ---------------------------------------------------------------------------
@@ -433,10 +236,20 @@ pub fn compile_for_target_and_get_result(source: &str, target: Target) -> Analyz
 // default reader. These wrappers replace any configured pack before using the shared pipeline.
 
 /// Read the built-in Latin pack on each invocation so fixtures use the real workspace pack.
-/// Panics when its path cannot be loaded or its contents cannot be parsed.
-fn latin_pack() -> LocalePack {
+/// Panics when its path cannot be loaded or its contents cannot be parsed. Test-local helpers
+/// outside this module reuse this instead of reimplementing the workspace-path lookup.
+pub(crate) fn latin_pack() -> LocalePack {
     LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
         .expect("load Latin locale pack")
+}
+
+/// Lex a source body with the workspace Latin pack, for test-local parse pipelines.
+/// Panics when the pack cannot be loaded; this is the lexer-stage counterpart of the `_la`
+/// analysis wrappers, so a hand-rolled `parse`/`analyze` fixture cannot ride on the pack-less
+/// reader.
+#[must_use]
+pub(crate) fn lex_latin(source: &str) -> radix_lexer::LexResult {
+    radix_lexer::lex_with_locale_pack(source, &latin_pack())
 }
 
 /// Analyze Latin source with `PassConfig::for_target(target)` and the workspace reader pack.

@@ -41,7 +41,7 @@ fn rejects_protected_function_annotation() {
 functio secretum() → vacuum {
 }
 ";
-    let result = crate::test_support::analyze_source(source);
+    let result = crate::test_support::analyze_source_la(source);
     assert!(!result.is_ok(), "{:?}", result.diagnostics);
     let diagnostic = result
         .diagnostics
@@ -66,7 +66,7 @@ fn top_level_visibility_is_non_warning_metadata() {
 functio hidden() → vacuum {
 }
 ";
-    let result = crate::test_support::analyze_source(source);
+    let result = crate::test_support::analyze_source_la(source);
     assert!(result.is_ok());
     assert!(
         !result
@@ -92,7 +92,7 @@ genus Demo {{
 
 fn member_diagnostics(annotation: &str) -> Vec<SemanticError> {
     let source = member_source(annotation);
-    let lex_result = radix_lexer::lex(&source);
+    let lex_result = crate::test_support::lex_latin(&source);
     let parse_result = radix_parser::parse(lex_result);
     let program = parse_result.program.expect("parse");
     check(&program, &parse_result.interner)
@@ -138,7 +138,7 @@ fn member_public_is_a_redundancy_warning() {
 
 #[test]
 fn member_public_warning_survives_full_analysis_as_non_fatal() {
-    let result = crate::test_support::analyze_source(&member_source("@ publica"));
+    let result = crate::test_support::analyze_source_la(&member_source("@ publica"));
     assert!(result.is_ok(), "{:?}", result.diagnostics);
     assert!(
         result
@@ -150,7 +150,7 @@ fn member_public_warning_survives_full_analysis_as_non_fatal() {
 
 #[test]
 fn member_private_passes_full_analysis() {
-    let result = crate::test_support::analyze_source(&member_source("@ privata"));
+    let result = crate::test_support::analyze_source_la(&member_source("@ privata"));
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
 
@@ -161,7 +161,7 @@ fn top_level_internal_is_non_warning_metadata() {
 functio internal() → vacuum {
 }
 ";
-    let lex_result = radix_lexer::lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let parse_result = radix_parser::parse(lex_result);
     let program = parse_result.program.expect("parse");
     let interner = &parse_result.interner;
@@ -179,7 +179,7 @@ fn accepts_public_on_function() {
 functio visible() → vacuum {
 }
 ";
-    let lex_result = radix_lexer::lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let parse_result = radix_parser::parse(lex_result);
     let program = parse_result.program.expect("parse");
     let interner = &parse_result.interner;
@@ -194,7 +194,7 @@ fn accepts_private_on_function() {
 functio hidden() → vacuum {
 }
 ";
-    let lex_result = radix_lexer::lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let parse_result = radix_parser::parse(lex_result);
     let program = parse_result.program.expect("parse");
     let interner = &parse_result.interner;
@@ -210,7 +210,7 @@ fn conflicting_visibility_annotations_error() {
 functio ambiguum() → vacuum {
 }
 ";
-    let lex_result = radix_lexer::lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let parse_result = radix_parser::parse(lex_result);
     let program = parse_result.program.expect("parse");
     let interner = &parse_result.interner;
@@ -234,7 +234,7 @@ fn conflicting_visibility_annotations_compile_error() {
 functio ambiguum() → vacuum {
 }
 ";
-    let result = crate::test_support::analyze_source(source);
+    let result = crate::test_support::analyze_source_la(source);
     assert!(!result.is_ok(), "{:?}", result.diagnostics);
     assert!(
         result
@@ -252,7 +252,7 @@ fn duplicate_same_tier_annotations_are_accepted() {
 functio duplicate() → vacuum {
 }
 ";
-    let lex_result = radix_lexer::lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let parse_result = radix_parser::parse(lex_result);
     let program = parse_result.program.expect("parse");
     let interner = &parse_result.interner;
@@ -270,7 +270,7 @@ fn ast_pass_rejects_protected_visibility_annotation() {
 functio secretum() → vacuum {
 }
 ";
-    let lex_result = radix_lexer::lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let parse_result = radix_parser::parse(lex_result);
     let program = parse_result.program.expect("parse");
     let interner = &parse_result.interner;
@@ -295,7 +295,7 @@ implendum Canens {
     functio canta() → vacuum
 }
 ";
-    let lex_result = radix_lexer::lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let parse_result = radix_parser::parse(lex_result);
     let program = parse_result.program.expect("parse");
     let interner = &parse_result.interner;
@@ -319,7 +319,7 @@ implendum Canens {{
 }}
 "
         );
-        let lex_result = radix_lexer::lex(&source);
+        let lex_result = crate::test_support::lex_latin(&source);
         let parse_result = radix_parser::parse(lex_result);
         let program = parse_result.program.expect("parse");
         let interner = &parse_result.interner;

@@ -312,9 +312,9 @@ fn gate_law_cells_reprobe_live_gate() {
         for (family, pin) in FAMILIES.iter().zip(row) {
             let source = probe(*op, *family);
             match pin {
-                Pin::Join => test_support::assert_accepts(&source),
+                Pin::Join => test_support::assert_accepts_la(&source),
                 Pin::Reject(issue) => {
-                    test_support::assert_rejects_with_issue(&source, issue);
+                    test_support::assert_rejects_with_issue_la(&source, issue);
                 }
             }
         }

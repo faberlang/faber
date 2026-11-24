@@ -7,7 +7,7 @@
 use crate::tensor_element_lattice;
 
 fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
-    crate::test_support::analyze_source(source)
+    crate::test_support::analyze_source_la(source)
 }
 
 fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {

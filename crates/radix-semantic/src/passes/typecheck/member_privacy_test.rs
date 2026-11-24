@@ -7,8 +7,8 @@
 //! copies it (D5.4, D15.2). A write through a union overlap needs the same
 //! visibility on every member (D9.2).
 //!
-//! Fixtures use latin spellings because the radix unit-test harness compiles
-//! bare source without the en-locale lex pack.
+//! Fixtures use Latin spellings: test helpers require an explicit locale pack, so these
+//! fixtures ride the workspace Latin pack through the `_la` helpers.
 
 use std::collections::BTreeMap;
 
@@ -56,19 +56,19 @@ fn private_args(issue: &'static str, member: &'static str) -> [DiagnosticArg; 3]
 
 #[test]
 fn own_methods_reach_private_members_and_construction_sets_them() {
-    test_support::assert_accepts(&arca(
+    test_support::assert_accepts_la(&arca(
         "    nota a.lege()\n    a.muta(3)\n    nota a.compara(a)",
     ));
 }
 
 #[test]
 fn unmarked_members_are_public() {
-    test_support::assert_accepts(&arca("    a.apertum ← 5\n    nota a.apertum"));
+    test_support::assert_accepts_la(&arca("    a.apertum ← 5\n    nota a.apertum"));
 }
 
 #[test]
 fn private_field_read_from_outside_is_rejected() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         &arca("    nota a.secretum"),
         &private_args("member_private_read", "secretum"),
     );
@@ -76,7 +76,7 @@ fn private_field_read_from_outside_is_rejected() {
 
 #[test]
 fn private_field_write_from_outside_is_rejected() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         &arca("    a.secretum ← 4"),
         &private_args("member_private_write", "secretum"),
     );
@@ -84,7 +84,7 @@ fn private_field_write_from_outside_is_rejected() {
 
 #[test]
 fn private_method_call_from_outside_is_rejected() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         &arca("    a.occulta()"),
         &private_args("member_private_call", "occulta"),
     );
@@ -92,7 +92,7 @@ fn private_method_call_from_outside_is_rejected() {
 
 #[test]
 fn private_field_read_from_a_free_function_is_rejected() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         &format!("{ARCA}functio f(Arca a) → numerus {{\n    redde a.secretum\n}}\n"),
         &private_args("member_private_read", "secretum"),
     );
@@ -100,14 +100,14 @@ fn private_field_read_from_a_free_function_is_rejected() {
 
 #[test]
 fn private_field_is_copied_by_construction_source() {
-    test_support::assert_accepts(&arca(
+    test_support::assert_accepts_la(&arca(
         "    sit Arca b ← Arca { apertum = 7 } ex a\n    nota b.lege()",
     ));
 }
 
 #[test]
 fn private_field_set_in_construction_outside_the_type_is_accepted() {
-    test_support::assert_accepts(&format!(
+    test_support::assert_accepts_la(&format!(
         "{ARCA}functio fac() → Arca {{\n    redde Arca {{ secretum = 9, apertum = 0 }}\n}}\n"
     ));
 }
@@ -122,7 +122,7 @@ fn function(circulus: &str, quadratum: &str) -> String {
 
 #[test]
 fn union_write_with_differing_member_visibility_is_rejected() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         &function("@ interna\n    ", ""),
         &[
             DiagnosticArg::new("issue", "union_member_visibility_differs"),
@@ -137,7 +137,7 @@ fn union_write_with_differing_member_visibility_is_rejected() {
 
 #[test]
 fn union_write_with_matching_member_visibility_is_accepted() {
-    test_support::assert_accepts(&function("@ interna\n    ", "@ interna\n    "));
+    test_support::assert_accepts_la(&function("@ interna\n    ", "@ interna\n    "));
 }
 
 // IMPORTED TYPES
@@ -206,7 +206,7 @@ fn analyze_importer(body: &str, same_package: bool) -> test_support::AnalyzedFix
     )]);
     config.file_interfaces = BTreeMap::from([("arcae".to_owned(), imported_interface())]);
     config.namespace_seams = BTreeMap::from([("arcae".to_owned(), same_package)]);
-    test_support::analyze_source_with_config(
+    test_support::analyze_source_with_config_la(
         &format!(
             "importa ex \"./arcae\" arcae\n\nincipit {{\n    varia arcae.Arca a ← arcae.Arca {{ secretum = 1, domesticum = 2, apertum = 3 }}\n{body}\n}}"
         ),

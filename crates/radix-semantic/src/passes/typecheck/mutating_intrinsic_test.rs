@@ -18,7 +18,7 @@ use crate::{SemanticErrorKind, WarningKind};
 const ISSUE: &str = "imperativus_operator_method_requires_varia_receiver";
 
 fn rejects_with_mutating_receiver_issue(source: &str) {
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ImmutableAssignment)
@@ -29,7 +29,7 @@ fn rejects_with_mutating_receiver_issue(source: &str) {
 }
 
 fn warns_unnecessary_mutable(source: &str) -> bool {
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     result.diagnostics.iter().any(|diag| {
         matches!(
             diag.kind,
@@ -63,7 +63,7 @@ fn constant_integer_add_still_rejected() {
 fn mutable_list_only_sorted_still_needs_mutable() {
     let source =
         "incipit {\n    varia lista<numerus> ys ← [3, 1, 2]\n    ys.ordina()\n    nota ys\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     assert!(
         !warns_unnecessary_mutable(source),
@@ -76,7 +76,7 @@ fn mutable_list_only_sorted_still_needs_mutable() {
 fn mutable_list_only_appended_still_needs_mutable() {
     let source =
         "incipit {\n    varia lista<numerus> ys ← [3, 1, 2]\n    ys.appende(4)\n    nota ys\n}";
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     assert!(
         !warns_unnecessary_mutable(source),
@@ -94,7 +94,7 @@ fn mutable_list_never_mutated_still_warns() {
 const CONST_ISSUE: &str = "mutating_receiver_through_const";
 
 fn rejects_through_const(source: &str) {
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ImmutableAssignment)
@@ -134,7 +134,7 @@ fn const_list_direct_append_keeps_its_own_issue() {
 fn ref_parameter_mutating_receiver_reports_only_the_ref_issue() {
     // A-200: the ref-view gate used to fall through to the binding-modifier
     // gate and report one fault twice (SEM056 then SEM020).
-    let result = test_support::analyze_source(
+    let result = test_support::analyze_source_la(
         "functio f(de lista<numerus> xs) → vacuum {\n    xs.appende(1)\n}\nincipit { }",
     );
     let issues: Vec<&str> = result

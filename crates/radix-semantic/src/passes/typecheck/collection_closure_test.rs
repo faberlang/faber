@@ -16,7 +16,7 @@ fn en_pack() -> LocalePack {
 
 #[test]
 fn set_filter_named_predicate_returns_set_of_element() {
-    crate::test_support::assert_accepts(
+    crate::test_support::assert_accepts_la(
         r"functio keep(numerus n) → bivalens {
     redde n ≻ 2
 }
@@ -29,7 +29,7 @@ functio large(copia<numerus> s) → copia<numerus> {
 
 #[test]
 fn set_filter_inline_predicate_closure_typechecks() {
-    crate::test_support::assert_accepts(
+    crate::test_support::assert_accepts_la(
         r"functio large(copia<numerus> s) → copia<numerus> {
     redde s.filtrata(_ n ∴ n ≻ 2)
 }",
@@ -38,7 +38,7 @@ fn set_filter_inline_predicate_closure_typechecks() {
 
 #[test]
 fn set_filter_result_is_a_set_not_a_list() {
-    let unit = crate::test_support::analyze_ok(
+    let unit = crate::test_support::analyze_ok_la(
         r"functio large(copia<numerus> s) → copia<numerus> {
     redde s.filtrata(_ n ∴ n ≻ 2)
 }",
@@ -104,7 +104,7 @@ fn bad(set<int> s) → list<int> {
 
 #[test]
 fn set_map_named_mapper_returns_set_of_mapped_element() {
-    crate::test_support::assert_accepts(
+    crate::test_support::assert_accepts_la(
         r#"functio label(numerus n) → textus {
     redde "§"(n)
 }
@@ -117,7 +117,7 @@ functio labels(copia<numerus> s) → copia<textus> {
 
 #[test]
 fn set_map_inline_mapper_closure_typechecks() {
-    crate::test_support::assert_accepts(
+    crate::test_support::assert_accepts_la(
         r"functio doubled(copia<numerus> s) → copia<numerus> {
     redde s.mappata(numerus n ∴ n * 2)
 }",
@@ -126,7 +126,7 @@ fn set_map_inline_mapper_closure_typechecks() {
 
 #[test]
 fn set_map_result_is_a_set_of_mapped_type() {
-    let unit = crate::test_support::analyze_ok(
+    let unit = crate::test_support::analyze_ok_la(
         r"functio doubled(copia<numerus> s) → copia<numerus> {
     redde s.mappata(numerus n ∴ n * 2)
 }",

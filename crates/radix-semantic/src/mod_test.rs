@@ -15,7 +15,7 @@ use crate::test_support::args_have_no_legacy_message;
 
 #[test]
 fn hir_lowering_bridge_uses_structured_issue_arg() {
-    let lex = radix_lexer::lex("sit numerus x\n");
+    let lex = crate::test_support::lex_latin("sit numerus x\n");
     let mut parsed = radix_parser::parse(lex);
     assert!(
         parsed.errors.is_empty(),
@@ -118,7 +118,8 @@ fn use_site_only_errors_reach_lowering() {
     // `UndefinedVariable` / `unknown_identifier`); the lowerer then folds in
     // its own `undefined_name` diagnostic — which is absent when the
     // pre-lowering gate stops the pipeline.
-    let lex = radix_lexer::lex("functio f() → numerus {\n    redde unknown_thing\n}\n");
+    let lex =
+        crate::test_support::lex_latin("functio f() → numerus {\n    redde unknown_thing\n}\n");
     let mut parsed = radix_parser::parse(lex);
     assert!(
         parsed.errors.is_empty(),
@@ -156,7 +157,7 @@ fn coherence_class_errors_stop_before_lowering() {
     // em-u2 gate classification regression: definition-identity errors
     // (duplicate definitions) still stop the pipeline BEFORE lowering — no
     // lowering-own diagnostic may be folded in.
-    let lex = radix_lexer::lex("functio dup() {}\nfunctio dup() {}\n");
+    let lex = crate::test_support::lex_latin("functio dup() {}\nfunctio dup() {}\n");
     let mut parsed = radix_parser::parse(lex);
     assert!(
         parsed.errors.is_empty(),
@@ -196,7 +197,7 @@ fn coherence_class_errors_stop_before_lowering() {
 
 /// Parse `source` and return the `issue` slug of every `LoweringError`, with its span line.
 fn lowering_issues(source: &str) -> Vec<(String, usize)> {
-    let lex = radix_lexer::lex(source);
+    let lex = crate::test_support::lex_latin(source);
     let mut parsed = radix_parser::parse(lex);
     assert!(
         parsed.errors.is_empty(),
@@ -263,7 +264,7 @@ fn locale_pack_type_spellings_skip_edge_policy_rows() {
     // the parser/lowerer and must not become type aliases a user value
     // binding could collide with. `modulus_t` is a non-skipped row from the
     // same pack, proving the registration loop actually ran.
-    let lex = radix_lexer::lex("functio f() {}\n");
+    let lex = crate::test_support::lex_latin("functio f() {}\n");
     let mut parsed = radix_parser::parse(lex);
     assert!(
         parsed.errors.is_empty(),

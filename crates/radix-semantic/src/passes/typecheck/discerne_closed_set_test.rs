@@ -12,7 +12,7 @@ const SUBJECT_ISSUE: &str = "discerne_subject_not_in_closed_set";
 
 #[test]
 fn rejection_names_pattern_and_scrutinee_types() {
-    let diagnostics = test_support::analyze_and_get_diagnostics(
+    let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"functio probe(lista<numerus> values) → vacuum {
     discerne values {
         casu lista<numerus, magnitudo 4> { tacet }
@@ -53,7 +53,7 @@ fn literal_arm_refusal_row_carries_a_hint_in_en_and_la() {
 
 #[test]
 fn multi_subject_match_over_a_numeric_subject_is_rejected_by_name() {
-    let diagnostics = test_support::analyze_and_get_diagnostics(
+    let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"discretio Forma { Circulus, Quadratum }
 
 functio probe(Forma a, numerus n) → vacuum {
@@ -72,7 +72,7 @@ functio probe(Forma a, numerus n) → vacuum {
 
 #[test]
 fn multi_subject_match_over_two_closed_sets_is_accepted() {
-    test_support::assert_accepts(
+    test_support::assert_accepts_la(
         r"discretio Forma { Circulus, Quadratum }
 
 functio probe(Forma a, bivalens b) → vacuum {
@@ -86,7 +86,7 @@ functio probe(Forma a, bivalens b) → vacuum {
 
 #[test]
 fn single_subject_numeric_match_with_a_catchall_is_not_a_subject_refusal() {
-    let diagnostics = test_support::analyze_and_get_diagnostics(
+    let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"functio probe(numerus n) → vacuum {
     discerne n {
         casu _ { tacet }

@@ -8,7 +8,7 @@
 
 use super::{IndexExpr, IndexVar};
 use crate::index::freshen_alias_index_holes;
-use crate::test_support::{AnalyzedFixture, analyze_ok};
+use crate::test_support::{AnalyzedFixture, analyze_ok_la};
 use crate::{Primitive, Type, TypeTable};
 use radix_hir::{HirItemKind, HirStatementKind};
 use radix_lexer::Symbol;
@@ -232,7 +232,7 @@ functio f(stack<numerus, magnitudo 4> a, stack<numerus, magnitudo 2> b) → vacu
     sit S y ← b
 }",
     ] {
-        let unit = analyze_ok(source);
+        let unit = analyze_ok_la(source);
         let local_tys = function_local_tys(&unit);
         assert_eq!(local_tys.len(), 2, "both uses must lower as locals");
         let solved = local_tys.iter().map(|ty| match unit.types.get(*ty) {
@@ -251,7 +251,7 @@ functio f(stack<numerus, magnitudo 4> a, stack<numerus, magnitudo 2> b) → vacu
 
 #[test]
 fn container_alias_element_holes_solve_independently() {
-    let unit = analyze_ok(
+    let unit = analyze_ok_la(
         r"typus W = lista<ascii<_>>
 
 functio f(ascii<magnitudo 1> a, ascii<magnitudo 2> b) → vacuum {

@@ -30,7 +30,7 @@ fn index_ids(hir: &HirModule) -> Vec<HirId> {
 
 /// One flag per `Index` expression, in visit order: proven or checked.
 fn proofs(source: &str) -> Vec<bool> {
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     let hir = result.hir.as_ref().expect("hir");
     index_ids(hir)

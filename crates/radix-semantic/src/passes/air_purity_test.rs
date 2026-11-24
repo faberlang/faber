@@ -9,7 +9,7 @@ use crate::{PassConfig, SemanticError, SemanticErrorKind};
 use radix_target::Target;
 
 fn analyze(source: &str) -> Vec<crate::SemanticError> {
-    let lex = radix_lexer::lex(source);
+    let lex = crate::test_support::lex_latin(source);
     let mut parse = radix_parser::parse(lex);
     let program = parse.program.expect("parse");
     let config = PassConfig::for_target(Target::MirWasm);
@@ -553,7 +553,7 @@ functio loss(numerus x) → numerus ⇥ textus {
 // ---------------------------------------------------------------------------
 
 fn analyze_result(source: &str) -> crate::SemanticResult {
-    let lex = radix_lexer::lex(source);
+    let lex = crate::test_support::lex_latin(source);
     let mut parse = radix_parser::parse(lex);
     let program = parse.program.expect("parse");
     let config = PassConfig::for_target(Target::MirWasm);

@@ -14,7 +14,7 @@ use crate::test_support;
 use crate::{SemanticErrorKind, WarningKind};
 
 fn unused_mut_params(source: &str) -> usize {
-    test_support::analyze_source(source)
+    test_support::analyze_source_la(source)
         .result
         .diagnostics
         .iter()

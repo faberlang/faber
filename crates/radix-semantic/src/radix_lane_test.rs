@@ -10,7 +10,7 @@ use crate::{PassConfig, SemanticError, SemanticErrorKind};
 use radix_target::Target;
 
 fn analyze(source: &str) -> (RadixLaneMetadata, Vec<crate::SemanticError>) {
-    let lex = radix_lexer::lex(source);
+    let lex = crate::test_support::lex_latin(source);
     let mut parse = radix_parser::parse(lex);
     let program = parse.program.expect("parse");
     let config = PassConfig::for_target(Target::MirWasm);

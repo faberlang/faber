@@ -6,7 +6,7 @@
 //! bare `vacua` was fresh storage; the independence pass must give the typed
 //! zero the same proof, and nothing wider than that exact shape.
 
-use crate::test_support::analyze_source;
+use crate::test_support::analyze_source_la;
 
 fn kernel(scratch_init: &str, statement: &str) -> String {
     format!(
@@ -25,12 +25,12 @@ functio k(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {{
 }
 
 fn accepted(source: &str) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(result.success(), "{:?}", result.diagnostics);
 }
 
 fn rejected(source: &str, issue: &str) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     let issues: Vec<_> = result
         .diagnostics
         .iter()

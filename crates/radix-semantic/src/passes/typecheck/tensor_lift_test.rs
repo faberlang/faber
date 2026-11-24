@@ -5,7 +5,7 @@
 //!
 //! Every rejection is pinned by kind (SEM code), `issue` and args.
 
-use crate::test_support::analyze_source;
+use crate::test_support::analyze_source_la;
 
 use crate::{SemanticError, SemanticErrorKind};
 
@@ -18,7 +18,7 @@ const EXACT_EQUALITY: &str = "equality_exact_types_required";
 const BOOLEAN_OPERANDS_REQUIRED: &str = "boolean_operands_required";
 
 fn accepts(source: &str) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(
         result.is_ok(),
         "expected typecheck ok: {:?}\n{source}",
@@ -35,7 +35,7 @@ fn issue_of(err: &SemanticError) -> Option<&str> {
 
 /// Reject with an error of `kind` carrying `issue` and every `(name, value)` in `args`.
 fn rejects(source: &str, kind: SemanticErrorKind, issue: &str, args: &[(&str, &str)]) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
         "expected typecheck failure, but source was accepted:\n{source}"

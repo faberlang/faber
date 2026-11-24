@@ -18,7 +18,7 @@ use radix_hir::{
 use radix_target::Target;
 
 fn analyze(source: &str) -> crate::SemanticResult {
-    let lex = radix_lexer::lex(source);
+    let lex = crate::test_support::lex_latin(source);
     let mut parse = radix_parser::parse(lex);
     let program = parse.program.expect("parse");
     let config = PassConfig::for_target(Target::MirWasm);
@@ -1942,7 +1942,7 @@ functio tail_loop() → vacuum {
     }
 }
 ";
-    let lex = radix_lexer::lex(source);
+    let lex = crate::test_support::lex_latin(source);
     let mut parse = radix_parser::parse(lex);
     let program = parse.program.expect("parse");
     let config = PassConfig::for_target(Target::MirWasm);

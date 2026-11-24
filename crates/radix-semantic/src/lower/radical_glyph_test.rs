@@ -8,7 +8,9 @@
 //! because its nested twin is otherwise indistinguishable from authored
 //! `√ x.sqrt()`.
 
-use crate::test_support::{AnalyzedFixture, analyze_ok, analyze_source, assert_accepts, issue};
+use crate::test_support::{
+    AnalyzedFixture, analyze_ok_la, analyze_source_la, assert_accepts_la, issue,
+};
 use radix_hir::{HirExpression, HirExpressionKind, HirItemKind, HirStatementKind};
 
 /// The return expression of the first function item.
@@ -47,7 +49,7 @@ fn assert_method_twin<'a>(
 
 /// First error diagnostic's `issue` argument.
 fn first_issue(source: &str) -> Option<String> {
-    analyze_source(source)
+    analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
@@ -56,7 +58,7 @@ fn first_issue(source: &str) -> Option<String> {
 
 #[test]
 fn radical_sqrt_lowers_to_method_twin() {
-    let fixture = analyze_ok("functio radix_sqrt(f32 x) → f32 {\n    redde √ x\n}");
+    let fixture = analyze_ok_la("functio radix_sqrt(f32 x) → f32 {\n    redde √ x\n}");
     let expr = returned_expr(&fixture);
     assert_method_twin(&fixture, &expr, "radix");
     let presentation = &fixture.result.presentation;
@@ -72,7 +74,7 @@ fn radical_sqrt_lowers_to_method_twin() {
 
 #[test]
 fn radical_cbrt_lowers_to_cubica_twin() {
-    let fixture = analyze_ok("functio radix_cbrt(f32 x) → f32 {\n    redde ∛ x\n}");
+    let fixture = analyze_ok_la("functio radix_cbrt(f32 x) → f32 {\n    redde ∛ x\n}");
     let expr = returned_expr(&fixture);
     assert_method_twin(&fixture, &expr, "radix_cubica");
     let presentation = &fixture.result.presentation;
@@ -88,7 +90,7 @@ fn radical_cbrt_lowers_to_cubica_twin() {
 
 #[test]
 fn radical_fourth_lowers_to_nested_sqrt() {
-    let fixture = analyze_ok("functio radix_quarta(f32 x) → f32 {\n    redde ∜ x\n}");
+    let fixture = analyze_ok_la("functio radix_quarta(f32 x) → f32 {\n    redde ∜ x\n}");
     let outer = returned_expr(&fixture);
     let inner = assert_method_twin(&fixture, &outer, "radix");
     assert_method_twin(&fixture, inner, "radix");
@@ -125,7 +127,7 @@ fn radical_int_operand_inherits_sqrt_error() {
 #[test]
 fn math_word_lowers_to_its_method_twin() {
     for key in radix_lexer::MATH_PREFIX_KEYS {
-        let fixture = analyze_ok(&format!("functio f(f64 x) → f64 {{\n    redde {key} x\n}}"));
+        let fixture = analyze_ok_la(&format!("functio f(f64 x) → f64 {{\n    redde {key} x\n}}"));
         let expr = returned_expr(&fixture);
         assert_method_twin(&fixture, &expr, key);
         assert!(
@@ -147,7 +149,7 @@ fn math_word_int_operand_inherits_the_method_error() {
 
 #[test]
 fn math_atom_lowers_to_its_digits_with_a_glyph_id() {
-    let fixture = analyze_ok("functio f() → f64 {\n    redde π\n}");
+    let fixture = analyze_ok_la("functio f() → f64 {\n    redde π\n}");
     let expr = returned_expr(&fixture);
     let HirExpressionKind::Literal(radix_hir::HirLiteral::FloatText { value, text }) = &expr.kind
     else {
@@ -163,7 +165,7 @@ fn math_atom_lowers_to_its_digits_with_a_glyph_id() {
 
 #[test]
 fn math_atom_rounds_into_a_decimal_slot_where_a_long_literal_cannot() {
-    assert_accepts("functio f() → d64 {\n    redde π\n}");
+    assert_accepts_la("functio f() → d64 {\n    redde π\n}");
     let written = first_issue("functio f() → d64 {\n    redde 3.14159265358979323846264338328\n}");
     assert_eq!(written.as_deref(), Some("decimal_literal_out_of_range"));
 }

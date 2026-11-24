@@ -28,7 +28,7 @@ typus Matrix<magnitudo R, magnitudo C> = matrix<f32, [R, C]>
 
 #[test]
 fn intrinsic_methods_check_on_applied_alias_receivers() {
-    test_support::assert_accepts(&format!(
+    test_support::assert_accepts_la(&format!(
         "{LOCAL_ALIASES}\
 functio probe(Vector<3> a, Vector<3> b) → f32 {{
     sit Vector<3> swapped ← a.swizzle(\"zyx\")
@@ -39,7 +39,7 @@ functio probe(Vector<3> a, Vector<3> b) → f32 {{
 
 #[test]
 fn glyph_operators_check_on_applied_alias_operands() {
-    test_support::assert_accepts(&format!(
+    test_support::assert_accepts_la(&format!(
         "{LOCAL_ALIASES}\
 functio probe(Vector<3> a, Vector<2> b) → f32 {{
     sit Matrix<3, 2> outer ← a ⊗ b
@@ -52,7 +52,7 @@ functio probe(Vector<3> a, Vector<2> b) → f32 {{
 
 #[test]
 fn literal_conversion_targets_applied_alias() {
-    test_support::assert_accepts(&format!(
+    test_support::assert_accepts_la(&format!(
         "{LOCAL_ALIASES}\
 functio probe() → f32 {{
     sit Vector<2> a ← [1.0, 2.0] ↦ Vector<2>
@@ -67,7 +67,7 @@ functio probe() → f32 {{
 fn builtin_value_assigns_to_alias_annotation() {
     // The gap/alias-assignment-transparency row: a builtin outer product
     // bound to an alias-annotated local.
-    test_support::assert_accepts(&format!(
+    test_support::assert_accepts_la(&format!(
         "{LOCAL_ALIASES}\
 functio probe() → f32 {{
     sit vector<f32, magnitudo 4> s ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
@@ -80,7 +80,7 @@ functio probe() → f32 {{
 
 #[test]
 fn generic_call_infers_through_alias_args() {
-    test_support::assert_accepts(&format!(
+    test_support::assert_accepts_la(&format!(
         "{LOCAL_ALIASES}\
 functio addita2<magnitudo N>(Vector<N> a, Vector<N> b) → Vector<N> {{
     redde a.addita(b)
@@ -99,7 +99,7 @@ functio probe() → f32 {{
 fn concrete_alias_signature_call_checks_green() {
     // The alias's own param must not leak into the caller's shape-param set
     // (D6): a non-generic function over concrete alias applications checks.
-    test_support::assert_accepts(&format!(
+    test_support::assert_accepts_la(&format!(
         "{LOCAL_ALIASES}\
 functio transversum3(Vector<3> a, Vector<3> b) → Vector<3> {{
     redde a.transversum(b)
@@ -120,7 +120,7 @@ functio probe() → f32 {{
 #[test]
 fn wrong_width_literal_conversion_keeps_builtin_diagnostic() {
     // Same identity as `[1.0, 2.0] ↦ vector<f32, size 3>`.
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &format!(
             "{LOCAL_ALIASES}\
 functio probe() → f32 {{
@@ -134,7 +134,7 @@ functio probe() → f32 {{
 
 #[test]
 fn builtin_to_alias_wrong_width_assignment_still_rejects() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &format!(
             "{LOCAL_ALIASES}\
 functio probe() → f32 {{
@@ -150,7 +150,7 @@ functio probe() → f32 {{
 
 #[test]
 fn generic_call_width_mismatch_still_rejects() {
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &format!(
             "{LOCAL_ALIASES}\
 functio addita2<magnitudo N>(Vector<N> a, Vector<N> b) → Vector<N> {{
@@ -171,7 +171,7 @@ functio probe() → f32 {{
 #[test]
 fn unknown_method_on_alias_receiver_keeps_rejecting() {
     // The carrier's closed method surface governs alias receivers too.
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         &format!(
             "{LOCAL_ALIASES}\
 functio probe(Vector<3> a) → f32 {{
@@ -221,7 +221,7 @@ fn alias_provider_interface() -> FileInterface {
 }
 
 fn analyze_imported(source: &str) -> crate::test_support::AnalyzedFixture {
-    test_support::analyze_source_with_import_contract(
+    test_support::analyze_source_with_import_contract_la(
         source,
         BTreeMap::from([(
             "gmt".to_owned(),

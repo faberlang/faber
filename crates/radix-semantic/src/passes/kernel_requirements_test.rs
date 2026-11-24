@@ -7,7 +7,7 @@ use crate::passes::kernel_requirements::{
     KernelTargetRequirement, KernelTrappingStore, KernelValueRange, KernelWidthRequirement,
     merge_seeded_target_report,
 };
-use crate::test_support::{analyze_source, analyze_source_with_config};
+use crate::test_support::{analyze_source_la, analyze_source_with_config};
 use crate::{NumericWidth, Primitive};
 use radix_hir::DefId;
 use radix_lexer::Span;
@@ -427,7 +427,7 @@ main {}
 
 #[test]
 fn symbolic_indexed_coordinate_is_retained_as_a_store_condition() {
-    let fixture = analyze_source(
+    let fixture = analyze_source_la(
         r"
 @ nucleum
 @ publica
@@ -456,7 +456,7 @@ functio copy_coordinate<magnitudo N>(
 
 #[test]
 fn transitive_wide_width_refusal_closes_the_calling_kernel_on_narrow_targets() {
-    let fixture = analyze_source(
+    let fixture = analyze_source_la(
         r"
 @ nucleum
 functio wide_helper(numerus value) → vacuum {
@@ -541,7 +541,7 @@ fn tensor_division(
 
 #[test]
 fn recursion_is_a_per_target_requirement_failure() {
-    let fixture = analyze_source(
+    let fixture = analyze_source_la(
         r"
 @ nucleum
 @ publica
@@ -640,7 +640,7 @@ fn map_edges<size N>(
 fn untyped_float_constants_adopt_the_float_width_they_meet() {
     // K15b: `0.0` has no width of its own, so an f32 kernel that compares or
     // scales by constants must not demand f64.
-    let fixture = analyze_source(
+    let fixture = analyze_source_la(
         r"
 @ nucleum
 @ publica
@@ -664,7 +664,7 @@ functio relu(f32 value) → f32 {
 fn f64_conversion_and_integer_true_division_are_legal_but_target_specific() {
     // Only an untyped constant is width-free. A conversion to a sized float
     // carries that float's width; the target decides whether it can carry f64.
-    let fixture = analyze_source(
+    let fixture = analyze_source_la(
         r"
 @ nucleum
 @ publica
@@ -711,7 +711,7 @@ functio divide(i32 numerator, i32 denominator) → f64 {
 fn kernel_with_static_extents_records_no_entry_shape_relation() {
     // K15a: a statically sized kernel parameter is checked at the typed call
     // site; the kernel itself carries no entry relation.
-    let fixture = analyze_source(
+    let fixture = analyze_source_la(
         r"
 @ nucleum
 @ publica
@@ -734,7 +734,7 @@ functio scale(tensor<f32, [5]> input, varia tensor<f32, [5]> output) → vacuum 
 
 #[test]
 fn host_function_with_a_repeated_size_symbol_keeps_its_entry_relation() {
-    let fixture = analyze_source(
+    let fixture = analyze_source_la(
         r"
 functio same<magnitudo N>(tensor<f32, [N]> left, tensor<f32, [N]> right) → f32 {
     redde left.media() + right.media()

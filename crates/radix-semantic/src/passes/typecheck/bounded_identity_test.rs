@@ -5,7 +5,7 @@ use crate::passes::collect;
 use crate::passes::resolve::resolve;
 use crate::{Resolver, TypeTable};
 use radix_hir::HirLiteral;
-use radix_lexer::{Interner, Span, lex};
+use radix_lexer::{Interner, Span};
 use radix_parser::parse;
 use radix_target::Target;
 
@@ -96,7 +96,7 @@ fn multi_byte_ascii_literal_stays_unbounded() {
 }
 
 fn resolve_alias(source: &str) -> (TypeTable, crate::TypeId) {
-    let mut parsed = parse(lex(source));
+    let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -151,7 +151,9 @@ fn resolve_interns_bounded_forms() {
 
 #[test]
 fn size_n_specializes_bounded_ascii() {
-    let mut parsed = parse(lex("typus X<magnitudo N> = ascii<magnitudo N>"));
+    let mut parsed = parse(crate::test_support::lex_latin(
+        "typus X<magnitudo N> = ascii<magnitudo N>",
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -180,7 +182,9 @@ fn size_n_specializes_bounded_ascii() {
 
 #[test]
 fn non_natural_n_rejects() {
-    let parsed = parse(lex("typus X = ascii<magnitudo numerus>"));
+    let parsed = parse(crate::test_support::lex_latin(
+        "typus X = ascii<magnitudo numerus>",
+    ));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -206,7 +210,7 @@ fn unbound_derived_n_plus_one_rejects() {
     // Affine figura arithmetic parses in type-argument position since the
     // K-series parser change (436efde75), so the rejection is semantic: the
     // derived capacity is not a natural and its `N` has no binder.
-    let parsed = parse(lex("typus X = ascii<N+1>"));
+    let parsed = parse(crate::test_support::lex_latin("typus X = ascii<N+1>"));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",

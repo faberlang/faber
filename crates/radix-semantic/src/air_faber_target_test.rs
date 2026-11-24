@@ -2,7 +2,7 @@
 //! passes run on clones there, so the unit keeps the authored loop while the
 //! declines stay observable. Every other target keeps the in-place rewrite.
 
-use crate::test_support::analyze_source_for_target;
+use crate::test_support::analyze_source_for_target_la;
 use crate::{SemanticErrorKind, SemanticResult};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{HirExpression, HirExpressionKind, HirModule};
@@ -44,7 +44,7 @@ fn iteration_count(hir: &HirModule) -> usize {
 }
 
 fn analyze(source: &str, target: Target) -> SemanticResult {
-    analyze_source_for_target(source, target).result
+    analyze_source_for_target_la(source, target).result
 }
 
 fn has_decline(result: &SemanticResult, causa: &str) -> bool {

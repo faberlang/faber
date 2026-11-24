@@ -338,7 +338,7 @@ fn a_transfer_outside_its_scope_adds_no_duplicate_diagnostic() {
 /// stay unavailable, but the named rejection the engine leans on is present.
 #[test]
 fn every_out_of_loop_transfer_refusal_is_the_resolvers_named_rejection() {
-    use crate::test_support::{analyze_source, issue};
+    use crate::test_support::{analyze_source_la, issue};
 
     let cases = [
         (
@@ -374,7 +374,7 @@ fn every_out_of_loop_transfer_refusal_is_the_resolvers_named_rejection() {
     ];
 
     for (label, source, code, issue_name) in cases {
-        let result = analyze_source(source);
+        let result = analyze_source_la(source);
         assert!(
             result
                 .diagnostics

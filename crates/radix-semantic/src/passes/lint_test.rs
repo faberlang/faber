@@ -1015,7 +1015,7 @@ fn conversion_assign_counts_as_mutation_for_unnecessary_mutable() {
     // NO-BYPASS: lint's mutation tracking must see a `↤` store as a mutation.
     // If the form silently skipped `mark_place_mutated`, a `varia` mutated only
     // through `↤` would receive a spurious `unnecessary_varia` warning.
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 incipit {
     varia numerus count ← 0
@@ -1037,7 +1037,7 @@ incipit {
 fn mutating_method_call_counts_as_mutation_for_unnecessary_mutable() {
     // A user method that changes `ego` needs a `varia` receiver binding (the
     // checker rejects it on `fixum`), so the lint must not advise `fixum`.
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r"
 genus Contador {
     varia numerus n
@@ -1060,8 +1060,9 @@ incipit {
 
 #[test]
 fn public_function_is_not_unused_function() {
-    let result =
-        crate::test_support::analyze_source("@ publica\nfunctio servata() → numerus { redde 1 }");
+    let result = crate::test_support::analyze_source_la(
+        "@ publica\nfunctio servata() → numerus { redde 1 }",
+    );
     assert!(
         !result
             .diagnostics
@@ -1074,7 +1075,7 @@ fn public_function_is_not_unused_function() {
 
 #[test]
 fn plain_unused_function_still_warns() {
-    let result = crate::test_support::analyze_source("functio servata() → numerus { redde 1 }");
+    let result = crate::test_support::analyze_source_la("functio servata() → numerus { redde 1 }");
     assert!(
         result
             .diagnostics
@@ -1088,7 +1089,7 @@ fn plain_unused_function_still_warns() {
 const SORT_PERSONA: &str = "genus Persona {\n    varia textus nomen\n    varia numerus aetas\n}\n";
 
 fn unnecessary_mutable_count(source: &str) -> usize {
-    crate::test_support::analyze_source(source)
+    crate::test_support::analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|diag| !diag.is_error() && diag.issue() == Some("unnecessary_varia"))
@@ -1357,7 +1358,7 @@ fn has_prefer_string_template(errors: &[SemanticError]) -> bool {
 
 #[test]
 fn warns_on_mixed_string_chain_with_literal() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 incipit {
     sit textus x ← "seed"
@@ -1386,7 +1387,7 @@ incipit {
 
 #[test]
 fn does_not_warn_on_two_operand_string_concat() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 incipit {
     sit textus x ← "seed"
@@ -1406,7 +1407,7 @@ incipit {
 
 #[test]
 fn does_not_warn_on_pure_variable_string_chain() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 incipit {
     sit textus x ← "seed"
@@ -1499,7 +1500,7 @@ fn warns_on_chain_with_ascii_literal_and_folds_text_into_suggestion() {
 
 #[test]
 fn warns_prefer_guillemet_for_quote_on_escaped_quote() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 incipit {
     nota "say \"hi\""
@@ -1516,7 +1517,7 @@ incipit {
 
 #[test]
 fn no_prefer_guillemet_for_quote_on_guillemet_literal() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 incipit {
     nota «say "hi"»
@@ -1534,7 +1535,7 @@ incipit {
 
 #[test]
 fn no_prefer_guillemet_for_quote_on_plain_or_escaped_backslash() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 incipit {
     nota "plain"
@@ -1556,7 +1557,7 @@ incipit {
 // stops at the known parser/lowering issue `expected_expression`.
 #[test]
 fn eot_selective_import_lint_red_driver_reaches_bound_items() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"importa ex "norma:consolum" fixum dic ut output, funde ut output_bytes,
 incipit { nota output }"#,
     );
@@ -1569,7 +1570,7 @@ incipit { nota output }"#,
 
 #[test]
 fn eot_legacy_import_lint_surface_remains_unchanged() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"importa ex "norma:consolum" consolum
 incipit {
   nota "legacy output"
@@ -1588,7 +1589,7 @@ incipit {
 
 #[test]
 fn selective_import_lint_warns_unused_member_per_binding() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"importa ex "norma:consolum" fixum dic ut output, funde,
 incipit { nota output }"#,
     );
@@ -1626,7 +1627,7 @@ fn selective_import_resolved_use_records_each_binding() {
     use crate::QualifiedIdentityTable;
     use crate::resolved_use::{ResolvedUseKind, analyze_resolved_uses};
 
-    let mut result = crate::test_support::analyze_source(
+    let mut result = crate::test_support::analyze_source_la(
         r#"importa ex "norma:consolum" fixum dic ut output, funde,
 incipit { output("salve") }"#,
     );
@@ -1669,7 +1670,7 @@ incipit { output("salve") }"#,
 // ── Ruling R3: `perge` in `fac … dum` reaches the condition test ───────────
 
 fn unreachable_count(source: &str) -> usize {
-    crate::test_support::analyze_source(source)
+    crate::test_support::analyze_source_la(source)
         .result
         .diagnostics
         .iter()

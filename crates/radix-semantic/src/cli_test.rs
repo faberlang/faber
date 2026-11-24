@@ -2,11 +2,10 @@
 
 use super::{CliAnalysis, analyze_mounted_module};
 use crate::test_support::issue;
-use radix_lexer::lex;
 use radix_parser::parse;
 
 fn analyze_mounted(source: &str, prefix: &[&str]) -> CliAnalysis {
-    let parsed = parse(lex(source));
+    let parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",

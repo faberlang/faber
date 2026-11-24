@@ -15,7 +15,7 @@ fn width_change_is_a_named_refusal() {
         "functio f(b8 a) → b16 { redde a ↦ b16 }",
         "functio f(lista<b8> a) → lista<numerus> { redde a ↦ lista<numerus> }",
     ] {
-        test_support::assert_rejects_with_issue(source, "bits_conversion_width_mismatch");
+        test_support::assert_rejects_with_issue_la(source, "bits_conversion_width_mismatch");
     }
 }
 
@@ -30,7 +30,7 @@ fn signed_and_float_width_mismatch_is_a_named_refusal() {
         "functio f(f64 a) → b32 { redde a ↦ b32 }",
         "functio f(f16 a) → b8 { redde a ↦ b8 }",
     ] {
-        test_support::assert_rejects_with_issue(source, "bits_conversion_width_mismatch");
+        test_support::assert_rejects_with_issue_la(source, "bits_conversion_width_mismatch");
     }
 }
 
@@ -42,7 +42,7 @@ fn list_width_change_without_a_clause_is_a_named_refusal() {
         "functio f(lista<b16> a) → lista<b8> { redde a ↦ lista<b8> }",
         "functio f(lista<u32> a) → lista<b8> { redde a ↦ lista<b8> }",
     ] {
-        test_support::assert_rejects_with_issue(source, "bits_via_clause_required");
+        test_support::assert_rejects_with_issue_la(source, "bits_via_clause_required");
     }
 }
 
@@ -56,7 +56,7 @@ fn list_width_change_with_a_byte_order_clause_is_accepted() {
         "functio f(lista<b16> a) → lista<b8> { redde a ↦ lista<b8> via Le }",
         "functio f(lista<u16> a) → lista<b8> { redde a ↦ lista<b8> via Le }",
     ] {
-        test_support::assert_accepts(source);
+        test_support::assert_accepts_la(source);
     }
 }
 
@@ -68,6 +68,6 @@ fn list_clause_on_an_eight_bit_element_is_refused() {
         "functio f(lista<u8> a) → lista<b8> { redde a ↦ lista<b8> via Be }",
         "functio f(lista<b16> a) → lista<u16> { redde a ↦ lista<u16> via Le }",
     ] {
-        test_support::assert_rejects_with_issue(source, "bits_via_clause_not_allowed");
+        test_support::assert_rejects_with_issue_la(source, "bits_via_clause_not_allowed");
     }
 }

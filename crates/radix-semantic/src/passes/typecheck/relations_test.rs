@@ -189,7 +189,7 @@ fn shape_interface(circulus_implements: bool) -> crate::file_interface::FileInte
 fn analyze_shape_consumer(circulus_implements: bool) -> AnalyzedFixture {
     use crate::passes::visibility_annotation::VisibilityTier;
     use std::collections::BTreeMap;
-    crate::test_support::analyze_source_with_import_contract(
+    crate::test_support::analyze_source_with_import_contract_la(
         "importa ex \"./forma\" forma\n\n\
          functio utere(forma.Figura f) → vacuum {\n}\n\n\
          incipit {\n    varia forma.Circulus c ← forma.Circulus { radius = 1 }\n    utere(c)\n}",

@@ -11,7 +11,7 @@
 //! because the radix unit-test harness compiles bare source without the
 //! en-locale lex pack.
 
-use crate::test_support::analyze_source;
+use crate::test_support::analyze_source_la;
 use radix_hir::{HirEnum, HirItem, HirItemKind, HirModule};
 use radix_lexer::Interner;
 
@@ -30,7 +30,7 @@ fn builtin_registration_keeps_user_ids_at_base() {
 
 #[test]
 fn capture_boundary_appends_one_generic_declaration() {
-    let mut unit = analyze_source(concat!(
+    let mut unit = analyze_source_la(concat!(
         "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));
@@ -84,7 +84,7 @@ fn capture_boundary_appends_one_generic_declaration() {
 
 #[test]
 fn unused_genus_injects_no_declaration() {
-    let unit = analyze_source("incipit {\n    nota 42\n}\n");
+    let unit = analyze_source_la("incipit {\n    nota 42\n}\n");
     assert!(unit.is_ok(), "expected no errors: {:?}", unit.diagnostics);
     let module = unit.result.hir.as_ref().expect("analysis must lower HIR");
     assert!(

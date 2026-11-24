@@ -12,10 +12,10 @@ use radix_hir::{
 use radix_types::{NumericWidth, Primitive, Type};
 
 use super::widen;
-use crate::test_support::{AnalyzedFixture, analyze_ok};
+use crate::test_support::{AnalyzedFixture, analyze_ok_la};
 
 fn widened_with(source: &str, device_callables: &FxHashSet<radix_hir::DefId>) -> AnalyzedFixture {
-    let mut fixture = analyze_ok(source);
+    let mut fixture = analyze_ok_la(source);
     let hir = fixture.result.hir.as_mut().expect("typed HIR");
     widen(
         hir,
@@ -234,7 +234,7 @@ functio kernel(f32 a, f32 b) → f32 { redde (a + b) - a }
 functio helper(f32 a, f32 b) → f32 { redde (a + b) - a }
 functio host(f32 a, f32 b) → f32 { redde (a + b) - a }
 ";
-    let probe = analyze_ok(source);
+    let probe = analyze_ok_la(source);
     let helper = probe
         .hir
         .as_ref()

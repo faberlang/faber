@@ -43,7 +43,7 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn assert_rejects_with_issue(source: &str, issue: &str) {
+fn assert_rejects_with_issue_la(source: &str, issue: &str) {
     let fixture = analyze_en(source);
     assert!(
         fixture
@@ -69,7 +69,7 @@ BODY
 }
 
 fn assert_body_is_impure(body: &str) {
-    assert_rejects_with_issue(&celsius_conversion(body), IMPURE);
+    assert_rejects_with_issue_la(&celsius_conversion(body), IMPURE);
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn toFahrenheit(Reading r) → Fahrenheit {{
 }}
 "
     );
-    assert_rejects_with_issue(&source, IMPURE);
+    assert_rejects_with_issue_la(&source, IMPURE);
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn toReading(Condicio s) → Reading {{
 }}
 "
     );
-    assert_rejects_with_issue(&source, IMPURE);
+    assert_rejects_with_issue_la(&source, IMPURE);
 }
 
 #[test]

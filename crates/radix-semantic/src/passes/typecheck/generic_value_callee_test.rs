@@ -7,7 +7,7 @@
 //! inference holes that nothing can anchor.
 //!
 //! The fixtures are English-surface Faber, so they lex through the `en` reader
-//! pack rather than the registry-direct Latin surface [`analyze_source`] uses.
+//! pack rather than the registry-direct Latin surface [`analyze_source_la`] uses.
 
 use crate::PassConfig;
 use crate::locale::LocalePack;

@@ -35,7 +35,7 @@ fn iteration_enum_from_members_check_and_bind_the_enum() {
     // loop checks with no error and the binder takes the enum type; the
     // negative annotation is refused by the binder's real row, never by
     // falling back to `error_type` or `numerus`.
-    let unit = test_support::analyze_source(
+    let unit = test_support::analyze_source_la(
         "ordo Color { rubrum, viridis, caeruleum }
 functio f() → vacuum {
     itera ex Color sit c {
@@ -50,7 +50,7 @@ functio f() → vacuum {
         matches!(source_ty, radix_types::Type::Enum(_)),
         "binder source dispatch type is the enum itself, got {source_ty:?}"
     );
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         "ordo Color { rubrum, viridis, caeruleum }
 functio f() → vacuum {
     itera ex Color sit c {

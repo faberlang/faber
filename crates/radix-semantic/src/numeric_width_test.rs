@@ -218,19 +218,19 @@ fn non_list_bits_prefixes_are_unknown_types() {
 
 #[test]
 fn bits_markers_resolve_as_bare_markers_and_stay_apart_from_numbers() {
-    use crate::test_support::{analyze_source, assert_accepts};
+    use crate::test_support::{analyze_source_la, assert_accepts_la};
     for marker in ["b8", "b16", "b32", "b64"] {
         assert!(
             is_numeric_width_type_sugar(marker),
             "{marker} is bare marker sugar"
         );
-        assert_accepts(&format!(
+        assert_accepts_la(&format!(
             "functio f({marker} x) → {marker} {{\n    redde x\n}}\n"
         ));
     }
     // Bits are not numbers and widths do not mix: no implicit edge either way.
     for (param, ret) in [("b8", "u8"), ("u8", "b8"), ("b8", "b16"), ("b64", "i64")] {
-        let result = analyze_source(&format!(
+        let result = analyze_source_la(&format!(
             "functio f({param} x) → {ret} {{\n    redde x\n}}\n"
         ));
         assert!(

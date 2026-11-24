@@ -8,7 +8,7 @@
 //! Fixtures use latin spellings because the radix unit-test harness compiles
 //! bare source without the en-locale lex pack.
 
-use crate::test_support::{analyze_ok, assert_rejects_with_issue};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
 
 const MUTATING_METHOD_ISSUE: &str = "imperativus_operator_method_requires_varia_receiver";
 
@@ -30,7 +30,7 @@ fn with_counter(rest: &str) -> String {
 
 #[test]
 fn const_binding_rejects_mutating_method_call() {
-    assert_rejects_with_issue(
+    assert_rejects_with_issue_la(
         &with_counter("incipit {\n sit Contador k ← Contador { n = 1 }\n k.cresce()\n}\n"),
         MUTATING_METHOD_ISSUE,
     );
@@ -38,7 +38,7 @@ fn const_binding_rejects_mutating_method_call() {
 
 #[test]
 fn const_binding_rejects_method_that_mutates_through_a_sibling() {
-    assert_rejects_with_issue(
+    assert_rejects_with_issue_la(
         &with_counter("incipit {\n sit Contador k ← Contador { n = 1 }\n k.bis()\n}\n"),
         MUTATING_METHOD_ISSUE,
     );
@@ -46,7 +46,7 @@ fn const_binding_rejects_method_that_mutates_through_a_sibling() {
 
 #[test]
 fn plain_parameter_rejects_mutating_method_call() {
-    assert_rejects_with_issue(
+    assert_rejects_with_issue_la(
         &with_counter("functio f(Contador c) → vacuum { c.cresce() }\nincipit { }\n"),
         MUTATING_METHOD_ISSUE,
     );
@@ -54,7 +54,7 @@ fn plain_parameter_rejects_mutating_method_call() {
 
 #[test]
 fn plain_parameter_rejects_field_write() {
-    assert_rejects_with_issue(
+    assert_rejects_with_issue_la(
         &with_counter("functio f(Contador c) → vacuum { c.n ← 1 }\nincipit { }\n"),
         "assign_to_de_parameter",
     );
@@ -64,38 +64,38 @@ fn plain_parameter_rejects_field_write() {
 fn copy_parameter_accepts_mutating_method_call_and_field_write() {
     // OWN-A (2026-10-08): `copy` and `own` parameters write the callee's own
     // value, so the call and the field store are legal.
-    let _ = analyze_ok(&with_counter(
+    let _ = analyze_ok_la(&with_counter(
         "functio f(copy Contador c) → vacuum { c.cresce() }\nincipit { }\n",
     ));
-    let _ = analyze_ok(&with_counter(
+    let _ = analyze_ok_la(&with_counter(
         "functio f(copy Contador c) → vacuum { c.n ← 1 }\nincipit { }\n",
     ));
 }
 
 #[test]
 fn var_binding_accepts_mutating_method_call_and_field_write() {
-    let _ = analyze_ok(&with_counter(
+    let _ = analyze_ok_la(&with_counter(
         "incipit {\n varia Contador k ← Contador { n = 1 }\n k.cresce()\n k.n ← 5\n}\n",
     ));
 }
 
 #[test]
 fn copy_parameter_rebound_to_var_accepts_mutation() {
-    let _ = analyze_ok(&with_counter(
+    let _ = analyze_ok_la(&with_counter(
         "functio f(copy Contador c) → numerus {\n varia Contador mine ← c\n mine.cresce()\n redde mine.lege()\n}\nincipit { }\n",
     ));
 }
 
 #[test]
 fn mut_parameter_accepts_mutating_method_call() {
-    let _ = analyze_ok(&with_counter(
+    let _ = analyze_ok_la(&with_counter(
         "functio f(varia Contador c) → vacuum { c.cresce() }\nincipit { }\n",
     ));
 }
 
 #[test]
 fn const_binding_accepts_non_mutating_method_call() {
-    let _ = analyze_ok(&with_counter(
+    let _ = analyze_ok_la(&with_counter(
         "incipit {\n sit Contador k ← Contador { n = 1 }\n nota k.lege()\n}\n",
     ));
 }

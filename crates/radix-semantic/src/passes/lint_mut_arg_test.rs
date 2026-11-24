@@ -15,7 +15,7 @@ const POP: &str = "functio pop_unus(varia lista<numerus> xs) → vacuum { xs.det
 const PEEK: &str = "functio specta(de lista<numerus> xs) → numerus { redde xs.longitudo() }\n";
 
 fn unnecessary_mutable(source: &str) -> usize {
-    test_support::analyze_source(source)
+    test_support::analyze_source_la(source)
         .result
         .diagnostics
         .iter()

@@ -15,7 +15,6 @@ use super::{Resolver, TypeTable, resolve};
 use crate::passes::collect;
 use crate::test_support::args_have_no_legacy_message;
 use crate::{Primitive, SemanticErrorKind, SymbolKind, Type};
-use radix_lexer::lex;
 use radix_parser::parse;
 
 fn expect_structured_error<'a>(
@@ -57,7 +56,7 @@ fn expect_diagnostic<'a>(
 }
 
 fn compile_and_expect(source: &str, code: &str, label: &str) -> Vec<crate::SemanticError> {
-    let result = crate::test_support::analyze_source(source);
+    let result = crate::test_support::analyze_source_la(source);
     if code.starts_with("PARSE") {
         assert!(
             result.diagnostics.iter().any(|d| d.issue() == Some(label)),
@@ -71,14 +70,14 @@ fn compile_and_expect(source: &str, code: &str, label: &str) -> Vec<crate::Seman
 }
 
 fn compile_ok(source: &str) -> crate::test_support::AnalyzedFixture {
-    crate::test_support::analyze_ok(source)
+    crate::test_support::analyze_ok_la(source)
 }
 
 /// Parse `source`, run collect + resolve, and return the resolver + type
 /// table for direct assertions (drives only the resolve boundary; HIR/typecheck
 /// are later units).
 fn resolve_program(source: &str) -> (radix_parser::ParseResult, Resolver, TypeTable) {
-    let parsed = parse(lex(source));
+    let parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -98,7 +97,7 @@ fn resolve_program(source: &str) -> (radix_parser::ParseResult, Resolver, TypeTa
 /// Parse `source`, run collect + resolve, and return the accumulated semantic
 /// errors (the caller asserts the pinned rejection).
 fn resolve_errors(source: &str) -> Vec<crate::SemanticError> {
-    let parsed = parse(lex(source));
+    let parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -428,7 +427,7 @@ fn bare_series_keyword_anchors_unregressed() {
 fn schema_kind_is_never_a_value_name() {
     // Schema names resolve in the type namespace and are never runtime values:
     // the symbol kind excludes them from value-name visibility.
-    let mut parsed = parse(lex(PERSONA_QUAERENDA));
+    let mut parsed = parse(crate::test_support::lex_latin(PERSONA_QUAERENDA));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",

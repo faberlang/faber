@@ -15,13 +15,12 @@ use crate::file_interface::{
 use crate::test_support::args_have_no_legacy_message;
 use crate::{PassConfig, Primitive, SemanticErrorKind, analyze as semantic_analyze};
 use radix_hir::{HirAnnotationValue, HirItemKind};
-use radix_lexer::lex;
 use radix_parser::parse;
 use radix_target::Target;
 use std::collections::BTreeMap;
 
 fn expect_issue(source: &str, issue: &str) {
-    let lex_result = lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let mut parsed = parse(lex_result);
     let program = parsed.program.expect("parse");
     let config = PassConfig::for_target(Target::HirRust);
@@ -41,7 +40,7 @@ fn expect_issue(source: &str, issue: &str) {
 }
 
 fn expect_definition_issues(source: &str, expected: &[&str]) {
-    let lex_result = lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let mut parsed = parse(lex_result);
     let program = parsed.program.expect("parse");
     let config = PassConfig::for_target(Target::HirRust);
@@ -60,8 +59,8 @@ fn expect_definition_issues(source: &str, expected: &[&str]) {
     assert_eq!(actual, expected, "diagnostics={:?}", result.diagnostics);
 }
 
-fn analyze_ok(source: &str) -> crate::SemanticResult {
-    let lex_result = lex(source);
+fn analyze_ok_la(source: &str) -> crate::SemanticResult {
+    let lex_result = crate::test_support::lex_latin(source);
     let mut parsed = parse(lex_result);
     let program = parsed.program.expect("parse");
     let config = PassConfig::for_target(Target::HirRust);
@@ -86,7 +85,7 @@ genus Meta {
 functio apply() → vacuum {
 }
 "#;
-    let result = analyze_ok(source);
+    let result = analyze_ok_la(source);
     let contracts: Vec<_> = result.annotation_contracts.registry.iter().collect();
     assert_eq!(contracts.len(), 1);
     assert_eq!(contracts[0].target, AnnotationAttachmentTarget::Functio);
@@ -131,7 +130,7 @@ genus Tag {
 functio f() → vacuum {
 }
 "#;
-    let result = analyze_ok(source);
+    let result = analyze_ok_la(source);
     let contract = result
         .annotation_contracts
         .registry
@@ -292,7 +291,7 @@ genus Meta {
 functio f() → vacuum {
 }
 ";
-    let _ = analyze_ok(source);
+    let _ = analyze_ok_la(source);
 }
 
 #[test]
@@ -306,7 +305,7 @@ genus EmptyTag {
 functio f() → vacuum {
 }
 ";
-    let result = analyze_ok(source);
+    let result = analyze_ok_la(source);
     let contract = result
         .annotation_contracts
         .registry
@@ -328,7 +327,7 @@ importa ex "./lib" lib
 functio apply() → vacuum {
 }
 "#;
-    let lex_result = lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let mut parsed = parse(lex_result);
     let program = parsed.program.expect("parse");
     let mut interface = FileInterface::new();
@@ -405,13 +404,15 @@ fn shared_field_uniqueness_diagnostics_keep_issue_args() {
 ",
         &["duplicate_commune_field"],
     );
-    let parsed = parse(lex(r"discretio Eventum {
+    let parsed = parse(crate::test_support::lex_latin(
+        r"discretio Eventum {
     @ commune
     textus message
 
     Variant { textus message }
 }
-"));
+",
+    ));
     assert!(parsed.errors.iter().any(|error| {
         error
             .args
@@ -428,7 +429,7 @@ genus Meta {
     varia numerus n
 }
 ";
-    let lex_result = lex(source);
+    let lex_result = crate::test_support::lex_latin(source);
     let parsed = parse(lex_result);
     let program = parsed.program.expect("parse");
     let mut types = crate::TypeTable::new();

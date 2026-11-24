@@ -5,14 +5,14 @@
 //! so a legal kernel is proven legal rather than merely un-flagged.
 
 use super::kernel_legality::check;
-use crate::test_support::{analyze_source, assert_accepts};
+use crate::test_support::{analyze_source_la, assert_accepts_la};
 use crate::{SemanticError, SemanticErrorKind};
 use radix_hir::HirItemKind;
 
 const HOST_TYPE: &str = "nucleum_host_type";
 
 fn kernel_errors(source: &str) -> Vec<SemanticError> {
-    analyze_source(source)
+    analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|err| {
@@ -53,7 +53,7 @@ fn expect_kernel_error(source: &str, issue: &str, args: &[(&str, &str)]) -> Sema
 
 #[test]
 fn recursion_is_legal_and_reported_as_a_fact() {
-    let fixture = analyze_source(
+    let fixture = analyze_source_la(
         r"
 @ nucleum
 functio down(i32 n) → i32 {
@@ -479,7 +479,7 @@ fn no_user_code_accepts_a_thread_id_builtin() {
     for builtin in radix_types::MirKernelBuiltin::ALL {
         let local = lane_id_local(builtin);
         // Host code: the typechecker's device-only rule rejects it.
-        let host = analyze_source(&format!(
+        let host = analyze_source_la(&format!(
             "functio host() → f32 {{\n    {local}\n    redde 1.0\n}}\n"
         ));
         assert!(
@@ -496,7 +496,7 @@ fn no_user_code_accepts_a_thread_id_builtin() {
             let source =
                 format!("{header}\nfunctio k(f32 x) → f32 {{\n    {local}\n    redde x\n}}\n");
             assert!(
-                !analyze_source(&source).is_ok(),
+                !analyze_source_la(&source).is_ok(),
                 "{} accepted under `{header}`",
                 builtin.spelling()
             );
@@ -508,7 +508,7 @@ const RAW_LANE_ID_PARAM: &str = "nucleum_raw_lane_id_param";
 const POSITIONAL_LANE_PARAM: &str = "positional_lane_param";
 
 fn lane_warnings(source: &str) -> Vec<SemanticError> {
-    analyze_source(source)
+    analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|err| !err.is_error() && err.issue() == Some(POSITIONAL_LANE_PARAM))
@@ -583,7 +583,7 @@ fn a_positional_trailing_u32_lane_parameter_of_any_name_warns() {
             SemanticErrorKind::Warning(crate::WarningKind::PositionalLaneParam)
         );
         // A warning never fails the analysis.
-        assert!(analyze_source(&source).is_ok(), "{name}");
+        assert!(analyze_source_la(&source).is_ok(), "{name}");
     }
 }
 
@@ -632,7 +632,7 @@ functio copy(tensor<u32, [4]> input, varia tensor<u32, [4]> output, u32 i) → v
         "{:?}",
         kernel_errors(source)
     );
-    assert_accepts(source);
+    assert_accepts_la(source);
 }
 
 // ---------------------------------------------------------------------------

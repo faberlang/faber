@@ -25,7 +25,7 @@ const INTEGER_TARGETS: [&str; 11] = [
 fn bare_float_to_every_integer_target_is_the_named_error() {
     for source in ["f64", "f32", "fractus"] {
         for target in INTEGER_TARGETS {
-            test_support::assert_rejects_with_issue(
+            test_support::assert_rejects_with_issue_la(
                 &format!("functio r({source} x) → {target} {{ redde x ↦ {target} }}"),
                 REQUIRES,
             );
@@ -36,7 +36,7 @@ fn bare_float_to_every_integer_target_is_the_named_error() {
 #[test]
 fn bare_decimal_to_every_integer_target_is_the_named_error() {
     for target in INTEGER_TARGETS {
-        test_support::assert_rejects_with_issue(
+        test_support::assert_rejects_with_issue_la(
             &format!("functio r(d64 x) → {target} {{ redde x ↦ {target} }}"),
             REQUIRES,
         );
@@ -67,7 +67,7 @@ fn named_error_help_names_the_glyphs_and_the_via_forms() {
 fn each_rounding_hint_is_accepted_on_float_to_integer() {
     for hint in ["Floor", "Ceil", "HalfEven", "Trunc"] {
         for source in ["f64", "f32", "d64"] {
-            test_support::assert_accepts(&format!(
+            test_support::assert_accepts_la(&format!(
                 "functio r({source} x) → i64 ⇥ textus {{ redde x ↦ i64 via {hint} }}"
             ));
         }
@@ -77,10 +77,10 @@ fn each_rounding_hint_is_accepted_on_float_to_integer() {
 #[test]
 fn rounding_hint_is_accepted_on_every_integer_target() {
     for target in INTEGER_TARGETS {
-        test_support::assert_accepts(&format!(
+        test_support::assert_accepts_la(&format!(
             "functio r(f64 x) → {target} ⇥ textus {{ redde x ↦ {target} via Floor }}"
         ));
-        test_support::assert_accepts(&format!(
+        test_support::assert_accepts_la(&format!(
             "functio r(d64 x) → {target} ⇥ textus {{ redde x ↦ {target} via HalfEven }}"
         ));
     }
@@ -98,7 +98,7 @@ fn rounding_hint_is_refused_off_the_float_to_integer_pairing() {
         ("f64 x", "d64"),
         ("i64 n", "d64"),
     ] {
-        test_support::assert_rejects_with_issue(
+        test_support::assert_rejects_with_issue_la(
             &format!(
                 "functio r({param}) → {target} ⇥ textus {{ redde {} ↦ {target} via Floor }}",
                 param.split(' ').nth(1).unwrap()
@@ -135,9 +135,9 @@ fn literal_float_failability_follows_the_rounding_mode() {
                 let source =
                     format!("functio r() → {target} {{ redde {literal} ↦ {target} via {mode} }}");
                 if (lo..=hi).contains(&value) {
-                    test_support::assert_accepts(&source);
+                    test_support::assert_accepts_la(&source);
                 } else {
-                    test_support::assert_rejects_with_issue(
+                    test_support::assert_rejects_with_issue_la(
                         &source,
                         "failable_conversio_requires_handler",
                     );
@@ -151,10 +151,10 @@ fn literal_float_failability_follows_the_rounding_mode() {
 fn convert_assign_takes_the_rounding_hint_of_the_explicit_form() {
     // Need: `a ↤ x via R ⊥ d` is `a ← x ↦ T via R ⊥ d`.
     for hint in ["Floor", "Ceil", "HalfEven", "Trunc"] {
-        test_support::assert_accepts(&format!(
+        test_support::assert_accepts_la(&format!(
             "functio r(f64 x) → i32 {{ sit i32 a ↤ x via {hint} ⊥ 0 redde a }}"
         ));
-        test_support::assert_accepts(&format!(
+        test_support::assert_accepts_la(&format!(
             "functio r(f64 x) → i32 ⇥ textus {{ varia i32 a ← 0 a ↤ x via {hint} redde a }}"
         ));
     }

@@ -7,7 +7,7 @@
 //! constant is accepted with no handler; a constant that does not fit is
 //! `SEM011:failable_conversion_requires_handler` without one.
 
-use crate::test_support::{assert_accepts, assert_rejects_with_issue};
+use crate::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
 
 const ISSUE: &str = "failable_conversio_requires_handler";
 
@@ -28,9 +28,9 @@ fn check(target: &str, literal: &str, fits: bool) {
     let source =
         format!("functio g() → {target} {{\n    redde {literal} ↦ {target} via Trunc\n}}\n");
     if fits {
-        assert_accepts(&source);
+        assert_accepts_la(&source);
     } else {
-        assert_rejects_with_issue(&source, ISSUE);
+        assert_rejects_with_issue_la(&source, ISSUE);
     }
 }
 

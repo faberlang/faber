@@ -1,6 +1,6 @@
 //! Semantic laws for the closed `reducta via Op` family.
 
-use crate::test_support::assert_accepts;
+use crate::test_support::assert_accepts_la;
 
 /// Analyze an English-locale kernel source for the `coalesce`-after-reduction rules.
 fn analyze_en_kernel(source: &str) -> Vec<crate::SemanticError> {
@@ -61,7 +61,7 @@ main {}
 
 #[test]
 fn thread_admits_partial_literal_and_generic_extents() {
-    assert_accepts(
+    assert_accepts_la(
         r"
 @ nucleum
 functio partial(tensor<f32, [33]> xs) → f32 {
@@ -83,9 +83,9 @@ functio generic<magnitudo N>(tensor<f32, [N]> xs) → f32 {
 
 #[test]
 fn runtime_extent_axis_sum_and_mean_are_admitted() {
-    use crate::test_support::assert_accepts;
+    use crate::test_support::assert_accepts_la;
 
-    assert_accepts(
+    assert_accepts_la(
         r#"
 functio sum0(tensor<f32, [_, _]> t) → vacuum { nota t.summa(axis 0) }
 functio sum1(tensor<f32, [_, _]> t) → vacuum { nota t.summa(axis 1) }
@@ -96,7 +96,7 @@ functio mean1(tensor<f32, [_, _]> t) → vacuum { nota t.media(axis 1) }
 
 #[test]
 fn product_reduction_terms_are_wide() {
-    use crate::test_support::analyze_ok;
+    use crate::test_support::analyze_ok_la;
     use radix_hir::visit::{HirVisitor, walk_expr};
     use radix_hir::{HirExpression, HirExpressionKind, HirReductionOp};
     use radix_types::{NumericWidth, Primitive, Type};
@@ -119,7 +119,7 @@ fn product_reduction_terms_are_wide() {
         }
     }
 
-    let result = analyze_ok(
+    let result = analyze_ok_la(
         r"
 incipit {
     sit lista<i8> p ← [100, 2, 0]

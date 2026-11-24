@@ -5,7 +5,7 @@
 //! optional explicit default. Fixtures use latin spellings because the radix
 //! unit-test harness compiles bare source without the en-locale lex pack.
 
-use crate::test_support::{analyze_ok, analyze_source, assert_rejects_with_issue, issue};
+use crate::test_support::{analyze_ok_la, analyze_source_la, assert_rejects_with_issue_la, issue};
 
 const DEFS: &str = "functio bump(varia lista<numerus> xs) → vacuum { xs.appende(1) }\n\
 functio eat(own lista<numerus> xs) → vacuum { nota xs.longitudo() }\n\
@@ -20,44 +20,44 @@ fn call(body: &str) -> String {
 
 #[test]
 fn matching_markers_are_accepted() {
-    let _ = analyze_ok(&call("bump(varia a)"));
-    let _ = analyze_ok(&call("eat(own a)"));
-    let _ = analyze_ok(&call("dup(copy a)"));
+    let _ = analyze_ok_la(&call("bump(varia a)"));
+    let _ = analyze_ok_la(&call("eat(own a)"));
+    let _ = analyze_ok_la(&call("dup(copy a)"));
 }
 
 #[test]
 fn read_only_stays_bare_and_ref_is_optional() {
-    let _ = analyze_ok(&call("peek(a)"));
-    let _ = analyze_ok(&call("peek(de a)"));
-    let _ = analyze_ok(&call("peek_ref(a)"));
-    let _ = analyze_ok(&call("peek_ref(de a)"));
+    let _ = analyze_ok_la(&call("peek(a)"));
+    let _ = analyze_ok_la(&call("peek(de a)"));
+    let _ = analyze_ok_la(&call("peek_ref(a)"));
+    let _ = analyze_ok_la(&call("peek_ref(de a)"));
 }
 
 #[test]
 fn missing_marker_is_call_marker_missing() {
-    assert_rejects_with_issue(&call("bump(a)"), "call_marker_missing");
-    assert_rejects_with_issue(&call("eat(a)"), "call_marker_missing");
-    assert_rejects_with_issue(&call("dup(a)"), "call_marker_missing");
+    assert_rejects_with_issue_la(&call("bump(a)"), "call_marker_missing");
+    assert_rejects_with_issue_la(&call("eat(a)"), "call_marker_missing");
+    assert_rejects_with_issue_la(&call("dup(a)"), "call_marker_missing");
 }
 
 #[test]
 fn wrong_marker_is_call_marker_mismatch() {
-    assert_rejects_with_issue(&call("bump(own a)"), "call_marker_mismatch");
-    assert_rejects_with_issue(&call("eat(copy a)"), "call_marker_mismatch");
-    assert_rejects_with_issue(&call("dup(varia a)"), "call_marker_mismatch");
-    assert_rejects_with_issue(&call("bump(de a)"), "call_marker_mismatch");
+    assert_rejects_with_issue_la(&call("bump(own a)"), "call_marker_mismatch");
+    assert_rejects_with_issue_la(&call("eat(copy a)"), "call_marker_mismatch");
+    assert_rejects_with_issue_la(&call("dup(varia a)"), "call_marker_mismatch");
+    assert_rejects_with_issue_la(&call("bump(de a)"), "call_marker_mismatch");
 }
 
 #[test]
 fn mutating_marker_on_read_only_param_is_rejected() {
-    assert_rejects_with_issue(&call("peek(varia a)"), "call_marker_on_read_only");
-    assert_rejects_with_issue(&call("peek_ref(own a)"), "call_marker_on_read_only");
-    assert_rejects_with_issue(&call("peek(copy a)"), "call_marker_on_read_only");
+    assert_rejects_with_issue_la(&call("peek(varia a)"), "call_marker_on_read_only");
+    assert_rejects_with_issue_la(&call("peek_ref(own a)"), "call_marker_on_read_only");
+    assert_rejects_with_issue_la(&call("peek(copy a)"), "call_marker_on_read_only");
 }
 
 #[test]
 fn diagnostic_names_expected_and_found_marker() {
-    let result = analyze_source(&call("bump(a)"));
+    let result = analyze_source_la(&call("bump(a)"));
     let err = result
         .diagnostics
         .iter()
@@ -77,16 +77,16 @@ fn diagnostic_names_expected_and_found_marker() {
 fn temporary_to_mut_param_is_not_writable_whatever_the_marker() {
     // The write would be lost: the writable-place rule (SEM020) rejects it
     // even when the marker agrees.
-    assert_rejects_with_issue(&call("bump(varia make())"), "mut_argument_not_writable");
-    assert_rejects_with_issue(&call("bump(make())"), "call_marker_missing");
+    assert_rejects_with_issue_la(&call("bump(varia make())"), "mut_argument_not_writable");
+    assert_rejects_with_issue_la(&call("bump(make())"), "call_marker_missing");
 }
 
 #[test]
 fn temporary_with_matching_own_or_copy_marker_is_accepted() {
-    let _ = analyze_ok(&call("eat(own make())"));
-    let _ = analyze_ok(&call("dup(copy make())"));
-    assert_rejects_with_issue(&call("eat(make())"), "call_marker_missing");
-    assert_rejects_with_issue(&call("dup(own make())"), "call_marker_mismatch");
+    let _ = analyze_ok_la(&call("eat(own make())"));
+    let _ = analyze_ok_la(&call("dup(copy make())"));
+    assert_rejects_with_issue_la(&call("eat(make())"), "call_marker_missing");
+    assert_rejects_with_issue_la(&call("dup(own make())"), "call_marker_mismatch");
 }
 
 const GENUS: &str = "genus Box {\n    varia numerus n\n    \
@@ -102,27 +102,27 @@ fn method(body: &str) -> String {
 
 #[test]
 fn method_arguments_follow_the_signature_modes() {
-    let _ = analyze_ok(&method("b.fill(varia a)"));
-    let _ = analyze_ok(&method("b.take(own a)"));
-    let _ = analyze_ok(&method("b.look(a)"));
-    let _ = analyze_ok(&method("b.look(de a)"));
-    assert_rejects_with_issue(&method("b.fill(a)"), "call_marker_missing");
-    assert_rejects_with_issue(&method("b.take(a)"), "call_marker_missing");
-    assert_rejects_with_issue(&method("b.take(varia a)"), "call_marker_mismatch");
-    assert_rejects_with_issue(&method("b.look(varia a)"), "call_marker_on_read_only");
+    let _ = analyze_ok_la(&method("b.fill(varia a)"));
+    let _ = analyze_ok_la(&method("b.take(own a)"));
+    let _ = analyze_ok_la(&method("b.look(a)"));
+    let _ = analyze_ok_la(&method("b.look(de a)"));
+    assert_rejects_with_issue_la(&method("b.fill(a)"), "call_marker_missing");
+    assert_rejects_with_issue_la(&method("b.take(a)"), "call_marker_missing");
+    assert_rejects_with_issue_la(&method("b.take(varia a)"), "call_marker_mismatch");
+    assert_rejects_with_issue_la(&method("b.look(varia a)"), "call_marker_on_read_only");
 }
 
 #[test]
 fn method_receiver_carries_no_marker_and_intrinsics_are_exempt() {
-    let _ = analyze_ok(&method("a.appende(9)"));
-    let _ = analyze_ok(&method("nota a.longitudo()"));
+    let _ = analyze_ok_la(&method("a.appende(9)"));
+    let _ = analyze_ok_la(&method("nota a.longitudo()"));
 }
 
 const APPLY: &str = "functio apply((varia lista<numerus>) → vacuum f, varia lista<numerus> xs) → vacuum {\n    f(varia xs)\n}\n";
 
 #[test]
 fn function_value_calls_use_the_function_type_modes() {
-    let _ = analyze_ok(&format!(
+    let _ = analyze_ok_la(&format!(
         "{DEFS}{APPLY}incipit {{\n    varia lista<numerus> a ← [1]\n    apply(bump, varia a)\n}}"
     ));
     for (call, issue) in [
@@ -132,17 +132,17 @@ fn function_value_calls_use_the_function_type_modes() {
         let source = format!(
             "{DEFS}functio apply((varia lista<numerus>) → vacuum f, varia lista<numerus> xs) → vacuum {{\n    {call}\n}}\nincipit {{ }}"
         );
-        assert_rejects_with_issue(&source, issue);
+        assert_rejects_with_issue_la(&source, issue);
     }
     // The type declares no mode: any mutating marker is on a read-only slot.
     let source = format!(
         "{DEFS}functio apply((lista<numerus>) → vacuum f, varia lista<numerus> xs) → vacuum {{\n    f(varia xs)\n}}\nincipit {{ }}"
     );
-    assert_rejects_with_issue(&source, "call_marker_on_read_only");
+    assert_rejects_with_issue_la(&source, "call_marker_on_read_only");
     let source = format!(
         "{DEFS}functio apply((lista<numerus>) → vacuum f, lista<numerus> xs) → vacuum {{\n    f(de xs)\n}}\nincipit {{ }}"
     );
-    let _ = analyze_ok(&source);
+    let _ = analyze_ok_la(&source);
 }
 
 #[test]
@@ -152,8 +152,8 @@ fn function_typed_field_calls_use_the_function_type_modes() {
             "{DEFS}genus Hook {{\n    varia (varia lista<numerus>) → vacuum act\n}}\nincipit {{\n    varia lista<numerus> a ← [1]\n    varia Hook h ← Hook {{ act = bump }}\n    {call}\n}}"
         )
     };
-    let _ = analyze_ok(&src("h.act(varia a)"));
-    assert_rejects_with_issue(&src("h.act(a)"), "call_marker_missing");
+    let _ = analyze_ok_la(&src("h.act(varia a)"));
+    assert_rejects_with_issue_la(&src("h.act(a)"), "call_marker_missing");
 }
 
 fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {

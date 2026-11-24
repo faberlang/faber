@@ -1487,7 +1487,7 @@ functio mutate(de Punctum p) → vacuum {
 }
 incipit { }
 "#;
-    let lex = radix_lexer::lex(source);
+    let lex = crate::test_support::lex_latin(source);
     let mut parsed = radix_parser::parse(lex);
     assert!(parsed.success(), "parse: {:?}", parsed.errors);
     let program = parsed.program.take().expect("program");

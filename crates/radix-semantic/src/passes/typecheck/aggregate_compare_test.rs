@@ -7,7 +7,7 @@
 //!
 //! Every rejection is pinned by kind (SEM code), `issue` and args.
 
-use crate::test_support::analyze_source;
+use crate::test_support::analyze_source_la;
 use crate::{SemanticError, SemanticErrorKind};
 
 const T: &str = "tensor<f32, [2, 2]>";
@@ -15,7 +15,7 @@ const V: &str = "vector<f32, magnitudo 3>";
 const M: &str = "matrix<f32, [2, 3]>";
 
 fn accepts(source: &str) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(
         result.is_ok(),
         "expected typecheck ok: {:?}\n{source}",
@@ -32,7 +32,7 @@ fn issue_of(err: &SemanticError) -> Option<&str> {
 
 /// Reject with an error of `kind` carrying `issue` and every `(name, value)` in `args`.
 fn rejects(source: &str, kind: SemanticErrorKind, issue: &str, args: &[(&str, &str)]) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
         "expected typecheck failure, but source was accepted:\n{source}"
@@ -180,7 +180,7 @@ fn a_shape_that_is_part_of_the_type_must_agree() {
 
 #[test]
 fn the_shape_mismatch_names_both_types() {
-    let result = analyze_source(&function(
+    let result = analyze_source_la(&function(
         "tensor<f32, [3]> a, tensor<f32, [2]> b",
         "bivalens",
         "a ≡ b",

@@ -3,7 +3,7 @@
 //! `erratum<T>` resolves as a one-field generic genus (`payload: T`). `catch`
 //! still binds the payload `T` of a `⇥ T` channel, never the carrier.
 
-use crate::test_support::analyze_source;
+use crate::test_support::analyze_source_la;
 use crate::{Primitive, TypeId};
 use radix_hir::visit::{HirVisitor, walk_cape, walk_program};
 
@@ -25,7 +25,7 @@ fn catch_binds_the_payload_of_a_text_channel() {
         "functio f(numerus x) → numerus {\n",
         "    fac {\n        redde fallit(x)\n    } cape err {\n        redde 0\n    }\n}\n",
     );
-    let mut unit = analyze_source(source);
+    let mut unit = analyze_source_la(source);
     assert!(unit.is_ok(), "expected no errors: {:?}", unit.diagnostics);
 
     let mut collector = CapeBindingCollector { tys: Vec::new() };

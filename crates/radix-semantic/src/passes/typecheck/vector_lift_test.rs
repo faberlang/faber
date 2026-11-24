@@ -8,11 +8,11 @@
 //! operator (operator ruling 2026-10-15, need), so an integer
 //! intermediate widens and the width applies only at the store.
 
-use crate::test_support::analyze_source;
+use crate::test_support::analyze_source_la;
 use crate::{SemanticError, SemanticErrorKind};
 
 fn accepts(source: &str) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(
         result.is_ok(),
         "expected typecheck ok: {:?}\n{source}",
@@ -28,7 +28,7 @@ fn issue_of(err: &SemanticError) -> Option<&str> {
 }
 
 fn rejects(source: &str, kind: SemanticErrorKind, issue: &str) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
         "expected typecheck failure, but source was accepted:\n{source}"
@@ -256,7 +256,7 @@ fn vector_by_vector_division_and_remainder_point_at_the_alternatives() {
             "vector<f32, magnitudo 3>",
             &format!("a {op} b"),
         );
-        let result = analyze_source(&source);
+        let result = analyze_source_la(&source);
         assert!(
             result.diagnostics.iter().any(|err| err.is_error()
                 && err.kind == SemanticErrorKind::OperandTypesInvalid
@@ -387,7 +387,7 @@ fn approximate_equality_waits_for_the_tensor_ruling_over_a_vector() {
 #[test]
 fn a_vector_beside_a_tensor_keeps_its_own_rule() {
     // The vector hook never claims a tensor peer.
-    let result = analyze_source(&function(
+    let result = analyze_source_la(&function(
         "vector<f32, magnitudo 3> a, tensor<f32, [3]> t",
         "vector<f32, magnitudo 3>",
         "a * t",

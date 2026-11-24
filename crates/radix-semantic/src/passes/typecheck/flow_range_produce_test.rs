@@ -29,7 +29,7 @@ fn within(lo: i128, hi: i128) -> IntRange {
 
 fn reads(source: &str, name: &str) -> Vec<Option<IntRange>> {
     clear_reads();
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     reads_of(name)
 }
@@ -37,7 +37,7 @@ fn reads(source: &str, name: &str) -> Vec<Option<IntRange>> {
 /// Like [`reads`] for a fixture the checker rejects (a shape or arity error).
 fn reads_rejected(source: &str, name: &str) -> Vec<Option<IntRange>> {
     clear_reads();
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     assert!(result.is_err(), "the fixture should be rejected");
     reads_of(name)
 }
@@ -311,7 +311,7 @@ fn a_binder_the_body_assigns_loses_its_fact() {
 
 #[test]
 fn nested_range_clause_preserves_range_facts() {
-    let _ = test_support::analyze_ok(
+    let _ = test_support::analyze_ok_la(
         r"
 functio f(numerus x) → numerus {
     varia numerus n ← 0

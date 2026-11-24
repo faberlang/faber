@@ -14,7 +14,7 @@ use crate::test_support;
 /// No diagnostic may be the glyph operand rejection itself: kind
 /// `OperandTypesInvalid` (SEM011) or any `glyph_*` issue.
 fn assert_no_glyph_operand_rejection(source: &str) {
-    let result = test_support::analyze_source(source);
+    let result = test_support::analyze_source_la(source);
     let rejected = result
         .diagnostics
         .iter()

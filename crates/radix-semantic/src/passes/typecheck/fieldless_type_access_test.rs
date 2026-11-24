@@ -16,7 +16,7 @@ use crate::test_support;
 
 #[test]
 fn unknown_field_on_integer_is_named() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         "functio f(numerus n) → numerus { redde n.nonsense }",
         &[
             DiagnosticArg::new("issue", "type_has_no_field"),
@@ -30,5 +30,5 @@ fn unknown_field_on_integer_is_named() {
 /// same message hack and stays accepted.
 #[test]
 fn pinned_exception_message_on_unknown_is_accepted() {
-    test_support::assert_accepts("functio f(ignotum e) → textus { redde e.nuntius }");
+    test_support::assert_accepts_la("functio f(ignotum e) → textus { redde e.nuntius }");
 }

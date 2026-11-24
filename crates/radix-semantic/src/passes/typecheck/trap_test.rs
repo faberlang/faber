@@ -26,7 +26,7 @@ fn trap_binds_inference_hole_to_tagged_result() {
     // `r : trapped<numerus, textus>` — `R` from the body, `T` from the one
     // escaping error type. Separate slots: the variants carry the
     // discrimination, not the member set.
-    let result = test_support::analyze_ok(concat!(
+    let result = test_support::analyze_ok_la(concat!(
         "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));
@@ -51,7 +51,7 @@ fn trap_union_hole_annotation_solves_to_tagged_result() {
     // accumulation (there is no result union to accumulate into); the tagged
     // result flows in as the hole's single member, and the ordinary WARN017
     // cross-shape warning names the `∪` that solved to one type.
-    let result = test_support::analyze_source(concat!(
+    let result = test_support::analyze_source_la(concat!(
         "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
         "incipit {\n    sit ∪ r ← capta { f() }\n    nota r\n}\n",
     ));
@@ -77,7 +77,7 @@ fn trap_of_unit_success_keeps_the_success_slot_explicit() {
     // `capta` over `→ vacuum ⇥ E`: the `R` slot stays `vacuum` (it is a slot,
     // not a union member to normalize away), so `returned { value }` and
     // `thrown { error }` stay distinguishable whatever the two types are.
-    let result = test_support::analyze_ok(concat!(
+    let result = test_support::analyze_ok_la(concat!(
         "functio f() → vacuum ⇥ textus {\n    redde\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));
@@ -94,7 +94,7 @@ fn trap_of_unit_success_keeps_the_success_slot_explicit() {
 fn trap_supports_explicit_trapped_annotation() {
     // The ruled two-slot idiom over a trap: annotate `trapped<R, T>` and read
     // the result through the variant arms.
-    test_support::assert_accepts(concat!(
+    test_support::assert_accepts_la(concat!(
         "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
         "incipit {\n",
         "    sit trapped<numerus, textus> r ← capta { f() }\n",
@@ -110,7 +110,7 @@ fn trap_supports_explicit_trapped_annotation() {
 fn trap_explicit_union_annotation_mismatches_the_tagged_result() {
     // The retired form spelled its annotation `T ∪ E`; the tagged result is
     // not that union, so the ordinary initializer check reports the mismatch.
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         concat!(
             "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
             "incipit {\n",
@@ -127,7 +127,7 @@ fn trap_variant_arms_bind_the_applied_payload_witnesses() {
     // The payload bindings carry the application's witnesses (U-D1 pattern
     // twin): `value : numerus` inside `casu returned`, `error : textus`
     // inside `casu thrown` — never the declared `R`/`T` parameters.
-    test_support::assert_accepts(concat!(
+    test_support::assert_accepts_la(concat!(
         "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
         "incipit {\n",
         "    sit _ r ← capta { f() }\n",
@@ -139,7 +139,7 @@ fn trap_variant_arms_bind_the_applied_payload_witnesses() {
     ));
     // And the witness is real: a text-only member access inside the
     // `returned` arm is a typed error, not an open hole.
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         concat!(
             "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
             "incipit {\n",
@@ -158,7 +158,7 @@ fn trap_variant_arms_bind_the_applied_payload_witnesses() {
 fn trap_captures_raise_payload() {
     // An explicit `iace` inside the body is an alternate exit toward the
     // same `T` slot — no channel-specific typing.
-    let result = test_support::analyze_ok(concat!(
+    let result = test_support::analyze_ok_la(concat!(
         "functio f() → numerus ⇥ textus {\n    iace \"boom\"\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));
@@ -172,7 +172,7 @@ fn trap_captures_raise_payload() {
 fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
     // Two failable calls with different error channels: `T` is the union of
     // the escaping error types.
-    let result = test_support::analyze_ok(concat!(
+    let result = test_support::analyze_ok_la(concat!(
         "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
         "functio g() → numerus ⇥ numerus {\n    redde 7\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    sit _ s ← capta { g() }\n    nota r\n    nota s\n}\n",
@@ -184,7 +184,7 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
         "one escaping error type solves to that type, not a singleton union"
     );
     // A body whose two calls throw different error types unions them.
-    let result = test_support::analyze_ok(concat!(
+    let result = test_support::analyze_ok_la(concat!(
         "functio f() → numerus ⇥ textus {\n    iace \"x\"\n}\n\n",
         "functio g() → numerus ⇥ numerus {\n    iace 7\n}\n\n",
         "incipit {\n",
@@ -223,7 +223,7 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
 fn bare_failable_call_still_requires_one_of_three_answers() {
     // Absent all three answers (⇥ declaration, fac/cape handler, capta
     // trap), a bare failable call in a non-⇥ function still fails SEM011.
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         concat!(
             "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
             "functio g() → vacuum {\n    f()\n}\n",
@@ -236,7 +236,7 @@ fn bare_failable_call_still_requires_one_of_three_answers() {
 fn trap_does_not_leak_past_its_boundary() {
     // A failable call after the trap body (outside the boundary) still
     // rejects: the sink is restored, not widened.
-    test_support::assert_rejects_with_issue(
+    test_support::assert_rejects_with_issue_la(
         concat!(
             "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
             "functio g() → vacuum {\n",
@@ -259,7 +259,7 @@ fn trap_of_same_success_and_error_type_is_legal() {
     // error of the same type stay distinguishable — the variants carry the
     // discrimination. The `trap_union_collapsed` guard retired with the
     // untagged union result.
-    test_support::assert_accepts(concat!(
+    test_support::assert_accepts_la(concat!(
         "genus Pondero {\n    varia textus nuntius\n}\n\n",
         "functio f() → Pondero ⇥ Pondero {\n    redde Pondero { nuntius = \"x\" }\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
@@ -270,7 +270,7 @@ fn trap_of_same_success_and_error_type_is_legal() {
 fn trap_partial_overlap_stays_legal() {
     // T and E share a member: legal, exactly as before — each slot keeps its
     // own shape and the variants keep them apart.
-    test_support::assert_accepts(concat!(
+    test_support::assert_accepts_la(concat!(
         "functio f() → numerus ⇥ numerus ∪ textus {\n    redde 1\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));
@@ -286,7 +286,7 @@ fn trap_of_infallible_body_warns_and_empties_the_error_channel() {
     // types as `numquam` (the `thrown` variant is uninhabited) and the
     // dedicated `trap_error_channel_empty` warning fires instead of an
     // inference error.
-    let result = test_support::analyze_source(concat!(
+    let result = test_support::analyze_source_la(concat!(
         "functio f() → numerus {\n    redde 42\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));

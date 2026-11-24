@@ -2,12 +2,12 @@
 //! need item 6): `t.summa(axis 1, axis 2)` removes every named axis in
 //! one grouped reduction, with each axis numbered in the source tensor.
 
-use crate::test_support::{analyze_ok, entry_local_tys};
+use crate::test_support::{analyze_ok_la, entry_local_tys};
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
 
 /// Shape of the last `incipit` local, which must be a literal-extent `tf32`.
 fn result_shape(source: &str) -> Vec<i64> {
-    let unit = analyze_ok(source);
+    let unit = analyze_ok_la(source);
     let ty = *entry_local_tys(&unit).last().expect("result local");
     let Type::Tensor(element, shape) = unit.types.get(ty) else {
         panic!("expected a tensor result, got {:?}", unit.types.get(ty));
@@ -33,7 +33,7 @@ fn result_shape(source: &str) -> Vec<i64> {
 
 #[test]
 fn axis_reduction_return_reports_only_the_refusal() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 functio refused(tensor<f32, [2, 3]> t, numerus n) → tensor<f32, [2]> {
     redde t.summa(axis n)
@@ -60,7 +60,7 @@ functio refused(tensor<f32, [2, 3]> t, numerus n) → tensor<f32, [2]> {
 
 #[test]
 fn ordinary_return_mismatch_is_not_hidden_by_axis_reduction_refusal_handling() {
-    let result = crate::test_support::analyze_source(
+    let result = crate::test_support::analyze_source_la(
         r#"
 functio mismatched(numerus n) → tensor<f32, [2]> {
     redde n

@@ -3,7 +3,7 @@ use super::kernel_eligibility::{
     EligibilityReason, EligibilityStatus, FunctionEligibility, KernelEligibilityReport, infer,
     scalar_f32_helpers,
 };
-use crate::test_support::{AnalyzedFixture, analyze_ok, analyze_source};
+use crate::test_support::{AnalyzedFixture, analyze_ok_la, analyze_source_la};
 use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
 
 fn report(fixture: &AnalyzedFixture) -> KernelEligibilityReport {
@@ -126,7 +126,7 @@ fn scalar_helper_dependency_closure_work_is_linear_on_a_large_rejected_chain() {
 
 #[test]
 fn kernel_eligibility_direct_two_hop_and_unused_helpers() {
-    let fixture = analyze_ok(
+    let fixture = analyze_ok_la(
         r"
 functio leaf(f32 x) → f32 { redde x * x }
 functio middle(f32 x) → f32 { redde leaf(x) }
@@ -152,7 +152,7 @@ functio unused(f32 x) → f32 { redde -x }
 
 #[test]
 fn kernel_eligibility_host_effect_propagates_two_hops() {
-    let fixture = analyze_ok(
+    let fixture = analyze_ok_la(
         r"
 functio noisy(f32 x) → f32 { scribe x redde x }
 functio middle(f32 x) → f32 { redde noisy(x) }
@@ -180,7 +180,7 @@ functio clean(f32 x) → f32 { redde x }
 
 #[test]
 fn kernel_eligibility_refuses_self_and_mutual_recursion() {
-    let fixture = analyze_ok(
+    let fixture = analyze_ok_la(
         r"
 functio recur(f32 x) → f32 { redde recur(x) }
 functio a(f32 x) → f32 { redde b(x) }
@@ -204,7 +204,7 @@ functio wrapper(f32 x) → f32 { redde a(x) }
 
 #[test]
 fn kernel_eligibility_unknown_call_and_missing_body_fail_closed() {
-    let mut fixture = analyze_ok(
+    let mut fixture = analyze_ok_la(
         r"
 functio leaf(f32 x) → f32 { redde x }
 functio caller(f32 x) → f32 { redde leaf(x) }
@@ -250,7 +250,7 @@ functio caller(f32 x) → f32 { redde leaf(x) }
 
 #[test]
 fn kernel_eligibility_generic_and_non_f32_cells_remain_unproven() {
-    let fixture = analyze_ok(
+    let fixture = analyze_ok_la(
         r"
 functio generic<T>(f32 x) → f32 { redde x }
 functio integer(u8 x) → u8 { redde x }
@@ -268,7 +268,7 @@ functio integer(u8 x) → u8 { redde x }
 
 #[test]
 fn kernel_eligibility_preserves_roles_types_and_local_stores() {
-    let fixture = analyze_ok(
+    let fixture = analyze_ok_la(
         r"
 functio square(f32 x) → f32 {
     sit f32 stored ← x * x
@@ -290,7 +290,7 @@ functio square(f32 x) → f32 {
 
 #[test]
 fn kernel_eligibility_shared_admission_keeps_host_helper_role() {
-    let fixture = analyze_source(
+    let fixture = analyze_source_la(
         r"
 functio helper(f32 x) → f32 { redde x * x }
 @ nucleum
@@ -314,7 +314,7 @@ functio host(f32 x) → f32 { redde helper(x) }
 
 #[test]
 fn kernel_eligibility_methods_have_inventory_without_receiver_proof() {
-    let fixture = analyze_ok(
+    let fixture = analyze_ok_la(
         r"
 genus Holder {
     sit textus value
@@ -354,10 +354,10 @@ fn kernel_eligibility_retained_facts_are_mode_independent() {
     let source = "functio leaf(f32 x) → f32 { redde x * x }
 functio generic<T>(f32 x) → f32 { redde x }";
     let explicit =
-        crate::test_support::analyze_source_with_config(source, crate::PassConfig::base());
+        crate::test_support::analyze_source_with_config_la(source, crate::PassConfig::base());
     let mut config = crate::PassConfig::base();
     config.infer_kernel_helpers = true;
-    let eligible = crate::test_support::analyze_source_with_config(source, config);
+    let eligible = crate::test_support::analyze_source_with_config_la(source, config);
     assert!(explicit.success());
     assert!(eligible.success());
     assert_eq!(explicit.kernel_eligibility, eligible.kernel_eligibility);
@@ -374,7 +374,7 @@ functio generic<T>(f32 x) → f32 { redde x }";
 
 #[test]
 fn kernel_eligibility_unknown_direct_edge_is_retained() {
-    let mut fixture = analyze_ok("functio leaf(f32 x) → f32 { redde x }");
+    let mut fixture = analyze_ok_la("functio leaf(f32 x) → f32 { redde x }");
     let HirItemKind::Function(function) =
         &mut fixture.result.hir.as_mut().expect("hir").items[0].kind
     else {
@@ -423,7 +423,7 @@ functio caller(f32 x) → f32 { redde leaf(x) }";
         "parameter_default",
         "callee_expression",
     ] {
-        let mut fixture = analyze_ok(source);
+        let mut fixture = analyze_ok_la(source);
         let hir = fixture.result.hir.as_mut().expect("hir");
         let leaf = hir.items[0].def_id;
         let HirItemKind::Function(function) = &mut hir.items[1].kind else {
@@ -494,7 +494,7 @@ functio caller(f32 x) → f32 { redde leaf(x) }";
 
 #[test]
 fn kernel_eligibility_synthetic_definition_has_no_inherited_proof() {
-    let mut fixture = analyze_ok("functio leaf(f32 x) → f32 { redde x }");
+    let mut fixture = analyze_ok_la("functio leaf(f32 x) → f32 { redde x }");
     let mut facts = fixture.kernel_eligibility.clone();
     let hir = fixture.result.hir.as_mut().expect("hir");
     let mut synthetic = hir.items[0].clone();

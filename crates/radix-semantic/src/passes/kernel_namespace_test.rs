@@ -8,7 +8,7 @@ use crate::{SemanticError, SemanticErrorKind};
 use radix_parser;
 
 fn parse_program(source: &str) -> (radix_syntax::Program, radix_lexer::Interner) {
-    let lex = radix_lexer::lex(source);
+    let lex = crate::test_support::lex_latin(source);
     let parse = radix_parser::parse(lex);
     let interner = parse.interner;
     let program = parse.program.expect("parse");

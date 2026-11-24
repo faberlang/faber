@@ -36,12 +36,12 @@ const NEW: &str = "varia Punctum p ← Punctum { x = 1, y = 2, w = 3, xs = [] }"
 
 #[test]
 fn constant_field_is_set_by_construction() {
-    test_support::assert_accepts(&point(&format!("incipit {{\n    {NEW}\n    nota p.x\n}}")));
+    test_support::assert_accepts_la(&point(&format!("incipit {{\n    {NEW}\n    nota p.x\n}}")));
 }
 
 #[test]
 fn constant_field_reassignment_is_rejected() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         &point(&format!("incipit {{\n    {NEW}\n    p.x ← 5\n}}")),
         &[
             DiagnosticArg::new("issue", "assignment_to_fixum_field"),
@@ -52,14 +52,14 @@ fn constant_field_reassignment_is_rejected() {
 
 #[test]
 fn place_write_through_constant_field_is_rejected_like_the_binding_form() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         &point(&format!("incipit {{\n    {NEW}\n    p.xs[0] ← 5\n}}")),
         &[
             DiagnosticArg::new("issue", "assignment_to_fixum_field"),
             DiagnosticArg::new("field", "xs"),
         ],
     );
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         concat!(
             "genus Intus {\n    varia numerus y\n}\n\n",
             "genus Foris {\n    sit Intus intus\n}\n\n",
@@ -74,7 +74,7 @@ fn place_write_through_constant_field_is_rejected_like_the_binding_form() {
 
 #[test]
 fn mutable_fields_stay_writable() {
-    test_support::assert_accepts(&point(&format!(
+    test_support::assert_accepts_la(&point(&format!(
         "incipit {{\n    {NEW}\n    p.y ← 5\n    p.w ← 6\n    nota p.y\n}}"
     )));
 }
@@ -82,7 +82,7 @@ fn mutable_fields_stay_writable() {
 #[test]
 fn constant_list_field_contents_may_change() {
     // Shallow like the binding form (mutability-engine D-1).
-    test_support::assert_accepts(&point(&format!(
+    test_support::assert_accepts_la(&point(&format!(
         "incipit {{\n    {NEW}\n    p.xs.appende(3)\n    nota p.xs\n}}"
     )));
 }
@@ -97,12 +97,12 @@ fn function(circulus: &str, quadratum: &str) -> String {
 
 #[test]
 fn union_write_with_every_member_mutable_is_accepted() {
-    test_support::assert_accepts(&function("varia ", "varia "));
+    test_support::assert_accepts_la(&function("varia ", "varia "));
 }
 
 #[test]
 fn union_write_names_the_member_that_is_not_mutable() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         &function("varia ", "sit "),
         &[
             DiagnosticArg::new("issue", "union_member_not_varia"),
@@ -150,7 +150,7 @@ fn imported_point_interface() -> crate::file_interface::FileInterface {
 fn analyze_importer(body: &str) -> crate::test_support::AnalyzedFixture {
     use crate::passes::visibility_annotation::VisibilityTier;
     use std::collections::BTreeMap;
-    test_support::analyze_source_with_import_contract(
+    test_support::analyze_source_with_import_contract_la(
         &format!(
             "importa ex \"./forma\" forma\n\nincipit {{\n    varia forma.Punctum p ← forma.Punctum {{ x = 1, y = 2 }}\n{body}\n}}"
         ),

@@ -1,7 +1,7 @@
 //! `÷` true division (d11-6 ruling 15) and cross-family comparison
 //! (ruling 22) typecheck probes.
 
-use crate::test_support::assert_accepts;
+use crate::test_support::assert_accepts_la;
 
 #[test]
 fn cross_family_comparison_is_accepted() {
@@ -14,7 +14,7 @@ fn cross_family_comparison_is_accepted() {
         ("f64", "d64"),
     ] {
         for glyph in ["≺", "≻", "≤", "≥", "≅", "≇", "≈", "≉"] {
-            assert_accepts(&format!(
+            assert_accepts_la(&format!(
                 "functio p({lhs} a, {rhs} b) → bivalens {{ redde a {glyph} b }}"
             ));
         }

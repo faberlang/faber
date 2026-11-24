@@ -11,7 +11,7 @@ use radix_diagnostics::DiagnosticArg;
 
 #[test]
 fn radix_kind_on_float_is_rejected_by_part() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         "functio f(fractus x) → textus { redde x ¶ \"x\" }",
         &[
             DiagnosticArg::new("issue", "format_spec_part_invalid"),
@@ -22,7 +22,7 @@ fn radix_kind_on_float_is_rejected_by_part() {
 
 #[test]
 fn sign_on_text_is_rejected_by_part() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         "functio f(textus s) → textus { redde s ¶ \"+5\" }",
         &[
             DiagnosticArg::new("issue", "format_spec_part_invalid"),
@@ -33,7 +33,7 @@ fn sign_on_text_is_rejected_by_part() {
 
 #[test]
 fn precision_with_radix_kind_is_rejected() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         "functio f(numerus n) → textus { redde n ¶ \".2x\" }",
         &[
             DiagnosticArg::new("issue", "format_spec_part_invalid"),
@@ -46,7 +46,7 @@ fn precision_with_radix_kind_is_rejected() {
 fn decimal_rejects_every_kind_by_part() {
     for kind in ["x", "b", "o"] {
         let source = format!("functio f(d64 d) → textus {{ redde d ¶ \"{kind}\" }}");
-        test_support::assert_rejects_with_args(
+        test_support::assert_rejects_with_args_la(
             &source,
             &[
                 DiagnosticArg::new("issue", "format_spec_part_invalid"),
@@ -58,7 +58,7 @@ fn decimal_rejects_every_kind_by_part() {
 
 #[test]
 fn decimal_zero_and_align_do_not_combine() {
-    test_support::assert_rejects_with_args(
+    test_support::assert_rejects_with_args_la(
         "functio f(d64 d) → textus { redde d ¶ \"<05\" }",
         &[
             DiagnosticArg::new("issue", "format_spec_part_invalid"),

@@ -9,7 +9,9 @@
 //! regression keeps its English surface to exercise pre-scan intrinsic effect classification.
 
 use crate::locale::LocalePack;
-use crate::test_support::{analyze_source, analyze_source_with_config, assert_rejects_with_issue};
+use crate::test_support::{
+    analyze_source_la, analyze_source_with_config, assert_rejects_with_issue_la,
+};
 use radix_target::Target;
 
 const NEEDS_HANDLER: &str = "failable_call_requires_handler";
@@ -51,12 +53,12 @@ fn final_at_needs_handler_in_en(source: &str) {
 }
 
 fn accepted(source: &str) {
-    let result = analyze_source(source);
+    let result = analyze_source_la(source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
 
 fn rejected(source: &str) {
-    assert_rejects_with_issue(source, NEEDS_HANDLER);
+    assert_rejects_with_issue_la(source, NEEDS_HANDLER);
 }
 
 /// A function over `params` whose body is `body`, returning the counter `n`.

@@ -4,7 +4,7 @@ use crate::test_support;
 use radix_hir::{HirExpressionKind, HirItemKind, HirLiteral, HirStatementKind};
 
 fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
-    crate::test_support::analyze_ok(source)
+    crate::test_support::analyze_ok_la(source)
 }
 
 fn returned_expr_kind(source: &str) -> HirExpressionKind {
@@ -204,7 +204,7 @@ functio second(iuncta<gx: f32, gw: numerus> pair) → numerus {
 
 #[test]
 fn tuple_label_destructuring_mixed_pattern_stays_rejected() {
-    let result = test_support::analyze_source(
+    let result = test_support::analyze_source_la(
         r"
 functio bad(iuncta<gx: f32, gw: numerus> pair) → f32 {
     sit [gx, {gw}] ← pair

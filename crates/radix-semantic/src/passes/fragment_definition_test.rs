@@ -12,8 +12,8 @@ use radix_target::Target;
 const ISSUE_EFFECT: &str = "nucleum_fragment_effect";
 const ISSUE_CONTEXT: &str = "nucleum_fragment_context";
 
-fn analyze_source(source: &str) -> crate::SemanticResult {
-    let lex = radix_lexer::lex(source);
+fn analyze_source_la(source: &str) -> crate::SemanticResult {
+    let lex = crate::test_support::lex_latin(source);
     let mut parse = radix_parser::parse(lex);
     let program = parse.program.expect("parse");
     let config = PassConfig::for_target(Target::MirWgsl);
@@ -21,7 +21,7 @@ fn analyze_source(source: &str) -> crate::SemanticResult {
 }
 
 fn check_source(source: &str) -> FragmentDefinitionReport {
-    let lex = radix_lexer::lex(source);
+    let lex = crate::test_support::lex_latin(source);
     let mut parse = radix_parser::parse(lex);
     let program = parse.program.expect("parse");
     let config = PassConfig::for_target(Target::MirWgsl);
@@ -276,7 +276,7 @@ functio helper(numerus x) fiunt → numerus {
 
 #[test]
 fn analyze_registers_definition_effect() {
-    let result = analyze_source(
+    let result = analyze_source_la(
         r"
 @ nucleum fragment
 functio helper(numerus x) → numerus {

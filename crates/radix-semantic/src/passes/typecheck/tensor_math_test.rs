@@ -13,7 +13,7 @@ const ISSUE_FLOAT_ELEMENT: &str = "tensor_math_float_element_required";
 const ISSUE_NOT_LIFTED: &str = "tensor_function_not_lifted";
 
 fn accepts(source: &str) {
-    let result = crate::test_support::analyze_source(source);
+    let result = crate::test_support::analyze_source_la(source);
     assert!(
         result.is_ok(),
         "expected typecheck ok: {:?}",
@@ -22,7 +22,7 @@ fn accepts(source: &str) {
 }
 
 fn errors_of(source: &str) -> Vec<Vec<DiagnosticArg>> {
-    crate::test_support::analyze_source(source)
+    crate::test_support::analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|d| d.is_error())

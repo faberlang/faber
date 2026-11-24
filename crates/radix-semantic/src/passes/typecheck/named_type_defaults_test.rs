@@ -4,7 +4,7 @@ use crate::test_support;
 
 #[test]
 fn zero_argument_named_types_apply_trailing_defaults() {
-    test_support::assert_accepts(
+    test_support::assert_accepts_la(
         r#"typus Alias<T = textus> = T
 
 genus Box<T = textus> {
