@@ -1,3 +1,6 @@
+import os
+import shutil
+import tempfile
 import unittest
 
 import compare
@@ -50,6 +53,38 @@ class CompareSectionsTest(unittest.TestCase):
             "want": "snapshot-zero\\n",
             "got": "Snapshot-zero\\n",
         })
+
+
+class WasmLegStageTest(unittest.TestCase):
+    """The wasm leg reports a refusal as stage 'build' and a successful build
+    without a host as 'built-no-host', so 'build' always means a refusal."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="compare-test-wasm-")
+        self.pkg = os.path.join(self.tmp, "pkg")
+        os.makedirs(self.pkg)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def stub_faber(self, body):
+        path = os.path.join(self.tmp, "faber-stub")
+        with open(path, "w", encoding="utf-8") as h:
+            h.write("#!/bin/sh\n%s\n" % body)
+        os.chmod(path, 0o755)
+        return path
+
+    def test_build_refusal_reports_stage_build(self):
+        faber = self.stub_faber("echo 'error: d64 formatting' >&2\nexit 1")
+        stage, _, msg, _, _ = compare.execute(faber, "wasm", self.pkg, self.tmp, 60)
+        self.assertEqual(stage, "build")
+        self.assertIn("d64 formatting", msg)
+
+    def test_successful_build_without_host_reports_built_no_host(self):
+        faber = self.stub_faber("exit 0")
+        stage, _, msg, _, _ = compare.execute(faber, "wasm", self.pkg, self.tmp, 60)
+        self.assertEqual(stage, "built-no-host")
+        self.assertIn("no host", msg)
 
 
 if __name__ == "__main__":

@@ -113,7 +113,9 @@ def make_copy(tmp, ticks, device=False):
 
 def execute(faber, target, d, tmp, timeout, threads=None):
     """Build and run one target. Returns (stage, stdout, message, build_s, run_s); stage is
-    'ok', 'unsupported', 'build' or 'run'."""
+    'ok', 'unsupported', 'build', 'built-no-host' or 'run'. A wasm build that succeeds
+    reports 'built-no-host' (no host here runs the module), so 'build' always means a
+    refusal."""
     out = os.path.join(tmp, "out")
     single = os.path.join(d, "src", "main.fab")
     if target.startswith("device-"):
@@ -155,7 +157,7 @@ def execute(faber, target, d, tmp, timeout, threads=None):
         rc, so, se, tb = sh([faber, "build", "-t", "wasm", "-o", out, d], tmp, timeout)
         if rc != 0:
             return ("build", "", first_error(se), tb, 0.0)
-        return ("build", "", "built; no host here runs the module (not yet wired)", tb, 0.0)
+        return ("built-no-host", "", "built; no host here runs the module (not yet wired)", tb, 0.0)
     return ("unsupported", "", "unknown target", 0.0, 0.0)
 
 
