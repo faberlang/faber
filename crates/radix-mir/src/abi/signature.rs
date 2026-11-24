@@ -2279,11 +2279,12 @@ impl MirKernelSignature {
                 "grid reduction return requires read-only input parameters",
             ));
         }
+        // EDGE: the payload of an optional result comes from the result layout, the one place
+        // that decides which scalars a kernel result may carry, rather than from a local
+        // nullable unwrap. A payload the kernel ABI does not admit is refused there by name.
         let result_value_ty = if thread.group.is_none() {
-            validation
-                .types
-                .nullable_inner(function.return_ty.semantic_id())
-                .map_or(function.return_ty, MirType::semantic)
+            crate::abi::MirKernelResultLayout::for_grid_reduce(function, validation)?
+                .map_or(function.return_ty, |layout| layout.value_ty)
         } else {
             function.return_ty
         };

@@ -2864,6 +2864,52 @@ fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
 }
 
 #[test]
+fn an_optional_non_scalar_grid_result_is_refused_by_name() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let none = types.primitive(Primitive::Nihil);
+    let bucket = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![bucket]));
+    let tensor_ty = types.intern(Type::Tensor(f32_ty, shape));
+    let optional = types.intern(Type::Union(vec![tensor_ty, none]));
+    let source = MirType::semantic(f32_ty);
+    let buckets = MirType::semantic(tensor_ty);
+    let validation = MirValidationContext::new(&types);
+    let mut function = scalar_kernel_function(source);
+    function.return_ty = MirType::semantic(optional);
+    function.blocks[0].statements.push(MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::FilumReduce(crate::MirFilumReduceOp {
+                    op: crate::MirReduceOp::Max,
+                    form: crate::MirFilumForm::Grid,
+                    filum_binder: None,
+                    term_binder: MirLocalId(1),
+                    term_binder_name: None,
+                    coordinates: Vec::new(),
+                    lane_width: 256,
+                    term_body: Vec::new(),
+                    term_captures: None,
+                    term_result: MirLocalId(1),
+                    term_ty: source,
+                    group: None,
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                return_ty: buckets,
+            },
+        },
+        span: Span::default(),
+    });
+    function.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(1)))));
+    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect_err("an optional tensor result has no whole-grid reduction cell");
+
+    assert_eq!(error.issue, "mir_optional_result_not_scalar");
+}
+
+#[test]
 fn a_body_without_a_grid_reduction_has_no_kernel_result_layout() {
     let mut types = TypeTable::new();
     let value = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
