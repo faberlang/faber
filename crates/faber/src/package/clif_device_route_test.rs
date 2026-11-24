@@ -76,6 +76,7 @@ fn jit_device_stats_report_image_entry_sources() {
         kir_not_yet: Vec::new(),
         kir_stage_launches: 0,
         old_path: Vec::new(),
+        stream: Default::default(),
     };
     let phases = JitBuildPhases {
         image_entry_sources: [("k17".to_owned(), "integra".to_owned())]

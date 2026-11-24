@@ -48,6 +48,7 @@ fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
         partitions: None,
         safe: false,
         deterministic: false,
+        stream_chunk_bytes: None,
         stats: false,
         stats_file: None,
         shuffle_seed: None,
@@ -618,6 +619,100 @@ fn run_threads_clap_accepts_positive_and_rejects_zero() {
     assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
 }
 
+#[test]
+fn run_stream_chunk_bytes_clap_accepts_the_flag_and_defaults_to_absent() {
+    let parsed = <crate::cli::Cli as clap::Parser>::try_parse_from([
+        "faber",
+        "run",
+        "x.fab",
+        "--stream-chunk-bytes",
+        "4096",
+    ])
+    .expect("parse --stream-chunk-bytes 4096");
+    let Some(crate::cli::Command::Run(args)) = parsed.command else {
+        panic!("expected run subcommand");
+    };
+    assert_eq!(args.stream_chunk_bytes, Some(4096));
+
+    let parsed = <crate::cli::Cli as clap::Parser>::try_parse_from(["faber", "run", "x.fab"])
+        .expect("parse without stream chunk flag");
+    let Some(crate::cli::Command::Run(args)) = parsed.command else {
+        panic!("expected run subcommand");
+    };
+    assert_eq!(args.stream_chunk_bytes, None);
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn configured_faulting_lane_kernel_records_the_stream_fallback_id() {
+    let package = temp_dir("stream-fault-fallback");
+    std::fs::create_dir(package.join("src")).expect("create package source directory");
+    std::fs::write(
+        package.join("faber.toml"),
+        "[package]\nname = \"stream-fault-fallback\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write package manifest");
+    std::fs::write(
+        package.join("src/main.fab"),
+        r#"@ public
+kernel faulting(tensor<f32, [8]> src, mut tensor<f32, [8]> dst) → void ⇥ string {
+    for from src at [i] thread lane let v {
+        if v ≺ 0.0 { throw "negative lane" }
+        dst[[i]] ← v
+    }
+}
+
+main {
+    let tensor<f32, [8]> src ← tf32[8] {}
+    mut tensor<f32, [8]> dst ← tf32[8] {}
+    faulting(src, mut dst)
+}
+"#,
+    )
+    .expect("write fault-declaring lane kernel");
+    let package_path: &Path = &package;
+    let mut args = run_args(package_path.to_path_buf(), Some(DeviceChoice::Cpu));
+    args.stream_chunk_bytes = Some(4);
+    let (selection, workers) =
+        resolve_route_options(&args, package_path).expect("CPU route options");
+    let chunk = package::resolve_stream_chunk_bytes(args.stream_chunk_bytes, package_path)
+        .expect("CLI streaming limit")
+        .expect("streaming configured");
+    let (config, _) = script_package_config(
+        package_path,
+        args.locale.as_deref(),
+        args.diagnostics_locale.as_deref(),
+        args.device_mode.to_compiler(),
+        KernelSwitches {
+            safe: args.safe,
+            deterministic: args.deterministic,
+            stream_chunk_bytes: Some(chunk),
+        },
+    )
+    .expect("command package configuration");
+    let mut registry = package::mir::cpu_device_registry(workers);
+    let mut host = radix_mir_values::BufferHost::default();
+    let run = package::mir::run_package_on_device_session_shaped(
+        &config,
+        package_path,
+        selection,
+        &mut registry,
+        &mut host,
+        false,
+        cpu_device_shape(&args, workers),
+    )
+    .unwrap_or_else(|failure| panic!("configured device run failed: {:?}", failure.diagnostics));
+    assert!(
+        run.device
+            .stream
+            .fallbacks
+            .iter()
+            .any(|fallback| fallback.reason == "fault_record"),
+        "the configured throwing lane kernel has a stream fallback: {:?}",
+        run.device.stream.fallbacks
+    );
+}
+
 #[cfg(all(feature = "device-runtime", target_os = "macos"))]
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
@@ -1005,6 +1100,7 @@ fn the_safe_flag_lowers_kernels_to_the_default_tier() {
         KernelSwitches {
             safe: false,
             deterministic: false,
+            stream_chunk_bytes: None,
         },
     )
     .expect("config")
@@ -1018,6 +1114,7 @@ fn the_safe_flag_lowers_kernels_to_the_default_tier() {
         KernelSwitches {
             safe: true,
             deterministic: false,
+            stream_chunk_bytes: None,
         },
     )
     .expect("config")
@@ -1036,6 +1133,7 @@ fn the_manifest_device_safe_key_lowers_kernels_to_the_default_tier() {
         KernelSwitches {
             safe: false,
             deterministic: false,
+            stream_chunk_bytes: None,
         },
     )
     .expect("config")
@@ -1051,6 +1149,7 @@ fn the_manifest_device_safe_key_lowers_kernels_to_the_default_tier() {
         KernelSwitches {
             safe: false,
             deterministic: false,
+            stream_chunk_bytes: None,
         },
     )
     .expect("config")
@@ -1070,6 +1169,7 @@ fn the_safe_flag_can_only_lower_a_tier_never_raise_one() {
         KernelSwitches {
             safe: true,
             deterministic: false,
+            stream_chunk_bytes: None,
         },
     )
     .expect("config")
@@ -1083,6 +1183,7 @@ fn the_deterministic_flag_and_manifest_key_make_kernels_deterministic() {
     let switches = |deterministic| KernelSwitches {
         safe: false,
         deterministic,
+        stream_chunk_bytes: None,
     };
     let config = |dir: &std::path::Path, deterministic| {
         script_package_config(
@@ -1143,6 +1244,7 @@ fn run_single_file_under(
         KernelSwitches {
             safe: false,
             deterministic: false,
+            stream_chunk_bytes: None,
         },
     )
     .expect("single-file config")
@@ -1527,6 +1629,7 @@ fn device_mode_source_run_config_retains_selected_policy() {
                 KernelSwitches {
                     safe: false,
                     deterministic: false,
+                    stream_chunk_bytes: None,
                 },
             )
             .expect("source config")

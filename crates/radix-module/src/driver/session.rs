@@ -213,6 +213,9 @@ pub struct Config {
     /// variable sets it.
     pub deterministic_kernels: bool,
 
+    /// Configured maximum backing size for chunked device streaming; absent means disabled.
+    pub stream_chunk_bytes: Option<std::num::NonZeroU64>,
+
     /// Explicit kernel-head normalization for the Faber re-emit: every
     /// function carrying the kernel marker re-emits the keyword declaration
     /// head (`kernel name(..) [mode] ..`) rather than preserving the authored declaration head.
@@ -282,6 +285,7 @@ impl Default for Config {
             kernel_complexity_budget: None,
             deny_kernel_tiers: false,
             deterministic_kernels: false,
+            stream_chunk_bytes: None,
             normalize_kernel_heads: false,
             keep_authored_constants: false,
             preserve_imported_param_access_markers: true,

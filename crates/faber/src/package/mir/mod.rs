@@ -874,6 +874,7 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_values::Host + ?Sized>(
         trace_kernels: false,
         device,
         deterministic_kernels: false,
+        stream_chunk_bytes: None,
         min_budget_bytes,
         partition_count,
     };
@@ -893,6 +894,7 @@ fn run_package_with_admitted_session<H: radix_mir_values::Host + ?Sized>(
     collect_stats: bool,
 ) -> Result<DeviceSessionRun, DeviceSessionFailure> {
     admitted.deterministic_kernels = config.deterministic_kernels;
+    admitted.stream_chunk_bytes = config.stream_chunk_bytes;
     let receipt = admitted.receipt.clone();
     // WHY: taken here, before the preparation call, so the closure can read
     // the analysis/lowering time before any device work starts.
@@ -1021,6 +1023,7 @@ pub fn run_package_on_gpu_session_if_kernels<
                 collect_stats,
                 prepare_ns,
                 preparation_timing,
+                config.stream_chunk_bytes,
             ))
         },
     );
@@ -1064,8 +1067,10 @@ fn run_declared_kernels_on_device_session<H: radix_mir_values::Host + ?Sized>(
     collect_stats: bool,
     prepare_ns: u64,
     preparation_timing: radix::program::mir::MirPreparationTiming,
+    stream_chunk_bytes: Option<std::num::NonZeroU64>,
 ) -> Result<Option<DeviceSessionRun>, DeviceSessionFailure> {
-    let admitted = admit_device_session(input, selection, registry, shape)?;
+    let mut admitted = admit_device_session(input, selection, registry, shape)?;
+    admitted.stream_chunk_bytes = stream_chunk_bytes;
     let receipt = admitted.receipt.clone();
     run_admitted_device_session(
         input,
@@ -1113,6 +1118,8 @@ pub(crate) struct AdmittedDeviceSession {
     /// or `[device] deterministic = true`): bit-reproducible on this target.
     /// Off, they are checked within the tolerance bound.
     pub(crate) deterministic_kernels: bool,
+    /// Configured stream backing limit; `None` keeps streaming admission off.
+    stream_chunk_bytes: Option<std::num::NonZeroU64>,
 }
 
 #[cfg(all(feature = "run", feature = "device-runtime"))]
@@ -1202,6 +1209,7 @@ pub(crate) fn open_device_session(
         trace_kernels: false,
         device,
         deterministic_kernels: false,
+        stream_chunk_bytes: None,
         min_budget_bytes,
         partition_count,
     })
@@ -1315,7 +1323,7 @@ impl DeviceRunPhases {
             kir_not_yet: kir_not_yet(&self.dispatcher),
             kir_stage_launches: self.dispatcher.kir_stage_launches,
             old_path: old_path(&self.dispatcher),
-            stream: StreamReceipt::default(),
+            stream: self.dispatcher.stream.clone(),
         }
     }
 }
@@ -1458,6 +1466,7 @@ pub(crate) fn session_dispatcher(
         backend,
         device,
         deterministic_kernels,
+        stream_chunk_bytes,
         min_budget_bytes,
         partition_count,
         ..
@@ -1838,6 +1847,9 @@ on the CPU device",
             .collect(),
     );
     dispatcher.borrow_mut().set_scalars_by_buffer(pointer_abi);
+    dispatcher
+        .borrow_mut()
+        .set_streaming(stream_chunk_bytes, partition_count);
     dispatcher.borrow_mut().set_extents(extents);
     dispatcher
         .borrow_mut()
@@ -2348,6 +2360,7 @@ pub fn run_package_on_cpu_device_session<H: radix_mir_values::Host + ?Sized>(
                 collect_stats,
                 prepare_ns,
                 preparation_timing,
+                config.stream_chunk_bytes,
             ))
         },
     );

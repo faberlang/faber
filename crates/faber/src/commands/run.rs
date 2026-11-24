@@ -115,7 +115,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
     }
     // Resolve and validate the package's transfer policy at the CLI boundary. Dispatch still uses
     // its existing path; the resolved value is the configuration building block for streaming.
-    let _stream_chunk_bytes =
+    let stream_chunk_bytes =
         match package::resolve_stream_chunk_bytes(args.stream_chunk_bytes, &input_path) {
             Ok(bytes) => bytes,
             Err(diagnostic) => {
@@ -350,6 +350,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             KernelSwitches {
                 safe: args.safe,
                 deterministic: args.deterministic,
+                stream_chunk_bytes,
             },
             selection,
             cpu_device_shape(&args, workers),
@@ -396,6 +397,10 @@ fn default_engine_route(
     diagnostic_mode: radix::services::DiagnosticMode,
 ) -> Option<faber_cli::engine_route::HostFallback> {
     use faber_cli::engine_route::HostFallback;
+    let stream_chunk_bytes =
+        package::resolve_stream_chunk_bytes(args.stream_chunk_bytes, input_path)
+            .ok()
+            .flatten();
     // Route-resolution failures stay with the interpreter path so its normal reporting owns them.
     let Ok((selection, workers)) = resolve_route_options(args, input_path) else {
         return None;
@@ -427,6 +432,7 @@ fn default_engine_route(
             KernelSwitches {
                 safe: args.safe,
                 deterministic: args.deterministic,
+                stream_chunk_bytes,
             },
         ) {
             Ok(pair) => pair,
@@ -1191,12 +1197,13 @@ fn runner_package_config(
     )
 }
 
-/// The kernel switches of `faber run`: `--safe` and `--deterministic`, each
-/// also set by its `[device]` key in the package's `faber.toml`.
+/// The kernel switches of `faber run`: `--safe`, `--deterministic` and the optional streaming
+/// chunk size, each also resolved against its `[device]` package setting.
 #[derive(Debug, Clone, Copy)]
 struct KernelSwitches {
     safe: bool,
     deterministic: bool,
+    stream_chunk_bytes: Option<std::num::NonZeroU64>,
 }
 
 impl KernelSwitches {
@@ -1206,6 +1213,8 @@ impl KernelSwitches {
         config: radix::module::driver::Config,
         input: &Path,
     ) -> radix::module::driver::Config {
+        let mut config = config;
+        config.stream_chunk_bytes = self.stream_chunk_bytes;
         let config = if package::resolve_safe_kernels(self.safe, input) {
             config.with_safe_kernels()
         } else {
