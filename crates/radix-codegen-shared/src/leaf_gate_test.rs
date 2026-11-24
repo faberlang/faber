@@ -124,6 +124,36 @@ fn typescript_tcp_client_aliases_pass_the_same_route_guard() {
 }
 
 #[test]
+fn typescript_refuses_undeclared_families_by_name() {
+    let mut interner = Interner::new();
+    for (route, leaf) in [
+        ("http:get", Leaf::Http),
+        ("machina:specimen", Leaf::Machine),
+    ] {
+        let module = ad_module(&mut interner, route);
+        let routes = routes_of(&module, &interner);
+        let error = reject_unsupported_leaf(&routes, Target::HirTypeScript)
+            .expect_err("families without a ts handler are refused");
+        assert_eq!(issue_of(&error), Some("leaf_unsupported_on_target_not_yet"));
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "leaf" && arg.value == leaf.as_str()),
+            "{route} must be refused as the {} family: {error:?}",
+            leaf.as_str()
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "route" && arg.value == route),
+            "{route} must be named in the refusal: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn typescript_names_server_route_refusals_and_admits_client_routes() {
     let mut interner = Interner::new();
     for route in [
