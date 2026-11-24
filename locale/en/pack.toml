@@ -706,6 +706,18 @@ help = "use the alias without accessing its source root until the alias's last u
 message = "Rust cannot keep contract alias `{local}` live while its source is accessed"
 help = "use the alias without accessing its source root until the alias's last use"
 
+[diagnostics.CODEGEN001.issues.rust_rebound_alias_param_source_unsupported_not_yet]
+message = "Rust cannot re-point rebound alias `{local}` because its class is rooted at a parameter"
+help = "bind the class from a local root, or avoid rebinding the alias"
+
+[diagnostics.CODEGEN001.issues.rust_rebound_alias_capture_unsupported_not_yet]
+message = "Rust cannot re-point rebound alias `{local}` because a closure captures its class"
+help = "avoid rebinding aliases whose class a closure captures"
+
+[diagnostics.CODEGEN001.issues.rust_rebound_alias_shared_borrow_unsupported_not_yet]
+message = "Rust cannot re-point rebound alias `{local}` because one statement also names `{other}`"
+help = "split the statement so each class member is named separately"
+
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
 help = "fix the lexer error first; parsing continues from clean tokens"

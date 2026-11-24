@@ -6037,6 +6037,18 @@ help = "ligamen utere sine radice eius adeunda, donec ultimum eius usum perfecer
 message = "Rust ligamen contractus `{local}` servare non potest dum radix eius aditur"
 help = "ligamen utere sine radice eius adeunda, donec ultimum eius usum perfeceris"
 
+[diagnostics.CODEGEN001.issues.rust_rebound_alias_param_source_unsupported_not_yet]
+message = "Rust ligamen religatum `{local}` reponere non potest quia classis eius in parametro radicatur"
+help = "classem e radice locali liga, aut ligamen religare vitare"
+
+[diagnostics.CODEGEN001.issues.rust_rebound_alias_capture_unsupported_not_yet]
+message = "Rust ligamen religatum `{local}` reponere non potest quia clausura classem eius capit"
+help = "ligamina religare vitare quorum classem clausura capit"
+
+[diagnostics.CODEGEN001.issues.rust_rebound_alias_shared_borrow_unsupported_not_yet]
+message = "Rust ligamen religatum `{local}` reponere non potest quia una sententia etiam `{other}` nominat"
+help = "sententiam divide ut membrum classis utrumque separatim nominetur"
+
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "native resource leases are not implemented for this target"
 help = "execute resource scopes with the runner or generated Rust"

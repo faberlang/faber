@@ -33,10 +33,14 @@
 # the diagnostic rows, and translated packs budget the absent translation.
 # 2026-11-24: +4 each for the two Rust projected/contract alias conflict rows
 # (message + help each); en/la carry them, translated packs budget the absent translation.
+# 2026-11-24: +28 each for the three rebound-alias refusal rows (message + help
+# each) and the en rows added after the last budget update (WARN021 and the
+# WebAssembly tensor-lift rows); en/la carry the refusals, translated packs
+# budget the absent translation.
 [budget]
-ar = 787
-hi = 788
-"th-TH" = 788
-vi = 789
-"zh-Hans" = 794
-"zh-Hant" = 796
+ar = 815
+hi = 816
+"th-TH" = 816
+vi = 817
+"zh-Hans" = 822
+"zh-Hant" = 824
