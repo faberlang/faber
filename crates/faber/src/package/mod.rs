@@ -84,6 +84,9 @@ mod go_recipe;
 mod host_factory;
 #[cfg(feature = "run")]
 mod host_run;
+#[cfg(all(test, feature = "run"))]
+#[path = "inference_metal_admission_test.rs"]
+mod inference_metal_admission_test;
 #[cfg(feature = "hir-rust")]
 mod library_link;
 mod locale;
