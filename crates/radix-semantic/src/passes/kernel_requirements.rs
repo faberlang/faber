@@ -3212,9 +3212,9 @@ impl BodyFacts<'_> {
     }
 
     /// Refine conjunctions known true, disjunctions known false, and negated
-    /// conditions, then ordering comparisons against bounded intervals. Other
-    /// truth/operator combinations leave the state unchanged; this does not model
-    /// short-circuit evaluation or prove reachability.
+    /// conditions, then ordering comparisons and in-range membership against
+    /// bounded intervals. Other truth/operator combinations leave the state
+    /// unchanged; this does not model short-circuit evaluation or prove reachability.
     fn refine_condition(&mut self, cond: &HirExpression, truth: bool) {
         match &cond.kind {
             HirExpressionKind::Binary(HirBinOp::And, lhs, rhs) if truth => {
@@ -3226,6 +3226,13 @@ impl BodyFacts<'_> {
                 self.refine_condition(rhs, false);
             }
             HirExpressionKind::Unary(HirUnOp::Not, inner) => self.refine_condition(inner, !truth),
+            HirExpressionKind::Binary(
+                op @ (HirBinOp::InRange | HirBinOp::NotInRange),
+                lhs,
+                rhs,
+            ) => {
+                self.refine_range_membership(*op, lhs, rhs, truth);
+            }
             HirExpressionKind::Binary(op, lhs, rhs) => {
                 self.refine_comparison(*op, lhs, rhs, truth);
             }
@@ -3261,6 +3268,45 @@ impl BodyFacts<'_> {
             }
             _ => {}
         }
+    }
+
+    /// Refine the path on the left of a range-membership test when the known
+    /// truth means that value lies in the range. A positive step only removes
+    /// values, so the endpoints still bound them; a complement is not one interval,
+    /// and a non-positive literal step gives no usable bound.
+    fn refine_range_membership(
+        &mut self,
+        op: HirBinOp,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+        truth: bool,
+    ) {
+        let HirExpressionKind::Intervallum {
+            start,
+            end,
+            step,
+            kind,
+        } = &rhs.kind
+        else {
+            return;
+        };
+        if step
+            .as_deref()
+            .and_then(crate::passes::const_int_value)
+            .is_some_and(|step| step <= 0)
+            || !matches!(
+                (op, truth),
+                (HirBinOp::InRange, true) | (HirBinOp::NotInRange, false)
+            )
+        {
+            return;
+        }
+        self.refine_comparison(HirBinOp::GtEq, lhs, start, true);
+        let upper_op = match kind {
+            radix_hir::HirRangeKind::Inclusive => HirBinOp::LtEq,
+            radix_hir::HirRangeKind::Exclusive => HirBinOp::Lt,
+        };
+        self.refine_comparison(upper_op, lhs, end, true);
     }
 
     /// The bounds a counted range gives its binder. A written step must be

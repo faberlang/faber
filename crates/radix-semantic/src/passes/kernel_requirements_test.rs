@@ -1119,6 +1119,17 @@ main {}
     }
 }
 
+/// Whether the fixture contains a diagnostic with this catalog identity.
+fn has_diagnostic_identity(
+    fixture: &crate::test_support::AnalyzedFixture,
+    code: &str,
+    issue: &str,
+) -> bool {
+    fixture.diagnostics.iter().any(|diagnostic| {
+        crate::semantic_spec(diagnostic.kind).code == code && diagnostic.issue() == Some(issue)
+    })
+}
+
 /// Named argument of the first diagnostic carrying `issue`.
 fn issue_arg<'a>(
     fixture: &'a crate::test_support::AnalyzedFixture,
@@ -2398,6 +2409,110 @@ main {}
         "a run-time step is not an unproven extent: {:?}",
         fixture.diagnostics
     );
+}
+
+#[test]
+fn range_membership_refines_kernel_integer_parameter_bounds() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn inclusive(int ji, int group_size) → i32 {
+    if group_size ∈ 1 … 4096 {
+        let i32 g ← (ji / group_size) ∧ 4095
+        return g
+    }
+    return 0
+}
+
+@ kernel
+@ public
+fn half_open(int ji, int group_size) → i32 {
+    if group_size ∈ 1 ‥ 4096 {
+        let i32 g ← (ji / group_size) ∧ 4095
+        return g
+    }
+    return 0
+}
+
+@ kernel
+@ public
+fn stepped(int ji, int group_size) → i32 {
+    if group_size ∈ 1 … 4096 step 2 {
+        let i32 g ← (ji / group_size) ∧ 4095
+        return g
+    }
+    return 0
+}
+
+@ kernel
+@ public
+fn not_in_else(int ji, int group_size) → i32 {
+    if group_size ∉ 1 … 4096 {
+        return 0
+    } else {
+        let i32 g ← (ji / group_size) ∧ 4095
+        return g
+    }
+    return 0
+}
+
+@ kernel
+@ public
+fn negated_else(int ji, int group_size) → i32 {
+    if not (group_size ∈ 1 … 4096) {
+        return 0
+    } else {
+        let i32 g ← (ji / group_size) ∧ 4095
+        return g
+    }
+    return 0
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    assert!(
+        !has_diagnostic_identity(&fixture, "SEM008", "nucleum_extent_unproven"),
+        "range membership must prove the guarded extent: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn range_membership_does_not_refine_values_outside_the_range() {
+    for source in [
+        r"
+@ kernel
+@ public
+fn unguarded(int ji, int group_size) → i32 {
+    let i32 g ← (ji / group_size) ∧ 4095
+    return g
+}
+main {}
+",
+        r"
+@ kernel
+@ public
+fn else_branch(int ji, int group_size) → i32 {
+    if group_size ∈ 1 … 4096 {
+        return 0
+    } else {
+        let i32 g ← (ji / group_size) ∧ 4095
+        return g
+    }
+    return 0
+}
+main {}
+",
+    ] {
+        let fixture = analyze_en(source);
+        assert!(
+            has_diagnostic_identity(&fixture, "SEM008", "nucleum_extent_unproven"),
+            "unguarded or out-of-range values must retain the unproven extent diagnostic: {:?}",
+            fixture.diagnostics
+        );
+    }
 }
 
 #[test]
