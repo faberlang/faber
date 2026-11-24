@@ -949,6 +949,181 @@ fn unit_parameter_crosses_a_function_value_call() {
     assert_eq!(cell, [crate::abi::TAG_INT, 7]);
 }
 
+/// A failable indirect call erases a unit parameter from its ABI signature and omits its
+/// argument, while its full-length parameter list keeps the carried arguments aligned. The
+/// success edge returns a value built from both carried arguments.
+#[test]
+fn unit_parameter_crosses_a_failable_function_value_call() {
+    let mut types = TypeTable::new();
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let param = |ty: MirType| radix_types::ParamType {
+        ty: ty.semantic_id(),
+        mode: radix_types::SemanticParamMode::Owned,
+        optional: false,
+        sponte: false,
+    };
+    let function_ty = MirType::semantic(types.function(radix_types::FuncSig {
+        type_params: Vec::new(),
+        params: vec![param(integer), param(unit), param(integer)],
+        ret: integer.semantic_id(),
+        err: Some(integer.semantic_id()),
+        is_async: false,
+        is_generator: false,
+    }));
+    let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(id)),
+            value: MirValue {
+                id: MirValueId(id),
+                kind: MirValueKind::Binary { op, lhs, rhs },
+                ty: integer,
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    let callee = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![
+            owned_param(0, integer),
+            owned_param(1, unit),
+            owned_param(2, integer),
+        ],
+        locals: vec![
+            integer_local(0, integer),
+            integer_local(1, unit),
+            integer_local(2, integer),
+        ],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: integer,
+                span: Span::default(),
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: integer,
+                span: Span::default(),
+            },
+        ],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                binary(
+                    0,
+                    MirBinOp::Mul,
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(10)),
+                ),
+                binary(
+                    1,
+                    MirBinOp::Add,
+                    MirOperand::Temp(MirTempId(0)),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: integer,
+        error_ty: Some(integer),
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![integer_local(0, function_ty), integer_local(1, integer)],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: integer,
+            span: Span::default(),
+        }],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Operand(MirOperand::Constant(
+                                MirConstant::Function(MirFunctionId(1)),
+                            )),
+                            ty: function_ty,
+                            span: Span::default(),
+                        },
+                    },
+                    span: Span::default(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::TryCall {
+                        destination: Some(MirPlace::temp(MirTempId(0))),
+                        callee: MirCallee::Value(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                        args: vec![
+                            MirOperand::Constant(MirConstant::Int(4)),
+                            MirOperand::Constant(MirConstant::Unit),
+                            MirOperand::Constant(MirConstant::Int(2)),
+                        ],
+                        ok_block: MirBlockId(1),
+                        error_place: MirPlace::local(MirLocalId(1)),
+                        error_block: MirBlockId(2),
+                    },
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        99,
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+        ],
+        return_ty: integer,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![entry, callee],
+    };
+    let cell = run_unit_parameter_image(
+        &types,
+        &Interner::new(),
+        &crate::StructMeta::default(),
+        &program,
+    );
+    // 4 * 10 + 2: the unit argument was omitted and both carried arguments kept their places.
+    assert_eq!(cell, [crate::abi::TAG_INT, 42]);
+}
+
 /// A trap result whose returned arm is unit builds its payload and crosses to a unit
 /// parameter as the same erased placeholder, without being read as a scalar value.
 #[test]
