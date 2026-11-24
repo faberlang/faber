@@ -71,7 +71,8 @@ impl FunctionBuilder<'_> {
                 .push(MirError::missing_type(expr.span, "filum reduce result type"));
             return None;
         };
-        let kernel_result_ty = if grid && matches!(op, Op::ArgMax | Op::ArgMin) {
+        // A grid result cell holds the payload scalar; presence comes from the source extent.
+        let kernel_result_ty = if grid {
             self.types.nullable_inner(result_ty).unwrap_or(result_ty)
         } else {
             result_ty

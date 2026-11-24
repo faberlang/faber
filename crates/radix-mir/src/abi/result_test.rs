@@ -71,6 +71,23 @@ fn an_optional_scalar_result_layout_derives_presence_from_the_source_extent() {
 }
 
 #[test]
+fn an_optional_float_result_layout_derives_presence_from_the_source_extent() {
+    let mut types = TypeTable::new();
+    let value = types.sized_numeric(
+        radix_types::Primitive::Fractus,
+        radix_types::NumericWidth::F32,
+    );
+    let none = types.primitive(radix_types::Primitive::Nihil);
+    let optional = types.intern(radix_types::Type::Union(vec![value, none]));
+    let validation = MirValidationContext::new(&types);
+    let layout = MirKernelResultLayout::for_result_type(MirType::semantic(optional), &validation)
+        .expect("an optional f32 result is an admitted scalar layout")
+        .expect("a scalar result has a layout");
+    assert_eq!(layout.value_ty, MirType::semantic(value));
+    assert_eq!(layout.presence, Some(ResultPresence::SourceExtent));
+}
+
+#[test]
 fn a_plain_scalar_result_still_has_no_presence_carrier_when_derived() {
     let mut types = TypeTable::new();
     let value = types.sized_numeric(
