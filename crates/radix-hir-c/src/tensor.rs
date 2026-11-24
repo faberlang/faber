@@ -551,19 +551,27 @@ impl Emitter<'_> {
         let open = self.text_literal("[")?;
         let close = self.text_literal("]")?;
         let comma = self.text_literal(", ")?;
+        // A rank-zero tensor keeps its single default cell but shows as the empty
+        // brackets, matching the runner: there is no axis to walk, so the
+        // row-major walk below would read past the shape tuple.
         let mut parts = Vec::new();
         let mut offset = 0usize;
-        append_tensor_text_parts(
-            0,
-            &dimensions,
-            &mut offset,
-            &open,
-            &close,
-            &comma,
-            element,
-            &value.text,
-            &mut parts,
-        )?;
+        if dimensions.is_empty() {
+            parts.push(open);
+            parts.push(close);
+        } else {
+            append_tensor_text_parts(
+                0,
+                &dimensions,
+                &mut offset,
+                &open,
+                &close,
+                &comma,
+                element,
+                &value.text,
+                &mut parts,
+            )?;
+        }
         let mut tensor = value.clone();
         let prelude = self.bind(&mut tensor)?;
         // Replace the original text in each cell expression with the single bound carrier.

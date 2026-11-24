@@ -256,6 +256,13 @@ fn tensor_family_instantiations_share_identical_integer_layouts() {
 }
 
 #[test]
+fn a_rank_zero_tensor_prints_the_runners_empty_brackets() {
+    let body =
+        "main {\n    let tensor<f32, []> x ← empty\n    print x.shape().length()\n    print x\n}";
+    assert_eq!(crate::test_support::run_c(body), "0\n[]\n");
+}
+
+#[test]
 fn tensor_methods_outside_the_carrier_subset_remain_named_refusals() {
     let issue = rejected_construct(
         "tensor_rank.corpus.fab",

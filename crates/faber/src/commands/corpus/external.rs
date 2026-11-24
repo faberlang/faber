@@ -49,6 +49,12 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+/// Stack for a corpus worker thread: far above the 2 MiB spawn default, so the
+/// in-process compile of a legally nested file meets the compiler's own depth
+/// budgets before it meets the end of its stack. The clif-jit child route gives
+/// its case thread the same headroom (`package::clif_cases`).
+const CASE_STACK_BYTES: usize = 64 * 1024 * 1024;
+
 /// Format a diagnostic for substring matching, preserving its available lookup identity.
 ///
 /// A lookup key contributes `code:issue` (or just `code`) before the rendered message. Without a
@@ -205,22 +211,31 @@ pub(super) fn execute(
             let next = &next;
             let prepare = prepare.as_ref();
             let workspace = &workspace;
-            handles.push(scope.spawn(move || {
-                let mut rows = Vec::new();
-                loop {
-                    // Only index allocation is shared here; joining the workers publishes their
-                    // returned rows. No result data depends on ordering through this atomic.
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(case) = cases.get(index) else {
-                        break;
-                    };
-                    let (row, case_build_ms) = run_case_row(
-                        case, index, target, mode, recipe, faber, suite, workspace, prepare,
-                    );
-                    rows.push((index, row, case_build_ms));
-                }
-                rows
-            }));
+            let spawned = std::thread::Builder::new()
+                .stack_size(CASE_STACK_BYTES)
+                .spawn_scoped(scope, move || {
+                    let mut rows = Vec::new();
+                    loop {
+                        // Only index allocation is shared here; joining the workers publishes
+                        // their returned rows. No result data depends on ordering through
+                        // this atomic.
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(case) = cases.get(index) else {
+                            break;
+                        };
+                        let (row, case_build_ms) = run_case_row(
+                            case, index, target, mode, recipe, faber, suite, workspace, prepare,
+                        );
+                        rows.push((index, row, case_build_ms));
+                    }
+                    rows
+                });
+            match spawned {
+                Ok(handle) => handles.push(handle),
+                Err(error) => super::fail_unavailable(&format!(
+                    "cannot start a corpus worker thread: {error}"
+                )),
+            }
         }
         for handle in handles {
             match handle.join() {
