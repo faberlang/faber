@@ -113,7 +113,7 @@ functio adde_default(varia lista<f64> radii, varia lista<f64> altitudines, varia
     sit lista<f64> fracta_z ← [0.137, 0.863, 0.789, 0.211, 0.667, 0.333, 0.875, 0.125, 0.417, 0.583, 0.729, 0.271, 0.953, 0.047, 0.499]
     sit lista<textus> tituli_fractae ← ["phase2-01", "phase2-02", "phase2-03", "phase2-04", "phase2-05", "phase2-06", "phase2-07", "phase2-08", "phase2-09", "phase2-10", "phase2-11", "phase2-12", "phase2-13", "phase2-14", "phase2-15"]
 
-    itera ab 0 ‥ fracta_r.longitudo() sit i {
+    itera ante fracta_r.longitudo() sit i {
         radii.appende(aequilibrium.scalars[3] + fracta_r[i] * aequilibrium.scalars[0])
         altitudines.appende(aequilibrium.scalars[4] - aequilibrium.scalars[1] / 2.0 + fracta_z[i] * aequilibrium.scalars[1])
         tituli.appende(tituli_fractae[i])
@@ -124,7 +124,7 @@ functio adde_default(varia lista<f64> radii, varia lista<f64> altitudines, varia
     tituli.appende("natural-spline-stationary-point")
     sit lista<textus> tituli_offnode ← ["offnode-00", "offnode-01", "offnode-02", "offnode-03", "offnode-04", "offnode-05", "offnode-06", "offnode-07", "offnode-08", "offnode-09", "offnode-10", "offnode-11", "offnode-12", "offnode-13", "offnode-14", "offnode-15", "offnode-16", "offnode-17", "offnode-18", "offnode-19", "offnode-20", "offnode-21", "offnode-22", "offnode-23", "offnode-24", "offnode-25", "offnode-26", "offnode-27", "offnode-28", "offnode-29", "offnode-30", "offnode-31", "offnode-32", "offnode-33", "offnode-34", "offnode-35", "offnode-36", "offnode-37", "offnode-38", "offnode-39", "offnode-40", "offnode-41", "offnode-42", "offnode-43", "offnode-44", "offnode-45", "offnode-46"]
 
-    itera ab 0 ‥ 47 sit k {
+    itera ante 47 sit k {
         sit numerus ir ← 3 + 37 * k % 122
         sit numerus iz ← 3 + 71 * k % 122
         sit f64 u ← 0.25 + 0.25 * (k % 3 ↦ f64)
@@ -164,7 +164,7 @@ functio crea_quaestiones(lista<textus> args, aeqdsk.Aequilibrium aequilibrium, p
         adde_default(varia radii_host, varia altitudines_host, varia tituli, aequilibrium, p)
     }
     secus {
-        itera ab 0 ‥ reliqua / 2 sit i {
+        itera ante reliqua / 2 sit i {
             radii_host.appende(args[primus_query + 2 * i] ↦ f64)
             altitudines_host.appende(args[primus_query + 2 * i + 1] ↦ f64)
             tituli.appende("explicit-§"(i))
@@ -175,8 +175,8 @@ functio crea_quaestiones(lista<textus> args, aeqdsk.Aequilibrium aequilibrium, p
 }
 
 functio pacca<magnitudo NR, magnitudo NZ>(paratio_sparc.Praeparatio p, varia tensor<f32, [NR, NZ, 8]> coefficientes) → vacuum {
-    itera ab 0 ‥ p.nr sit ir {
-        itera ab 0 ‥ p.nz sit iz {
+    itera ante p.nr sit ir {
+        itera ante p.nz sit iz {
             sit numerus index ← ir * p.nz + iz
             sit f32 c0 ← p.psi[index] ↦ f32
             sit f32 c1 ← p.psi_r[index] ↦ f32
@@ -202,7 +202,7 @@ functio pacca<magnitudo NR, magnitudo NZ>(paratio_sparc.Praeparatio p, varia ten
 functio emite<magnitudo NR, magnitudo NZ, magnitudo N>(paratio_sparc.Praeparatio p, Quaestiones q, tensor<f32, [NR, NZ, 8]> coefficientes, tensor<f32, [N]> radii, tensor<f32, [N]> altitudines, tensor<f32, [N]> psi_exitus, tensor<f32, [N]> br_exitus, tensor<f32, [N]> bphi_exitus, tensor<f32, [N]> bz_exitus) → vacuum {
     nota "meta,§,§,§,§,§,§,§,§,§,§,§"(1, p.nr, p.nz, p.r_min, p.z_min, p.dr, p.dz, p.simag, p.sibry, p.r_max, p.z_max)
 
-    itera ab 0 ‥ q.radii.longitudo() sit i {
+    itera ante q.radii.longitudo() sit i {
         sit f32 r ← radii[[i]]
         sit f32 z ← altitudines[[i]]
         sit f32 psi ← psi_exitus[[i]]
@@ -214,8 +214,8 @@ functio emite<magnitudo NR, magnitudo NZ, magnitudo N>(paratio_sparc.Praeparatio
     }
 
     si q.nodi_petiti {
-        itera ab 0 ‥ p.nr sit ir {
-            itera ab 0 ‥ p.nz sit iz {
+        itera ante p.nr sit ir {
+            itera ante p.nz sit iz {
                 nota "node,§,§,§,§"(ir, iz, hex_f32(coefficientes[[ir, iz, 0]]), hex_f32(coefficientes[[ir, iz, 4]]))
             }
         }
@@ -237,7 +237,7 @@ functio proba(lista<textus> args) → vacuum ⇥ textus {
     varia tensor<f32, [magnitudo N]> radii ← tf32[magnitudo N] {}
     varia tensor<f32, [magnitudo N]> altitudines ← tf32[magnitudo N] {}
 
-    itera ab 0 ‥ q.radii.longitudo() sit i {
+    itera ante q.radii.longitudo() sit i {
         sit f32 r ← q.radii[i] ↦ f32
         sit f32 z ← q.altitudines[i] ↦ f32
         sit f64 r_stored ← r ↦ f64
@@ -706,12 +706,12 @@ functio valida_contornum(lista<f64> vertices, textus nomen) → numerus ⇥ text
 
     varia numerus distinct ← 0
 
-    itera ab 0 ‥ count sit i {
+    itera ante count sit i {
         sit f32 ri ← vertices[2 * i] ↦ f32
         sit f32 zi ← vertices[2 * i + 1] ↦ f32
         varia bivalens seen ← falsum
 
-        itera ab 0 ‥ i sit j {
+        itera ante i sit j {
             si ri ≡ (vertices[2 * j] ↦ f32) et zi ≡ (vertices[2 * j + 1] ↦ f32) {
                 seen ← verum
             }
@@ -789,7 +789,7 @@ functio integra_orbitas(paratio_sparc.Praeparatio p, lista<f64> launch_rows, lis
     valida_lista_f32(launch_rows, "launch")
     sit numerus particles ← launch_rows.longitudo() / 6
 
-    itera ab 0 ‥ particles sit particle {
+    itera ante particles sit particle {
         sit f32 ux ← launch_rows[6 * particle + 3] ↦ f32
         sit f32 uy ← launch_rows[6 * particle + 4] ↦ f32
         sit f32 uz ← launch_rows[6 * particle + 5] ↦ f32
@@ -855,8 +855,8 @@ functio integra_orbitas(paratio_sparc.Praeparatio p, lista<f64> launch_rows, lis
     sit magnitudo W ← wall_extent
     varia tensor<f32, [magnitudo NR, magnitudo NZ, 8]> coefficientes ← tf32[magnitudo NR, magnitudo NZ, 8] {}
 
-    itera ab 0 ‥ p.nr sit ir {
-        itera ab 0 ‥ p.nz sit iz {
+    itera ante p.nr sit ir {
+        itera ante p.nz sit iz {
             sit numerus source_index ← ir * p.nz + iz
             coefficientes[[ir, iz, 0]] ← p.psi[source_index] ↦ f32
             coefficientes[[ir, iz, 1]] ← p.psi_r[source_index] ↦ f32
@@ -871,7 +871,7 @@ functio integra_orbitas(paratio_sparc.Praeparatio p, lista<f64> launch_rows, lis
 
     varia tensor<f32, [magnitudo N, 6]> launches ← tf32[magnitudo N, 6] {}
 
-    itera ab 0 ‥ particles sit i {
+    itera ante particles sit i {
         launches[[i, 0]] ← launch_rows[6 * i] ↦ f32
         launches[[i, 1]] ← launch_rows[6 * i + 1] ↦ f32
         launches[[i, 2]] ← launch_rows[6 * i + 2] ↦ f32
@@ -882,21 +882,21 @@ functio integra_orbitas(paratio_sparc.Praeparatio p, lista<f64> launch_rows, lis
 
     varia tensor<f32, [magnitudo L]> lcfs ← tf32[magnitudo L] {}
 
-    itera ab 0 ‥ lcfs_count sit i {
+    itera ante lcfs_count sit i {
         lcfs[[2 * i]] ← lcfs_vertices[2 * i] ↦ f32
         lcfs[[2 * i + 1]] ← lcfs_vertices[2 * i + 1] ↦ f32
     }
 
     varia tensor<f32, [magnitudo W]> wall ← tf32[magnitudo W] {}
 
-    itera ab 0 ‥ wall_count sit i {
+    itera ante wall_count sit i {
         wall[[2 * i]] ← wall_vertices[2 * i] ↦ f32
         wall[[2 * i + 1]] ← wall_vertices[2 * i + 1] ↦ f32
     }
 
     varia tensor<i64, [magnitudo N]> ordines ← ti64[magnitudo N] {}
 
-    itera ab 0 ‥ particles sit i {
+    itera ante particles sit i {
         ordines[[i]] ← i
     }
 
@@ -924,7 +924,7 @@ functio integra_orbitas(paratio_sparc.Praeparatio p, lista<f64> launch_rows, lis
     varia lista<f64> result ← vacua
     sit f64 dtau_f64 ← dtau ↦ f64
 
-    itera ab 0 ‥ particles sit i {
+    itera ante particles sit i {
         sit vf32[4] position_momentum_row ← position_momentum[[i]]
         sit vf32[4] axial_momentum_row ← axial_momentum[[i]]
         sit vf32[4] energy_lcfs_row ← energy_lcfs[[i]]

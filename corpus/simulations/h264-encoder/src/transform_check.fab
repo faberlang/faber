@@ -6,7 +6,7 @@ main {
     let list<int> want ← [136, -28, 0, -4, -112, 0, 0, 0, 0, 0, 0, 0, -16, 0, 0, 0]
     let list<int> got ← transform.forward4(input)
 
-    for range 0 ‥ 16 let i {
+    for exclusive 16 let i {
         assert got[i] ≡ want[i]
     }
 
@@ -29,7 +29,7 @@ main {
     let list<int> units ← [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
     let list<int> scale ← [10, 11, 13, 14, 16, 18]
 
-    for range 0 ‥ 6 let q {
+    for exclusive 6 let q {
         let list<int> deq ← transform.dequantize4(units, q)
         assert deq[0] ≡ scale[q]
     }

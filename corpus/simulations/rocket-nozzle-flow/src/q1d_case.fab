@@ -135,7 +135,7 @@ fn normalize_geometry(q1d_geometry.Geometry input_geometry, ReferenceScales scal
     mut list<f32> normalized_cell_volume ← empty
     mut list<f32> normalized_cell_center ← empty
 
-    for range 0 ‥ input_geometry.face_x.length() let face {
+    for exclusive input_geometry.face_x.length() let face {
         let f64 face_x_m ← input_geometry.face_x[face]
         let f64 face_area_m2 ← input_geometry.face_area[face]
         require_finite_f64(face_x_m, "Q1DNORM nonfinite_face_x")
@@ -155,7 +155,7 @@ fn normalize_geometry(q1d_geometry.Geometry input_geometry, ReferenceScales scal
         normalized_face_area.append(face_area_device)
     }
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         let f64 cell_volume_m3 ← input_geometry.cell_volume[cell]
         let f64 cell_center_m ← input_geometry.cell_center[cell]
         require_positive_f64(cell_volume_m3, "Q1DNORM nonfinite_cell_volume", "Q1DNORM nonpositive_cell_volume")
@@ -241,7 +241,7 @@ fn normalize_device_inputs(case_data.Case input_case, ReferenceScales scales) �
 }
 
 fn validate_device_geometry(NormalizedGeometry geometry) → void ⇥ string {
-    for range 0 ‥ geometry.cells let cell {
+    for exclusive geometry.cells let cell {
         let f32 left_face ← geometry.face_x_over_rt[cell]
         let f32 right_face ← geometry.face_x_over_rt[cell + 1]
         let f32 center ← geometry.cell_center_over_rt[cell]
@@ -293,7 +293,7 @@ fn normalize_times(case_data.Case input_case, q1d_geometry.Geometry input_geomet
 fn normalized_total_volume(q1d_geometry.Geometry input_geometry, ReferenceScales scales) → f64 ⇥ string {
     mut f64 total_volume ← 0.0
 
-    for range 0 ‥ input_geometry.cell_volume.length() let cell {
+    for exclusive input_geometry.cell_volume.length() let cell {
         let f64 cell_volume ← input_geometry.cell_volume[cell]
         require_positive_f64(cell_volume, "Q1DNORM nonfinite_cell_volume", "Q1DNORM nonpositive_cell_volume")
         let f64 normalized_volume ← cell_volume / scales.volume_m3

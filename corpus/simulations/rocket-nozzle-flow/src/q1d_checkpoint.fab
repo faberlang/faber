@@ -226,7 +226,7 @@ fn f32_bits_field(map<string, value> fields, string key, int expected_cells) →
 
     mut list<f32> restored ← empty
 
-    for range 0 ‥ values.length() let index {
+    for exclusive values.length() let index {
         let value raw_bits ← values[index]
 
         if raw_bits not is int {
@@ -263,7 +263,7 @@ fn f64_list_field(map<string, value> fields, string key, string path) → list<f
     let list<value> values ← raw ↦ list<value> ⊥ empty
     mut list<f64> parsed ← empty
 
-    for range 0 ‥ values.length() let index {
+    for exclusive values.length() let index {
         let value raw_number ← values[index]
 
         if raw_number is int {
@@ -314,7 +314,7 @@ fn case_gamma(string case_content) → f32 ⇥ string {
 fn validate_state(list<f32> density, list<f32> momentum_x, list<f32> total_energy, f32 gamma) → void ⇥ string {
     let f32 finite_limit ← 3.4028234e38
 
-    for range 0 ‥ density.length() let index {
+    for exclusive density.length() let index {
         let f32 rho ← density[index]
         let f32 momentum ← momentum_x[index]
         let f32 energy ← total_energy[index]
@@ -348,7 +348,7 @@ fn validate_diagnostics(list<f64> times, list<f64> residuals, list<f64> mass_flo
 
     mut f64 previous_time ← -1.0
 
-    for range 0 ‥ count let index {
+    for exclusive count let index {
         let f64 diagnostic_time ← times[index]
         let f64 residual ← residuals[index]
 

@@ -43,7 +43,7 @@ main {
     mut tensor<i32, [size N]> o6 ← ti32[size N] {}
     k(xs, ys, mut o1, mut o2, mut o3, mut o4, mut o5, mut o6)
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         print "§ § § § § §"(o1[[i]], o2[[i]], o3[[i]], o4[[i]], o5[[i]], o6[[i]])
     }
 }

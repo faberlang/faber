@@ -269,7 +269,7 @@ fn validate_inputs(list<f64> rho, list<f64> momentum, list<f64> total_energy, li
         throw "q1d_host_fields.unsupported_reconstruction_order"
     }
 
-    for range 0 ‥ face_x.length() let face {
+    for exclusive face_x.length() let face {
         require_finite_f64(face_x[face], "q1d_host_fields.nonfinite_face_x")
         require_positive_f64(face_area[face], "q1d_host_fields.nonfinite_face_area", "q1d_host_fields.nonpositive_face_area")
 
@@ -278,7 +278,7 @@ fn validate_inputs(list<f64> rho, list<f64> momentum, list<f64> total_energy, li
         }
     }
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         require_finite_f64(cell_center[cell], "q1d_host_fields.nonfinite_cell_center")
         require_positive_f64(cell_volume[cell], "q1d_host_fields.nonfinite_cell_volume", "q1d_host_fields.nonpositive_cell_volume")
 
@@ -307,7 +307,7 @@ fn compute_spatial_residual(list<f64> rho, list<f64> momentum, list<f64> total_e
     mut list<f64> cell_velocity ← empty
     mut list<f64> cell_sound ← empty
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         let PrimitiveState state ← primitive_from_conserved(rho[cell], momentum[cell], total_energy[cell], gamma)
         cell_pressure.append(state.pressure)
         cell_velocity.append(state.velocity)
@@ -319,7 +319,7 @@ fn compute_spatial_residual(list<f64> rho, list<f64> momentum, list<f64> total_e
     mut list<f64> energy_flux ← empty
     let int face_count ← cells + 1
 
-    for range 0 ‥ face_count let face {
+    for exclusive face_count let face {
         mut PrimitiveState left_state ← primitive_from_conserved(1.0, 0.0, 1.0, gamma)
         mut PrimitiveState right_state ← primitive_from_conserved(1.0, 0.0, 1.0, gamma)
 
@@ -356,7 +356,7 @@ fn compute_spatial_residual(list<f64> rho, list<f64> momentum, list<f64> total_e
     mut f64 max_radius ← 0.0
     mut f64 momentum_source ← 0.0
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         let f64 area_left ← face_area[cell]
         let f64 area_right ← face_area[cell + 1]
         let f64 volume ← cell_volume[cell]

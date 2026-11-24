@@ -34,7 +34,7 @@ fn from_target(string method, string target, headers.Headers headers, string bod
 }
 
 fn target_path(string target) → string {
-    for range 0 ‥ target.length() let i {
+    for exclusive target.length() let i {
         let string c ← target.slice(i, i + 1)
 
         if c ≡ "?" or c ≡ "#" then return target.slice(0, i)
@@ -44,7 +44,7 @@ fn target_path(string target) → string {
 }
 
 fn target_query(string target) → string {
-    for range 0 ‥ target.length() let i {
+    for exclusive target.length() let i {
         let string c ← target.slice(i, i + 1)
 
         if c ≡ "#" then return ""

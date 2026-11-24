@@ -10,7 +10,7 @@ fn checksum(tf32[4] values) → f32 {
     let f32 zero ← 0.0
     mut f32 total ← 0.0
 
-    for range 0 ‥ 4 let i {
+    for exclusive 4 let i {
         total ← total + values[[i]] coalesce zero * ((i + 1) ↦ f32)
     }
 

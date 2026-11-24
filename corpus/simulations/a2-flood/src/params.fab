@@ -160,7 +160,7 @@ fn flip_profile() → FlipProfile {
     let int n ← 4000
     mut float integral ← 0.0
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration
         integral ← integral + math.sin(math.PI() * s ÷ duration).power(2.0 * power)
     }

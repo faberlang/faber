@@ -180,7 +180,7 @@ fn accepted_step_budget(list<f32> diagnostics, f32 accepted_dt_over_t0, list<f32
 
     if not positive_finite(area_left) or not positive_finite(area_right) then return invalid_step_budget("q1d_report.invalid_boundary_area")
 
-    for range 0 ‥ 14 let index {
+    for exclusive 14 let index {
         if diagnostics[index] ↦ f64 not is finite then return invalid_step_budget("q1d_report.nonfinite_boundary_diagnostic")
     }
 
@@ -227,7 +227,7 @@ fn stock_totals(list<f32> rho, list<f32> momentum_x, list<f32> total_energy, lis
     mut CompensatedSum momentum_sum ← empty_compensated_sum()
     mut CompensatedSum energy_sum ← empty_compensated_sum()
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         let f64 density ← rho[cell] ↦ f64
         let f64 momentum ← momentum_x[cell] ↦ f64
         let f64 energy ← total_energy[cell] ↦ f64
@@ -275,7 +275,7 @@ fn interval_budget(list<f32> accepted_dt_over_t0, list<f32> boundary_diagnostics
     mut CompensatedSum energy_absolute1_sum ← empty_compensated_sum()
     mut CompensatedSum accepted_duration_sum ← empty_compensated_sum()
 
-    for range 0 ‥ accepted_dt_over_t0.length() let step {
+    for exclusive accepted_dt_over_t0.length() let step {
         let f64 accepted_dt ← accepted_dt_over_t0[step] ↦ f64
 
         if not positive_finite(accepted_dt) then return invalid_budget_interval("q1d_report.invalid_accepted_dt", interval_start_s, interval_end_s)
@@ -284,7 +284,7 @@ fn interval_budget(list<f32> accepted_dt_over_t0, list<f32> boundary_diagnostics
         mut list<f32> step_diagnostics ← empty
         let int offset ← step * 14
 
-        for range 0 ‥ 14 let slot {
+        for exclusive 14 let slot {
             step_diagnostics.append(boundary_diagnostics[offset + slot])
         }
 
@@ -385,7 +385,7 @@ fn weighted_mean(list<f64> times, list<f64> values, f64 start, f64 end) → f64 
     mut CompensatedSum integral ← empty_compensated_sum()
     let int segments ← times.length() - 1
 
-    for range 0 ‥ segments let index {
+    for exclusive segments let index {
         let f64 left ← maximum_f64(start, times[index])
         let f64 right ← minimum_f64(end, times[index + 1])
 
@@ -411,7 +411,7 @@ fn assess_convergence(list<f64> time_over_t0, list<f64> residual, list<f64> exit
 
     if not positive_finite(tau_over_t0) or not positive_finite(mdot_choked_scale) or not positive_finite(thrust_scale) then return unavailable_assessment(0.0, "invalid_parameters")
 
-    for range 0 ‥ count let index {
+    for exclusive count let index {
         if time_over_t0[index] not is finite or time_over_t0[index] ≺ 0.0 or residual[index] not is finite or exit_mass_flow[index] not is finite or thrust[index] not is finite or residual[index] ≺ 0.0 then return unavailable_assessment(0.0, "invalid_samples")
 
         if index ≻ 0 and time_over_t0[index] ≤ time_over_t0[index - 1] then return unavailable_assessment(0.0, "invalid_samples")

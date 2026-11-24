@@ -115,7 +115,7 @@ functio blocum(lista<textus> lineae, numerus initium, numerus desideratus, textu
             iace "too many values in § block"(nomen)
         }
 
-        itera ab 0 ‥ agri sit i {
+        itera ante agri sit i {
             sit textus ager ← contentum.sectio(i * 16, (i + 1) * 16)
             valores.appende(fractus(ager))
         }
@@ -174,7 +174,7 @@ functio valida_dominium(lista<f64> scalars) → vacuum ⇥ textus {
 }
 
 functio valida_puncta(lista<f64> puncta, textus nomen, f64 rleft, f64 rright, f64 zbottom, f64 ztop) → vacuum ⇥ textus {
-    itera ab 0 ‥ puncta.longitudo() / 2 sit i {
+    itera ante puncta.longitudo() / 2 sit i {
         sit f64 r ← puncta[2 * i]
         sit f64 z ← puncta[2 * i + 1]
 

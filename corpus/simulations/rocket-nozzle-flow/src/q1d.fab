@@ -46,12 +46,12 @@ fn run_case(
     mut tensor<f32, [F]> face_area ← tf32[F] {}
     mut tensor<f32, [N]> cell_volume ← tf32[N] {}
 
-    for range 0 ‥ N let cell {
+    for exclusive N let cell {
         center_x[[cell]] ← normalized.geometry.cell_center_over_rt[cell]
         cell_volume[[cell]] ← normalized.geometry.cell_volume_over_rt3[cell]
     }
 
-    for range 0 ‥ F let face {
+    for exclusive F let face {
         face_x[[face]] ← normalized.geometry.face_x_over_rt[face]
         face_area[[face]] ← normalized.geometry.face_area_over_rt2[face]
     }
@@ -75,7 +75,7 @@ fn run_case(
 
         seed ← saved.seed
 
-        for range 0 ‥ N let cell {
+        for exclusive N let cell {
             let f32 rho ← saved.state_density[cell]
             let f32 mx ← saved.state_momentum_x[cell]
             let f32 energy ← saved.state_total_energy[cell]
@@ -94,7 +94,7 @@ fn run_case(
             normalized.initial_energy_over_p0
         )
 
-        for range 0 ‥ N let cell {
+        for exclusive N let cell {
             start_density.append(normalized.initial_rho_over_rho0)
             start_momentum_x.append(normalized.initial_mx_over_rho0_v0)
             start_total_energy.append(normalized.initial_energy_over_p0)
@@ -104,7 +104,7 @@ fn run_case(
     mut f64 total_volume ← 0.0
     mut f64 source_total_volume ← 0.0
 
-    for range 0 ‥ N let cell {
+    for exclusive N let cell {
         total_volume ← total_volume + (normalized.geometry.cell_volume_over_rt3[cell] ↦ f64)
         source_total_volume ← source_total_volume
             + normalized.source_geometry.cell_volume[cell] / normalized.scales.volume_m3
@@ -164,7 +164,7 @@ fn run_case(
     mut list<f32> final_momentum_x ← empty
     mut list<f32> final_total_energy ← empty
 
-    for range 0 ‥ N let cell {
+    for exclusive N let cell {
         final_density.append(density[[cell]])
         final_momentum_x.append(momentum_x[[cell]])
         final_total_energy.append(total_energy[[cell]])
@@ -301,7 +301,7 @@ fn emit_time_history(
 ) → void {
     print "time_history,accepted_step,time_s,time_over_t0,dt_s,dt_over_t0,cfl,retries"
 
-    for range 0 ‥ result.accepted_dt.length() let step {
+    for exclusive result.accepted_dt.length() let step {
         let f32 dt32 ← result.accepted_dt[step]
         let f64 dt ← dt32 ↦ f64
         let f64 clock ← result.accepted_times[step]
@@ -322,7 +322,7 @@ fn emit_time_history(
 fn emit_diagnostics(device_step.CaseBatchResult result, q1d_case.NormalizedCase normalized) → void {
     print "diagnostic,time_s,time_over_t0,residual_normalized,exit_mass_flow_kg_s,thrust_N"
 
-    for range 0 ‥ result.seed.diagnostic_times.length() let index {
+    for exclusive result.seed.diagnostic_times.length() let index {
         let f64 time ← result.seed.diagnostic_times[index]
         print "diagnostic,§,§,§,§,§"(
             time * normalized.scales.time_s,
@@ -380,7 +380,7 @@ fn emit_snapshot_budgets(
 
     mut int step_cursor ← 0
 
-    for range 0 ‥ snapshot_count - 1 let interval {
+    for exclusive snapshot_count - 1 let interval {
         let f64 interval_start ← result.snapshot_times[interval]
         let f64 interval_end ← result.snapshot_times[interval + 1]
         mut list<f32> interval_dt ← empty
@@ -392,7 +392,7 @@ fn emit_snapshot_budgets(
             interval_dt.append(accepted_dt)
             let int diagnostic_offset ← step_cursor * 14
 
-            for range 0 ‥ 14 let slot {
+            for exclusive 14 let slot {
                 interval_diagnostics.append(result.boundary_diagnostics[diagnostic_offset + slot])
             }
 
@@ -459,7 +459,7 @@ fn stock_at_snapshot(
     mut list<f32> momentum_x ← empty
     mut list<f32> total_energy ← empty
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         density.append(result.snapshot_density[offset + cell])
         momentum_x.append(result.snapshot_momentum_x[offset + cell])
         total_energy.append(result.snapshot_total_energy[offset + cell])
@@ -542,7 +542,7 @@ fn emit_endpoint_stock(
 fn emit_geometry(q1d_case.NormalizedCase normalized, int cells) → void {
     print "geometry,cell,x_host_m,cell_volume_host_m3,x_runtime_m,cell_volume_runtime_m3"
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         print "geometry,§,§,§,§,§"(
             cell,
             normalized.source_geometry.cell_center[cell],
@@ -558,7 +558,7 @@ fn emit_geometry(q1d_case.NormalizedCase normalized, int cells) → void {
 fn emit_faces(q1d_case.NormalizedCase normalized, int cells) → void {
     print "face,face_index,x_host_m,area_host_m2,x_runtime_m,area_runtime_m2"
 
-    for range 0 ‥ cells + 1 let face {
+    for exclusive cells + 1 let face {
         print "face,§,§,§,§,§"(
             face,
             normalized.source_geometry.face_x[face],
@@ -602,7 +602,7 @@ fn emit_profile(
     let f64 gamma ← input_case.model.gamma ↦ f64
     let f64 gas_constant ← input_case.model.Rgas_J_kg_K ↦ f64
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         let f64 rho ← (density[cell] ↦ f64) * normalized.scales.density_kg_m3
         let f64 mx ← (momentum_x[cell] ↦ f64)
             * normalized.scales.density_kg_m3 * normalized.scales.velocity_m_s
@@ -643,7 +643,7 @@ fn emit_scheduled_snapshots(
     print "snapshot,index,time_s,time_over_t0"
     print "snapshot_profile,snapshot_index,time_s,time_over_t0,cell,x_host_m,cell_volume_host_m3,cell_volume_runtime_m3,rho_kg_m3,momentum_x_kg_m2_s,total_energy_J_m3,ux_m_s,pressure_Pa,temperature_K"
 
-    for range 0 ‥ result.snapshot_times.length() let snapshot {
+    for exclusive result.snapshot_times.length() let snapshot {
         let f64 time ← result.snapshot_times[snapshot]
         print "snapshot,§,§,§"(snapshot, time * normalized.scales.time_s, time)
         emit_flat_snapshot_profile(snapshot, time, result, normalized, input_case)
@@ -664,7 +664,7 @@ fn emit_flat_snapshot_profile(
     let f64 gamma ← input_case.model.gamma ↦ f64
     let f64 gas_constant ← input_case.model.Rgas_J_kg_K ↦ f64
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         let f64 rho ← (result.snapshot_density[offset + cell] ↦ f64) * normalized.scales.density_kg_m3
         let f64 mx ← (result.snapshot_momentum_x[offset + cell] ↦ f64)
             * normalized.scales.density_kg_m3 * normalized.scales.velocity_m_s
@@ -714,7 +714,7 @@ fn emit_checkpoint(
     )
     print "checkpoint_diagnostic,time_over_t0,residual_normalized,exit_mass_flow_normalized,thrust_normalized"
 
-    for range 0 ‥ seed.diagnostic_times.length() let index {
+    for exclusive seed.diagnostic_times.length() let index {
         print "checkpoint_diagnostic,§,§,§,§"(
             seed.diagnostic_times[index],
             seed.diagnostic_residuals[index],
@@ -725,7 +725,7 @@ fn emit_checkpoint(
 
     print "checkpoint_state,cell,density_bits,momentum_x_bits,total_energy_bits"
 
-    for range 0 ‥ density.length() let cell {
+    for exclusive density.length() let cell {
         let u32 rho_bits ← (density[cell] ↦ b32) ↦ u32
         let u32 mx_bits ← (momentum_x[cell] ↦ b32) ↦ u32
         let u32 energy_bits ← (total_energy[cell] ↦ b32) ↦ u32

@@ -50,7 +50,7 @@ fn geo_nodes() → list<vector<f32, size 4>> {
     let list<float> data ← [0.6596887707710266, -1.7507414817810059, 0.11520528048276901, 0.0, 0.6602523326873779, -1.7445014715194702, 0.11224568635225296, 0.0, 0.654640257358551, -1.750038504600525, 0.1146523505449295, 0.0, 0.6552016139030457, -1.7438163757324219, 0.11170578002929688, 0.0]
     mut list<vector<f32, size 4>> nodes ← []
 
-    for range 0 ‥ 4 let k {
+    for exclusive 4 let k {
         let float lat ← (data[4 * k] ↦ f32) ↦ float
         let float lon ← (data[4 * k + 1] ↦ f32) ↦ float
         let float gamma ← (data[4 * k + 2] ↦ f32) ↦ float

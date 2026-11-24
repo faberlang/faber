@@ -24,7 +24,7 @@ main {
     let size C ← 2
     mut list<f64> al ← []
 
-    for range 0 ‥ 4 let q {
+    for exclusive 4 let q {
         al.append(1.0)
     }
 

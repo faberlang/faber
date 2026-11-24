@@ -18,8 +18,8 @@ fn transform_block(list<int> source, list<int> prediction, int block) → list<i
     mut list<int> residual ← empty
     mut int total ← 0
 
-    for range 0 ‥ 4 let y {
-        for range 0 ‥ 4 let x {
+    for exclusive 4 let y {
+        for exclusive 4 let x {
             let int index ← (by * 4 + y) * 8 + bx * 4 + x
             let int value ← source[index] - prediction[index]
             residual.append(value)
@@ -35,11 +35,11 @@ fn transform_block(list<int> source, list<int> prediction, int block) → list<i
 fn reconstruct_block(list<int> prediction, int block, int mapped_qp, int dc, list<int> ac) → list<int> {
     mut list<int> restored_levels ← empty
 
-    for range 0 ‥ 16 let i {
+    for exclusive 16 let i {
         restored_levels.append(0)
     }
 
-    for range 0 ‥ 15 let i {
+    for exclusive 15 let i {
         restored_levels[AC_ZIGZAG[i]] ← ac[i]
     }
 
@@ -51,8 +51,8 @@ fn reconstruct_block(list<int> prediction, int block, int mapped_qp, int dc, lis
     let int by ← block / 2
     mut list<int> pixels ← empty
 
-    for range 0 ‥ 4 let y {
-        for range 0 ‥ 4 let x {
+    for exclusive 4 let y {
+        for exclusive 4 let x {
             let int index ← (by * 4 + y) * 8 + bx * 4 + x
             let int pixel ← transform.clamp_byte(prediction[index] + residual_pixels[y * 4 + x])
             pixels.append(pixel)
@@ -72,11 +72,11 @@ fn reconstruct(list<int> source, list<int> prediction, int qp) → ChromaStageRe
     mut list<int> sums ← empty
     mut list<int> blocks ← empty
 
-    for range 0 ‥ 4 let block {
+    for exclusive 4 let block {
         let list<int> data ← transform_block(source, prediction, block)
         sums.append(data[0])
 
-        for range 0 ‥ 16 let i {
+        for exclusive 16 let i {
             blocks.append(data[i + 1])
         }
     }
@@ -86,14 +86,14 @@ fn reconstruct(list<int> source, list<int> prediction, int qp) → ChromaStageRe
     mut list<list<int>> ac_scans ← empty
     mut list<int> pixels ← empty
 
-    for range 0 ‥ 64 let i {
+    for exclusive 64 let i {
         pixels.append(0)
     }
 
-    for range 0 ‥ 4 let block {
+    for exclusive 4 let block {
         mut list<int> natural ← empty
 
-        for range 0 ‥ 16 let i {
+        for exclusive 16 let i {
             natural.append(blocks[block * 16 + i])
         }
 
@@ -101,7 +101,7 @@ fn reconstruct(list<int> source, list<int> prediction, int qp) → ChromaStageRe
         let list<int> scan ← transform.zigzag4(quantized)
         mut list<int> ac ← empty
 
-        for range 0 ‥ 15 let i {
+        for exclusive 15 let i {
             ac.append(scan[i + 1])
         }
 
@@ -111,8 +111,8 @@ fn reconstruct(list<int> source, list<int> prediction, int qp) → ChromaStageRe
         let int bx ← block % 2
         let int by ← block / 2
 
-        for range 0 ‥ 4 let y {
-            for range 0 ‥ 4 let x {
+        for exclusive 4 let y {
+            for exclusive 4 let x {
                 let int index ← (by * 4 + y) * 8 + bx * 4 + x
                 pixels[index] ← block_pixels[y * 4 + x]
             }

@@ -84,7 +84,7 @@ fn build_faces(list<case_data.ContourNode> nodes, int cells, AxialBounds bounds)
     mut list<f64> face_area ← empty
     let int face_count ← cells + 1
 
-    for range 0 ‥ face_count let index {
+    for exclusive face_count let index {
         let f64 fraction ← (index ↦ f64) / divisions
         let f64 x ← bounds.x_start + bounds.span * fraction
         let f64 radius ← radius_at(nodes, x)
@@ -110,7 +110,7 @@ fn build_cells(list<case_data.ContourNode> nodes, int cells, list<f64> face_x) �
     mut list<f64> cell_center ← empty
     mut int first_segment ← 0
 
-    for range 0 ‥ cells let index {
+    for exclusive cells let index {
         let f64 left ← face_x[index]
         let f64 right ← face_x[index + 1]
         let CellIntegral integral ← integrate_cell(nodes, left, right, first_segment)
@@ -140,7 +140,7 @@ fn validate_nodes(list<case_data.ContourNode> nodes) → void ⇥ string {
 
     mut f64 previous_x ← 0.0
 
-    for range 0 ‥ nodes.length() let index {
+    for exclusive nodes.length() let index {
         let case_data.ContourNode node ← nodes[index]
         let f64 x ← node.x_m ↦ f64
         let f64 radius ← node.radius_m ↦ f64
@@ -167,7 +167,7 @@ fn validate_nodes(list<case_data.ContourNode> nodes) → void ⇥ string {
 fn radius_at(list<case_data.ContourNode> nodes, f64 x) → f64 ⇥ string {
     let int segment_count ← nodes.length() - 1
 
-    for range 0 ‥ segment_count let segment {
+    for exclusive segment_count let segment {
         let case_data.ContourNode right ← nodes[segment + 1]
         let f64 right_x ← right.x_m ↦ f64
 

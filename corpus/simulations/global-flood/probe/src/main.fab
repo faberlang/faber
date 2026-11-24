@@ -19,7 +19,7 @@ main {
     let tensor<f64, [32]> prm ← params.parameter_block(params.CORPUS_N, params.flip_profile(params.FLIP_DURATION_HOURS)) ↦ tensor<f64, [32]>
     mut list<f64> clock_list ← []
 
-    for range 0 ‥ params.CLOCK_SIZE let k {
+    for exclusive params.CLOCK_SIZE let k {
         clock_list.append(0.0)
     }
 

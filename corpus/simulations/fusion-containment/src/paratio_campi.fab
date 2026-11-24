@@ -31,8 +31,8 @@ functio praepara(aeqdsk.Aequilibrium aequilibrium, f64 dr, f64 dz) → Praeparat
     sit numerus nz ← aequilibrium.nz
     varia lista<f64> psi ← vacua
 
-    itera ab 0 ‥ nr sit ir {
-        itera ab 0 ‥ nz sit iz {
+    itera ante nr sit ir {
+        itera ante nz sit iz {
             psi.appende(aequilibrium.psi[iz * nr + ir])
         }
     }
@@ -40,8 +40,8 @@ functio praepara(aeqdsk.Aequilibrium aequilibrium, f64 dr, f64 dz) → Praeparat
     varia lista<f64> psi_r ← vacua
     varia lista<f64> psi_z ← vacua
 
-    itera ab 0 ‥ nr sit ir {
-        itera ab 0 ‥ nz sit iz {
+    itera ante nr sit ir {
+        itera ante nz sit iz {
             psi_r.appende(differentia_r(psi, ir, iz, nr, nz, dr))
             psi_z.appende(differentia_z(psi, ir, iz, nz, dz))
         }
@@ -49,8 +49,8 @@ functio praepara(aeqdsk.Aequilibrium aequilibrium, f64 dr, f64 dz) → Praeparat
 
     varia lista<f64> psi_rz ← vacua
 
-    itera ab 0 ‥ nr sit ir {
-        itera ab 0 ‥ nz sit iz {
+    itera ante nr sit ir {
+        itera ante nz sit iz {
             psi_rz.appende(differentia_r(psi_z, ir, iz, nr, nz, dr))
         }
     }

@@ -18,7 +18,7 @@ main {
     let list<f32> ov ← out.flatten()
     print "k,§"(ov[0])
 
-    for range 0 ‥ 6 let i {
+    for exclusive 6 let i {
         st ← st + gamma
         mut wrapping<u64> z ← st
         z ← (z ⊻ z ⇒ 30) * m1

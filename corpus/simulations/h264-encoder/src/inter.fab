@@ -33,8 +33,8 @@ fn put_block_byte(mut list<b8> out, int index, int value) → void {
 fn luma_window(list<b8> reference, int width, int height, int mb_x, int mb_y) → list<b8> {
     mut list<b8> window ← empty
 
-    for range 0 ‥ 24 let y {
-        for range 0 ‥ 24 let x {
+    for exclusive 24 let y {
+        for exclusive 24 let x {
             let int rx ← clamp_index(mb_x * 16 + x - 4, width)
             let int ry ← clamp_index(mb_y * 16 + y - 4, height)
             window.append(reference[ry * width + rx])
@@ -52,11 +52,11 @@ fn motion_window(list<b8> reference, int width, int height, int mb_x, int mb_y) 
     let int ubase ← width * height
     let int vbase ← ubase + cwidth * cheight
 
-    for range 0 ‥ 2 let plane {
+    for exclusive 2 let plane {
         let int base ← plane ≡ 0 ✓ ubase ✗ vbase
 
-        for range 0 ‥ 12 let y {
-            for range 0 ‥ 12 let x {
+        for exclusive 12 let y {
+            for exclusive 12 let x {
                 let int rx ← clamp_index(mb_x * 8 + x - 2, cwidth)
                 let int ry ← clamp_index(mb_y * 8 + y - 2, cheight)
                 window.append(reference[base + ry * cwidth + rx])
@@ -70,8 +70,8 @@ fn motion_window(list<b8> reference, int width, int height, int mb_x, int mb_y) 
 fn sad(list<b8> source, list<b8> reference, int dx, int dy) → int {
     mut int total ← 0
 
-    for range 0 ‥ 16 let y {
-        for range 0 ‥ 16 let x {
+    for exclusive 16 let y {
+        for exclusive 16 let x {
             let int a ← (source[y * 16 + x] ↦ u8) ↦ int
             let int b ← (reference[(y + dy + 4) * 24 + x + dx + 4] ↦ u8) ↦ int
             let int d ← a - b
@@ -85,17 +85,17 @@ fn sad(list<b8> source, list<b8> reference, int dx, int dy) → int {
 fn build_prediction(list<b8> reference, int dx, int dy) → list<b8> {
     mut list<b8> prediction ← empty
 
-    for range 0 ‥ 16 let y {
-        for range 0 ‥ 16 let x {
+    for exclusive 16 let y {
+        for exclusive 16 let x {
             prediction.append(reference[(y + dy + 4) * 24 + x + dx + 4])
         }
     }
 
-    for range 0 ‥ 2 let plane {
+    for exclusive 2 let plane {
         let int base ← 576 + plane * 144
 
-        for range 0 ‥ 8 let y {
-            for range 0 ‥ 8 let x {
+        for exclusive 8 let y {
+            for exclusive 8 let x {
                 prediction.append(reference[base + (y + dy / 2 + 2) * 12 + x + dx / 2 + 2])
             }
         }
@@ -166,8 +166,8 @@ fn n_c(list<int> counts, int bx, int by) → int {
 fn encode_luma(mut bits.Bits out, list<b8> source, list<b8> prediction, mut list<b8> reconstruction, int bx, int by, int qp, mut list<int> counts) → void {
     mut list<int> residual ← empty
 
-    for range 0 ‥ 4 let y {
-        for range 0 ‥ 4 let x {
+    for exclusive 4 let y {
+        for exclusive 4 let x {
             let int src ← (source[(by * 4 + y) * 16 + bx * 4 + x] ↦ u8) ↦ int
             let int pred ← (prediction[(by * 4 + y) * 16 + bx * 4 + x] ↦ u8) ↦ int
             residual.append(src - pred)
@@ -184,8 +184,8 @@ fn encode_luma(mut bits.Bits out, list<b8> source, list<b8> prediction, mut list
     let list<int> dequantized ← transform.dequantize4(quantized, qp)
     let list<int> restored ← transform.inverse4(dequantized)
 
-    for range 0 ‥ 4 let y {
-        for range 0 ‥ 4 let x {
+    for exclusive 4 let y {
+        for exclusive 4 let x {
             let int pred ← (prediction[(by * 4 + y) * 16 + bx * 4 + x] ↦ u8) ↦ int
             put_block_byte(mut reconstruction, (by * 4 + y) * 16 + bx * 4 + x, pred + restored[y * 4 + x])
         }
@@ -206,13 +206,13 @@ fn chroma_plane(list<b8> source, list<b8> prediction, int plane, int qp) → Chr
     mut list<int> sums ← empty
     mut list<list<int>> scans ← empty
 
-    for range 0 ‥ 2 let by {
-        for range 0 ‥ 2 let bx {
+    for exclusive 2 let by {
+        for exclusive 2 let bx {
             mut list<int> residual ← empty
             mut int total ← 0
 
-            for range 0 ‥ 4 let y {
-                for range 0 ‥ 4 let x {
+            for exclusive 4 let y {
+                for exclusive 4 let x {
                     let int index ← base + (by * 4 + y) * 8 + bx * 4 + x
                     let int value ← ((source[index] ↦ u8) ↦ int) - ((prediction[index] ↦ u8) ↦ int)
                     residual.append(value)
@@ -243,8 +243,8 @@ fn reconstruct_chroma_block(list<b8> prediction, mut list<b8> reconstruction, in
     dequantized[0] ← dc
     let list<int> pixels ← transform.inverse4(dequantized)
 
-    for range 0 ‥ 4 let y {
-        for range 0 ‥ 4 let x {
+    for exclusive 4 let y {
+        for exclusive 4 let x {
             let int index ← base + (by * 4 + y) * 8 + bx * 4 + x
             let int pred ← (prediction[index] ↦ u8) ↦ int
             put_block_byte(mut reconstruction, index, pred + pixels[y * 4 + x])
@@ -279,7 +279,7 @@ fn encode_mb(int frame_num, int mb_index, int qp, list<b8> source, list<b8> refe
     bits.bits_put_se(mut out, 0)
     mut list<b8> reconstruction ← empty
 
-    for range 0 ‥ 384 let i {
+    for exclusive 384 let i {
         reconstruction.append((128 ↦ u8 ⊥ 0) ↦ b8)
     }
 
@@ -287,7 +287,7 @@ fn encode_mb(int frame_num, int mb_index, int qp, list<b8> source, list<b8> refe
     let list<int> bx_order ← [0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3]
     let list<int> by_order ← [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3]
 
-    for range 0 ‥ 16 let block {
+    for exclusive 16 let block {
         encode_luma(mut out, source, prediction, mut reconstruction, bx_order[block], by_order[block], qp, mut counts)
     }
 
@@ -297,19 +297,19 @@ fn encode_mb(int frame_num, int mb_index, int qp, list<b8> source, list<b8> refe
     let int q ← transform.chroma_qp(qp)
     mut list<ChromaPlane> planes ← empty
 
-    for range 0 ‥ 2 let plane {
+    for exclusive 2 let plane {
         planes.append(chroma_plane(source, prediction, plane, qp))
     }
 
     mut list<list<int>> dc_by_plane ← empty
 
-    for range 0 ‥ 2 let plane {
+    for exclusive 2 let plane {
         let list<int> levels ← planes[plane].dc_levels
         cavlc.cavlc_write(mut out, levels, -1, 4)
         dc_by_plane.append(transform.chroma_dc_inverse(levels, qp))
     }
 
-    for range 0 ‥ 2 let plane {
+    for exclusive 2 let plane {
         let int base ← plane ≡ 0 ✓ 256 ✗ 320
         let list<int> dc ← dc_by_plane[plane]
         let list<list<int>> scans ← planes[plane].ac_scans

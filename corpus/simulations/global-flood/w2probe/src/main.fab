@@ -318,8 +318,8 @@ fn w2_run(int n, f64 cfl) → void {
     let list<f64> qyf ← hay.flatten()
     let list<f64> qzf ← haz.flatten()
 
-    for range 0 ‥ 6 * p let r {
-        for range 0 ‥ p let c {
+    for exclusive 6 * p let r {
+        for exclusive p let c {
             let int f ← r / p
             let int lr ← r - f * p - params.GHOST
             let int lc ← c - params.GHOST

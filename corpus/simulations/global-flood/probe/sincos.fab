@@ -44,11 +44,11 @@ main {
     let list<f64> sv ← s.flatten()
     let list<f64> cv ← c.flatten()
 
-    for range 0 ‥ 9 let k {
+    for exclusive 9 let k {
         print "sincos,sin,§,§"(k, sv[k])
     }
 
-    for range 0 ‥ 9 let k {
+    for exclusive 9 let k {
         print "sincos,cos,§,§"(k, cv[k])
     }
 }

@@ -20,7 +20,7 @@ kernel partial_maxima<size N>(tensor<f32, [N]> radius, mut tensor<f32, [32]> par
         # wrapping carrier avoids a trapping store without wrapping in-domain.
         let wrapping<u32> block_index ← block ↦ wrapping<u32>
 
-        for range 0 ‥ 32 let lane {
+        for exclusive 32 let lane {
             let wrapping<u32> lane_index ← lane ↦ wrapping<u32>
             let wrapping<u32> cell ← block_index * 32 + lane_index
             let int cell_index ← cell ↦ int ⊥ 0
@@ -62,7 +62,7 @@ fn reduction_block_count(int cell_count) → int ⇥ string {
 
     mut int count ← 0
 
-    for range 0 ‥ 32 let block {
+    for exclusive 32 let block {
         if block * 32 ≺ cell_count {
             count ← count + 1
         }

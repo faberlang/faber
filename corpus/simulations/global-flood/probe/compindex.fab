@@ -19,7 +19,7 @@ main {
     mut list<i32> tl ← []
     mut list<f64> al ← []
 
-    for range 0 ‥ 16 let q {
+    for exclusive 16 let q {
         tl.append(q % 4)
         al.append((q ↦ f64) * 0.5)
     }

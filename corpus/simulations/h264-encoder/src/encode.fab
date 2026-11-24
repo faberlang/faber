@@ -93,13 +93,13 @@ fn job_for(list<b8> current, list<b8> reference, int width, int height, int fram
     let int mx ← mb % (width / 16)
     let int my ← mb / (width / 16)
 
-    for range 0 ‥ 3 let plane {
+    for exclusive 3 let plane {
         let int stride ← plane ≡ 0 ✓ width ✗ width / 2
         let int side ← plane ≡ 0 ✓ 16 ✗ 8
         let int base ← plane ≡ 0 ✓ 0 ✗ width * height + (plane - 1) * (width * height / 4)
 
-        for range 0 ‥ side let y {
-            for range 0 ‥ side let x {
+        for exclusive side let y {
+            for exclusive side let x {
                 job.append((current[base + (my * side + y) * stride + mx * side + x] ↦ u8) ↦ int)
             }
         }
@@ -128,13 +128,13 @@ fn apply_reply(mut list<b8> stream, mut list<b8> frame, list<int> reply, int wid
     let int my ← mb / (width / 16)
     mut int cursor ← n + 3
 
-    for range 0 ‥ 3 let plane {
+    for exclusive 3 let plane {
         let int stride ← plane ≡ 0 ✓ width ✗ width / 2
         let int side ← plane ≡ 0 ✓ 16 ✗ 8
         let int base ← plane ≡ 0 ✓ 0 ✗ width * height + (plane - 1) * (width * height / 4)
 
-        for range 0 ‥ side let y {
-            for range 0 ‥ side let x {
+        for exclusive side let y {
+            for exclusive side let x {
                 frame[base + (my * side + y) * stride + mx * side + x] ← job_byte(reply[cursor])
                 cursor ← cursor + 1
             }
@@ -194,13 +194,13 @@ fn encode_frames(list<b8> input, int width, int height, int count, int qp, int w
     mut int reply_application_ns ← 0
     mut int phase_started ← 0
 
-    for range 0 ‥ count let frame {
+    for exclusive count let frame {
         let int lo ← frame * frame_size
         let int hi ← lo + frame_size
         let list<b8> current ← input[lo ‥ hi]
         mut list<b8> recon_frame ← empty
 
-        for range 0 ‥ frame_size let i {
+        for exclusive frame_size let i {
             recon_frame.append((128 ↦ u8 ⊥ 0) ↦ b8)
         }
 
@@ -239,7 +239,7 @@ fn encode_frames(list<b8> input, int width, int height, int count, int qp, int w
                 pending.append(next)
             }
 
-            for range 0 ‥ pending.length() let slot {
+            for exclusive pending.length() let slot {
                 let channel<list<int>, list<int>> item ← pending[slot]
 
                 if profile {

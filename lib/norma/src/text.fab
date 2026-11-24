@@ -108,7 +108,7 @@ fn is_palindrome(string s) → bool {
 fn chars(string s) → list<string> {
     mut list<string> out ← []
 
-    for range 0 ‥ s.length() let i {
+    for exclusive s.length() let i {
         out.append(s.slice(i, i + 1))
     }
 
@@ -124,7 +124,7 @@ fn chars(string s) → list<string> {
 fn keep_if(string s, (string) → bool pred) → string {
     mut list<string> kept ← []
 
-    for range 0 ‥ s.length() let i {
+    for exclusive s.length() let i {
         let string c ← s.slice(i, i + 1)
 
         if pred(c) {
@@ -147,7 +147,7 @@ fn keep_between(string s, string lower optional, string upper optional) → stri
 
     # Start optimistic for each scalar and rule it out only when a present
     # bound excludes it.
-    for range 0 ‥ s.length() let i {
+    for exclusive s.length() let i {
         let string c ← s.slice(i, i + 1)
         mut bool keep ← true
 
@@ -176,7 +176,7 @@ fn keep_between(string s, string lower optional, string upper optional) → stri
 fn drop_if(string s, (string) → bool pred) → string {
     mut list<string> kept ← []
 
-    for range 0 ‥ s.length() let i {
+    for exclusive s.length() let i {
         let string c ← s.slice(i, i + 1)
 
         if pred(c) ≡ false {
@@ -199,7 +199,7 @@ fn drop_between(string s, string lower optional, string upper optional) → stri
 
     # Start with each scalar inside the purged interval; present bounds can
     # prove it lies outside and should be kept.
-    for range 0 ‥ s.length() let i {
+    for exclusive s.length() let i {
         let string c ← s.slice(i, i + 1)
         mut bool drop ← true
 
@@ -355,7 +355,7 @@ fn collapse_spaces(string s) → string {
     mut string out ← ""
     mut bool in_space ← false
 
-    for range 0 ‥ s.length() let i {
+    for exclusive s.length() let i {
         let string c ← s.slice(i, i + 1)
 
         if c ≡ " " {

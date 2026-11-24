@@ -11,10 +11,10 @@ class Solution {
 fn local_values(mesh.Mesh m, int cell, list<f64> values) → list<f64> {
     mut list<f64> local ← []
 
-    for range 0 ‥ 8 let a {
+    for exclusive 8 let a {
         let int node ← m.connectivity[8 * cell + a]
 
-        for range 0 ‥ 3 let component {
+        for exclusive 3 let component {
             local.append(values[3 * node + component])
         }
     }
@@ -27,13 +27,13 @@ fn local_values(mesh.Mesh m, int cell, list<f64> values) → list<f64> {
 fn apply(mesh.Mesh m, list<f64> stiffness, list<f64> values) → list<f64> {
     mut list<f64> result ← mesh.zeros(values.length())
 
-    for range 0 ‥ m.connectivity.length() / 8 let cell {
+    for exclusive m.connectivity.length() / 8 let cell {
         let list<f64> local ← local_values(m, cell, values)
 
-        for range 0 ‥ 24 let row {
+        for exclusive 24 let row {
             mut f64 total ← 0.0
 
-            for range 0 ‥ 24 let col {
+            for exclusive 24 let col {
                 total ← total + stiffness[24 * row + col] * local[col]
             }
 
@@ -48,14 +48,14 @@ fn apply(mesh.Mesh m, list<f64> stiffness, list<f64> values) → list<f64> {
 fn diagonal(mesh.Mesh m, list<f64> stiffness) → list<f64> ⇥ string {
     mut list<f64> result ← mesh.zeros(m.force.length())
 
-    for range 0 ‥ m.connectivity.length() / 8 let cell {
-        for range 0 ‥ 24 let row {
+    for exclusive m.connectivity.length() / 8 let cell {
+        for exclusive 24 let row {
             let int dof ← 3 * m.connectivity[8 * cell + row / 3] + row % 3
             result[dof] ← result[dof] + stiffness[25 * row]
         }
     }
 
-    for range 0 ‥ result.length() let dof {
+    for exclusive result.length() let dof {
         if m.fixed[dof / 3] {
             result[dof] ← 1.0
         }
@@ -73,7 +73,7 @@ fn diagonal(mesh.Mesh m, list<f64> stiffness) → list<f64> ⇥ string {
 fn dot(list<f64> a, list<f64> b) → f64 {
     mut f64 result ← 0.0
 
-    for range 0 ‥ a.length() let i {
+    for exclusive a.length() let i {
         result ← result + a[i] * b[i]
     }
 
@@ -84,7 +84,7 @@ fn residual(mesh.Mesh m, list<f64> stiffness, list<f64> u) → list<f64> {
     let list<f64> internal ← apply(m, stiffness, u)
     mut list<f64> r ← mesh.zeros(u.length())
 
-    for range 0 ‥ u.length() let dof {
+    for exclusive u.length() let dof {
         if not m.fixed[dof / 3] {
             r[dof] ← m.force[dof] - internal[dof]
         }
@@ -96,7 +96,7 @@ fn residual(mesh.Mesh m, list<f64> stiffness, list<f64> u) → list<f64> {
 fn precondition(list<f64> r, list<f64> diag) → list<f64> {
     mut list<f64> z ← mesh.zeros(r.length())
 
-    for range 0 ‥ r.length() let i {
+    for exclusive r.length() let i {
         z[i] ← r[i] / diag[i]
     }
 
@@ -151,7 +151,7 @@ fn step_size(list<f64> direction, list<f64> product, f64 rz) → f64 ⇥ string 
 }
 
 fn advance(mesh.Mesh m, f64 alpha, list<f64> delta, mut list<f64> values) → void {
-    for range 0 ‥ values.length() let i {
+    for exclusive values.length() let i {
         if not m.fixed[i / 3] {
             values[i] ← values[i] + alpha * delta[i]
         }
@@ -163,7 +163,7 @@ fn update_direction(list<f64> r, list<f64> diag, f64 rz, mut list<f64> direction
     let f64 next_rz ← dot(r, z)
     let f64 beta ← next_rz / rz
 
-    for range 0 ‥ direction.length() let i {
+    for exclusive direction.length() let i {
         direction[i] ← z[i] + beta * direction[i]
     }
 
@@ -175,7 +175,7 @@ fn run(mesh.Mesh m, list<f64> stiffness) → Solution ⇥ string {
     let list<f64> diag ← diagonal(m, stiffness)
     mut list<f64> u ← mesh.zeros(m.force.length())
 
-    for range 0 ‥ u.length() let i {
+    for exclusive u.length() let i {
         u[i] ← m.prescribed[i]
     }
 

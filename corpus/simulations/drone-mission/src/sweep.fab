@@ -96,7 +96,7 @@ fn tables(mut tensor<f32, [2, 16]> prm, mut tensor<f32, [10, 8]> ph, mut tensor<
     aircraft_row(data.octo(), 1, mut prm)
     phase_table(m, mut ph)
 
-    for range 0 ‥ 8 let k {
+    for exclusive 8 let k {
         ocv_soc[[k]] ← data.OCV_SOC[k] ↦ f32
         ocv_volts[[k]] ← data.OCV_VOLTS[k] ↦ f32
     }
@@ -132,7 +132,7 @@ fn probe(list<int> ac, list<float> pay, list<float> dist, tensor<f32, [2, 16]> p
     mut tensor<f32, [size N]> t_dist ← tf32[size N] {}
     mut tensor<i32, [size N]> t_ac ← ti32[size N] {}
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         t_pay[[i]] ← pay[i] ↦ f32
         t_dist[[i]] ← dist[i] ↦ f32
         t_ac[[i]] ← ac[i] ↦ i32 ⊥ 0
@@ -148,7 +148,7 @@ fn probe(list<int> ac, list<float> pay, list<float> dist, tensor<f32, [2, 16]> p
     kernel.fly_scenarios(t_pay, t_dist, t_ac, prm, ph, ocv_soc, ocv_volts, env, mut o_ok, mut o_en, mut o_ef, mut o_tk, mut o_cu, mut o_so, mut o_mf)
     mut list<int> flags ← []
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         flags.append(o_ok[[i]] ↦ int)
     }
 
@@ -167,7 +167,7 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
     mut list<float> hi ← []
     mut list<float> res ← []
 
-    for range 0 ‥ 2 let a {
+    for exclusive 2 let a {
         for from SUMMARY_DISTANCES_M let d {
             t_ac.append(a)
             t_pay.append(true)
@@ -193,8 +193,8 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
     mut list<float> p0 ← []
     mut list<float> d0 ← []
 
-    for range 0 ‥ 2 let side {
-        for range 0 ‥ n let t {
+    for exclusive 2 let side {
+        for exclusive n let t {
             let float x ← side ≡ 0 ✓ lo[t] ✗ hi[t]
             a0.append(t_ac[t])
             p0.append(t_pay[t] ✓ x ✗ fixed[t])
@@ -212,7 +212,7 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
         mut list<float> pd ← []
         mut bool any ← false
 
-        for range 0 ‥ n let t {
+        for exclusive n let t {
             let float mid ← 0.5 * (lo[t] + hi[t])
             mids.append(mid)
             pa.append(t_ac[t])
@@ -227,7 +227,7 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
         if any {
             let list<int> fl ← probe(pa, pp, pd, prm, ph, ocv_soc, ocv_volts, env)
 
-            for range 0 ‥ n let t {
+            for exclusive n let t {
                 if hi[t] - lo[t] ≻ res[t] {
                     if fl[t] ≡ 1 {
                         lo[t] ← mids[t]
@@ -245,7 +245,7 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
 
     mut list<float ∪ none> out ← []
 
-    for range 0 ‥ n let t {
+    for exclusive n let t {
         if f0[t] ≡ 0 {
             out.append(null)
         }
@@ -260,12 +260,12 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
 fn print_summary(list<float ∪ none> answers) → void {
     print "search,aircraft,payload_kg,distance_m,result"
 
-    for range 0 ‥ 2 let a {
-        for range 0 ‥ 3 let k {
+    for exclusive 2 let a {
+        for exclusive 3 let k {
             print "max_payload," + aircraft_name(a) + ",," + num(SUMMARY_DISTANCES_M[k]) + "," + fmt(answers[a * 6 + k])
         }
 
-        for range 0 ‥ 3 let k {
+        for exclusive 3 let k {
             print "max_range," + aircraft_name(a) + "," + num(SUMMARY_PAYLOADS_KG[k]) + ",," + fmt(answers[a * 6 + 3 + k])
         }
     }
@@ -289,7 +289,7 @@ main args args {
         mut list<float ∪ none> answers ← []
         mut list<string> btimes ← []
 
-        for range 0 ‥ breps let r {
+        for exclusive breps let r {
             let int t0 ← time.monotonic()
             answers ← bisect(prm, ph, ocv_soc, ocv_volts, env)
             let int t1 ← time.monotonic()
@@ -314,9 +314,9 @@ main args args {
         mut list<int> task ← []
         mut int n ← 0
 
-        for range 0 ‥ 2 let a {
-            for range 0 ‥ 3 let di {
-                for range 0 ‥ 33 let k {
+        for exclusive 2 let a {
+            for exclusive 3 let di {
+                for exclusive 33 let k {
                     pay[[n]] ← (k ↦ float) * 0.5 ↦ f32
                     dist[[n]] ← SUMMARY_DISTANCES_M[di] ↦ f32
                     acx[[n]] ← a ↦ i32 ⊥ 0
@@ -325,8 +325,8 @@ main args args {
                 }
             }
 
-            for range 0 ‥ 3 let pi {
-                for range 0 ‥ 129 let k {
+            for exclusive 3 let pi {
+                for exclusive 129 let k {
                     pay[[n]] ← SUMMARY_PAYLOADS_KG[pi] ↦ f32
                     dist[[n]] ← (k ↦ float) * 50.0 ↦ f32
                     acx[[n]] ← a ↦ i32 ⊥ 0
@@ -346,7 +346,7 @@ main args args {
         mut list<string> times ← []
         let int reps ← args.reps ≺ 1 ✓ 1 ✗ args.reps
 
-        for range 0 ‥ reps let r {
+        for exclusive reps let r {
             let int t0 ← time.monotonic()
             kernel.fly_scenarios(pay, dist, acx, prm, ph, ocv_soc, ocv_volts, env, mut o_ok, mut o_en, mut o_ef, mut o_tk, mut o_cu, mut o_so, mut o_mf)
             let int landed ← o_ok[[N - 1]] ↦ int
@@ -358,11 +358,11 @@ main args args {
         print "scenario,aircraft,payload_kg,distance_m,ok,err_nom,err_fail,takeoff_margin,max_current,final_soc,min_margin_fail"
         mut list<float ∪ none> best ← []
 
-        for range 0 ‥ 12 let t {
+        for exclusive 12 let t {
             best.append(null)
         }
 
-        for range 0 ‥ N let i {
+        for exclusive N let i {
             print "§,§,§,§,§,§,§,"(i, aircraft_name(acx[[i]] ↦ int), num32(pay[[i]]), num32(dist[[i]]), o_ok[[i]], o_en[[i]], o_ef[[i]]) + num32(o_tk[[i]]) + "," + num32(o_cu[[i]]) + "," + num32(o_so[[i]]) + "," + num32(o_mf[[i]])
 
             if o_ok[[i]] ≡ 1 {

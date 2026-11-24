@@ -1,7 +1,7 @@
 kernel paired_derivative<size P>(tensor<f32, [P]> u, tensor<f32, [9, 8, 3]> gradients, wrapping<i64> cell_x, wrapping<i64> cell_y, wrapping<i64> cell_z, wrapping<i64> nx_extent, wrapping<i64> ny_extent, i64 sample, i64 component, i64 axis) → f32 ⇥ string {
     mut f32 derivative ← 0.0
 
-    for range 0 ‥ 4 let pair {
+    for exclusive 4 let pair {
         let i64 pair_z ← pair / 2
         let i64 pair_bit ← pair % 2
         mut i64 plus ← 0
@@ -117,7 +117,7 @@ kernel partial_samples<size P, size Q>(tensor<f32, [Q]> sample_domain, tensor<f3
             sxz ← mu * gxz
         }
 
-        for range 0 ‥ 6 let component {
+        for exclusive 6 let component {
             mut f32 strain_value ← 0.0
             mut f32 stress_value ← 0.0
 
@@ -187,7 +187,7 @@ kernel cell_transpose<size Q>(tensor<f32, [9, 8, 3]> gradients, tensor<f32, [Q, 
         if cell ≺ cell_count {
             mut f32 cell_total ← 0.0
 
-            for range 0 ‥ 8 let point {
+            for exclusive 8 let point {
                 let wrapping<i64> sample_wrapped ← 9 * cell + (point ↦ wrapping<i64>)
                 let i64 sample ← sample_wrapped ↦ i64
                 let f32 contribution ← transpose_stress_dot(gradients, stress, sample, point, local_a, axis)
@@ -236,7 +236,7 @@ kernel partial_action<size P, size Q>(tensor<f32, [P]> u, tensor<f32, [9, 8, 3]>
                 let wrapping<i64> cells_wrapped ← physical_cells ↦ wrapping<i64>
                 mut f32 total ← 0.0
 
-                for range 0 ‥ 8 let a {
+                for exclusive 8 let a {
                     total ← total + cell_transpose<size Q>(gradients, stress, nx_wrapped, ny_wrapped, nz_wrapped, ix_wrapped, iy_wrapped, iz_wrapped, cells_wrapped, a, axis, det)
                 }
 

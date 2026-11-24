@@ -268,7 +268,7 @@ fn validate_problem(HostProblem problem) → void ⇥ string {
         }
     }
 
-    for range 0 ‥ problem.face_x.length() let face {
+    for exclusive problem.face_x.length() let face {
         require_finite_f64(problem.face_x[face], "q1d_host.nonfinite_face_x")
         require_positive_f64(problem.face_area[face], "q1d_host.nonfinite_face_area", "q1d_host.nonpositive_face_area")
 
@@ -277,7 +277,7 @@ fn validate_problem(HostProblem problem) → void ⇥ string {
         }
     }
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         require_positive_f64(problem.cell_volume[cell], "q1d_host.nonfinite_volume", "q1d_host.nonpositive_volume")
         require_finite_f64(problem.cell_center[cell], "q1d_host.nonfinite_center")
 
@@ -296,7 +296,7 @@ fn validate_problem(HostProblem problem) → void ⇥ string {
 fn state_is_admissible(list<f64> rho, list<f64> momentum, list<f64> energy, f64 gamma) → bool {
     if rho.length() ≡ 0 or momentum.length() ≢ rho.length() or energy.length() ≢ rho.length() then return false
 
-    for range 0 ‥ rho.length() let cell {
+    for exclusive rho.length() let cell {
         let f64 density ← rho[cell]
         let f64 axial_momentum ← momentum[cell]
         let f64 total_energy ← energy[cell]
@@ -318,7 +318,7 @@ fn state_is_admissible(list<f64> rho, list<f64> momentum, list<f64> energy, f64 
 fn volume_integral(list<f64> values, list<f64> volumes) → f64 {
     mut f64 total ← 0.0
 
-    for range 0 ‥ values.length() let cell {
+    for exclusive values.length() let cell {
         total ← total + volumes[cell] * values[cell]
     }
 
@@ -328,7 +328,7 @@ fn volume_integral(list<f64> values, list<f64> volumes) → f64 {
 fn normalized_residual(q1d_fields.HostResidual rhs, list<f64> volumes, f64 tau, f64 total_volume, f64 rho0, f64 velocity_scale, f64 p0) → f64 {
     mut f64 weighted ← 0.0
 
-    for range 0 ‥ volumes.length() let cell {
+    for exclusive volumes.length() let cell {
         let f64 mass_term ← rhs.rho_rhs[cell].abs() / rho0
         let f64 momentum_term ← rhs.momentum_rhs[cell].abs() / (rho0 * velocity_scale)
         let f64 energy_term ← rhs.energy_rhs[cell].abs() / p0
@@ -392,7 +392,7 @@ fn interpolated_value(list<f64> times, list<f64> values, f64 target) → f64 {
 
     if target ≥ times[last] then return values[last]
 
-    for range 0 ‥ last let index {
+    for exclusive last let index {
         if target ≤ times[index + 1] {
             let f64 span ← times[index + 1] - times[index]
             let f64 fraction ← (target - times[index]) / span
@@ -407,7 +407,7 @@ fn weighted_mean(list<f64> times, list<f64> values, f64 start, f64 end) → f64 
     mut f64 integral ← 0.0
     let int segments ← times.length() - 1
 
-    for range 0 ‥ segments let index {
+    for exclusive segments let index {
         let f64 left ← maximum_f64(start, times[index])
         let f64 right ← minimum_f64(end, times[index + 1])
 
@@ -434,7 +434,7 @@ fn valid_steady_samples(list<f64> times, list<f64> residuals, list<f64> mass_flo
 
     if not finite_f64(times[count - 1]) or times[count - 1] ≢ time then return false
 
-    for range 0 ‥ count let index {
+    for exclusive count let index {
         if not finite_f64(times[index]) or not finite_f64(residuals[index]) or not finite_f64(mass_flow[index]) or not finite_f64(thrust[index]) or residuals[index] ≺ 0.0 then return false
 
         if index ≻ 0 and times[index] ≤ times[index - 1] then return false
@@ -486,7 +486,7 @@ fn trial_step(HostProblem problem, list<f64> rho, list<f64> momentum, list<f64> 
     mut list<f64> stage_momentum ← empty
     mut list<f64> stage_energy ← empty
 
-    for range 0 ‥ rho.length() let cell {
+    for exclusive rho.length() let cell {
         stage_rho.append(rho[cell] + dt * rhs0.rho_rhs[cell])
         stage_momentum.append(momentum[cell] + dt * rhs0.momentum_rhs[cell])
         stage_energy.append(energy[cell] + dt * rhs0.energy_rhs[cell])
@@ -502,7 +502,7 @@ fn trial_step(HostProblem problem, list<f64> rho, list<f64> momentum, list<f64> 
     mut list<f64> candidate_momentum ← empty
     mut list<f64> candidate_energy ← empty
 
-    for range 0 ‥ rho.length() let cell {
+    for exclusive rho.length() let cell {
         let f64 euler_rho ← stage_rho[cell] + dt * rhs1.rho_rhs[cell]
         let f64 euler_momentum ← stage_momentum[cell] + dt * rhs1.momentum_rhs[cell]
         let f64 euler_energy ← stage_energy[cell] + dt * rhs1.energy_rhs[cell]
@@ -640,11 +640,11 @@ fn run_solver(HostProblem problem) → HostSolution ⇥ string {
     mut f64 total_volume ← 0.0
     mut f64 throat_area ← problem.face_area[0]
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         total_volume ← total_volume + problem.cell_volume[cell]
     }
 
-    for range 0 ‥ problem.face_area.length() let face {
+    for exclusive problem.face_area.length() let face {
         if problem.face_area[face] ≺ throat_area {
             throat_area ← problem.face_area[face]
         }
@@ -666,7 +666,7 @@ fn run_solver(HostProblem problem) → HostSolution ⇥ string {
     mut list<f64> momentum ← empty
     mut list<f64> total_energy ← empty
 
-    for range 0 ‥ cells let cell {
+    for exclusive cells let cell {
         rho.append(initial_density)
         momentum.append(initial_momentum)
         total_energy.append(initial_energy)

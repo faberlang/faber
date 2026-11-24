@@ -254,11 +254,11 @@ main {
 
     # Phase flag: 0 rest (flip off), 1 moving (standard flip). Both phases run
     # the same 1000-step loop over the same initial state.
-    for range 0 ‥ 3 let phase {
+    for exclusive 3 let phase {
         let tensor<f64, [32]> prm ← phase ≡ 1 ✓ prm_block(1) ✗ prm_block(0)
         mut list<f64> clock_list ← []
 
-        for range 0 ‥ params.CLOCK_SIZE let k {
+        for exclusive params.CLOCK_SIZE let k {
             clock_list.append(0.0)
         }
 
@@ -354,7 +354,7 @@ main {
             mass_before ← stats.flatten()[params.ST_MASS ↦ int]
         }
 
-        for range 0 ‥ STEPS let step {
+        for exclusive STEPS let step {
         do device {
             kernels.advance(prm, mut clock)
             kernels.kinematics(prm, mut clock)

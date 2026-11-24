@@ -310,7 +310,7 @@ fn rsqrt(d64 x0) → d64 {
 
     mut d64 y ← RS_A - RS_B * x
 
-    for range 0 ‥ 3 let r {
+    for exclusive 3 let r {
         # split in two stores: y * (3.0 - x*y*y) * 0.5 in one expression is scale
         # 40 and passes the 128-bit carrier
         let d64 h ← x * y * y
@@ -404,11 +404,11 @@ fn grid_build(Pop pop) → Grid {
     mut list<int> cell ← empty
     mut list<int> cnt ← empty
 
-    for range 0 ‥ NCELL let c {
+    for exclusive NCELL let c {
         cnt.append(0)
     }
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         let int c ← cell_of(pop.px[i], pop.py[i], pop.pz[i])
         cell.append(c)
         cnt[c] ← cnt[c] + 1
@@ -418,7 +418,7 @@ fn grid_build(Pop pop) → Grid {
     mut list<int> cur ← empty
     mut int sum ← 0
 
-    for range 0 ‥ NCELL let c {
+    for exclusive NCELL let c {
         start.append(sum)
         cur.append(sum)
         sum ← sum + cnt[c]
@@ -427,11 +427,11 @@ fn grid_build(Pop pop) → Grid {
     start.append(sum)
     mut list<int> items ← empty
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         items.append(0)
     }
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         let int c ← cell[i]
         items[cur[c]] ← i
         cur[c] ← cur[c] + 1
@@ -710,7 +710,7 @@ fn decide_pred(World w, int t, int i, mut Intent it) → void {
 fn intent_new(int n) → Intent {
     mut Intent it ← Intent {}
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         it.state.append(0)
         it.dx.append(0.0)
         it.dy.append(0.0)
@@ -782,11 +782,11 @@ fn compact(Pop pop, list<int> alive) → Pop {
 
     mut Pop out ← Pop {}
 
-    for range 0 ‥ total let k {
+    for exclusive total let k {
         out.add(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0)
     }
 
-    for range 0 ‥ pop.count() let i {
+    for exclusive pop.count() let i {
         if alive[i] ≡ 1 {
             let int d ← pos[i]
             out.ids[d] ← pop.ids[i]
@@ -813,7 +813,7 @@ fn births(int t, mut Pop pop, list<int> alive, d64 repro, int cap, mut int next_
         count ← count + a
     }
 
-    for range 0 ‥ pop.count() let i {
+    for exclusive pop.count() let i {
         if alive[i] ≡ 1 and pop.en[i] ≥ repro and count ≺ cap {
             count ← count + 1
             birth(t, mut pop, i, mut born, next_id)
@@ -823,7 +823,7 @@ fn births(int t, mut Pop pop, list<int> alive, d64 repro, int cap, mut int next_
 }
 
 fn append_pop(mut Pop pop, Pop extra) → void {
-    for range 0 ‥ extra.count() let i {
+    for exclusive extra.count() let i {
         pop.add(extra.ids[i], extra.px[i], extra.py[i], extra.pz[i], extra.vx[i], extra.vy[i], extra.vz[i], extra.en[i], extra.st[i])
     }
 }
@@ -843,22 +843,22 @@ fn step(mut World w) → void {
     mut Intent ip ← intent_new(np)
     mut Intent iq ← intent_new(nq)
 
-    for range 0 ‥ np let i {
+    for exclusive np let i {
         decide_prey(w, t, i, mut ip)
     }
 
-    for range 0 ‥ nq let j {
+    for exclusive nq let j {
         decide_pred(w, t, j, mut iq)
     }
 
     # 3. resolve. Predation: a prey goes to the claimant with min (d2, predator id).
     mut list<int> winner ← empty
 
-    for range 0 ‥ np let i {
+    for exclusive np let i {
         winner.append(-1)
     }
 
-    for range 0 ‥ nq let j {
+    for exclusive nq let j {
         let int p ← iq.claim[j]
 
         if p ≥ 0 {
@@ -882,11 +882,11 @@ fn step(mut World w) → void {
 
     mut list<d64> meal ← empty
 
-    for range 0 ‥ nq let j {
+    for exclusive nq let j {
         meal.append(0.0)
     }
 
-    for range 0 ‥ np let i {
+    for exclusive np let i {
         if winner[i] ≥ 0 {
             meal[winner[i]] ← MEAL
         }
@@ -902,7 +902,7 @@ fn step(mut World w) → void {
 
     mut list<d64> bite ← empty
 
-    for range 0 ‥ np let i {
+    for exclusive np let i {
         bite.append(0.0)
         let int f ← ip.claim[i]
 
@@ -914,18 +914,18 @@ fn step(mut World w) → void {
     }
 
     # 4. integrate (own slot only), then food regrowth
-    for range 0 ‥ np let i {
+    for exclusive np let i {
         w.prey.st[i] ← ip.state[i]
         move(mut w.prey, i, ip.dx[i], ip.dy[i], ip.dz[i], bite[i], FOOD_ENERGY, PREY_COST, PREY_COSTV, PREY_VMAX, PREY_VMAX2)
     }
 
-    for range 0 ‥ nq let j {
+    for exclusive nq let j {
         w.pred.st[j] ← iq.state[j]
         let d64 cost0 ← iq.state[j] ≡ (PredState.rest ↦ int) ✓ PRED_REST_COST ✗ PRED_COST
         move(mut w.pred, j, iq.dx[j], iq.dy[j], iq.dz[j], meal[j], 1.0, cost0, PRED_COSTV, PRED_VMAX, PRED_VMAX2)
     }
 
-    for range 0 ‥ nf let f {
+    for exclusive nf let f {
         let d64 grown ← left[f] + FOOD_REGROW
         w.food.en[f] ← grown ≻ FOOD_CAP ✓ FOOD_CAP ✗ grown
     }
@@ -933,13 +933,13 @@ fn step(mut World w) → void {
     # 5. births (parent id order: prey, then predators), deaths, compaction
     mut list<int> alive_p ← empty
 
-    for range 0 ‥ np let i {
+    for exclusive np let i {
         alive_p.append(winner[i] ≺ 0 and w.prey.en[i] ≻ 0.0 ✓ 1 ✗ 0)
     }
 
     mut list<int> alive_q ← empty
 
-    for range 0 ‥ nq let j {
+    for exclusive nq let j {
         alive_q.append(w.pred.en[j] ≻ 0.0 ✓ 1 ✗ 0)
     }
 
@@ -961,7 +961,7 @@ fn step(mut World w) → void {
 fn world_new() → World {
     mut World w ← World {}
 
-    for range 0 ‥ NPREY + NPRED let i {
+    for exclusive NPREY + NPRED let i {
         let bool is_prey ← i ≺ NPREY
         let int span ← is_prey ✓ PREY_E0_SPAN ✗ PRED_E0_SPAN
         let d64 e0 ← is_prey ✓ PREY_E0 ✗ PRED_E0
@@ -983,7 +983,7 @@ fn world_new() → World {
 
     w.next_id ← NPREY + NPRED
 
-    for range 0 ‥ NFOOD let k {
+    for exclusive NFOOD let k {
         let int i ← w.next_id
         let d64 x ← from_raw(below(rnd(0, i, P_INIT), WX_RAW + 1))
         let d64 y ← from_raw(below(rnd(0, i, P_INIT + 1), WY_RAW + 1))
@@ -1042,7 +1042,7 @@ fn put_u8(mut list<int> buf, int v) → void {
 fn put_u32(mut list<int> buf, int v) → void {
     mut int r ← v
 
-    for range 0 ‥ 4 let k {
+    for exclusive 4 let k {
         buf.append(r ∧ 255)
         r ← r ⇒ 8
     }
@@ -1053,7 +1053,7 @@ fn put_d64(mut list<int> buf, d64 x) → void {
     let i64 raw ← x * 100000000.0 ↦ i64 via HalfEven
     mut wrapping<u64> r ← raw ↦ wrapping<u64>
 
-    for range 0 ‥ 8 let k {
+    for exclusive 8 let k {
         buf.append((r ↦ wrapping<u8>) ↦ int)
         r ← r ⇒ 8
     }
@@ -1063,7 +1063,7 @@ fn put_pop(mut list<int> buf, Pop pop, int kind) → void {
     put_u8(mut buf, kind)
     put_u32(mut buf, pop.count())
 
-    for range 0 ‥ pop.count() let i {
+    for exclusive pop.count() let i {
         put_u32(mut buf, pop.ids[i])
         put_u8(mut buf, kind)
         put_u8(mut buf, pop.st[i])
@@ -1112,11 +1112,11 @@ fn summary_row(World w) → string {
 
     mut string row ← "§,§,§,§"(w.tick, w.prey.count(), w.pred.count(), food)
 
-    for range 0 ‥ 4 let k {
+    for exclusive 4 let k {
         row ← row + "," + "§"(count_state(w.prey, k))
     }
 
-    for range 0 ‥ 4 let k {
+    for exclusive 4 let k {
         row ← row + "," + "§"(count_state(w.pred, k))
     }
 
@@ -1124,7 +1124,7 @@ fn summary_row(World w) → string {
 }
 
 fn pop_rows(Pop pop, string kind, bool mobile, mut list<string> rows) → void {
-    for range 0 ‥ pop.count() let i {
+    for exclusive pop.count() let i {
         let int s ← pop.st[i]
         mut string name ← "grown"
 
@@ -1166,7 +1166,7 @@ main {
     mut list<string> snap500 ← empty
     print "== hashes"
 
-    for range 0 ‥ TICKS + 1 let t {
+    for exclusive TICKS + 1 let t {
         if t ≻ 0 {
             step(mut w)
         }

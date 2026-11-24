@@ -28,7 +28,7 @@ main {
     mut tensor<d64, [size N]> o ← ol ↦ tensor<d64, [size N]>
     k(xs, mut o)
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         print o[[i]]
     }
 }

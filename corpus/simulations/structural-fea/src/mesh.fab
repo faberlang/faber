@@ -38,7 +38,7 @@ fn finite(f64 x) → bool {
 fn zeros(int count) → list<f64> {
     mut list<f64> values ← []
 
-    for range 0 ‥ count let i {
+    for exclusive count let i {
         values.append(0.0)
     }
 
@@ -174,9 +174,9 @@ fn append_node(int ix, int iy, int iz, Problem p, mut list<f64> coordinates, mut
 }
 
 fn nodes(Problem p, mut list<f64> coordinates, mut list<bool> fixed, mut list<f64> prescribed, mut list<f64> force) → void {
-    for range 0 ‥ p.nz + 1 let iz {
-        for range 0 ‥ p.ny + 1 let iy {
-            for range 0 ‥ p.nx + 1 let ix {
+    for exclusive p.nz + 1 let iz {
+        for exclusive p.ny + 1 let iy {
+            for exclusive p.nx + 1 let ix {
                 append_node(ix, iy, iz, p, mut coordinates, mut fixed, mut prescribed, mut force)
             }
         }
@@ -186,9 +186,9 @@ fn nodes(Problem p, mut list<f64> coordinates, mut list<bool> fixed, mut list<f6
 fn cells(Problem p) → list<int> {
     mut list<int> connectivity ← []
 
-    for range 0 ‥ p.nz let iz {
-        for range 0 ‥ p.ny let iy {
-            for range 0 ‥ p.nx let ix {
+    for exclusive p.nz let iz {
+        for exclusive p.ny let iy {
+            for exclusive p.nx let ix {
                 connectivity.append(node_id(ix, iy, iz, p))
                 connectivity.append(node_id(ix + 1, iy, iz, p))
                 connectivity.append(node_id(ix + 1, iy + 1, iz, p))

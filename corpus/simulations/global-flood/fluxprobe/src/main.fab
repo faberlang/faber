@@ -86,8 +86,8 @@ kernel slope_state<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, C]
 
 # Dump one plane.
 fn dump(string tag, string plane, list<f64> flat, int R, int C) → void {
-    for range 0 ‥ R let r {
-        for range 0 ‥ C let c {
+    for exclusive R let r {
+        for exclusive C let c {
             print "f,§,§,§,§,§"(tag, plane, r, c, flat[r * C + c])
         }
     }
@@ -184,7 +184,7 @@ main {
         process.exit_process(1)
     }
 
-    for range 0 ‥ 3 let mode {
+    for exclusive 3 let mode {
         do device {
             if mode ≡ 1 {
                 ridge_bed(nx, ny, nz, mut bed_raw)

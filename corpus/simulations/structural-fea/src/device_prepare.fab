@@ -17,7 +17,7 @@ fn element_stiffness(mesh.Mesh model) → tensor<f32, [24, 24]> ⇥ string {
     let list<f64> stiffness64 ← element.stiffness(model.hx, model.hy, model.hz, model.problem.young, model.problem.poisson)
     mut list<f32> stiffness32 ← []
 
-    for range 0 ‥ stiffness64.length() let i {
+    for exclusive stiffness64.length() let i {
         let f32 value ← stiffness64[i] ↦ f32
         let f64 widened ← value ↦ f64
 
@@ -39,7 +39,7 @@ fn element_stiffness(mesh.Mesh model) → tensor<f32, [24, 24]> ⇥ string {
 fn probe_values(int physical, int padded) → list<f32> {
     mut list<f32> values ← []
 
-    for range 0 ‥ padded let dof {
+    for exclusive padded let dof {
         mut f32 value ← 123.0
 
         if dof ≺ physical {
@@ -59,7 +59,7 @@ fn probe_values(int physical, int padded) → list<f32> {
 fn zero_values(int count) → list<f32> {
     mut list<f32> values ← []
 
-    for range 0 ‥ count let dof {
+    for exclusive count let dof {
         values.append(0.0)
     }
 

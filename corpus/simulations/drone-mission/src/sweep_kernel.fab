@@ -28,7 +28,7 @@
 kernel glauert_induced(f32 vh, f32 v_air, f32 vc) → f32 {
     mut f32 vi ← vh
 
-    for range 0 ‥ 48 let g {
+    for exclusive 48 let g {
         let f32 f ← vh * vh / (v_air * v_air + (vc + vi) * (vc + vi)).sqrt()
         vi ← 0.5 * (vi + f)
     }
@@ -132,7 +132,7 @@ kernel fly_scenarios<size N, size A>(tensor<f32, [N]> payload, tensor<f32, [N]> 
         mut f32 s_soc ← 0.0
         mut f32 s_minf ← ∞
 
-        for range 0 ‥ 2 let flight {
+        for exclusive 2 let flight {
             mut f32 soc ← env[[2]]
             mut f32 t ← 0.0
             mut f32 alt ← 0.0

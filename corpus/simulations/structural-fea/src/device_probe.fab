@@ -27,13 +27,13 @@ fn run_probe() → void ⇥ string {
     kernels.dot(u, u, mut dot_value)
     print "probe,§0,§1,§2,§3,§4"(physical, padded, problem.nx, problem.ny, problem.nz)
 
-    for range 0 ‥ 576 let flat {
+    for exclusive 576 let flat {
         let int row ← flat / 24
         let int col ← flat % 24
         print "ke,§0,§1,§2"(row, col, stiffness[[row, col]])
     }
 
-    for range 0 ‥ padded let lane {
+    for exclusive padded let lane {
         print "lane,§0,§1,§2,§3,§4,§5,§6"(lane, u[lane], raw[lane], projected[lane], diagonal[lane], rhs[lane], free[lane])
     }
 

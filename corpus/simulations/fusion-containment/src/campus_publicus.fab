@@ -115,8 +115,8 @@ incipit argumenta args {
     varia tensor<f32, [magnitudo NR, magnitudo NZ, 4]> data ← tf32[magnitudo NR, magnitudo NZ, 4] {}
     varia tensor<f32, [magnitudo NR]> fpol ← tf32[magnitudo NR] {}
 
-    itera ab 0 ‥ nr sit ir {
-        itera ab 0 ‥ nz sit iz {
+    itera ante nr sit ir {
+        itera ante nz sit iz {
             sit numerus index ← ir * nz + iz
             data[[ir, iz, 0]] ← coefficientes.psi[index] ↦ f32
             data[[ir, iz, 1]] ← coefficientes.psi_r[index] ↦ f32
@@ -150,13 +150,13 @@ incipit argumenta args {
         sit lista<f64> fracta_r ← [0.083, 0.917, 0.211, 0.789, 0.333, 0.667, 0.125, 0.875, 0.271, 0.729, 0.417, 0.583, 0.047, 0.953, 0.501]
         sit lista<f64> fracta_z ← [0.137, 0.863, 0.789, 0.211, 0.667, 0.333, 0.875, 0.125, 0.417, 0.583, 0.729, 0.271, 0.953, 0.047, 0.499]
 
-        itera ab 0 ‥ fracta_r.longitudo() sit i {
+        itera ante fracta_r.longitudo() sit i {
             query_r_host.appende(r_min_host + fracta_r[i] * aequilibrium.scalars[0])
             query_z_host.appende(z_min_host + fracta_z[i] * aequilibrium.scalars[1])
         }
     }
     secus {
-        itera ab 0 ‥ (args.longitudo() - 1) / 2 sit i {
+        itera ante (args.longitudo() - 1) / 2 sit i {
             query_r_host.appende(args[2 * i + 1] ↦ f64)
             query_z_host.appende(args[2 * i + 2] ↦ f64)
         }
@@ -166,7 +166,7 @@ incipit argumenta args {
     varia tensor<f32, [magnitudo N]> radii ← tf32[magnitudo N] {}
     varia tensor<f32, [magnitudo N]> altitudines ← tf32[magnitudo N] {}
 
-    itera ab 0 ‥ query_r_host.longitudo() sit i {
+    itera ante query_r_host.longitudo() sit i {
         adfirma query_valida(query_r_host[i], query_z_host[i], r_min_host, r_max_host, z_min_host, z_max_host)
         radii[[i]] ← query_r_host[i] ↦ f32
         altitudines[[i]] ← query_z_host[i] ↦ f32
@@ -179,13 +179,13 @@ incipit argumenta args {
     varia tensor<f32, [magnitudo N]> bz_exitus ← tf32[magnitudo N] {}
     interpola(data, fpol, r_min, z_min, dr, dz, simag, sibry, radii, altitudines, varia psi_exitus, varia br_exitus, varia bphi_exitus, varia bz_exitus)
 
-    itera ab 0 ‥ query_r_host.longitudo() sit i {
+    itera ante query_r_host.longitudo() sit i {
         adfirma finitus(psi_exitus[[i]] ↦ f64) et finitus(br_exitus[[i]] ↦ f64) et finitus(bphi_exitus[[i]] ↦ f64) et finitus(bz_exitus[[i]] ↦ f64)
     }
 
     nota "meta,§,§,§,§,§,§,§,§,§,§"(nr, nz, r_min_rounded, r_max_rounded, z_min_rounded, z_max_rounded, dr_rounded, dz_rounded, simag_rounded, sibry_rounded)
 
-    itera ab 0 ‥ query_r_host.longitudo() sit i {
+    itera ante query_r_host.longitudo() sit i {
         nota "query,§,§,§,§,§,§,§"(i, radii[[i]], altitudines[[i]], psi_exitus[[i]], br_exitus[[i]], bphi_exitus[[i]], bz_exitus[[i]])
     }
 }

@@ -141,7 +141,7 @@ kernel mask_prio<size C>(f32 den, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a
                     mut f32 cheb ← fzero
                     mut f32 ones ← fzero
 
-                    for range 0 ‥ 6 let a {
+                    for exclusive 6 let a {
                         if a ≺ D {
                             mut f32 cy ← fzero
 
@@ -340,7 +340,7 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
                 mut f32 vnwaysx ← fzero
                 mut f32 vnwayst ← fzero
 
-                for range 0 ‥ 6 let a {
+                for exclusive 6 let a {
                     if a ≺ D {
                         mut f32 cy ← fzero
 
@@ -646,7 +646,7 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
                     mut f32 onesx ← fzero
                     mut f32 onest ← fzero
 
-                    for range 0 ‥ 6 let a {
+                    for exclusive 6 let a {
                         if a ≺ D {
                             mut f32 cy ← fzero
 
@@ -833,7 +833,7 @@ kernel update_sat<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]
                     mut f32 chebt ← fzero
                     mut f32 onest ← fzero
 
-                    for range 0 ‥ 6 let a {
+                    for exclusive 6 let a {
                         if a ≺ D {
                             mut f32 cy ← fzero
 

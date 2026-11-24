@@ -29,7 +29,7 @@ functio praepara(lista<f64> raw_lcfs) → Regio ⇥ textus {
     varia f64 z_min ← raw_lcfs[1]
     varia f64 z_max ← raw_lcfs[1]
 
-    itera ab 0 ‥ n sit i {
+    itera ante n sit i {
         sit f64 r ← raw_lcfs[2 * i]
         sit f64 z ← raw_lcfs[2 * i + 1]
         vertices.appende(r)
@@ -72,7 +72,7 @@ functio valida_lcfs(lista<f64> raw_lcfs) → numerus ⇥ textus {
 
     varia numerus n ← raw_lcfs.longitudo() / 2
 
-    itera ab 0 ‥ n sit i {
+    itera ante n sit i {
         sit f64 r ← raw_lcfs[2 * i]
         sit f64 z ← raw_lcfs[2 * i + 1]
 
@@ -99,7 +99,7 @@ functio valida_lcfs(lista<f64> raw_lcfs) → numerus ⇥ textus {
 functio area_doubla(lista<f64> vertices, numerus n) → f64 {
     varia f64 area2 ← 0.0
 
-    itera ab 0 ‥ n sit i {
+    itera ante n sit i {
         sit numerus next ← (i + 1) % n
         area2 ← area2 + vertices[2 * i] * vertices[2 * next + 1] - vertices[2 * next] * vertices[2 * i + 1]
     }
@@ -156,7 +156,7 @@ functio finitus(f64 valor) → bivalens {
 }
 
 functio octeti(varia lista<b8> data, u64 valor, numerus numerus_octetorum) → vacuum {
-    itera ab 0 ‥ numerus_octetorum sit i {
+    itera ante numerus_octetorum sit i {
         data.appende(((valor ⇒ 8 * i) % 256 ↦ u8) ↦ b8)
     }
 }
@@ -171,7 +171,7 @@ functio uniforme(u64 semen, numerus id_globale, numerus rivus, u64 counter, nume
     sit lista<b8> digest ← crypto.digest("sha256", data)
     varia b64 word ← 0
 
-    itera ab 0 ‥ 8 sit i {
+    itera ante 8 sit i {
         sit b64 byte ← ((digest[i] ↦ u8) ↦ u64) ↦ b64
         word ← word ∨ byte ⇐ 8 * i
     }
@@ -183,7 +183,7 @@ functio uniforme(u64 semen, numerus id_globale, numerus rivus, u64 counter, nume
 functio intra(Regio lcfs, f64 r, f64 z) → bivalens {
     varia bivalens inside ← falsum
 
-    itera ab 0 ‥ lcfs.vertex_count sit i {
+    itera ante lcfs.vertex_count sit i {
         sit numerus next ← (i + 1) % lcfs.vertex_count
         sit f64 r0 ← lcfs.vertices[2 * i]
         sit f64 z0 ← lcfs.vertices[2 * i + 1]

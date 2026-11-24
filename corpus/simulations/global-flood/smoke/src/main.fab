@@ -181,7 +181,7 @@ main {
     # --- The solve loop: two stages per step, buffers ha -> hb -> hc, the
     # start alternating between ha and hc each step (three buffers, no
     # in-place stage). The readback happens once, after the loop.
-    for range 0 ‥ STEPS let step {
+    for exclusive STEPS let step {
         do device {
             # Strang pre-half: hb = R(dt/2, Omega_start) ha.
             kernels.combine(prm, clock, w_pre, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, ha, hax, hay, haz, hc, hcx, hcy, hcz, mut hb, mut hbx, mut hby, mut hbz)

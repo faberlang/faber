@@ -62,12 +62,12 @@ fn run_smoke() → void ⇥ string {
     mut tensor<f32, [F]> face_area ← tf32[F] {}
     mut tensor<f32, [N]> cell_volume ← tf32[N] {}
 
-    for range 0 ‥ N let cell {
+    for exclusive N let cell {
         center_x[[cell]] ← normalized.geometry.cell_center_over_rt[cell]
         cell_volume[[cell]] ← normalized.geometry.cell_volume_over_rt3[cell]
     }
 
-    for range 0 ‥ F let face {
+    for exclusive F let face {
         face_x[[face]] ← normalized.geometry.face_x_over_rt[face]
         face_area[[face]] ← normalized.geometry.face_area_over_rt2[face]
     }
@@ -83,7 +83,7 @@ fn run_smoke() → void ⇥ string {
         normalized.initial_energy_over_p0
     )
 
-    for range 0 ‥ N let cell {
+    for exclusive N let cell {
         start_density.append(normalized.initial_rho_over_rho0)
         start_momentum_x.append(normalized.initial_mx_over_rho0_v0)
         start_total_energy.append(normalized.initial_energy_over_p0)
@@ -92,7 +92,7 @@ fn run_smoke() → void ⇥ string {
     mut f64 total_volume ← 0.0
     mut f64 source_total_volume ← 0.0
 
-    for range 0 ‥ N let cell {
+    for exclusive N let cell {
         total_volume ← total_volume + (normalized.geometry.cell_volume_over_rt3[cell] ↦ f64)
         source_total_volume ← source_total_volume
             + normalized.source_geometry.cell_volume[cell] / normalized.scales.volume_m3
@@ -142,7 +142,7 @@ fn run_smoke() → void ⇥ string {
     mut list<f32> end_momentum_x ← empty
     mut list<f32> end_total_energy ← empty
 
-    for range 0 ‥ N let cell {
+    for exclusive N let cell {
         end_density.append(density[[cell]])
         end_momentum_x.append(momentum_x[[cell]])
         end_total_energy.append(total_energy[[cell]])

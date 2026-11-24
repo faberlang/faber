@@ -39,7 +39,7 @@ fn quote(string s) → string {
     let int s_size ← s.length()
     mut string out ← «"»
 
-    for range 0 ‥ s_size let i {
+    for exclusive s_size let i {
         let string c ← s.slice(i, i + 1)
 
         if c ≡ «"» {
@@ -70,7 +70,7 @@ fn is_bare_key(string key) → bool {
 
     if key_size ≡ 0 then return false
 
-    for range 0 ‥ key_size let i {
+    for exclusive key_size let i {
         let string c ← key.slice(i, i + 1)
 
         if not "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-".contains(c) then return false

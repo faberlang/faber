@@ -4,10 +4,10 @@
 functio tabula<magnitudo G>(varia tensor<f32, [G, G, 4]> data) → vacuum {
     sit f64 h ← 2.0 / ((G - 1) ↦ f64)
 
-    itera ab 0 ‥ G sit i {
+    itera ante G sit i {
         sit f64 r ← 2.0 + (i ↦ f64) * h
 
-        itera ab 0 ‥ G sit j {
+        itera ante G sit j {
             sit f64 z ← -1.0 + (j ↦ f64) * h
             sit f64 d ← r * r - 9.0
             data[[i, j, 0]] ← (0.03125 * d * d + 0.125 * r * r * z * z) ↦ f32

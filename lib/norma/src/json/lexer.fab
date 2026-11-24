@@ -153,11 +153,11 @@ fn hex_value(string c) → int ∪ none {
     let string lower ← "0123456789abcdef"
     let string upper ← "0123456789ABCDEF"
 
-    for range 0 ‥ lower.length() let digit {
+    for exclusive lower.length() let digit {
         if lower.slice(digit, digit + 1) ≡ c then return digit
     }
 
-    for range 0 ‥ upper.length() let digit {
+    for exclusive upper.length() let digit {
         if upper.slice(digit, digit + 1) ≡ c then return digit
     }
 

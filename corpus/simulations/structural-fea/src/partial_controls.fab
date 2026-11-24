@@ -39,13 +39,13 @@ fn run_controls() → void ⇥ string {
     partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32, cells, material[3], 0, mut actual)
     mut list<f64> displacement64 ← []
 
-    for range 0 ‥ physical let dof {
+    for exclusive physical let dof {
         displacement64.append(((dof * 7 % 37 - 18) ↦ f64) / 37.0)
     }
 
     let list<f64> expected ← solve.apply(model, stiffness64, displacement64)
 
-    for range 0 ‥ physical let dof {
+    for exclusive physical let dof {
         assert_partial("factored action red-first", dof, actual[dof] ↦ f64, expected[dof])
     }
 }

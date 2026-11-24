@@ -40,7 +40,7 @@ class VR {
 fn permuted_ranks(mut Rng r, int n) → list<i32> {
     mut list<KV> kvs ← []
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         kvs.append(KV { k = draw_key(mut r), v = i ↦ i32 ⊥ 0 })
     }
 
@@ -68,7 +68,7 @@ fn permuted_ranks(mut Rng r, int n) → list<i32> {
 fn powi(int base, int exponent) → int {
     mut int acc ← 1
 
-    for range 0 ‥ exponent let t {
+    for exclusive exponent let t {
         acc ← acc * base
     }
 
@@ -111,12 +111,12 @@ fn build_offsets(int d, int mode, int radius) → Offsets {
         # keep only vectors with exactly one nonzero component.
         let int total ← powi(3, d)
 
-        for range 0 ‥ total let code {
+        for exclusive total let code {
             mut list<i32> vec ← []
             mut int rem ← code
             mut int nonzero ← 0
 
-            for range 0 ‥ d let axis {
+            for exclusive d let axis {
                 let int digit ← rem % 3 - 1
                 rem ← rem / 3
 
@@ -157,7 +157,7 @@ fn torus_chebyshev(int a, int b, int L, int d) → int {
     mut int ra ← a
     mut int rb ← b
 
-    for range 0 ‥ d let axis {
+    for exclusive d let axis {
         let int ca ← ra % L
         let int cb ← rb % L
         ra ← ra / L
@@ -190,7 +190,7 @@ fn torus_chebyshev(int a, int b, int L, int d) → int {
 fn face_neighbor(int cell, int axis, int step, int L) → int {
     mut int p ← 1
 
-    for range 0 ‥ axis let t {
+    for exclusive axis let t {
         p ← p * L
     }
 
@@ -233,12 +233,12 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut list<i32> pos_list ← []
     mut list<i32> who_list ← []
 
-    for range 0 ‥ C let i {
+    for exclusive C let i {
         board_list.append(0)
         who_list.append(2147483647)
     }
 
-    for range 0 ‥ A let i {
+    for exclusive A let i {
         pos_list.append(0)
     }
 
@@ -274,7 +274,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut list<f32> cah ← []
     mut list<f32> cbh ← []
 
-    for range 0 ‥ C let cell {
+    for exclusive C let cell {
         mut int rem ← cell
         mut f32 x0 ← 0.0
         mut f32 x1 ← 0.0
@@ -323,12 +323,12 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
         mut f32 na ← 0.0
         mut f32 nb ← 0.0
 
-        for range 0 ‥ OFF let j {
+        for exclusive OFF let j {
             mut int target ← 0
             mut int trem ← cell
             mut int tbase ← 1
 
-            for range 0 ‥ d let axis {
+            for exclusive d let axis {
                 let int coord ← trem % L
                 trem ← trem / L
                 let int off ← offs.flat[j * d + axis]
@@ -374,10 +374,10 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut list<i32> face_delta ← []
     mut list<int> face_axis ← []
 
-    for range 0 ‥ d let axis {
+    for exclusive d let axis {
         mut int base ← 1
 
-        for range 0 ‥ axis let t {
+        for exclusive axis let t {
             base ← base * L
         }
 
@@ -431,7 +431,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
             for range 1 ‥ OFF + 1 let cand {
                 mut int cnt ← 0
 
-                for range 0 ‥ C let i {
+                for exclusive C let i {
                     let i32 col ← board_list[i]
 
                     if col ≢ 0 {
@@ -476,7 +476,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
             num ← kk ↦ f32
 
             # Per-agent mix drawn from the same stream, right after placement.
-            for range 0 ‥ A let i {
+            for exclusive A let i {
                 let i64 key ← draw_key(mut rng)
                 let i64 scaled ← q_mix * 10000.0 ↦ i64 via Floor ⊥ 0
 
@@ -496,7 +496,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
 
     if calib ≡ 0 {
         {
-            for range 0 ‥ A let i {
+            for exclusive A let i {
                 thr_list.append(num)
             }
         }
@@ -508,7 +508,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut list<f32> sat_list ← []
     mut list<f32> cid_list ← []
 
-    for range 0 ‥ C let i {
+    for exclusive C let i {
         let f32 occ ← ca0[i] + cb0[i]
         let i32 col ← board_list[i]
         let f32 like ← col ≡ 1 ✓ ca0[i] ✗ cb0[i]
@@ -550,7 +550,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut list<f32> flipm_init ← []
     mut list<f32> flipd_init ← []
 
-    for range 0 ‥ C let i {
+    for exclusive C let i {
         flipm_init.append(0.0)
         flipd_init.append(0.0)
     }
@@ -558,7 +558,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut list<i32> logto_init ← []
     mut list<f32> logcid_init ← []
 
-    for range 0 ‥ A let i {
+    for exclusive A let i {
         logto_init.append(-1)
         logcid_init.append(-1.0)
     }
@@ -575,14 +575,14 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut int total_flips ← 0
     mut list<i32> row_visit ← []
 
-    for range 0 ‥ ROWS let i {
+    for exclusive ROWS let i {
         row_visit.append(0)
     }
 
     mut list<i32> all_log_to ← []
     mut list<f32> all_log_cid ← []
 
-    for range 0 ‥ ROWS let i {
+    for exclusive ROWS let i {
         all_log_to.append(-1)
         all_log_cid.append(-1.0)
     }
@@ -592,7 +592,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
         let list<i32> visit_ranks ← permuted_ranks(mut rng, A)
         mut list<i32> visit_list ← []
 
-        for range 0 ‥ A let i {
+        for exclusive A let i {
             visit_list.append(0)
         }
 
@@ -616,12 +616,12 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
         mut tensor<i32, [size SA]> log_to ← logto_init ↦ tensor<i32, [size SA]>
         mut tensor<f32, [size SA]> log_cid ← logcid_init ↦ tensor<f32, [size SA]>
 
-        for range 0 ‥ A let i {
+        for exclusive A let i {
             row_visit[r * A + i] ← visit_list[i]
         }
 
         do device {
-            for range 0 ‥ A let k {
+            for exclusive A let k {
                 let u32 ku ← k ↦ u32 ⊥ 0
                 let i32 k32 ← k ↦ i32 ⊥ 0
                 kernels.probe_u(visit, boardm, cnt_a, cnt_b, posm, den, thr, ku, mut info_u)
@@ -651,7 +651,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
         mut int flips_round ← 0
         let f32 fzero_fm ← 0.0
 
-        for range 0 ‥ C let i {
+        for exclusive C let i {
             if fmr[i] ≢ fzero_fm {
                 let int cnt ← fmr[i] ↦ i32 via Floor ⊥ 0
                 flips_round ← flips_round + cnt
@@ -665,7 +665,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
         let list<i32> ltr ← log_to.flatten()
         let list<f32> lcr ← log_cid.flatten()
 
-        for range 0 ‥ A let i {
+        for exclusive A let i {
             all_log_to[r * A + i] ← ltr[i]
             all_log_cid[r * A + i] ← lcr[i]
         }
@@ -703,7 +703,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut f64 like_sum ← 0.0
     mut f64 occ_sum ← 0.0
 
-    for range 0 ‥ A let a {
+    for exclusive A let a {
         let int cell ← pf[a]
         let f64 occ ← (caf[cell] + cbf[cell]) ↦ f64
         let f64 like ← (bf[cell] ≡ 1 ✓ caf[cell] ✗ cbf[cell]) ↦ f64
@@ -716,11 +716,11 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut int unlike ← 0
     mut int face_pairs ← 0
 
-    for range 0 ‥ C let i {
+    for exclusive C let i {
         if bf[i] ≢ 0 {
             {
-                for range 0 ‥ d let axis {
-                    for range 0 ‥ 2 let s {
+                for exclusive d let axis {
+                    for exclusive 2 let s {
                         let int step ← s ≡ 0 ✓ 1 ✗ -1
                         let int n ← face_neighbor(i, axis, step, L)
 
@@ -744,13 +744,13 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     # Face-connected same-colour blocks (host flood fill).
     mut list<i32> seen ← []
 
-    for range 0 ‥ C let i {
+    for exclusive C let i {
         seen.append(0)
     }
 
     mut list<i32> stack ← []
 
-    for range 0 ‥ C let i {
+    for exclusive C let i {
         stack.append(0)
     }
 
@@ -758,7 +758,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut f64 block_sum ← 0.0
     mut int block_max ← 0
 
-    for range 0 ‥ C let start_cell {
+    for exclusive C let start_cell {
         if seen[start_cell] ≡ 0 and bf[start_cell] ≢ 0 {
             {
                 blocks ← blocks + 1
@@ -773,8 +773,8 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
                     let int cell ← stack[top]
                     bsize ← bsize + 1
 
-                    for range 0 ‥ d let axis {
-                        for range 0 ‥ 2 let s {
+                    for exclusive d let axis {
+                        for exclusive 2 let s {
                             let int step ← s ≡ 0 ✓ 1 ✗ -1
                             let int n ← face_neighbor(cell, axis, step, L)
 
@@ -803,20 +803,20 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     # Moves per initially unhappy agent, cascade sizes, spread from roots.
     mut list<i32> moved ← []
 
-    for range 0 ‥ A let i {
+    for exclusive A let i {
         moved.append(0)
     }
 
     mut list<i32> casc_count ← []
 
-    for range 0 ‥ C let i {
+    for exclusive C let i {
         casc_count.append(0)
     }
 
     mut int ever_moved ← 0
     mut int logged_moves ← 0
 
-    for range 0 ‥ ROWS let k {
+    for exclusive ROWS let k {
         if ltf[k] ≥ 0 {
             {
                 logged_moves ← logged_moves + 1
@@ -844,7 +844,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     mut f64 casc_sum ← 0.0
     mut int casc_max ← 0
 
-    for range 0 ‥ C let i {
+    for exclusive C let i {
         if casc_count[i] ≻ 0 {
             {
                 cascades ← cascades + 1
@@ -876,7 +876,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
     # Board checksum (always) and 2D rows (d = 2 only).
     mut i64 h ← 0
 
-    for range 0 ‥ C let i {
+    for exclusive C let i {
         h ← h * 1000003 + bf[i] ∧ 2147483647
     }
 
@@ -884,10 +884,10 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
 
     if d ≡ 2 {
         {
-            for range 0 ‥ L let y {
+            for exclusive L let y {
                 mut list<i32> row ← []
 
-                for range 0 ‥ L let x {
+                for exclusive L let x {
                     row.append(bf[y * L + x])
                 }
 

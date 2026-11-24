@@ -89,7 +89,7 @@ kernel local_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrappin
     let wrapping<i64> zero ← 0 ↦ wrapping<i64>
     mut f32 total ← 0.0
 
-    for range 0 ‥ 8 let a {
+    for exclusive 8 let a {
         let i64 a_index ← a
         let i64 corner ← a_index % 4
         let i64 oy_index ← corner / 2
@@ -164,7 +164,7 @@ fn read_scalar(tensor<f32, [1]> cell) → f64 {
 fn fixed_mask(mesh.Mesh m, int physical, int padded) → list<f32> {
     mut list<f32> values ← []
 
-    for range 0 ‥ padded let dof {
+    for exclusive padded let dof {
         mut f32 value ← 0.0
 
         if dof ≺ physical {
@@ -180,7 +180,7 @@ fn fixed_mask(mesh.Mesh m, int physical, int padded) → list<f32> {
 fn prescribed_mask(mesh.Mesh m, int physical, int padded) → list<f32> {
     mut list<f32> values ← []
 
-    for range 0 ‥ padded let dof {
+    for exclusive padded let dof {
         mut f32 value ← 0.0
 
         if dof ≺ physical {
@@ -346,7 +346,7 @@ fn run() → void ⇥ string {
 fn max_center_von_mises<size Q>(tensor<f32, [Q]> von_mises, int samples) → f64 {
     mut f64 maximum ← 0.0
 
-    for range 0 ‥ samples let s {
+    for exclusive samples let s {
         let f64 value ← von_mises[s] ↦ f64
 
         if s % 9 ≡ 8 and value ≻ maximum {
@@ -360,7 +360,7 @@ fn max_center_von_mises<size Q>(tensor<f32, [Q]> von_mises, int samples) → f64
 fn max_gauss_von_mises<size Q>(tensor<f32, [Q]> von_mises, int samples) → f64 {
     mut f64 maximum ← 0.0
 
-    for range 0 ‥ samples let s {
+    for exclusive samples let s {
         let f64 value ← von_mises[s] ↦ f64
 
         if s % 9 ≢ 8 and value ≻ maximum {
@@ -374,7 +374,7 @@ fn max_gauss_von_mises<size Q>(tensor<f32, [Q]> von_mises, int samples) → f64 
 fn compliance_of<size P>(list<f64> force_values, tensor<f32, [P]> u, int physical) → f64 {
     mut f64 total ← 0.0
 
-    for range 0 ‥ physical let dof {
+    for exclusive physical let dof {
         total ← total + force_values[dof] * (u[dof] ↦ f64)
     }
 
@@ -384,7 +384,7 @@ fn compliance_of<size P>(list<f64> force_values, tensor<f32, [P]> u, int physica
 fn strain_energy_of<size P>(tensor<f32, [P]> u, tensor<f32, [P]> internal, int physical) → f64 {
     mut f64 total ← 0.0
 
-    for range 0 ‥ physical let dof {
+    for exclusive physical let dof {
         total ← total + (u[dof] ↦ f64) * (internal[dof] ↦ f64)
     }
 
@@ -394,9 +394,9 @@ fn strain_energy_of<size P>(tensor<f32, [P]> u, tensor<f32, [P]> internal, int p
 fn reaction_of<size P>(mesh.Mesh m, tensor<f32, [P]> internal, list<f64> force_values) → list<f64> {
     mut list<f64> reaction ← [0.0, 0.0, 0.0]
 
-    for range 0 ‥ m.fixed.length() let node {
+    for exclusive m.fixed.length() let node {
         if m.fixed[node] {
-            for range 0 ‥ 3 let axis {
+            for exclusive 3 let axis {
                 reaction[axis] ← reaction[axis] + (internal[3 * node + axis] ↦ f64) - force_values[3 * node + axis]
             }
         }
@@ -409,7 +409,7 @@ fn tip_mean_of<size P>(mesh.Mesh m, mesh.Problem p, tensor<f32, [P]> u) → f64 
     mut f64 tip_z ← 0.0
     mut int count ← 0
 
-    for range 0 ‥ m.fixed.length() let node {
+    for exclusive m.fixed.length() let node {
         if node % (p.nx + 1) ≡ p.nx {
             tip_z ← tip_z + (u[3 * node + 2] ↦ f64)
             count ← count + 1
@@ -422,7 +422,7 @@ fn tip_mean_of<size P>(mesh.Mesh m, mesh.Problem p, tensor<f32, [P]> u) → f64 
 fn displacement_max_of<size P>(tensor<f32, [P]> u, int physical) → f64 {
     mut f64 maximum ← 0.0
 
-    for range 0 ‥ physical let dof {
+    for exclusive physical let dof {
         let f64 magnitude ← (u[dof] ↦ f64).abs()
 
         if magnitude ≻ maximum {
@@ -434,7 +434,7 @@ fn displacement_max_of<size P>(tensor<f32, [P]> u, int physical) → f64 {
 }
 
 fn write_summary<size P, size Q>(mesh.Mesh m, mesh.Problem p, int physical, int samples, tensor<f32, [Q]> von_mises, tensor<f32, [P]> u, tensor<f32, [P]> internal, int iteration, f64 relative) → void ⇥ string {
-    for range 0 ‥ physical let dof {
+    for exclusive physical let dof {
         if not mesh.finite(u[dof] ↦ f64) {
             throw "FEA014 nonfinite_displacement"
         }

@@ -23,7 +23,7 @@ fn assert_zero(string label, int index, f32 actual) → void ⇥ string {
 fn vector_values(int count, int stride) → list<f32> {
     mut list<f32> values ← []
 
-    for range 0 ‥ count let i {
+    for exclusive count let i {
         let int numerator ← i * stride % 19 - 9
         values.append((numerator ↦ f32) / 19.0)
     }
@@ -32,10 +32,10 @@ fn vector_values(int count, int stride) → list<f32> {
 }
 
 fn add_element_diagonal(mesh.Mesh model, list<f64> stiffness, int cell, mut list<f64> diagonal) → void {
-    for range 0 ‥ 8 let a {
+    for exclusive 8 let a {
         let int node ← model.connectivity[8 * cell + a]
 
-        for range 0 ‥ 3 let component {
+        for exclusive 3 let component {
             let int row ← 3 * a + component
             let int dof ← 3 * node + component
             diagonal[dof] ← diagonal[dof] + stiffness[25 * row]
@@ -46,11 +46,11 @@ fn add_element_diagonal(mesh.Mesh model, list<f64> stiffness, int cell, mut list
 fn host_diagonal(mesh.Mesh model, list<f64> stiffness) → list<f64> {
     mut list<f64> diagonal ← mesh.zeros(model.force.length())
 
-    for range 0 ‥ model.connectivity.length() / 8 let cell {
+    for exclusive model.connectivity.length() / 8 let cell {
         add_element_diagonal(model, stiffness, cell, mut diagonal)
     }
 
-    for range 0 ‥ diagonal.length() let dof {
+    for exclusive diagonal.length() let dof {
         if model.fixed[dof / 3] {
             diagonal[dof] ← 1.0
         }
@@ -62,7 +62,7 @@ fn host_diagonal(mesh.Mesh model, list<f64> stiffness) → list<f64> {
 fn verify_initialization(mesh.Mesh model, list<f64> stiffness, tensor<f32, [96]> diagonal, tensor<f32, [96]> rhs, tensor<f32, [96]> free) → void ⇥ string {
     let list<f64> expected_diagonal ← host_diagonal(model, stiffness)
 
-    for range 0 ‥ 96 let dof {
+    for exclusive 96 let dof {
         assert_close("Jacobi diagonal", dof, diagonal[dof] ↦ f64, expected_diagonal[dof])
         assert_close("end-face load", dof, rhs[dof] ↦ f64, model.force[dof])
 
@@ -81,7 +81,7 @@ fn check_operator(mesh.Mesh model, list<f64> stiffness, list<f64> displacement64
     kernels.matvec(u, element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz, model.force.length() ↦ i32, 0, mut raw)
     mut bool saw_reaction ← false
 
-    for range 0 ‥ 96 let dof {
+    for exclusive 96 let dof {
         assert_close("raw operator", dof, raw[dof] ↦ f64, expected[dof])
 
         if model.fixed[dof / 3] and expected[dof].abs() ≻ 1e-6 {
@@ -96,7 +96,7 @@ fn check_operator(mesh.Mesh model, list<f64> stiffness, list<f64> displacement64
     mut tensor<f32, [96]> projected ← tf32[96] {}
     kernels.matvec(u, element_stiffness, model.problem.nx, model.problem.ny, model.problem.nz, model.force.length() ↦ i32, 1, mut projected)
 
-    for range 0 ‥ 96 let dof {
+    for exclusive 96 let dof {
         if model.fixed[dof / 3] {
             assert_zero("projected fixed row", dof, projected[dof])
         }
@@ -112,7 +112,7 @@ fn check_copy_clear(tensor<f32, [96]> source) → void ⇥ string {
     mut tensor<f32, [96]> copied ← tf32[96] {}
     kernels.copy(source, mut copied)
 
-    for range 0 ‥ 96 let i {
+    for exclusive 96 let i {
         if copied[i] ≢ source[i] {
             throw "copy primitive mismatch at §"(i)
         }
@@ -121,7 +121,7 @@ fn check_copy_clear(tensor<f32, [96]> source) → void ⇥ string {
     mut tensor<f32, [96]> cleared ← tf32[96] {}
     kernels.clear(source, mut cleared)
 
-    for range 0 ‥ 96 let i {
+    for exclusive 96 let i {
         assert_zero("clear primitive", i, cleared[i])
     }
 }
@@ -130,7 +130,7 @@ fn check_precondition(tensor<f32, [96]> residual, tensor<f32, [96]> diagonal, te
     mut tensor<f32, [96]> z ← tf32[96] {}
     kernels.precondition(residual, diagonal, free, mut z)
 
-    for range 0 ‥ 96 let i {
+    for exclusive 96 let i {
         if free[i] ≡ (0.0 ↦ f32) {
             assert_zero("fixed preconditioner", i, z[i])
         }
@@ -150,7 +150,7 @@ fn check_advance(tensor<f32, [96]> u, tensor<f32, [96]> direction, tensor<f32, [
     let f32 alpha ← 0.125
     kernels.advance(direction, product, free, alpha, mut updated_u, mut updated_r)
 
-    for range 0 ‥ 96 let i {
+    for exclusive 96 let i {
         if free[i] ≡ (0.0 ↦ f32) {
             assert_close("fixed displacement update", i, updated_u[i] ↦ f64, u[i] ↦ f64)
             assert_close("fixed residual update", i, updated_r[i] ↦ f64, residual[i] ↦ f64)
@@ -168,7 +168,7 @@ fn check_direction(tensor<f32, [96]> z, tensor<f32, [96]> free, tensor<f32, [96]
     let f32 beta ← 0.25
     kernels.direction(z, free, beta, mut direction)
 
-    for range 0 ‥ 96 let i {
+    for exclusive 96 let i {
         if free[i] ≡ (0.0 ↦ f32) {
             assert_zero("fixed direction", i, direction[i])
         }
@@ -185,7 +185,7 @@ fn check_dot(tensor<f32, [96]> a, tensor<f32, [96]> b) → void ⇥ string {
     kernels.dot(product, mut actual)
     mut f64 expected ← 0.0
 
-    for range 0 ‥ 96 let i {
+    for exclusive 96 let i {
         expected ← expected + (a[i] ↦ f64) * (b[i] ↦ f64)
     }
 
@@ -198,14 +198,14 @@ fn check_padding() → void ⇥ string {
     let list<f64> stiffness ← element.stiffness(model.hx, model.hy, model.hz, p.young, p.poisson)
     mut list<f32> matrix_values ← []
 
-    for range 0 ‥ stiffness.length() let i {
+    for exclusive stiffness.length() let i {
         matrix_values.append(stiffness[i] ↦ f32)
     }
 
     let tensor<f32, [24, 24]> element_stiffness ← matrix_values ↦ tensor<f32, [24, 24]>
     mut list<f32> displacement_values ← []
 
-    for range 0 ‥ 64 let dof {
+    for exclusive 64 let dof {
         mut f32 value ← ((dof * 7 % 37 - 18) ↦ f32) / 37.0
 
         if dof ≥ 60 {
@@ -244,7 +244,7 @@ fn run_controls() → void ⇥ string {
     let list<f64> stiffness ← element.stiffness(model.hx, model.hy, model.hz, p.young, p.poisson)
     mut list<f32> matrix_values ← []
 
-    for range 0 ‥ stiffness.length() let i {
+    for exclusive stiffness.length() let i {
         matrix_values.append(stiffness[i] ↦ f32)
     }
 
@@ -252,7 +252,7 @@ fn run_controls() → void ⇥ string {
     mut list<f64> displacement64 ← []
     mut list<f32> displacement32 ← []
 
-    for range 0 ‥ 96 let i {
+    for exclusive 96 let i {
         let f64 value ← ((i % 13 - 6) ↦ f64) / 13.0
         displacement64.append(value)
         displacement32.append(value ↦ f32)

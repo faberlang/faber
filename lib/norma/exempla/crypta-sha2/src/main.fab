@@ -16,7 +16,7 @@ fn expect(list<b8> got, list<b8> want, string label) → void ⇥ string {
         throw "§: wrong length"(label)
     }
 
-    for range 0 ‥ got.length() let i {
+    for exclusive got.length() let i {
         let b8 g ← got.get(i) coalesce 0 ∷ b8
         let b8 w ← want.get(i) coalesce 0 ∷ b8
 
@@ -29,7 +29,7 @@ fn expect(list<b8> got, list<b8> want, string label) → void ⇥ string {
 fn _repeat(int n, u8 b) → list<b8> {
     mut list<u8> out ← empty
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         out.append(b)
     }
 

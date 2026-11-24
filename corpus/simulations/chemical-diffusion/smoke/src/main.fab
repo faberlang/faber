@@ -43,7 +43,7 @@ main {
     mut tensor<f32, [323]> next_u ← tf32[323] {}
     mut tensor<f32, [323]> next_v ← tf32[323] {}
 
-    for range 0 ‥ 323 let i {
+    for exclusive 323 let i {
         u[[i]] ← 1.0
         v[[i]] ← 0.0
     }

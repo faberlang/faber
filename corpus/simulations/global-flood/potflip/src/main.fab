@@ -79,7 +79,7 @@ main {
     let list<f64> bf ← bed.flatten()
 
     # Sample cells across three panels and latitudes.
-    for range 0 ‥ 6 let k {
+    for exclusive 6 let k {
         let int r ← 4 * p + 3 + 2 * k
         let int c ← 3 + 2 * k
         print "potflip,d,§,§,§"(r, c, bf[r * p + c])

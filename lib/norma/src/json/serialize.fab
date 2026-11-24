@@ -102,7 +102,7 @@ fn encode_object(map<string, value> fields) → string {
 fn quote(string raw) → string {
     mut list<string> parts ← [«"»]
 
-    for range 0 ‥ raw.length() let index {
+    for exclusive raw.length() let index {
         let string c ← raw.slice(index, index + 1)
         let string ∪ none escaped ← lexer.escape_char(c)
 

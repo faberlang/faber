@@ -206,7 +206,7 @@ fn cavlc_level(mut bits.Bits out, int level, bool first, int trailing_ones, mut 
         }
     }
 
-    for range 0 ‥ prefix let zero {
+    for exclusive prefix let zero {
         bits.bits_put_bit(mut out, 0)
     }
 
@@ -248,7 +248,7 @@ fn cavlc_write(mut bits.Bits out, list<int> coeffs, int n_c, int max_coeff) → 
     mut list<int> runs ← []
     mut int run ← 0
 
-    for range 0 ‥ max_coeff let i {
+    for exclusive max_coeff let i {
         let int value ← coeffs[i]
 
         if value ≡ 0 {

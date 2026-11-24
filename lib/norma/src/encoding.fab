@@ -40,11 +40,11 @@ fn hex_value(string c) → int ∪ none {
     let string lower ← "0123456789abcdef"
     let string upper ← "0123456789ABCDEF"
 
-    for range 0 ‥ lower.length() let digit {
+    for exclusive lower.length() let digit {
         if lower.slice(digit, digit + 1) ≡ c then return digit
     }
 
-    for range 0 ‥ upper.length() let digit {
+    for exclusive upper.length() let digit {
         if upper.slice(digit, digit + 1) ≡ c then return digit
     }
 
@@ -102,7 +102,7 @@ fn base64(list<b8> data) → string {
 fn alphabet_index(string c) → int ∪ none {
     let string table ← alphabet()
 
-    for range 0 ‥ table.length() let i {
+    for exclusive table.length() let i {
         if table.slice(i, i + 1) ≡ c then return i
     }
 
@@ -202,7 +202,7 @@ fn try_decode_base64(string data) → list<b8> ∪ none {
 fn hex(list<b8> data) → string {
     mut string out ← ""
 
-    for range 0 ‥ data.length() let i {
+    for exclusive data.length() let i {
         let int b ← byte_at(data, i)
         out ← out + hex_digit(b / 16)
         out ← out + hex_digit(b % 16)
@@ -260,7 +260,7 @@ fn is_unreserved(string c) → bool {
 fn percent_encode_bytes(list<b8> raw) → string {
     mut string out ← ""
 
-    for range 0 ‥ raw.length() let i {
+    for exclusive raw.length() let i {
         let int b ← byte_at(raw, i)
         out ← out + "%§§"(hex_digit_upper(b / 16), hex_digit_upper(b % 16))
     }
@@ -272,7 +272,7 @@ fn percent_encode_bytes(list<b8> raw) → string {
 fn encode_form(string data, bool plus_space) → string {
     mut string out ← ""
 
-    for range 0 ‥ data.length() let i {
+    for exclusive data.length() let i {
         let string c ← data.slice(i, i + 1)
 
         if plus_space and c ≡ " " {

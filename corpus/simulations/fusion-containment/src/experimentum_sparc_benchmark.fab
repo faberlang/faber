@@ -33,7 +33,7 @@ incipit argumenta args {
     varia numerus crossings ← 0
     varia f32 maximum_drift ← 0.0
 
-    itera ab 0 ‥ N sit i {
+    itera ante N sit i {
         sit vf32[4] position ← positions[[i]]
         sit vf32[4] energy ← energies[[i]]
         sit f32 status ← position[0]

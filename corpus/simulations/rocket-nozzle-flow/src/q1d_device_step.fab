@@ -126,7 +126,7 @@ kernel momentum_source_partials<size N, size F>(tensor<f32, [N]> cell_pressure, 
         mut f32 block_sum ← 0.0
         let wrapping<u32> block_index ← block ↦ wrapping<u32>
 
-        for range 0 ‥ 32 let lane {
+        for exclusive 32 let lane {
             let wrapping<u32> lane_index ← lane ↦ wrapping<u32>
             let wrapping<u32> wrapped_cell ← block_index * 32 + lane_index
             let int cell ← wrapped_cell ↦ int ⊥ 0
@@ -145,7 +145,7 @@ kernel sum_momentum_source(tensor<f32, [32]> partials, mut tensor<f32, [1]> sour
     for from source at [slot] thread lane let unused {
         mut f32 total ← 0.0
 
-        for range 0 ‥ 32 let block {
+        for exclusive 32 let block {
             total ← total + partials[[block]]
         }
 
@@ -266,7 +266,7 @@ kernel residual_partial_component<size N>(tensor<f32, [N]> cell_volume, tensor<f
         let wrapping<u32> block_index ← block ↦ wrapping<u32>
         mut f32 total ← 0.0
 
-        for range 0 ‥ 32 let lane {
+        for exclusive 32 let lane {
             let wrapping<u32> lane_index ← lane ↦ wrapping<u32>
             let wrapping<u32> wrapped_cell ← block_index * 32 + lane_index
             let int cell ← wrapped_cell ↦ int ⊥ 0
@@ -288,7 +288,7 @@ kernel reduce_residual_components(tensor<f32, [32]> mass_partials, tensor<f32, [
         let f32 selected_component ← component ↦ f32
         mut f32 total ← 0.0
 
-        for range 0 ‥ 32 let block {
+        for exclusive 32 let block {
             if selected_component ≡ zero {
                 total ← total + mass_partials[[block]]
             }
@@ -361,7 +361,7 @@ fn clip_remaining_f32(f64 remaining) → f32 {
 fn append_snapshot<size N>(f64 time, tensor<f32, [N]> density, tensor<f32, [N]> momentum_x, tensor<f32, [N]> total_energy, mut list<f64> times, mut list<f32> density_values, mut list<f32> momentum_values, mut list<f32> energy_values) → void {
     times.append(time)
 
-    for range 0 ‥ N let cell {
+    for exclusive N let cell {
         density_values.append(density[[cell]])
         momentum_values.append(momentum_x[[cell]])
         energy_values.append(total_energy[[cell]])
@@ -500,7 +500,7 @@ fn advance_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f32, [
                 mut int retries ← 0
                 mut bool accepted ← false
 
-                for range 0 ‥ 9 let attempt {
+                for exclusive 9 let attempt {
                     if not accepted and not batch_failed {
                         last_trial_dt ← active_dt
                         last_retries ← retries
@@ -611,7 +611,7 @@ fn advance_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f32, [
                                 accepted_dt.append(decision.dt)
                                 retry_counts.append(decision.retries)
 
-                                for range 0 ‥ 14 let slot {
+                                for exclusive 14 let slot {
                                     boundary_diagnostics.append(diagnostics[[slot]])
                                 }
 
@@ -724,7 +724,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
             return result
         }
 
-        for range 0 ‥ sample_count let sample {
+        for exclusive sample_count let sample {
             if not finite_f64(seed.diagnostic_times[sample]) or not finite_f64(seed.diagnostic_residuals[sample]) or not finite_f64(seed.diagnostic_mass_flow[sample]) or not finite_f64(seed.diagnostic_thrust[sample]) or seed.diagnostic_residuals[sample] ≺ 0.0 {
                 result.termination ← "invalid_seed"
                 result.issue ← "q1d_device_step.invalid_seed_sample"
@@ -755,7 +755,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
         next_diagnostic_time ← seed.next_diagnostic_time
         next_snapshot_time ← seed.next_snapshot_time
 
-        for range 0 ‥ seed.diagnostic_times.length() let sample {
+        for exclusive seed.diagnostic_times.length() let sample {
             diagnostic_times.append(seed.diagnostic_times[sample])
             diagnostic_residuals.append(seed.diagnostic_residuals[sample])
             diagnostic_mass_flow.append(seed.diagnostic_mass_flow[sample])
@@ -884,7 +884,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                 q1d_step.copy_component(total_energy, mut stride_backup_energy)
                 stride_pending(mut stride_status_log, stride_steps ↦ i32 ⊥ 0)
 
-                for range 0 ‥ stride_steps let k {
+                for exclusive stride_steps let k {
                     device_fields.spatial_operator_flow(density, momentum_x, total_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut current_mass_flux, mut current_momentum_flux, mut current_energy_flux, mut current_density_rhs, mut current_momentum_rhs, mut current_energy_rhs, mut stride_boundary_summary, mut stride_inlet_validity, mut stride_outlet_validity, mut stride_left_face_x, mut stride_right_face_x, mut stride_rho_left, mut stride_velocity_left, mut stride_pressure_left, mut stride_rho_right, mut stride_velocity_right, mut stride_pressure_right, mut stride_inlet_density, mut stride_inlet_momentum, mut stride_inlet_energy, mut stride_outlet_density, mut stride_outlet_momentum, mut stride_outlet_energy, mut stride_density_left, mut stride_momentum_left, mut stride_energy_left, mut stride_density_right, mut stride_momentum_right, mut stride_energy_right)
                     momentum_source_partials(cell_pressure, face_area, mut source_partials)
                     sum_momentum_source(source_partials, mut source_start)
@@ -957,13 +957,13 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
 
                 mut f64 accepted_clock ← time
 
-                for range 0 ‥ replay_steps let i {
+                for exclusive replay_steps let i {
                     accepted_clock ← accepted_clock + (logged_dt[i] ↦ f64)
                     result.accepted_dt.append(logged_dt[i])
                     result.accepted_times.append(accepted_clock)
                     result.retry_counts.append(0)
 
-                    for range 0 ‥ 14 let slot {
+                    for exclusive 14 let slot {
                         result.boundary_diagnostics.append(logged_flux[i * 14 + slot])
                     }
                 }
@@ -1118,7 +1118,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                                 mut int retries ← 0
                                 mut bool accepted ← false
 
-                                for range 0 ‥ 9 let attempt {
+                                for exclusive 9 let attempt {
                                     if not accepted and not failed {
                                         dt_lane[[0]] ← active_dt
                                         q1d_step.stage1_component(density, current_density_rhs, dt_lane, mut stage_density)
@@ -1252,7 +1252,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                                                     result.accepted_times.append(accepted_time)
                                                     result.retry_counts.append(decision.retries)
 
-                                                    for range 0 ‥ 14 let slot {
+                                                    for exclusive 14 let slot {
                                                         result.boundary_diagnostics.append(diagnostics[[slot]])
                                                     }
 

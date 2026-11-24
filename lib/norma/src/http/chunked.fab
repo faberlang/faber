@@ -306,7 +306,7 @@ fn skip_trailers(list<b8> data, int start) → int ⇥ string {
 fn bytes_eq(list<b8> a, list<b8> b) → bool {
     if a.length() ≢ b.length() then return false
 
-    for range 0 ‥ a.length() let i {
+    for exclusive a.length() let i {
         if a.get(i) coalesce 0 ∷ b8 ≢ b.get(i) coalesce 1 ∷ b8 then return false
     }
 

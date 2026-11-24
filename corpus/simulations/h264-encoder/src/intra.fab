@@ -93,7 +93,7 @@ fn dc_predict(list<b8> recon, int width, int x, int y, int local_x, int local_y)
         mut int left ← 0
         mut int top ← 0
 
-        for range 0 ‥ 4 let k {
+        for exclusive 4 let k {
             left ← left + ((recon[(y + k) * width + x - 1] ↦ u8) ↦ int)
             top ← top + ((recon[(y - 1) * width + x + k] ↦ u8) ↦ int)
         }
@@ -104,7 +104,7 @@ fn dc_predict(list<b8> recon, int width, int x, int y, int local_x, int local_y)
     if have_left {
         mut int left ← 0
 
-        for range 0 ‥ 4 let k {
+        for exclusive 4 let k {
             left ← left + ((recon[(y + k) * width + x - 1] ↦ u8) ↦ int)
         }
 
@@ -114,7 +114,7 @@ fn dc_predict(list<b8> recon, int width, int x, int y, int local_x, int local_y)
     if have_top {
         mut int top ← 0
 
-        for range 0 ‥ 4 let k {
+        for exclusive 4 let k {
             top ← top + ((recon[(y - 1) * width + x + k] ↦ u8) ↦ int)
         }
 
@@ -141,8 +141,8 @@ fn encode_luma_block(mut bits.Bits out, list<b8> src, mut list<b8> recon, int wi
     let int pred ← dc_predict(recon, width, bx, by, bx % 16, by % 16)
     mut list<int> residual ← empty
 
-    for range 0 ‥ 4 let y {
-        for range 0 ‥ 4 let x {
+    for exclusive 4 let y {
+        for exclusive 4 let x {
             residual.append(((src[(by + y) * width + bx + x] ↦ u8) ↦ int) - pred)
         }
     }
@@ -158,8 +158,8 @@ fn encode_luma_block(mut bits.Bits out, list<b8> src, mut list<b8> recon, int wi
     let list<int> dequantized ← transform.dequantize4(quantized, qp)
     let list<int> restored ← transform.inverse4(dequantized)
 
-    for range 0 ‥ 4 let y {
-        for range 0 ‥ 4 let x {
+    for exclusive 4 let y {
+        for exclusive 4 let x {
             put_recon(mut recon, (by + y) * width + bx + x, pred + restored[y * 4 + x])
         }
     }
@@ -174,7 +174,7 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
     let int v_base ← y_size + c_size
     bits.bits_put_ue(mut out, 0)
 
-    for range 0 ‥ 16 let i {
+    for exclusive 16 let i {
         bits.bits_put_bit(mut out, 1)
     }
 
@@ -187,7 +187,7 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
     let list<int> bx_order ← [0, 4, 0, 4, 8, 12, 8, 12, 0, 4, 0, 4, 8, 12, 8, 12]
     let list<int> by_order ← [0, 0, 4, 4, 0, 0, 4, 4, 8, 8, 12, 12, 8, 8, 12, 12]
 
-    for range 0 ‥ 16 let block {
+    for exclusive 16 let block {
         encode_luma_block(mut out, src, mut recon, width, mb_x * 16 + bx_order[block], mb_y * 16 + by_order[block], qp, mut counts)
     }
 
@@ -198,18 +198,18 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
     mut list<list<int>> dc_by_plane ← empty
     mut list<list<list<int>>> scans_by_plane ← empty
 
-    for range 0 ‥ 2 let plane {
+    for exclusive 2 let plane {
         let int base ← plane ≡ 0 ✓ u_base ✗ v_base
         mut list<int> sums ← empty
         mut list<list<int>> scans ← empty
 
-        for range 0 ‥ 2 let by {
-            for range 0 ‥ 2 let bx {
+        for exclusive 2 let by {
+            for exclusive 2 let bx {
                 mut list<int> residual ← empty
                 mut int sum ← 0
 
-                for range 0 ‥ 4 let dy {
-                    for range 0 ‥ 4 let dx {
+                for exclusive 4 let dy {
+                    for exclusive 4 let dx {
                         let int p ← base + (mb_y * 8 + by * 4 + dy) * c_width + mb_x * 8 + bx * 4 + dx
                         let int value ← ((src[p] ↦ u8) ↦ int) - 128
                         residual.append(value)
@@ -235,20 +235,20 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
         scans_by_plane.append(scans)
     }
 
-    for range 0 ‥ 2 let plane {
+    for exclusive 2 let plane {
         let int base ← plane ≡ 0 ✓ u_base ✗ v_base
         let list<int> dc ← dc_by_plane[plane]
         let list<list<int>> scans ← scans_by_plane[plane]
 
-        for range 0 ‥ 4 let block {
+        for exclusive 4 let block {
             let int bx ← block % 2
             let int by ← block / 2
             mut list<int> dequantized ← transform.dequantize4(transform.ac_scatter(scans[block]), transform.chroma_qp(qp))
             dequantized[0] ← dc[block]
             let list<int> pixels ← transform.inverse4(dequantized)
 
-            for range 0 ‥ 4 let y {
-                for range 0 ‥ 4 let x {
+            for exclusive 4 let y {
+                for exclusive 4 let x {
                     let int p ← base + (mb_y * 8 + by * 4 + y) * c_width + mb_x * 8 + bx * 4 + x
                     put_recon(mut recon, p, 128 + pixels[y * 4 + x])
                 }
@@ -287,7 +287,7 @@ fn slice(int width, int height, int frame_num, int mb_index, int mb_x, int mb_y,
 fn neutral_block() → list<b8> {
     mut list<b8> out ← empty
 
-    for range 0 ‥ 384 let i {
+    for exclusive 384 let i {
         out.append(128)
     }
 

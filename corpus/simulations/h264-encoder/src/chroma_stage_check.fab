@@ -32,7 +32,7 @@ fn emit_fixture(string name, int fixture) → void {
     mut list<int> source ← empty
     mut list<int> prediction ← empty
 
-    for range 0 ‥ 64 let i {
+    for exclusive 64 let i {
         let int x ← i % 8
         let int y ← i / 8
         let int pred ← fixture_prediction(fixture, x, y)
@@ -40,21 +40,21 @@ fn emit_fixture(string name, int fixture) → void {
         source.append(pred + fixture_residual(fixture, x, y))
     }
 
-    for range 0 ‥ 52 let qp {
+    for exclusive 52 let qp {
         let chroma_stage.ChromaStageResult result ← chroma_stage.reconstruct(source, prediction, qp)
         print "case § § §"(name, qp, result.mapped_qp)
 
-        for range 0 ‥ 4 let block {
+        for exclusive 4 let block {
             print "dc § § § §"(name, qp, block, result.dc_levels[block])
         }
 
-        for range 0 ‥ 4 let block {
-            for range 0 ‥ 15 let index {
+        for exclusive 4 let block {
+            for exclusive 15 let index {
                 print "ac § § § § §"(name, qp, block, index, result.ac_scans[block][index])
             }
         }
 
-        for range 0 ‥ 64 let index {
+        for exclusive 64 let index {
             print "pixel § § § §"(name, qp, index, result.pixels[index])
         }
     }

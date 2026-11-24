@@ -33,7 +33,7 @@ kernel patterns(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock, mut tensor<f
 main {
     mut list<f64> pl ← []
 
-    for range 0 ‥ 32 let k {
+    for exclusive 32 let k {
         pl.append(0.0)
     }
 
@@ -41,7 +41,7 @@ main {
     let tensor<f64, [32]> prm ← pl ↦ tensor<f64, [32]>
     mut list<f64> cl ← []
 
-    for range 0 ‥ 32 let k {
+    for exclusive 32 let k {
         cl.append(0.0)
     }
 
@@ -57,7 +57,7 @@ main {
 
     let list<f64> ov ← out.flatten()
 
-    for range 0 ‥ 6 let k {
+    for exclusive 6 let k {
         print "patterns,§,§"(k, ov[k])
     }
 }

@@ -26,8 +26,8 @@ fn maximum_absolute(list<f64> values) → f64 {
 fn apply(list<f64> matrix, list<f64> displacement) → list<f64> {
     mut list<f64> force ← mesh.zeros(24)
 
-    for range 0 ‥ 24 let row {
-        for range 0 ‥ 24 let col {
+    for exclusive 24 let row {
+        for exclusive 24 let col {
             force[row] ← force[row] + matrix[24 * row + col] * displacement[col]
         }
     }
@@ -38,8 +38,8 @@ fn apply(list<f64> matrix, list<f64> displacement) → list<f64> {
 fn symmetry_error(list<f64> matrix) → f64 {
     mut list<f64> differences ← empty
 
-    for range 0 ‥ 24 let row {
-        for range 0 ‥ 24 let col {
+    for exclusive 24 let row {
+        for exclusive 24 let col {
             differences.append(matrix[24 * row + col] - matrix[24 * col + row])
         }
     }
@@ -55,7 +55,7 @@ fn rigid_mode(list<f64> coordinates, int mode) → list<f64> {
     let f64 wz ← axis ≡ 2 ✓ 1.0 ✗ 0.0
     mut list<f64> displacement ← empty
 
-    for range 0 ‥ 8 let a {
+    for exclusive 8 let a {
         let f64 x ← coordinates[3 * a]
         let f64 y ← coordinates[3 * a + 1]
         let f64 z ← coordinates[3 * a + 2]
@@ -70,7 +70,7 @@ fn rigid_mode(list<f64> coordinates, int mode) → list<f64> {
 fn check_rigid_modes(list<f64> matrix, list<f64> coordinates) → void {
     let list<string> labels ← ["translation_x", "translation_y", "translation_z", "rotation_x", "rotation_y", "rotation_z"]
 
-    for range 0 ‥ 6 let mode {
+    for exclusive 6 let mode {
         let f64 maximum ← maximum_absolute(apply(matrix, rigid_mode(coordinates, mode)))
         assert maximum ≺ 1e-9 panic "FEA_CONTROL_RIGID_MODE"
         print "rigid,§,§"(labels[mode], maximum)
@@ -80,7 +80,7 @@ fn check_rigid_modes(list<f64> matrix, list<f64> coordinates) → void {
 fn affine_displacement(list<f64> coordinates) → list<f64> {
     mut list<f64> displacement ← empty
 
-    for range 0 ‥ 8 let a {
+    for exclusive 8 let a {
         let f64 x ← coordinates[3 * a]
         let f64 y ← coordinates[3 * a + 1]
         let f64 z ← coordinates[3 * a + 2]
@@ -96,7 +96,7 @@ fn stress_error(list<f64> sigma) → f64 {
     let list<f64> expected ← [12.8, 2.4, 8.8, 8.0, 4.0, 1.6]
     mut list<f64> differences ← empty
 
-    for range 0 ‥ 6 let component {
+    for exclusive 6 let component {
         differences.append(sigma[component] - expected[component])
     }
 
@@ -107,7 +107,7 @@ fn strain_energy(list<f64> matrix, list<f64> displacement) → f64 {
     let list<f64> force ← apply(matrix, displacement)
     mut f64 energy ← 0.0
 
-    for range 0 ‥ 24 let dof {
+    for exclusive 24 let dof {
         energy ← energy + 0.5 * displacement[dof] * force[dof]
     }
 
@@ -117,7 +117,7 @@ fn strain_energy(list<f64> matrix, list<f64> displacement) → f64 {
 fn nonaffine_displacement(list<f64> coordinates) → list<f64> {
     mut list<f64> displacement ← empty
 
-    for range 0 ‥ 8 let a {
+    for exclusive 8 let a {
         displacement.append(coordinates[3 * a] * coordinates[3 * a + 1])
         displacement.append(0.0)
         displacement.append(0.0)
@@ -132,15 +132,15 @@ fn check_gauss_points(list<f64> coordinates, list<f64> affine) → void {
     let list<f64> signs ← [-gauss, gauss]
     let list<f64> origin ← [5.0, -7.0, 11.0]
 
-    for range 0 ‥ 2 let i {
-        for range 0 ‥ 2 let j {
-            for range 0 ‥ 2 let k {
+    for exclusive 2 let i {
+        for exclusive 2 let j {
+            for exclusive 2 let k {
                 let int point ← 4 * i + 2 * j + k
                 let list<f64> q ← quadrature.natural(point)
                 let list<f64> position ← quadrature.physical_point(origin, 2.0, 3.0, 4.0, point)
                 let list<f64> expected_position ← [5.0 + 1.0 + signs[i], -7.0 + 1.5 * (1.0 + signs[j]), 11.0 + 2.0 * (1.0 + signs[k])]
 
-                for range 0 ‥ 3 let axis {
+                for exclusive 3 let axis {
                     assert absolute(position[axis] - expected_position[axis]) ≺ 1e-14 panic "FEA_CONTROL_GAUSS_POSITION"
                 }
 
@@ -149,7 +149,7 @@ fn check_gauss_points(list<f64> coordinates, list<f64> affine) → void {
                 let f64 y ← 1.5 * (1.0 + signs[j])
                 let list<f64> expected ← [1200.0 * y, 400.0 * y, 400.0 * y, 400.0 * x, 0.0, 0.0]
 
-                for range 0 ‥ 6 let component {
+                for exclusive 6 let component {
                     assert mesh.finite(sigma[component]) and absolute(sigma[component] - expected[component]) ≺ 1e-10 panic "FEA_CONTROL_NONAFFINE_GAUSS"
                 }
 

@@ -25,13 +25,13 @@ class SerialEncoded {
 fn extract_mb_source(list<b8> frame, int width, int height, int mx, int my) → list<b8> {
     mut list<b8> source ← empty
 
-    for range 0 ‥ 3 let plane {
+    for exclusive 3 let plane {
         let int stride ← plane ≡ 0 ✓ width ✗ width / 2
         let int side ← plane ≡ 0 ✓ 16 ✗ 8
         let int base ← plane ≡ 0 ✓ 0 ✗ width * height + (plane - 1) * (width * height / 4)
 
-        for range 0 ‥ side let y {
-            for range 0 ‥ side let x {
+        for exclusive side let y {
+            for exclusive side let x {
                 source.append(frame[base + (my * side + y) * stride + mx * side + x])
             }
         }
@@ -41,14 +41,14 @@ fn extract_mb_source(list<b8> frame, int width, int height, int mx, int my) → 
 }
 
 fn scatter_mb_recon(mut list<b8> frame, list<b8> block, int width, int height, int mx, int my) → void {
-    for range 0 ‥ 3 let plane {
+    for exclusive 3 let plane {
         let int stride ← plane ≡ 0 ✓ width ✗ width / 2
         let int side ← plane ≡ 0 ✓ 16 ✗ 8
         let int base ← plane ≡ 0 ✓ 0 ✗ width * height + (plane - 1) * (width * height / 4)
         let int from_base ← plane ≡ 0 ✓ 0 ✗ 256 + (plane - 1) * 64
 
-        for range 0 ‥ side let y {
-            for range 0 ‥ side let x {
+        for exclusive side let y {
+            for exclusive side let x {
                 frame[base + (my * side + y) * stride + mx * side + x] ← block[from_base + y * side + x]
             }
         }
@@ -94,19 +94,19 @@ fn encode_serial_frames(list<b8> input, int width, int height, int count, int qp
     mut list<b8> previous ← empty
     mut int moving ← 0
 
-    for range 0 ‥ count let frame {
+    for exclusive count let frame {
         let int lo ← frame * frame_size
         let int hi ← lo + frame_size
         let list<b8> current ← input[lo ‥ hi]
         mut list<b8> recon_frame ← empty
 
-        for range 0 ‥ frame_size let i {
+        for exclusive frame_size let i {
             recon_frame.append((128 ↦ u8 ⊥ 0) ↦ b8)
         }
 
         let int blocks ← width / 16 * (height / 16)
 
-        for range 0 ‥ blocks let mb {
+        for exclusive blocks let mb {
             let int mx ← mb % (width / 16)
             let int my ← mb / (width / 16)
             let list<b8> source ← extract_mb_source(current, width, height, mx, my)

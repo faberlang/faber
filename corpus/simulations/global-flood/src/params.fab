@@ -255,7 +255,7 @@ fn flip_profile(float duration_hours) → FlipProfile {
     let int n ← 4000
     mut float integral ← 0.0
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration_seconds
         integral ← integral + math.sin(math.PI() * s ÷ duration_seconds).power(2.0 * power)
     }
@@ -269,7 +269,7 @@ fn flip_profile(float duration_hours) → FlipProfile {
 fn parameter_block(int n, FlipProfile flip) → list<f64> {
     mut list<f64> block ← []
 
-    for range 0 ‥ PRM_SIZE let k {
+    for exclusive PRM_SIZE let k {
         block.append(0.0)
     }
 

@@ -32,7 +32,7 @@ fn stringify(Event event) → string {
 
     let list<string> lines ← data_lines(event.data)
 
-    for range 0 ‥ lines.length() let i {
+    for exclusive lines.length() let i {
         out ← out + "data: " + lines[i] + "\n"
     }
 
@@ -144,7 +144,7 @@ fn data_lines(string data) → list<string> {
     mut list<string> lines ← []
     mut int start ← 0
 
-    for range 0 ‥ data.length() let i {
+    for exclusive data.length() let i {
         if data.slice(i, i + 1) ≡ "\n" {
             lines.append(data.slice(start, i) ⊥ "")
             start ← i + 1
@@ -182,7 +182,7 @@ fn after_line(string s, int line_end) → int {
 }
 
 fn colon_at(string line) → int {
-    for range 0 ‥ line.length() let i {
+    for exclusive line.length() let i {
         if line.slice(i, i + 1) ≡ ":" then return i
     }
 
@@ -190,7 +190,7 @@ fn colon_at(string line) → int {
 }
 
 fn has_nul(string s) → bool {
-    for range 0 ‥ s.length() let i {
+    for exclusive s.length() let i {
         # NUL is valid UTF-8, so the conversion cannot fail; the default only satisfies D17.8.
         if s.slice(i, i + 1) ≡ (|00| ↦ string ⊥ "") then return true
     }
@@ -201,7 +201,7 @@ fn has_nul(string s) → bool {
 fn is_digits(string s) → bool {
     if s.length() ≡ 0 then return false
 
-    for range 0 ‥ s.length() let i {
+    for exclusive s.length() let i {
         if not "0123456789".contains(s.slice(i, i + 1)) then return false
     }
 

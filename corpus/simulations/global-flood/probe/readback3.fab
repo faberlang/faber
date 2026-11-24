@@ -33,7 +33,7 @@ kernel readback3(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock, mut tensor<
 main {
     mut list<f64> pl ← []
 
-    for range 0 ‥ 32 let k {
+    for exclusive 32 let k {
         pl.append(0.0)
     }
 
@@ -41,7 +41,7 @@ main {
     let tensor<f64, [32]> prm ← pl ↦ tensor<f64, [32]>
     mut list<f64> cl ← []
 
-    for range 0 ‥ 32 let k {
+    for exclusive 32 let k {
         cl.append(0.0)
     }
 
@@ -58,7 +58,7 @@ main {
 
     let list<f64> ov ← out.flatten()
 
-    for range 0 ‥ 5 let k {
+    for exclusive 5 let k {
         print "readback,§,§"(k, ov[k])
     }
 }

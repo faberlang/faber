@@ -3,7 +3,7 @@ importa ex "norma:crypto"
 # equilibrium-birth-v1 / sha256-address-v1. ASCII domain includes its final NUL.
 # Each integer address is serialized little-endian at its specified width.
 functio octeti(varia lista<b8> data, u64 valor, numerus n) → vacuum {
-    itera ab 0 ‥ n sit i {
+    itera ante n sit i {
         data.appende(((valor ⇒ 8 * i) % 256 ↦ u8) ↦ b8)
     }
 }
@@ -18,7 +18,7 @@ functio uniforme(u64 semen, u64 id, u64 rivus, u64 index, u64 linea) → f64 ⇥
     sit lista<b8> digestum ← crypto.digest("sha256", data)
     varia b64 verbum ← 0
 
-    itera ab 0 ‥ 8 sit i {
+    itera ante 8 sit i {
         sit b64 octetus ← ((digestum[i] ↦ u8) ↦ u64) ↦ b64
         verbum ← verbum ∨ octetus ⇐ 8 * i
     }

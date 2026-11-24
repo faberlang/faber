@@ -11,7 +11,7 @@ const list<int> QUANT = [13107, 8066, 5243, 11916, 7490, 4660, 10082, 6554, 4194
 fn zeros(int n) → list<int> {
     mut list<int> out ← empty
 
-    for range 0 ‥ n let i {
+    for exclusive n let i {
         out.append(0)
     }
 
@@ -33,7 +33,7 @@ fn forward4(list<int> src) → list<int> {
     mut list<int> t ← zeros(16)
     mut list<int> out ← zeros(16)
 
-    for range 0 ‥ 4 let r {
+    for exclusive 4 let r {
         let int i ← r * 4
         let int s0 ← src[i] + src[i + 3]
         let int s1 ← src[i + 1] + src[i + 2]
@@ -45,7 +45,7 @@ fn forward4(list<int> src) → list<int> {
         t[i + 3] ← s3 - 2 * s2
     }
 
-    for range 0 ‥ 4 let c {
+    for exclusive 4 let c {
         let int s0 ← t[c] + t[12 + c]
         let int s1 ← t[4 + c] + t[8 + c]
         let int s2 ← t[4 + c] - t[8 + c]
@@ -65,7 +65,7 @@ fn inverse4(list<int> coeff) → list<int> {
     mut list<int> t ← zeros(16)
     mut list<int> out ← zeros(16)
 
-    for range 0 ‥ 4 let r {
+    for exclusive 4 let r {
         let int i ← r * 4
         let int s0 ← coeff[i] + coeff[i + 2]
         let int s1 ← coeff[i] - coeff[i + 2]
@@ -77,7 +77,7 @@ fn inverse4(list<int> coeff) → list<int> {
         t[i + 3] ← s0 - s3
     }
 
-    for range 0 ‥ 4 let c {
+    for exclusive 4 let c {
         let int s0 ← t[c] + t[8 + c]
         let int s1 ← t[c] - t[8 + c]
         let int s2 ← (t[4 + c] ⇒ 1) - t[12 + c]
@@ -99,7 +99,7 @@ fn quantize4(list<int> coeff, int qp) → list<int> {
     let int rounding ← 1 ⇐ shift - 1
     mut list<int> out ← empty
 
-    for range 0 ‥ 16 let i {
+    for exclusive 16 let i {
         let int x ← coeff[i]
         let int magnitude ← x ≺ 0 ✓ 0 - x ✗ x
         let int scale ← QUANT[qp % 6 * 3 + position_class(i)]
@@ -116,7 +116,7 @@ fn dequantize4(list<int> coeff, int qp) → list<int> {
     assert qp ≥ 0 and qp ≤ 51
     mut list<int> out ← empty
 
-    for range 0 ‥ 16 let i {
+    for exclusive 16 let i {
         let int scale ← DEQUANT[qp % 6 * 3 + position_class(i)]
         out.append(coeff[i] * scale ⇐ qp / 6)
     }
@@ -146,7 +146,7 @@ fn ac_scatter(list<int> ac) → list<int> {
     assert ac.length() ≡ 15
     mut list<int> out ← zeros(16)
 
-    for range 0 ‥ 15 let i {
+    for exclusive 15 let i {
         out[ZIGZAG4[i + 1]] ← ac[i]
     }
 

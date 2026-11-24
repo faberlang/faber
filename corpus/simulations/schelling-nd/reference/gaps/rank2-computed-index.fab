@@ -30,7 +30,7 @@ main {
     let tensor<f32, [C]> ca ← cal ↦ tensor<f32, [C]>
     mut list<f32> cl ← []
 
-    for range 0 ‥ cells let i {
+    for exclusive cells let i {
         cl.append((i ↦ f32))
         cl.append((i ↦ f32))
     }

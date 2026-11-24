@@ -156,7 +156,7 @@ fn ocv(float soc_in) → float {
         soc ← 1.0
     }
 
-    for range 0 ‥ 7 let i {
+    for exclusive 7 let i {
         let float s0 ← data.OCV_SOC[i]
         let float s1 ← data.OCV_SOC[i + 1]
         let float v0 ← data.OCV_VOLTS[i]
@@ -172,7 +172,7 @@ fn ocv(float soc_in) → float {
 fn induced_velocity(float vh, float v_air, float vc) → float {
     mut float vi ← vh
 
-    for range 0 ‥ GLAUERT_ITERS let k {
+    for exclusive GLAUERT_ITERS let k {
         let float f ← vh * vh / (v_air * v_air + (vc + vi) * (vc + vi)).sqrt()
         vi ← 0.5 * (vi + f)
     }

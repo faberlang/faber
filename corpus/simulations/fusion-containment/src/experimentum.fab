@@ -46,10 +46,10 @@ incipit argumenta args {
     varia tensor<f32, [magnitudo N]> tempora ← tf32[magnitudo N] {}
     nota "config,§,§,§,§,§,§,§,§"(args.particulae, args.craticula, delta_t, args.gradus, campus_t, tempus_unitas, velocitas_unitas, velocitas_si / velocitas_unitas)
 
-    itera ab 0 ‥ args.particulae sit i {
+    itera ante args.particulae sit i {
         sit lista<f64> ortus ← nativitas.genera(SEMEN, (args.initium + i) ↦ u64)
 
-        itera ab 0 ‥ 6 sit k {
+        itera ante 6 sit k {
             sit f64 valor ← k ≺ 3 ✓ ortus[k] ✗ ortus[k] * scala
             initia[[i, k]] ← valor ↦ f32
         }
@@ -59,7 +59,7 @@ incipit argumenta args {
 
     fluxus.integra(dominium, initia, tabula, args.gradus ↦ i32, delta_t, varia muri, varia gradus_ultimi, varia loca_x, varia loca_y, varia loca_z, varia velocitates_x, varia velocitates_y, varia velocitates_z, varia errores, varia tempora)
 
-    itera ab 0 ‥ args.particulae sit i {
+    itera ante args.particulae sit i {
         nota "particle,§,§,§,§,§,§,§,§,§,§,§"(args.initium + i, muri[[i]], gradus_ultimi[[i]], tempora[[i]], loca_x[[i]], loca_y[[i]], loca_z[[i]], velocitates_x[[i]], velocitates_y[[i]], velocitates_z[[i]], errores[[i]])
     }
 }

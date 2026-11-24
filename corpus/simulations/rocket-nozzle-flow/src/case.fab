@@ -353,7 +353,7 @@ fn validate_contour_shape(list<ContourNode> nodes, int throat_index, float decla
     mut int computed_throat_index ← -1
     mut int throat_count ← 0
 
-    for range 0 ‥ nodes.length() let node_index {
+    for exclusive nodes.length() let node_index {
         let ContourNode node ← nodes[node_index]
 
         if node_index ≡ 0 or node.radius_m ≺ throat_radius {
@@ -434,7 +434,7 @@ fn parse_mesh_levels(value raw_levels) → list<MeshLevel> ⇥ string {
 
     mut list<MeshLevel> levels ← empty
 
-    for range 0 ‥ 3 let index {
+    for exclusive 3 let index {
         levels.append(parse_mesh_level(level_values[index], index))
     }
 

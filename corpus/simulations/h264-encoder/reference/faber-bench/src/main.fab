@@ -23,7 +23,7 @@ main args args {
 
     mut list<b8> clip ← empty
 
-    for range 0 ‥ frames let frame {
+    for exclusive frames let frame {
         clipgen.make_frame(mut clip, width, height, frame, 20261030)
     }
 
