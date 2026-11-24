@@ -43,5 +43,5 @@ pub use export_surface::{program_declaration_surface, program_export_surface};
 /// Library-home settings and package-root discovery owned by `crate::import_resolve`.
 pub use crate::import_resolve::{
     configured_library_home_setting, find_package_root, find_package_root_with_session, library_home,
-    set_configured_library_home,
+    norma_fallback_library_home_setting, set_configured_library_home, set_norma_fallback_library_home,
 };

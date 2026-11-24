@@ -120,8 +120,9 @@ pub mod program {
     pub use radix_module::program::{
         PreparedProgramModule, analyze_prepared_program_name, analyze_prepared_program_path,
         compile_prepared_program_path, configured_library_home_setting, explicit_locale_pack,
-        find_package_root, library_home, package_identity_facts_for_path, prepare_program_module,
-        prepare_program_module_for_name, set_configured_library_home,
+        find_package_root, library_home, norma_fallback_library_home_setting,
+        package_identity_facts_for_path, prepare_program_module, prepare_program_module_for_name,
+        set_configured_library_home, set_norma_fallback_library_home,
     };
     /// The same compiler entry point and result type as [`crate::module`], owned by
     /// [`radix_module`]; re-exporting them here does not change their path/string behavior.

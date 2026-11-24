@@ -31,9 +31,9 @@ use crate::package::embedded_runtime::embedded_runtime_root;
 /// This is a reporting inventory, not a restriction on providers accepted by the resolver.
 pub const KNOWN_LIBRARIES: &[&str] = &["norma", "triga", "gradus", "tela"];
 
-/// How the library home was selected. The configured home — the `--library-home` flag or the
-/// manifest `[paths] library_home` — wins over the `lib/` the binary materializes from its embedded
-/// Norma sources.
+/// How the primary library home was selected. The configured home — the `--library-home` flag or
+/// manifest `[paths] library_home` — takes precedence; `norma:*` imports use the embedded Norma
+/// when that home has no `norma/` checkout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryHomeSource {
     /// Taken from the shared configured setting, without validating that the directory exists. This
@@ -155,17 +155,18 @@ pub fn configure_library_home(flag: Option<&Path>, probe: Option<&Path>) {
     }
 }
 
-/// Set the product's embedded Norma root for commands that use the standalone module import
-/// resolver when no explicit or manifest-selected library home has already been installed.
+/// Configure embedded Norma for commands that use the standalone module import resolver.
 ///
-/// May write the runtime cache. Materialization failure is ignored and leaves the setting unset; an
-/// existing setting is kept even when its path is invalid. Once installed, the fallback is reported
-/// by [`resolved_library_home`] as [`LibraryHomeSource::Configured`]. The unset check and install
-/// are separate operations, not an atomic compare-and-set; the caller's policy coordination must
-/// also cover this fallback step.
+/// The embedded home is always installed as the Norma-only secondary home. When no primary home
+/// is configured, it is also installed as the primary home for existing reporting and lookup
+/// behavior. Materialization failure is ignored; an existing configured home is kept. The unset
+/// check and install are separate operations, not an atomic compare-and-set; the caller's policy
+/// coordination must also cover this fallback step.
 pub fn configure_embedded_library_home_if_unset() {
+    let embedded = embedded_library_home();
+    radix::program::set_norma_fallback_library_home(embedded.clone());
     if radix::program::configured_library_home_setting().is_none()
-        && let Some(home) = embedded_library_home()
+        && let Some(home) = embedded
     {
         radix::program::set_configured_library_home(Some(home));
     }
@@ -183,8 +184,9 @@ pub fn configure_embedded_library_home_if_unset() {
 /// failures act as no selection. As with [`configure_library_home`], setting and compilation must
 /// be coordinated across threads.
 pub fn reconfigure_library_home_for_input(probe: &Path, embedded_fallback: bool) {
-    let chosen = manifest_library_home(Some(probe))
-        .or_else(|| embedded_fallback.then(embedded_library_home).flatten());
+    let embedded = embedded_fallback.then(embedded_library_home).flatten();
+    radix::program::set_norma_fallback_library_home(embedded.clone());
+    let chosen = manifest_library_home(Some(probe)).or(embedded);
     radix::program::set_configured_library_home(chosen);
 }
 

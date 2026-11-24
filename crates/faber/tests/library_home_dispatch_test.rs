@@ -67,9 +67,10 @@ fn configured_library_home_layers_embedded_norma_and_keeps_local_precedence() {
         &without_local_norma.join("faber.toml"),
         "[package]\nname = \"embedded-norma-consumer\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"vendor\"\n",
     );
+    fs::create_dir_all(without_local_norma.join("vendor")).expect("create empty library home");
     write(
         &without_local_norma.join("src/main.fab"),
-        "import from \"norma:fs\" fs\nimport from \"norma:fault\" fault\n\nmain {\n}\n",
+        "import from \"norma:fs\" let fs\nimport from \"norma:fault\" let fault\n\nmain {\n}\n",
     );
     let output = faber()
         .args(["check", "--no-diagnostics"])
@@ -83,6 +84,28 @@ fn configured_library_home_layers_embedded_norma_and_keeps_local_precedence() {
         String::from_utf8_lossy(&output.stderr)
     );
 
+    let entry = without_local_norma.join("src/main.fab");
+    let mut commands = vec![vec!["check", "--air"]];
+    if cfg!(feature = "hir-faber") {
+        commands.push(vec!["format", "--stdout"]);
+    }
+    if cfg!(feature = "hir-rust") {
+        commands.push(vec!["emit", "--target", "rust"]);
+    }
+    for args in commands {
+        let output = faber()
+            .args(args)
+            .arg(&entry)
+            .current_dir(&*work)
+            .output()
+            .expect("run standalone command with configured home");
+        assert!(
+            output.status.success(),
+            "standalone command must resolve embedded Norma with a configured home: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     let with_local_norma = work.join("with-local-norma");
     write(
         &with_local_norma.join("faber.toml"),
@@ -94,7 +117,7 @@ fn configured_library_home_layers_embedded_norma_and_keeps_local_precedence() {
     );
     write(
         &with_local_norma.join("src/main.fab"),
-        "import from \"norma:fs\" fs\n\nmain {\n    print fs.marker()\n}\n",
+        "import from \"norma:fs\" let fs\n\nmain {\n    print fs.marker()\n}\n",
     );
     let output = faber()
         .args(["check", "--no-diagnostics"])

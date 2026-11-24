@@ -14,6 +14,7 @@ struct ConfiguredHomeReset;
 impl ConfiguredHomeReset {
     fn clear() -> Self {
         radix::program::set_configured_library_home(None);
+        radix::program::set_norma_fallback_library_home(None);
         Self
     }
 }
@@ -21,6 +22,7 @@ impl ConfiguredHomeReset {
 impl Drop for ConfiguredHomeReset {
     fn drop(&mut self) {
         radix::program::set_configured_library_home(None);
+        radix::program::set_norma_fallback_library_home(None);
     }
 }
 
@@ -120,9 +122,36 @@ fn emit_gate_installs_an_embedded_home_that_serves_norma_text() {
     let installed = radix::program::configured_library_home_setting()
         .expect("the emit gate installs the embedded home");
     assert_eq!(installed, embedded.path);
+    assert_eq!(
+        radix::program::norma_fallback_library_home_setting(),
+        Some(embedded.path.clone()),
+        "the gate configures embedded Norma as the secondary home"
+    );
     assert!(
         installed.join("norma/src/text.fab").is_file(),
         "the installed home must hold the norma:text module"
+    );
+}
+
+#[test]
+fn configured_home_keeps_precedence_and_installs_embedded_norma_fallback() {
+    let _guard = env_guard();
+    let _configured = ConfiguredHomeReset::clear();
+    let configured_home = tempfile::tempdir().expect("configured home");
+    let configured_path = configured_home.path().to_path_buf();
+    radix::program::set_configured_library_home(Some(configured_path.clone()));
+
+    configure_embedded_library_home_if_unset();
+
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(configured_path),
+        "the existing configured primary home remains unchanged"
+    );
+    assert_eq!(
+        radix::program::norma_fallback_library_home_setting(),
+        embedded_library_home(),
+        "embedded Norma is installed as the secondary home"
     );
 }
 
@@ -282,6 +311,10 @@ fn reconfigure_library_home_for_input_resolves_each_input_independently() {
         radix::program::configured_library_home_setting().is_none(),
         "a later input without a manifest home must not keep the earlier home"
     );
+    assert!(
+        radix::program::norma_fallback_library_home_setting().is_none(),
+        "a later input without an embedded fallback must clear it"
+    );
 
     // With the embedded fallback (format is a gated command) the same file
     // resolves the embedded Norma home, the setting a single-input run gets.
@@ -291,6 +324,11 @@ fn reconfigure_library_home_for_input_resolves_each_input_independently() {
         .join("lib");
     let installed = radix::program::configured_library_home_setting().expect("embedded home");
     assert_eq!(installed, embedded);
+    assert_eq!(
+        radix::program::norma_fallback_library_home_setting(),
+        Some(embedded.clone()),
+        "each input installs the Norma-only secondary home"
+    );
     assert!(installed.join("norma/src/fs.fab").is_file());
 }
 

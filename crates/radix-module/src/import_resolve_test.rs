@@ -518,6 +518,47 @@ fn norma_resolves_from_tree_when_configured_home_lacks_it() {
 }
 
 #[test]
+fn norma_fallback_home_is_searched_only_after_configured_and_only_for_norma() {
+    let _guard = CONFIGURED_LIBRARY_HOME_TEST_GUARD
+        .lock()
+        .expect("configured-home test guard");
+    struct FallbackReset;
+    impl Drop for FallbackReset {
+        fn drop(&mut self) {
+            set_norma_fallback_library_home(None);
+        }
+    }
+    let _fallback_reset = FallbackReset;
+
+    let configured = crate::test_support::test_temp_dir("norma-fallback-configured");
+    let fallback = crate::test_support::test_temp_dir("norma-fallback-embedded");
+    let fallback_norma = fallback.path().join("norma/src");
+    std::fs::create_dir_all(&fallback_norma).unwrap();
+    let fallback_module = fallback_norma.join("probe_only.fab");
+    std::fs::write(&fallback_module, "").unwrap();
+    let other_provider = fallback.path().join("gradus/src");
+    std::fs::create_dir_all(&other_provider).unwrap();
+    std::fs::write(other_provider.join("only_from_fallback_test.fab"), "").unwrap();
+
+    set_norma_fallback_library_home(Some(fallback.path().to_path_buf()));
+    let previous = library_home_test_support::set_thread_library_home(Some(configured.path().to_path_buf()));
+    let resolved = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "norma:probe_only", None)
+        .expect("missing configured Norma falls back to the Norma-only home");
+    assert_eq!(resolved, fallback_module);
+
+    let configured_norma = configured.path().join("norma/src");
+    std::fs::create_dir_all(&configured_norma).unwrap();
+    let shadowed = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "norma:probe_only", None)
+        .expect_err("a configured norma/ checkout shadows fallback modules");
+    assert_eq!(shadowed.issue, "import_resolve_norma_not_found");
+
+    let other =
+        resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "gradus:only_from_fallback_test", None);
+    assert!(other.is_err(), "the Norma fallback cannot provide gradus imports");
+    library_home_test_support::set_thread_library_home(previous);
+}
+
+#[test]
 fn norma_fault_union_matches_by_variant() {
     // The IoFault union crosses as an ordinary value: `io_fault_from` turns a
     // parsed record into the variant named by `kind`, and a flat `match`

@@ -13,7 +13,8 @@
 //!
 //! Lookup probes files/directories and reads manifests. Package-root walks are cached in the
 //! session, including misses. Provider-name scans cache each home/segment result process-wide;
-//! a configured library home is also shared process state, with a test-only thread override.
+//! configured and Norma-fallback homes are shared process state, with a test-only thread override
+//! for the configured home.
 //! Keep filesystem layout and cache-affecting policy stable while those caches are in use.
 //! I/O/manifest failures generally become misses or structured resolution errors rather than
 //! emitted diagnostics; no files are written and no processes are launched. `crate::program`
@@ -34,6 +35,9 @@ use crate::driver::Session;
 /// Missing override directories fall through to the process-wide policy.
 static CONFIGURED_LIBRARY_HOME: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+/// Process-wide Norma-only secondary home, searched after the configured home and before in-tree.
+static NORMA_FALLBACK_LIBRARY_HOME: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 /// Replace the process-wide library-home setting used by provider lookup.
 ///
 /// `None` clears the override, permitting the in-tree fallback. This stores the path as supplied:
@@ -53,6 +57,25 @@ pub fn set_configured_library_home(home: Option<PathBuf>) {
 #[must_use]
 pub fn configured_library_home_setting() -> Option<PathBuf> {
     CONFIGURED_LIBRARY_HOME
+        .lock()
+        .ok()
+        .and_then(|setting| setting.clone())
+}
+
+/// Replace the process-wide secondary home used only for `norma:*` imports.
+///
+/// Lookup probes `<home>/norma` directly; it does not scan manifests in this home. A poisoned
+/// setting mutex silently leaves the previous value in place, matching the configured-home seam.
+pub fn set_norma_fallback_library_home(home: Option<PathBuf>) {
+    if let Ok(mut setting) = NORMA_FALLBACK_LIBRARY_HOME.lock() {
+        *setting = home;
+    }
+}
+
+/// Clone the stored Norma-only secondary home without checking its contents.
+#[must_use]
+pub fn norma_fallback_library_home_setting() -> Option<PathBuf> {
+    NORMA_FALLBACK_LIBRARY_HOME
         .lock()
         .ok()
         .and_then(|setting| setting.clone())
@@ -123,8 +146,9 @@ impl fmt::Display for ImportResolveError {
 /// `from_file` anchors relative paths and package-root discovery; it need not itself be read.
 /// `templates == None` disables `§name/rest` resolution. Template values are joined to the
 /// nearest ancestor containing `faber.toml`; provider roots come from the configured home
-/// then the in-tree fallback. The first located provider shadows later homes even if its
-/// requested module is missing. Relative forms must start with `.`; bare source-root forms
+/// then the in-tree fallback; `norma:*` also searches its dedicated fallback between those
+/// homes. The first located provider shadows later homes even if its requested module is missing.
+/// Relative forms must start with `.`; bare source-root forms
 /// are handled separately by the program layer.
 ///
 /// File probing tries an explicit `.fab` file, replacement extension `.fab`, then `mod.fab`.
@@ -433,12 +457,33 @@ fn is_valid_provider_segment(provider: &str) -> bool {
 /// Select the first home containing a provider, then probe only that provider's source root.
 /// A broken source root or missing module shadows later homes rather than trying another copy.
 fn resolve_library_provider_import(provider: &str, module_path: &str) -> Option<PathBuf> {
+    if provider == "norma" {
+        if let Some(configured) = configured_library_home()
+            && let Some(provider_repo) = provider_repo_for_segment(&configured, provider)
+        {
+            return resolve_provider_module(&provider_repo, module_path);
+        }
+        if let Some(fallback) = norma_fallback_library_home_setting() {
+            let provider_repo = fallback.join("norma");
+            if provider_repo.is_dir() {
+                return resolve_provider_module(&provider_repo, module_path);
+            }
+        }
+        return in_tree_library_home()
+            .and_then(|home| provider_repo_for_segment(&home, provider))
+            .and_then(|repo| resolve_provider_module(&repo, module_path));
+    }
+
     let provider_repo = library_homes()
         .iter()
         .find_map(|home| provider_repo_for_segment(home, provider))?;
-    let source_root = installed_provider_source_root(&provider_repo)?;
-    let candidate = source_root.join(module_path);
-    resolve_fab_file(&candidate)
+    resolve_provider_module(&provider_repo, module_path)
+}
+
+/// Probe a selected provider checkout; a missing module does not search a later checkout.
+fn resolve_provider_module(provider_repo: &Path, module_path: &str) -> Option<PathBuf> {
+    let source_root = installed_provider_source_root(provider_repo)?;
+    resolve_fab_file(&source_root.join(module_path))
 }
 
 /// Locate the provider repo directory for an import segment.

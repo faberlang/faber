@@ -70,9 +70,9 @@ without a faber.toml manifest is treated as a legacy package whose entry is
 instead.
 
 Library resolution: --library-home (or `[paths] library_home` in faber.toml)
-overrides the library home. Otherwise the Norma library embedded in the binary
-is used. `faber doctor` prints the
-resolved home and per-library availability.
+is searched first. For `norma:*` imports, the embedded Norma is used when that
+home has no `norma/` checkout. `faber doctor` prints the resolved home and
+per-library availability.
 
 Availability taxonomy: `norma` is the builtin identity row (LibraryProvider::Builtin);
 other provider names are package identity. On disk a checkout is a faber
@@ -131,8 +131,9 @@ would.
 const CHECK_LIBRARY_LONG_ABOUT: &str = "\
 Check a named library's complete interface graph from the library home.
 
-v1 resolves <name> from the library home only (--library-home or
-[paths] library_home, else the Norma library embedded in the binary). The
+v1 resolves <name> from the configured library home (`--library-home` or
+[paths] library_home). For Norma only, the embedded copy is a fallback when
+that home has no `norma/` checkout; other names are not resolved from it. The
 source root mirrors the import resolver: top-level faber.toml if present,
 otherwise
 <home>/<name>/src. v1 does not parse
@@ -967,8 +968,8 @@ pub struct CheckLibraryArgs {
     /// v1 does not accept a path; use `faber check` for a package directory.
     pub name: String,
 
-    /// Library home the name resolves from (`--library-home` or a manifest
-    /// `[paths] library_home`, else the embedded Norma home)
+    /// Primary library home (`--library-home` or `[paths] library_home`);
+    /// Norma imports can fall back to the embedded copy when no local `norma/` exists.
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 }
