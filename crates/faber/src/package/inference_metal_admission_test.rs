@@ -4,14 +4,7 @@ use super::mir::with_check_lowered_package_mir;
 use radix::module::codegen::Target;
 use std::path::Path;
 
-// These signed wide products remain outside Metal's carrier. Keep each entry present so a future
-// lowering fix requires removing the corresponding exception instead of silently going unused.
-const KNOWN_REFUSED: &[(&str, &str)] = &[
-    ("attention-decode", "wide-integer-carrier (i64 mul)"),
-    ("attention-decode-split", "wide-integer-carrier (i64 mul)"),
-    ("decode-layer", "wide-integer-carrier (i64 mul)"),
-    ("decode-token", "wide-integer-carrier (i64 mul)"),
-];
+// Every rung must lower to Metal KIR without a capability refusal.
 
 #[test]
 fn inference_metal_admission() {
@@ -62,30 +55,9 @@ fn inference_metal_admission() {
         }
     }
 
-    for (rung, reason) in KNOWN_REFUSED {
-        let matching = failures
-            .iter()
-            .filter(|failure| {
-                failure.starts_with(&format!("{rung}: kernel "))
-                    && failure.contains(" refused: ")
-                    && failure.contains(reason)
-            })
-            .count();
-        assert_eq!(
-            matching,
-            1,
-            "remove stale KNOWN_REFUSED entry {rung}: {reason}; observed failures:\n{}",
-            failures.join("\n")
-        );
-    }
-    assert_eq!(
-        failures.len(),
-        KNOWN_REFUSED.len(),
-        "inference rungs have unexpected Metal KIR failures:\n{}",
-        failures.join("\n")
-    );
-    println!(
-        "Known inference Metal KIR refusals:\n{}",
+    assert!(
+        failures.is_empty(),
+        "inference rungs have Metal KIR failures:\n{}",
         failures.join("\n")
     );
 }
