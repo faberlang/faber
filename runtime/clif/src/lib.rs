@@ -1995,12 +1995,8 @@ pub unsafe extern "C" fn __faber_clif_v1_text_concat(
     right: *const u8,
 ) -> *const u8 {
     let (left, right) = unsafe { (text_bytes(left), text_bytes(right)) };
-    let length = left.len() + right.len();
-    let mut buffer = Vec::with_capacity(8 + length);
-    buffer.extend_from_slice(&i64::try_from(length).unwrap_or(0).to_ne_bytes());
-    buffer.extend_from_slice(left);
-    buffer.extend_from_slice(right);
-    arena.put_slice(buffer.as_slice()).cast::<u8>()
+    let arena = unsafe { &*arena };
+    arena.put_text_parts(&[left, right])
 }
 
 /// Render an integer as text.

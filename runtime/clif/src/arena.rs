@@ -204,6 +204,39 @@ impl Arena {
         slot
     }
 
+    /// Store a text handle assembled from `parts` as one arena allocation:
+    /// `[native i64 total length][parts...]`, the layout [`Arena::put_text`]
+    /// writes.
+    ///
+    /// WHY: a caller that already holds its pieces writes them straight into
+    /// their final arena slot, so the joined bytes are copied once instead of
+    /// being staged through a heap buffer first.
+    pub(crate) fn put_text_parts(&self, parts: &[&[u8]]) -> *mut u8 {
+        let mut total = 0_usize;
+        for part in parts {
+            total = total
+                .checked_add(part.len())
+                .unwrap_or_else(|| out_of_memory());
+        }
+        let length = i64::try_from(total).unwrap_or_else(|_| out_of_memory());
+        let size = size_of::<i64>()
+            .checked_add(total)
+            .unwrap_or_else(|| out_of_memory());
+        let slot = self.alloc_raw(size, align_of::<i64>());
+        // SAFETY: `slot` is aligned for the length header and spans the checked
+        // header-plus-parts extent; each part is a distinct live slice.
+        unsafe {
+            #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors i64 alignment
+            slot.cast::<i64>().write(length);
+            let mut cursor = slot.add(size_of::<i64>());
+            for part in parts {
+                std::ptr::copy_nonoverlapping(part.as_ptr(), cursor, part.len());
+                cursor = cursor.add(part.len());
+            }
+        }
+        slot
+    }
+
     /// Store one `Copy` slice and return its stable address as a fat pointer.
     pub(crate) fn put_slice<T: Copy>(&self, items: &[T]) -> *mut [T] {
         if items.is_empty() {

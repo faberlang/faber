@@ -738,6 +738,23 @@ fn text_concat_and_integer_text_keep_exact_bytes() {
 }
 
 #[test]
+fn text_concat_fills_one_arena_block_and_keeps_empty_operands_exact() {
+    let arena = crate::test_arena_ptr();
+    let empty = text_new(arena, b"");
+    let left = text_new(arena, "salve".as_bytes());
+    let before = unsafe { (*arena).allocations() };
+    let joined = unsafe { __faber_clif_v1_text_concat(arena, left, empty) };
+    // The header and both operands land in one arena block, and the operands
+    // themselves are untouched.
+    assert_eq!(unsafe { (*arena).allocations() } - before, 1);
+    assert_eq!(unsafe { text_bytes(joined) }, b"salve");
+    assert_eq!(unsafe { text_bytes(left) }, b"salve");
+    assert_eq!(unsafe { text_bytes(empty) }, b"");
+    let empty_join = unsafe { __faber_clif_v1_text_concat(arena, empty, empty) };
+    assert_eq!(unsafe { text_bytes(empty_join) }, b"");
+}
+
+#[test]
 fn inf_bitwise_and_wide_conversions_remain_exact() {
     let arena = crate::test_arena_ptr();
     let integer = |digits: &str| unsafe {
