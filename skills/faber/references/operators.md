@@ -56,7 +56,7 @@ postfix `↑` / `↓` as statements (not expressions).
 | `then` (la `ergo`) / `∴` | `then` is the one-statement body joint of `if`/`while`/`for`/`case`/`default` arms (la `si`/`dum`/`itera`/`casu`/`ceterum`; `if c then return x`); `∴` is only the compact-closure joint (`let (i32) → i32 dupla ← i32 x ∴ x * 2`) and is `PARSE026` in a statement body. |
 | `require … throw` / `reject … throw` (la `requirit … iace` / `reice … iace`) | guard statements: `require` throws into `⇥ E` when the condition is false; `reject` is the opposite and throws when the condition holds. The `throw` particle is required, and both need a declared `⇥ E` channel (`iace_requires_alternate_exit`); neither is fatal `assert` (la `adfirma`). |
 | `=` / `:` / `<` / `>` / `@` | compile-time defaults, labels, generic delimiters, annotations; never a runtime store or width-blind equality. |
-| `∪` / `∩` | `T ∪ U` unions and `A ∩ B` nominal intersections in type position. Value-level set union/intersection are not admitted: `a ∪ b` is parse-refused (`PARSE001 item_list_missing_separator`); they have no value semantics yet. |
+| `∪` / `∩` | `T ∪ U` unions and `A ∩ B` nominal intersections in type position. Value-level set union/intersection are not admitted: `a ∪ b` is parse-refused, and the refusal names the enclosing construct — `PARSE030 expected_expression` as a statement or after a `let` initializer, `PARSE001 call_arguments_end` inside a call's argument list, `PARSE001 item_list_missing_separator` in `print` (la `nota`) arguments; they have no value semantics yet. |
 
 Precedence, loosest to tightest: `⇇`; `✓ ✗`; `or`; `and`; equality (`≡ ≅ ≈ is`);
 comparison (`≺ ≻ ≤ ≥ ∈ ∉`); `¶`; `∨`; `⊻`; `∧`; `⇐ ⇒`; ranges; `+ - ⤒ ⤓`;
