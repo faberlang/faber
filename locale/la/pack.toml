@@ -5994,6 +5994,37 @@ help = "unam lineam ad tempus lege, aut programma scopo qui rowem legendi stdin 
 message = "scopum WebAssembly rowem hospitis ad unam lineam stdin legendam non habet"
 help = "programma scopo qui rowem legendi lineam stdin habet exsequere"
 
+[diagnostics.CODEGEN001.issues.mir_wasm_kernel_body_unsupported]
+message = "corpus functionis nucleae in scopo WebAssembly emit non potest"
+help = "nucleum in disposito exsequere; scopo WebAssembly tantum programmata hospitis emittit"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_op_unsupported_not_yet]
+message = "operator tensor lift adhuc in scopo WebAssembly non aedificatur"
+help = "operatore `+` `-` `*` aut minuse uno utere, aut scopo qui lift emittit"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_operand_width_unsupported_not_yet]
+message = "portio elementi tensor lift operationem coniungere non potest"
+help = "elementis numeri vel fracti latitudinis nota utere"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_destination_unsupported]
+message = "tensor lift sine destinatione non emittitur"
+help = "results tensor lift in locum scriptibilem serva"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_unsupported]
+message = "vocatio cursoriae non-lift in inferioratione tensor lift incidit"
+help = "nuntius de rebus miscellaneis est; iter emittentis refere"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_arity_unsupported]
+message = "tensor lift operandorum numerum operatoris non servat"
+help = "programma refere; vocatio lift a validator probata esse debuit"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_source_unsupported]
+message = "tensor lift sine ullo fonte tensorum non emittitur"
+help = "uno saltem operando tensorio utere"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_result_unsupported]
+message = "results tensor lift tensor non est"
+help = "programma refere; vocatio lift a validator probata esse debuit"
 [diagnostics.CODEGEN001.issues.rust_projected_alias_conflict_unsupported_not_yet]
 message = "Rust ligamen proiectum `{local}` servare non potest dum radix eius aditur"
 help = "ligamen utere sine radice eius adeunda, donec ultimum eius usum perfeceris"

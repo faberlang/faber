@@ -667,6 +667,37 @@ help = "read one line at a time, or run the program with a target that has a std
 message = "the WebAssembly target has no host row for reading one line of stdin"
 help = "run the program with a target that has a stdin read-line row"
 
+[diagnostics.CODEGEN001.issues.mir_wasm_kernel_body_unsupported]
+message = "a kernel body cannot be emitted as a WebAssembly host function"
+help = "run the kernel on a device target; WebAssembly emits host programs only"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_op_unsupported_not_yet]
+message = "this tensor-lift operator is not implemented on the WebAssembly target"
+help = "use `+`, `-`, `*` or unary `-`, or choose a target that emits this lift"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_operand_width_unsupported_not_yet]
+message = "the tensor-lift element carriers cannot be joined for this operation"
+help = "use numeric operands with compatible element carriers"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_destination_unsupported]
+message = "a tensor lift without a destination cannot be emitted"
+help = "store the tensor-lift result in a writable place"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_unsupported]
+message = "a non-lift runtime call reached tensor-lift lowering"
+help = "report this internal compiler routing error"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_arity_unsupported]
+message = "the tensor-lift operand count does not match its operator"
+help = "report this malformed MIR call; validated calls must have the operator's arity"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_source_unsupported]
+message = "a tensor lift without a tensor operand cannot be emitted"
+help = "use at least one tensor operand"
+
+[diagnostics.CODEGEN001.issues.mir_wasm_tensor_lift_result_unsupported]
+message = "the tensor-lift result type is not a tensor"
+help = "report this malformed MIR call; validated tensor lifts must return a tensor"
 [diagnostics.CODEGEN001.issues.rust_projected_alias_conflict_unsupported_not_yet]
 message = "Rust cannot keep projected alias `{local}` live while its source is accessed"
 help = "use the alias without accessing its source root until the alias's last use"
