@@ -55,6 +55,7 @@ mod names;
 mod numeric;
 mod option;
 mod range;
+mod record_tensor;
 mod regex;
 mod set;
 mod stmt;

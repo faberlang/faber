@@ -28,6 +28,7 @@ pub(crate) fn list_element(element: TensorElem) -> Elem {
         TensorElem::Sized(width) => Elem::Sized(width),
         TensorElem::Modular(width) => Elem::Modular(width),
         TensorElem::Bits(width) => Elem::Bits(width),
+        TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
     }
 }
 
@@ -43,7 +44,7 @@ fn is_bridge(source: TensorElem, target: TensorElem) -> bool {
 
 fn vector_lane_read(text: String, element: TensorElem) -> String {
     match element {
-        TensorElem::Bool | TensorElem::Float | TensorElem::Float32 => text,
+        TensorElem::Bool | TensorElem::Float | TensorElem::Float32 | TensorElem::Genus(_) => text,
         TensorElem::Sized(crate::ty::IntWidth::U64)
         | TensorElem::Modular(crate::ty::IntWidth::U64)
         | TensorElem::Bits(radix_types::BitsWidth::B64) => format!("((faber_i128){text})"),

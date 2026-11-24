@@ -108,6 +108,8 @@ pub(crate) struct Variant {
 pub(crate) struct Field {
     /// Source field spelling used for lookup and display, not a C identifier.
     pub(crate) name: String,
+    /// Original semantic type, retained for fixed-layout byte decoding.
+    pub(crate) type_id: TypeId,
     /// Claimed C member spelling unique within the containing struct.
     pub(crate) c_name: String,
     /// C storage class, already wrapped as optional when `sponte` requires it.
@@ -251,6 +253,7 @@ impl Emitter<'_> {
                 let c_name = scope.claim(&format!("f_{name}"));
                 Ok(Field {
                     name: name.clone(),
+                    type_id: *ty,
                     c_name,
                     ty: classify(self.type_view(), *ty)?,
                     default: None,
@@ -684,6 +687,7 @@ impl Emitter<'_> {
             fields.push(Field {
                 c_name: members.claim(&format!("m_{field_name}")),
                 name: field_name.clone(),
+                type_id: field.ty,
                 ty,
                 default: field.init.clone(),
                 sponte: field.sponte,

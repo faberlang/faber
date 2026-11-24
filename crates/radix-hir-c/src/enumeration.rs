@@ -81,6 +81,7 @@ impl Emitter<'_> {
                 own.push(Field {
                     c_name: members.claim(&format!("m_{variant_name}_{field_name}")),
                     name: field_name.clone(),
+                    type_id: field.ty,
                     ty: classify(self.type_view(), field.ty)?,
                     default: None,
                     sponte: false,

@@ -1036,6 +1036,9 @@ impl Emitter<'_> {
         out: &mut String,
         inc_dec: &radix_hir::HirIncDec,
     ) -> Result<(), CodegenError> {
+        if let HirExpressionKind::Field(base, name) = &inc_dec.target.kind {
+            return self.inc_dec_field(out, base, *name, inc_dec.op);
+        }
         let HirExpressionKind::Path(def_id) = &inc_dec.target.kind else {
             return Err(not_yet(
                 "increment or decrement of a place that is not a local",
@@ -1100,6 +1103,80 @@ impl Emitter<'_> {
             }
             _ => return Err(unsupported("increment or decrement of a non-integer")),
         }
+        Ok(())
+    }
+
+    /// Increment a mutable integer field on a materialized genus receiver. Binding the receiver
+    /// once is required for tensor element reads: each read returns the cell handle that owns the
+    /// mutable field, and coordinate expressions must not be evaluated twice.
+    fn inc_dec_field(
+        &mut self,
+        out: &mut String,
+        base: &HirExpression,
+        name: radix_lexer::Symbol,
+        op: radix_hir::HirIncDecOp,
+    ) -> Result<(), CodegenError> {
+        let mut receiver = self.expr(base)?;
+        let field = self.field_of(&receiver, name)?;
+        let prelude = self.bind(&mut receiver)?;
+        let access = if matches!(receiver.value, Value::Record(_)) {
+            format!("({}).{}", receiver.text, field.c_name)
+        } else {
+            format!("({})->{}", receiver.text, field.c_name)
+        };
+        let written = self.names.resolve_symbol(name);
+        let at = self.text_literal(&format!("assignment to `{written}`"))?;
+        let inc = op == radix_hir::HirIncDecOp::Inc;
+        let (helper, call, store) = match field.ty {
+            Ty::Int => {
+                self.support.need(Helper::StoreI64);
+                (
+                    if inc { Helper::Add } else { Helper::Sub },
+                    if inc { "faber_add" } else { "faber_sub" },
+                    "faber_store_i64",
+                )
+            }
+            Ty::Sized(width) => {
+                self.support.need(Helper::SizedStore);
+                (
+                    if inc { Helper::Add } else { Helper::Sub },
+                    if inc { "faber_add" } else { "faber_sub" },
+                    match width {
+                        crate::ty::IntWidth::I8 => "faber_store_i8",
+                        crate::ty::IntWidth::I16 => "faber_store_i16",
+                        crate::ty::IntWidth::I32 => "faber_store_i32",
+                        crate::ty::IntWidth::U8 => "faber_store_u8",
+                        crate::ty::IntWidth::U16 => "faber_store_u16",
+                        crate::ty::IntWidth::U32 => "faber_store_u32",
+                        crate::ty::IntWidth::U64 => "faber_store_u64",
+                    },
+                )
+            }
+            Ty::Modular(width) | Ty::Saturating(width) => {
+                self.support.need(Helper::Wide);
+                self.support.need_ints();
+                let kind = if matches!(field.ty, Ty::Modular(_)) {
+                    "wrapping"
+                } else {
+                    "saturating"
+                };
+                let store = format!("faber_store_{kind}_{}", width.marker());
+                let call = if inc {
+                    "faber_add_wide"
+                } else {
+                    "faber_sub_wide"
+                };
+                let expression = format!("{store}({call}({access}, 1))");
+                self.line(out, &format!("{prelude}{access} = {expression};"));
+                return Ok(());
+            }
+            _ => return Err(unsupported("increment or decrement of a non-integer field")),
+        };
+        self.support.need(helper);
+        self.line(
+            out,
+            &format!("{prelude}{access} = {store}({call}({access}, 1), {at});"),
+        );
         Ok(())
     }
 

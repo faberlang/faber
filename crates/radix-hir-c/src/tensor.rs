@@ -28,7 +28,7 @@ enum TensorCoordinates {
 
 impl Emitter<'_> {
     /// Resolve one C-representable tensor axis to a run-time `int64_t` expression.
-    fn extent_text(&self, index: IndexId) -> Result<String, CodegenError> {
+    pub(crate) fn extent_text(&self, index: IndexId) -> Result<String, CodegenError> {
         self.extent_text_at(index, 0)
     }
 
@@ -685,6 +685,9 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
+        if matches!(elem, TensorElem::Genus(_)) {
+            return self.tensor_from_genus_bytes(source, target, elem, params, recovery);
+        }
         let Some(source_ty) = source.ty else {
             return Err(unsupported(
                 "byte-list-to-tensor source without a resolved type",
@@ -824,6 +827,9 @@ impl Emitter<'_> {
         expr: &HirExpression,
         elem: TensorElem,
     ) -> Result<Operand, CodegenError> {
+        if matches!(elem, TensorElem::Genus(_)) {
+            return Err(not_yet("empty tensor of fixed-layout genus elements"));
+        }
         let Some(type_id) = expr.ty else {
             return Err(unsupported("tensor empty value without a resolved type"));
         };
@@ -868,6 +874,9 @@ impl Emitter<'_> {
         args: &[HirCallArg],
         elem: TensorElem,
     ) -> Result<Operand, CodegenError> {
+        if matches!(elem, TensorElem::Genus(_)) {
+            return Err(not_yet("filled tensor of fixed-layout genus elements"));
+        }
         let Some(type_id) = receiver.ty else {
             return Err(unsupported("tensor crea without a resolved result type"));
         };
@@ -1134,6 +1143,7 @@ impl Emitter<'_> {
                     TensorElem::Sized(width) => Elem::Sized(width),
                     TensorElem::Modular(width) => Elem::Modular(width),
                     TensorElem::Bits(width) => Elem::Bits(width),
+                    TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
                 };
                 self.support
                     .need(Helper::List(list_elem, crate::helpers::ListOp::Of));
@@ -1637,6 +1647,13 @@ impl Emitter<'_> {
             | TensorElem::Bits(_) => (format!("((int64_t){text})"), Value::Int),
             TensorElem::Float => (text, Value::Float),
             TensorElem::Float32 => (text, Value::Float32),
+            TensorElem::Genus(id) => {
+                let c_type = self.c_type(Ty::Genus(radix_hir::DefId(id)))?;
+                (
+                    format!("(({c_type})({text}))"),
+                    Value::Genus(radix_hir::DefId(id)),
+                )
+            }
         };
         Ok(Operand::new(text, value).with_effect(effect))
     }
@@ -1903,6 +1920,8 @@ impl Emitter<'_> {
             TensorElem::Modular(width) => self.settle(value, Ty::Modular(width))?,
             TensorElem::Bits(width) => self.settle(value, Ty::Bits(width))?,
             TensorElem::Float | TensorElem::Float32 => self.settle(value, class)?,
+            TensorElem::Genus(id) if value.value == Value::Genus(radix_hir::DefId(id)) => value,
+            TensorElem::Genus(_) => return Err(unsupported("tensor element genus mismatch")),
         };
         if value.value != Value::from(class) {
             return Err(unsupported("value stored without a tensor element check"));
@@ -1932,7 +1951,9 @@ fn tensor_conversion_can_fail(source: TensorElem, target: TensorElem) -> bool {
         TensorElem::Int => (i128::from(i64::MIN), i128::from(i64::MAX)),
         TensorElem::Sized(width) | TensorElem::Modular(width) => width.range(),
         TensorElem::Bits(width) => crate::ty::int_width_of_bits(width).range(),
-        TensorElem::Bool | TensorElem::Float | TensorElem::Float32 => return false,
+        TensorElem::Bool | TensorElem::Float | TensorElem::Float32 | TensorElem::Genus(_) => {
+            return false;
+        }
     };
     let target_range = match target {
         TensorElem::Int => (i128::from(i64::MIN), i128::from(i64::MAX)),
@@ -1941,7 +1962,8 @@ fn tensor_conversion_can_fail(source: TensorElem, target: TensorElem) -> bool {
         | TensorElem::Float
         | TensorElem::Float32
         | TensorElem::Modular(_)
-        | TensorElem::Bits(_) => return false,
+        | TensorElem::Bits(_)
+        | TensorElem::Genus(_) => return false,
     };
     source_range.0 < target_range.0 || source_range.1 > target_range.1
 }
@@ -1974,6 +1996,7 @@ fn tensor_element_store(source: TensorElem, target: TensorElem, cell: &str) -> O
             let cell_type = crate::ty::int_width_of_bits(width).c_type();
             Some(format!("(({cell_type})({cell}))"))
         }
+        (TensorElem::Genus(_), _) | (_, TensorElem::Genus(_)) => None,
     }
 }
 
@@ -2003,7 +2026,7 @@ fn literal_tensor_dimensions(
 ///
 /// The one-byte integer classes have no byte-order row in `byte_scalar_decode`,
 /// so they are named here; every wider class takes that decode row's width.
-fn tensor_element_byte_width(elem: TensorElem) -> Option<usize> {
+pub(crate) fn tensor_element_byte_width(elem: TensorElem) -> Option<usize> {
     match elem.ty() {
         Ty::Sized(IntWidth::I8 | IntWidth::U8) => Some(1),
         class => crate::conversio::byte_scalar_decode(class, "").map(|(width, _)| width),
@@ -2011,7 +2034,7 @@ fn tensor_element_byte_width(elem: TensorElem) -> Option<usize> {
 }
 
 /// C expression decoding a collected `bits` pattern into one tensor cell.
-fn tensor_byte_decode(elem: TensorElem, bits: &str) -> Option<String> {
+pub(crate) fn tensor_byte_decode(elem: TensorElem, bits: &str) -> Option<String> {
     match elem.ty() {
         Ty::Sized(IntWidth::I8) => Some(format!("faber_bits_read_i8((uint8_t){bits})")),
         Ty::Sized(IntWidth::U8) => Some(format!("(uint8_t){bits}")),
@@ -2055,6 +2078,7 @@ fn tensor_list_elem(elem: TensorElem) -> Result<Elem, CodegenError> {
         TensorElem::Sized(width) => Elem::Sized(width),
         TensorElem::Modular(width) => Elem::Modular(width),
         TensorElem::Bits(width) => Elem::Bits(width),
+        TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
     })
 }
 

@@ -732,3 +732,35 @@ fn a_mut_tensor_parameter_forwarded_to_another_mut_parameter_keeps_its_pointer()
     let body = "fn twice(mut tf32[2] b) → void {\n    b ← b + b\n}\nfn relay(mut tf32[2] b) → void {\n    twice(mut b)\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0]\n    mut tf32[2] g ← flat ↦ tensor<f32, [2]>\n    relay(mut g)\n    print g[[0]], g[[1]]\n}";
     assert_eq!(crate::test_support::run_c(body), "2.0 4.0\n");
 }
+
+#[test]
+fn byte_decoded_genus_tensor_field_stores_write_back() {
+    let body = "class Cell {\n    mut i16 n\n    let list<i8, size 4> values\n}\n\nfn bump(mut tensor<Cell, [2]> cs) → void {\n    for exclusive 2 let i {\n        cs[[i]].n ← 9 + i\n    }\n}\n\nmain {\n    let list<b8> raw ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7, 8]\n    mut tensor<Cell, [2]> cells ← raw ↦ tensor<Cell, [2]> via Le\n    print cells[[0]].n\n    bump(mut cells)\n    print cells[[0]].n\n    print cells[[1]].n\n    cells[[1]].n ↑\n    print cells[[1]].n\n    print cells[[1]].values[2]\n}";
+    assert_eq!(crate::test_support::run_c(body), "1\n9\n10\n11\n7\n");
+}
+
+#[test]
+fn a_genus_tensor_byte_length_mismatch_is_catchable() {
+    let body = "class Cell {\n    mut i16 n\n    let list<i8, size 4> values\n}\nmain {\n    let list<b8> raw ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7]\n    do {\n        let tensor<Cell, [2]> cells ← raw ↦ tensor<Cell, [2]> via Le\n        print cells[[0]].n\n    } catch err {\n        print \"caught\"\n    }\n}";
+    assert_eq!(crate::test_support::run_c(body), "caught\n");
+}
+
+#[test]
+fn a_genus_tensor_decode_recovery_is_a_value_expression() {
+    let body = "class Cell {\n    mut i16 n\n}\nfn fallback(tensor<Cell, [1]> value) → tensor<Cell, [1]> {\n    print \"fallback\"\n    return value\n}\nmain {\n    let list<b8> valid ← [1, 0]\n    let list<b8> backup_bytes ← [7, 0]\n    let tensor<Cell, [1]> backup ← backup_bytes ↦ tensor<Cell, [1]> via Le\n    let tensor<Cell, [1]> preferred ← valid ↦ tensor<Cell, [1]> via Le ⊥ fallback(backup)\n    print preferred[[0]].n\n    let list<b8> short ← [9]\n    let tensor<Cell, [1]> recovered ← short ↦ tensor<Cell, [1]> via Le ⊥ fallback(backup)\n    print recovered[[0]].n\n}";
+    assert_eq!(crate::test_support::run_c(body), "1\nfallback\n7\n");
+}
+
+#[test]
+fn a_genus_tensor_with_non_fixed_fields_remains_refused() {
+    let issue = rejected_construct(
+        "genus_tensor_dynamic_field.fab",
+        &crate::test_support::inline(
+            "class Open {\n    let string label\n}\nmain {\n    let list<b8> raw ← [1]\n    let tensor<Open, [1]> cells ← raw ↦ tensor<Open, [1]> via Le\n    print cells.length()\n}",
+        ),
+    );
+    assert!(
+        issue.contains("fixed-layout genus tensor field outside scalar storage"),
+        "a pointer-valued field is not a wire field: {issue}"
+    );
+}

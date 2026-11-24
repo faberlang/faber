@@ -973,10 +973,14 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
             }
         }
         Type::Tensor(element, _) => {
-            let element = classify(types, *element)
-                .ok()
-                .and_then(tensor_elem)
-                .ok_or_else(|| not_yet("tensor element type outside the C carrier family"))?;
+            let class = classify(types, *element)
+                .map_err(|_| not_yet("tensor element type outside the C carrier family"))?;
+            let element = if let Some(def_id) = struct_genus_id(types, *element) {
+                (class == Ty::Genus(def_id)).then_some(TensorElem::Genus(def_id.0))
+            } else {
+                tensor_elem(class)
+            }
+            .ok_or_else(|| not_yet("tensor element type outside the C carrier family"))?;
             Ok(Ty::Tensor(element))
         }
         Type::Vector(element, width) => {
@@ -1283,6 +1287,16 @@ fn matrix_shape(types: &TypeTable, shape: radix_types::IndexId) -> Option<(u8, u
     (rows > 0 && columns > 0 && cells <= 256).then_some((rows, columns))
 }
 
+fn struct_genus_id(types: TypeView<'_>, mut type_id: TypeId) -> Option<DefId> {
+    loop {
+        match types.get(type_id) {
+            Type::Alias(_, inner) => type_id = *inner,
+            Type::Struct(def_id) => return Some(*def_id),
+            _ => return None,
+        }
+    }
+}
+
 fn tensor_elem(class: Ty) -> Option<TensorElem> {
     match class {
         Ty::Int => Some(TensorElem::Int),
@@ -1304,9 +1318,9 @@ fn vector_elem(class: Ty) -> Option<TensorElem> {
 
 /// Element classes that have a concrete C tensor carrier family.
 ///
-/// This is deliberately narrower than `Elem`: tensors do not inherit text, bool, or genus
-/// collection storage merely because those types have list families. Boolean lanes are admitted
-/// only by the separate register-vector classifier below.
+/// This is deliberately narrower than `Elem`: tensors do not inherit text, bool, or general genus
+/// collection storage merely because those types have list families. A plain struct genus has its
+/// own opaque pointer family for fixed-layout byte decoding; boolean lanes remain vector-only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TensorElem {
     /// Boolean vector lane, stored as C `bool` (vectors only).
@@ -1323,6 +1337,8 @@ pub(crate) enum TensorElem {
     Modular(IntWidth),
     /// Unsigned raw-bits cell.
     Bits(BitsWidth),
+    /// A plain fixed-layout genus pointer, admitted only for byte-decoded record tensors.
+    Genus(u32),
 }
 
 impl TensorElem {
@@ -1345,18 +1361,20 @@ impl TensorElem {
             Self::Sized(width) => Ty::Sized(width),
             Self::Modular(width) => Ty::Modular(width),
             Self::Bits(width) => Ty::Bits(width),
+            Self::Genus(def_id) => Ty::Genus(DefId(def_id)),
         }
     }
 
     /// C family suffix matching the runtime's `FABER_TENSOR(NAME, ELEM)` invocation.
-    pub(crate) fn marker(self) -> &'static str {
+    pub(crate) fn marker(self) -> String {
         match self {
-            Self::Bool => "bool",
-            Self::Int => "i64",
-            Self::Float => "f64",
-            Self::Float32 => "f32",
-            Self::Sized(width) | Self::Modular(width) => width.marker(),
-            Self::Bits(width) => width.faber_marker(),
+            Self::Bool => "bool".to_owned(),
+            Self::Int => "i64".to_owned(),
+            Self::Float => "f64".to_owned(),
+            Self::Float32 => "f32".to_owned(),
+            Self::Sized(width) | Self::Modular(width) => width.marker().to_owned(),
+            Self::Bits(width) => width.faber_marker().to_owned(),
+            Self::Genus(def_id) => format!("genus_{def_id}"),
         }
     }
 
@@ -1369,6 +1387,9 @@ impl TensorElem {
             Self::Float32 => "float",
             Self::Sized(width) | Self::Modular(width) => width.c_type(),
             Self::Bits(width) => int_width_of_bits(width).c_type(),
+            // The tensor helper is emitted before the genus forward declarations; `void *`
+            // keeps the opaque row handle legal there and converts back at element reads.
+            Self::Genus(_) => "void *",
         }
     }
 
@@ -1400,6 +1421,7 @@ impl TensorElem {
             Self::Sized(width) => 4 + width_code(width),
             Self::Modular(width) => 11 + width_code(width),
             Self::Bits(width) => 18 + bits_code(width),
+            Self::Genus(def_id) => 22_u32.saturating_add(def_id),
         }
     }
 
@@ -1414,6 +1436,7 @@ impl TensorElem {
             4..=10 => Elem::width_from(raw - 4).map(Self::Sized),
             11..=17 => Elem::width_from(raw - 11).map(Self::Modular),
             18..=21 => Elem::bits_from(raw - 18).map(Self::Bits),
+            genus if genus >= 22 => Some(Self::Genus(genus - 22)),
             _ => None,
         }
     }

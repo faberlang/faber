@@ -1066,6 +1066,7 @@ impl Emitter<'_> {
             | TensorElem::Bits(_) => (format!("((int64_t){text})"), Value::Int),
             TensorElem::Float => (text, Value::Float),
             TensorElem::Float32 => (text, Value::Float32),
+            TensorElem::Genus(_) => return Err(not_yet("genus vector lane")),
         };
         Ok(Operand::new(text, carrier).with_effect(value.effect))
     }
