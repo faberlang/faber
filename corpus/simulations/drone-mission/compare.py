@@ -2,7 +2,7 @@
 """Build and run the Faber drone-mission port on each host target and diff it,
 byte for byte, against the Python reference.
 
-usage: compare.py [--faber PATH] [--targets runner,rust,ts,...] [--variants package,flat]
+usage: compare.py [--faber PATH] [--targets runner,rust,ts,go,python,clif,wasm] [--variants package,flat]
                   [--timeout SECONDS] [--keep] [--json PATH]
 
 The program prints three sections, each opened by a marker line (see
@@ -21,8 +21,8 @@ Two variants per target:
 
 Everything runs in temporary copies, so no build product lands in the tree.  Run it
 where `faber` is built (the studio, through studio-exec). Standard library only;
-needs the toolchain of each target on PATH (node and tsc, go, cargo, Python 3.10+,
-and a wasm validation tool).
+needs the toolchain of each target on PATH (node and tsc, go, cargo, Python
+3.10+, and a wasm validation tool).
 """
 
 import argparse
