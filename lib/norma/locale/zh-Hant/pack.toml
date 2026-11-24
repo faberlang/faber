@@ -41,7 +41,7 @@ surface = "刷新"
 
 [[library_members]]
 provider = "norma"
-module_path = ["crypto"]
+module_path = ["fs"]
 kind = "function"
 canonical = "digest_file"
 surface = "檔案摘要"
@@ -49,7 +49,7 @@ surface = "檔案摘要"
 [[library_members]]
 provider = "package"
 package = "norma"
-module_path = ["crypto"]
+module_path = ["fs"]
 kind = "function"
 canonical = "digest_file"
 surface = "檔案摘要"

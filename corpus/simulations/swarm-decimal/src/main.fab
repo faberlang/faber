@@ -12,6 +12,8 @@
 #   == summary     populations and state counts every 50 ticks (summary.csv)
 #   == snapshot_N  every entity at tick N, N in 0, 100, 500 (snapshot_N.csv)
 
+import from "norma:crypto"
+
 const int TICKS = 500
 
 const int SEED = 20261028
@@ -995,131 +997,39 @@ fn world_new() → World {
 
 # ---- outputs: the state hash ----
 #
-# SHA-256 is written out here rather than taken from norma:crypto (GAPS.md G04
-# to G06: that module does not build on go, ts or python). Bytes are plain ints
-# 0..255; words are wrapping<u32>, so every add and shift reduces at its store.
-
-const list<wrapping<u32>> SHA_K = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
+# The SHA-256 comes from norma:crypto; the port carried its own digest until
+# that module built on every host target (GAPS.md G07/G09). The buffer holds
+# plain ints 0..255 and crosses into list<b8> at the digest boundary; the hex
+# spelling stays local so the output does not depend on norma:encoding.
 
 const list<string> HEX_DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
 
-fn rotr(wrapping<u32> x, wrapping<u32> n) → wrapping<u32> {
-    return x ⇒ n ∨ x ⇐ 32 - n
-}
-
-fn small_sigma0(wrapping<u32> x) → wrapping<u32> {
-    return rotr(x, 7) ⊻ rotr(x, 18) ⊻ x ⇒ 3
-}
-
-fn small_sigma1(wrapping<u32> x) → wrapping<u32> {
-    return rotr(x, 17) ⊻ rotr(x, 19) ⊻ x ⇒ 10
-}
-
-fn big_sigma0(wrapping<u32> x) → wrapping<u32> {
-    return rotr(x, 2) ⊻ rotr(x, 13) ⊻ rotr(x, 22)
-}
-
-fn big_sigma1(wrapping<u32> x) → wrapping<u32> {
-    return rotr(x, 6) ⊻ rotr(x, 11) ⊻ rotr(x, 25)
-}
-
-# One 64-byte block of `bytes` starting at `off`, folded into `state` (8 words).
-fn sha_block(list<int> bytes, int off, mut list<wrapping<u32>> state) → void {
-    mut list<wrapping<u32>> w ← empty
-
-    for range 0 ‥ 16 let i {
-        let int j ← off + i * 4
-        let int word ← bytes[j] ⇐ 24 ∨ bytes[j + 1] ⇐ 16 ∨ bytes[j + 2] ⇐ 8 ∨ bytes[j + 3]
-        w.append(word ↦ wrapping<u32>)
-    }
-
-    for range 16 ‥ 64 let i {
-        let wrapping<u32> s0 ← small_sigma0(w[i - 15])
-        let wrapping<u32> s1 ← small_sigma1(w[i - 2])
-        w.append(s1 + w[i - 7] + s0 + w[i - 16])
-    }
-
-    mut wrapping<u32> a ← state[0]
-    mut wrapping<u32> b ← state[1]
-    mut wrapping<u32> c ← state[2]
-    mut wrapping<u32> d ← state[3]
-    mut wrapping<u32> e ← state[4]
-    mut wrapping<u32> f ← state[5]
-    mut wrapping<u32> g ← state[6]
-    mut wrapping<u32> h ← state[7]
-
-    for range 0 ‥ 64 let i {
-        let wrapping<u32> s1 ← big_sigma1(e)
-        let wrapping<u32> choose ← e ∧ f ⊻ ¬ e ∧ g
-        let wrapping<u32> t1 ← h + s1 + choose + SHA_K[i] + w[i]
-        let wrapping<u32> s0 ← big_sigma0(a)
-        let wrapping<u32> majority ← a ∧ b ⊻ a ∧ c ⊻ b ∧ c
-        let wrapping<u32> t2 ← s0 + majority
-        h ← g
-        g ← f
-        f ← e
-        e ← d + t1
-        d ← c
-        c ← b
-        b ← a
-        a ← t1 + t2
-    }
-
-    state[0] ← a + state[0]
-    state[1] ← b + state[1]
-    state[2] ← c + state[2]
-    state[3] ← d + state[3]
-    state[4] ← e + state[4]
-    state[5] ← f + state[5]
-    state[6] ← g + state[6]
-    state[7] ← h + state[7]
-}
-
-fn hex_word(wrapping<u32> w) → string {
-    mut string out ← ""
-    mut int shift ← 28
-
-    while shift ≥ 0 {
-        let int nibble ← (w ⇒ shift ∧ 15) ↦ int
-        out ← out + HEX_DIGITS[nibble]
-        shift ← shift - 4
-    }
-
-    return out
+fn hex_byte(b8 b) → string {
+    let u8 u ← b ↦ u8
+    let int v ← u ↦ int
+    return HEX_DIGITS[v / 16] + HEX_DIGITS[v % 16]
 }
 
 # SHA-256 of the bytes, lower-case hex.
 fn sha256_hex(list<int> data) → string {
-    let int bit_len ← data.length() * 8
-    mut list<int> padded ← empty
+    mut list<b8> bytes ← empty
 
     for from data let b {
-        padded.append(b)
-    }
-
-    padded.append(128)
-
-    while padded.length() % 64 ≢ 56 {
-        padded.append(0)
-    }
-
-    mut int shift ← 56
-
-    while shift ≥ 0 {
-        padded.append(bit_len ⇒ shift ∧ 255)
-        shift ← shift - 8
-    }
-
-    mut list<wrapping<u32>> state ← [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-
-    for range 0 ‥ padded.length() / 64 let blk {
-        sha_block(padded, blk * 64, mut state)
+        let wrapping<u8> w ← b ↦ wrapping<u8>
+        bytes.append(w ↦ b8)
     }
 
     mut string out ← ""
 
-    for from state let word {
-        out ← out + hex_word(word)
+    do {
+        let list<b8> d ← crypto.digest("sha256", bytes)
+
+        for from d let word {
+            out ← out + hex_byte(word)
+        }
+    }
+    catch err {
+        panic "sha256_hex: norma:crypto digest failed: §"(err)
     }
 
     return out

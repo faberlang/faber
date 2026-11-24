@@ -4,15 +4,16 @@ locale = "en"
 +++ faber
 
 # Pin the streamed file digest and the structured missing-file fault on both
-# the interpreter runner and the generated Rust runtime.
+# the interpreter runner and the generated Rust runtime. The streamed digest
+# crosses the file leaf, so it lives in norma:fs; the in-memory digests of
+# norma:crypto stay leaf-free.
 
-import from "norma:crypto" let crypto
 import from "norma:fs" let fs
 import from "norma:process" let process
 import from "norma:fault" let fault
 
 fn digest_file(string path) → string ⇥ fault.IoFault {
-    return crypto.digest_file(path)
+    return fs.digest_file(path)
 }
 
 main {

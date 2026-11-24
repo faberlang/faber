@@ -41,7 +41,7 @@ surface = "खालीकरें"
 
 [[library_members]]
 provider = "norma"
-module_path = ["crypto"]
+module_path = ["fs"]
 kind = "function"
 canonical = "digest_file"
 surface = "फ़ाइल_हैश"
@@ -49,7 +49,7 @@ surface = "फ़ाइल_हैश"
 [[library_members]]
 provider = "package"
 package = "norma"
-module_path = ["crypto"]
+module_path = ["fs"]
 kind = "function"
 canonical = "digest_file"
 surface = "फ़ाइल_हैश"

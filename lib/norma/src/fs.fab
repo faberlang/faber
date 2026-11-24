@@ -526,3 +526,16 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
 
     return candidatos
 }
+
+# =========================================================================
+# HASHING - Streamed file digest
+# =========================================================================
+
+# Whole-file SHA-256 uses the streaming solum leaf, so its memory use does not
+# grow with file size. I/O failures cross as structured IoFault values. This is
+# the one digest that crosses an effect leaf, so it lives in the file device:
+# the in-memory digests of norma:crypto stay leaf-free for every target.
+@ public
+fn digest_file(string path) → string ⇥ fault.IoFault {
+    return call 'solum:digere' (path) ↦ string
+}

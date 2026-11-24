@@ -2466,6 +2466,73 @@ fn load_library_locale_pack_skips_missing_and_loads_present() {
     );
 }
 
+/// The norma member fragments must scope `digest_file` to the `fs` module:
+/// the member lives in `fs.fab`, and a row still scoped to `crypto` names a
+/// function that module no longer defines while leaving `fs.digest_file`
+/// without a localized surface in that locale. A library-surface move updates
+/// every pack in the same change, so each installed fragment must carry the
+/// localized surface under `fs` (both the driver and package identities) and
+/// keep no `crypto` row for it.
+#[test]
+fn locale_pack_completeness_norma_digest_file_rows_name_fs_in_every_pack() {
+    let norma_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma");
+    let fs_identities = [
+        InterfaceLibraryIdentity { provider: "norma".to_owned(), package: None, module_path: vec!["fs".to_owned()] },
+        InterfaceLibraryIdentity {
+            provider: "package".to_owned(),
+            package: Some("norma".to_owned()),
+            module_path: vec!["fs".to_owned()],
+        },
+    ];
+    let crypto_identity = InterfaceLibraryIdentity {
+        provider: "norma".to_owned(),
+        package: None,
+        module_path: vec!["crypto".to_owned()],
+    };
+    let surfaces = [
+        ("la", "digerere_archivum"),
+        ("en", "digest_file"),
+        ("th-TH", "แฮชไฟล์"),
+        ("ar", "بصمة_الملف"),
+        ("zh-Hans", "文件摘要"),
+        ("zh-Hant", "檔案摘要"),
+        ("vi", "bam_tap_tin"),
+        ("hi", "फ़ाइल_हैश"),
+    ];
+    for locale in ["la", "en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+        let expected = surfaces
+            .iter()
+            .find(|&&(id, _)| id == locale)
+            .map(|&(_, s)| s)
+            .unwrap();
+        let pack = load_library_locale_pack(&norma_root, locale)
+            .expect("installed norma fragment should load")
+            .unwrap_or_else(|| panic!("installed {locale} norma member fragment should exist"));
+        for identity in &fs_identities {
+            assert_eq!(
+                pack.library_member_surface(identity, None, InterfaceMemberKind::Function, "digest_file"),
+                Some(expected),
+                "{locale} must localize digest_file under fs for provider {:?}",
+                identity.provider
+            );
+        }
+        assert_eq!(
+            pack.library_member_surface(&crypto_identity, None, InterfaceMemberKind::Function, "digest_file"),
+            None,
+            "{locale} must keep no digest_file row under crypto"
+        );
+    }
+
+    let la = load_library_locale_pack(&norma_root, "la")
+        .expect("la fragment")
+        .expect("Some");
+    assert_eq!(
+        la.library_member_canonical(&fs_identities[0], None, InterfaceMemberKind::Function, "digerere_archivum"),
+        Some("digest_file"),
+        "la surface for fs.digest_file must resolve back to the canonical"
+    );
+}
+
 #[test]
 fn format_locale_pack_load_error_lists_validation_issues() {
     let err = LocalePack::from_toml_str(DEMO_LA_FRAGMENT).expect_err("full loader fails");

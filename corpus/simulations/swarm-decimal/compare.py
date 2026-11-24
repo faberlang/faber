@@ -131,12 +131,12 @@ def execute(faber, target, d, tmp, timeout, threads=None):
         rc, so, se, t = sh([faber, "run", "--target", target, d], tmp, timeout)
         return ("ok", so, "", 0.0, t) if rc == 0 else ("build", so, first_error(se) if se.strip() else "exit %d, no message" % rc, t, 0.0)
     if target in ("rust", "clif"):
-        # clif has no package build (`faber targets`): it takes the single file
-        src = d if target == "rust" else single
-        rc, so, se, tb = sh([faber, "build", "-t", target, "-o", out, src], tmp, timeout)
+        rc, so, se, tb = sh([faber, "build", "-t", target, "-o", out, d], tmp, timeout)
         if rc != 0:
             return ("build", "", first_error(se), tb, 0.0)
-        exe = os.path.join(d, "target", "debug", NAME) if target == "rust" else os.path.join(out, "main")
+        exe = os.path.join(out, NAME)
+        if target == "rust" and not os.path.exists(exe):
+            exe = os.path.join(d, "target", "debug", NAME)
         if not os.path.exists(exe):
             return ("build", "", "build reported success but %s is missing" % exe, tb, 0.0)
         rc, so, se, tr = sh([exe], tmp, timeout)

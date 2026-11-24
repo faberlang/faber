@@ -2,8 +2,9 @@
 #
 # Etymology: crypto — vault / hidden chamber; Latin locale spelling `crypta`.
 #
-# Part of the host effect surface (gateway-dispatched `crypta:*` routes),
-# except the SHA-2 digests, which are native Faber bodies in this file.
+# Every digest in this file is a native Faber body: no host route, provider,
+# or foreign dependency is used, so this module stays free of effect leaves
+# and imports on targets that have none (whole-file digest lives in norma:fs).
 #
 # Design notes:
 # - digest: hash (digerere = to digest) - native body below
@@ -43,13 +44,6 @@ fn digest(string alg, list<b8> data) → list<b8> ⇥ string {
     if alg ≡ "sha512" then return sha512(data)
 
     throw "norma:crypto.digest: algorithm must be sha256, sha384, or sha512"
-}
-
-# Whole-file SHA-256 uses the streaming solum leaf, so its memory use does not
-# grow with file size. I/O failures cross as structured IoFault values.
-@ public
-fn digest_file(string path) → string ⇥ fault.IoFault {
-    return call 'solum:digere' (path) ↦ string
 }
 
 # -------------------------------------------------------------------------

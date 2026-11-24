@@ -2274,7 +2274,7 @@ surface = "identitas_domini"
 
 [[library_members]]
 provider = "norma"
-module_path = ["crypto"]
+module_path = ["fs"]
 kind = "function"
 canonical = "digest_file"
 surface = "digerere_archivum"
@@ -2282,7 +2282,7 @@ surface = "digerere_archivum"
 [[library_members]]
 provider = "package"
 package = "norma"
-module_path = ["crypto"]
+module_path = ["fs"]
 kind = "function"
 canonical = "digest_file"
 surface = "digerere_archivum"

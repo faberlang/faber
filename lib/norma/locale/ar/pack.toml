@@ -41,7 +41,7 @@ surface = "أفرغ"
 
 [[library_members]]
 provider = "norma"
-module_path = ["crypto"]
+module_path = ["fs"]
 kind = "function"
 canonical = "digest_file"
 surface = "بصمة_الملف"
@@ -49,7 +49,7 @@ surface = "بصمة_الملف"
 [[library_members]]
 provider = "package"
 package = "norma"
-module_path = ["crypto"]
+module_path = ["fs"]
 kind = "function"
 canonical = "digest_file"
 surface = "بصمة_الملف"
