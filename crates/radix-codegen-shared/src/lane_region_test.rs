@@ -177,6 +177,63 @@ fn reduction_selection_preserves_outer_identity() {
 }
 
 #[test]
+fn an_explicit_annotation_to_the_reduction_type_is_selected() {
+    let span = Span::new(1, 5);
+    let mut inner = reduction(14, HirReductionOp::ArgMax, false, span);
+    inner.ty = Some(radix_types::TypeId(0));
+    let mut wrapped = expression(
+        15,
+        HirExpressionKind::Conversio {
+            source: Box::new(inner),
+            target: radix_hir::HirConversioTarget::Type(radix_types::TypeId(0)),
+            params: Vec::new(),
+            recovery: None,
+            route: None,
+            implicit: None,
+        },
+        span,
+    );
+    wrapped.ty = Some(radix_types::TypeId(0));
+    let input = block(
+        vec![statement(16, HirStatementKind::Expr(wrapped), span)],
+        None,
+    );
+    let selected = select_lane_region(&input)
+        .expect("scan")
+        .expect("annotated reduction region");
+    assert_eq!(selected.expression.id, HirId(15));
+    assert_eq!(selected.kind, LaneRegionKind::Reduction);
+}
+
+#[test]
+fn an_explicit_conversion_to_another_type_is_not_a_grid_region() {
+    let span = Span::new(1, 5);
+    let mut inner = reduction(17, HirReductionOp::ArgMax, false, span);
+    inner.ty = Some(radix_types::TypeId(0));
+    let mut wrapped = expression(
+        18,
+        HirExpressionKind::Conversio {
+            source: Box::new(inner),
+            target: radix_hir::HirConversioTarget::Type(radix_types::TypeId(1)),
+            params: Vec::new(),
+            recovery: None,
+            route: None,
+            implicit: None,
+        },
+        span,
+    );
+    wrapped.ty = Some(radix_types::TypeId(1));
+    let input = block(
+        vec![statement(19, HirStatementKind::Expr(wrapped), span)],
+        None,
+    );
+    assert!(
+        select_lane_region(&input).expect("scan").is_none(),
+        "a real conversion is not only an annotation"
+    );
+}
+
+#[test]
 fn assignment_rhs_reduction_is_selected_by_its_own_identity() {
     let span = Span::new(1, 5);
     let rhs = reduction(20, HirReductionOp::Product, false, span);

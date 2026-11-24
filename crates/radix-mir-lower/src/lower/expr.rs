@@ -1023,7 +1023,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         // The admitted store boundary supplies the cell type to the grid node itself;
         // lowering the reduction wide and then converting would add a device error path.
-        if implicit.is_some()
+        // An explicit annotation to the reduction's own type is the same boundary.
+        if (implicit.is_some() || source.ty == Some(target))
             && recovery.is_none()
             && self.is_lane_region(expr)
             && let Some(lowered) = self.lower_grid_reduce_store(source, expr)

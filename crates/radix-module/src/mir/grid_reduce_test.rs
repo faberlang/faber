@@ -360,3 +360,24 @@ fn a_term_with_a_helper_call_and_a_branch_lowers_to_its_own_function() {
         "{dump}"
     );
 }
+
+#[test]
+fn a_returned_reduction_with_an_explicit_annotation_lowers_to_the_grid_node() {
+    let source = r"
+@ kernel
+@ public
+fn k(tensor<f32, [_]> state) → i32 {
+    return (reduce via argmax from state at [i] thread lane let s { return s } coalesce (-1)) ↦ i32
+}
+main {}
+";
+    let (dump, modes) = lower(source, KernelLowering::Device)
+        .unwrap_or_else(|errors| panic!("annotated returned reduction lowers: {errors:?}"));
+    assert_eq!(modes, [MirParamMode::Owned, MirParamMode::Lane]);
+    assert!(dump.contains("filum_reduce op=argmax form=grid"), "{dump}");
+    assert!(
+        dump.contains("const int -1"),
+        "the negated coalesce identity is one constant:\n{dump}"
+    );
+    assert!(!dump.contains("form=nested"), "{dump}");
+}

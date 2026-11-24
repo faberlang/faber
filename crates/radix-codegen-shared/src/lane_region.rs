@@ -124,8 +124,11 @@ pub fn select_lane_region(
 }
 
 /// Return a grid reduction using the existing one-conversion/coalesce recognition rule.
+///
+/// A conversion without a recovery path is only a type annotation around the reduction, so it
+/// forwards to the same recognition as an implicit store narrowing.
 pub fn grid_reduction_from_expr(expr: &HirExpression) -> Option<&HirExpression> {
-    let expr = peel_implicit_narrowing(expr);
+    let expr = peel_conversion(expr);
     let reduction = match &expr.kind {
         HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, _) => lhs.as_ref(),
         _ => expr,
@@ -196,13 +199,14 @@ fn grouped_grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
     .then_some(expr)
 }
 
-fn peel_implicit_narrowing(expr: &HirExpression) -> &HirExpression {
+fn peel_conversion(expr: &HirExpression) -> &HirExpression {
     match &expr.kind {
         HirExpressionKind::Conversio {
             source,
-            implicit: Some(_),
+            implicit,
+            recovery: None,
             ..
-        } => source,
+        } if implicit.is_some() || source.ty == expr.ty => peel_conversion(source),
         _ => expr,
     }
 }

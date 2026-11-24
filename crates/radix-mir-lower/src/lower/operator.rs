@@ -41,10 +41,14 @@ impl FunctionBuilder<'_> {
         // constant.
         if op == HirUnOp::Neg
             && let HirExpressionKind::Literal(HirLiteral::Int(magnitude)) = &operand.kind
-            && *magnitude == i64::MIN.unsigned_abs()
             && !self.literal_ty_is_unsigned(operand.ty)
         {
-            return Some(MirOperand::Constant(MirConstant::Int(i64::MIN)));
+            if *magnitude == i64::MIN.unsigned_abs() {
+                return Some(MirOperand::Constant(MirConstant::Int(i64::MIN)));
+            }
+            if let Some(negated) = i64::try_from(*magnitude).ok().and_then(i64::checked_neg) {
+                return Some(MirOperand::Constant(MirConstant::Int(negated)));
+            }
         }
         let op = mir_op;
         let operand_expr = operand;
