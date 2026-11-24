@@ -1616,6 +1616,71 @@ fn math_builtin_word_shadowing_warns_for_each_binding_declaration_kind() {
     }
 }
 
+#[test]
+fn en_math_builtin_word_shadowing_warns_for_each_binding_declaration_kind() {
+    for source in [
+        "main { let f64 cos ← 1.0 print cos }",
+        "fn f(f64 cos) → f64 { return cos }",
+        "const f64 cos = 1.0\nfn f() → f64 { return cos }",
+        "fn cos(f64 value) → f64 { return value }",
+        "import from \"norma:math\" let { cos }\nmain { print cos(1.0) }",
+    ] {
+        let result = crate::test_support::analyze_source_with_config(source, en_config());
+        assert_builtin_word_warning(&result, "cos");
+    }
+}
+
+#[test]
+fn math_builtin_word_warning_names_the_reader_spelling() {
+    let en = crate::test_support::analyze_source_with_config(
+        "main { let int exp ← 0 print exp - 127 }",
+        en_config(),
+    );
+    assert_builtin_word_warning(&en, "exp");
+    assert!(
+        en.diagnostics.iter().all(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code != "SEM001"
+                || diagnostic.issue() != Some("math_word_shadowed")
+        }),
+        "operand use must not be refused in en: {:?}",
+        en.diagnostics
+    );
+
+    let la = crate::test_support::analyze_source_la(
+        "incipit { sit numerus exponentia ← 0 nota exponentia - 127 }",
+    );
+    assert_builtin_word_warning(&la, "exponentia");
+    assert!(
+        la.diagnostics.iter().all(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code != "SEM001"
+                || diagnostic.issue() != Some("math_word_shadowed")
+        }),
+        "operand use must not be refused in la: {:?}",
+        la.diagnostics
+    );
+}
+
+#[test]
+fn output_builtin_word_shadowing_does_not_use_math_warning() {
+    let result = crate::test_support::analyze_source_with_config(
+        "fn f(f64 print) → f64 { return print }",
+        en_config(),
+    );
+    assert!(
+        result.success(),
+        "output-family parameter should analyze: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.diagnostics.iter().all(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code != "WARN021"
+                || diagnostic.issue() != Some("builtin_word_shadowed")
+        }),
+        "Part 1 should not warn for output-family words: {:?}",
+        result.diagnostics
+    );
+}
+
 // =============================================================================
 // EOT-2M — per-binding lint and resolved-use receipts
 // =============================================================================
