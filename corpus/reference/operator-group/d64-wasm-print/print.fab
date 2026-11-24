@@ -1,0 +1,53 @@
++++ toml
+term = "d64 wasm print"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "additive_expr", "multiplicative_expr", "literal", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix"]
+category = "format"
+canonical = false
+summary = "A stored d64 prints its shortest decimal: whole values without a fraction, small and negative fractions at the full scale-8 digits."
+syntax = "print d64 value"
+related = ["d64", "wasm", "shortest decimal", "print"]
+locale = "en"
+
++++ faber
+# d64 — printing stored decimals
+#
+# The scale-8 i64 carrier composes its shortest decimal text from the signed
+# parts of the carrier: a whole value prints without a fraction, a fraction
+# keeps its digits with trailing zeros dropped and leading zeros restored,
+# and a negative value keeps one leading minus. The method surface prints the
+# same decimal text (WHY: the wasm emitter formats the carrier in-module, so
+# these pins travel with it).
+
+main {
+    let d64 a ← 1.5
+    let d64 b ← -2.25
+    let d64 tiny ← 0.00000001
+    let d64 negative ← -0.5
+    let d64 whole ← 5.0
+    let d64 z ← 0.0
+    let d64 upper ← 2.0
+    let d64 lower ← 1.0
+    print a
+    print b
+    print tiny
+    print negative
+    print whole
+    print z
+    print a.maximum(upper)
+    print a.minimum(lower)
+    print b.abs()
+    print b.sign()
+}
+
++++ text stdout
+1.5
+-2.25
+0.00000001
+-0.5
+5
+0
+2
+1
+2.25
+-1
