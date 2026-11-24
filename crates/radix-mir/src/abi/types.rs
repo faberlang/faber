@@ -615,6 +615,8 @@ pub struct MirSlabOriginBinding {
     /// Declared buffer binding number, not its index in a resource vector.
     pub buffer: u32,
     /// Launch-argument position carrying this buffer's `[origin, stride]` words.
+    /// For a stage that binds a constants block, the block's argument: the
+    /// words sit at the entry's offset inside it.
     pub position: u32,
 }
 
