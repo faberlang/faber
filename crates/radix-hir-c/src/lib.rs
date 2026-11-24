@@ -76,6 +76,8 @@ mod ty;
 #[cfg(test)]
 mod annotation_test;
 #[cfg(test)]
+mod await_refusal_test;
+#[cfg(test)]
 mod bits_test;
 #[cfg(test)]
 mod bytes_test;
