@@ -24,6 +24,10 @@ path = "tests/main.rs"
 name = "corpus_cli"
 path = "tests/corpus_cli.rs"
 
+[[test]]
+name = "tensor_lift_wasm_emit_test"
+path = "tests/tensor_lift_wasm_emit_test.rs"
+
 [dependencies]
 # Private compiler workspace (local org layout). Not published with this crate.
 radix = { path = "../radix", default-features = false }
