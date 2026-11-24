@@ -1,0 +1,73 @@
++++ toml
+locale = "en"
+
++++ faber
+# Rank-3 row softmax: the leading axes are batches of last-axis rows. Each
+# kernel is called with a new shape in the same process.
+
+@ kernel
+@ public
+fn softmax_batch<size B, size R, size C>(tensor<f32, [B, R, C]> x) → tensor<f32, [B, R, C]> {
+    return x.softmax()
+}
+
+@ kernel
+@ public
+fn softmax_batch_assign<size B, size R, size C>(tensor<f32, [B, R, C]> x, mut tensor<f32, [B, R, C]> o) → void {
+    o ⇇ x.softmax()
+}
+
+fn exercise(int batch, int rows, int cols) → void {
+    let size B ← batch
+    let size R ← rows
+    let size C ← cols
+    mut tensor<f32, [size B, size R, size C]> x ← tf32[size B, size R, size C] {}
+    mut tensor<f32, [size B, size R, size C]> o ← tf32[size B, size R, size C] {}
+
+    # The row term varies with the column, so rows are different shapes, not
+    # shifts of one another: softmax is shift invariant, so a linear ramp would
+    # print identical rows.
+    for range 0 ‥ B let b {
+        for range 0 ‥ R let i {
+            for range 0 ‥ C let j {
+                x[[b, i, j]] ← ((j * j + i * j * 3 + b * j * 5) % 13 ↦ f32) / 13.0 - 0.5
+            }
+        }
+    }
+
+    let tensor<f32, [size B, size R, size C]> p ← softmax_batch(x)
+    print "softmax_batched"
+    print "return"
+    print batch
+    print rows
+    print cols
+
+    for range 0 ‥ B let b {
+        for range 0 ‥ R let i {
+            for range 0 ‥ C let j {
+                print p[[b, i, j]]
+            }
+        }
+    }
+
+    softmax_batch_assign(x, mut o)
+    print "softmax_batched"
+    print "assign"
+    print batch
+    print rows
+    print cols
+
+    for range 0 ‥ B let b {
+        for range 0 ‥ R let i {
+            for range 0 ‥ C let j {
+                print o[[b, i, j]]
+            }
+        }
+    }
+}
+
+main {
+    exercise(2, 3, 5)
+    exercise(3, 2, 129)
+    exercise(1, 4, 7)
+}
