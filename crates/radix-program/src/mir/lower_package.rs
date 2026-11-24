@@ -1,0 +1,1913 @@
+use super::*;
+
+/// Lower and merge a linked, qualified package using the selected entry's arenas.
+///
+/// `entry_id` must identify a retained node. The driver must reject analysis errors and rewrite
+/// package-unit namespace uses before calling; `links` and `cli_plan` must come from that same
+/// package. Cached library analyses are rewritten here. CLI record/default metadata and
+/// `kernel_lowering` are forwarded to single-module lowering; `infer_kernel_helpers` enables its
+/// eligible-helper inference rather than selecting a device backend. `no_fuse` controls
+/// backward-bundle application, not reachability pruning.
+///
+/// Siblings and libraries contribute imported semantic types, symbols, and validation facts
+/// before the entry lowers. Linked libraries are then pruned by a cross-library reachability
+/// fixpoint. Function IDs are shifted past executable, template, and device-metadata IDs;
+/// package generics are instantiated incrementally and once more after all appends. Success
+/// returns revalidated MIR with the merged companion metadata, optionally replacing the root
+/// CLI entry with the selected zero-argument command call. Package siblings are retained in full;
+/// the reachability pruning here applies only to linked libraries.
+///
+/// The order is significant: transplant bindings/defaults while analyses are borrowable, lower
+/// and rehome non-entry units while the entry arenas can grow, prune libraries, then lower the
+/// entry against those extended arenas. Appending and specialization operate on owned MIR parts,
+/// not on independently mutable validated programs.
+///
+/// This consumes sibling nodes from `package.nodes` and mutates entry/cache analyses and arenas.
+/// It does not restore those inputs on error or support retrying the same mutated analysis as
+/// though it were fresh. The returned lifetime is tied to the mutable package borrow.
+///
+/// # Errors
+///
+/// Returns source-associated diagnostics for missing entry/link identities, unsupported constant
+/// or default transplantation, library loading/analysis, single-module lowering, type snapshots,
+/// ID overflow, generic/device composition, CLI dispatch selection, or rewritten-MIR validation.
+/// No partially merged carrier is returned on failure.
+///
+/// # Panics
+///
+/// Coherent arena handles and a nonexhausted synthetic-definition range are required. Invalid
+/// type/index/symbol handles can panic during lookup or validation; synthetic allocation uses
+/// ordinary addition and can panic on overflow when overflow checks are enabled.
+pub(crate) fn lower_package_units<'a>(
+    package: &'a mut AnalyzedProgram,
+    entry_id: &ModuleId,
+    links: &PackageMirLinks,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+    cli_plan: &CliPackagePlan,
+    no_fuse: bool,
+    kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
+) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
+    /// Sibling MIR staged until the entry has finished allocating its merged arenas.
+    struct PendingUnit<'a> {
+        /// Rehomed semantic identities with still-unit-local MIR function IDs.
+        lowered: LoweredMirUnit<'a>,
+        /// Selected CLI command in local MIR IDs, or no command in this sibling.
+        dispatch_function: Option<MirFunctionId>,
+    }
+
+    // The package's rewritten unit HIR references
+    // linked library functions through package-MIR synthetic def ids
+    // (`Path(synthetic)` namespace-call targets and const data-member
+    // references). That set seeds the library-function reachability closure
+    // below. Libraries still lower in full; only reachable MIR bodies are retained for merge.
+    let mut reachable_seed = collect_package_synthetic_references(package);
+    collect_tensor_edge_policy_callback_references(
+        package,
+        &links.method_targets,
+        &mut reachable_seed,
+    );
+
+    let other_ids = package
+        .nodes
+        .keys()
+        .filter(|id| *id != entry_id)
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut others = BTreeMap::new();
+    for id in other_ids {
+        if let Some(node) = package.nodes.remove(&id) {
+            others.insert(id, node);
+        }
+    }
+    let Some(entry) = package.nodes.get_mut(entry_id) else {
+        return Err(vec![crate::package_diagnostic_error(
+            "internal invariant: entry id selected from program nodes",
+        )]);
+    };
+    // Linked const data members (sibling units + libraries) are transplanted
+    // into the entry analysis before the entry lowers: the entry's rewritten
+    // `Path(synthetic_def)` member references then materialize through the
+    // entry's existing top-level-const seam.
+    inject_package_data_members(
+        &entry.path,
+        &mut entry.analysis,
+        others.values(),
+        links,
+        library_resolver,
+        library_cache,
+    )?;
+    let entry_imported_function_params = imported_function_params_for_caller(
+        &entry.path,
+        &mut entry.analysis,
+        others.values(),
+        links,
+        library_resolver,
+        library_cache,
+    )?;
+    let entry_path = entry.path.clone();
+    // The same rewrite also fires inside SIBLING units: a reader unit's
+    // function body referencing another unit's exported const
+    // (`k between keys.KEYS`) was rewritten to `Path(synthetic)`, but the
+    // synthetic const item only exists in the entry analysis — the reader
+    // then lowers "path that does not resolve to a local value". Transplant
+    // the linked members into every sibling reader before it lowers, so the
+    // rewritten path materializes through that unit's own top-level-const
+    // seam (same data-member ABI as the entry).
+    let data_member_reader_paths: HashSet<&PathBuf> = links
+        .data_member_targets
+        .keys()
+        .map(|(caller_path, _, _)| caller_path)
+        .filter(|caller_path| **caller_path != entry_path)
+        .collect();
+    let sibling_reader_ids: Vec<ModuleId> = others
+        .iter()
+        .filter(|(_, unit)| data_member_reader_paths.contains(&unit.path))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in sibling_reader_ids {
+        let Some((_, mut reader)) = others.remove_entry(&id) else {
+            return Err(vec![crate::package_diagnostic_error(
+                "internal invariant: reader id from map",
+            )]);
+        };
+        let injection = inject_package_data_members(
+            &reader.path,
+            &mut reader.analysis,
+            others.values(),
+            links,
+            library_resolver,
+            library_cache,
+        );
+        others.insert(id, reader);
+        injection?;
+    }
+    // Cached library analyses sit outside `others`, but their namespace
+    // const reads use the same synthetic paths. Inject while package source
+    // analyses are still borrowable; pending sibling MIR retains their borrows.
+    for library in &links.libraries {
+        if !data_member_reader_paths.contains(&library.path) {
+            continue;
+        }
+        let mut diagnostics = Vec::new();
+        with_library_cached_analysis_mut(
+            &library.import,
+            library_resolver,
+            library_cache,
+            |analysis, cache| {
+                if let Err(errors) = inject_package_data_members(
+                    &library.path,
+                    analysis,
+                    std::iter::once(&*entry).chain(others.values()),
+                    links,
+                    library_resolver,
+                    cache,
+                ) {
+                    diagnostics.extend(errors);
+                }
+                Ok(())
+            },
+        )
+        .map_err(|diagnostic| vec![diagnostic])?;
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+    }
+    // Transplant defaults into each sibling caller before lowering begins.
+    // The lowered units retain borrows into their map nodes until package
+    // merging, so keep those owners in `others` while doing this id-driven
+    // remove/inspect/reinsert pass.
+    let sibling_ids: Vec<ModuleId> = others.keys().cloned().collect();
+    let mut sibling_imported_function_params = HashMap::new();
+    for id in sibling_ids {
+        let Some((_, mut unit)) = others.remove_entry(&id) else {
+            continue;
+        };
+        let unit_path = unit.path.clone();
+        let imported_function_params = imported_function_params_for_caller(
+            &unit_path,
+            &mut unit.analysis,
+            std::iter::once(&*entry).chain(others.values()),
+            links,
+            library_resolver,
+            library_cache,
+        )?;
+        others.insert(id, unit);
+        sibling_imported_function_params.insert(unit_path, imported_function_params);
+    }
+
+    let mut pending = Vec::new();
+    let mut extra_validation = RemappedValidation::default();
+    let mut shared_nominals: HashMap<(InterfaceNominalKind, String), TypeId> = HashMap::new();
+    // Imported-device routes join synthetic template sources:
+    // seeded from the linker's library join, extended by each lowered unit's
+    // module-owned route map.
+    let mut imported_device_routes = links.imported_device_routes.clone();
+    // The consumer units' own device roles (full role map, private
+    // helpers included) and public Kernel launch-entry sources, keyed by the
+    // merged program's source DefIds. Collected at each unit's `lower_unit`
+    // site while its analysis is freely borrowable; consumed by the
+    // package-seam composition as the leaf-tail union with the routes.
+    let mut consumer_device_roles: HashMap<DefId, radix_mir::MirDeviceRole> = HashMap::default();
+    let mut consumer_launch_entries: HashSet<DefId> = HashSet::default();
+    // Mutable copy of the link sources: the library-lowering pass extends it
+    // with synthetic ids for auto-generated sub-companion sources.
+    let mut source_rewrites = links.sources.clone();
+    let mut next_synthetic = links.next_synthetic;
+
+    for unit in others.values_mut() {
+        let unit_path = unit.path.clone();
+        let imported_function_params = sibling_imported_function_params
+            .get(&unit_path)
+            .cloned()
+            .unwrap_or_else(|| std::sync::Arc::new(HashMap::new()));
+        let source_exports = exported_nominal_names(&unit.file_interface);
+        let source_declared = declared_nominal_defs(&unit.analysis.hir);
+        // Build the canonical nominal remap while the
+        // source analysis is freely borrowable (lowering mutates it below).
+        let nominal_map = match build_nominal_remap(
+            &unit.analysis.types,
+            &unit.analysis.interner,
+            &unit.analysis.resolver,
+            unit.file_interface.identity.as_ref(),
+            &source_exports,
+            &source_declared,
+            &entry.analysis,
+            &shared_nominals,
+        ) {
+            Ok(map) => map,
+            Err(message) => {
+                return Err(vec![mir_issue_diag(
+                    &unit_path,
+                    "package_mir_nominal_identity_unknown",
+                    message,
+                )]);
+            }
+        };
+        // Variants need their own canonical destinations alongside nominal types.
+        let (variant_remap, enum_def_remap) = match build_variant_remap(
+            &unit.analysis.interner,
+            &unit.analysis.resolver,
+            unit.file_interface.identity.as_ref(),
+            &source_exports,
+            &entry.analysis,
+            &shared_nominals,
+        ) {
+            Ok(remaps) => remaps,
+            Err(message) => {
+                return Err(vec![mir_issue_diag(
+                    &unit_path,
+                    "package_mir_variant_identity_unknown",
+                    message,
+                )]);
+            }
+        };
+        let source_names = source_nominal_names(
+            &unit.analysis.types,
+            &unit.analysis.interner,
+            &unit.analysis.resolver,
+            &source_declared,
+            &source_exports,
+        );
+        // Collect this sibling unit's own device facts before
+        // lowering takes the mutable analysis borrow. Keys remap through the
+        // same `source_rewrites` map `rewrite_program_sources` applies to
+        // this unit's lowered program, so they join the merged program's
+        // synthetic template sources.
+        if kernel_lowering == KernelLowering::Device {
+            collect_consumer_device_facts(
+                &unit.analysis,
+                &unit_path,
+                Some(&source_rewrites),
+                &mut consumer_device_roles,
+                &mut consumer_launch_entries,
+            );
+        }
+        source_rewrites.extend(imported_method_source_rewrites(
+            &unit.analysis,
+            &unit_path,
+            &links.method_targets,
+        ));
+        let mut lowered = lower_unit(
+            unit,
+            &cli_plan.entry_records,
+            no_fuse,
+            kernel_lowering,
+            infer_kernel_helpers,
+            &imported_function_params,
+        )?;
+        // Use the post-lowering interner: synthesized runtime/diagnostic text, such as format
+        // templates and length-mismatch messages, need not exist in the analyzed interner.
+        let source_interner = lowered.interner.clone();
+        let lowered_source_types = TypeTable::from_snapshot(
+            lowered.validated.validation().types.snapshot(),
+        )
+        .map_err(|message| {
+            vec![mir_issue_diag(
+                &unit_path,
+                "package_mir_source_types_snapshot",
+                message,
+            )]
+        })?;
+        // This unit's module-owned route map was transferred
+        // into the lowered unit instead of being dropped; join it to the
+        // linker's synthetic template sources for this caller now, while the
+        // unit path is in hand.
+        imported_device_routes.extend(joined_imported_device_routes(
+            &lowered.imported_device_routes,
+            links,
+            &unit_path,
+        ));
+        lowered.imported_device_routes.clear();
+        // Sibling struct/union literals constructed in the source analysis
+        // carry the source `DefId` in aggregate kinds and interned types; the
+        // merged program's metadata is keyed by the entry's canonical nominal
+        // def, so leftover unions ride the same (kind, name) remap instead of
+        // intern-colliding on source-local DefIds.
+        let mut nominal_def_remap = build_nominal_def_remap(&nominal_map, &entry.analysis.types);
+        for (source_enum, entry_enum) in &enum_def_remap {
+            nominal_def_remap.entry(*source_enum).or_insert(*entry_enum);
+        }
+        let (program_structs, program_variants) = lowered_aggregate_defs(&lowered);
+        complete_def_remap(
+            &mut nominal_def_remap,
+            source_nominal_defs(lowered.validated.validation())
+                .into_iter()
+                .chain(program_structs),
+            &mut next_synthetic,
+        );
+        let mut variant_remap = variant_remap;
+        complete_def_remap(
+            &mut variant_remap,
+            source_variant_defs(lowered.validated.validation())
+                .into_iter()
+                .chain(program_variants),
+            &mut next_synthetic,
+        );
+        let mut def_remap = nominal_def_remap.clone();
+        def_remap.extend(variant_remap.iter().map(|(key, dest)| (*key, *dest)));
+        let param_symbols = super::intern_param_symbols(
+            lowered.validated.validation().types.as_table(),
+            &lowered.interner,
+            &mut entry.analysis.interner,
+        );
+        let record_field_symbols = super::intern_record_field_symbols(
+            lowered.validated.validation().types.as_table(),
+            &lowered.interner,
+            &mut entry.analysis.interner,
+        );
+        let source_to_entry_types = {
+            let nominal = NominalImportContext {
+                nominal_map: &nominal_map,
+                def_remap: &def_remap,
+                source_names: &source_names,
+                shared_nominals: &shared_nominals,
+                param_symbols: &param_symbols,
+                record_field_symbols: &record_field_symbols,
+            };
+            import_lowered_semantic_types(
+                lowered.validated.validation().types.as_table(),
+                &mut entry.analysis.types,
+                Some(&nominal),
+            )
+        };
+        record_shared_nominals(
+            &source_names,
+            lowered.validated.validation().types.as_table(),
+            &source_to_entry_types,
+            &mut shared_nominals,
+        );
+        // Capture validation facts while their keys still mean source-local definitions and
+        // symbols. The following passes change those domains separately; collecting afterward
+        // would interpret already-rehomed handles through the source maps a second time.
+        let validation = collect_remapped_validation(
+            lowered.validated.validation(),
+            &source_interner,
+            &mut entry.analysis.interner,
+            &source_to_entry_types,
+            &nominal_def_remap,
+            &variant_remap,
+            &nominal_map,
+            &entry.analysis.types,
+            &source_rewrites,
+            &unit_path,
+        );
+        lowered = remap_lowered_program_text_symbols(
+            lowered,
+            &source_interner,
+            &mut entry.analysis.interner,
+            &unit_path,
+        )?;
+        lowered = remap_templates_text_symbols(lowered, &mut entry.analysis.interner);
+        lowered = rewrite_lowered_type_ids(
+            lowered,
+            &source_to_entry_types,
+            &entry.analysis.types,
+            &variant_remap,
+            &nominal_def_remap,
+            &validation,
+            &unit_path,
+        )?;
+        if let Some(rewrite) = cli_plan
+            .dispatch
+            .as_ref()
+            .filter(|dispatch| dispatch.unit_path == unit_path)
+            .and_then(|dispatch| dispatch.record_type_rewrite.as_ref())
+        {
+            let dispatch_rewrites =
+                imported_dispatch_type_rewrites(rewrite, &source_to_entry_types);
+            lowered = rewrite_lowered_type_ids(
+                lowered,
+                &dispatch_rewrites,
+                &entry.analysis.types,
+                &variant_remap,
+                &nominal_def_remap,
+                &validation,
+                &unit_path,
+            )?;
+        }
+        lowered = rewrite_lowered_shape_size_indices(
+            lowered,
+            &lowered_source_types,
+            &mut entry.analysis.types,
+            &param_symbols,
+            &record_field_symbols,
+            &validation,
+            &unit_path,
+        )?;
+        lowered = rewrite_lowered_variant_defs(lowered, &variant_remap, &unit_path);
+        lowered = rewrite_lowered_struct_defs(lowered, &nominal_def_remap, &unit_path);
+        lowered =
+            rewrite_lowered_program_sources(lowered, &unit_path, &source_rewrites, &unit_path)?;
+        lowered = rewrite_generic_identity(
+            lowered,
+            &unit_path,
+            &source_rewrites,
+            &nominal_def_remap,
+            links.method_targets.get(&unit_path),
+        );
+        ensure_unique_definition_sources(lowered.validated.program(), &unit_path)?;
+        extra_validation.merge(&validation);
+        let dispatch_function = selected_cli_dispatch_function(
+            cli_plan,
+            &unit_path,
+            lowered.validated.program(),
+            &source_interner,
+            &entry.analysis.interner,
+        );
+        pending.push(PendingUnit {
+            lowered,
+            dispatch_function,
+        });
+    }
+
+    // Lower linked library modules before the entry lowers, so their symbols
+    // and types can be remapped into the entry's tables without aliasing the
+    // merged program. The lowered library programs are owned (functions +
+    // closure environments); the validation token is rebuilt on the merged
+    // program below.
+    let mut library_parts: Vec<LibraryMirParts> = Vec::new();
+    // Display tokens of the file that defines each generic template, keyed by
+    // the template's source DefId (stable across id shifts and pruning).
+    let mut template_tokens: HashMap<
+        DefId,
+        radix_module::runtime_contract::display_tokens::DisplayTokens,
+    > = HashMap::new();
+    for library in &links.libraries {
+        let mut diagnostics = Vec::new();
+        // Read the library's own file interface before its cache entry is
+        // lent out below: while the entry is lent, a lookup of this very key
+        // misses and would re-analyze the whole library.
+        let cached_interface =
+            library_cached_file_interface(&library.import, library_resolver, library_cache).ok();
+        with_library_cached_analysis_mut(
+            &library.import,
+            library_resolver,
+            library_cache,
+            |analysis, cache| {
+                if let Err(errors) = rewrite_analysis_namespace_calls(
+                    &library.path,
+                    analysis,
+                    &links.calls,
+                    &links.data_member_targets,
+                    &links.namespaces,
+                    &links.method_targets,
+                ) {
+                    diagnostics.extend(errors);
+                    return Ok(());
+                }
+                // Build the canonical nominal remap
+                // while the library analysis is freely borrowable (the entry
+                // registered the library's file interface under the same
+                // module identity during analysis).
+                let source_identity = cached_interface
+                    .as_ref()
+                    .and_then(|interface| interface.identity.clone());
+                let source_exports = cached_interface
+                    .as_ref()
+                    .map(exported_nominal_names)
+                    .unwrap_or_default();
+                let nominal_map = match build_nominal_remap(
+                    &analysis.types,
+                    &analysis.interner,
+                    &analysis.resolver,
+                    source_identity.as_ref(),
+                    &source_exports,
+                    &declared_nominal_defs(&analysis.hir),
+                    &entry.analysis,
+                    &shared_nominals,
+                ) {
+                    Ok(map) => map,
+                    Err(message) => {
+                        diagnostics.push(mir_issue_diag(
+                            &library.path,
+                            "package_mir_nominal_identity_unknown",
+                            message,
+                        ));
+                        return Ok(());
+                    }
+                };
+                // Variants need their own canonical destinations alongside nominal types.
+                let (variant_remap, enum_def_remap) = match build_variant_remap(
+                    &analysis.interner,
+                    &analysis.resolver,
+                    source_identity.as_ref(),
+                    &source_exports,
+                    &entry.analysis,
+                    &shared_nominals,
+                ) {
+                    Ok(remaps) => remaps,
+                    Err(message) => {
+                        diagnostics.push(mir_issue_diag(
+                            &library.path,
+                            "package_mir_variant_identity_unknown",
+                            message,
+                        ));
+                        return Ok(());
+                    }
+                };
+                let source_names = source_nominal_names(
+                    &analysis.types,
+                    &analysis.interner,
+                    &analysis.resolver,
+                    &declared_nominal_defs(&analysis.hir),
+                    &source_exports,
+                );
+                let bundle = match super::air_backward::prepare(analysis) {
+                    Ok(bundle) => bundle,
+                    Err(message) => {
+                        diagnostics.push(mir_lowering_diag(&library.path, message));
+                        return Ok(());
+                    }
+                };
+                let imported_function_params = match imported_function_params_for_caller(
+                    &library.path,
+                    analysis,
+                    std::iter::empty::<&AnalyzedProgramNode>(),
+                    links,
+                    library_resolver,
+                    cache,
+                ) {
+                    Ok(parameters) => parameters,
+                    Err(errors) => {
+                        diagnostics.extend(errors);
+                        return Ok(());
+                    }
+                };
+                let mut lowered = match lower_analyzed_unit(
+                    analysis.application_view(),
+                    radix_mir_lower::lower::MirLoweringOptions {
+                        kernel_lowering,
+                        infer_kernel_helpers,
+                        imported_function_params: std::sync::Arc::new(
+                            imported_function_params
+                                .iter()
+                                .map(|(def, params)| (*def, params.clone()))
+                                .collect(),
+                        ),
+                        ..Default::default()
+                    },
+                ) {
+                    Ok(lowered) => lowered,
+                    Err(errors) => {
+                        diagnostics.extend(
+                            errors
+                                .into_iter()
+                                .map(|error| mir_error_diag(&library.path, error)),
+                        );
+                        return Ok(());
+                    }
+                };
+                let lowered_source_types =
+                    match TypeTable::from_snapshot(lowered.validated.validation().types.snapshot())
+                    {
+                        Ok(types) => types,
+                        Err(message) => {
+                            diagnostics.push(mir_lowering_diag(&library.path, message));
+                            return Ok(());
+                        }
+                    };
+                if let Some(bundle) = bundle {
+                    lowered = match super::air_backward::apply(lowered, bundle, analysis, no_fuse) {
+                        Ok(lowered) => lowered,
+                        Err(message) => {
+                            diagnostics.push(mir_lowering_diag(&library.path, message));
+                            return Ok(());
+                        }
+                    };
+                }
+                let source_interner = lowered.interner.clone();
+                let mut nominal_def_remap =
+                    build_nominal_def_remap(&nominal_map, &entry.analysis.types);
+                for (source_enum, entry_enum) in &enum_def_remap {
+                    nominal_def_remap.entry(*source_enum).or_insert(*entry_enum);
+                }
+                let (program_structs, program_variants) = lowered_aggregate_defs(&lowered);
+                complete_def_remap(
+                    &mut nominal_def_remap,
+                    source_nominal_defs(lowered.validated.validation())
+                        .into_iter()
+                        .chain(program_structs),
+                    &mut next_synthetic,
+                );
+                let mut variant_remap = variant_remap;
+                complete_def_remap(
+                    &mut variant_remap,
+                    source_variant_defs(lowered.validated.validation())
+                        .into_iter()
+                        .chain(program_variants),
+                    &mut next_synthetic,
+                );
+                let mut def_remap = nominal_def_remap.clone();
+                def_remap.extend(variant_remap.iter().map(|(key, dest)| (*key, *dest)));
+                let param_symbols = super::intern_param_symbols(
+                    lowered.validated.validation().types.as_table(),
+                    &lowered.interner,
+                    &mut entry.analysis.interner,
+                );
+                let record_field_symbols = super::intern_record_field_symbols(
+                    lowered.validated.validation().types.as_table(),
+                    &lowered.interner,
+                    &mut entry.analysis.interner,
+                );
+                let source_to_entry_types = {
+                    let nominal = NominalImportContext {
+                        nominal_map: &nominal_map,
+                        def_remap: &def_remap,
+                        source_names: &source_names,
+                        shared_nominals: &shared_nominals,
+                        param_symbols: &param_symbols,
+                        record_field_symbols: &record_field_symbols,
+                    };
+                    import_lowered_semantic_types(
+                        lowered.validated.validation().types.as_table(),
+                        &mut entry.analysis.types,
+                        Some(&nominal),
+                    )
+                };
+                record_shared_nominals(
+                    &source_names,
+                    lowered.validated.validation().types.as_table(),
+                    &source_to_entry_types,
+                    &mut shared_nominals,
+                );
+                extend_unmapped_library_sources(
+                    lowered.validated.program(),
+                    &library.path,
+                    &mut source_rewrites,
+                    &mut next_synthetic,
+                );
+                let validation = collect_remapped_validation(
+                    lowered.validated.validation(),
+                    &source_interner,
+                    &mut entry.analysis.interner,
+                    &source_to_entry_types,
+                    &nominal_def_remap,
+                    &variant_remap,
+                    &nominal_map,
+                    &entry.analysis.types,
+                    &source_rewrites,
+                    &library.path,
+                );
+                lowered = match remap_lowered_program_text_symbols(
+                    lowered,
+                    &source_interner,
+                    &mut entry.analysis.interner,
+                    &library.path,
+                ) {
+                    Ok(lowered) => lowered,
+                    Err(errors) => {
+                        diagnostics.extend(errors);
+                        return Ok(());
+                    }
+                };
+                lowered = remap_templates_text_symbols(lowered, &mut entry.analysis.interner);
+                lowered = match rewrite_lowered_type_ids(
+                    lowered,
+                    &source_to_entry_types,
+                    &entry.analysis.types,
+                    &variant_remap,
+                    &nominal_def_remap,
+                    &validation,
+                    &library.path,
+                ) {
+                    Ok(lowered) => lowered,
+                    Err(errors) => {
+                        diagnostics.extend(errors);
+                        return Ok(());
+                    }
+                };
+                lowered = match rewrite_lowered_shape_size_indices(
+                    lowered,
+                    &lowered_source_types,
+                    &mut entry.analysis.types,
+                    &param_symbols,
+                    &record_field_symbols,
+                    &validation,
+                    &library.path,
+                ) {
+                    Ok(lowered) => lowered,
+                    Err(errors) => {
+                        diagnostics.extend(errors);
+                        return Ok(());
+                    }
+                };
+                lowered = rewrite_lowered_variant_defs(lowered, &variant_remap, &library.path);
+                lowered = rewrite_lowered_struct_defs(lowered, &nominal_def_remap, &library.path);
+                lowered = match rewrite_lowered_program_sources(
+                    lowered,
+                    &library.path,
+                    &source_rewrites,
+                    &library.path,
+                ) {
+                    Ok(lowered) => lowered,
+                    Err(errors) => {
+                        diagnostics.extend(errors);
+                        return Ok(());
+                    }
+                };
+                lowered = rewrite_generic_identity(
+                    lowered,
+                    &library.path,
+                    &source_rewrites,
+                    &nominal_def_remap,
+                    links.method_targets.get(&library.path),
+                );
+                if let Err(errors) =
+                    ensure_unique_definition_sources(lowered.validated.program(), &library.path)
+                {
+                    diagnostics.extend(errors);
+                    return Ok(());
+                }
+                extra_validation.merge(&validation);
+                let (library_program, library_context) = lowered.validated.into_parts();
+                record_template_display_tokens(
+                    &mut template_tokens,
+                    &lowered.generic_templates,
+                    &lowered.display_tokens,
+                );
+                library_parts.push(LibraryMirParts {
+                    program: library_program,
+                    display_tokens: library_context.display_tokens.clone(),
+                    environments: lowered.closure_environments,
+                    templates: lowered.generic_templates,
+                    generic_params: lowered.generic_params,
+                    tensor_edge_policy_metadata: lowered.tensor_edge_policy_metadata,
+                    device_function_metadata: lowered.device_function_metadata,
+                });
+                Ok(())
+            },
+        )
+        .map_err(|diag| vec![diag])?;
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+    }
+
+    // Drop linked library MIR bodies unreachable from the package's synthetic references
+    // before appending them; this happens after each library has lowered successfully.
+    // A custom limes provider is a static dispatch edge rather than an
+    // ordinary MIR call in the generic template. Keep its checked callback
+    // bodies alive until package specialization replaces the template's
+    // placeholder with concrete callback MIDs.
+    for library in &library_parts {
+        for provider in &library.tensor_edge_policy_metadata.providers {
+            if let MirTensorEdgePolicySelector::Custom {
+                remap, transform, ..
+            } = provider.selector
+            {
+                reachable_seed.insert(remap);
+                reachable_seed.extend(transform);
+            }
+        }
+    }
+    prune_unreachable_library_functions(&mut library_parts, &mut reachable_seed);
+    let Some(entry) = package.nodes.get_mut(entry_id) else {
+        return Err(vec![crate::package_diagnostic_error(
+            "internal invariant: entry id selected from program nodes",
+        )]);
+    };
+
+    // The entry unit's own device facts join the consumer-local
+    // collection the same way (identity-keyed: the merged program never
+    // source-rewrites the entry's own definitions).
+    if kernel_lowering == KernelLowering::Device {
+        collect_consumer_device_facts(
+            &entry.analysis,
+            &entry_path,
+            None,
+            &mut consumer_device_roles,
+            &mut consumer_launch_entries,
+        );
+    }
+    // The entry's own definitions are never source-rewritten, but a contract
+    // dispatch arm calls an imported method by its consumer-local identity.
+    let entry_method_rewrites: SourceRewrites =
+        imported_method_source_rewrites(&entry.analysis, &entry_path, &links.method_targets)
+            .into_iter()
+            .collect();
+    let mut merged = lower_unit(
+        entry,
+        &cli_plan.entry_records,
+        no_fuse,
+        kernel_lowering,
+        infer_kernel_helpers,
+        &entry_imported_function_params,
+    )?;
+    if !entry_method_rewrites.is_empty() {
+        merged = rewrite_lowered_program_sources(
+            merged,
+            &entry_path,
+            &entry_method_rewrites,
+            &entry_path,
+        )?;
+    }
+    ensure_unique_definition_sources(merged.validated.program(), &entry_path)?;
+    // Generic limes templates from future library units are already offered
+    // to the incremental linker below. Make their portable policy sites
+    // visible at the same time, so a template cannot be specialized with its
+    // default Clamp placeholder before the defining library is appended.
+    for library in &library_parts {
+        merge_tensor_edge_policy_metadata(
+            &mut merged.tensor_edge_policy_metadata,
+            &library.tensor_edge_policy_metadata,
+        );
+    }
+    for unit in &pending {
+        merge_tensor_edge_policy_metadata(
+            &mut merged.tensor_edge_policy_metadata,
+            &unit.lowered.tensor_edge_policy_metadata,
+        );
+    }
+    // The entry's module-owned route map joins the same way as
+    // the siblings'; the transferred map is consumed exactly once.
+    imported_device_routes.extend(joined_imported_device_routes(
+        &merged.imported_device_routes,
+        links,
+        &entry_path,
+    ));
+    merged.imported_device_routes.clear();
+    let mut dispatch_function = selected_cli_dispatch_function(
+        cli_plan,
+        &entry_path,
+        merged.validated.program(),
+        &merged.interner,
+        &merged.interner,
+    );
+
+    let mut generic_templates = std::mem::take(&mut merged.generic_templates);
+    let mut generic_params = std::mem::take(&mut merged.generic_params);
+    record_template_display_tokens(
+        &mut template_tokens,
+        &generic_templates,
+        &merged.display_tokens,
+    );
+    // Host kernel lowering has no device routes: imported kernels are plain
+    // functions, so the composition inputs stay empty.
+    let imported_device_index = match kernel_lowering {
+        KernelLowering::Device => {
+            radix_mir_lower::lower::ImportedDeviceIndex::from_routes(imported_device_routes.clone())
+        }
+        KernelLowering::Host => radix_mir_lower::lower::ImportedDeviceIndex::default(),
+    };
+    // Future templates need provisional IDs outside their simulated predecessors before their
+    // executable bodies arrive. Simulate bare-part appends on clones; actual appends reserve
+    // accumulated templates/device rows, not every speculative template offered to specialization.
+    // Speculative IDs must not force the real prefix's next append offset.
+    let mut planning_program = merged.validated.program().clone();
+    let mut planning_environments = merged.closure_environments.clone();
+    let mut planning_reserved_ids =
+        template_metadata_function_ids(generic_templates.iter(), &merged.device_function_metadata);
+    let mut future_library_templates = Vec::new();
+    let mut future_library_generic_params = Vec::new();
+    for unit in &pending {
+        let mut program = unit.lowered.validated.program().clone();
+        let mut environments = unit.lowered.closure_environments.clone();
+        let incoming_ids = template_metadata_function_ids(
+            unit.lowered.generic_templates.iter(),
+            &unit.lowered.device_function_metadata,
+        );
+        let offset = append_shifted_parts(
+            &mut planning_program,
+            &mut planning_environments,
+            &mut program,
+            &mut environments,
+            &planning_reserved_ids,
+            &incoming_ids,
+            &entry_path,
+        )?;
+        planning_reserved_ids.extend(shift_package_function_ids(
+            &incoming_ids,
+            offset,
+            &entry_path,
+        )?);
+    }
+    for library in &library_parts {
+        let mut program = library.program.clone();
+        let mut environments = library.environments.clone();
+        let incoming_ids = template_metadata_function_ids(
+            library.templates.iter(),
+            &library.device_function_metadata,
+        );
+        let offset = append_shifted_parts(
+            &mut planning_program,
+            &mut planning_environments,
+            &mut program,
+            &mut environments,
+            &planning_reserved_ids,
+            &incoming_ids,
+            &entry_path,
+        )?;
+        planning_reserved_ids.extend(shift_package_function_ids(
+            &incoming_ids,
+            offset,
+            &entry_path,
+        )?);
+        let mut templates = library.templates.clone();
+        shift_templates(&mut templates, offset);
+        // A template body that names a function of its own library (a
+        // synthetic failure-conversion helper behind `⇥`) cannot be
+        // instantiated before that library is appended: the instance would
+        // call a function id the merged program does not hold yet, and the
+        // merge validation rejects it. Such templates instantiate when their
+        // library is appended, which sees the whole merged program including
+        // the entry and sibling call sites.
+        templates.retain(|template| {
+            scan_mir_function_body_references(template)
+                .functions
+                .is_empty()
+        });
+        future_library_templates.extend(templates);
+        future_library_generic_params.extend(library.generic_params.clone());
+    }
+    for unit in pending {
+        let PendingUnit {
+            lowered,
+            dispatch_function: unit_dispatch,
+        } = unit;
+        record_template_display_tokens(
+            &mut template_tokens,
+            &lowered.generic_templates,
+            &lowered.display_tokens,
+        );
+        let mut available_templates = generic_templates.clone();
+        available_templates.extend(future_library_templates.iter().cloned());
+        let mut available_generic_params = generic_params.clone();
+        available_generic_params.extend(future_library_generic_params.iter().cloned());
+        let (next, mut incoming, offset) = append_shifted_program(
+            merged,
+            lowered,
+            &entry_path,
+            &extra_validation,
+            &available_templates,
+            &generic_templates,
+            &available_generic_params,
+            &imported_device_index,
+            &consumer_device_roles,
+            &consumer_launch_entries,
+        )?;
+        merged = next;
+        shift_templates(&mut incoming.templates, offset);
+        generic_templates.append(&mut incoming.templates);
+        generic_params.append(&mut incoming.generic_params);
+        if let Some(local_id) = unit_dispatch {
+            dispatch_function = Some(checked_shifted_function_id(local_id, offset, &entry_path)?);
+        }
+        ensure_unique_definition_sources(merged.validated.program(), &entry_path)?;
+    }
+    for library in library_parts {
+        let (next, mut library, offset) = append_shifted_library_parts(
+            merged,
+            library,
+            &entry_path,
+            &extra_validation,
+            &generic_templates,
+            &generic_templates,
+            &generic_params,
+            &imported_device_index,
+            &consumer_device_roles,
+            &consumer_launch_entries,
+        )?;
+        merged = next;
+        shift_templates(&mut library.templates, offset);
+        generic_templates.append(&mut library.templates);
+        generic_params.append(&mut library.generic_params);
+        ensure_unique_definition_sources(merged.validated.program(), &entry_path)?;
+    }
+    merged = instantiate_package_generics(
+        merged,
+        generic_templates,
+        generic_params,
+        &entry_path,
+        Some(&extra_validation),
+        &imported_device_index,
+        &consumer_device_roles,
+        &consumer_launch_entries,
+    )?;
+    merged = rebuild_merged_validated(
+        merged,
+        &entry_path,
+        Some(&extra_validation),
+        &template_tokens,
+    )?;
+
+    if cli_plan.dispatch.is_some() {
+        let Some(function) = dispatch_function else {
+            return Err(vec![mir_diag(
+                &entry_path,
+                "package MIR could not find selected CLI command function",
+            )]);
+        };
+        merged = install_cli_dispatch_entry(merged, function, &entry_path)?;
+    }
+
+    Ok(merged)
+}
+
+/// Inject linked constant bindings into a reader analysis before single-module lowering.
+///
+/// Every linked member from another source is considered, not just members read by this unit.
+/// Initializer paths may reference only linked constants. Text and types are imported, and a
+/// synthetic constant item gives the ordinary top-level-constant lowerer a binding to find.
+/// Source analyses come from `others` or the library cache; same-source members are skipped.
+///
+/// # Errors
+///
+/// Accumulates missing-source, nominal-identity, and unsupported-expression diagnostics at the
+/// reader path. Successful injections and arena additions are not rolled back when another
+/// member fails; cache lookups can load/analyze source.
+fn inject_package_data_members<'a>(
+    target_path: &Path,
+    target: &mut AnalyzedModule,
+    others: impl IntoIterator<Item = &'a AnalyzedProgramNode>,
+    links: &PackageMirLinks,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+) -> Result<(), Vec<Diagnostic>> {
+    let others = others.into_iter().collect::<Vec<_>>();
+    let mut diagnostics = Vec::new();
+    // Const-to-const references inside linked initializers (`ELEMENTS ← N *
+    // K`) rewrite through the linked-const entries of `links.sources`. The
+    // map keeps only synthetic ids that belong to a transplanted const data
+    // member — `links.sources` also rewrites linked functions, and a const
+    // initializer must not silently reference one of those.
+    let const_members: HashSet<DefId> = links
+        .data_members
+        .iter()
+        .map(|member| member.synthetic)
+        .collect();
+    let mut const_path_rewrites: HashMap<&PathBuf, HashMap<DefId, DefId>> = HashMap::new();
+    for ((source_path, def_id), synthetic) in &links.sources {
+        if const_members.contains(synthetic) {
+            const_path_rewrites
+                .entry(source_path)
+                .or_default()
+                .insert(*def_id, *synthetic);
+        }
+    }
+    let no_rewrites = HashMap::new();
+    for member in &links.data_members {
+        if member.source_path == target_path {
+            // Same-unit reads already use the target's original const
+            // definitions rather than rewritten namespace member paths.
+            continue;
+        }
+        // The source analysis is borrowed from the sibling nodes (disjoint
+        // from `target`) or the library cache; only the interner needs cloning
+        // (the target borrow must not conflict with the package-unit borrow).
+        let source = others
+            .iter()
+            .copied()
+            .find(|unit| unit.path == member.source_path)
+            .map(|unit| {
+                (
+                    unit.analysis.interner.clone(),
+                    &unit.analysis.types,
+                    &unit.analysis.resolver,
+                    unit.file_interface.clone(),
+                )
+            })
+            .or_else(|| {
+                let library = links
+                    .libraries
+                    .iter()
+                    .find(|library| library.path == member.source_path)?;
+                let interface =
+                    library_cached_file_interface(&library.import, library_resolver, library_cache)
+                        .ok()?;
+                let analysis =
+                    library_cached_analysis(&library.import, library_resolver, library_cache)
+                        .ok()?;
+                Some((
+                    analysis.interner.clone(),
+                    &analysis.types,
+                    &analysis.resolver,
+                    interface,
+                ))
+            });
+        let Some((source_interner, source_types, source_resolver, source_interface)) = source
+        else {
+            diagnostics.push(mir_issue_diag(
+                target_path,
+                "package_mir_data_member_unsupported",
+                format!(
+                    "package MIR could not find const data member source unit `{}`",
+                    member.source_path.display()
+                ),
+            ));
+            continue;
+        };
+        let item = match transplant_data_member(
+            member,
+            &source_interner,
+            source_types,
+            source_resolver,
+            &source_interface,
+            const_path_rewrites
+                .get(&member.source_path)
+                .unwrap_or(&no_rewrites),
+            target,
+        ) {
+            Ok(item) => item,
+            Err(message) => {
+                diagnostics.push(mir_issue_diag(
+                    target_path,
+                    "package_mir_data_member_unsupported",
+                    message,
+                ));
+                continue;
+            }
+        };
+        target.hir.items.push(item);
+    }
+    if diagnostics.is_empty() {
+        Ok(())
+    } else {
+        Err(diagnostics)
+    }
+}
+
+/// Build synthetic-callee parameter metadata with defaults transplanted into the caller.
+///
+/// Only namespace-call targets for `caller_path` participate. The shared map is empty when there
+/// are no such targets; a target without linked parameter metadata gets no entry. Each parameter
+/// retains its optional flag, and `default == None` means there is no supplied default expression.
+/// Single-module call lowering uses this map to supply omitted imported arguments.
+///
+/// Defaults use the caller's interner/types and the linked-constant path map. Deterministic
+/// call-target order matters because transplanting defaults allocates symbols and types.
+///
+/// # Errors
+///
+/// Accumulates diagnostics for unavailable source analyses, unknown nominal identities, and
+/// unsupported defaults. Caller arena/cache mutations are not rolled back on failure.
+fn imported_function_params_for_caller<'a>(
+    caller_path: &Path,
+    caller: &mut AnalyzedModule,
+    others: impl IntoIterator<Item = &'a AnalyzedProgramNode>,
+    links: &PackageMirLinks,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+) -> Result<
+    std::sync::Arc<HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>>,
+    Vec<Diagnostic>,
+> {
+    let others = others.into_iter().collect::<Vec<_>>();
+    // Never walk the std `HashMap` directly: each transplanted default interns
+    // symbols/types into the caller, so the visit order fixes the emitted ids.
+    let mut targets = links
+        .calls
+        .iter()
+        .filter(|((path, _, _), _)| path == caller_path)
+        .collect::<Vec<_>>();
+    if targets.is_empty() {
+        return Ok(std::sync::Arc::new(HashMap::new()));
+    }
+    targets.sort_by(|((_, lhs_def, lhs_name), _), ((_, rhs_def, rhs_name), _)| {
+        (lhs_def.0, lhs_name).cmp(&(rhs_def.0, rhs_name))
+    });
+    let const_members: HashSet<DefId> = links
+        .data_members
+        .iter()
+        .map(|member| member.synthetic)
+        .collect();
+    let mut const_path_rewrites: HashMap<&PathBuf, HashMap<DefId, DefId>> = HashMap::new();
+    for ((source_path, def_id), synthetic) in &links.sources {
+        if const_members.contains(synthetic) {
+            const_path_rewrites
+                .entry(source_path)
+                .or_default()
+                .insert(*def_id, *synthetic);
+        }
+    }
+    let no_rewrites = HashMap::new();
+    let mut parameters = HashMap::new();
+    let mut diagnostics = Vec::new();
+    for (_, synthetic) in targets {
+        let Some(imported) = links.imported_function_params.get(synthetic) else {
+            continue;
+        };
+        // The source analysis is borrowed from the sibling nodes (disjoint
+        // from `caller`) or the library cache; only the interner needs cloning
+        // (the caller borrow must not conflict with the package-unit borrow).
+        let source = others
+            .iter()
+            .copied()
+            .find(|unit| unit.path == imported.source_path)
+            .map(|unit| {
+                (
+                    unit.analysis.interner.clone(),
+                    &unit.analysis.types,
+                    &unit.analysis.resolver,
+                    unit.file_interface.clone(),
+                )
+            })
+            .or_else(|| {
+                let library = links
+                    .libraries
+                    .iter()
+                    .find(|library| library.path == imported.source_path)?;
+                let interface =
+                    library_cached_file_interface(&library.import, library_resolver, library_cache)
+                        .ok()?;
+                let analysis =
+                    library_cached_analysis(&library.import, library_resolver, library_cache)
+                        .ok()?;
+                Some((
+                    analysis.interner.clone(),
+                    &analysis.types,
+                    &analysis.resolver,
+                    interface,
+                ))
+            });
+        let Some((source_interner, source_types, source_resolver, source_interface)) = source
+        else {
+            diagnostics.push(mir_issue_diag(
+                caller_path,
+                "package_mir_imported_default_unsupported",
+                format!(
+                    "package MIR could not find callable source unit `{}`",
+                    imported.source_path.display()
+                ),
+            ));
+            continue;
+        };
+        let source_exports = exported_nominal_names(&source_interface);
+        let nominal_map = match build_nominal_remap(
+            source_types,
+            &source_interner,
+            source_resolver,
+            source_interface.identity.as_ref(),
+            &source_exports,
+            &HashSet::new(),
+            caller,
+            &HashMap::new(),
+        ) {
+            Ok(map) => map,
+            Err(message) => {
+                diagnostics.push(mir_issue_diag(
+                    caller_path,
+                    "package_mir_imported_default_unsupported",
+                    message,
+                ));
+                continue;
+            }
+        };
+        let empty_def_remap = HashMap::new();
+        let empty_source_names = HashMap::new();
+        let empty_shared_nominals = HashMap::new();
+        let param_symbols =
+            super::intern_param_symbols(source_types, &source_interner, &mut caller.interner);
+        let record_field_symbols = super::intern_record_field_symbols(
+            source_types,
+            &source_interner,
+            &mut caller.interner,
+        );
+        let nominal = NominalImportContext {
+            nominal_map: &nominal_map,
+            def_remap: &empty_def_remap,
+            source_names: &empty_source_names,
+            shared_nominals: &empty_shared_nominals,
+            param_symbols: &param_symbols,
+            record_field_symbols: &record_field_symbols,
+        };
+        let mut imported_types = HashMap::new();
+        let mut params = Vec::with_capacity(imported.params.len());
+        let mut failed = false;
+        for param in &imported.params {
+            let default = match &param.default {
+                Some(default) => match transplant_expr(
+                    default,
+                    &source_interner,
+                    source_types,
+                    &mut caller.interner,
+                    &mut caller.types,
+                    &mut imported_types,
+                    Some(&nominal),
+                    const_path_rewrites
+                        .get(&imported.source_path)
+                        .unwrap_or(&no_rewrites),
+                ) {
+                    Ok(expression) => Some(expression),
+                    Err(message) => {
+                        diagnostics.push(mir_issue_diag(
+                            caller_path,
+                            "package_mir_imported_default_unsupported",
+                            message,
+                        ));
+                        failed = true;
+                        break;
+                    }
+                },
+                None => None,
+            };
+            params.push(radix_mir_lower::lower::ImportedCallableParam {
+                optional: param.optional,
+                default,
+            });
+        }
+        if !failed {
+            parameters.insert(*synthetic, params);
+        }
+    }
+    if diagnostics.is_empty() {
+        Ok(std::sync::Arc::new(parameters))
+    } else {
+        Err(diagnostics)
+    }
+}
+
+/// Build one synthetic constant item with its name, initializer, and types rehomed.
+///
+/// `member.konst` and all source tables must come from the same analysis. The member's synthetic
+/// ID becomes the item definition and item HIR ID; nested expression IDs/spans remain copied.
+/// Presentation annotations are discarded because the item is for execution, not re-emission.
+///
+/// # Errors
+///
+/// Returns an unknown-nominal or unsupported-initializer message. Target types/text may already
+/// have been interned before failure.
+fn transplant_data_member(
+    member: &DataMemberLink,
+    source_interner: &Interner,
+    source_types: &TypeTable,
+    source_resolver: &Resolver,
+    source_interface: &FileInterface,
+    const_path_rewrites: &HashMap<DefId, DefId>,
+    target: &mut AnalyzedModule,
+) -> Result<HirItem, String> {
+    let mut imported = HashMap::new();
+    let source_exports = exported_nominal_names(source_interface);
+    // Build the canonical nominal remap so const
+    // types/initializers referencing library nominals unify with the target's
+    // semantic types (the linked source module's identity is the key).
+    let nominal_map = build_nominal_remap(
+        source_types,
+        source_interner,
+        source_resolver,
+        source_interface.identity.as_ref(),
+        &source_exports,
+        &HashSet::new(),
+        target,
+        &HashMap::new(),
+    )?;
+    let empty_def_remap = HashMap::new();
+    let empty_source_names = HashMap::new();
+    let empty_shared_nominals = HashMap::new();
+    let param_symbols =
+        super::intern_param_symbols(source_types, source_interner, &mut target.interner);
+    let record_field_symbols =
+        super::intern_record_field_symbols(source_types, source_interner, &mut target.interner);
+    let nominal = NominalImportContext {
+        nominal_map: &nominal_map,
+        def_remap: &empty_def_remap,
+        source_names: &empty_source_names,
+        shared_nominals: &empty_shared_nominals,
+        param_symbols: &param_symbols,
+        record_field_symbols: &record_field_symbols,
+    };
+    let konst = HirConst {
+        name: remap_symbol(member.konst.name, source_interner, &mut target.interner),
+        ty: member.konst.ty.map(|ty| {
+            import_semantic_type_with_nominal(
+                source_types,
+                &mut target.types,
+                ty,
+                &mut imported,
+                Some(&nominal),
+            )
+        }),
+        value: transplant_expr(
+            &member.konst.value,
+            source_interner,
+            source_types,
+            &mut target.interner,
+            &mut target.types,
+            &mut imported,
+            Some(&nominal),
+            const_path_rewrites,
+        )?,
+        mutable: member.konst.mutable,
+        is_await: member.konst.is_await,
+        // The authored form belongs to the source module's re-emission only.
+        statica: member
+            .konst
+            .statica
+            .as_ref()
+            .map(|statica| radix_module::hir::HirStatic {
+                authored: None,
+                size_decl: statica.size_decl,
+            }),
+    };
+    Ok(HirItem {
+        annotations: Vec::new(),
+        // Only the synthesized item's identity is new. Nested initializer expression IDs remain
+        // copied from the source; this transplant does not allocate a fresh HIR subtree.
+        id: HirId(member.synthetic.0),
+        def_id: member.synthetic,
+        kind: HirItemKind::Constant(konst),
+        span: member.konst.value.span,
+    })
+}
+
+/// Re-intern one genuine source text symbol in the target table.
+///
+/// The optional-symbol adapter is always given `Some`, so its fallback does not admit synthetic
+/// tokens outside the source string table. Every caller must supply a resolvable text handle.
+///
+/// # Panics
+///
+/// Panics through `Interner::resolve` when `symbol` is outside `source`.
+pub(super) fn remap_symbol(symbol: Symbol, source: &Interner, target: &mut Interner) -> Symbol {
+    remap_optional_symbol(Some(symbol), source, target).unwrap_or(symbol)
+}
+
+/// Re-intern literal payload text (string, ascii, byte and regex contents, templates, string
+/// keys) byte for byte. Payloads are data, not identifiers, so they skip the NFKC normalization
+/// identifier interning applies (`…` would become `...`).
+///
+/// # Panics
+///
+/// Panics through `Interner::resolve` when `symbol` is outside `source`.
+fn remap_payload_symbol(symbol: Symbol, source: &Interner, target: &mut Interner) -> Symbol {
+    target.intern_raw(source.resolve(symbol))
+}
+
+/// Copy an admitted initializer/default expression into a caller's symbol and type arenas.
+///
+/// Preserve expression IDs and spans, import optional expression types, and recursively carry
+/// literals, arithmetic, collection/formatting forms, type ascriptions, and unrouted conversions.
+/// `const_path_rewrites` admits only paths to linked constants; calls, field accesses, struct
+/// literals, and other unhandled shapes return an error rather than retaining foreign definitions.
+/// `nominal == None` supplies no nominal-import context; `imported` memoizes type imports across
+/// this transplant. Neither parameter makes arbitrary cross-analysis expressions safe.
+///
+/// # Errors
+///
+/// Returns a message for an unsupported expression, an unlinked path, or a routed conversion.
+/// The destination arenas may have grown before the error; no rollback or HIR-ID allocation is
+/// performed here.
+fn transplant_expr(
+    expr: &HirExpression,
+    source_interner: &Interner,
+    source_types: &TypeTable,
+    entry_interner: &mut Interner,
+    entry_types: &mut TypeTable,
+    imported: &mut HashMap<TypeId, TypeId>,
+    nominal: Option<&NominalImportContext<'_>>,
+    const_path_rewrites: &HashMap<DefId, DefId>,
+) -> Result<HirExpression, String> {
+    let ty = expr.ty.map(|ty| {
+        import_semantic_type_with_nominal(source_types, entry_types, ty, imported, nominal)
+    });
+    let kind = match &expr.kind {
+        HirExpressionKind::Literal(literal) => {
+            HirExpressionKind::Literal(transplant_literal(literal, source_interner, entry_interner))
+        }
+        HirExpressionKind::Vacua => HirExpressionKind::Vacua,
+        HirExpressionKind::Binary(op, lhs, rhs) => HirExpressionKind::Binary(
+            *op,
+            Box::new(transplant_expr(
+                lhs,
+                source_interner,
+                source_types,
+                entry_interner,
+                entry_types,
+                imported,
+                nominal,
+                const_path_rewrites,
+            )?),
+            Box::new(transplant_expr(
+                rhs,
+                source_interner,
+                source_types,
+                entry_interner,
+                entry_types,
+                imported,
+                nominal,
+                const_path_rewrites,
+            )?),
+        ),
+        HirExpressionKind::Unary(op, inner) => HirExpressionKind::Unary(
+            *op,
+            Box::new(transplant_expr(
+                inner,
+                source_interner,
+                source_types,
+                entry_interner,
+                entry_types,
+                imported,
+                nominal,
+                const_path_rewrites,
+            )?),
+        ),
+        HirExpressionKind::Array(elements) => {
+            let mut transplanted = Vec::with_capacity(elements.len());
+            for element in elements {
+                transplanted.push(match element {
+                    radix_module::hir::HirArrayElement::Expr(element) => {
+                        radix_module::hir::HirArrayElement::Expr(transplant_expr(
+                            element,
+                            source_interner,
+                            source_types,
+                            entry_interner,
+                            entry_types,
+                            imported,
+                            nominal,
+                            const_path_rewrites,
+                        )?)
+                    }
+                    radix_module::hir::HirArrayElement::Spread(element) => {
+                        radix_module::hir::HirArrayElement::Spread(transplant_expr(
+                            element,
+                            source_interner,
+                            source_types,
+                            entry_interner,
+                            entry_types,
+                            imported,
+                            nominal,
+                            const_path_rewrites,
+                        )?)
+                    }
+                    radix_module::hir::HirArrayElement::Infer(span) => {
+                        radix_module::hir::HirArrayElement::Infer(*span)
+                    }
+                });
+            }
+            HirExpressionKind::Array(transplanted)
+        }
+        HirExpressionKind::Tuple(items, type_args) => {
+            let mut transplanted = Vec::with_capacity(items.len());
+            for item in items {
+                transplanted.push(transplant_expr(
+                    item,
+                    source_interner,
+                    source_types,
+                    entry_interner,
+                    entry_types,
+                    imported,
+                    nominal,
+                    const_path_rewrites,
+                )?);
+            }
+            let type_args = type_args.as_ref().map(|args| {
+                args.iter()
+                    .map(|ty| {
+                        import_semantic_type_with_nominal(
+                            source_types,
+                            entry_types,
+                            *ty,
+                            imported,
+                            nominal,
+                        )
+                    })
+                    .collect()
+            });
+            HirExpressionKind::Tuple(transplanted, type_args)
+        }
+        HirExpressionKind::Scriptum(template, items) => {
+            let mut transplanted = Vec::with_capacity(items.len());
+            for item in items {
+                transplanted.push(transplant_expr(
+                    item,
+                    source_interner,
+                    source_types,
+                    entry_interner,
+                    entry_types,
+                    imported,
+                    nominal,
+                    const_path_rewrites,
+                )?);
+            }
+            HirExpressionKind::Scriptum(
+                remap_payload_symbol(*template, source_interner, entry_interner),
+                transplanted,
+            )
+        }
+        HirExpressionKind::Scribe(kind, items) => {
+            let mut transplanted = Vec::with_capacity(items.len());
+            for item in items {
+                transplanted.push(transplant_expr(
+                    item,
+                    source_interner,
+                    source_types,
+                    entry_interner,
+                    entry_types,
+                    imported,
+                    nominal,
+                    const_path_rewrites,
+                )?);
+            }
+            HirExpressionKind::Scribe(*kind, transplanted)
+        }
+        // Static type ascription (`∷`): the source expression and the target
+        // type both travel. Const data members across library boundaries use
+        // this shape for typed literals (`sit f32 GELU_ALPHA ← (0.79… ∷
+        // f32)`), so the transplant must carry it through the entry's
+        // top-level-const seam instead of failing closed.
+        HirExpressionKind::Verte {
+            source,
+            target,
+            entries,
+        } => {
+            let source = Box::new(transplant_expr(
+                source,
+                source_interner,
+                source_types,
+                entry_interner,
+                entry_types,
+                imported,
+                nominal,
+                const_path_rewrites,
+            )?);
+            let target = import_semantic_type_with_nominal(
+                source_types,
+                entry_types,
+                *target,
+                imported,
+                nominal,
+            );
+            let entries = match entries {
+                Some(fields) => {
+                    let mut transplanted = Vec::with_capacity(fields.len());
+                    for field in fields {
+                        let key = match &field.key {
+                            radix_module::hir::HirObjectKey::Ident(symbol) => {
+                                radix_module::hir::HirObjectKey::Ident(remap_symbol(
+                                    *symbol,
+                                    source_interner,
+                                    entry_interner,
+                                ))
+                            }
+                            radix_module::hir::HirObjectKey::String(symbol) => {
+                                radix_module::hir::HirObjectKey::String(remap_payload_symbol(
+                                    *symbol,
+                                    source_interner,
+                                    entry_interner,
+                                ))
+                            }
+                            radix_module::hir::HirObjectKey::Computed(expr) => {
+                                radix_module::hir::HirObjectKey::Computed(transplant_expr(
+                                    expr,
+                                    source_interner,
+                                    source_types,
+                                    entry_interner,
+                                    entry_types,
+                                    imported,
+                                    nominal,
+                                    const_path_rewrites,
+                                )?)
+                            }
+                            radix_module::hir::HirObjectKey::Spread(expr) => {
+                                radix_module::hir::HirObjectKey::Spread(transplant_expr(
+                                    expr,
+                                    source_interner,
+                                    source_types,
+                                    entry_interner,
+                                    entry_types,
+                                    imported,
+                                    nominal,
+                                    const_path_rewrites,
+                                )?)
+                            }
+                        };
+                        let value = field
+                            .value
+                            .as_ref()
+                            .map(|value| {
+                                transplant_expr(
+                                    value,
+                                    source_interner,
+                                    source_types,
+                                    entry_interner,
+                                    entry_types,
+                                    imported,
+                                    nominal,
+                                    const_path_rewrites,
+                                )
+                            })
+                            .transpose()?;
+                        transplanted.push(HirObjectField { key, value });
+                    }
+                    Some(transplanted)
+                }
+                None => None,
+            };
+            HirExpressionKind::Verte {
+                source,
+                target,
+                entries,
+            }
+        }
+        // Runtime conversion (`↦ target`): module-level collection consts
+        // convert their literal at initialization (for example, an array to a set).
+        // The source expression, the conversion target
+        // (type or clamp range), the codegen hint symbols, and the optional
+        // inline recovery all travel; cross-analysis definitions inside them
+        // still fail closed through the recursive transplant below.
+        HirExpressionKind::Conversio {
+            route,
+            source,
+            target,
+            params,
+            recovery,
+            implicit,
+        } => {
+            // A routed conversion (ordo row, registered `@ conversio`)
+            // names definitions of the source analysis; fail closed rather
+            // than transplant them unmapped.
+            if route.is_some() {
+                return Err(
+                    "package MIR cannot transplant a const data member initializer with an ordo or registered conversio row"
+                        .to_string(),
+                );
+            }
+            let source = Box::new(transplant_expr(
+                source,
+                source_interner,
+                source_types,
+                entry_interner,
+                entry_types,
+                imported,
+                nominal,
+                const_path_rewrites,
+            )?);
+            let target = match target {
+                radix_module::hir::HirConversioTarget::Type(ty) => {
+                    radix_module::hir::HirConversioTarget::Type(import_semantic_type_with_nominal(
+                        source_types,
+                        entry_types,
+                        *ty,
+                        imported,
+                        nominal,
+                    ))
+                }
+                radix_module::hir::HirConversioTarget::Intervallum(range) => {
+                    radix_module::hir::HirConversioTarget::Intervallum(Box::new(transplant_expr(
+                        range,
+                        source_interner,
+                        source_types,
+                        entry_interner,
+                        entry_types,
+                        imported,
+                        nominal,
+                        const_path_rewrites,
+                    )?))
+                }
+            };
+            let params = params
+                .iter()
+                .map(|param| remap_symbol(*param, source_interner, entry_interner))
+                .collect();
+            let recovery = match recovery {
+                Some(recovery) => Some(Box::new(transplant_expr(
+                    recovery,
+                    source_interner,
+                    source_types,
+                    entry_interner,
+                    entry_types,
+                    imported,
+                    nominal,
+                    const_path_rewrites,
+                )?)),
+                None => None,
+            };
+            let implicit = implicit
+                .clone()
+                .map(|site| radix_module::hir::HirStoreSite {
+                    slot: site
+                        .slot
+                        .map(|slot| remap_symbol(slot, source_interner, entry_interner)),
+                    ..site
+                });
+            HirExpressionKind::Conversio {
+                route: None,
+                source,
+                target,
+                params,
+                recovery,
+                implicit,
+            }
+        }
+        // Const-to-const reference: the initializer names another linked
+        // const data member of the same source unit. Rewriting to its synthetic def
+        // id materializes the reference through the entry's top-level-const
+        // seam, exactly like the entry's own rewritten member references.
+        // Paths without a linked const target — functions, non-linked
+        // definitions, anything else the source analysis resolves — fail
+        // closed below.
+        HirExpressionKind::Path(def_id) => match const_path_rewrites.get(def_id) {
+            Some(synthetic) => HirExpressionKind::Path(*synthetic),
+            None => {
+                return Err(
+                    "package MIR cannot transplant const data member initializer Path reference without a linked const data member target"
+                        .to_string(),
+                );
+            }
+        },
+        _ => {
+            return Err(
+                "package MIR cannot transplant const data member initializer with unsupported expression shape"
+                    .to_string(),
+            );
+        }
+    };
+    Ok(HirExpression {
+        id: expr.id,
+        kind,
+        ty,
+        span: expr.span,
+    })
+}
+
+/// Copy literal payloads, re-interning every text-backed component in the caller.
+///
+/// Owned integer/JSON payloads are cloned and scalar payloads are copied. Decimal digit text
+/// must travel independently of its approximate floating value.
+fn transplant_literal(
+    literal: &HirLiteral,
+    source_interner: &Interner,
+    entry_interner: &mut Interner,
+) -> HirLiteral {
+    match literal {
+        HirLiteral::String(symbol) => HirLiteral::String(remap_payload_symbol(
+            *symbol,
+            source_interner,
+            entry_interner,
+        )),
+        HirLiteral::Ascii(symbol) => HirLiteral::Ascii(remap_payload_symbol(
+            *symbol,
+            source_interner,
+            entry_interner,
+        )),
+        HirLiteral::Octeti(symbol) => HirLiteral::Octeti(remap_payload_symbol(
+            *symbol,
+            source_interner,
+            entry_interner,
+        )),
+        HirLiteral::Regex(pattern, flags) => HirLiteral::Regex(
+            remap_payload_symbol(*pattern, source_interner, entry_interner),
+            flags
+                .as_ref()
+                .map(|flags| remap_payload_symbol(*flags, source_interner, entry_interner)),
+        ),
+        HirLiteral::Int(value) => HirLiteral::Int(*value),
+        // Canonical integer digits are owned text, not an interner symbol.
+        HirLiteral::BigInt(digits) => HirLiteral::BigInt(digits.clone()),
+        // Plain floating payloads copy directly. The FloatText case must also re-intern its
+        // decimal digits so lowering can derive the exact scaled carrier, not only an f64.
+        HirLiteral::Float(value) => HirLiteral::Float(*value),
+        HirLiteral::FloatText { value, text } => HirLiteral::FloatText {
+            value: *value,
+            text: remap_symbol(*text, source_interner, entry_interner),
+        },
+        HirLiteral::JsonValor(value) => HirLiteral::JsonValor(value.clone()),
+        HirLiteral::Bool(value) => HirLiteral::Bool(*value),
+        HirLiteral::Nil => HirLiteral::Nil,
+    }
+}
+
+#[cfg(test)]
+#[path = "lower_package_test.rs"]
+mod tests;
