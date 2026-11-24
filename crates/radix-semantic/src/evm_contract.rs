@@ -50,7 +50,7 @@ fn error(span: Span, issue: &str, reason: &str) -> SemanticError {
 
 /// A valid form the experimental EVM contract profile does not admit yet.
 fn not_yet(span: Span, reason: &str) -> SemanticError {
-    error(span, "evm_contract_unsupported", reason)
+    error(span, "evm_contract_unsupported_not_yet", reason)
 }
 
 /// Check marker placement and EVM payload on the top-level statements of a parsed program.
@@ -194,7 +194,7 @@ pub fn selected<'a>(hir: &'a HirModule, interner: &Interner) -> Option<&'a HirIt
 /// the selected class. They recognize direct struct constructors and `Verte` expressions with
 /// entries and a direct nominal target. They do not perform alias expansion or call-graph analysis.
 ///
-/// Returns `AnnotationInvalid` diagnostics with issue `evm_contract_unsupported` and named reasons.
+/// Returns `AnnotationInvalid` diagnostics with issue `evm_contract_unsupported_not_yet` and named reasons.
 /// Empty results prove only these profile checks, not ABI compatibility, receiver validity, or
 /// method-body lowering. Class-level refusals use the selected item's span, signature refusals
 /// use method spans, and construction refusals use expression spans. Refusals accumulate rather
@@ -334,3 +334,7 @@ fn scalar(types: &TypeTable, ty: TypeId) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+#[path = "evm_contract_not_yet_test.rs"]
+mod not_yet_test;

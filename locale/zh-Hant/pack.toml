@@ -4829,6 +4829,10 @@ help = '在一個類型上寫 `@ contract { target = "evm" }`'
 message = "不支援的實驗性 EVM 契約形狀：{reason}"
 help = "使用一個無欄位的類型，帶純量方法與明確的公開條目"
 
+[diagnostics.SEM018.issues.evm_contract_unsupported_not_yet]
+message = "不支援的實驗性 EVM 契約形狀：{reason}"
+help = "使用一個無欄位的類型，帶純量方法與明確的公開條目"
+
 [diagnostics.PKG001.issues.contract_target_mismatch]
 message = "契約需要目標 `{required}`，但選定的目標是 `{target}`"
 help = "選擇契約要求的執行目標；原始碼格式化與 HIR 序列化會保留該標註"

@@ -113,23 +113,23 @@ fn unsupported_contract_profile_shapes_are_named() {
         ),
         ("fn empty() → void", "fn empty<T>() → void", "generic_method"),
     ] {
-        refuses(&CONTRACT.replace(from, to), "evm_contract_unsupported", reason);
+        refuses(&CONTRACT.replace(from, to), "evm_contract_unsupported_not_yet", reason);
     }
     refuses(
         &CONTRACT.replace("    @ public\n", ""),
-        "evm_contract_unsupported",
+        "evm_contract_unsupported_not_yet",
         "no_public_entries",
     );
     refuses(
         &format!("{CONTRACT}\nfn construct() → int {{\n let Arithmetic value ← Arithmetic {{ }}\n return 0\n}}"),
-        "evm_contract_unsupported",
+        "evm_contract_unsupported_not_yet",
         "construction",
     );
     refuses(
         &format!(
             "{CONTRACT}\n@ contract {{ target = \"evm\" }}\nclass Another {{ @ public\nfn f() → int {{ return 1 }} }}"
         ),
-        "evm_contract_unsupported",
+        "evm_contract_unsupported_not_yet",
         "multiple_contracts",
     );
 }

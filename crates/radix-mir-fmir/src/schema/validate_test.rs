@@ -554,3 +554,25 @@ fn wire_buffer_version_shape_round_trips_json() {
     assert_eq!(reloaded.element_ty, "f32", "dtype survives the wire");
     assert_eq!(reloaded.element_count, 16);
 }
+
+/// Table guard: the validate not-yet detail ends in `_not_yet` (the rendered
+/// `detail` fact of the wire-program diagnostic), while a broken-rule detail
+/// keeps its own text.
+#[test]
+fn not_yet_details_carry_the_not_yet_suffix() {
+    for (error, suffixed) in [
+        (not_yet("an unimplemented emitter path".to_owned()), true),
+        (wire_invalid("a broken rule".to_owned()), false),
+    ] {
+        let crate::error::FmirImageError::WireProgramInvalid { detail } = error else {
+            panic!("both producers build the wire-program diagnostic");
+        };
+        assert_eq!(detail.ends_with("_not_yet"), suffixed, "{detail}");
+    }
+    let crate::error::FmirImageError::WireProgramInvalid { detail } =
+        not_yet("an unimplemented emitter path".to_owned())
+    else {
+        panic!("not_yet builds the wire-program diagnostic");
+    };
+    assert!(detail.ends_with("_not_yet"), "{detail}");
+}

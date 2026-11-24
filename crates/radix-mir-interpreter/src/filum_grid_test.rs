@@ -655,7 +655,7 @@ fn d64_grid_reduce_dispatch_does_not_widen_integer_sums() {
     assert_eq!(error.code, crate::RUNNER_CODE_UNSUPPORTED);
     assert_eq!(
         error.issue,
-        "runner_faberscript_unsupported_intrinsic_filumreduce_grid_sum"
+        "runner_faberscript_unsupported_intrinsic_filumreduce_grid_sum_not_yet"
     );
     assert_eq!(
         error.arg("feature"),

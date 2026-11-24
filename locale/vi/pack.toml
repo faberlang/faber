@@ -4868,6 +4868,10 @@ help = 'viết `@ contract { target = "evm" }` trên một kiểu'
 message = "dạng hợp đồng EVM thử nghiệm không được hỗ trợ: {reason}"
 help = "dùng một kiểu không có trường, với phương thức vô hướng và mục công khai tường minh"
 
+[diagnostics.SEM018.issues.evm_contract_unsupported_not_yet]
+message = "dạng hợp đồng EVM thử nghiệm không được hỗ trợ: {reason}"
+help = "dùng một kiểu không có trường, với phương thức vô hướng và mục công khai tường minh"
+
 [diagnostics.PKG001.issues.contract_target_mismatch]
 message = "hợp đồng cần đích `{required}`, nhưng đích đã chọn là `{target}`"
 help = "chọn đích thực thi mà hợp đồng yêu cầu; định dạng nguồn và tuần tự hóa HIR giữ lại chú thích"

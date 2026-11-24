@@ -4872,6 +4872,10 @@ help = 'اكتب `@ contract { target = "evm" }` على صنف واحد'
 message = "صيغة عقد EVM التجريبية غير مدعومة: {reason}"
 help = "استخدم صنفًا واحدًا بدون حقول مع دوال عددية ومداخل عامة صريحة"
 
+[diagnostics.SEM018.issues.evm_contract_unsupported_not_yet]
+message = "صيغة عقد EVM التجريبية غير مدعومة: {reason}"
+help = "استخدم صنفًا واحدًا بدون حقول مع دوال عددية ومداخل عامة صريحة"
+
 [diagnostics.PKG001.issues.contract_target_mismatch]
 message = "العقد يتطلب الهدف `{required}`، لكن الهدف المحدد هو `{target}`"
 help = "اختر هدف التنفيذ الذي يتطلبه العقد؛ تنسيق المصدر وتسلسل HIR يحفظان التعليق"

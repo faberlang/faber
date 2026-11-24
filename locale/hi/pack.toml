@@ -4847,6 +4847,10 @@ help = 'एक वर्ग पर `@ contract { target = "evm" }` लिखे�
 message = "असमर्थित प्रयोगात्मक EVM contract आकार: {reason}"
 help = "एक ऐसा वर्ग उपयोग करें जिसमें फ़ील्ड न हों, अदिश विधियाँ हों, और स्पष्ट सार्वजनिक प्रविष्टियाँ हों"
 
+[diagnostics.SEM018.issues.evm_contract_unsupported_not_yet]
+message = "असमर्थित प्रयोगात्मक EVM contract आकार: {reason}"
+help = "एक ऐसा वर्ग उपयोग करें जिसमें फ़ील्ड न हों, अदिश विधियाँ हों, और स्पष्ट सार्वजनिक प्रविष्टियाँ हों"
+
 [diagnostics.PKG001.issues.contract_target_mismatch]
 message = "contract को लक्ष्य `{required}` चाहिए, पर चुना गया लक्ष्य `{target}` है"
 help = "contract का अपेक्षित निष्पादन लक्ष्य चुनें; स्रोत फ़ॉर्मेटिंग और HIR क्रमानुसारण annotation को बनाए रखते हैं"

@@ -4836,6 +4836,10 @@ help = '在一个类上写 `@ contract { target = "evm" }`'
 message = "不支持的实验性 EVM 合约形状：{reason}"
 help = "使用一个无字段的类，带标量方法和显式的公开条目"
 
+[diagnostics.SEM018.issues.evm_contract_unsupported_not_yet]
+message = "不支持的实验性 EVM 合约形状：{reason}"
+help = "使用一个无字段的类，带标量方法和显式的公开条目"
+
 [diagnostics.PKG001.issues.contract_target_mismatch]
 message = "合约需要目标 `{required}`，但选定的目标是 `{target}`"
 help = "选择合约要求的执行目标；源码格式化与 HIR 序列化会保留该标注"

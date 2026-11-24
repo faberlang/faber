@@ -2674,6 +2674,6 @@ fn a_witness_ended_store_declines_by_name_before_reading_its_bounds() {
         .expect_err("the interpreter has no run-time witness check yet");
     assert_eq!(
         error.issue,
-        "runner_faberscript_unsupported_witness_ended_ranged_integer_store"
+        "runner_faberscript_unsupported_witness_ended_ranged_integer_store_not_yet"
     );
 }

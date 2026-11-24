@@ -864,8 +864,12 @@ fn wire_invalid(detail: String) -> crate::error::FmirImageError {
 }
 
 /// A valid feature this crate has not implemented yet.
+///
+/// The detail is a rendered argument of the wire-program diagnostic, so the
+/// `_not_yet` suffix is appended to it: a consumer reading the `detail` fact
+/// can tell the gap from a broken-rule refusal.
 fn not_yet(detail: String) -> crate::error::FmirImageError {
-    wire_invalid(detail)
+    wire_invalid(format!("{detail}_not_yet"))
 }
 
 // ---------------------------------------------------------------------------

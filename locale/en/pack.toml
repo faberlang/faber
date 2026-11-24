@@ -4688,6 +4688,10 @@ help = 'write `@ contract { target = "evm" }` on one class'
 message = "unsupported experimental EVM contract shape: {reason}"
 help = "use one field-free class with scalar methods and explicit public entries"
 
+[diagnostics.SEM018.issues.evm_contract_unsupported_not_yet]
+message = "unsupported experimental EVM contract shape: {reason}"
+help = "use one field-free class with scalar methods and explicit public entries"
+
 [diagnostics.PKG001.issues.contract_target_mismatch]
 message = "contract requires target `{required}`, but the selected target is `{target}`"
 help = "select the contract's required execution target; source formatting and HIR serialization preserve the annotation"

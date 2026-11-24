@@ -291,8 +291,11 @@ pub use radix_codegen_shared::{
 };
 
 /// A valid feature this target has not implemented yet, named by its stable issue.
+///
+/// The issue carries the shared `_not_yet` suffix, once, so a caller passes the
+/// unsuffixed slug.
 pub(crate) fn not_yet(message: impl Into<String>, issue: &'static str) -> CodegenError {
-    CodegenError { message: message.into(), args: vec![DiagnosticArg::new("issue", issue)] }
+    CodegenError::not_yet(message, vec![DiagnosticArg::new("issue", issue)])
 }
 #[cfg(feature = "hir-rust")]
 /// Rust leaf representation-planning API; semantic adaptation lives in `rust`.

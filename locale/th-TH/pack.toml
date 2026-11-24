@@ -4847,6 +4847,10 @@ help = 'เขียน `@ contract { target = "evm" }` บนชนิดเด
 message = "รูปแบบ contract EVM เชิงทดลองไม่รองรับ: {reason}"
 help = "ใช้ชนิดเดียวที่ไม่มีฟิลด์ พร้อมเมธอดสเกลาร์และรายการสาธารณะแบบชัดแจ้ง"
 
+[diagnostics.SEM018.issues.evm_contract_unsupported_not_yet]
+message = "รูปแบบ contract EVM เชิงทดลองไม่รองรับ: {reason}"
+help = "ใช้ชนิดเดียวที่ไม่มีฟิลด์ พร้อมเมธอดสเกลาร์และรายการสาธารณะแบบชัดแจ้ง"
+
 [diagnostics.PKG001.issues.contract_target_mismatch]
 message = "contract ต้องการเป้าหมาย `{required}` แต่เป้าหมายที่เลือกคือ `{target}`"
 help = "เลือกเป้าหมายการทำงานที่ contract ต้องการ; การจัดรูปแบบซอร์สและการทำให้เป็นอนุกรมของ HIR รักษา annotation ไว้"

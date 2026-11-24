@@ -4270,6 +4270,10 @@ help = 'scribe `@ contract { target = "evm" }` ante unum genus'
 message = "forma contractus EVM experimentalis non sustinetur: {reason}"
 help = "utere uno genere sine campis cum methodis scalaribus et ingressibus publicis explicitis"
 
+[diagnostics.SEM018.issues.evm_contract_unsupported_not_yet]
+message = "forma contractus EVM experimentalis non sustinetur: {reason}"
+help = "utere uno genere sine campis cum methodis scalaribus et ingressibus publicis explicitis"
+
 [diagnostics.PKG001.issues.contract_target_mismatch]
 message = "contractus destinationem `{required}` requirit; destinatio electa est `{target}`"
 help = "elige destinationem executionis requisitam; formatio fontis et serializatio HIR annotationem servant"
