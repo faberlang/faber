@@ -152,11 +152,10 @@ impl ModuleState<'_> {
                 self.input.types,
                 self.param_type(function.id, index, param.ty),
             )?;
+            // A unit parameter has no carrier: it is erased from the host ABI, exactly as a
+            // unit return is, and callers omit its argument. The local keeps a dummy slot.
             let Some(cl) = rep.cl_type() else {
-                return Err(crate::lower::decline_not_yet!(
-                    "unit_parameter",
-                    "unit parameter"
-                ));
+                continue;
             };
             if pointer_param(self.input.types, function, index) {
                 signature.params.push(AbiParam::new(types::I64));
@@ -1196,18 +1195,16 @@ impl FunctionLower<'_, '_> {
                 types_table,
                 MirType::semantic(param_value_type(types_table, param.ty)),
             )?;
-            let Some(cl) = rep.cl_type() else {
-                return Err(crate::lower::decline_not_yet!(
-                    "unit_parameter",
-                    "unit parameter"
-                ));
-            };
-            let cl = if flags.get(position).copied().unwrap_or(false) {
-                types::I64
-            } else {
-                cl
-            };
-            abi_signature.params.push(AbiParam::new(cl));
+            // Unit parameters are erased from the ABI; their arguments are omitted too. The
+            // full-length `params` list keeps `call_arguments` positions aligned with `args`.
+            if let Some(cl) = rep.cl_type() {
+                let cl = if flags.get(position).copied().unwrap_or(false) {
+                    types::I64
+                } else {
+                    cl
+                };
+                abi_signature.params.push(AbiParam::new(cl));
+            }
             params.push(rep);
         }
         let result = rep_of(types_table, MirType::semantic(signature.ret))?;
@@ -2181,6 +2178,11 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<Vec<(StackSlot, usize, Rep, CopyOut)>> {
         let mut returns = Vec::new();
         for (position, arg) in args.iter().enumerate() {
+            // A unit parameter has no ABI slot, so its argument is never evaluated: a backward
+            // companion's `nil()` residual and a unit-armed trap result cross as nothing.
+            if param_reps.get(position) == Some(&Rep::Unit) {
+                continue;
+            }
             let u64_parameter = callee
                 .and_then(|id| {
                     self.state

@@ -427,12 +427,19 @@ impl FunctionLower<'_, '_> {
         let flags = MemFlagsData::new();
         let arena = self.arena.expect("arena entry parameter");
         self.builder.ins().store(flags, arena, env, 0);
-        for (position, (arg, want)) in args.iter().zip(params).enumerate() {
+        let mut position = 0usize;
+        for (arg, want) in args.iter().zip(params) {
+            // A unit parameter is erased from the generator's signature, so it has no
+            // environment word either: the producer loads only the carried parameters.
+            if want == Rep::Unit {
+                continue;
+            }
             let (value, have) = self.scalar(arg)?;
             let value = self.coerce(value, have, want)?;
             self.builder
                 .ins()
                 .store(flags, value, env, env_offset(position)?);
+            position += 1;
         }
         let body = self.state.producer_body(id)?;
         let reference = self

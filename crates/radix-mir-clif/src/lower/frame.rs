@@ -2,7 +2,7 @@
 //! reachability.
 
 use super::{
-    Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
+    Block, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
     MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirParamMode,
     MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth,
     Primitive, Rep, Slot, Type, call, closure, rep_of, resolve, types, wide::bit_pattern_plan,
@@ -218,24 +218,27 @@ impl FunctionLower<'_, '_> {
         environment: Option<&MirClosureEnvironment>,
     ) -> Lowered<()> {
         let table = self.state.input.types;
-        let mut offset = 1 + usize::from(function.is_generator);
+        let mut cursor = 1 + usize::from(function.is_generator);
         if function.is_generator {
             self.collector = Some(self.builder.block_params(entry)[1]);
         }
         if let Some(environment) = &environment {
-            let value = self.builder.block_params(entry)[offset];
+            let value = self.builder.block_params(entry)[cursor];
             let (variable, _) = self.slot(Slot::Local(environment.environment_local))?;
             self.builder.def_var(variable, value);
-            offset += 1;
+            cursor += 1;
         }
         for (index, param) in function.params.iter().enumerate() {
             let rep = rep_of(table, self.state.param_type(function.id, index, param.ty))?;
-            let value = self.builder.block_params(entry)[index + offset];
+            // A unit parameter is erased from the signature, so it consumes no entry-block
+            // parameter and its dummy slot stays unbound; the cursor follows the layout.
+            let Some(cl) = rep.cl_type() else {
+                continue;
+            };
+            let value = self.builder.block_params(entry)[cursor];
+            cursor += 1;
             let (variable, _) = self.slot(Slot::Local(param.local))?;
             if call::pointer_param(self.state.input.types, function, index) {
-                let cl = rep
-                    .cl_type()
-                    .ok_or_else(|| Decline::new("unit parameter"))?;
                 let address = self.builder.declare_var(types::I64);
                 self.builder.def_var(address, value);
                 let loaded = self.builder.ins().load(cl, MemFlagsData::new(), value, 0);

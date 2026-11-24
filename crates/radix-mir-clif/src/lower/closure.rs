@@ -270,8 +270,8 @@ impl FunctionLower<'_, '_> {
     ///
     /// # Errors
     ///
-    /// Non-function types, unit parameters, unsupported representations, and argument/runtime
-    /// lowering failures decline. Arity and code-pointer signature compatibility are not checked.
+    /// Non-function types, unsupported representations, and argument/runtime lowering failures
+    /// decline. Arity and code-pointer signature compatibility are not checked.
     ///
     /// # Panics
     ///
@@ -294,18 +294,16 @@ impl FunctionLower<'_, '_> {
         let mut wanted = Vec::with_capacity(signature.params.len());
         for (position, param) in signature.params.iter().enumerate() {
             let rep = rep_of(table, MirType::semantic(param_value_type(table, param.ty)))?;
-            let Some(cl) = rep.cl_type() else {
-                return Err(crate::lower::decline_not_yet!(
-                    "unit_parameter",
-                    "unit parameter"
-                ));
-            };
-            let cl = if flags.get(position).copied().unwrap_or(false) {
-                types::I64
-            } else {
-                cl
-            };
-            abi_signature.params.push(AbiParam::new(cl));
+            // A unit parameter is erased from the ABI and its argument is omitted; the
+            // full-length `wanted` list keeps positions aligned with `args`.
+            if let Some(cl) = rep.cl_type() {
+                let cl = if flags.get(position).copied().unwrap_or(false) {
+                    types::I64
+                } else {
+                    cl
+                };
+                abi_signature.params.push(AbiParam::new(cl));
+            }
             wanted.push(rep);
         }
         let result_rep = rep_of(table, MirType::semantic(signature.ret))?;
