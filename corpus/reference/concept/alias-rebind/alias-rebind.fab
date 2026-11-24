@@ -1,0 +1,45 @@
++++ toml
+term = "mutabilitas"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "assignment", "place", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix", "nota_stmt"]
+category = "binding"
+summary = "MU-1: rebinding an alias re-points the name and leaves the aliased owner untouched."
+syntax = "mut BoxProbe b ← a; b.v ← 2; b ← BoxProbe { v = 9 }"
+related = ["fixum", "genus", "lista"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# mutabilitas — rebinding an alias re-points the name (MU-1)
+# =============================================================================
+# An alias and its source are one value until the alias is rebound: `b.v ← 2`
+# is seen through `a`, but `b ← BoxProbe { v = 9 }` re-points `b` alone, so `a`
+# keeps the earlier store and never becomes the rebound value. The list half
+# shows the same for a container: `b.append(2)` reaches `a`, `b ← [9]` does not.
+
+class BoxProbe {
+    mut int v = 0
+}
+
+main {
+    mut BoxProbe a ← BoxProbe { v = 1 }
+    mut BoxProbe b ← a
+    b.v ← 2
+    b ← BoxProbe { v = 9 }
+    b.v ← 10
+    print a.v
+    print b.v
+
+    mut list<int> c ← [1]
+    mut list<int> d ← c
+    d.append(2)
+    d ← [9]
+    print c
+    print d
+}
+
++++ text stdout
+2
+10
+[1, 2]
+[9]
