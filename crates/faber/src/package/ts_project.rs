@@ -8,7 +8,7 @@
 //!
 //! Provider emission separately consults the graph's expanded imports and library resolver,
 //! with a product analysis cache initialized from the caller's config. It emits flat dash-joined
-//! paths and skips three single-segment Norma imports. Provider files live at the generated source
+//! paths and skips two single-segment Norma imports. Provider files live at the generated source
 //! root even when local files are nested; this module does not rewrite the imports in those files.
 //! Both plans trust source identities and path/name conventions; they do not reject destination
 //! collisions or validate containment.
@@ -233,8 +233,8 @@ fn common_unit_root(package: &AnalyzedProgram) -> PathBuf {
 ///
 /// Destinations use `<provider>-<dash-joined-module-path>.ts` at the generated `src/` root; for
 /// example, `norma:console` yields `norma-console.ts`. This plan supplies files, not import
-/// rewriting. Single-segment `norma:math`, `norma:time`, and `norma:json` imports are excluded from
-/// this file plan rather than emitted as provider modules.
+/// rewriting. Single-segment `norma:math` imports are included because the package emission keeps
+/// their namespace imports; `norma:time` and `norma:json` are excluded.
 ///
 /// Uses `config` to initialize the product library cache and each expanded import's package
 /// resolver identity to obtain analyzed state. Deduplicates by provider plus full module path
@@ -262,9 +262,11 @@ pub(crate) fn generate_ts_library_files(
             let segments = &import.module.module_path;
             // This exclusion is keyed by provider and full path, not by the leaf name alone.
             // A similarly named module from another provider still needs its library file.
+            // `norma:math` is carried: its functions are analyzed Faber, not native JS, so a
+            // package build emits the provider module its namespace binding names.
             if package_name == "norma"
                 && segments.len() == 1
-                && matches!(segments[0].as_str(), "math" | "time" | "json")
+                && matches!(segments[0].as_str(), "time" | "json")
             {
                 continue;
             }
