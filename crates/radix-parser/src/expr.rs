@@ -1222,20 +1222,70 @@ impl Parser {
                 .keyword_claim_key(next_sym)
                 .and_then(lookup_keyword_spec)
                 .is_none(),
-            TokenKind::Integer(_)
-            | TokenKind::BigInteger(_)
-            | TokenKind::Float(_)
-            | TokenKind::FloatText { .. }
-            | TokenKind::MathAtom(_)
-            | TokenKind::LParen
-            | TokenKind::RadicalSqrt
-            | TokenKind::RadicalCbrt
-            | TokenKind::RadicalFourth
-            | TokenKind::FloorOpen
-            | TokenKind::CeilOpen => true,
-            _ => false,
+            ref kind => Self::token_starts_operand_only(kind),
         };
         operand_only.then_some(key)
+    }
+
+    /// Whether a token can only begin an operand, not continue an identifier expression.
+    ///
+    /// WHY: tokens that are also binary operators (`-`, `+`) do not establish prefix intent.
+    fn token_starts_operand_only(kind: &TokenKind) -> bool {
+        matches!(
+            kind,
+            TokenKind::Integer(_)
+                | TokenKind::BigInteger(_)
+                | TokenKind::Float(_)
+                | TokenKind::FloatText { .. }
+                | TokenKind::MathAtom(_)
+                | TokenKind::LParen
+                | TokenKind::RadicalSqrt
+                | TokenKind::RadicalCbrt
+                | TokenKind::RadicalFourth
+                | TokenKind::FloorOpen
+                | TokenKind::CeilOpen
+        )
+    }
+
+    /// Whether an identifier is a prefix operand rather than a keyword-owned structure.
+    fn ident_starts_prefix_operand(&self, symbol: Symbol) -> bool {
+        match self.keyword_claim_key(symbol).and_then(lookup_keyword_spec) {
+            Some(spec) => matches!(
+                spec.scope,
+                KeywordScope::Contextual(owners)
+                    if owners.iter().any(|owner| matches!(
+                        owner,
+                        KeywordOwner::Constructor
+                            | KeywordOwner::BuiltinCall
+                            | KeywordOwner::Literal
+                            | KeywordOwner::ExpressionIntroducer
+                    ))
+            ),
+            None => true,
+        }
+    }
+
+    /// Whether a range word in expression-primary position unmistakably starts an implied range.
+    ///
+    /// GRAMMAR: `implied_range` is admitted only in an `itera_clause`; expression position must
+    /// refuse its range-word spelling rather than silently construct a range value.
+    /// EDGE: require whitespace and an operand-only token so calls, indexes and binary operators
+    /// continue to parse as identifier expressions; keyword-owned statement words are not values.
+    fn range_word_starts_implied_range(&self) -> bool {
+        let current = self.peek();
+        if !(self.check_keyword_ident(TokenKind::Ante)
+            || self.check_keyword_ident(TokenKind::Usque))
+        {
+            return false;
+        }
+        let next = self.peek_at(1);
+        if next.span.start <= current.span.end || !self.operand_starts_same_line() {
+            return false;
+        }
+        match next.kind {
+            TokenKind::Ident(symbol) => self.ident_starts_prefix_operand(symbol),
+            ref kind => Self::token_starts_operand_only(kind),
+        }
     }
 
     /// Parse the paired rounding delimiters.
@@ -1386,22 +1436,7 @@ impl Parser {
     /// predicate. The separate same-line guard also protects statement boundaries.
     fn peek_at_one_starts_prefix_operand(&self) -> bool {
         match self.peek_at(1).kind {
-            TokenKind::Ident(sym) => {
-                match self.keyword_claim_key(sym).and_then(lookup_keyword_spec) {
-                    Some(spec) => matches!(
-                        spec.scope,
-                        KeywordScope::Contextual(owners)
-                            if owners.iter().any(|o| matches!(
-                                o,
-                                KeywordOwner::Constructor
-                                    | KeywordOwner::BuiltinCall
-                                    | KeywordOwner::Literal
-                                    | KeywordOwner::ExpressionIntroducer
-                            ))
-                    ),
-                    _ => true,
-                }
-            }
+            TokenKind::Ident(sym) => self.ident_starts_prefix_operand(sym),
             ref kind => Self::can_start_prefix_operand(kind),
         }
     }
@@ -2700,10 +2735,7 @@ impl Parser {
             return Ok(expr);
         }
 
-        if (self.check_keyword_ident(TokenKind::Ante) || self.check_keyword_ident(TokenKind::Usque))
-            && self.operand_starts_same_line()
-            && self.peek_at_one_starts_prefix_operand()
-        {
+        if self.range_word_starts_implied_range() {
             if let TokenKind::Ident(sym) = self.peek().kind {
                 return Err(
                     ParseError::structured(ParseErrorKind::Expected, self.current_span())

@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+term = "range-word-identifiers-en"
+kind = "concept"
+category = "loop"
+grammar = ["functio_decl", "parameter", "itera_stmt", "expression", "call_expr", "member_suffix"]
+summary = "Range words remain identifiers when a call, index or binary operator continues the expression."
+syntax = "exclusive(xs), inclusive - 1, inclusive[0]"
+related = ["exclusive", "inclusive", "range-head-sugar-en"]
+
++++ faber
+fn exclusive(list<int> xs) → int {
+    return xs[0]
+}
+
+fn subtract(int inclusive) → int {
+    return inclusive - 1
+}
+
+main {
+    let list<int> xs ← [7]
+    print exclusive(xs)
+
+    let list<int> inclusive ← [11]
+    print inclusive[0]
+    print subtract(4)
+}
+
++++ text stdout
+7
+11
+3

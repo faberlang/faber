@@ -19,6 +19,9 @@ impl KeywordPack for EnglishRangePack {
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
             "for" => Some("itera"),
+            "fn" => Some("functio"),
+            "main" => Some("incipit"),
+            "return" => Some("redde"),
             "range" => Some("ab"),
             "exclusive" => Some("ante"),
             "inclusive" => Some("usque"),
@@ -128,6 +131,7 @@ fn range_words_refuse_expression_primary_but_remain_identifiers_across_lines() {
     for (source, keyword) in [
         ("hh ∈ inclusive 1024", "inclusive"),
         ("let _ r ← exclusive n", "exclusive"),
+        ("let _ r ← exclusive (n)", "exclusive"),
     ] {
         let result = parse_en(source);
         assert!(
@@ -157,4 +161,27 @@ fn range_words_refuse_expression_primary_but_remain_identifiers_across_lines() {
         result.errors
     );
     assert!(issue(&result, "keyword", "usque"), "{:?}", result.errors);
+}
+
+#[test]
+fn range_words_remain_identifiers_before_calls_indexes_and_binary_operators() {
+    let result = parse_en(
+        r#"
+fn exclusive(list<int> xs) → int { return xs[0] }
+fn subtract(int inclusive) → int {
+    let int d ← exclusive - 1
+    let int tight ← exclusive -1
+    let int e ← inclusive + 1
+    return inclusive - 1
+}
+main {
+    let list<int> xs ← [7]
+    print exclusive(xs)
+    let list<int> inclusive ← [11]
+    print inclusive[0]
+    print subtract(4)
+}
+"#,
+    );
+    assert!(result.success(), "{:?}", result.errors);
 }
