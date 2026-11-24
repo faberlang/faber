@@ -126,11 +126,9 @@ pub enum CollectionKernelPlan {
     /// - `nested_workgroup`: lane width of a `thread` reduce nested in the lane region's body.
     ///   `Some` replaces the one-thread-per-element launch with the nested contract: one
     ///   workgroup per outer-coordinate element of that same source shape, whose lanes stride
-    ///   the reduction's inner extent in chunks of the width. The nested node owns no second
-    ///   stage, launch split, or `Lane` parameter of its own, so the recipe stays in the
-    ///   `LaneGrid` family. The KIR lane consumer currently refuses nested plans until the
-    ///   element-only reduction emitter has operator and oracle coverage; grouped and term-body
-    ///   forms are also refused. It must never retain the ordinary one-thread-per-element launch.
+    ///   the reduction's inner extent in chunks of the width. Element-only, ungrouped sites
+    ///   lower in one cooperative stage with per-site partial arrays, a GPU barrier, and a
+    ///   defined-width fold. Grouped or termed forms and plans without a nested site are refused.
     LaneGrid {
         source_resource: usize,
         rank: u8,
