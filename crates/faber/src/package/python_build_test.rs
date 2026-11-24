@@ -748,6 +748,74 @@ main {
     );
 }
 
+/// A trap raised by a sibling uses the shared `FaberTrap` identity and is
+/// reported by the entry's exit handler rather than escaping as a traceback.
+#[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
+fn python_package_reports_a_trap_raised_in_a_sibling() {
+    let dir = test_temp_dir("python-cross-module-trap");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-cross-trap"
+version = "0.1.0"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join("src/lib.fab"),
+        r#"
+module libo
+
+@ public
+fn risk() {
+    panic "sibling trap"
+}
+"#,
+    )
+    .expect("sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./lib"
+
+main {
+    do {
+        libo.risk()
+    }
+    catch err {
+        print "caught"
+    }
+}
+"#,
+    )
+    .expect("entry");
+
+    let (entry, module_root) = build(&dir);
+    assert!(module_root.join("_faber_error.py").is_file());
+    let run = Command::new("python3")
+        .arg(&entry)
+        .output()
+        .expect("run python3");
+    assert_eq!(
+        run.status.code(),
+        Some(70),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stderr),
+        "abort: sibling trap\n"
+    );
+}
+
 /// One `FaberError` identity crosses modules: a failure raised in a sibling
 /// is caught by the entry's handler, because every unit imports the class
 /// from the shared `_faber_error` module instead of defining its own.
@@ -809,7 +877,7 @@ main {
     );
     let entry_code = fs::read_to_string(&entry).expect("entry code");
     assert!(
-        entry_code.contains("from _faber_error import FaberError"),
+        entry_code.contains("from _faber_error import FaberError, FaberTrap, _faber_abort_class"),
         "the entry must import the shared class:\n{entry_code}"
     );
     assert!(

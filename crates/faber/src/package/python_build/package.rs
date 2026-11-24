@@ -25,8 +25,8 @@ use std::path::Path;
 
 use radix::module::codegen::Codegen as _;
 use radix::module::codegen::python::{
-    FailableFacts, PythonCodegen, SHARED_ERROR_FILE, SHARED_ERROR_MODULE, SHARED_ERROR_SOURCE,
-    package_module_file, python_module_spelling, sanitize_python_identifier,
+    FailableFacts, PythonCodegen, SHARED_ERROR_FILE, SHARED_ERROR_MODULE, package_module_file,
+    python_module_spelling, sanitize_python_identifier,
 };
 use radix::module::diagnostics::{Diagnostic, DiagnosticPhase};
 use radix::module::driver::AnalyzedModule;
@@ -157,7 +157,10 @@ pub(crate) fn generate_package_python_emission(
     if let Some((_, file)) = shared_error
         && needs_shared_error
     {
-        sibling_files.insert(0, (file, SHARED_ERROR_SOURCE.to_owned()));
+        sibling_files.insert(
+            0,
+            (file, radix::module::codegen::python::shared_error_source()),
+        );
     }
 
     PackageModuleEmission {
