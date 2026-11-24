@@ -1336,3 +1336,80 @@ main {
             .collect::<Vec<_>>()
     );
 }
+
+/// A sibling unit with no entry and no panic or assert still imports
+/// `_faber_conv_trap` when its bodies wrap a conversion: generated code names
+/// the helper even when no trap surface names the shared module, so a missing
+/// import is a `NameError` at the first call.
+#[test]
+#[ignore = "toolchain test: spawns python3; run with scripta/toolchain-tests"]
+fn python_package_unit_with_conversions_imports_the_conv_trap_helper() {
+    let dir = test_temp_dir("python-conv-trap-package");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "python-conv-trap"
+version = "0.1.0"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join("src/numerus.fab"),
+        r#"
+module numerus
+
+@ public
+fn parse(string s) → int {
+    do {
+        return s ↦ int
+    } catch err {
+        return 0
+    }
+}
+"#,
+    )
+    .expect("sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        r#"
+import from "./numerus"
+
+main async {
+    print numerus.parse("42")
+}
+"#,
+    )
+    .expect("entry");
+
+    let (entry, module_root) = build(&dir);
+    let sibling_code = fs::read_to_string(module_root.join("numerus.py")).expect("sibling code");
+    assert!(
+        sibling_code.contains("from _faber_error import"),
+        "the sibling imports through the shared module:\n{sibling_code}"
+    );
+    assert!(
+        sibling_code.contains("_faber_conv_trap"),
+        "the sibling must import the conv trap helper:\n{sibling_code}"
+    );
+    let run = Command::new("python3")
+        .arg(&entry)
+        .output()
+        .expect("run python3");
+    assert!(
+        run.status.success(),
+        "python3 failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "42\n",
+        "package run mismatch: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
