@@ -1141,7 +1141,7 @@ fn run_case(
 /// config discovers no `locale/` root; without the embedded packs every case
 /// declaring a frontmatter locale stops at `LOCALE003:no_root`. Use the same
 /// base the emit command uses for those cases.
-fn corpus_locale_base() -> radix::module::driver::Config {
+pub(super) fn corpus_locale_base() -> radix::module::driver::Config {
     crate::commands::emit::emit_locale_base()
 }
 
