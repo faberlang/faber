@@ -168,6 +168,23 @@ fn typescript_names_server_route_refusals_and_admits_client_routes() {
     let routes = routes_of(&module, &interner);
     reject_unsupported_leaf(&routes, Target::HirTypeScript)
         .expect("the TCP client family is implemented");
+
+    // WebSocket client routes are declared only with worker-backed handlers; accept remains a
+    // named server-route refusal above.
+    for route in [
+        "websocket:connect",
+        "websocket:connect_open",
+        "websocket:connect_finish",
+        "websocket:send",
+        "websocket:send_bytes",
+        "websocket:receive",
+        "websocket:close",
+    ] {
+        let module = ad_module(&mut interner, route);
+        let routes = routes_of(&module, &interner);
+        reject_unsupported_leaf(&routes, Target::HirTypeScript)
+            .unwrap_or_else(|error| panic!("{route} must be admitted: {error:?}"));
+    }
 }
 
 #[test]
