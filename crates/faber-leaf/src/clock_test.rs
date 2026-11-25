@@ -22,7 +22,7 @@ fn pure_read_classification_covers_exactly_the_three_reads() {
     // Non-clock routes and non-routes are never clock pure reads.
     for route in [
         "solum:lege",
-        "consolum:scribe",
+        "consolum:dic",
         "aleator:sortire",
         "db:open",
         "tempus:nope",

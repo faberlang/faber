@@ -5,11 +5,11 @@ locale = "en"
 # stdio-write — every write route on norma:console, in call order.
 #
 # Routes:
-#   consolum:scribe — console.write_line    (stdout + newline)
+#   consolum:dic    — console.write_line    (one raw stdout write of msg + "\n")
 #   consolum:dic    — console.write_partial (stdout, no newline)
 #   consolum:funde  — console.write_bytes   (raw bytes to stdout)
-#   consolum:mone   — console.warn_line     (stderr + newline)
-#   consolum:vide   — console.debug_line    (stderr + newline)
+#   consolum:mone   — console.warn_line     (one raw stderr write of msg + "\n")
+#   consolum:mone   — console.debug_line    (one raw stderr write of msg + "\n")
 
 import from "norma:console"
 

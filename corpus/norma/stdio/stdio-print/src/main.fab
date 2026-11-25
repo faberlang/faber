@@ -5,7 +5,7 @@ locale = "en"
 # stdio-print — the imported `print` convenience member of norma:console.
 #
 # Route:
-#   consolum:scribe — console.print (stdout + newline), the write_line route
+#   consolum:dic — console.print (one raw stdout write of msg + "\n")
 
 import from "norma:console" let { print }
 

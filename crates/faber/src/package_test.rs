@@ -4979,10 +4979,17 @@ main {
 /// regression that lowered a sink through `format!` would still fail here.
 #[cfg(feature = "hir-rust")]
 fn assert_format_macro_only_in_expected_sites(code: &str) {
+    // The line sinks append the newline themselves, so `msg + "\n"` lowers
+    // to the simple two-part concatenation. Any other formatting inside an
+    // output sink is a regression.
+    let newline_append =
+        |line: &str| line.contains("format!(\"{}{}\",") && line.contains("\"\\n\")");
     for line in code.lines().filter(|line| line.contains("format!(")) {
         assert!(
-            line.contains("write!(f, \"") || line.trim_start().starts_with("return Err(format!("),
-            "format! outside a D2.8 construction-literal Debug impl or a failable throw: {line}"
+            line.contains("write!(f, \"")
+                || line.trim_start().starts_with("return Err(format!(")
+                || newline_append(line),
+            "format! outside a D2.8 construction-literal Debug impl, a failable throw, or a newline append: {line}"
         );
     }
     for member in [
@@ -4997,11 +5004,12 @@ fn assert_format_macro_only_in_expected_sites(code: &str) {
             .unwrap_or_else(|| panic!("expected generated sink fn {member}"));
         let body = &code[start..];
         let end = body.find("\n    }\n").unwrap_or(body.len());
-        assert!(
-            !body[..end].contains("format!("),
-            "output sink {member} lowered through format!:\n{}",
-            &body[..end]
-        );
+        for line in body[..end].lines().filter(|line| line.contains("format!(")) {
+            assert!(
+                newline_append(line),
+                "output sink {member} lowered through format!: {line}"
+            );
+        }
     }
 }
 
@@ -5055,16 +5063,17 @@ main {
             output.code
         );
     }
-    for route in [
-        "consolum:dic",
-        "consolum:funde",
-        "consolum:scribe",
-        "consolum:mone",
-        "consolum:vide",
-    ] {
+    for route in ["consolum:dic", "consolum:funde", "consolum:mone"] {
         assert!(
             output.code.contains(route),
             "expected consolum provider route {route}:\n{}",
+            output.code
+        );
+    }
+    for route in ["consolum:scribe", "consolum:vide"] {
+        assert!(
+            !output.code.contains(route),
+            "retired consolum provider route {route} must be absent:\n{}",
             output.code
         );
     }
@@ -5125,16 +5134,17 @@ incipit {
             output.code
         );
     }
-    for route in [
-        "consolum:dic",
-        "consolum:funde",
-        "consolum:scribe",
-        "consolum:mone",
-        "consolum:vide",
-    ] {
+    for route in ["consolum:dic", "consolum:funde", "consolum:mone"] {
         assert!(
             output.code.contains(route),
             "expected la-surface consolum provider route {route}:\n{}",
+            output.code
+        );
+    }
+    for route in ["consolum:scribe", "consolum:vide"] {
+        assert!(
+            !output.code.contains(route),
+            "retired la-surface consolum provider route {route} must be absent:\n{}",
             output.code
         );
     }

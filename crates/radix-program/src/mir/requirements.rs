@@ -228,7 +228,7 @@ pub(super) fn collect_kernel_host_requirements(
             requirements.insert("host:random".to_owned());
         }
         radix_module::kernel::KernelModule::Consolum => match verb {
-            "dic" | "scribe" => {
+            "dic" => {
                 requirements.insert("host:stdout".to_owned());
             }
             "mone" => {

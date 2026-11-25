@@ -4,11 +4,11 @@ locale = "en"
 +++ faber
 # N3 stdio leaf async routes through the Norma console wrappers.
 #
-# Covers consolum:scribet (write_line_async), consolum:dicet
-# (write_partial_async), consolum:monet (warn_line_async), consolum:videbit
-# (debug_line_async), consolum:leget (read_line_async), and consolum:hauriet
-# (read_bytes_async). stdout and stderr are exact goldens; stdin is
-# `one\ntwo\n` so the line read and the byte read see distinct data.
+# Covers consolum:dicet (write_line_async and write_partial_async),
+# consolum:monet (warn_line_async and debug_line_async), consolum:leget
+# (read_line_async), and consolum:hauriet (read_bytes_async). stdout and
+# stderr are exact goldens; stdin is `one\ntwo\n` so the line read and the
+# byte read see distinct data.
 
 import from "norma:console"
 

@@ -1210,7 +1210,7 @@ main args args {{
         &console,
         program(
             "do {\n        say(\"effect\")\n    }\n    catch err {\n        print \"failed\"\n    }",
-            "fn say(string msg) → void ⇥ value {\n    return call 'consolum:scribe' (msg) ↦ void\n}",
+            "fn say(string msg) → void ⇥ value {\n    return call 'consolum:dic' (msg + \"\\n\") ↦ void\n}",
         ),
     )
     .expect("fixture");

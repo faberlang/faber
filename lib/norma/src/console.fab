@@ -9,8 +9,10 @@
 # predicates are sync-only.
 #
 # Contract notes:
-# - Line and warning/debug output includes a newline.
-# - Partial output does not include a newline.
+# - The host routes write text raw: neither `dic`/`dicet` (stdout) nor
+#   `mone`/`monet` (stderr) adds a newline.
+# - Norma owns line endings: `write_line`/`print` and the warning/debug
+#   functions append "\n" and send one raw write.
 
 import from "norma:fault"
 
@@ -99,7 +101,7 @@ fn write_bytes_async(list<b8> data) async → void ⇥ fault.IoFault {
 # Write line to stdout with newline (sync)
 @ public
 fn write_line(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:scribe' (msg) ↦ void
+    return call 'consolum:dic' (msg + "\n") ↦ void
 }
 
 # Convenience spelling of `write_line`: one line to stdout with a newline.
@@ -108,13 +110,13 @@ fn write_line(string msg) → void ⇥ fault.IoFault {
 # `write_line`.
 @ public
 fn print(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:scribe' (msg) ↦ void
+    return call 'consolum:dic' (msg + "\n") ↦ void
 }
 
 # Write line to stdout with newline (async route; Faber blocks)
 @ public
 fn write_line_async(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:scribet' (msg) ↦ void
+    return call 'consolum:dicet' (msg + "\n") ↦ void
 }
 
 # =========================================================================
@@ -144,13 +146,13 @@ fn write_partial_async(string msg) → void ⇥ fault.IoFault {
 # Warn line to stderr with newline (sync)
 @ public
 fn warn_line(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:mone' (msg) ↦ void
+    return call 'consolum:mone' (msg + "\n") ↦ void
 }
 
 # Warn line to stderr with newline (async route; Faber blocks)
 @ public
 fn warn_line_async(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:monet' (msg) ↦ void
+    return call 'consolum:monet' (msg + "\n") ↦ void
 }
 
 # =========================================================================
@@ -162,13 +164,13 @@ fn warn_line_async(string msg) → void ⇥ fault.IoFault {
 # Debug line with newline (sync)
 @ public
 fn debug_line(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:vide' (msg) ↦ void
+    return call 'consolum:mone' (msg + "\n") ↦ void
 }
 
 # Debug line with newline (async route; Faber blocks)
 @ public
 fn debug_line_async(string msg) → void ⇥ fault.IoFault {
-    return call 'consolum:videbit' (msg) ↦ void
+    return call 'consolum:monet' (msg + "\n") ↦ void
 }
 
 # =========================================================================

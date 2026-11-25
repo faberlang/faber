@@ -32,21 +32,17 @@ use std::io::{self, BufRead, IsTerminal, Read, Write};
 /// is not a limit on total input across successive calls.
 pub const MAX_STDIN_READ_BYTES: i64 = 1024 * 1024;
 
-/// The 20 exact route names this leaf serves. Must match the `serve` match arms below.
+/// The 16 exact route names this leaf serves. Must match the `serve` match arms below.
 pub(crate) const ROUTES: &[&str] = &[
     "consolum:hauri",
     "consolum:hauriet",
     "consolum:lege",
     "consolum:leget",
     "consolum:funde",
-    "consolum:scribe",
-    "consolum:scribet",
     "consolum:dic",
     "consolum:dicet",
     "consolum:mone",
     "consolum:monet",
-    "consolum:vide",
-    "consolum:videbit",
     "consolum:audit",
     "consolum:loquitur",
     "consolum:admonet",
@@ -85,8 +81,8 @@ pub fn is_route(route: &str) -> bool {
 /// Async aliases elsewhere in this leaf run the same blocking handlers; these tty operations are
 /// synchronous and do not wait for input.
 ///
-/// Async aliases (`hauriet`, `leget`, `scribet`, `dicet`, `monet`, `videbit`) run the same blocking
-/// handlers and report the canonical route in errors. No read deadline is imposed here.
+/// Async aliases (`hauriet`, `leget`, `dicet`, `monet`) run the same blocking handlers and report
+/// the canonical route in errors. No read deadline is imposed here.
 ///
 /// Successful writes mean the host stream was flushed, not that another process consumed the
 /// bytes. Probe-then-read is two separate calls: callers needing an unambiguous EOF distinction
@@ -105,10 +101,8 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "consolum:hauri" | "consolum:hauriet" => read_bytes(args),
         "consolum:lege" | "consolum:leget" => read_line(args),
         "consolum:funde" => write_bytes(args),
-        "consolum:scribe" | "consolum:scribet" => write_line(args),
         "consolum:dic" | "consolum:dicet" => write_partial(args),
-        "consolum:mone" | "consolum:monet" => warn_line(args),
-        "consolum:vide" | "consolum:videbit" => debug_line(args),
+        "consolum:mone" | "consolum:monet" => warn_stderr(args),
         "consolum:audit" => stdin_is_tty(args),
         "consolum:loquitur" => stdout_is_tty(args),
         "consolum:admonet" => stderr_is_tty(args),
@@ -215,11 +209,10 @@ fn write_stdout(route: &'static str, bytes: &[u8]) -> Result<Reply, LeafError> {
         .map_err(|err| LeafError::from_io(route, "", &err))
 }
 
-/// Write `text` plus one newline to stderr and flush; a partial write is not rolled back.
-fn write_stderr_line(route: &'static str, text: &str) -> Result<Reply, LeafError> {
+/// Write `text` to stderr exactly as given and flush; a partial write is not rolled back.
+fn write_stderr(route: &'static str, text: &str) -> Result<Reply, LeafError> {
     let mut err = io::stderr();
     err.write_all(text.as_bytes())
-        .and_then(|()| err.write_all(b"\n"))
         .and_then(|()| err.flush())
         .map(|()| Reply::Unit)
         .map_err(|io_err| LeafError::from_io(route, "", &io_err))
@@ -306,13 +299,6 @@ fn write_bytes(args: &[Arg]) -> Result<Reply, LeafError> {
     write_stdout(ROUTE, &data)
 }
 
-/// Add exactly one LF to stdout text, even if the supplied text already ends in a newline.
-fn write_line(args: &[Arg]) -> Result<Reply, LeafError> {
-    const ROUTE: &str = "consolum:scribe";
-    let msg = expect_str(ROUTE, args, 0, "msg")?;
-    write_stdout(ROUTE, format!("{msg}\n").as_bytes())
-}
-
 /// Flush stdout text without adding a delimiter.
 fn write_partial(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "consolum:dic";
@@ -320,18 +306,11 @@ fn write_partial(args: &[Arg]) -> Result<Reply, LeafError> {
     write_stdout(ROUTE, msg.as_bytes())
 }
 
-/// Write a plain stderr line for the warning route; no severity prefix is added.
-fn warn_line(args: &[Arg]) -> Result<Reply, LeafError> {
+/// Write stderr text exactly as given for the warning route; no severity prefix or newline is added.
+fn warn_stderr(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "consolum:mone";
     let msg = expect_str(ROUTE, args, 0, "msg")?;
-    write_stderr_line(ROUTE, msg)
-}
-
-/// Share stderr line behavior with warnings; debug output receives no special formatting.
-fn debug_line(args: &[Arg]) -> Result<Reply, LeafError> {
-    const ROUTE: &str = "consolum:vide";
-    let msg = expect_str(ROUTE, args, 0, "msg")?;
-    write_stderr_line(ROUTE, msg)
+    write_stderr(ROUTE, msg)
 }
 
 /// Test stdin independently of the output streams.
