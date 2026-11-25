@@ -37,10 +37,12 @@
 # each) and the en rows added after the last budget update (WARN021 and the
 # WebAssembly tensor-lift rows); en/la carry the refusals, translated packs
 # budget the absent translation.
+# 2026-11-25: +2 each for PARSE022.issues.itera_binder_type_before_name
+# (message + help); en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 815
-hi = 816
-"th-TH" = 816
-vi = 817
-"zh-Hans" = 822
-"zh-Hant" = 824
+ar = 817
+hi = 818
+"th-TH" = 818
+vi = 819
+"zh-Hans" = 824
+"zh-Hant" = 826

@@ -1035,6 +1035,10 @@ help = "add '{block}' or introduce a single statement with '{ergo}'"
 message = "expected '{block}' block or '{ergo}' body"
 help = "add '{block}' or introduce a single statement with '{ergo}'"
 
+[diagnostics.PARSE022.issues.itera_binder_type_before_name]
+message = "post typum ligaminis '{block}' aut '{ergo}' corpus exspectatur"
+help = "conversionem post nomen sit scribe: '{binder} ↦ {type}'"
+
 [diagnostics.PARSE026]
 message = "∴ is only for compact clausurae; use {ergo} for a single-statement body"
 help = "use '{ergo}' for a single-statement body, or wrap the body in braces"

@@ -380,6 +380,24 @@ impl Parser {
                 }
             }
         }
+        // A written type followed by another name (`let f32 j`) parses the type
+        // as the binder and leaves the name where a body must start. Report the
+        // conversion form rather than the generic missing-block diagnostic.
+        if let Some(BindingPattern::Ident(type_ident)) =
+            bindings.last().and_then(|group| group.last())
+            && let TokenKind::Ident(name_sym) = self.peek().kind
+            && !self.check_keyword_ident(TokenKind::Ergo)
+        {
+            return Err(
+                ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
+                    .with_arg("block", "{ ... }")
+                    .with_arg("ergo", self.keyword_surface("ergo"))
+                    .with_arg("issue", "itera_binder_type_before_name")
+                    .with_arg("type", self.interner.resolve(type_ident.name).to_owned())
+                    .with_arg("binder", self.interner.resolve(name_sym).to_owned()),
+            );
+        }
+
         let body = self.parse_ergo_body()?;
         let catch = self.try_parse_cape_stmt()?;
         Ok(StmtKind::Itera(IteraStmt {

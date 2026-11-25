@@ -1,5 +1,7 @@
-use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse_ok_la};
-use crate::{ParseResult, parse};
+use crate::test_support::{
+    ParseExpectation, assert_parse_error_matches_la, parse_ok_la, parse_program_la,
+};
+use crate::{ParseError, ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{BindingPattern, ExprKind, IteraMode, StmtKind};
 
@@ -22,6 +24,7 @@ impl KeywordPack for LoopHeadEnPack {
             "mut" => Some("varia"),
             "at" => Some("apud"),
             "ref" => Some("de"),
+            "exclusive" => Some("ante"),
             _ => None,
         }
     }
@@ -38,6 +41,7 @@ impl KeywordPack for LoopHeadEnPack {
             "varia" => Some("mut"),
             "apud" => Some("at"),
             "de" => Some("ref"),
+            "ante" => Some("exclusive"),
             _ => None,
         }
     }
@@ -652,4 +656,65 @@ fn mixed_mode_head_keeps_outer_to_inner_order() {
     };
     assert!(matches!(stmt.clauses[0].mode, IteraMode::Ab));
     assert!(matches!(stmt.clauses[1].mode, IteraMode::Ex));
+}
+
+fn argument<'a>(error: &'a ParseError, name: &str) -> Option<&'a str> {
+    error
+        .args
+        .iter()
+        .find(|arg| arg.name == name)
+        .map(|arg| arg.value.as_str())
+}
+
+fn assert_binder_type_before_name(result: &ParseResult, type_name: &str, binder: &str) {
+    let error = result
+        .errors
+        .iter()
+        .find(|error| error.kind == ParseErrorKind::BlockAbsent)
+        .unwrap_or_else(|| panic!("expected PARSE022, got {:?}", result.errors));
+    assert_eq!(
+        argument(error, "issue"),
+        Some("itera_binder_type_before_name")
+    );
+    assert_eq!(argument(error, "type"), Some(type_name));
+    assert_eq!(argument(error, "binder"), Some(binder));
+}
+
+#[test]
+fn type_written_before_the_binder_name_reports_the_conversion_form() {
+    let latin = parse_program_la("itera ante 16 sit f32 j { tacet }");
+    assert_binder_type_before_name(&latin, "f32", "j");
+
+    for source in [
+        "for exclusive 16 let f32 j { }",
+        "for exclusive 16 let mut f32 j { }",
+    ] {
+        let result = parse(lex_with_locale_pack(source, &LoopHeadEnPack));
+        assert_binder_type_before_name(&result, "f32", "j");
+    }
+}
+
+#[test]
+fn untyped_binder_heads_do_not_report_the_type_before_name_issue() {
+    let result = parse(lex_with_locale_pack(
+        "for from xs let i and j { }",
+        &LoopHeadEnPack,
+    ));
+    assert!(
+        result.success(),
+        "expected English binder group parse, got {:?}",
+        result.errors
+    );
+
+    for source in [
+        "itera ex xs sit i ergo tacet",
+        "itera ex xs sit i { tacet }",
+    ] {
+        let result = parse_program_la(source);
+        assert!(
+            result.success(),
+            "expected Latin binder parse for {source}, got {:?}",
+            result.errors
+        );
+    }
 }
