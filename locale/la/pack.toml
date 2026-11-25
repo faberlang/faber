@@ -3223,10 +3223,6 @@ help = "muta alterum operandum ad eandem latitudinem saturati per `↦`; integri
 message = "fracta exacta et saturata cum aliis fractis in arithmetica misceri non possunt"
 help = "muta alterum operandum ad eandem cellam fractionis per `↦`; fractum exactum vel saturatum numquam tacite miscetur cum fracto nudo, alia cella, vel alia latitudine"
 
-[diagnostics.SEM011.issues.policy_float_math_not_built]
-message = "methodi mathematici in fractis exactis et saturatis nondum efficiuntur"
-help = "muta cellam ad latitudinem fractionis nudam per `↦`, methodum in ea voca, et retro muta"
-
 [diagnostics.SEM011.issues.numeric_family_crossing_requires_conversio]
 message = "integer, decimal and float operands cannot mix implicitly"
 help = "convert one operand explicitly with `↦`; a written constant may stand beside any number"

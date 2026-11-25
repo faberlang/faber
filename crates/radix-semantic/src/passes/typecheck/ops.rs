@@ -3381,11 +3381,6 @@ pub(super) const SATURATING_WORD_FAMILY_MISMATCH: &str = "saturating_word_family
 ///
 /// Policy-float involvement takes precedence over integer-family mismatch issues.
 pub(super) const POLICY_FLOAT_FAMILY_MISMATCH: &str = "policy_float_family_mismatch";
-/// Diagnostic issue for unsupported math methods on policy-float cells.
-///
-/// Shared with intrinsic admission so missing cell-specific math is rejected
-/// instead of silently using a bare floating-point method.
-pub(super) const POLICY_FLOAT_MATH_NOT_BUILT: &str = "policy_float_math_not_built";
 
 /// Test whether either already-classified operand is a bare `f64` float value.
 fn float_f64_shape(lhs: NumericShape, rhs: NumericShape) -> bool {

@@ -2382,14 +2382,16 @@ impl Validator<'_, '_> {
                 };
                 if !matches!(
                     self.type_kind(receiver_ty),
-                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                    Type::Primitive(Primitive::Fractus)
+                        | Type::SizedNumeric(Primitive::Fractus, _)
+                        | Type::PolicyFloat(_, _)
                 ) {
                     self.error(span, "scalar math receiver is not fractus");
                     return;
                 }
                 self.require_exact(
                     call.return_ty,
-                    receiver_ty,
+                    self.policy_float_scalar_value(receiver_ty),
                     span,
                     "scalar math result type mismatch",
                 );
@@ -2400,7 +2402,9 @@ impl Validator<'_, '_> {
                 };
                 if !matches!(
                     self.type_kind(receiver_ty),
-                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                    Type::Primitive(Primitive::Fractus)
+                        | Type::SizedNumeric(Primitive::Fractus, _)
+                        | Type::PolicyFloat(_, _)
                 ) {
                     self.error(span, "atan2 receiver is not fractus");
                     return;
@@ -2417,7 +2421,7 @@ impl Validator<'_, '_> {
                 }
                 self.require_exact(
                     call.return_ty,
-                    receiver_ty,
+                    self.policy_float_scalar_value(receiver_ty),
                     span,
                     "atan2 result type mismatch",
                 );
@@ -2428,7 +2432,9 @@ impl Validator<'_, '_> {
                 };
                 if !matches!(
                     self.type_kind(receiver_ty),
-                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                    Type::Primitive(Primitive::Fractus)
+                        | Type::SizedNumeric(Primitive::Fractus, _)
+                        | Type::PolicyFloat(_, _)
                 ) {
                     self.error(span, "hypot receiver is not fractus");
                     return;
@@ -2445,7 +2451,7 @@ impl Validator<'_, '_> {
                 }
                 self.require_exact(
                     call.return_ty,
-                    receiver_ty,
+                    self.policy_float_scalar_value(receiver_ty),
                     span,
                     "hypot result type mismatch",
                 );
@@ -2463,6 +2469,7 @@ impl Validator<'_, '_> {
                         self.type_kind(receiver_ty),
                         Type::Primitive(Primitive::Fractus)
                             | Type::SizedNumeric(Primitive::Fractus, _)
+                            | Type::PolicyFloat(_, _)
                     )
                 {
                     self.error(span, "numeric intrinsic receiver is not numerus or fractus");
@@ -2482,7 +2489,7 @@ impl Validator<'_, '_> {
                 }
                 self.require_exact(
                     call.return_ty,
-                    receiver_ty,
+                    self.policy_float_scalar_value(receiver_ty),
                     span,
                     "numeric intrinsic result type mismatch",
                 );
@@ -2517,7 +2524,8 @@ impl Validator<'_, '_> {
                 }
                 let arg_ty = match self.type_kind(receiver_ty) {
                     Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _) => receiver_ty,
+                    | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+                    | Type::PolicyFloat(_, _) => receiver_ty,
                     // Tensors returned above; a list receiver clamps by its
                     // element type.
                     Type::Array(element)
@@ -2531,7 +2539,18 @@ impl Validator<'_, '_> {
                         return;
                     }
                 };
-                if !self
+                let policy_receiver =
+                    matches!(self.type_kind(receiver_ty), Type::PolicyFloat(_, _));
+                if policy_receiver {
+                    // A trapping cell reads as the bare width; the destination
+                    // applies the cell policy at the store.
+                    self.require_exact(
+                        call.return_ty,
+                        self.policy_float_scalar_value(receiver_ty),
+                        span,
+                        "numeric clamp result type mismatch",
+                    );
+                } else if !self
                     .context
                     .types
                     .is_assignable(call.return_ty.semantic_id(), receiver_ty.semantic_id())
@@ -2545,12 +2564,24 @@ impl Validator<'_, '_> {
                 if let Some(arg) = call.args.get(1)
                     && let Some(actual_ty) = self.validate_operand(scope, arg, span)
                 {
-                    self.require_assignable(
-                        actual_ty,
-                        arg_ty,
-                        span,
-                        "numeric clamp argument type mismatch",
-                    );
+                    // A written constant may stand beside a policy cell, as it
+                    // does beside a policy operand of arithmetic.
+                    if policy_receiver {
+                        self.require_assignable_or_fitting_constant(
+                            arg,
+                            actual_ty,
+                            arg_ty,
+                            span,
+                            "numeric clamp argument type mismatch",
+                        );
+                    } else {
+                        self.require_assignable(
+                            actual_ty,
+                            arg_ty,
+                            span,
+                            "numeric clamp argument type mismatch",
+                        );
+                    }
                 }
             }
             MirCollectionOp::Approximate => {
@@ -2626,6 +2657,7 @@ impl Validator<'_, '_> {
                         self.type_kind(receiver_ty),
                         Type::Primitive(Primitive::Fractus)
                             | Type::SizedNumeric(Primitive::Fractus, _)
+                            | Type::PolicyFloat(_, _)
                     )
                 {
                     self.error(span, "numeric rounding receiver is not fractus");
@@ -4424,6 +4456,28 @@ impl Validator<'_, '_> {
                 | Type::WitnessRangedInt { .. }
                 | Type::PolicyFloat(_, _)
         )
+    }
+
+    /// The value carrier a same-as-receiver scalar method yields for a float
+    /// receiver: a trapping policy cell computes at its bare width and the
+    /// destination applies the cell policy at the store; a saturating cell
+    /// keeps its family. Other receivers pass through unchanged.
+    fn policy_float_scalar_value(&self, receiver_ty: MirType) -> MirType {
+        if let Type::PolicyFloat(policy, width) = self.type_kind(receiver_ty)
+            && *policy == radix_types::FloatPolicy::Trapping
+        {
+            if *width == NumericWidth::F64 {
+                return self.primitive(Primitive::Fractus);
+            }
+            if let Some(bare) = self
+                .context
+                .types
+                .find_sized_numeric(Primitive::Fractus, *width)
+            {
+                return MirType::semantic(bare);
+            }
+        }
+        receiver_ty
     }
 
     /// Recognize plain/sized integers, modular/saturating words, and ranged integers.

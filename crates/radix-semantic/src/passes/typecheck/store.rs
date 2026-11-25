@@ -852,9 +852,14 @@ impl TypeChecker<'_> {
         if self.is_decimal_arithmetic(init, ty) {
             return self.wrap_implicit_store(init, ty, ty, site);
         }
+        // Arithmetic and float-method calls over policy cells are value
+        // computations: an inferred slot keeps the cell so the declaration is
+        // the store that checks it.
         let is_arithmetic = matches!(
             init.kind,
-            HirExpressionKind::Binary(..) | HirExpressionKind::Unary(..)
+            HirExpressionKind::Binary(..)
+                | HirExpressionKind::Unary(..)
+                | HirExpressionKind::MethodCall(..)
         );
         let plain = self
             .store_int_slot(ty)
@@ -874,10 +879,11 @@ impl TypeChecker<'_> {
     }
 
     /// The `trapping<W>` float cell whose arithmetic `expr` is, if any: the
-    /// first `trapping` operand of a `+ - * / % ÷` / unary `-` tree. Such an
-    /// expression is a number, not a slot, so its type is the bare float `W`
-    /// and its value may be non-finite; the cell is what a store checks it
-    /// against — no operation itself traps.
+    /// first `trapping` operand of a `+ - * / % ÷` / unary `-` tree, or of a
+    /// float method call on such a cell (`.maximum`, `.sqrt`, … compute as on
+    /// the bare width). Such an expression is a number, not a slot, so its
+    /// type is the bare float `W` and its value may be non-finite; the cell is
+    /// what a store checks it against — no operation itself traps.
     pub(super) fn trapping_float_origin(&self, expr: &HirExpression) -> Option<TypeId> {
         if let Some(cell) = expr.ty.and_then(|ty| self.trapping_cell(ty)) {
             return Some(cell);
@@ -897,6 +903,12 @@ impl TypeChecker<'_> {
                 .or_else(|| self.trapping_float_origin(rhs)),
             HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, operand) => {
                 self.trapping_float_origin(operand)
+            }
+            HirExpressionKind::MethodCall(receiver, _, _, args, _) => {
+                self.trapping_float_origin(receiver).or_else(|| {
+                    args.iter()
+                        .find_map(|arg| self.trapping_float_origin(&arg.expr))
+                })
             }
             _ => None,
         }

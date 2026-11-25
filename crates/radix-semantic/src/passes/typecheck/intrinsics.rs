@@ -1487,7 +1487,19 @@ fn resolve_return_type(
                 };
                 return super::tensor_index::tensor_with_fresh_shape(checker, inner);
             }
-            ctx.receiver_ty.unwrap_or(checker.error_type)
+            let Some(receiver_ty) = ctx.receiver_ty else {
+                return checker.error_type;
+            };
+            // A policy-float cell reads as an ordinary float: method math is a
+            // value computation, not a store, so a trapping receiver yields the
+            // bare width and the destination decides the policy — the same
+            // result selection arithmetic over the cell already uses.
+            if let Type::PolicyFloat(policy, width) = *checker.types.get(receiver_ty) {
+                if policy == radix_types::FloatPolicy::Trapping {
+                    return checker.bare_float_type(width);
+                }
+            }
+            receiver_ty
         }
         IntrinsicReturnKind::OptionReceiver => {
             let Some(receiver_ty) = ctx.receiver_ty else {

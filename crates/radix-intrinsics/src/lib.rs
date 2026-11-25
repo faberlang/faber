@@ -255,6 +255,10 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
             &[IntrinsicReceiver::Fractus, IntrinsicReceiver::Numeric]
         }
+        // A trapping/saturating float cell reads as an ordinary float of its
+        // width: method math computes as on the bare carrier and the cell
+        // policy applies at the store, so the float method surface is shared.
+        Type::PolicyFloat(_, _) => &[IntrinsicReceiver::Fractus, IntrinsicReceiver::Numeric],
         Type::Tensor(_, _) => &[IntrinsicReceiver::Tensor],
         Type::Matrix(_, _) => &[IntrinsicReceiver::Matrix],
         Type::Vector(_, _) => &[IntrinsicReceiver::Vector],

@@ -3653,10 +3653,6 @@ help = "convert the other operand to the same saturating width with `↦`; satur
 message = "trapping and saturating floats cannot mix with other floats in arithmetic"
 help = "convert the other operand to the same float cell with `↦`; a trapping or saturating float never mixes with a bare float, another cell, or another width implicitly"
 
-[diagnostics.SEM011.issues.policy_float_math_not_built]
-message = "math methods on trapping and saturating floats are not built yet"
-help = "convert the cell to the bare float width with `↦`, call the method on that, and convert back"
-
 [diagnostics.SEM011.issues.numeric_family_crossing_requires_conversio]
 message = "integer, decimal and float operands cannot mix implicitly"
 help = "convert one operand explicitly with `↦`; a written constant may stand beside any number"

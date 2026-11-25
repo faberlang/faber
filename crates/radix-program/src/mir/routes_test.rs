@@ -283,3 +283,36 @@ fn contract_execution_requirement_is_enforced_before_test_linking() {
         .expect_err("test execution cannot ignore an EVM environment");
     assert_contract_target_mismatch(&diagnostics);
 }
+
+#[test]
+fn policy_float_extrema_and_math_methods_check_and_lower() {
+    // A trapping or saturating float cell reads as its bare float for the
+    // extremum twins and the float math methods: the value computation is
+    // ordinary float math and the cell policy applies only at the store, so
+    // the whole pipeline through MIR validation must accept the calls.
+    let source = concat!(
+        "main {\n",
+        "    let trapping<f32> y ← 1.5\n",
+        "    let trapping<f32> z ← 2.5\n",
+        "    print y.maximum(z)\n",
+        "    print y.minimum(z)\n",
+        "    print y ⤒ z\n",
+        "    print y ⤓ z\n",
+        "    print y.sqrt()\n",
+        "    print y.abs()\n",
+        "    let saturating<f32> a ← 1.5\n",
+        "    let saturating<f32> b ← 2.5\n",
+        "    print a.maximum(b)\n",
+        "    print a ⤓ b\n",
+        "    print a.sqrt()\n",
+        "    let trapping<f64> w ← 2.25\n",
+        "    print w.maximum(3.5)\n",
+        "    print w.minimum(3.5)\n",
+        "}\n",
+    );
+    let (_dir, entry) = package("routes-policy-float-math", source);
+    let seams = crate::test_support::test_mir_seams();
+    let config = Config::default();
+    with_check_lowered_package_mir(&config, &entry, &seams, |_| ())
+        .unwrap_or_else(|errors| panic!("policy-float cell math checks and lowers: {errors:?}"));
+}

@@ -292,15 +292,47 @@ main {
 }
 
 #[test]
-fn policy_float_math_method_on_a_cell_names_the_interim_issue() {
-    for method in ["abs", "floor"] {
-        let diagnostics = english(&format!("main {{\n let saturating<f32> s ← 1.5\n print s.{method}()\n}}\n"));
-        assert_issue(&diagnostics, "policy_float_math_not_built");
+fn policy_float_math_methods_compute_as_on_the_bare_float() {
+    // The ruling of 2026-10-27 (a value carries no policy) applied to the
+    // float method surface: reading a cell gives an ordinary float, every
+    // float method computes as on the plain width, and the result type is
+    // the bare float for a trapping cell (the destination decides at the
+    // store). `policy_float_math_not_built` is retired.
+    for body in [
+        "let trapping<f32> y ← 1.5\n let trapping<f32> z ← 2.5\n print y.maximum(z)",
+        "let trapping<f32> y ← 1.5\n let trapping<f32> z ← 2.5\n print y.minimum(z)",
+        "let trapping<f32> y ← 1.5\n let trapping<f32> z ← 2.5\n print y ⤒ z",
+        "let trapping<f32> y ← 1.5\n let trapping<f32> z ← 2.5\n print y ⤓ z",
+        "let trapping<f32> s ← 4.0\n print s.sqrt()",
+        "let trapping<f32> s ← -1.5\n print s.abs()",
+        "let saturating<f32> a ← 1.5\n let saturating<f32> b ← 2.5\n print a.maximum(b)",
+        "let saturating<f32> a ← 1.5\n let saturating<f32> b ← 2.5\n print a ⤓ b",
+        "let saturating<f64> a ← 4.0\n print a.sqrt()",
+        "let trapping<f64> w ← 1.5\n print w.maximum(2.5)",
+    ] {
+        assert_accepts(&english(&format!("main {{\n{body}\n}}\n")));
     }
+    // The bare-float result of trapping-cell math re-enters the cell at the
+    // store, which checks it, exactly like arithmetic over the cell.
+    assert_accepts(&english(
+        r#"
+main {
+    let trapping<f32> y ← 1.5
+    let trapping<f32> z ← 2.5
+    let f32 bare ← y.maximum(z)
+    let trapping<f32> t ← y.maximum(z)
+    let trapping<f32> u ← y ⤒ z
+    let _ w ← y + z
+    print bare
+    print t
+    print u
+    print w
+}
+"#,
+    ));
     // A name the bare float does not have stays an unknown method.
     let unknown = english("main {\n let saturating<f32> s ← 1.5\n print s.nope()\n}\n");
     assert_issue(&unknown, "unknown_method");
-    assert!(!has_issue(&unknown, "policy_float_math_not_built"));
 }
 
 #[test]
