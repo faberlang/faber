@@ -1681,6 +1681,7 @@ impl Validator<'_, '_> {
             | MirCollectionOp::Maximum
             | MirCollectionOp::Atan2
             | MirCollectionOp::Hypot
+            | MirCollectionOp::TensorMath2(_)
             | MirCollectionOp::TensorSumAxis
             | MirCollectionOp::TensorReshape
             | MirCollectionOp::TensorExpand
@@ -2920,6 +2921,7 @@ impl Validator<'_, '_> {
             | MirCollectionOp::TensorDiv
             | MirCollectionOp::TensorNeg
             | MirCollectionOp::TensorMath(_)
+            | MirCollectionOp::TensorMath2(_)
             | MirCollectionOp::TensorGelu
             | MirCollectionOp::TensorRelu
             | MirCollectionOp::TensorSoftmax

@@ -1,0 +1,89 @@
++++ toml
+term = "tensor"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "Binary elementary math lifted over two equal-shape tensors: hypot is the per-element hypotenuse without intermediate overflow, atan2 the quadrant-aware angle."
+syntax = "tensor.hypot(tensor) | tensor.atan2(tensor)"
+related = ["tensor", "fractus", "lista"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# tensor — hypot and atan2 lifted elementwise over two equal-shape tensors
+# =============================================================================
+#
+# What this teaches:
+#   • The two-operand elementary methods lift over a tensor pair of the same
+#     shape: `hypot(y, x)` is the Euclidean hypotenuse per element without
+#     intermediate overflow, and `atan2(y, x)` the quadrant-aware angle in
+#     `[-π, π]` with the argument order `(y, x)`
+#   • No broadcasting: the argument must have the receiver's own shape, and a
+#     scalar argument is a type error, not a lifted constant
+#   • Per-element IEEE meaning — `hypot(∞, x)` is infinity, `hypot(NaN, x)`
+#     is NaN, and `hypot` of two huge finite elements stays finite where the
+#     naive `sqrt(y*y + x*x)` overflows
+#
+# Common mistakes:
+#   • swapping the argument order — `y.atan2(x)` is the angle of the point
+#     `(x, y)`, so `1.0.atan2(1.0)` is π/4, not π·3/4
+#   • expecting an integer tensor to lift — both functions are float-only
+#
+# See also: tensor, fractus, lista, elementary-elementwise
+# =============================================================================
+
+fn close(string name, f64 actual, f64 expected) → string {
+    let f64 scale ← expected.abs().maximum(1.0e-300)
+
+    if (actual - expected).abs() / scale ≤ 1.0e-12 then return "§ ok"(name)
+
+    return name + " off"
+}
+
+main {
+    let list<f64> legs_data ← [3.0, 4.0, 5.0]
+    let tensor<f64, [3]> legs ← legs_data ↦ tensor<f64, [3]>
+    let list<f64> bases_data ← [4.0, 3.0, 12.0]
+    let tensor<f64, [3]> bases ← bases_data ↦ tensor<f64, [3]>
+    let tensor<f64, [3]> spans ← legs.hypot(bases)
+    print close("hypot", spans.get([0]), 5.0)
+    print close("hypot", spans.get([1]), 5.0)
+    print close("hypot", spans.get([2]), 13.0)
+    let tensor<f64, [3]> angles ← legs.atan2(bases)
+    print close("atan2", angles.get([0]), 0.6435011087932844)
+    print close("atan2", angles.get([1]), 0.9272952180016122)
+    print close("atan2", angles.get([2]), 0.39479111969976155)
+
+    # Two huge finite legs keep their hypotenuse finite; the naive squared
+    # composition would overflow to infinity.
+    let list<f64> vast_data ← [1.0e200, 9.0e-200]
+    let tensor<f64, [2]> vast ← vast_data ↦ tensor<f64, [2]>
+    print close("hypot", vast.hypot(vast).get([0]), 1.4142135623730951e200)
+    print close("hypot", vast.hypot(vast).get([1]), 1.2727922061357859e-199)
+
+    let f64 up ← ∞
+    let f64 quiet ← (-1.0).sqrt()
+    let list<f64> edges_data ← [up, quiet]
+    let tensor<f64, [2]> edges ← edges_data ↦ tensor<f64, [2]>
+    let list<f64> unit_data ← [1.0, 3.0]
+    let tensor<f64, [2]> unit ← unit_data ↦ tensor<f64, [2]>
+    print spans.flatten()
+    print angles.flatten()
+    print edges.hypot(unit).flatten()
+    print edges.atan2(unit).flatten()
+}
+
++++ text stdout
+hypot ok
+hypot ok
+hypot ok
+atan2 ok
+atan2 ok
+atan2 ok
+hypot ok
+hypot ok
+[5.0, 5.0, 13.0]
+[0.6435011087932844, 0.9272952180016122, 0.3947911196997615]
+[inf, NaN]
+[1.5707963267948966, NaN]

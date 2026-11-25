@@ -518,6 +518,11 @@ impl KernelLowerer<'_, '_> {
                         MirIntrinsic::Collection(MirCollectionOp::TensorMath(function)) => {
                             self.tensor_math(*function, *value)
                         }
+                        // The binary tensor lifts have no kernel lane form: refuse
+                        // by function name (`tensor hypot`), like the printer refusal.
+                        MirIntrinsic::Collection(MirCollectionOp::TensorMath2(function)) => {
+                            return Err(format!("tensor {}", function.name()));
+                        }
                         _ => {
                             return Err(format!(
                                 "kernel tensor operation {}",

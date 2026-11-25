@@ -40,8 +40,8 @@ use radix_mir::{
 };
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{
-    BitsWidth, MirMathFunction, NumericWidth, Primitive, SemanticMutability, Type, TypeId,
-    TypeTable,
+    BitsWidth, MirBinaryMathFunction, MirMathFunction, NumericWidth, Primitive, SemanticMutability,
+    Type, TypeId, TypeTable,
 };
 
 use crate::abi::{self, AbiTy, RuntimeSymbol};

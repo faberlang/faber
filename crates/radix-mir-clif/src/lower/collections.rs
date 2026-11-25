@@ -1,11 +1,11 @@
 use super::{
     Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBuiltinEdgePolicy, MirCollectionOp,
-    MirLiftOp, MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection,
-    MirRuntimeCall, MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol,
-    Type, TypeId, TypeTable, Value, abi, convert, dense_vector_lanes, lift,
-    optional_tensor_kind_code, record_tensor_kind_code, rep_of, resolve, tensor_kind_code,
-    tensor_store_kind_code, trap_text, types,
+    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinaryMathFunction,
+    MirBuiltinEdgePolicy, MirCollectionOp, MirLiftOp, MirMathFunction, MirNamedOperand, MirOperand,
+    MirPlace, MirProjection, MirRuntimeCall, MirShapeCheck, MirType, Module, NumericWidth,
+    Primitive, Rep, RuntimeSymbol, Type, TypeId, TypeTable, Value, abi, convert,
+    dense_vector_lanes, lift, optional_tensor_kind_code, record_tensor_kind_code, rep_of, resolve,
+    tensor_kind_code, tensor_store_kind_code, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -3541,6 +3541,47 @@ impl FunctionLower<'_, '_> {
         let result = self
             .call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?
             .ok_or_else(|| Decline::new("tensor unary result"))?;
+        self.define_result(destination, Some(result), Rep::Tensor)
+    }
+
+    /// Lower binary tensor math over two equal-shape tensors through the host
+    /// tensor bridge: op 0 is atan2 (`y` is the receiver, `x` the argument),
+    /// op 1 is hypot. The bridge computes each element pair in f64 and a f32
+    /// result element narrows per element.
+    pub(super) fn tensor_map2(
+        &mut self,
+        destination: Option<&MirPlace>,
+        function: MirBinaryMathFunction,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([receiver, argument], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor binary operation shape"));
+        };
+        let (left, left_rep) = self.scalar(receiver)?;
+        let (right, right_rep) = self.scalar(argument)?;
+        if left_rep != Rep::Tensor || right_rep != Rep::Tensor {
+            return Err(Decline::new("tensor binary receiver"));
+        }
+        let operation = match function {
+            MirBinaryMathFunction::Atan2 => 0,
+            MirBinaryMathFunction::Hypot => 1,
+        };
+        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor binary result type"));
+        };
+        let kind = tensor_kind_code(self.state.input.types, *element).ok_or_else(|| {
+            crate::lower::decline_not_yet!(
+                "tensor_binary_result_element",
+                "tensor binary result element"
+            )
+        })?;
+        let operation = self.builder.ins().iconst(types::I64, operation);
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let result = self
+            .call_runtime(&abi::device::TENSOR_MAP2, &[left, right, operation, kind])?
+            .ok_or_else(|| Decline::new("tensor binary result"))?;
         self.define_result(destination, Some(result), Rep::Tensor)
     }
 

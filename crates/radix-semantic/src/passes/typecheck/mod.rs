@@ -1971,6 +1971,10 @@ mod float_literal_receiver_test;
 mod tensor_math_test;
 
 #[cfg(test)]
+#[path = "tensor_math2_test.rs"]
+mod tensor_math2_test;
+
+#[cfg(test)]
 #[path = "register_math_test.rs"]
 mod register_math_test;
 

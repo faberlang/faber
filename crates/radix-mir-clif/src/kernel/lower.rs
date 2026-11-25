@@ -2723,6 +2723,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 self.builder.seal_block(dead);
                 Ok(())
             }
+            // The binary tensor lifts have no kernel lane form: refuse by
+            // function name (`tensor hypot`), like the printer refusal.
+            MirIntrinsic::Collection(MirCollectionOp::TensorMath2(function)) => {
+                Err(format!("tensor {}", function.name()))
+            }
             // Name the intrinsic: the CPU device refuses the kernel with this text (`ENGINE002`),
             // so the decline must say which call has no native lane form.
             other => Err(format!(

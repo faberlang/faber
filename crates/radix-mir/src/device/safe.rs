@@ -44,7 +44,7 @@ use crate::{
 };
 use crate::{MirLocalId, MirStructField, MirStructLayout, resolve_struct_layout};
 use handroll::FxHashMap;
-use radix_types::MirMathFunction;
+use radix_types::{MirBinaryMathFunction, MirMathFunction};
 use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 // Stable gap categories let callers render localized diagnostics without matching prose.
@@ -248,6 +248,11 @@ const SHAPE_RETURN_ERROR_DEVICE_TERMINATOR: &str = "return_error device terminat
 /// means retain the generic runtime-call shape for another intrinsic family.
 fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
     match intrinsic {
+        // The binary tensor lifts have no device form: name the function so the
+        // refusal reads `kernel runtime call tensor hypot`, not the variant Debug.
+        MirIntrinsic::Collection(MirCollectionOp::TensorMath2(function)) => {
+            format!("tensor {}", function.name())
+        }
         MirIntrinsic::Collection(op) => format!("{op:?}"),
         MirIntrinsic::Convert(_) => "conversio".to_owned(),
         _ => String::new(),
@@ -1716,3 +1721,7 @@ fn is_admitted_tensor_unary_value(types: &TypeTable, value: &MirValue) -> bool {
 fn is_device_matrix_element(element: MirScalarLayout) -> bool {
     matches!(element, MirScalarLayout::F32)
 }
+
+#[cfg(test)]
+#[path = "safe_runtime_call_name_test.rs"]
+mod safe_runtime_call_name_test;

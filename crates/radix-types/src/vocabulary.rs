@@ -763,6 +763,42 @@ pub enum MirCollectionOp {
     /// underflow, as IEEE/libm `hypot`. Appended to preserve the postcard
     /// discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
     Hypot,
+    /// Binary tensor lift of the payload [`MirBinaryMathFunction`], consuming two
+    /// tensor operands of equal shape — no broadcasting — and producing the receiver's
+    /// shape. The runner evaluates floating elements with IEEE math (domain misses can
+    /// yield NaN and overflow infinity), then applies result-element storage conversion.
+    /// Appended to preserve the postcard discriminants of preceding
+    /// `MirCollectionOp` variants in FMIR artifacts.
+    TensorMath2(MirBinaryMathFunction),
+}
+
+/// Identity of a binary math function lifted over equal-shape tensors.
+///
+/// The payload of [`MirCollectionOp::TensorMath2`] chooses the function; the
+/// surrounding call supplies two tensor operands and the result type. Both members
+/// are float-only: integer elements are refused before lowering, like the
+/// transcendental members of [`MirMathFunction`]. In the runner, floating evaluation
+/// uses Rust f64 math functions followed by result-storage conversion; domain misses
+/// yield IEEE values such as NaN, not an error returned by this vocabulary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MirBinaryMathFunction {
+    /// `atan2`: quadrant-aware arctangent of two float operands: the angle of the
+    /// point `(x, y)` in `[-π, π]`, signed zeros and infinities as IEEE `atan2`.
+    Atan2,
+    /// `hypot`: the Euclidean two-operand hypotenuse `sqrt(y² + x²)` without
+    /// intermediate overflow or underflow, as IEEE/libm `hypot`.
+    Hypot,
+}
+
+impl MirBinaryMathFunction {
+    /// Lowercase diagnostic/runtime label, not the canonical catalog key.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Atan2 => "atan2",
+            Self::Hypot => "hypot",
+        }
+    }
 }
 
 /// Identity of a unary math function shared by scalar-float methods and tensor lifts.

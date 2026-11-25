@@ -1090,6 +1090,9 @@ fn tensor_float_element_allowed(
         IntrinsicMirKind::Collection(radix_types::MirCollectionOp::TensorMath(function))
             | IntrinsicMirKind::RegisterMath(function)
             if function.float_only()
+    ) || matches!(
+        entry.mir_kind,
+        IntrinsicMirKind::Collection(radix_types::MirCollectionOp::TensorMath2(_))
     );
     if !float_only {
         return true;

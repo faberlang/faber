@@ -2037,6 +2037,7 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorMean
                         | MirCollectionOp::TensorSumAxis
                         | MirCollectionOp::TensorMath(_)
+                        | MirCollectionOp::TensorMath2(_)
                         | MirCollectionOp::TensorRelu
                         | MirCollectionOp::TensorGelu
                         | MirCollectionOp::TensorSoftmax

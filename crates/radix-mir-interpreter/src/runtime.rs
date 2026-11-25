@@ -101,7 +101,8 @@ use radix_runtime_contract::trap::text::{
     RANGE_STEP, UNWRAP_OF_NIHIL, list_window_outside, text_window_outside, window_inside,
 };
 use radix_types::{
-    IndexExpr, IndexId, MirMathFunction, NumericWidth, Primitive, Type, TypeId, TypeTable,
+    IndexExpr, IndexId, MirBinaryMathFunction, MirMathFunction, NumericWidth, Primitive, Type,
+    TypeId, TypeTable,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -1013,6 +1014,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::TensorNeg => self.tensor_neg(args, span),
             MirCollectionOp::TensorMath(function) => {
                 self.tensor_math(function, args, span, return_ty)
+            }
+            MirCollectionOp::TensorMath2(function) => {
+                self.tensor_math2(function, args, span, return_ty)
             }
             MirCollectionOp::ScalarMath(function) => {
                 self.scalar_math(function, args, span, return_ty)
@@ -2359,6 +2363,14 @@ fn apply_math_function(function: MirMathFunction, value: f64) -> f64 {
         MirMathFunction::Log2 => value.log2(),
         MirMathFunction::Expm1 => value.exp_m1(),
         MirMathFunction::Log1p => value.ln_1p(),
+    }
+}
+
+/// Apply host f64 binary math; domain misses yield IEEE values, not an error.
+fn apply_binary_math_function(function: MirBinaryMathFunction, y: f64, x: f64) -> f64 {
+    match function {
+        MirBinaryMathFunction::Atan2 => y.atan2(x),
+        MirBinaryMathFunction::Hypot => y.hypot(x),
     }
 }
 

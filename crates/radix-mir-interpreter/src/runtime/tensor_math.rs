@@ -2,9 +2,10 @@
 //! `gelu`, `relu`, softmax variants, and cross entropy.
 
 use super::{
-    DenseKind, MirMathFunction, MirOperand, MirType, NUMERUS_OVERFLOW, NumericWidth, Rc, RefCell,
-    RowSoftmaxAccess, Runner, RunnerError, Span, TensorValue, Value, apply_math_function, gelu_f64,
-    numeric_as_f64, round_float, row_softmax, tensor_kind, tensor_value_kind, tensor_value_typed,
+    DenseKind, MirBinaryMathFunction, MirMathFunction, MirOperand, MirType, NUMERUS_OVERFLOW,
+    NumericWidth, Rc, RefCell, RowSoftmaxAccess, Runner, RunnerError, Span, TensorValue, Value,
+    apply_binary_math_function, apply_math_function, gelu_f64, numeric_as_f64, round_float,
+    row_softmax, tensor_kind, tensor_value_kind, tensor_value_typed,
 };
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
@@ -190,6 +191,56 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     ));
                 }
             };
+            data.push(match element {
+                Some(element) => self.store_tensor_element(element, mapped, span)?,
+                None => mapped,
+            });
+        }
+        tensor_value_typed(self.types, data, element, shape, span)
+    }
+
+    /// Elementwise binary float lift over two equal-shape tensor operands: no
+    /// broadcasting. Each element pair is host f64 math, rounded to the result
+    /// element width; a domain miss yields NaN and an overflow infinity.
+    pub(super) fn tensor_math2(
+        &mut self,
+        function: MirBinaryMathFunction,
+        args: &[MirOperand],
+        span: Span,
+        return_ty: MirType,
+    ) -> Result<Value, RunnerError> {
+        let [receiver, argument] = args else {
+            return Err(RunnerError::internal(span, "tensor math2 arity"));
+        };
+        let left = self.tensor_arg(receiver, span)?;
+        let right = self.tensor_arg(argument, span)?;
+        let element = self.tensor_element_type(return_ty);
+        let width =
+            element.and_then(|element| self.prepared.width_facts.effective(self.types, element));
+        let float_width = width
+            .filter(|width| width.is_float())
+            .unwrap_or(NumericWidth::F64);
+        let shape = left.borrow().shape.clone();
+        if right.borrow().shape != shape {
+            return Err(RunnerError::internal(
+                span,
+                "tensor math2 operand shapes differ",
+            ));
+        }
+        let ys = self.tensor_logical_values(&left, span)?;
+        let xs = self.tensor_logical_values(&right, span)?;
+        let mut data = Vec::with_capacity(ys.len());
+        for (y, x) in ys.into_iter().zip(xs) {
+            let (Value::Float(y), Value::Float(x)) = (y, x) else {
+                return Err(RunnerError::internal(
+                    span,
+                    format!("tensor {} element type mismatch", function.name()),
+                ));
+            };
+            let mapped = Value::Float(round_float(
+                apply_binary_math_function(function, y, x),
+                float_width,
+            ));
             data.push(match element {
                 Some(element) => self.store_tensor_element(element, mapped, span)?,
                 None => mapped,

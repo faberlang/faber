@@ -2248,6 +2248,17 @@ pub mod device {
         params: &[I64, I64, I64],
         ret: Some(I64),
     };
+    /// Apply a binary elementwise tensor math operation over two equal-shape
+    /// tensor handles: (left handle, right handle, operation code, dense kind)
+    /// -> handle. Codes 0 is atan2 (`left` is `y`, `right` is `x`) and 1 is
+    /// hypot; each element pair computes in binary64 and a binary32 result
+    /// kind narrows per element, as [`TENSOR_MAP`] does. Shape mismatch and a
+    /// non-float cell trap.
+    pub const TENSOR_MAP2: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_map2",
+        params: &[I64, I64, I64, I64],
+        ret: Some(I64),
+    };
     /// Legacy tensor arithmetic methods, whose floating cells retain f64 intermediates:
     /// (operation, left tag/bits, right tag/bits, element kind) -> tensor handle.
     /// Unlike `TensorLift`, these methods apply element policies without float-width rounding.
@@ -2631,6 +2642,7 @@ pub mod device {
             TENSOR_SELECT.name,
             TENSOR_MATMUL.name,
             TENSOR_MAP.name,
+            TENSOR_MAP2.name,
             TENSOR_METHOD.name,
             TENSOR_ROWS.name,
             TENSOR_STORE.name,
@@ -3194,6 +3206,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_SHAPE_SIZE,
     device::TENSOR_LIFT,
     device::TENSOR_MAP,
+    device::TENSOR_MAP2,
     device::TENSOR_MATMUL,
     device::TENSOR_ROWS,
     device::FRAME_ENTER,

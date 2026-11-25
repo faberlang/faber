@@ -17,7 +17,9 @@
 //! its neighbouring `call.rs` and `tensor_type_directed.rs`. Lowering tags guide consumers such
 //! as `radix-mir-lower/src/lower/runtime.rs`, but a row is not a target-support guarantee.
 
-use radix_types::{GenericParamSort, MirAtomicOp, MirCollectionOp, MirMathFunction};
+use radix_types::{
+    GenericParamSort, MirAtomicOp, MirBinaryMathFunction, MirCollectionOp, MirMathFunction,
+};
 
 /// A dispatch family for compiler-owned receiver methods, not a complete semantic type.
 ///
@@ -442,6 +444,18 @@ macro_rules! intrinsic {
             $params,
             $ret,
             IntrinsicMirKind::Collection(MirCollectionOp::TensorMath(MirMathFunction::$function))
+        )
+    };
+    ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, tensor_math2 $function:ident) => {
+        intrinsic_row!(
+            $receiver,
+            $name,
+            $args,
+            $params,
+            $ret,
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorMath2(
+                MirBinaryMathFunction::$function
+            ))
         )
     };
     ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, register_math $function:ident) => {
@@ -1267,6 +1281,11 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "log2", 0, &[], SameAsReceiver, math Log2),
     intrinsic!(Tensor, "expm1", 0, &[], SameAsReceiver, math Expm1),
     intrinsic!(Tensor, "log1p", 0, &[], SameAsReceiver, math Log1p),
+    // Binary tensor lifts take a second tensor of the receiver's own shape: ReceiverSelf
+    // keeps the operand equal-shaped, unlike TensorPeer, which broadcasts. Both functions
+    // are float-only, like the unary transcendental lifts above.
+    intrinsic!(Tensor, "atan2", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, tensor_math2 Atan2),
+    intrinsic!(Tensor, "hypot", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, tensor_math2 Hypot),
     intrinsic!(
         Tensor,
         "activatio_relu",

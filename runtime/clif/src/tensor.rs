@@ -2365,6 +2365,73 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
     unsafe { register(arena, converted, &[handle]) }
 }
 
+/// Apply a binary elementwise tensor math operation over two equal-shape
+/// tensor handles (`op == 0` is atan2, `op == 1` is hypot) on the AOT object
+/// route: (left handle, right handle, op, dense kind code) -> handle. Each
+/// element pair computes in binary64 and a binary32 result kind narrows per
+/// element, as the JIT bridge's `tensor_map2` does. Shape mismatch and a
+/// non-float cell trap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_map2(
+    arena: *const Arena,
+    left_handle: i64,
+    right_handle: i64,
+    op: i64,
+    code: i64,
+) -> i64 {
+    let target_kind = DenseKind::from_code(code)
+        .unwrap_or_else(|| exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic));
+    let combined = {
+        // SAFETY: live arena; the handles name registry tensors.
+        let host = unsafe { host(arena) };
+        let left = host.get(left_handle);
+        let right = host.get(right_handle);
+        if left.shape != right.shape {
+            exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
+        }
+        let alloc = *left.cells.allocator();
+        let len = left.cells.len().min(right.cells.len());
+        let shape = clone_copy(&left.shape);
+        if left.cells.len() != right.cells.len() {
+            exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
+        }
+        let cells = from_fn(alloc, len, |offset| {
+            let y = cell_f64(left.kind, left.load_cell(offset));
+            let x = cell_f64(right.kind, right.load_cell(offset));
+            let value = match op {
+                0 => y.atan2(x),
+                1 => y.hypot(x),
+                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+            };
+            match target_kind {
+                DenseKind::F32 => u64::from((value as f32).to_bits()),
+                DenseKind::F64 => value.to_bits(),
+                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+            }
+        });
+        Tensor {
+            kind: target_kind,
+            shape,
+            cells,
+            lanes: None,
+        }
+    };
+    // SAFETY: live arena; the source handles stay rooted across collection.
+    unsafe { register(arena, combined, &[left_handle, right_handle]) }
+}
+
+/// One cell's binary64 value, widening the stored kinds the unary conversion reads.
+#[allow(clippy::cast_precision_loss)]
+fn cell_f64(kind: DenseKind, raw: i64) -> f64 {
+    match kind {
+        DenseKind::F32 => f64::from(f32::from_bits(raw as u32)),
+        DenseKind::F64 => f64::from_bits(raw as u64),
+        DenseKind::U64 => (raw as u64) as f64,
+        DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => raw as f64,
+        DenseKind::Bool => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+    }
+}
+
 /// Narrow a tensor's integer cells under a new target kind, reporting the first cell that does
 /// not fit instead of trapping: `(handle, element kind code) -> handle`. A fitting tensor returns
 /// its fresh handle; a cell out of range returns the zero handle and records the message op 104

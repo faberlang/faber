@@ -1780,6 +1780,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_SELECT.name, tensor_select as *const u8),
         (device::TENSOR_MATMUL.name, tensor_matmul as *const u8),
         (device::TENSOR_MAP.name, tensor_map as *const u8),
+        (device::TENSOR_MAP2.name, tensor_map2 as *const u8),
         (device::TENSOR_METHOD.name, tensor_method as *const u8),
         (
             device::TENSOR_ROWS.name,
@@ -3568,6 +3569,67 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
         match tensor_value_kind(mapped, output_kind, shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "tensor unary result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// Elementwise binary tensor math over two equal-shape tensor handles:
+/// `(left handle, right handle, op, kind) -> handle`. Op 0 is atan2 (`left`
+/// carries `y`, `right` carries `x`) and op 1 is hypot. Each element pair
+/// computes in binary64, a binary32 result kind narrows per element as the
+/// unary bridge does, and a shape mismatch or a non-float cell traps.
+unsafe extern "C" fn tensor_map2(
+    arena: *const Arena,
+    left_handle: i64,
+    right_handle: i64,
+    op: i64,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let output_kind = tensor_kind_from_code(arena, kind);
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[left_handle, right_handle]);
+        let left = lookup_tensor(arena, state, left_handle);
+        let right = lookup_tensor(arena, state, right_handle);
+        let (shape, ys) = {
+            let left = left.borrow();
+            let values = left
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor binary layout is invalid"));
+            (left.shape.clone(), values)
+        };
+        let xs = {
+            let right = right.borrow();
+            if right.shape != shape {
+                trap(arena, "tensor binary operand shapes differ");
+            }
+            right
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor binary layout is invalid"))
+        };
+        let mapped = ys
+            .into_iter()
+            .zip(xs)
+            .map(|(y, x)| {
+                let (Value::Float(y), Value::Float(x)) = (y, x) else {
+                    trap(arena, "tensor binary element type mismatch");
+                };
+                let result = match op {
+                    0 => y.atan2(x),
+                    1 => y.hypot(x),
+                    _ => trap(arena, "tensor binary operator"),
+                };
+                match output_kind {
+                    Some(DenseKind::F32) => Value::Float(f64::from(narrow_f64(result))),
+                    _ => Value::Float(result),
+                }
+            })
+            .collect::<Vec<_>>();
+        match tensor_value_kind(mapped, output_kind, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor binary result carrier"),
             Err(error) => trap(arena, &error.message),
         }
     })

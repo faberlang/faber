@@ -810,6 +810,15 @@ fn scalar_math_dump_name(function: radix_types::MirMathFunction) -> &'static str
     }
 }
 
+/// Label the binary tensor math lifts, keeping the `<family>_<function>` spelling.
+fn tensor_math2_dump_name(function: radix_types::MirBinaryMathFunction) -> &'static str {
+    use radix_types::MirBinaryMathFunction;
+    match function {
+        MirBinaryMathFunction::Atan2 => "tensor_math2_atan2",
+        MirBinaryMathFunction::Hypot => "tensor_math2_hypot",
+    }
+}
+
 /// Name each collection operation explicitly, delegating parameterized math to its own labels.
 ///
 /// These are current inspection spellings, including mixed hyphens/underscores, not locale surface
@@ -919,6 +928,7 @@ fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::TensorDiv => "tensor_div",
         MirCollectionOp::TensorNeg => "tensor_neg",
         MirCollectionOp::TensorMath(function) => tensor_math_dump_name(function),
+        MirCollectionOp::TensorMath2(function) => tensor_math2_dump_name(function),
         MirCollectionOp::ScalarMath(function) => scalar_math_dump_name(function),
         MirCollectionOp::TensorGelu => "tensor_gelu",
         MirCollectionOp::TensorRelu => "tensor_relu",
