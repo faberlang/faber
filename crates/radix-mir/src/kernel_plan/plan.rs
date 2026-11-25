@@ -34,7 +34,8 @@ pub use crate::abi::kernel_vocabulary::{
     BatchedAttentionKind, DECODE_GEMV_SELECTION_ENABLED, GRID_REDUCE_PARTIALS_CAP,
     GRID_REDUCE_WORKGROUP, GridReducePartialLayout, MATMUL_TILE, ROW_REDUCTION_WORKGROUP_X,
     RowReductionFacts, TRANSPOSE_WORKGROUP_X, causal_softmax_row_reduction_admission,
-    layernorm_row_reduction_admission, rmsnorm_row_reduction_admission,
+    layernorm_row_reduction_admission, reduction_partials_for_length,
+    rmsnorm_row_reduction_admission,
 };
 
 /// Conservative 32 KiB ceiling used by static shared-memory checks.
@@ -965,7 +966,7 @@ impl ReductionPlan {
     /// launch-bound contract fixes it at the reduction maximum.
     #[must_use]
     pub fn partials_for_length(length: u64, workgroup_x: u32) -> u64 {
-        length.div_ceil(u64::from(workgroup_x))
+        crate::abi::kernel_vocabulary::reduction_partials_for_length(length, workgroup_x)
     }
 }
 

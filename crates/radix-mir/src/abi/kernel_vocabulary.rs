@@ -176,3 +176,10 @@ pub enum BatchedAttentionKind {
 /// off until the divergence is root-caused and bitwise identity is proven.
 /// The GEMV bodies remain in the tree; re-enabling is this one flag.
 pub const DECODE_GEMV_SELECTION_ENABLED: bool = false;
+
+/// Partial count produced by a canonical reduction grid for `length` elements and `workgroup_x`
+/// lanes per workgroup: `ceil(length / workgroup_x)`.
+#[must_use]
+pub fn reduction_partials_for_length(length: u64, workgroup_x: u32) -> u64 {
+    length.div_ceil(u64::from(workgroup_x))
+}

@@ -1202,7 +1202,7 @@ fn reduction_contract(
         length => {
             let workgroup_x = reduction_workgroup_x(length);
             let partials =
-                crate::kernel_plan::ReductionPlan::partials_for_length(length, workgroup_x);
+                crate::abi::kernel_vocabulary::reduction_partials_for_length(length, workgroup_x);
             Ok(Some(CollectionOpContract::Reduction {
                 length,
                 workgroup_x,
