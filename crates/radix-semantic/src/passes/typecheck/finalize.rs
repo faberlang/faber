@@ -736,6 +736,9 @@ impl TypeChecker<'_> {
     /// Normalize signature slots before walking parameters and the optional body.
     /// The supplied item/body span anchors return-contract diagnostics, not parameter uses.
     fn finalize_function(&mut self, function: &mut HirFunction, span: Span) {
+        if function.field_walk_template {
+            return;
+        }
         self.finalize_decl_type(&mut function.ret_ty, span, "cannot_infer_return_type");
         self.finalize_decl_type(
             &mut function.err_ty,

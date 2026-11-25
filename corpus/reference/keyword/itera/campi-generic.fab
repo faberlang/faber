@@ -1,0 +1,41 @@
++++ toml
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "fixum_decl", "varia_decl", "type_annotation", "owned_type", "base_type", "ratio_type", "labeled_type_argument", "typed_constructor", "field_list", "field_init", "field_key", "itera_stmt", "apud_clause", "itera_binding", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "ut_pattern", "pattern_binding", "additive_expr", "redde_stmt", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A generic function walking the fields of a type parameter is checked per concrete record shape."
+syntax = "fn f<T>(T item) { for from item at [name] let value { ... } }"
+related = ["apud", "discerne", "itera", "ratio"]
+locale = "en"
+
++++ faber
+fn score<T>(T item) → int {
+    mut int total ← 0
+
+    for from item at [name] let value {
+        match value {
+            case int as n {
+                total ← total + n
+            }
+            case string as s {
+                total ← total + 10
+            }
+            default {}
+        }
+    }
+
+    return total
+}
+
+main {
+    let record<a: int, b: string> first ← record<a: int, b: string> { a = 5, b = "ok" }
+    let record<x: int, y: int, z: bool> second ← record<x: int, y: int, z: bool> { x = 3, y = 4, z = true }
+
+    print score(first)
+    print score(second)
+}
+
++++ text stdout
+15
+7

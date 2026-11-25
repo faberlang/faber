@@ -47,6 +47,8 @@ fn func(
         posture: CallablePosture::SyncFinite,
         is_async: false,
         test: None,
+        field_walk_template: false,
+        field_walk_instance: false,
     }
 }
 

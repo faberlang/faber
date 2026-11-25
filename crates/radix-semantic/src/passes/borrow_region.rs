@@ -421,7 +421,7 @@ fn functions_with_bodies(
     let mut out = Vec::new();
     for item in &hir.items {
         match &item.kind {
-            HirItemKind::Function(function) => {
+            HirItemKind::Function(function) if !function.field_walk_template => {
                 if let Some(body) = function.body.as_ref() {
                     out.push((
                         item.def_id,

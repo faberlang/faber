@@ -172,7 +172,9 @@ pub fn complexity(
 
     for item in &hir.items {
         match &item.kind {
-            HirItemKind::Function(func) if !item.def_id.is_hir_synthetic() => {
+            HirItemKind::Function(func)
+                if !item.def_id.is_hir_synthetic() && !func.field_walk_template =>
+            {
                 consider(func, item.span);
             }
             HirItemKind::Struct(strukt) => {

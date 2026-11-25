@@ -413,6 +413,9 @@ impl<'a> LintContext<'a> {
     /// Bodyless signatures still check names/types but cannot use their parameters,
     /// so those parameters are excluded from unused-variable candidates.
     fn check_function(&mut self, func: &HirFunction) {
+        if func.field_walk_template {
+            return;
+        }
         self.push_scope();
         for param in &func.params {
             if !self.is_name_hole(param.name) {

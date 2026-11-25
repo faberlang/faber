@@ -352,7 +352,10 @@ fn insert_file_export_items(
 
         // Retain unavailable free functions so importers resolve their identity and diagnose
         // a refused use, rather than treating the declaration as an unknown name.
-        if matches!(item.kind, HirItemKind::Function(_)) {
+        if let HirItemKind::Function(func) = &item.kind {
+            if func.field_walk_template {
+                interface.field_walk_templates.insert(name.clone());
+            }
             let availability: Vec<_> = item
                 .annotations
                 .iter()
@@ -814,13 +817,19 @@ fn snapshot_function(
     scalar_helpers: &handroll::FxHashSet<DefId>,
 ) -> Result<radix_module::file_interface::InterfaceCallable, Diagnostic> {
     let name = analysis.interner.resolve(func.name);
-    let ret = func.ret_ty.ok_or_else(|| {
-        crate::package_diagnostic_error(format!(
-            "public export `{name}` in `{file_label}` does not have a resolved return type"
-        ))
-        .with_phase(DiagnosticPhase::Analysis)
-        .with_file(file_label.to_owned())
-    })?;
+    let ret = match func.ret_ty {
+        Some(ty) => ty,
+        None if func.field_walk_template => analysis
+            .types
+            .primitive(radix_module::semantic::Primitive::Vacuum),
+        None => {
+            return Err(crate::package_diagnostic_error(format!(
+                "public export `{name}` in `{file_label}` does not have a resolved return type"
+            ))
+            .with_phase(DiagnosticPhase::Analysis)
+            .with_file(file_label.to_owned()));
+        }
+    };
     let sig = FuncSig {
         type_params: HirTypeParam::descriptors(&func.type_params),
         params: func

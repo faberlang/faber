@@ -166,6 +166,9 @@ impl<'a> DefiniteAssignmentChecker<'a> {
 
     /// Seed caller-provided parameters; synthetic CLI arguments are initialized even when `sponte`.
     fn check_function(&mut self, func: &HirFunction) {
+        if func.field_walk_template {
+            return;
+        }
         self.reset();
         for param in &func.params {
             self.register_param(param);

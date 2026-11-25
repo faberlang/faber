@@ -1333,6 +1333,8 @@ impl<'a> Lowerer<'a> {
                     }),
                     span: case.span,
                 }),
+                field_walk_template: false,
+                field_walk_instance: false,
             })),
             span: case.span,
         }

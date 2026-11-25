@@ -1901,6 +1901,7 @@ fn imported_constant_text_payloads_are_interned_raw() {
             )]),
             unavailable: BTreeMap::new(),
             routes: BTreeMap::new(),
+            field_walk_templates: Default::default(),
         },
     )]);
     let mut interner = Interner::new();

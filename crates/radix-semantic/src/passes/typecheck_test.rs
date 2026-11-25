@@ -668,6 +668,8 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
                 is_kernel: false,
                 nucleum_fragment: false,
                 test: None,
+                field_walk_template: false,
+                field_walk_instance: false,
             })),
             span: test_span(),
         }],

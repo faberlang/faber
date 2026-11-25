@@ -1986,7 +1986,9 @@ pub(crate) fn validate_referential_integrity(
         if let Some(ty) = func.err_ty {
             checks.check_type(ty)?;
         }
-        if let Some(ref body) = func.body {
+        if !func.field_walk_template
+            && let Some(ref body) = func.body
+        {
             validate_block(body, checks)?;
         }
         if let Some(ref test_meta) = func.test {

@@ -824,6 +824,18 @@ impl TypeChecker<'_> {
             .resolver
             .namespace_file_function_canonical(namespace, name)
             .cloned()?;
+        if self
+            .resolver
+            .namespace_file_is_field_walk_template_canonical(namespace, name)
+        {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                receiver.span,
+            );
+            self.typecheck_call_arg_exprs(args);
+            return Some(self.error_type);
+        }
         if let Some(gates) = self
             .resolver
             .namespace_file_unavailable_canonical(namespace, name)

@@ -363,6 +363,8 @@ pub struct ImportedFileInterface {
     device_contracts: FxHashMap<LexSymbol, InterfaceDeviceContract>,
     /// Ordinary-callable eligibility assertions, keyed by the same consumer surfaces as exports.
     /// Kept separate from device roles: an eligible helper is not thereby a kernel or fragment.
+    /// Exported functions flagged `field_walk_template`.
+    field_walk_templates: FxHashSet<LexSymbol>,
     eligibility_contracts: FxHashMap<LexSymbol, InterfaceEligibilityContract>,
 }
 
@@ -3017,6 +3019,7 @@ impl Resolver {
                                 (member, interface_eligibility_from_wire(contract))
                             })
                             .collect(),
+                        field_walk_templates: FxHashSet::default(),
                         device_contracts: device_contracts
                             .into_iter()
                             .map(|(member, contract)| {

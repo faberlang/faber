@@ -1442,6 +1442,8 @@ fn role_func(is_kernel: bool, nucleum_fragment: bool) -> HirFunction {
         is_kernel,
         nucleum_fragment,
         test: None,
+        field_walk_template: false,
+        field_walk_instance: false,
     }
 }
 

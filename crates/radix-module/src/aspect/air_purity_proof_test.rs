@@ -71,6 +71,8 @@ fn function(statements: Vec<HirStatement>) -> HirFunction {
         is_generator: false,
         is_kernel: false,
         nucleum_fragment: false,
+        field_walk_template: false,
+        field_walk_instance: false,
         test: None,
     }
 }

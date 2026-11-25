@@ -2834,9 +2834,11 @@ fn generic_param_order(hir: &radix_hir::HirModule) -> FxHashMap<DefId, Vec<Order
     for item in &hir.items {
         match &item.kind {
             HirItemKind::Function(function) => {
-                let params = generic_param_names(&function.type_params);
-                if !params.is_empty() {
-                    order.insert(item.def_id, params);
+                if !function.field_walk_template {
+                    let params = generic_param_names(&function.type_params);
+                    if !params.is_empty() {
+                        order.insert(item.def_id, params);
+                    }
                 }
             }
             HirItemKind::Struct(strukt) => {

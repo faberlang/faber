@@ -108,6 +108,8 @@ fn minimal_test_artifact() -> HirArtifact {
             is_kernel: false,
             nucleum_fragment: false,
             test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
         })),
         span: radix_lexer::Span::default(),
     };
@@ -1266,6 +1268,8 @@ fn loader_referential_integrity() {
         is_kernel: false,
         nucleum_fragment: false,
         test: None,
+        field_walk_template: false,
+        field_walk_instance: false,
     };
     // Replace the existing item with the corrupt function.
     artifact.hir.items[0].kind = HirItemKind::Function(Box::new(bad_func));
@@ -1361,6 +1365,8 @@ fn user_range_def_id_loads_ok() {
             is_kernel: false,
             nucleum_fragment: false,
             test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
         })),
         span: radix_lexer::Span::default(),
     };
@@ -1382,6 +1388,8 @@ fn user_range_def_id_loads_ok() {
             is_kernel: false,
             nucleum_fragment: false,
             test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
         })),
         span: radix_lexer::Span::default(),
     };
@@ -1493,6 +1501,8 @@ fn serialize_load_roundtrip_ok() {
             is_kernel: false,
             nucleum_fragment: false,
             test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
         })),
         span: radix_lexer::Span::default(),
     };

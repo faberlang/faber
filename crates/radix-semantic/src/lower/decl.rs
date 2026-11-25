@@ -635,6 +635,8 @@ impl Lowerer<'_> {
             is_kernel: nucleum_entry,
             nucleum_fragment,
             test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
         };
 
         Some(HirItem {
@@ -919,6 +921,8 @@ impl Lowerer<'_> {
             is_kernel: nucleum_entry,
             nucleum_fragment,
             test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
         };
 
         let method_def_id = self.next_def_id();

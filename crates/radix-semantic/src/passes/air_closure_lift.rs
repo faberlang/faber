@@ -280,6 +280,8 @@ impl<'a> LiftVisitor<'a> {
             is_kernel: false,
             nucleum_fragment: false,
             test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
         };
         let item_id = self.fresh_hir_id();
         self.pending.push(HirItem {

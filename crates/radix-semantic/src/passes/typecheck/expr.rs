@@ -1798,6 +1798,20 @@ impl TypeChecker<'_> {
             return self.vacuum_type();
         }
 
+        if matches!(mode, radix_hir::HirIteraMode::Ex)
+            && has_coordinates
+            && matches!(self.types.get(dispatch_ty), Type::Param(_))
+        {
+            let ty_name = self.format_type_for_diagnostic(dispatch_ty);
+            self.error_issue_with_args(
+                SemanticErrorKind::TypeMismatch,
+                super::itera_campi::ISSUE_ITERA_CAMPI_STRUCTURE_UNRESOLVED,
+                iter.span,
+                &[("type", ty_name)],
+            );
+            return self.vacuum_type();
+        }
+
         // Mode checking is independent of source/arity checking so a bad
         // coordinate clause does not prevent binding and checking the body.
         if has_coordinates && !matches!(mode, radix_hir::HirIteraMode::Ex) {

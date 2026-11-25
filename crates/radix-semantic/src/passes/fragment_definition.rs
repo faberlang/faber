@@ -230,7 +230,7 @@ impl FragmentDefinitionChecker<'_> {
     /// scratch, walk the body, then file the effects as its summary. Errors
     /// remain module-wide, so a later valid fragment cannot erase an earlier refusal.
     fn check_item(&mut self, def_id: DefId, function: &HirFunction, span: Span) {
-        if function.nucleum_role() != Some(NucleumRole::Fragment) {
+        if function.field_walk_template || function.nucleum_role() != Some(NucleumRole::Fragment) {
             return;
         }
         self.param_ids = function.params.iter().map(|param| param.def_id).collect();

@@ -869,6 +869,10 @@ impl FaberCodegen<'_> {
 /// builtin allocated through the standard mechanism, regardless of its name.
 fn is_compiler_injected_item(item: &HirItem) -> bool {
     item.def_id.is_builtin()
+        || matches!(
+            &item.kind,
+            HirItemKind::Function(func) if func.field_walk_instance
+        )
 }
 
 /// The `describe` chain lowering recorded for a test item (empty otherwise).

@@ -3164,6 +3164,14 @@ help = "walk a {ratio} or a {genus} instance's fields with {itera} {ex} source {
 message = "no {discerne} arm matches field '{field}' of type '{type}'"
 help = "add an arm for '{type}' or a `{ceterum}` / `_` catchall arm"
 
+[diagnostics.SEM010.issues.itera_campi_structure_unresolved]
+message = "field walk over unresolved generic type '{type}'"
+help = "walk a parameter or local declared directly as one of the function's type parameters, or use a concrete {ratio} or {genus}"
+
+[diagnostics.SEM010.issues.itera_campi_template_call_unresolved]
+message = "field-walking generic function cannot be called without concrete type witnesses in the same module"
+help = "supply concrete type arguments or move the field-walking generic into the calling package"
+
 [diagnostics.SEM010.issues.tabula_key_not_hashable]
 message = "{tabula} key type is not hashable"
 help = "use hashable keys such as {textus}, {numerus}, or {iuncta} with hashable parts; avoid {fractus}, {json}, regexes, and mutable collections"

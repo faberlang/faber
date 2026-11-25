@@ -317,7 +317,7 @@ impl Widen<'_> {
 impl HirVisitorMut for Widen<'_> {
     fn visit_item_mut(&mut self, item: &mut HirItem) {
         if let HirItemKind::Function(function) = &item.kind
-            && self.keeps_device_rounding(item.def_id, function)
+            && (function.field_walk_template || self.keeps_device_rounding(item.def_id, function))
         {
             return;
         }

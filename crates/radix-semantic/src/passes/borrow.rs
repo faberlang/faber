@@ -908,6 +908,9 @@ impl<'a> BorrowChecker<'a> {
     /// forwarding see declared restrictions. Body-less declarations get no
     /// unused-mode warnings because their implementation is unavailable here.
     fn check_function(&mut self, func: &HirFunction) {
+        if func.field_walk_template {
+            return;
+        }
         self.reset();
         self.in_kernel = func.is_kernel || func.nucleum_fragment;
         for param in &func.params {

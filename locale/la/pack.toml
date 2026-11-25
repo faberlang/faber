@@ -2734,6 +2734,14 @@ help = "campos {ratio} aut instantiae {genus} perambula cum {itera} {ex} fonte {
 message = "nullum bracchium {discerne} cum campo '{field}' generis '{type}' congruit"
 help = "adde bracchium pro '{type}' aut bracchium {ceterum} / `_`"
 
+[diagnostics.SEM010.issues.itera_campi_structure_unresolved]
+message = "ambulatio campi super genere generico '{type}' nondum resoluto"
+help = "parametrum aut variabilem localem directe ut unum ex parametris generis functionis declaratum perambula, aut {ratio} vel {genus} concretum adhibe"
+
+[diagnostics.SEM010.issues.itera_campi_template_call_unresolved]
+message = "functio generica campos perambulans sine testibus generum concretis in eodem modulo vocari non potest"
+help = "argumenta generica concreta praebe aut functionem genericam campos perambulantem in modulum vocantem transfer"
+
 [diagnostics.SEM010.issues.tabula_key_not_hashable]
 message = "clavis {tabula} digeri non potest"
 help = "clavem sine valoribus {fractus} aut collectionibus mutabilibus adhibe: {textus}, {numerus}, {iuncta}, aut {genus} eorum"

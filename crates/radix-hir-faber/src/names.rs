@@ -124,6 +124,11 @@ impl super::FaberCodegen<'_> {
         for hook in &presentation.test_hooks {
             collector.visit_block(&hook.body);
         }
+        for (&instance_def_id, &template_def_id) in &self.types.field_walk_instance_templates {
+            if let Some(&template_sym) = collector.names.get(&template_def_id) {
+                collector.names.insert(instance_def_id, template_sym);
+            }
+        }
         collector.names
     }
 

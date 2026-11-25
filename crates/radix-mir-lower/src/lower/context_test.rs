@@ -92,6 +92,7 @@ fn import_unit(hir_name: &str, hir_alias: Option<&str>, binding: &str, decoy: bo
             )]),
             unavailable: BTreeMap::new(),
             routes: BTreeMap::new(),
+            field_walk_templates: Default::default(),
         },
     )]);
     resolver
@@ -170,6 +171,7 @@ fn selective_constant_is_recorded_under_its_import_binding() {
             )]),
             unavailable: BTreeMap::new(),
             routes: BTreeMap::new(),
+            field_walk_templates: Default::default(),
         },
     )]);
     resolver

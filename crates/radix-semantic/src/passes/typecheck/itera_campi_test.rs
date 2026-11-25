@@ -575,3 +575,323 @@ functio mostra(Mixtura m) → vacuum {
         result.result.diagnostics
     );
 }
+
+#[test]
+fn generic_field_walk_template_flagged_and_instantiated_for_two_record_shapes() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio summa<T>(T res) → numerus {
+    varia numerus total ← 0
+    itera ex res apud [k] sit v {
+        discerne v {
+            casu numerus ut n { total ← total + n }
+            casu textus ut s { total ← total + 1 }
+            ceterum {}
+        }
+    }
+    redde total
+}
+
+incipit {
+    sit ratio<a: numerus, b: textus> r1 ← ratio<a: numerus, b: textus> { a = 10, b = "x" }
+    sit ratio<x: numerus, y: numerus, z: bivalens> r2 ← ratio<x: numerus, y: numerus, z: bivalens> { x = 3, y = 4, z = verum }
+    sit ratio<a: numerus, b: textus> r3 ← ratio<a: numerus, b: textus> { a = 20, b = "y" }
+    nota summa(r1)
+    nota summa(r2)
+    nota summa(r3)
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "expected generic field walk over two record shapes to succeed: {:?}",
+        result.result.diagnostics
+    );
+    let hir = result.result.hir.as_ref().expect("hir");
+    let templates: Vec<_> = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(func) if func.field_walk_template => Some(item.def_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(templates.len(), 1, "expected 1 field_walk_template");
+    let instances: Vec<_> = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(func) if func.field_walk_instance => {
+                assert!(func.type_params.is_empty());
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        instances.len(),
+        2,
+        "expected 2 deduplicated concrete instances (r1/r3 share one, r2 gets one)"
+    );
+    let instance_names: std::collections::BTreeSet<String> = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(func) if func.field_walk_instance => {
+                Some(result.interner.resolve(func.name).to_owned())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        instance_names.len(),
+        2,
+        "expected distinct mangled names for each concrete instance, got: {instance_names:?}"
+    );
+    for name in &instance_names {
+        assert!(
+            name.starts_with("summa__"),
+            "expected mangled instance name to start with `summa__`, got: {name}"
+        );
+    }
+
+    // Calls in `incipit` should be retargeted to the concrete instances, not the template.
+    let template_id = templates[0];
+    let mut called_defs = Vec::new();
+    if let Some(entry) = &hir.entry {
+        use radix_hir::visit::{HirVisitor, walk_expr};
+        struct CallCollector<'a>(&'a mut Vec<radix_types::DefId>);
+        impl HirVisitor for CallCollector<'_> {
+            fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+                if let HirExpressionKind::Call(callee, ..) = &expr.kind
+                    && let HirExpressionKind::Path(def_id) = callee.kind
+                {
+                    self.0.push(def_id);
+                }
+                walk_expr(self, expr);
+            }
+        }
+        CallCollector(&mut called_defs).visit_block(entry);
+    }
+    assert!(
+        !called_defs.contains(&template_id),
+        "expected calls in entry to be retargeted away from template"
+    );
+    for inst in &instances {
+        assert!(
+            called_defs.contains(inst),
+            "expected entry to call instance {inst:?}"
+        );
+    }
+}
+
+#[test]
+fn generic_field_walk_via_local_declared_as_type_param() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio summa<T>(T res) → numerus {
+    sit T localis ← res
+    varia numerus total ← 0
+    itera ex localis apud [k] sit v {
+        discerne v {
+            casu numerus ut n { total ← total + n }
+            ceterum {}
+        }
+    }
+    redde total
+}
+
+incipit {
+    sit ratio<a: numerus> r1 ← ratio<a: numerus> { a = 7 }
+    nota summa(r1)
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "expected generic field walk via local declared as T to succeed: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn generic_field_walk_nested_template_calls_worklist() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio inner<U>(U u) → numerus {
+    varia numerus n ← 0
+    itera ex u apud [k] sit v {
+        discerne v {
+            casu numerus ut x { n ← n + x }
+            ceterum {}
+        }
+    }
+    redde n
+}
+
+functio outer<T>(T res) → numerus {
+    varia numerus total ← 0
+    itera ex res apud [k] sit v {
+        discerne v {
+            casu numerus ut x { total ← total + x }
+            ceterum {}
+        }
+    }
+    redde total + inner(res)
+}
+
+incipit {
+    sit ratio<a: numerus, b: numerus> r ← ratio<a: numerus, b: numerus> { a = 2, b = 3 }
+    nota outer(r)
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "expected nested field-walk template calls to succeed: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn ordinary_generic_without_field_walk_stays_rigid() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio bad<T>(T x) → T {
+    redde x + x
+}
+"#,
+    );
+    assert!(!result.is_ok(), "expected ordinary generic x + x to reject");
+    assert!(
+        result
+            .result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.is_error() && diag.issue() == Some("numeric_operands_required")),
+        "expected numeric_operands_required, got: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn unflagged_field_walk_over_type_param_reports_structure_unresolved() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio bad<T>(lista<T> xs) → vacuum {
+    itera ex xs[0] apud [k] sit v {
+        nota k
+    }
+}
+"#,
+    );
+    assert!(
+        !result.is_ok(),
+        "expected unflagged walk over Type::Param to reject"
+    );
+    assert!(
+        result
+            .result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.is_error() && diag.issue() == Some("itera_campi_structure_unresolved")),
+        "expected itera_campi_structure_unresolved, got: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn template_call_without_concrete_witnesses_reports_template_call_unresolved() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio walk<T>(T res) → vacuum {
+    itera ex res apud [k] sit v {
+        nota k
+    }
+}
+
+functio caller<U>(U u) → vacuum {
+    walk(u)
+}
+"#,
+    );
+    assert!(
+        !result.is_ok(),
+        "expected template call with Type::Param witness to reject"
+    );
+    assert!(
+        result.result.diagnostics.iter().any(|diag| {
+            diag.is_error() && diag.issue() == Some("itera_campi_template_call_unresolved")
+        }),
+        "expected itera_campi_template_call_unresolved, got: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn cross_package_template_call_reports_template_call_unresolved() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceCallableParam,
+        InterfaceParam, InterfaceTypeSnapshot,
+    };
+    use crate::{PassConfig, Primitive, SemanticParamMode};
+    use radix_syntax::GenericParamKind;
+    use std::collections::BTreeMap;
+
+    let mut iface = FileInterface::new();
+    iface.field_walk_templates.insert("walk".to_owned());
+    iface.insert(FileExport {
+        name: "walk".to_owned(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            type_params: vec![InterfaceCallableParam {
+                name: "T".to_owned(),
+                kind: GenericParamKind::Typus,
+                constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
+                default: None,
+            }],
+            tensor_edge_policy_requirements: Vec::new(),
+            params: vec![InterfaceParam {
+                ty: InterfaceTypeSnapshot::Param("T".to_owned()),
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+                axis: false,
+            }],
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            eligibility: None,
+            device: None,
+        }),
+    });
+
+    let mut file_interfaces = BTreeMap::new();
+    file_interfaces.insert("pkg".to_owned(), iface.clone());
+    file_interfaces.insert("./pkg".to_owned(), iface);
+    let mut config = PassConfig::for_checking();
+    config.file_interfaces = file_interfaces;
+
+    let result = test_support::analyze_source_with_config_la(
+        r#"
+importa ex "./pkg" pkg
+
+incipit {
+    sit ratio<a: numerus> r ← ratio<a: numerus> { a = 1 }
+    pkg.walk(r)
+}
+"#,
+        config,
+    );
+    assert!(
+        !result.is_ok(),
+        "expected cross-package template call to reject"
+    );
+    assert!(
+        result.result.diagnostics.iter().any(|diag| {
+            diag.is_error() && diag.issue() == Some("itera_campi_template_call_unresolved")
+        }),
+        "expected itera_campi_template_call_unresolved, got: {:?}",
+        result.result.diagnostics
+    );
+}

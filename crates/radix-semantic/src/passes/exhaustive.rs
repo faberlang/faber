@@ -157,6 +157,13 @@ struct ExhaustiveChecker<'a> {
 }
 
 impl HirVisitor for ExhaustiveChecker<'_> {
+    fn visit_function(&mut self, func: &radix_hir::HirFunction) {
+        if func.field_walk_template {
+            return;
+        }
+        radix_hir::visit::walk_function(self, func);
+    }
+
     fn visit_expr(&mut self, expr: &HirExpression) {
         if let HirExpressionKind::Discerne {
             scrutinees,

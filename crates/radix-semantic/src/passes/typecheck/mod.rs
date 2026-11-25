@@ -279,6 +279,7 @@ pub mod expanded_axis;
 #[cfg(test)]
 #[path = "family_pattern_test.rs"]
 mod family_pattern_test;
+mod field_walk_specialize;
 #[cfg(test)]
 #[path = "kernel_arithmetic_widen_test.rs"]
 mod kernel_arithmetic_widen_test;
@@ -1476,6 +1477,7 @@ impl<'a> TypeChecker<'a> {
             .max(radix_types::HIR_SYNTHETIC_DEF_ID_BASE);
         self.reject_json_annotations_on_site(&hir.entry_annotations, "incipit");
         self.collect_ad_route_types(hir);
+        field_walk_specialize::mark_field_walk_templates(hir, self.types);
         for item in &mut hir.items {
             self.check_item(item);
         }
@@ -1509,6 +1511,9 @@ impl<'a> TypeChecker<'a> {
                 },
             );
         }
+
+        // Instantiate and check field-walking generic templates per concrete witness before finalization.
+        self.specialize_field_walk_templates(hir);
 
         // All body constraints must exist before canonicalization memoizes their solutions.
         self.finalize_hir(hir);

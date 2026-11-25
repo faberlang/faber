@@ -496,6 +496,15 @@ pub struct HirFunction {
 
     /// Structured metadata for lowered Faber test cases.
     pub test: Option<HirTestMetadata>,
+
+    /// Generic function whose body walks the fields of one of its own type parameters,
+    /// checked and lowered per concrete instantiation rather than once.
+    #[serde(default)]
+    pub field_walk_template: bool,
+
+    /// Compiler-synthesized concrete instantiation of a [`Self::field_walk_template`].
+    #[serde(default)]
+    pub field_walk_instance: bool,
 }
 
 impl HirFunction {

@@ -64,6 +64,9 @@ pub struct FileInterface {
     /// exact route. Routes are program-wide facts independent of export
     /// visibility: a private handler still serves its route.
     pub routes: BTreeMap<String, RouteExport>,
+    /// Exported generic functions flagged `field_walk_template` (cannot be instantiated
+    /// across package boundaries yet).
+    pub field_walk_templates: std::collections::BTreeSet<String>,
 }
 
 impl FileInterface {

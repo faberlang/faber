@@ -179,7 +179,9 @@ impl TypeChecker<'_> {
             if let Some(err) = func.err_ty {
                 tc.reject_tensor_edge_policy_value_type(err, radix_lexer::Span::default());
             }
-            if let Some(body) = &mut func.body {
+            if !func.field_walk_template
+                && let Some(body) = &mut func.body
+            {
                 tc.check_block(body, None);
             }
         });
@@ -187,7 +189,7 @@ impl TypeChecker<'_> {
         // Declaration metadata uses body channels in HIR, but callers consume a
         // promise/cursor boundary for async/generator functions. Update both views
         // only when the authored return annotation was absent.
-        if func.ret_ty.is_none() {
+        if !func.field_walk_template && func.ret_ty.is_none() {
             let ret_ty = inferred.unwrap_or(self.vacuum_type());
             func.ret_ty = Some(ret_ty);
             let (ret, err) = self.callable_boundary_return(

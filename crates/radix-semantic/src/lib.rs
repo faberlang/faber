@@ -927,6 +927,14 @@ pub fn analyze_with_cli(
         }
         Err(e) => diagnostics.extend(e),
     }
+    for item in &mut hir.items {
+        if let radix_hir::HirItemKind::Function(func) = &mut item.kind
+            && func.field_walk_instance
+            && let Some(mangled) = types.field_walk_instance_names.get(&item.def_id)
+        {
+            func.name = interner.intern(mangled);
+        }
+    }
     diagnostics.extend(evm_contract::validate_hir(&hir, &types, interner));
     let refusals = passes::ledger_gate::check(&hir, &types);
     passes::ledger_gate::replace_cascades(&mut diagnostics, refusals);

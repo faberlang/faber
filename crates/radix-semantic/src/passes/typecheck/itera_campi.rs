@@ -22,7 +22,7 @@ use super::*;
 use radix_hir::HirFieldStep;
 use radix_hir::visit::{HirVisitor, HirVisitorMut};
 use radix_hir::visit::{
-    walk_block, walk_expr_mut, walk_local_mut, walk_pattern_mut, walk_stmt_mut,
+    walk_block, walk_expr_mut, walk_function, walk_local_mut, walk_pattern_mut, walk_stmt_mut,
 };
 
 const ISSUE_ITERA_CAMPI_BINDER_REQUIRES_LET: &str = "itera_campi_binder_requires_let";
@@ -31,6 +31,9 @@ const ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED: &str = "itera_campi_lockstep_unsup
 const ISSUE_ITERA_CAMPI_FIELD_UNMATCHED: &str = "itera_campi_field_unmatched";
 pub(super) const ISSUE_ITERA_CAMPI_REQUIRES_RECORD_OR_GENUS: &str =
     "itera_campi_requires_record_or_genus";
+pub(super) const ISSUE_ITERA_CAMPI_STRUCTURE_UNRESOLVED: &str = "itera_campi_structure_unresolved";
+pub(super) const ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED: &str =
+    "itera_campi_template_call_unresolved";
 
 /// Checked field-walk pieces handed back to expression dispatch.
 ///
@@ -398,8 +401,32 @@ fn literal_matches_type(
 fn freshen_defs(next_def: &mut u32, next_hir: &mut u32, block: &mut HirBlock) {
     let mut defined = Vec::new();
     walk_block(&mut DefCollector(&mut defined), block);
+    apply_freshened_defs(next_def, next_hir, &defined, |rewriter| {
+        rewriter.visit_block_mut(block);
+    });
+}
+
+/// Give every definition bound inside `func` (params, locals, binders) a fresh identity.
+pub(super) fn freshen_function_defs(
+    next_def: &mut u32,
+    next_hir: &mut u32,
+    func: &mut HirFunction,
+) {
+    let mut defined = Vec::new();
+    walk_function(&mut DefCollector(&mut defined), func);
+    apply_freshened_defs(next_def, next_hir, &defined, |rewriter| {
+        rewriter.visit_function_mut(func);
+    });
+}
+
+fn apply_freshened_defs(
+    next_def: &mut u32,
+    next_hir: &mut u32,
+    defined: &[DefId],
+    visit: impl FnOnce(&mut DefRewriter<'_>),
+) {
     let mut map: FxHashMap<DefId, DefId> = FxHashMap::default();
-    for def_id in defined {
+    for &def_id in defined {
         if map.contains_key(&def_id) {
             continue;
         }
@@ -410,7 +437,7 @@ fn freshen_defs(next_def: &mut u32, next_hir: &mut u32, block: &mut HirBlock) {
         map: &map,
         next_hir,
     };
-    rewriter.visit_block_mut(block);
+    visit(&mut rewriter);
 }
 
 /// Collect every definition identity bound inside a block.

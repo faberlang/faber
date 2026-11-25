@@ -135,7 +135,7 @@ impl ReturnPathChecker<'_> {
         // yielded type produced by `cede`, not a normal return, so they owe
         // no `redde`. Async (`@ futura`) functions still return a value through
         // `redde` (wrapped in a future), so they are checked.
-        if func.is_generator {
+        if func.field_walk_template || func.is_generator {
             return;
         }
         let Some(ret_ty) = func.ret_ty else { return };

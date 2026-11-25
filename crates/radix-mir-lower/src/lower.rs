@@ -1881,6 +1881,9 @@ impl<'a> MirLowerer<'a> {
     /// Require a return type before lowering a source callable; missing types abort this function,
     /// not the walk.
     fn lower_function(&mut self, item: &HirItem, function: &HirFunction, body_ctx: &BodyLoweringContext<'_, '_>) {
+        if function.field_walk_template {
+            return;
+        }
         let Some(return_ty) = function.ret_ty else {
             self.errors
                 .push(MirError::missing_type(item.span, "function return type"));

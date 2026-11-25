@@ -180,6 +180,15 @@ pub struct TypeTable {
     /// Selective import bindings that name the sinking contract. The compiler
     /// supplies that contract, so backends emit no import for them.
     pub sinking_contract_bindings: handroll::FxHashSet<DefId>,
+
+    /// Mangled function names (`<template>__<witnesses>`) for synthesized
+    /// `field_walk_instance` functions, applied to HIR after typechecking.
+    pub field_walk_instance_names: FxHashMap<DefId, String>,
+
+    /// Mapping from each synthesized `field_walk_instance` [`DefId`] back to
+    /// its source `field_walk_template` [`DefId`] so Faber re-emission can
+    /// recover the template's original name at retargeted call sites.
+    pub field_walk_instance_templates: FxHashMap<DefId, DefId>,
 }
 
 /// Opaque serialized view of a [`TypeTable`] for MIR images.
@@ -309,6 +318,8 @@ impl TypeTable {
             closing_contract: None,
             sinking_contract: None,
             sinking_contract_bindings: handroll::FxHashSet::default(),
+            field_walk_instance_names: FxHashMap::default(),
+            field_walk_instance_templates: FxHashMap::default(),
         };
 
         for prim in REQUIRED_PRIMITIVES {
@@ -616,6 +627,8 @@ impl TypeTable {
             closing_contract: None,
             sinking_contract: None,
             sinking_contract_bindings: handroll::FxHashSet::default(),
+            field_walk_instance_names: FxHashMap::default(),
+            field_walk_instance_templates: FxHashMap::default(),
         })
     }
 

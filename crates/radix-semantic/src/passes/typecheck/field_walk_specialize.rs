@@ -1,0 +1,663 @@
+//! Per-concrete-type instantiation of generic functions that walk a type parameter's fields.
+//!
+//! Ordinary generics are checked once and rigidly. A generic function whose body
+//! walks the fields (`itera ex <source> apud [name]`) of a parameter or local
+//! declared directly as one of its own type parameters cannot know those fields
+//! until call sites supply concrete types. A syntactic pre-scan flags such
+//! functions as `field_walk_template`, `check_function` checks their signatures
+//! only, and after checking module items and `entry`, a capped worklist
+//! materializes, checks, and retargets one non-generic clone per distinct
+//! concrete witness vector.
+
+#[allow(clippy::wildcard_imports)]
+// parent module provides shared imports for typechecking
+use super::*;
+use radix_hir::visit::{
+    HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_function, walk_pattern_mut,
+};
+use radix_syntax::GenericParamKind;
+use std::collections::VecDeque;
+
+/// Bound worklist growth from distinct template/witness keys, matching MIR monomorphization.
+const MAX_FIELD_WALK_MONOMORPHIZATIONS: usize = 64;
+
+/// Flag generic top-level functions whose body walks the fields of one of their own type parameters.
+pub(super) fn mark_field_walk_templates(hir: &mut HirModule, types: &TypeTable) {
+    for item in &mut hir.items {
+        if let HirItemKind::Function(func) = &mut item.kind
+            && is_field_walk_template(func, types)
+        {
+            func.field_walk_template = true;
+        }
+    }
+}
+
+fn is_field_walk_template(func: &HirFunction, types: &TypeTable) -> bool {
+    if func.type_params.is_empty() || func.body.is_none() {
+        return false;
+    }
+    let typus_params: FxHashSet<Symbol> = func
+        .type_params
+        .iter()
+        .filter(|param| matches!(param.kind, GenericParamKind::Typus))
+        .map(|param| param.name)
+        .collect();
+    if typus_params.is_empty() {
+        return false;
+    }
+    let mut walkable_defs: FxHashSet<DefId> = func
+        .params
+        .iter()
+        .filter(|param| is_exact_type_param(param.ty, &typus_params, types))
+        .map(|param| param.def_id)
+        .collect();
+
+    struct LocalParamCollector<'a> {
+        types: &'a TypeTable,
+        typus_params: &'a FxHashSet<Symbol>,
+        walkable_defs: &'a mut FxHashSet<DefId>,
+    }
+
+    impl HirVisitor for LocalParamCollector<'_> {
+        fn visit_local(&mut self, local: &HirLocal) {
+            if local
+                .ty
+                .is_some_and(|ty| is_exact_type_param(ty, self.typus_params, self.types))
+            {
+                self.walkable_defs.insert(local.def_id);
+            }
+            radix_hir::visit::walk_local(self, local);
+        }
+    }
+
+    walk_function(
+        &mut LocalParamCollector {
+            types,
+            typus_params: &typus_params,
+            walkable_defs: &mut walkable_defs,
+        },
+        func,
+    );
+
+    if walkable_defs.is_empty() {
+        return false;
+    }
+
+    struct WalkSourceFinder<'a> {
+        walkable_defs: &'a FxHashSet<DefId>,
+        found: bool,
+    }
+
+    impl HirVisitor for WalkSourceFinder<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.found {
+                return;
+            }
+            if let HirExpressionKind::Itera {
+                mode: radix_hir::HirIteraMode::Ex,
+                coordinates,
+                iter,
+                ..
+            } = &expr.kind
+                && !coordinates.is_empty()
+                && matches!(iter.kind, HirExpressionKind::Path(def_id) if self.walkable_defs.contains(&def_id))
+            {
+                self.found = true;
+                return;
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut finder = WalkSourceFinder {
+        walkable_defs: &walkable_defs,
+        found: false,
+    };
+    walk_function(&mut finder, func);
+    finder.found
+}
+
+fn is_exact_type_param(ty: TypeId, typus_params: &FxHashSet<Symbol>, types: &TypeTable) -> bool {
+    let (_, peeled) = types.peel_access_marker(ty);
+    matches!(types.get(peeled), Type::Param(sym) if typus_params.contains(sym))
+}
+
+impl TypeChecker<'_> {
+    /// Materialize and check concrete instances for every in-module call to a `field_walk_template`.
+    pub(super) fn specialize_field_walk_templates(&mut self, hir: &mut HirModule) {
+        let mut templates: FxHashMap<DefId, HirItem> = FxHashMap::default();
+        for item in &hir.items {
+            if let HirItemKind::Function(func) = &item.kind
+                && func.field_walk_template
+            {
+                templates.insert(item.def_id, item.clone());
+            }
+        }
+        if templates.is_empty() {
+            return;
+        }
+
+        let mut work: VecDeque<(Option<DefId>, crate::ResolvedGenericCall)> = self
+            .types
+            .resolved_generic_calls
+            .iter()
+            .cloned()
+            .map(|call| (None, call))
+            .collect();
+        let mut instances: FxHashMap<(DefId, Vec<crate::GenericWitness>), DefId> =
+            FxHashMap::default();
+        let mut used_names: FxHashSet<String> = hir
+            .items
+            .iter()
+            .filter_map(|item| match (&item.kind, self.interner) {
+                (HirItemKind::Function(func), Some(interner)) => {
+                    Some(interner.resolve(func.name).to_owned())
+                }
+                _ => None,
+            })
+            .collect();
+        let mut retargets: Vec<(Option<DefId>, Span, DefId, DefId)> = Vec::new();
+        let mut new_items: Vec<HirItem> = Vec::new();
+
+        while let Some((caller_owner, call)) = work.pop_front() {
+            let Some(template_def_id) = call.callee else {
+                continue;
+            };
+            let Some(template_item) = templates.get(&template_def_id) else {
+                continue;
+            };
+            let HirItemKind::Function(template_func) = &template_item.kind else {
+                continue;
+            };
+
+            let Some(witnesses) = self.resolve_concrete_witnesses(&call, template_func) else {
+                continue;
+            };
+
+            let key = (template_def_id, witnesses);
+            if let Some(&instance_def_id) = instances.get(&key) {
+                retargets.push((
+                    caller_owner,
+                    call.call_span,
+                    template_def_id,
+                    instance_def_id,
+                ));
+                continue;
+            }
+
+            if instances.len() >= MAX_FIELD_WALK_MONOMORPHIZATIONS {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                    call.call_span,
+                );
+                continue;
+            }
+
+            let mangled_name =
+                self.mangle_field_walk_instance_name(template_func.name, &key.1, &mut used_names);
+            let instance_def_id = DefId(self.next_synthetic_def);
+            self.next_synthetic_def += 1;
+            let instance_hir_id = HirId(self.next_hir_id);
+            self.next_hir_id += 1;
+
+            self.types
+                .field_walk_instance_names
+                .insert(instance_def_id, mangled_name);
+            self.types
+                .field_walk_instance_templates
+                .insert(instance_def_id, template_def_id);
+            instances.insert(key, instance_def_id);
+            retargets.push((
+                caller_owner,
+                call.call_span,
+                template_def_id,
+                instance_def_id,
+            ));
+
+            let mut instance_item = template_item.clone();
+            instance_item.id = instance_hir_id;
+            instance_item.def_id = instance_def_id;
+
+            let mut param_vars: FxHashMap<Symbol, TypeId> = FxHashMap::default();
+            let mut shape_vars: FxHashMap<Symbol, crate::IndexId> = FxHashMap::default();
+            for binding in &call.bindings {
+                match binding.witness {
+                    crate::GenericWitness::Typus(ty) => {
+                        param_vars.insert(binding.name, self.resolve_inferred_type(ty));
+                    }
+                    crate::GenericWitness::Magnitudo(idx) => {
+                        shape_vars.insert(binding.name, self.resolve_index(idx));
+                    }
+                }
+            }
+
+            if let HirItemKind::Function(func) = &mut instance_item.kind {
+                super::itera_campi::freshen_function_defs(
+                    &mut self.next_synthetic_def,
+                    &mut self.next_hir_id,
+                    func,
+                );
+                self.substitute_hir_function_types(func, &mut param_vars, &mut shape_vars);
+                func.type_params.clear();
+                func.field_walk_template = false;
+                func.field_walk_instance = true;
+
+                if let Some(template_sig) = self.functions.get(&template_def_id).cloned() {
+                    let mut sig = self.substitute_func_sig(
+                        &template_sig,
+                        &mut param_vars,
+                        Some(&mut shape_vars),
+                    );
+                    sig.type_params.clear();
+                    self.functions.insert(instance_def_id, sig);
+                }
+                if let Some(axis) = self.axis_params.get(&template_def_id).cloned() {
+                    self.axis_params.insert(instance_def_id, axis);
+                }
+
+                let before = self.types.resolved_generic_calls.len();
+                self.check_function(instance_def_id, &instance_item.annotations, func, &[]);
+                let after = self.types.resolved_generic_calls.len();
+                for nested in &self.types.resolved_generic_calls[before..after] {
+                    work.push_back((Some(instance_def_id), nested.clone()));
+                }
+            }
+
+            new_items.push(instance_item);
+        }
+
+        hir.items.extend(new_items);
+
+        for (caller_owner, call_span, old_callee, new_callee) in retargets {
+            match caller_owner {
+                None => {
+                    for item in &mut hir.items {
+                        if let HirItemKind::Function(func) = &mut item.kind
+                            && (func.field_walk_template || func.field_walk_instance)
+                        {
+                            continue;
+                        }
+                        retarget_calls_in_item(item, call_span, old_callee, new_callee);
+                    }
+                    if let Some(entry) = &mut hir.entry {
+                        retarget_calls_in_block(entry, call_span, old_callee, new_callee);
+                    }
+                }
+                Some(owner_def_id) => {
+                    if let Some(item) = hir
+                        .items
+                        .iter_mut()
+                        .find(|item| item.def_id == owner_def_id)
+                    {
+                        retarget_calls_in_item(item, call_span, old_callee, new_callee);
+                    }
+                }
+            }
+        }
+    }
+
+    fn mangle_field_walk_instance_name(
+        &self,
+        template_name: Symbol,
+        witnesses: &[crate::GenericWitness],
+        used_names: &mut FxHashSet<String>,
+    ) -> String {
+        let base_name = self.interner.map_or_else(
+            || format!("__fw_{}", template_name.0),
+            |interner| interner.resolve(template_name).to_owned(),
+        );
+        let mut suffix_parts = Vec::with_capacity(witnesses.len());
+        for witness in witnesses {
+            let raw = match witness {
+                crate::GenericWitness::Typus(ty) => match self.interner {
+                    Some(interner) => crate::format_type::format_faber_type(
+                        *ty,
+                        self.types,
+                        interner,
+                        &|def_id| format!("def_{}", def_id.0),
+                    ),
+                    None => format!("ty_{}", ty.0),
+                },
+                crate::GenericWitness::Magnitudo(idx) => format!("sz_{}", idx.0),
+            };
+            suffix_parts.push(sanitize_ident_segment(&raw));
+        }
+        let suffix = if suffix_parts.is_empty() {
+            "concrete".to_owned()
+        } else {
+            suffix_parts.join("__")
+        };
+        let base_candidate = format!("{base_name}__{suffix}");
+        let mut candidate = base_candidate.clone();
+        let mut disambiguator = 2_usize;
+        while !used_names.insert(candidate.clone()) {
+            candidate = format!("{base_candidate}_{disambiguator}");
+            disambiguator += 1;
+        }
+        candidate
+    }
+
+    fn resolve_concrete_witnesses(
+        &mut self,
+        call: &crate::ResolvedGenericCall,
+        template_func: &HirFunction,
+    ) -> Option<Vec<crate::GenericWitness>> {
+        if call.bindings.len() != template_func.type_params.len() {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                call.call_span,
+            );
+            return None;
+        }
+        let mut witnesses = Vec::with_capacity(call.bindings.len());
+        for binding in &call.bindings {
+            match binding.witness {
+                crate::GenericWitness::Typus(ty) => {
+                    let resolved = self.resolve_inferred_type(ty);
+                    if self.type_has_error(resolved) {
+                        return None;
+                    }
+                    if self.type_has_param_or_infer(resolved) {
+                        self.error_issue(
+                            SemanticErrorKind::TypeMismatch,
+                            super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                            call.call_span,
+                        );
+                        return None;
+                    }
+                    witnesses.push(crate::GenericWitness::Typus(resolved));
+                }
+                crate::GenericWitness::Magnitudo(idx) => {
+                    let resolved = self.resolve_index(idx);
+                    if matches!(
+                        self.types.get_index(resolved),
+                        crate::IndexExpr::Param(_) | crate::IndexExpr::Infer(_)
+                    ) {
+                        self.error_issue(
+                            SemanticErrorKind::TypeMismatch,
+                            super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                            call.call_span,
+                        );
+                        return None;
+                    }
+                    witnesses.push(crate::GenericWitness::Magnitudo(resolved));
+                }
+            }
+        }
+        Some(witnesses)
+    }
+
+    fn type_has_error(&self, ty: TypeId) -> bool {
+        let resolved = self.resolve_inferred_type(ty);
+        if resolved == self.error_type || matches!(self.types.get(resolved), Type::Error) {
+            return true;
+        }
+        false
+    }
+
+    fn type_has_param_or_infer(&self, ty: TypeId) -> bool {
+        let mut seen = FxHashSet::default();
+        self.type_has_param_or_infer_inner(ty, &mut seen)
+    }
+
+    fn type_has_param_or_infer_inner(&self, ty: TypeId, seen: &mut FxHashSet<TypeId>) -> bool {
+        let resolved = self.resolve_inferred_type(ty);
+        if !seen.insert(resolved) {
+            return false;
+        }
+        match self.types.get(resolved).clone() {
+            Type::Param(_) | Type::Infer(_) => true,
+            Type::Array(inner)
+            | Type::Queue(inner)
+            | Type::Stack(inner)
+            | Type::Atomic(inner)
+            | Type::Set(inner)
+            | Type::Promissum(inner)
+            | Type::Cursor(inner)
+            | Type::Option(inner)
+            | Type::Ref(_, inner)
+            | Type::Alias(_, inner)
+            | Type::Intervallum(inner, _) => self.type_has_param_or_infer_inner(inner, seen),
+            Type::RangedArray { element, .. }
+            | Type::BoundedQueue { element, .. }
+            | Type::BoundedStack { element, .. }
+            | Type::BoundedArray { element, .. }
+            | Type::Tensor(element, _)
+            | Type::Vector(element, _)
+            | Type::Matrix(element, _)
+            | Type::Sparsa(element, _) => self.type_has_param_or_infer_inner(element, seen),
+            Type::Map(k, v)
+            | Type::Ledger(k, v)
+            | Type::PromissumFailable(k, v)
+            | Type::AsyncCursor(k, v) => {
+                self.type_has_param_or_infer_inner(k, seen)
+                    || self.type_has_param_or_infer_inner(v, seen)
+            }
+            Type::Tuple(elems) | Type::Union(elems) | Type::Intersection(elems) => elems
+                .into_iter()
+                .any(|e| self.type_has_param_or_infer_inner(e, seen)),
+            Type::Record(fields) => fields
+                .into_values()
+                .any(|t| self.type_has_param_or_infer_inner(t, seen)),
+            Type::Applied(base, args) => {
+                self.type_has_param_or_infer_inner(base, seen)
+                    || args.into_iter().any(|arg| match arg {
+                        radix_types::AppliedArg::Type(t) => {
+                            self.type_has_param_or_infer_inner(t, seen)
+                        }
+                        radix_types::AppliedArg::Size(_) => false,
+                    })
+            }
+            Type::Func(sig) => {
+                sig.params
+                    .into_iter()
+                    .any(|p| self.type_has_param_or_infer_inner(p.ty, seen))
+                    || self.type_has_param_or_infer_inner(sig.ret, seen)
+                    || sig
+                        .err
+                        .is_some_and(|e| self.type_has_param_or_infer_inner(e, seen))
+            }
+            _ => false,
+        }
+    }
+
+    fn substitute_hir_function_types(
+        &mut self,
+        func: &mut HirFunction,
+        param_vars: &mut FxHashMap<Symbol, TypeId>,
+        shape_vars: &mut FxHashMap<Symbol, crate::IndexId>,
+    ) {
+        struct TypeSubstitutor<'a, 'tcx> {
+            tc: &'a mut TypeChecker<'tcx>,
+            param_vars: &'a mut FxHashMap<Symbol, TypeId>,
+            shape_vars: &'a mut FxHashMap<Symbol, crate::IndexId>,
+        }
+
+        impl TypeSubstitutor<'_, '_> {
+            fn subst(&mut self, ty: TypeId) -> TypeId {
+                self.tc
+                    .substitute_type_params(ty, self.param_vars, Some(self.shape_vars))
+            }
+        }
+
+        impl HirVisitorMut for TypeSubstitutor<'_, '_> {
+            fn visit_param_mut(&mut self, param: &mut HirParam) {
+                param.ty = self.subst(param.ty);
+                if let Some(default) = &mut param.default {
+                    self.visit_expr_mut(default);
+                }
+            }
+
+            fn visit_local_mut(&mut self, local: &mut HirLocal) {
+                local.ty = local.ty.map(|ty| self.subst(ty));
+                radix_hir::visit::walk_local_mut(self, local);
+            }
+
+            fn visit_cape_mut(&mut self, cape: &mut HirCape) {
+                cape.binding_ty = cape.binding_ty.map(|ty| self.subst(ty));
+                radix_hir::visit::walk_cape_mut(self, cape);
+            }
+
+            fn visit_pattern_mut(&mut self, pattern: &mut HirPattern) {
+                match pattern {
+                    HirPattern::TypeTest { ty, .. } => *ty = self.subst(*ty),
+                    HirPattern::Family { resolved, .. } => {
+                        *resolved = resolved.map(|ty| self.subst(ty));
+                    }
+                    _ => {}
+                }
+                walk_pattern_mut(self, pattern);
+            }
+
+            fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+                expr.ty = expr.ty.map(|ty| self.subst(ty));
+                match &mut expr.kind {
+                    HirExpressionKind::Call(_, type_args, _, _)
+                    | HirExpressionKind::MethodCall(_, _, type_args, _, _) => {
+                        for ty in type_args {
+                            *ty = self.subst(*ty);
+                        }
+                    }
+                    HirExpressionKind::Tuple(_, Some(type_args)) => {
+                        for ty in type_args {
+                            *ty = self.subst(*ty);
+                        }
+                    }
+                    HirExpressionKind::Itera { binding_ty, .. } => {
+                        *binding_ty = binding_ty.map(|ty| self.subst(ty));
+                    }
+                    HirExpressionKind::Clausura(params, ret_ty, err_ty, _) => {
+                        for param in params {
+                            self.visit_param_mut(param);
+                        }
+                        *ret_ty = ret_ty.map(|ty| self.subst(ty));
+                        *err_ty = err_ty.map(|ty| self.subst(ty));
+                    }
+                    HirExpressionKind::Verte { target, .. } => {
+                        *target = self.subst(*target);
+                    }
+                    HirExpressionKind::Conversio {
+                        target: radix_hir::HirConversioTarget::Type(target),
+                        ..
+                    } => {
+                        *target = self.subst(*target);
+                    }
+                    HirExpressionKind::Widen { from, to, .. } => {
+                        *from = self.subst(*from);
+                        *to = self.subst(*to);
+                    }
+                    HirExpressionKind::TypeCheck { ty, .. } => {
+                        *ty = self.subst(*ty);
+                    }
+                    _ => {}
+                }
+                walk_expr_mut(self, expr);
+            }
+        }
+
+        func.ret_ty = func
+            .ret_ty
+            .map(|ty| self.substitute_type_params(ty, param_vars, Some(shape_vars)));
+        func.err_ty = func
+            .err_ty
+            .map(|ty| self.substitute_type_params(ty, param_vars, Some(shape_vars)));
+        let mut visitor = TypeSubstitutor {
+            tc: self,
+            param_vars,
+            shape_vars,
+        };
+        visitor.visit_function_mut(func);
+    }
+}
+
+fn retarget_calls_in_item(
+    item: &mut HirItem,
+    call_span: Span,
+    old_callee: DefId,
+    new_callee: DefId,
+) {
+    struct Retarget {
+        call_span: Span,
+        old_callee: DefId,
+        new_callee: DefId,
+    }
+
+    impl HirVisitorMut for Retarget {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if let HirExpressionKind::Call(callee, type_args, _, _) = &mut expr.kind
+                && let HirExpressionKind::Path(def_id) = &mut callee.kind
+                && *def_id == self.old_callee
+                && (expr.span == self.call_span || callee.span == self.call_span)
+            {
+                *def_id = self.new_callee;
+                type_args.clear();
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+
+    Retarget {
+        call_span,
+        old_callee,
+        new_callee,
+    }
+    .visit_item_mut(item);
+}
+
+fn retarget_calls_in_block(
+    block: &mut HirBlock,
+    call_span: Span,
+    old_callee: DefId,
+    new_callee: DefId,
+) {
+    struct Retarget {
+        call_span: Span,
+        old_callee: DefId,
+        new_callee: DefId,
+    }
+
+    impl HirVisitorMut for Retarget {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if let HirExpressionKind::Call(callee, type_args, _, _) = &mut expr.kind
+                && let HirExpressionKind::Path(def_id) = &mut callee.kind
+                && *def_id == self.old_callee
+                && (expr.span == self.call_span || callee.span == self.call_span)
+            {
+                *def_id = self.new_callee;
+                type_args.clear();
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+
+    Retarget {
+        call_span,
+        old_callee,
+        new_callee,
+    }
+    .visit_block_mut(block);
+}
+
+fn sanitize_ident_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut last_underscore = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            last_underscore = false;
+        } else if !last_underscore {
+            out.push('_');
+            last_underscore = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "concrete".to_owned()
+    } else {
+        out
+    }
+}

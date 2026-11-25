@@ -732,7 +732,8 @@ impl Emitter<'_> {
             match &item.kind {
                 // A test function is not part of the program: `faber run`
                 // runs the entry block only, and `faber test` is another route.
-                HirItemKind::Function(function) if function.test.is_some() => {}
+                HirItemKind::Function(function)
+                    if function.test.is_some() || function.field_walk_template => {}
                 // A generic function has no C body until a supported direct
                 // call instantiates it. A function whose parameters are all
                 // compile-time sizes has one erased body: extents come from its

@@ -288,7 +288,7 @@ pub fn build_cfg(hir: &HirModule) -> Result<HirCfg, CfgError> {
 
     for item in &hir.items {
         match &item.kind {
-            HirItemKind::Function(function) => {
+            HirItemKind::Function(function) if !function.field_walk_template => {
                 if let Some(body) = &function.body {
                     builder.add_block_component(body)?;
                 }

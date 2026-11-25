@@ -244,6 +244,11 @@ impl Resolver {
                     unavailable: FxHashMap::default(),
                     device_contracts: FxHashMap::default(),
                     eligibility_contracts: FxHashMap::default(),
+                    field_walk_templates: interface
+                        .field_walk_templates
+                        .iter()
+                        .map(|name| interner.intern(name))
+                        .collect(),
                 },
             );
         }
@@ -1351,6 +1356,29 @@ impl Resolver {
         let interface = self.file_interfaces.get(&namespace)?;
         let key = Self::file_interface_export_key(interface, member)?;
         interface.unavailable.get(&key).map(Vec::as_slice)
+    }
+
+    /// Whether the imported function a post-HIR canonical member name resolves to
+    /// is a `field_walk_template` that cannot be instantiated across packages.
+    #[must_use]
+    pub fn namespace_file_is_field_walk_template_canonical(
+        &self,
+        namespace: LexSymbol,
+        canonical: LexSymbol,
+    ) -> bool {
+        if self
+            .namespace_member_rejection_issue(namespace, canonical)
+            .is_some()
+        {
+            return false;
+        }
+        let Some(interface) = self.file_interfaces.get(&namespace) else {
+            return false;
+        };
+        let Some(key) = Self::file_interface_export_key_for_canonical(interface, canonical) else {
+            return false;
+        };
+        interface.field_walk_templates.contains(&key)
     }
 
     /// Device (`@ nucleum`) contract of the imported function a post-HIR
