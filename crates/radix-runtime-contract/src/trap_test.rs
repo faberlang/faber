@@ -761,13 +761,14 @@ fn every_runtime_route_carries_the_english_arithmetic_and_index_texts() {
         assert!(all.contains(phrase), "no runtime route carries {phrase:?}");
     }
     for retired in [
-        "numerus overflow",
-        "numerus division failed",
-        "numerus potentia failed",
-        "non-negative numerus index",
+        &["numerus", "overflow"][..],
+        &["numerus", "division", "failed"][..],
+        &["numerus", "potentia", "failed"][..],
+        &["non-negative", "numerus", "index"][..],
     ] {
+        let retired = retired.join(" ");
         assert!(
-            !all.contains(retired),
+            !all.contains(&retired),
             "a runtime route still carries the retired phrase {retired:?}"
         );
     }
