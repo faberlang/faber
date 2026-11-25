@@ -4247,7 +4247,7 @@ gather = "รวบรวม"
 rms_norm = "rms_norm"
 rope_norm = "rope_norm"
 rope_half = "rope_half"
-softmax_causal = "ซอฟต์แมกซ์_เชิงสาเหตุ"
+softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 sqrt = "sqrt"
@@ -4282,7 +4282,7 @@ expande = "ขยายมุมมอง"
 disloco = "เลื่อน"
 limes = "ขอบ"
 laminatio = "เลเยอร์นอร์ม"
-materialize = "ทําให้เป็นรูปธรรม"
+materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.
 # MACHINE-CHOSEN, NEEDS NATIVE REVIEW.

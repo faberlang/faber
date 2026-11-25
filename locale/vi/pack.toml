@@ -4267,7 +4267,7 @@ gather = "thu_thập"
 rms_norm = "rms_norm"
 rope_norm = "rope_norm"
 rope_half = "rope_half"
-softmax_causal = "kích_hoạt_softmax_nhân_quả"
+softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 sqrt = "sqrt"
@@ -4302,7 +4302,7 @@ expande = "mở_rộng"
 disloco = "dịch"
 limes = "biên"
 laminatio = "chuẩn_hóa_lớp"
-materialize = "hiện_thực_hóa"
+materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.
 # MACHINE-CHOSEN, NEEDS NATIVE REVIEW.

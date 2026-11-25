@@ -4247,7 +4247,7 @@ gather = "एकत्र_करो"
 rms_norm = "rms_norm"
 rope_norm = "rope_norm"
 rope_half = "rope_half"
-softmax_causal = "सॉफ्टमैक्स_कारणात्मक"
+softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 sqrt = "sqrt"
@@ -4282,7 +4282,7 @@ expande = "फैलाओ"
 disloco = "खिसकाओ"
 limes = "किनारा"
 laminatio = "परत_सामान्यीकरण"
-materialize = "मूर्त_करो"
+materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.
 # MACHINE-CHOSEN, NEEDS NATIVE REVIEW.

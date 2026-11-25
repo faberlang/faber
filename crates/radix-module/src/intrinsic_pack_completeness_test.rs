@@ -222,10 +222,25 @@ const KEPT_IDENTITY: &[&str] = &[
 
 /// The standard math names every non-la pack ships untranslated: the lifted
 /// math family's canonical keys and the two reduction names that already kept
-/// the industry name (2026-10-27), plus the elementary exponential/logarithm
-/// four of the ruled elementary math surface (operator ruling 2026-11-25).
+/// the industry name (2026-10-27), the elementary exponential/logarithm
+/// four of the ruled elementary math surface (operator ruling 2026-11-25),
+/// plus `softmax_causal` and `materialize` (ruling #504).
 const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
-    "sqrt", "cbrt", "exp", "ln", "log10", "abs", "rank", "norm", "exp2", "log2", "expm1", "log1p", "hypot",
+    "sqrt",
+    "cbrt",
+    "exp",
+    "ln",
+    "log10",
+    "abs",
+    "rank",
+    "norm",
+    "exp2",
+    "log2",
+    "expm1",
+    "log1p",
+    "hypot",
+    "softmax_causal",
+    "materialize",
 ];
 
 /// Every non-la pack spells the standard math names as themselves: a pack may

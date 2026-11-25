@@ -3743,7 +3743,7 @@ message = "معامل نقل غير مستخدم"
 help = "غير '{ex}' إلى '{de}' إذا كان نقل الملكية غير ضروري"
 
 [diagnostics.WARN010]
-message = "explicit {ignotum} annotation"
+message = "التعليق التوضيحي {ignotum} الصريح"
 help = "فضل concrete type annotation للحفاظ على type-checking دقيق"
 
 [diagnostics.WARN010.issues.explicit_ignotum_annotation]
@@ -4271,7 +4271,7 @@ gather = "اجمع_بالفهرس"
 rms_norm = "rms_norm"
 rope_norm = "rope_norm"
 rope_half = "rope_half"
-softmax_causal = "تنشيط_سوفتماكس_سببي"
+softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 sqrt = "sqrt"
@@ -4306,7 +4306,7 @@ expande = "وسع"
 disloco = "أزح"
 limes = "حافة"
 laminatio = "تطبيع_الطبقة"
-materialize = "جسد"
+materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.
 # MACHINE-CHOSEN, NEEDS NATIVE REVIEW.

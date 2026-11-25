@@ -4280,7 +4280,7 @@ gather = "收集"
 rms_norm = "rms_norm"
 rope_norm = "rope_norm"
 rope_half = "rope_half"
-softmax_causal = "Softmax_因果"
+softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 sqrt = "sqrt"
@@ -4315,7 +4315,7 @@ expande = "扩展"
 disloco = "平移"
 limes = "边界"
 laminatio = "层归一化"
-materialize = "物化"
+materialize = "materialize"
 # `formata` is the static type-directed reshape that keeps the element count;
 # the run-time form is `forma`.
 # MACHINE-CHOSEN, NEEDS NATIVE REVIEW.
