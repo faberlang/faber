@@ -1037,7 +1037,7 @@ pub(super) fn check_reduction_expr(
         }
         if op == HirReductionOp::First
             || (matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
-                && (checker.current_nucleum_entry || (rank > 1 && grouped_arg_axis.is_none())))
+                && (checker.current_device_function || (rank > 1 && grouped_arg_axis.is_none())))
         {
             // First has no grouped meaning. Grouped arg-extrema need one source axis to name;
             // multi-axis coordinates stay refused. Empty arg buckets are optional.
