@@ -1475,20 +1475,26 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
-    /// Compare launch-wide tensor storage at a known kernel or fragment call.
+    /// Compare launch-wide tensor and record storage at a known kernel or fragment call.
     ///
     /// Device-buffer arguments are live simultaneously for the launch, so a
     /// writable argument (`mut`, `own`) must not overlap another argument's
-    /// tracked storage. Root identities, ordinary aliases, and known view
-    /// origins contribute to the comparison; read-only duplicates are allowed.
-    /// This is not a runtime buffer-overlap test or a proof about unknown roots.
+    /// tracked storage places. Root identities, field paths, recorded field
+    /// storage, ordinary aliases, record arguments, and known view origins
+    /// contribute to the comparison via `same_root_places_overlap`: sibling
+    /// fields of one record are disjoint unless backed by overlapping storage,
+    /// while the same field, a prefix path, a whole record beside one of its
+    /// fields, or a divergence through record-typed fields overlap. Read-only
+    /// duplicates are allowed. This is not a runtime buffer-overlap test or a
+    /// proof about unknown roots.
     ///
     /// Views are skipped in both directions because the earlier view-specific
-    /// check owns their diagnostics. Non-tensor/matrix values and unrooted
-    /// temporaries without known view origins contribute empty sets. Each
-    /// writable position reports at most one overlap; a writable/writable pair
-    /// is only eligible at its earlier position, so the scan need not enumerate
-    /// every overlapping pair in a call.
+    /// check owns their diagnostics. Values that are neither tensor/matrix nor
+    /// record-typed and unrooted temporaries without known view origins
+    /// contribute empty sets. Each writable position reports at most one
+    /// overlap; a writable/writable pair is only eligible at its earlier
+    /// position, so the scan need not enumerate every overlapping pair in a
+    /// call.
     fn check_kernel_argument_exclusivity(&mut self, params: &[ParamType], args: &[HirCallArg]) {
         for arg in args {
             self.seed_place_root(&arg.expr);
@@ -1530,22 +1536,45 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
-    /// Storage places one typed tensor/matrix argument can name: its ordinary
-    /// storage place aliases and known tensor-view origins. Missing or other
+    /// Storage places one typed tensor/matrix or record argument can name: its
+    /// ordinary storage place aliases, known tensor-view origins, and (for
+    /// record or record-field arguments) the storage roots recorded in
+    /// `field_storage` for that record or matching field path. Missing or other
     /// result types yield an empty set even if a root exists; empty is not
     /// proof that an arbitrary argument's runtime storage is independent.
     fn kernel_arg_places(&self, expr: &HirExpression) -> FxHashSet<PlaceKey> {
-        if !self.has_tensor_value_type(expr) {
+        let record = expr.ty.and_then(|ty| self.record_def_id(ty));
+        if !self.has_tensor_value_type(expr) && record.is_none() {
             return FxHashSet::default();
         }
         let mut storage = FxHashSet::default();
         for root in self.tensor_view_origins(expr) {
             storage.extend(self.storage_places(&(root, Vec::new())));
         }
-        if let Some(place) = Self::place_key(expr) {
-            storage.extend(self.storage_places(&place));
+        let place = Self::place_key(expr);
+        if let Some(place) = &place {
+            storage.extend(self.storage_places(place));
         } else if let Some(root) = Self::root_def_id(expr) {
             storage.extend(self.storage_places(&(root, Vec::new())));
+        }
+        if let Some(root) = Self::root_def_id(expr) {
+            let arg_path = place.as_ref().map_or(&[][..], |(_, p)| p.as_slice());
+            let field_roots: Vec<DefId> = self
+                .field_storage
+                .get(&root)
+                .into_iter()
+                .flatten()
+                .filter(|(row_path, _)| {
+                    (arg_path.is_empty() && record.is_some())
+                        || (!arg_path.is_empty()
+                            && (arg_path.starts_with(row_path.as_slice())
+                                || row_path.as_slice().starts_with(arg_path)))
+                })
+                .flat_map(|(_, row)| row.iter().map(|(place_root, _)| *place_root))
+                .collect();
+            for place_root in field_roots {
+                storage.extend(self.storage_places(&(place_root, Vec::new())));
+            }
         }
         storage
     }

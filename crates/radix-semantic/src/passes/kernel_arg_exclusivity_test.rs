@@ -66,6 +66,20 @@ class Pair {
     mut tf32[2, 2] b
 }
 
+class Nest {
+    mut Pair inner
+    mut Pair other
+}
+
+class PairWriter {
+    mut tf32[2, 2] a
+    mut tf32[2, 2] b
+
+    fn write_both(tf32[2, 2] src) → void {
+        add_two(src, mut self.a, mut self.b)
+    }
+}
+
 fn mk_pair(tf32[2, 2] a, tf32[2, 2] b) → Pair {
     return Pair { a = a, b = b }
 }
@@ -75,6 +89,18 @@ fn mk_pair(tf32[2, 2] a, tf32[2, 2] b) → Pair {
 fn add_two(tf32[2, 2] x, mut tf32[2, 2] a, mut tf32[2, 2] b) → void {
     a ⇇ x
     b ⇇ x
+}
+
+@ kernel
+@ public
+fn add_one(tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    b ⇇ a
+}
+
+@ kernel
+@ public
+fn k_rec(Pair p, mut tf32[2, 2] a) → void {
+    a ⇇ p.a
 }
 ";
 
@@ -122,6 +148,16 @@ fn assert_rejects(body: &str, expected: &str) {
     assert!(
         found.iter().any(|(_, issue)| issue == expected),
         "expected issue {expected:?}, got: {found:?}"
+    );
+}
+
+fn assert_rejects_overlap(body: &str) {
+    let found = errors(body);
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        }),
+        "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
     );
 }
 
@@ -290,5 +326,58 @@ fn shared_storage_record_field_bindings_stay_conservative_in_kernel_call() {
             *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
         }),
         "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
+    );
+}
+
+// =============================================================================
+// Field paths: sibling fields of one record are disjoint for the launch; the
+// same field, a prefix path, and the whole record are not
+// =============================================================================
+
+#[test]
+fn sibling_record_fields_are_disjoint_outputs() {
+    assert_accepts(
+        "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← Pair { a = g, b = fresh }\n    add_two(other, mut p.a, mut p.b)",
+    );
+    assert_accepts("    mut Pair p ← Pair { a = g, b = fresh }\n    add_one(p.a, mut p.b)");
+}
+
+#[test]
+fn a_method_writes_its_own_sibling_fields() {
+    assert_accepts(
+        "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut PairWriter w ← PairWriter { a = g, b = fresh }\n    w.write_both(other)",
+    );
+}
+
+#[test]
+fn nested_sibling_paths_of_one_root_are_disjoint_outputs() {
+    assert_accepts(
+        "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Nest n ← Nest { inner = Pair { a = g, b = fresh }, other = Pair { a = fresh, b = g } }\n    add_two(other, mut n.inner.a, mut n.inner.b)",
+    );
+}
+
+#[test]
+fn the_same_field_twice_is_rejected() {
+    assert_rejects_overlap("    mut Pair p ← Pair { a = g, b = fresh }\n    add_one(p.a, mut p.a)");
+}
+
+#[test]
+fn a_whole_record_argument_overlaps_its_field() {
+    assert_rejects_overlap("    mut Pair p ← Pair { a = g, b = fresh }\n    k_rec(p, mut p.a)");
+}
+
+#[test]
+fn a_struct_typed_divergence_stays_conservative() {
+    // `n.inner` and `n.other` are records, so `places_overlap` cannot prove
+    // the leaf tensors independent and the call is refused.
+    assert_rejects_overlap(
+        "    mut Nest n ← Nest { inner = Pair { a = g, b = fresh }, other = Pair { a = fresh, b = g } }\n    add_two(g, mut n.inner.a, mut n.other.a)",
+    );
+}
+
+#[test]
+fn record_field_overlaps_the_tensor_it_was_built_from() {
+    assert_rejects_overlap(
+        "    mut Pair p ← Pair { a = g, b = fresh }\n    add_two(g, mut p.a, mut p.b)",
     );
 }
