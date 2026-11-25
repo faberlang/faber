@@ -157,8 +157,19 @@ impl FunctionBuilder<'_> {
         if self.types.equals(source_ty.semantic_id(), target_ty) {
             return Some(value);
         }
+        Some(self.convert_operand_to(value, source_ty, target_ty, expr.span))
+    }
+
+    /// Emit the runtime conversion that lifts an already-lowered value to `target_ty`.
+    pub(super) fn convert_operand_to(
+        &mut self,
+        value: MirOperand,
+        source_ty: MirType,
+        target_ty: TypeId,
+        span: radix_lexer::Span,
+    ) -> MirOperand {
         let target_ty = MirType::semantic(target_ty);
-        Some(self.runtime_call_value(
+        self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {
                 store: None,
                 flavor: MirConversionFlavor::Runtime,
@@ -171,8 +182,8 @@ impl FunctionBuilder<'_> {
             }),
             vec![value],
             target_ty,
-            expr.span,
-        ))
+            span,
+        )
     }
 
     /// Recognize list/queue/stack arithmetic when either operand belongs to that family, looking

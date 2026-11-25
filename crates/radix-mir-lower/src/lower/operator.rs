@@ -258,12 +258,52 @@ impl FunctionBuilder<'_> {
             rhs_value = self.widen_bounded_cord_operand(rhs_value, rhs)?;
         }
         let ty = self.expr_ty(expr)?;
+        // Device arithmetic joins plain peers at the wider width (`u8 + i32` types
+        // as `i32`), so a scalar numeric operand lifts to the result width before
+        // the op. Host lowering keeps its `float_widen` typing and untouched operands.
+        if matches!(
+            op,
+            HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod
+        ) && self.is_device_lowering()
+        {
+            lhs_value = self.adapt_device_arithmetic_operand(lhs_value, lhs, ty.semantic_id())?;
+            rhs_value = self.adapt_device_arithmetic_operand(rhs_value, rhs, ty.semantic_id())?;
+        }
 
         Some(self.assign_temp(
             MirValueKind::Binary { op: mir_op, lhs: lhs_value, rhs: rhs_value },
             ty,
             expr.span,
         ))
+    }
+
+    /// Lift a device arithmetic operand to the result's scalar numeric width.
+    ///
+    /// Kernel typing joins plain peers at the wider width (`u8 + i32` types as
+    /// `i32`) while each operand still lowers at its written type, so a scalar
+    /// numeric operand differing from the result converts with the same runtime
+    /// conversion `lower_join_operand` emits. Non-numeric, matching, policy, and
+    /// word-family operands pass through untouched; host lowering is untouched.
+    fn adapt_device_arithmetic_operand(
+        &mut self,
+        operand: MirOperand,
+        expr: &HirExpression,
+        result_ty: TypeId,
+    ) -> Option<MirOperand> {
+        let source_ty = self.expr_ty(expr)?;
+        let source_payload = self.types.peel_access_marker(source_ty.semantic_id()).1;
+        if !matches!(
+            self.normalized_type(source_payload),
+            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+        ) {
+            return Some(operand);
+        }
+        let result_payload = self.types.peel_access_marker(result_ty).1;
+        if self.types.equals(source_payload, result_payload) {
+            return Some(operand);
+        }
+        Some(self.convert_operand_to(operand, source_ty, result_payload, expr.span))
     }
 
     /// Widen bounded text operands to the unbounded text carrier required by MIR.
@@ -715,3 +755,7 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Temp(result))
     }
 }
+
+#[cfg(test)]
+#[path = "operator_test.rs"]
+mod operator_test;

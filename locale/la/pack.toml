@@ -3212,6 +3212,10 @@ help = "muta cellam ad latitudinem fractionis nudam per `↦`, methodum in ea vo
 message = "integer, decimal and float operands cannot mix implicitly"
 help = "convert one operand explicitly with `↦`; a written constant may stand beside any number"
 
+[diagnostics.SEM011.issues.kernel_float_widening_requires_conversion]
+message = "kernel arithmetic cannot implicitly widen a float operand into f64"
+help = "write the conversion `x ↦ f64`; a kernel computes in f64 only where f64 is written"
+
 [diagnostics.SEM011.issues.tensor_math_float_element_required]
 message = "this math function needs a float tensor"
 help = "convert the integer elements first with `↦` to a float tensor; only `absolutum` takes integer elements"

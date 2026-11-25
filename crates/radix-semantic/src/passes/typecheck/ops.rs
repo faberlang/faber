@@ -156,11 +156,14 @@ impl TypeChecker<'_> {
     /// Select a numeric arithmetic result when no expression-range rule applies.
     ///
     /// Resolve both table-local operands, bind one monomorphic hole to its numeric
-    /// peer, or default two such holes to `numerus`. Host arithmetic forbids implicit
-    /// integer/decimal/float crossings and permits lossless width widening for plain
-    /// peers. Device arithmetic skips that widening path. Otherwise primitive, width,
-    /// and overflow family must agree; result selection preserves an explicit
-    /// representation or returns the value type underlying a ranged/trapping cell.
+    /// peer, or default two such holes to `numerus`. Host and device arithmetic
+    /// forbid implicit integer/decimal/float crossings and permit lossless width
+    /// widening for plain peers. A device body additionally refuses implicit
+    /// widening into `f64` and the `u64`/signed pair that host typing refuses
+    /// through the range path, which device typing skips. Otherwise primitive,
+    /// width, and overflow family must agree; result selection preserves an
+    /// explicit representation or returns the value type underlying a
+    /// ranged/trapping cell.
     ///
     /// May bind inference and intern types; operand HIR is neither checked nor converted.
     ///
@@ -221,28 +224,64 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
 
-        if !self.current_device_function {
-            // A shared storage primitive does not authorize mixing integer,
-            // decimal, and float values.
-            if lhs_shape.prim != rhs_shape.prim
-                || lhs_shape.width.is_decimal() != rhs_shape.width.is_decimal()
+        // A shared storage primitive does not authorize mixing integer, decimal,
+        // and float values. A device body also refuses implicit widening into
+        // `f64`: a kernel computes floats at their written width, so `f64` input
+        // must be a written conversion, and keeps the `u64`/signed refusal that
+        // host typing reaches through the range path.
+        if lhs_shape.prim != rhs_shape.prim
+            || lhs_shape.width.is_decimal() != rhs_shape.width.is_decimal()
+        {
+            let issue = if self.current_device_function && float_f64_shape(lhs_shape, rhs_shape) {
+                KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION
+            } else {
+                integer_range::NUMERIC_FAMILY_CROSSING_REQUIRES_CONVERSION
+            };
+            self.invalid_operand_types(issue, span);
+            return self.error_type;
+        }
+        if self.current_device_function
+            && lhs_shape.family == IntFamily::Plain
+            && rhs_shape.family == IntFamily::Plain
+            && u64_signed_width_pair(lhs_shape.width, rhs_shape.width)
+        {
+            self.invalid_operand_types(
+                integer_range::U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION,
+                span,
+            );
+            return self.error_type;
+        }
+        if lhs_shape.family == IntFamily::Plain
+            && rhs_shape.family == IntFamily::Plain
+            && lhs_shape.width != rhs_shape.width
+        {
+            // Plain numeric peers may widen when the width lattice preserves their values.
+            let widening = if NumericWidth::is_widening_assignable(lhs_shape.width, rhs_shape.width)
             {
-                self.invalid_operand_types(
-                    integer_range::NUMERIC_FAMILY_CROSSING_REQUIRES_CONVERSION,
-                    span,
-                );
-                return self.error_type;
-            }
-            if lhs_shape.family == IntFamily::Plain
-                && rhs_shape.family == IntFamily::Plain
-                && lhs_shape.width != rhs_shape.width
-            {
-                // Plain numeric peers may widen when the width lattice preserves their values.
-                if NumericWidth::is_widening_assignable(lhs_shape.width, rhs_shape.width) {
-                    return rhs_resolved;
-                }
-                if NumericWidth::is_widening_assignable(rhs_shape.width, lhs_shape.width) {
-                    return lhs_resolved;
+                Some((rhs_resolved, rhs_shape))
+            } else if NumericWidth::is_widening_assignable(rhs_shape.width, lhs_shape.width) {
+                Some((lhs_resolved, lhs_shape))
+            } else {
+                None
+            };
+            if let Some((joined_ty, joined_shape)) = widening {
+                if self.current_device_function {
+                    // A kernel rounds floats at their written width, so joining
+                    // a narrower float into `f64` must be a written conversion.
+                    if lhs_shape.prim == Primitive::Fractus
+                        && rhs_shape.prim == Primitive::Fractus
+                        && joined_shape.width == NumericWidth::F64
+                    {
+                        self.invalid_operand_types(KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION, span);
+                        return self.error_type;
+                    }
+                    // An unbounded join stays on the identical-width refusal:
+                    // a kernel never silently computes in `inf`.
+                    if joined_shape.width != NumericWidth::Inf {
+                        return joined_ty;
+                    }
+                } else {
+                    return joined_ty;
                 }
             }
         }
@@ -3223,6 +3262,9 @@ const TENSOR_MULTIPLY_REQUIRES_GLYPH: &str = "tensor_multiply_requires_glyph";
 /// key, not rendered prose. More specific family diagnostics can take precedence.
 pub(super) const NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL: &str =
     "numeric_arithmetic_operands_identical";
+/// Diagnostic issue for a device body refusing implicit float widening into `f64`.
+pub(super) const KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION: &str =
+    "kernel_float_widening_requires_conversion";
 /// Diagnostic issue for an incompatible modular-word peer when no higher-priority family applies.
 pub(super) const MODULAR_WORD_FAMILY_MISMATCH: &str = "modular_word_family_mismatch";
 /// Diagnostic issue selected for incompatible peers involving a saturating integer word.
@@ -3236,6 +3278,19 @@ pub(super) const POLICY_FLOAT_FAMILY_MISMATCH: &str = "policy_float_family_misma
 /// Shared with intrinsic admission so missing cell-specific math is rejected
 /// instead of silently using a bare floating-point method.
 pub(super) const POLICY_FLOAT_MATH_NOT_BUILT: &str = "policy_float_math_not_built";
+
+/// Test whether either already-classified operand is a bare `f64` float value.
+fn float_f64_shape(lhs: NumericShape, rhs: NumericShape) -> bool {
+    [lhs, rhs]
+        .iter()
+        .any(|shape| shape.prim == Primitive::Fractus && shape.width == NumericWidth::F64)
+}
+
+/// Test whether one plain width is `u64` while the other is a signed integer.
+fn u64_signed_width_pair(lhs: NumericWidth, rhs: NumericWidth) -> bool {
+    (lhs == NumericWidth::U64 && rhs.is_signed_int())
+        || (rhs == NumericWidth::U64 && lhs.is_signed_int())
+}
 
 /// Test whether either already-classified operand is a policy-float cell.
 fn either_policy(lhs: NumericShape, rhs: NumericShape) -> bool {

@@ -780,6 +780,10 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "convert one operand explicitly with `↦`; a written constant may stand beside any number"
                 .to_owned(),
         ),
+        "kernel_float_widening_requires_conversion" => Some(
+            "write the conversion `x ↦ f64`; a kernel computes in f64 only where f64 is written"
+                .to_owned(),
+        ),
         WidthLowerIssue::SATURATING_WORD_WIDTH_REQUIRED => Some(
             "write the saturating type with one integer width, such as saturatus<u8> or saturatus<i16>".to_owned(),
         ),

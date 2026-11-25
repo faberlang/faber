@@ -2508,6 +2508,10 @@ help = "chuyển đổi toán hạng còn lại sang cùng độ rộng saturati
 message = "các toán hạng số nguyên, thập phân và fractus không thể trộn lẫn một cách ngầm định"
 help = "chuyển đổi một toán hạng một cách rõ ràng bằng `↦`; một hằng số được viết có thể đứng cạnh mọi số"
 
+[diagnostics.SEM011.issues.kernel_float_widening_requires_conversion]
+message = "s\u1ed1 h\u1ecdc trong kernel kh\u00f4ng th\u1ec3 t\u1ef1 \u0111\u1ed9ng m\u1edf r\u1ed9ng operand float l\u00ean f64"
+help = "h\u00e3y vi\u1ebft ph\u00e9p chuy\u1ec3n \u0111\u1ed5i `x ↦ f64`; kernel ch\u1ec9 t\u00ednh trong f64 \u1edf n\u01a1i f64 \u0111\u01b0\u1ee3c vi\u1ebft ra"
+
 [diagnostics.SEM011.issues.ascii_literal_invalid_escape]
 message = "literal ascii chứa chuỗi escape không hợp lệ"
 help = "dùng các chuỗi escape được hỗ trợ cho literal ASCII"

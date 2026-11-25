@@ -280,6 +280,9 @@ pub mod expanded_axis;
 #[path = "family_pattern_test.rs"]
 mod family_pattern_test;
 #[cfg(test)]
+#[path = "kernel_arithmetic_widen_test.rs"]
+mod kernel_arithmetic_widen_test;
+#[cfg(test)]
 #[path = "kernel_coordinate_int_test.rs"]
 mod kernel_coordinate_int_test;
 #[cfg(test)]

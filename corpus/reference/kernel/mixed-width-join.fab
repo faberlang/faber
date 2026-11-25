@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+term = "mixed-width-join"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "kernel_decl", "generic_params", "size_param_list", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "varia_decl", "fixum_decl", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "filum_clause", "expression", "assignment", "place", "range_expr", "call_expr", "call_suffix", "argument_list", "argument", "call_marker", "member_suffix", "array_literal", "typed_constructor", "conversio_expr", "additive_expr", "multiplicative_expr", "literal", "redde_stmt", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+canonical = false
+summary = "Kernel arithmetic joins plain peers at the wider written width: u8 + i32 computes as i32 on the cpu device, while implicit f64 widening stays refused."
+
++++ faber
+# =============================================================================
+# mixed-width-join — device arithmetic computes at the joined written width
+# =============================================================================
+#
+# What this teaches:
+#   • In a kernel, plain numeric peers join at the wider width without a
+#     written conversion: `b + bias` over a u8 lane value and an i32 bias
+#     types and computes as i32, and every operand is lifted to that joined
+#     width before the operation, so the binary sees two operands of one
+#     width on the CPU device.
+#   • The joined i32 feeds f32 through a written conversion (`↦ f32`), then
+#     adds the f32 `gain` at identical width.
+#   • Implicit widening into f64 stays refused (see
+#     reject/nucleum/float-widening-reject). A sub-f32 float join such as
+#     `f16 + f32` types as f32 at typecheck (kernel_arithmetic_widen_test),
+#     but the cpu device refuses f16 values by name — it carries float
+#     lanes only at f32/f64 — so that half is proven at typecheck, not here.
+#
+# Expected values: byte lanes 1..4 join with the bias 3 (i32: 4..7), each
+# joins f32 with the gain 2.25 after the written conversion: 6.25, 7.25,
+# 8.25, 9.25.
+#
+# See also: nucleum, fractus, mixed-width
+# =============================================================================
+
+@ kernel
+@ public
+fn mix<size N>(tensor<u8, [N]> bytes, mut tensor<f32, [N]> out) → void {
+    let f32 gain ← 2.25
+    let i32 bias ← 3
+
+    for from bytes at [i] thread lane let b {
+        let i32 wide ← b + bias
+        out[[i]] ← (wide ↦ f32) + gain
+    }
+}
+
+main {
+    const size N = 4
+    mut tensor<u8, [size N]> bytes ← tu8[size N] {}
+    mut tensor<f32, [size N]> out ← tf32[size N] {}
+
+    for exclusive 4 let i {
+        bytes[[i]] ← (i + 1) ↦ u8
+    }
+
+    mix(bytes, mut out)
+
+    for exclusive 4 let i {
+        print out[[i]]
+    }
+}
+
++++ text stdout
+6.25
+7.25
+8.25
+9.25

@@ -2487,6 +2487,10 @@ help = "दूसरे operand को `↦` से उसी saturating width �
 message = "integer, decimal और float operands अंतर्निहित रूप से मिश्रित नहीं हो सकते"
 help = "एक operand को `↦` से स्पष्ट रूप से convert करें; लिखा हुआ constant किसी भी number के साथ रह सकता है"
 
+[diagnostics.SEM011.issues.kernel_float_widening_requires_conversion]
+message = "kernel arithmetic float operand \u0915\u093e f64 \u092e\u0947\u0902 implicit widening \u0928\u0939\u0940\u0902 \u0939\u094b \u0938\u0915\u0924\u093e"
+help = "conversion `x ↦ f64` \u0932\u093f\u0916\u0947\u0902; kernel \u0915\u0947\u0935\u0932 \u0935\u0939\u0940\u0902 f64 \u092e\u0947\u0902 compute \u0915\u0930\u0924\u093e \u0939\u0948 \u091c\u0939\u093e\u0901 f64 \u0932\u093f\u0916\u093e \u0939\u094b"
+
 [diagnostics.SEM011.issues.ascii_literal_invalid_escape]
 message = "ascii लिटरल में अमान्य escape अनुक्रम है"
 help = "समर्थित ASCII लिटरल escape अनुक्रमों का उपयोग करें"

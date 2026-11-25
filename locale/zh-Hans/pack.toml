@@ -2520,6 +2520,10 @@ help = "用 `↦` 把另一个操作数转换为同一 saturating 宽度；satur
 message = "整数、十进制和浮点操作数不能隐式混用"
 help = "用 `↦` 显式转换一个操作数；写出的常量可以与任何数字并列"
 
+[diagnostics.SEM011.issues.kernel_float_widening_requires_conversion]
+message = "kernel \u7b97\u672f\u4e0d\u80fd\u628a float operand \u9690\u5f0f\u52a0\u5bbd\u5230 f64"
+help = "\u8bf7\u5199\u51fa\u8f6c\u6362 `x ↦ f64`\uff1bkernel \u53ea\u5728\u5199\u51fa f64 \u7684\u5730\u65b9\u6309 f64 \u8ba1\u7b97"
+
 [diagnostics.SEM011.issues.ascii_literal_invalid_escape]
 message = "ascii literal 包含无效转义序列"
 help = "使用受支持的 ASCII literal 转义序列"

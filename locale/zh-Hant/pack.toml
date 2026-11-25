@@ -2512,6 +2512,10 @@ help = "用 `↦` 把另一個運算元轉換為同一 saturating 寬度；satur
 message = "整數、十進位與浮點運算元不能隱式混用"
 help = "使用 `↦` 明確轉換一個運算元；寫出的常數可以與任何數字並存"
 
+[diagnostics.SEM011.issues.kernel_float_widening_requires_conversion]
+message = "kernel \u7b97\u8853\u4e0d\u80fd\u628a float \u904b\u7b97\u5143\u96b1\u5f0f\u52a0\u5bdb\u5230 f64"
+help = "\u8acb\u5beb\u51fa\u8f49\u63db `x ↦ f64`\uff1bkernel \u53ea\u5728\u5beb\u51fa f64 \u7684\u5730\u65b9\u4ee5 f64 \u8a08\u7b97"
+
 [diagnostics.SEM011.issues.ascii_literal_invalid_escape]
 message = "ascii 字面值包含無效的跳脫序列"
 help = "使用支援的 ASCII 字面值跳脫序列"

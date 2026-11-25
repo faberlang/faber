@@ -1,0 +1,51 @@
++++ toml
+term = "nucleum"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "kernel_decl", "generic_params", "size_param_list", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "varia_decl", "fixum_decl", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "filum_clause", "expression", "assignment", "place", "additive_expr", "multiplicative_expr", "conversio_expr", "literal", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "Kernel arithmetic refuses implicit float widening into f64: a kernel computes floats at their written width, so f64 input is a written conversion."
+syntax = "fast[[i]] + slow[[i]] in @ kernel"
+related = ["nucleum", "fractus", "f64"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:kernel_float_widening_requires_conversion"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# nucleum — kernel arithmetic refuses implicit f64 float widening
+# =============================================================================
+#
+# What this teaches:
+#   • A kernel rounds floats at their declared width per operation, so an
+#     operand must not silently widen into f64: the pair is refused as
+#     SEM011:kernel_float_widening_requires_conversion.
+#   • `f32 + f64` and `i32 + f64` are both refused: one side is a float at
+#     f64 and the pair does not already agree.
+#   • The conversion is written where f64 is meant: `v ↦ f64` then compute
+#     in f64 beside f64 peers, which checks clean.
+#
+# Common mistake:
+#   • expecting the host's compute-in-f64 store semantics inside a kernel.
+#     Kernels round at the written width; host typing is unchanged.
+#
+# Controls (checks clean): out[[i]] ← (v ↦ f64) + slow[[i]]
+# See also: nucleum, fractus, f64
+# =============================================================================
+
+@ kernel
+@ public
+fn widen<size N>(tensor<f32, [N]> fast, tensor<f64, [N]> slow, mut tensor<f64, [N]> out) → void {
+    let i32 n ← 3
+
+    for from fast at [i] thread lane let v {
+        out[[i]] ← fast[[i]] + slow[[i]]
+        out[[i]] ← n + slow[[i]]
+    }
+}
+
+main {
+    print 1
+}
