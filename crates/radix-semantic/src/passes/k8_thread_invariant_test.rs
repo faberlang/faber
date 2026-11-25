@@ -36,7 +36,7 @@ fn row(statement: &str) -> String {
     format!(
         r"incipit {{
     varia tensor<numerus, [3]> row ← vacua
-    varia tensor<numerus, [2, 3]> cache ← vacua
+    varia tensor<numerus, [3, 3]> cache ← vacua
     sit numerus pos ← 1
     itera ex row apud [j] filum lane sit value {{
         {statement}
@@ -51,7 +51,7 @@ fn plane(statement: &str) -> String {
         r"incipit {{
     varia tensor<numerus, [2]> rows ← vacua
     varia tensor<numerus, [3]> cols ← vacua
-    varia tensor<numerus, [2, 2, 3]> cube ← vacua
+    varia tensor<numerus, [2, 3, 3]> cube ← vacua
     sit numerus pos ← 1
     itera ex rows apud [i] filum outer sit r {{
         itera ex cols apud [j] filum inner sit c {{

@@ -44,6 +44,9 @@ const ISSUE_UNPROVEN_KERNEL_INDEX: &str = "unproven_kernel_index";
 /// Shared diagnostic issue for a coordinate or slice contradicting a static extent.
 /// Callers attach `index`, `bound`, and zero-based `axis` arguments at the index span.
 pub(super) const ISSUE_PROVABLY_OUT_OF_BOUNDS: &str = "index_provably_out_of_bounds";
+/// Shared diagnostic issue for a declared ranged cell not contained in `0 ‥ bound`.
+/// Callers attach `range`, `bound`, and zero-based `axis` arguments at the index span.
+pub(super) const ISSUE_RANGE_NOT_CONTAINED: &str = "index_range_not_contained";
 const ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED: &str = "bracket_range_static_bounds_required";
 /// A kernel range slice must be fully proven at compile time; it is an alias,
 /// not a runtime value.
@@ -1076,6 +1079,15 @@ pub(super) enum StaticIndexRange {
         /// Zero-based receiver axis; the generic coordinate scan reports the first failure.
         axis: usize,
     },
+    /// A declared ranged cell's static range is not contained in `0 ‥ bound`.
+    RangeNotContained {
+        /// Formatted inclusive range `lo…hi`.
+        range: String,
+        /// Exclusive upper bound of the failing axis, measured in elements.
+        bound: u64,
+        /// Zero-based receiver axis; the generic coordinate scan reports the first failure.
+        axis: usize,
+    },
 }
 
 /// Classify a tensor axis-zero slice against a literal receiver extent.
@@ -1227,7 +1239,7 @@ pub(super) fn classify_static_index_range(
             Containment::Contained(source) => {
                 cell_proven |= source == ContainmentSource::DeclaredCell;
             }
-            Containment::NotContained { lo, source, .. } => {
+            Containment::NotContained { lo, hi, source, .. } => {
                 if let Some(indices) = values {
                     return StaticIndexRange::OutOfRange {
                         indices,
@@ -1242,7 +1254,12 @@ pub(super) fn classify_static_index_range(
                         axis,
                     };
                 }
-                return StaticIndexRange::Unknown;
+                let range = hi.map_or_else(|| format!("{lo}…∞"), |hi| format!("{lo}…{hi}"));
+                return StaticIndexRange::RangeNotContained {
+                    range,
+                    bound: *bound,
+                    axis,
+                };
             }
             Containment::Unknown => {
                 saw_unknown = true;
@@ -1261,9 +1278,9 @@ pub(super) fn classify_static_index_range(
     }
 }
 
-/// Append one incompatible-operand diagnostic for an `OutOfRange` proof.
+/// Append one incompatible-operand diagnostic for an `OutOfRange` or `RangeNotContained` proof.
 ///
-/// Uses the index expression's span and named `index`, `bound`, and zero-based
+/// Uses the index expression's span and named `index`/`range`, `bound`, and zero-based
 /// `axis` arguments. `Unknown` and `InRange` are silent; the expression is not
 /// rechecked and the range must describe this receiver/index pair.
 pub(super) fn report_static_index_oob(
@@ -1271,21 +1288,34 @@ pub(super) fn report_static_index_oob(
     index: &HirExpression,
     range: &StaticIndexRange,
 ) {
-    if let StaticIndexRange::OutOfRange {
-        indices,
-        bound,
-        axis,
-    } = range
-    {
-        checker.invalid_operand_types_with_args(
-            ISSUE_PROVABLY_OUT_OF_BOUNDS,
-            index.span,
-            &[
-                ("index", format_static_index(indices)),
-                ("bound", bound.to_string()),
-                ("axis", axis.to_string()),
-            ],
-        );
+    match range {
+        StaticIndexRange::OutOfRange {
+            indices,
+            bound,
+            axis,
+        } => {
+            checker.invalid_operand_types_with_args(
+                ISSUE_PROVABLY_OUT_OF_BOUNDS,
+                index.span,
+                &[
+                    ("index", format_static_index(indices)),
+                    ("bound", bound.to_string()),
+                    ("axis", axis.to_string()),
+                ],
+            );
+        }
+        StaticIndexRange::RangeNotContained { range, bound, axis } => {
+            checker.invalid_operand_types_with_args(
+                ISSUE_RANGE_NOT_CONTAINED,
+                index.span,
+                &[
+                    ("range", range.clone()),
+                    ("bound", bound.to_string()),
+                    ("axis", axis.to_string()),
+                ],
+            );
+        }
+        StaticIndexRange::Unknown | StaticIndexRange::InRange { .. } => {}
     }
 }
 

@@ -2200,8 +2200,10 @@ parser continues to accept the earlier tight spelling.
   the Faber source emitter keeps the authored form (`faber format` prints a
   range half-open); every other target and every kernel refuse the type by name
   (`SEM010 ranged_policy_target_unsupported`, `SEM008 nucleum_ranged_policy_not_built`).
-  Float ranges, index containment and kernel facts are the later parts of the
-  series.
+  On the host, a ranged index proves its access when `0 ‥ E` contains its
+  range, and otherwise is refused by name (`SEM011 index_range_not_contained`);
+  witness ends are compared by identity. Float ranges and kernel facts remain
+  later parts of the series.
 
 **List size ranges.** After the `维度` marker (en
 `size`) the same range slot is the second argument of `lista`:

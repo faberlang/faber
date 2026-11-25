@@ -223,9 +223,22 @@ functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
 fn kernel_index_warning_keeps_the_reverse_extent_mismatch_unproven() {
     let source = r"
 @ nucleum
-functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
+functio k<magnitudo Small, magnitudo Big>(tensor<f32, [Small]> small, tensor<f32, [Big]> big) → vacuum {
     itera ex big apud [i] filum f sit v {
         sit f32 value ← small[i]
+    }
+}
+";
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
+fn kernel_index_warning_keeps_unproven_runtime_index_on_concrete_extents() {
+    let source = r"
+@ nucleum
+functio k(tensor<f32, [4]> small, tensor<f32, [8]> big, numerus j) → vacuum {
+    itera ex big apud [i] filum f sit v {
+        sit f32 value ← small[j]
     }
 }
 ";

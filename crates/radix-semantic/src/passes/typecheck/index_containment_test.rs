@@ -14,6 +14,7 @@ use radix_diagnostics::DiagnosticArg;
 
 const UNPROVEN: &str = "unproven_kernel_index";
 const OUT_OF_BOUNDS: &str = "index_provably_out_of_bounds";
+const RANGE_NOT_CONTAINED: &str = "index_range_not_contained";
 const REQUIRES_HANDLER: &str = "failable_call_requires_handler";
 const DEFAULT_ON_INFALLIBLE: &str = "call_default_on_infallible_call";
 
@@ -80,8 +81,40 @@ fn a_literal_out_of_range_get_is_still_reported_with_its_arguments() {
 // --- symbolic and contradicted cells keep the runtime contract --------------
 
 #[test]
-fn a_wider_ranged_cell_get_still_needs_a_handler() {
-    test_support::assert_rejects_with_issue_la(&get_fn("exactus<i32, 0 ‥ 16>"), REQUIRES_HANDLER);
+fn a_wider_ranged_cell_get_is_refused() {
+    test_support::assert_rejects_with_issue_la(
+        &get_fn("exactus<i32, 0 ‥ 16>"),
+        RANGE_NOT_CONTAINED,
+    );
+}
+
+#[test]
+fn a_negative_lo_ranged_cell_get_is_refused() {
+    test_support::assert_rejects_with_issue_la(
+        &get_fn("exactus<i32, -1 ‥ 4>"),
+        RANGE_NOT_CONTAINED,
+    );
+}
+
+#[test]
+fn an_inclusive_end_ranged_cell_get_at_bound_is_refused_with_arguments() {
+    test_support::assert_rejects_with_args_la(
+        &get_fn("exactus<i32, 0 … 8>"),
+        &[
+            DiagnosticArg::new("issue", RANGE_NOT_CONTAINED),
+            DiagnosticArg::new("range", "0…8"),
+            DiagnosticArg::new("bound", "8"),
+            DiagnosticArg::new("axis", "0"),
+        ],
+    );
+}
+
+#[test]
+fn a_not_contained_ranged_cell_get_with_a_handler_is_refused() {
+    test_support::assert_rejects_with_issue_la(
+        &get_default_fn("exactus<i32, 0 ‥ 16>"),
+        RANGE_NOT_CONTAINED,
+    );
 }
 
 #[test]

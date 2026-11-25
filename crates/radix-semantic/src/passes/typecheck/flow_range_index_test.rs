@@ -142,7 +142,14 @@ functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
     }
 }
 ";
-    assert_eq!(proofs(larger_iteration), vec![false]);
+    let result = test_support::analyze_source_la(larger_iteration);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        crate::catalog_semantic::semantic_spec(errors[0].kind).code,
+        "SEM011"
+    );
+    assert_eq!(errors[0].issue(), Some("index_range_not_contained"));
 }
 
 #[test]
@@ -756,7 +763,14 @@ functio read(tensor<f32, [8]> table, exactus<i32, 0 ‥ 16> row) → f32 {
     redde table[row]
 }
 ";
-    assert_eq!(proofs(too_wide), vec![false]);
+    let result = test_support::analyze_source_la(too_wide);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        crate::catalog_semantic::semantic_spec(errors[0].kind).code,
+        "SEM011"
+    );
+    assert_eq!(errors[0].issue(), Some("index_range_not_contained"));
 }
 
 /// A witness-ended cell proves its own axis at any slot. The comparison is per

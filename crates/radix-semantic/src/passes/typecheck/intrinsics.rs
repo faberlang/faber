@@ -985,7 +985,10 @@ fn check_registered_intrinsic(
                     }
                     Some((
                         index,
-                        range @ super::tensor_index::StaticIndexRange::OutOfRange { .. },
+                        range @ (super::tensor_index::StaticIndexRange::OutOfRange { .. }
+                        | super::tensor_index::StaticIndexRange::RangeNotContained {
+                            ..
+                        }),
                     )) => {
                         super::tensor_index::report_static_index_oob(checker, &index, &range);
                     }

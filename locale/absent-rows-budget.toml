@@ -50,10 +50,12 @@
 # (message + help); en/la carry it, translated packs budget the absent translation.
 # 2026-11-25: +26 each, measured on main after recent en/la row additions
 # (reconciles the absent-rows ledger with the live packs).
+# 2026-11-25: +2 each for SEM011.issues.index_range_not_contained (message + help);
+# en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 865
-hi = 866
-"th-TH" = 866
-vi = 867
-"zh-Hans" = 872
-"zh-Hant" = 874
+ar = 867
+hi = 868
+"th-TH" = 868
+vi = 869
+"zh-Hans" = 874
+"zh-Hant" = 876

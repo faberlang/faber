@@ -1,0 +1,39 @@
++++ toml
+term = "‥"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "A ranged tensor index must stay within `0 ‥ E`: `trapping<i32, 0 ‥ 16>` is refused when indexing a `[8]` axis."
+syntax = "table[row] — rejected when row's range exceeds 0 ‥ E"
+related = ["trapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:index_range_not_contained"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ‥ — a ranged tensor index must fit inside 0 ‥ E
+# =============================================================================
+# This exemplum intentionally fails to compile.
+#
+# What this teaches:
+#   • A ranged scalar index proves its tensor access when `0 ‥ E` contains its
+#     declared range, and is refused by name (`SEM011 index_range_not_contained`)
+#     when its range extends below `0` or reaches `E` or above.
+#
+# Common mistakes:
+#   • Indexing a `[8]` tensor with a wider ranged parameter such as `0 ‥ 16`.
+
+fn read(tensor<f32, [8]> table, trapping<i32, 0 ‥ 16> row) → f32 {
+    return table[row]
+}
+
+main {
+    let trapping<i32, 0 ‥ 16> r ← 3
+    let tensor<f32, [8]> t ← empty
+    print read(t, r)
+}

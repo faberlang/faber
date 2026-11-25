@@ -597,7 +597,8 @@ fn transformed_view_neighbor_rejected() {
     rejected(
         r"incipit {
     varia tensor<numerus, [4]> grid ← vacua
-    itera ex grid apud [i] filum lane sit value {
+    varia tensor<numerus, [3]> lanes ← vacua
+    itera ex lanes apud [i] filum lane sit value {
         sit numerus neighbor ← grid.sectio(1, 4).accipe([i])
         grid[i] ← neighbor
     }
