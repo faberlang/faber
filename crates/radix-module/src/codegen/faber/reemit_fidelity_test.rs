@@ -709,6 +709,79 @@ fn field_walk_reemits_typed_body_and_authored_binders() {
 }
 
 #[test]
+fn field_walk_multi_arm_match_preserves_all_arms_and_intrinsic_projection() {
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("installed en pack loads");
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    let source = "class Exhibit {\n    let string ∪ int title\n    let string ∪ int rank\n}\nmain {\n    let Exhibit p ← Exhibit { title = \"field walk\", rank = 7 }\n    mut list<string> rows ← empty\n    for from p at [field] let item {\n        match item {\n            case string as s { rows.append(\"§=§\"(field, s)) }\n            case int as n { rows.append(\"§=§\"(field, n)) }\n        }\n    }\n}\n";
+    let en_result = reemit_faber(&session, &pack, "field-walk-match.fab", source);
+    assert!(
+        en_result.success(),
+        "en field-walk match re-emission failed: {:?}",
+        en_result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .collect::<Vec<_>>()
+    );
+    let en_code = en_result.output.expect("en output").code;
+    assert!(en_code.contains("case string let s"), "missing string arm:\n{en_code}");
+    assert!(en_code.contains("case int let n"), "missing int arm:\n{en_code}");
+    assert_eq!(en_code.matches("rows.append(").count(), 2, "missing append:\n{en_code}");
+
+    let latin = crate::locale::latin_locale_pack();
+    let la_result = reemit_faber(&session, &latin, "field-walk-match.fab", source);
+    assert!(
+        la_result.success(),
+        "la field-walk match re-emission failed: {:?}",
+        la_result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .collect::<Vec<_>>()
+    );
+    let la_code = la_result.output.expect("la output").code;
+    assert!(la_code.contains("casu textus sit s"), "missing textus arm:\n{la_code}");
+    assert!(la_code.contains("casu numerus sit n"), "missing numerus arm:\n{la_code}");
+    assert_eq!(la_code.matches("rows.appende(").count(), 2, "missing appende:\n{la_code}");
+}
+
+#[test]
+fn nested_field_walk_preserves_canonical_intrinsics_across_locales() {
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("installed en pack loads");
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    let source = "class Inner {\n    let string ∪ int leaf\n    let string ∪ int count\n}\nclass Outer {\n    let Inner first\n    let Inner second\n}\nmain {\n    let Outer o ← Outer {\n        first = Inner { leaf = \"a\", count = 1 },\n        second = Inner { leaf = \"b\", count = 2 }\n    }\n    mut list<string> rows ← empty\n    for from o at [outer_field] let inner {\n        for from inner at [inner_field] let item {\n            match item {\n                case string as s { rows.append(\"§.§=§\"(outer_field, inner_field, s)) }\n                case int as n { rows.append(\"§.§=§\"(outer_field, inner_field, n)) }\n            }\n        }\n    }\n}\n";
+    let latin = crate::locale::latin_locale_pack();
+    let la_result = reemit_faber(&session, &latin, "nested-field-walk.fab", source);
+    assert!(
+        la_result.success(),
+        "la nested field-walk re-emission failed: {:?}",
+        la_result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .collect::<Vec<_>>()
+    );
+    let la_code = la_result.output.expect("la nested output").code;
+    assert!(la_code.contains("casu textus sit s"), "missing textus arm:\n{la_code}");
+    assert!(la_code.contains("casu numerus sit n"), "missing numerus arm:\n{la_code}");
+    assert_eq!(
+        la_code.matches("rows.appende(").count(),
+        2,
+        "nested inner IteraCampi must project canonical `appende`:\n{la_code}"
+    );
+}
+
+#[test]
 fn zero_field_walk_reemits_authored_body() {
     let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
         .expect("installed en pack loads");

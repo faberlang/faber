@@ -82,6 +82,9 @@ mod float_param_roundtrip_test;
 mod type_range_spacing_test;
 
 #[cfg(test)]
+mod itera_campi_emit_test;
+
+#[cfg(test)]
 mod receiver_paren_test;
 
 #[cfg(test)]

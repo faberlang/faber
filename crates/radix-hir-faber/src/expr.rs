@@ -34,12 +34,15 @@ use crate::surface::{FrameFamily, KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::{CodeWriter, CodegenError};
 use radix_diagnostics::DiagnosticArg;
+use radix_hir::visit::{
+    HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_stmt, walk_stmt_mut,
+};
 use radix_hir::{
     DefId, HirArrayElement, HirBlock, HirCallArg, HirCape, HirConversioTarget, HirExpression,
-    HirExpressionKind, HirLiteral, HirNonNullKind, HirObjectField, HirObjectKey,
-    HirOptionalChainKind, HirOwnerRef, HirStatementKind, HirTypeSite, HirTypeSlot,
+    HirExpressionKind, HirFieldStep, HirLiteral, HirNonNullKind, HirObjectField, HirObjectKey,
+    HirOptionalChainKind, HirOwnerRef, HirStatement, HirStatementKind, HirTypeSite, HirTypeSlot,
 };
-use radix_lexer::{Symbol, TokenKind};
+use radix_lexer::{Span, Symbol, TokenKind};
 use radix_types::{Primitive, Type, TypeId};
 
 use crate::ops::binop_left_associative;
@@ -920,10 +923,16 @@ impl super::FaberCodegen<'_> {
                 steps,
                 ..
             } => {
-                // A checked step is the typed clone of the authored text; using
-                // the first one preserves intrinsic method projection on reanalysis.
-                // A zero-field walk has no checked clone, so retain its authored body.
-                let body = steps.first().map_or(&**authored_body, |step| &*step.body);
+                // Emit the full authored body (retaining all `match` arms even when
+                // per-step bodies are pruned), with resolved types and canonical
+                // intrinsic method names projected from the checked steps by span.
+                let projected_body;
+                let body = if steps.is_empty() {
+                    &**authored_body
+                } else {
+                    projected_body = project_step_facts_onto_authored_body(authored_body, steps);
+                    &projected_body
+                };
                 writer.write(surface.keyword(TokenKind::Itera));
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Ex));
@@ -3232,5 +3241,99 @@ fn inline_place_temps(
         kind,
         ty: expr.ty,
         span: expr.span,
+    }
+}
+
+/// Project resolved expression/local types and canonical `MethodCall` names from
+/// checked field-walk `steps` onto a clone of `authored_body` keyed by span.
+///
+/// `authored_body` stays untyped during semantic checking so all authored
+/// `match` arms survive per-step pruning, while checked steps carry the types
+/// and canonicalized intrinsic method symbols needed for locale projection.
+fn project_step_facts_onto_authored_body(
+    authored_body: &HirBlock,
+    steps: &[HirFieldStep],
+) -> HirBlock {
+    let mut collector = StepFactCollector::default();
+    for step in steps {
+        collector.visit_block(&step.body);
+    }
+    let mut body = authored_body.clone();
+    let mut projector = AuthoredBodyFactProjector { facts: &collector };
+    projector.visit_block_mut(&mut body);
+    body
+}
+
+#[inline]
+fn span_key(span: Span) -> (u32, u32) {
+    (span.start, span.end)
+}
+
+#[derive(Default)]
+struct StepFactCollector {
+    expr_types: FxHashMap<(u32, u32), TypeId>,
+    local_types: FxHashMap<(u32, u32), TypeId>,
+    method_names: FxHashMap<(u32, u32), Symbol>,
+}
+
+impl HirVisitor for StepFactCollector {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        let key = span_key(expr.span);
+        if let Some(ty) = expr.ty {
+            self.expr_types.entry(key).or_insert(ty);
+        }
+        if let HirExpressionKind::MethodCall(_, name, ..) = &expr.kind {
+            self.method_names.entry(key).or_insert(*name);
+        }
+        if let HirExpressionKind::IteraCampi { source, steps, .. } = &expr.kind {
+            // Skip `authored_body` (which is untyped and retains authored
+            // spellings) so checked `steps` win for nested field walks.
+            self.visit_expr(source);
+            for step in steps {
+                self.visit_block(&step.body);
+            }
+        } else {
+            walk_expr(self, expr);
+        }
+    }
+
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if let HirStatementKind::Local(local) = &stmt.kind
+            && let Some(ty) = local.ty
+        {
+            self.local_types.entry(span_key(stmt.span)).or_insert(ty);
+        }
+        walk_stmt(self, stmt);
+    }
+}
+
+struct AuthoredBodyFactProjector<'a> {
+    facts: &'a StepFactCollector,
+}
+
+impl HirVisitorMut for AuthoredBodyFactProjector<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        walk_expr_mut(self, expr);
+        let key = span_key(expr.span);
+        if expr.ty.is_none()
+            && let Some(&ty) = self.facts.expr_types.get(&key)
+        {
+            expr.ty = Some(ty);
+        }
+        if let HirExpressionKind::MethodCall(_, name, ..) = &mut expr.kind
+            && let Some(&resolved) = self.facts.method_names.get(&key)
+        {
+            *name = resolved;
+        }
+    }
+
+    fn visit_stmt_mut(&mut self, stmt: &mut HirStatement) {
+        walk_stmt_mut(self, stmt);
+        if let HirStatementKind::Local(local) = &mut stmt.kind
+            && local.ty.is_none()
+            && let Some(&ty) = self.facts.local_types.get(&span_key(stmt.span))
+        {
+            local.ty = Some(ty);
+        }
     }
 }

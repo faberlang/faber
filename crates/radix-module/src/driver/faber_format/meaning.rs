@@ -25,8 +25,9 @@
 
 use crate::driver::AnalyzedModule;
 use handroll::FxHashMap;
-use radix_hir::visit::{HirVisitorMut, walk_expr_mut};
+use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut};
 use radix_hir::{HirExpression, HirExpressionKind, HirItemKind, HirLiteral};
+use radix_lexer::Symbol;
 use radix_types::{Primitive, Type, TypeId, TypeTable};
 use std::fmt::Write as _;
 
@@ -194,21 +195,61 @@ impl HirVisitorMut for HandledBodyFlattener {
     }
 }
 
-/// A nonempty field walk's authored body duplicates the source represented by its checked steps.
+/// A nonempty field walk's authored body stays untyped while its checked steps
+/// canonicalize intrinsic method spellings.
 ///
-/// Faber emits the first checked step because the authored body is untyped. On a cross-locale
-/// re-emission, an intrinsic method in that checked body may use a different surface spelling
-/// than the untyped source copy. Compare the checked body in both slots; the steps remain in the
-/// fingerprint and continue to distinguish every field-specific checked result.
+/// On a cross-locale re-emission, an intrinsic method in `authored_body` keeps
+/// the authored surface spelling (such as `append` vs `appende`), whereas the
+/// checked steps hold the canonical intrinsic symbol. Project those canonical
+/// method symbols from all steps onto `authored_body` by `Span` without
+/// replacing `authored_body` with `steps[0]`, so every `match` arm in
+/// `authored_body` remains part of the meaning fingerprint even when per-step
+/// bodies are pruned.
 struct FieldWalkAuthoredBodyCanonicalizer;
 
 impl HirVisitorMut for FieldWalkAuthoredBodyCanonicalizer {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         walk_expr_mut(self, expr);
         if let HirExpressionKind::IteraCampi { authored_body, steps, .. } = &mut expr.kind
-            && let Some(first_step_body) = steps.first().map(|step| (*step.body).clone())
+            && !steps.is_empty()
         {
-            **authored_body = first_step_body;
+            let mut collector = FieldWalkMethodCollector::default();
+            for step in steps {
+                collector.visit_block(&step.body);
+            }
+            let mut projector = FieldWalkMethodProjector { methods: &collector.methods };
+            projector.visit_block_mut(authored_body);
+        }
+    }
+}
+
+#[derive(Default)]
+struct FieldWalkMethodCollector {
+    methods: FxHashMap<(u32, u32), Symbol>,
+}
+
+impl HirVisitor for FieldWalkMethodCollector {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::MethodCall(_, name, ..) = &expr.kind {
+            self.methods
+                .entry((expr.span.start, expr.span.end))
+                .or_insert(*name);
+        }
+        walk_expr(self, expr);
+    }
+}
+
+struct FieldWalkMethodProjector<'a> {
+    methods: &'a FxHashMap<(u32, u32), Symbol>,
+}
+
+impl HirVisitorMut for FieldWalkMethodProjector<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        walk_expr_mut(self, expr);
+        if let HirExpressionKind::MethodCall(_, name, ..) = &mut expr.kind
+            && let Some(&resolved) = self.methods.get(&(expr.span.start, expr.span.end))
+        {
+            *name = resolved;
         }
     }
 }
