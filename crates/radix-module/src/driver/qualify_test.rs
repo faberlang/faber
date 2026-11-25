@@ -221,3 +221,73 @@ fn imported_compiled_device_mode_is_checked_before_any_target_output() {
         }
     }
 }
+
+#[test]
+fn float_generic_template_is_untouched_on_faber_and_widened_on_executable_targets() {
+    let source = "functio chain<fractus F>(F x, F y, F z) → F {\n    redde (x + y) * z\n}\n\n\
+        incipit {\n    sit f32 a ← 1.5\n    sit f32 b ← 2.5\n    sit f32 c ← 0.5\n    nota chain(a, b, c)\n}\n";
+
+    let mut faber_unit = analyze(Target::HirFhir, source).expect("analyze neutral");
+    qualify_for_target(&mut faber_unit, &config(Target::HirFaber), "qualify.fab", source).expect("qualify for faber");
+    let faber_names: Vec<String> = faber_unit
+        .hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            crate::hir::HirItemKind::Function(func) => Some(faber_unit.interner.resolve(func.name).to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(faber_names, vec!["chain".to_owned()]);
+
+    let mut rust_unit = analyze(Target::HirFhir, source).expect("analyze neutral");
+    qualify_for_target(&mut rust_unit, &config(Target::HirRust), "qualify.fab", source).expect("qualify for rust");
+    let rust_fn = rust_unit
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            crate::hir::HirItemKind::Function(func) => Some(func),
+            _ => None,
+        })
+        .expect("specialized f32 clone");
+    assert_eq!(rust_unit.interner.resolve(rust_fn.name), "chain__f32");
+    assert!(rust_fn.type_params.is_empty());
+
+    // Two chained f32 operations ((x + y) * z) widen to f64 arithmetic with one ↦ f32 store.
+    struct WidenedF64Ops<'a> {
+        types: &'a crate::semantic::TypeTable,
+        f64_binary_ops: usize,
+        f32_stores: usize,
+    }
+    impl HirVisitor for WidenedF64Ops<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Binary(_, _, _) => {
+                    if expr
+                        .ty
+                        .and_then(|ty| radix_types::effective_width(self.types, ty))
+                        == Some(radix_types::NumericWidth::F64)
+                    {
+                        self.f64_binary_ops += 1;
+                    }
+                }
+                HirExpressionKind::Conversio { .. } => {
+                    if expr
+                        .ty
+                        .and_then(|ty| radix_types::effective_width(self.types, ty))
+                        == Some(radix_types::NumericWidth::F32)
+                    {
+                        self.f32_stores += 1;
+                    }
+                }
+                _ => {}
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut visitor = WidenedF64Ops { types: &rust_unit.types, f64_binary_ops: 0, f32_stores: 0 };
+    visitor.visit_function(rust_fn);
+    assert_eq!(visitor.f64_binary_ops, 2, "both + and * compute in f64");
+    assert_eq!(visitor.f32_stores, 1, "single rounding store to f32");
+}

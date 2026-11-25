@@ -123,6 +123,16 @@ struct GenericCallSite {
     owner: Option<DefId>,
 }
 
+/// Which family of generic top-level functions a specialization pass targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecializationSelector {
+    /// Generic AIR-lane functions (specialized before `air_unroll` / `air_purity`).
+    AirLane,
+    /// Host functions with at least one `Float`-constrained type parameter that are
+    /// neither kernels nor already on the AIR lane (specialized in `qualify_for_target`).
+    FloatHost,
+}
+
 /// Materialize concrete generic AIR instances discovered from direct calls in `hir`.
 ///
 /// Supply one successfully typechecked module and its matching arenas/lane metadata. Resolved
@@ -152,7 +162,35 @@ pub fn specialize(
     types: &mut TypeTable,
     interner: &mut Interner,
 ) -> AirSpecializationReport {
-    specialize_with_requests(hir, lanes, types, interner, &[])
+    specialize_with_requests(
+        hir,
+        lanes,
+        types,
+        interner,
+        &[],
+        SpecializationSelector::AirLane,
+    )
+}
+
+/// Materialize concrete instances of float-generic non-kernel host functions.
+///
+/// Selects functions with at least one `Float`-constrained type parameter that are
+/// neither kernels nor already on the AIR lane, names each clone `<name>__<width>`,
+/// retargets concrete calls, and removes templates with no remaining non-retargeted call site.
+pub fn specialize_float_hosts(
+    hir: &mut HirModule,
+    lanes: &mut RadixLaneMetadata,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+) -> AirSpecializationReport {
+    specialize_with_requests(
+        hir,
+        lanes,
+        types,
+        interner,
+        &[],
+        SpecializationSelector::FloatHost,
+    )
 }
 
 /// Materialize local direct-call instances plus additional package-requested instances.
@@ -179,7 +217,14 @@ pub fn specialize_requested(
     interner: &mut Interner,
     requests: &[AirSpecializationRequest],
 ) -> AirSpecializationReport {
-    specialize_with_requests(hir, lanes, types, interner, requests)
+    specialize_with_requests(
+        hir,
+        lanes,
+        types,
+        interner,
+        requests,
+        SpecializationSelector::AirLane,
+    )
 }
 
 /// Shared worklist engine; `planned` lives for this invocation only.
@@ -192,8 +237,9 @@ fn specialize_with_requests(
     types: &mut TypeTable,
     interner: &mut Interner,
     requests: &[AirSpecializationRequest],
+    selector: SpecializationSelector,
 ) -> AirSpecializationReport {
-    let templates = collect_templates(hir, lanes);
+    let templates = collect_templates(hir, lanes, selector);
     if templates.is_empty() {
         return AirSpecializationReport::default();
     }
@@ -279,6 +325,10 @@ fn specialize_with_requests(
                 interner,
                 &mut ids,
             );
+            if selector == SpecializationSelector::FloatHost {
+                function.name =
+                    float_instance_name(template.function.name, &bindings, types, interner);
+            }
             let item = HirItem {
                 annotations: template.annotations.clone(),
                 id: ids.next_hir(),
@@ -287,18 +337,20 @@ fn specialize_with_requests(
                 kind: HirItemKind::Function(Box::new(function.clone())),
             };
             hir.items.push(item);
-            lanes.insert(instance, RadixLane::Air);
-            if let Some(backward) = lanes.backward_for(template_id).cloned() {
-                // INVALID asks the metadata allocator for a fresh companion identity;
-                // copying the template's companion ID would alias distinct instances.
-                lanes.insert_backward(
-                    instance,
-                    crate::RadixBackward {
-                        companion_name: backward.companion_name,
-                        companion_def_id: radix_hir::DefId::INVALID,
-                        selected_params: backward.selected_params.clone(),
-                    },
-                );
+            if selector == SpecializationSelector::AirLane {
+                lanes.insert(instance, RadixLane::Air);
+                if let Some(backward) = lanes.backward_for(template_id).cloned() {
+                    // INVALID asks the metadata allocator for a fresh companion identity;
+                    // copying the template's companion ID would alias distinct instances.
+                    lanes.insert_backward(
+                        instance,
+                        crate::RadixBackward {
+                            companion_name: backward.companion_name,
+                            companion_def_id: radix_hir::DefId::INVALID,
+                            selected_params: backward.selected_params.clone(),
+                        },
+                    );
+                }
             }
             let nested =
                 collect_function_calls(&function, instance, &type_map, &index_map, types, interner);
@@ -335,6 +387,10 @@ fn specialize_with_requests(
         }
     }
 
+    if selector == SpecializationSelector::FloatHost {
+        remove_unused_float_templates(hir, &templates);
+    }
+
     report
 }
 
@@ -347,21 +403,32 @@ enum SpecializationWork {
     Request(AirSpecializationRequest),
 }
 
-/// Copy only generic top-level AIR functions, preserving authored annotations for each clone.
+/// Copy generic top-level functions matching `selector`, preserving authored annotations.
 fn collect_templates(
     hir: &HirModule,
     lanes: &RadixLaneMetadata,
+    selector: SpecializationSelector,
 ) -> FxHashMap<DefId, GenericAirTemplate> {
     hir.items
         .iter()
         .filter_map(|item| {
-            if lanes.lane_for(item.def_id) != Some(RadixLane::Air) {
-                return None;
-            }
             let HirItemKind::Function(function) = &item.kind else {
                 return None;
             };
-            (!function.type_params.is_empty()).then(|| {
+            let matches = match selector {
+                SpecializationSelector::AirLane => {
+                    lanes.lane_for(item.def_id) == Some(RadixLane::Air)
+                        && !function.type_params.is_empty()
+                }
+                SpecializationSelector::FloatHost => {
+                    lanes.lane_for(item.def_id) != Some(RadixLane::Air)
+                        && !function.is_kernel
+                        && function.type_params.iter().any(|param| {
+                            matches!(param.constraint, radix_hir::HirTypeParamConstraint::Float)
+                        })
+                }
+            };
+            matches.then(|| {
                 (
                     item.def_id,
                     GenericAirTemplate {
@@ -373,6 +440,86 @@ fn collect_templates(
             })
         })
         .collect()
+}
+
+/// Intern `<name>__<width>` for a concrete float-generic clone.
+fn float_instance_name(
+    template_name: Symbol,
+    bindings: &[ResolvedGenericBinding],
+    types: &TypeTable,
+    interner: &mut Interner,
+) -> Symbol {
+    let base = interner.resolve(template_name).to_owned();
+    let suffixes = bindings
+        .iter()
+        .map(|binding| match binding.witness {
+            GenericWitness::Typus(ty) => radix_types::effective_width(types, ty)
+                .map_or_else(|| format!("t{}", ty.0), |w| w.faber_marker().to_owned()),
+            GenericWitness::Magnitudo(index) => concrete_size_value(index, types)
+                .map_or_else(|| format!("i{}", index.0), |v| v.to_string()),
+        })
+        .collect::<Vec<_>>()
+        .join("__");
+    interner.intern(&format!("{base}__{suffixes}"))
+}
+
+/// Remove float-generic templates that have no remaining non-retargeted call site
+/// reachable from the entry block or any non-template item.
+fn remove_unused_float_templates(
+    hir: &mut HirModule,
+    templates: &FxHashMap<DefId, GenericAirTemplate>,
+) {
+    struct CalleeCollector(FxHashSet<DefId>);
+    impl HirVisitor for CalleeCollector {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Call(callee, _, _, _) = &expr.kind
+                && let HirExpressionKind::Path(def_id) = callee.kind
+            {
+                self.0.insert(def_id);
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut kept = FxHashSet::default();
+    let mut worklist = Vec::new();
+    if let Some(entry) = &hir.entry {
+        let mut collector = CalleeCollector(FxHashSet::default());
+        collector.visit_block(entry);
+        for callee in collector.0 {
+            if templates.contains_key(&callee) && kept.insert(callee) {
+                worklist.push(callee);
+            }
+        }
+    }
+
+    let mut template_edges: FxHashMap<DefId, FxHashSet<DefId>> = FxHashMap::default();
+    for item in &hir.items {
+        let mut collector = CalleeCollector(FxHashSet::default());
+        collector.visit_item(item);
+        if templates.contains_key(&item.def_id) {
+            template_edges.insert(item.def_id, collector.0);
+        } else {
+            for callee in collector.0 {
+                if templates.contains_key(&callee) && kept.insert(callee) {
+                    worklist.push(callee);
+                }
+            }
+        }
+    }
+
+    while let Some(template_id) = worklist.pop() {
+        if let Some(callees) = template_edges.get(&template_id) {
+            for &callee in callees {
+                if templates.contains_key(&callee) && kept.insert(callee) {
+                    worklist.push(callee);
+                }
+            }
+        }
+    }
+
+    hir.items
+        .retain(|item| !templates.contains_key(&item.def_id) || kept.contains(&item.def_id));
 }
 
 /// Collect syntactic direct calls across the module, without call-graph reachability filtering.
@@ -1204,12 +1351,13 @@ fn retarget_call(
     }
     impl HirVisitorMut for Retarget {
         fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
-            if let HirExpressionKind::Call(callee, _, _, _) = &mut expr.kind
+            if let HirExpressionKind::Call(callee, type_args, _, _) = &mut expr.kind
                 && let HirExpressionKind::Path(def_id) = &mut callee.kind
                 && *def_id == self.old
                 && (expr.span == self.span || callee.span == self.callee_span)
             {
                 *def_id = self.new;
+                type_args.clear();
             }
             walk_expr_mut(self, expr);
         }

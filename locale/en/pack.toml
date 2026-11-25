@@ -3849,6 +3849,10 @@ help = "pass a binary float width (f16, bf16, f32, f64, or float) for this float
 message = "default type {rejected} is not a binary float for float-constrained parameter {param}"
 help = "use a binary float width (f16, bf16, f32, f64, or float) as the default for a float-constrained generic parameter"
 
+[diagnostics.SEM011.issues.float_param_cross_module_unspecialized]
+message = "cross-module call to float-generic function {callee} is not yet supported on executable targets"
+help = "define the float-generic function in the calling module or use a concrete float signature"
+
 [diagnostics.SEM011.issues.signature_extent_bare_value_name]
 message = "value parameter {param} cannot occupy a signature extent"
 help = "use a `<{magnitudo} N>` generic parameter in the shape, or spell `{magnitudo} {param}` where a runtime extent is intended"

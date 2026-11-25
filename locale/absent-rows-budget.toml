@@ -46,10 +46,12 @@
 # each); en/la carry them, translated packs budget the absent translation.
 # 2026-11-25: -2 each after the translated packs gained SEM008.capacity_hole_requires_size
 # (message + help); en/la carried the row.
+# 2026-11-25: +2 each for SEM011.issues.float_param_cross_module_unspecialized
+# (message + help); en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 837
-hi = 838
-"th-TH" = 838
-vi = 839
-"zh-Hans" = 844
-"zh-Hant" = 846
+ar = 839
+hi = 840
+"th-TH" = 840
+vi = 841
+"zh-Hans" = 846
+"zh-Hant" = 848

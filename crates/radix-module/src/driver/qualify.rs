@@ -124,13 +124,35 @@ pub fn qualify_for_target(
             })
             .collect());
     }
+    let float_instances = if !keeps_authored_form(target) {
+        crate::semantic::passes::float_specialize::specialize(
+            &mut unit.hir,
+            &unit.resolver,
+            &mut unit.radix_lanes,
+            &mut unit.types,
+            &mut unit.interner,
+        )
+        .map_err(|errors| {
+            errors
+                .iter()
+                .map(|error| Diagnostic::from_semantic_error(name, body, error))
+                .collect::<Vec<_>>()
+        })?
+    } else {
+        crate::semantic::passes::air_specialize::AirSpecializationReport::default()
+    };
     // Loaded typed HIR is proof input, not permission to reuse a producer's
     // compilation policy. Requalify required device scopes under this build.
-    let helpers = if config.device_mode == crate::driver::DeviceMode::Eligible {
+    let mut helpers = if config.device_mode == crate::driver::DeviceMode::Eligible {
         unit.kernel_eligibility.eligible_helpers()
     } else {
         handroll::FxHashSet::default()
     };
+    for (key, instance) in &float_instances.instance_defs {
+        if helpers.contains(&key.template) {
+            helpers.insert(*instance);
+        }
+    }
     let legality = crate::semantic::passes::kernel_legality::check_with_eligible_helpers(
         &unit.hir,
         &unit.resolver,

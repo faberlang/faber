@@ -91,6 +91,8 @@ pub mod device_region;
 pub mod exhaustive;
 /// Fold literal-only float trees with one exact rounding at the selected width.
 pub mod float_literal_fold;
+/// Materialize concrete instances of float-generic host functions before qualification.
+pub mod float_specialize;
 /// Compute narrow-float host arithmetic in `f64` and round once at the store.
 pub mod float_widen;
 /// Validate fragment bodies against device-safe effects and summarize those effects.

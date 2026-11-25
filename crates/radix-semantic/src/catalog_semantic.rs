@@ -940,6 +940,10 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "use a binary float width (f16, bf16, f32, f64, or float) as the default for a float-constrained generic parameter"
                 .to_owned(),
         ),
+        "float_param_cross_module_unspecialized" => Some(
+            "define the float-generic function in the calling module or use a concrete float signature"
+                .to_owned(),
+        ),
         "size_slot_bare_value_name" => Some("write `size ` followed by the value name to use it as a size witness".to_owned()),
         "annotation_extent_bare_value_name" => Some(
             "write `size ` followed by the value name at this store, as in `tf32[2, size n]`"

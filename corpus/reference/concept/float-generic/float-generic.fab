@@ -1,0 +1,30 @@
++++ toml
+term = "float-generic"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "float_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal"]
+category = "generic"
+canonical = true
+summary = "A float-constrained host generic function specializes to concrete f32 and f64 instances on executable targets."
+syntax = "fn scale<float F>(F x, F factor) → F — call sites infer F or pass <f64> explicitly"
+related = ["float-param", "generic"]
+locale = "en"
+
++++ faber
+fn scale<float F>(F x, F factor) → F {
+    return x * factor
+}
+
+main {
+    let f32 a ← 1.5
+    let f32 fa ← 1.5
+    let f64 b ← 2.5
+    let f64 fb ← 1.5
+    print scale(a, fa)
+    print scale(b, fb)
+    print scale<f64>(1.5, 2.5)
+}
+
++++ text stdout
+2.25
+3.75
+3.75
