@@ -2576,7 +2576,7 @@ enum TrapCarrier {
         returned_variant: DefId,
         thrown_variant: DefId,
     },
-    /// `call ⊥ default` and the dying `⇜` call: the destination is the raw error temp; payloads
+    /// `call ⊥ default` and the dying `⇇` call: the destination is the raw error temp; payloads
     /// store unwrapped.
     RawError,
 }

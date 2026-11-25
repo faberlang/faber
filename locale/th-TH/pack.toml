@@ -408,13 +408,14 @@ help = "ลบป้ายกำกับ `{label}` และส่งค่า�
 message = "อาร์กิวเมนต์ spread ไม่สามารถมีป้ายกำกับได้"
 help = "ลบป้ายกำกับออกจากอาร์กิวเมนต์ spread"
 
+[diagnostics.PARSE001.issues.sink_into_glyph_retired]
+message = "`{glyph}` เป็นตัวดำเนินการที่เลิกใช้แล้ว; ตัวดำเนินการ into ตัวเดียวคือ `{replacement}`"
+help = "เขียน `{replacement}` แทน `{glyph}`; `⇇` คัดลอกเข้าที่เก็บเทนเซอร์หรือเพิ่มหนึ่งรายการให้ซิงก์ ตามคู่ (ค่า, เป้าหมาย)"
+
 [diagnostics.PARSE001.issues.copy_into_value_expected]
 message = "ต้องมีค่าหลังตัวดำเนินการคัดลอกเข้า `{operator}`"
 help = "เขียนนิพจน์ต้นทางหลัง `⇇`"
 
-[diagnostics.PARSE001.issues.sink_into_item_expected]
-message = "ต้องมีรายการหลังตัวดำเนินการซิงก์เข้า `{operator}`"
-help = "เขียนนิพจน์รายการหลัง `⇜`"
 
 [diagnostics.PARSE001.issues.duplicate_tuple_element_label]
 message = "ป้ายกำกับสมาชิกทูเพิล `{label}` ถูกใช้มากกว่าหนึ่งครั้ง"
@@ -840,9 +841,6 @@ help = "ใช้ expression ของกรณีที่ถูกต้อง
 message = "นิพจน์ไม่ถูกต้อง"
 help = "ตรวจไวยากรณ์นิพจน์"
 
-[diagnostics.PARSE030.issues.sink_into_chain]
-message = "'⇜' ต่อกันเป็นลูกโซ่ไม่ได้"
-help = "เขียน 'sink ⇜ item' หนึ่งครั้งต่อหนึ่งคำสั่ง; '⇜' เป็นการเขียนครั้งเดียวที่ไม่มีผลลัพธ์ให้ต่อ"
 
 [diagnostics.PARSE030.issues.ceiling_floor_delimiters]
 message = "ตัวคั่น ceiling `⌈` และ `⌉` ปิด ceiling; `⌈x⌋` ไม่ใช่รูปแบบการปัดเศษ"
@@ -1656,8 +1654,8 @@ message = "การลดรูป HIR ล้มเหลว"
 help = "แก้ไขโครงสร้าง AST สำหรับการลดรูป"
 
 [diagnostics.SEM008.issues.sink_into_unsupported]
-message = "รูปแบบซิงก์เข้า '⇜' ยังไม่มีการลดรูป"
-help = "สัญญาการซิงก์จะลดรูปในหน่วยถัดไป; ลบคำสั่ง '⇜' ออกก่อนในตอนนี้"
+message = "รูปแบบซิงก์เข้า '⇇' ยังไม่มีการลดรูป"
+help = "สัญญาการซิงก์จะลดรูปในหน่วยถัดไป; ลบคำสั่ง '⇇' ออกก่อนในตอนนี้"
 
 [diagnostics.SEM008.issues.unknown_namespace]
 message = "ไม่รู้จัก namespace"
@@ -4852,11 +4850,8 @@ help = "คอมไพเลอร์ C เชื่อมโยงไบนา
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
 message = "sink target {target} ไม่รับ value {value}"
-help = "แปลงรายการอย่างชัดเจน: 'console.out ⇜ \"§\"(n)' ไม่ใช่ 'console.out ⇜ n'"
+help = "แปลงรายการอย่างชัดเจน: 'console.out ⇇ \"§\"(n)' ไม่ใช่ 'console.out ⇇ n'"
 
-[diagnostics.SEM010.issues.sink_into_value_used]
-message = "คำสั่ง '⇜' ไม่มีค่า"
-help = "เขียน sink เป็นคำสั่งแยกต่างหาก; '⇜' ส่งรายการหนึ่งรายการและไม่ให้ผลลัพธ์"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "เลิกใช้รูปแบบ 'sink ⇇ value' (ซึ่งด้านซ้ายเรียกได้) แล้ว"

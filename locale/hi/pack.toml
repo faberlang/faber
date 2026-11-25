@@ -408,13 +408,14 @@ help = "लेबल `{label}` हटाएँ और मान स्थित�
 message = "spread तर्क लेबल नहीं रख सकता"
 help = "spread तर्क से लेबल हटा दें"
 
+[diagnostics.PARSE001.issues.sink_into_glyph_retired]
+message = "`{glyph}` retired operator है; एकमात्र into ऑपरेटर `{replacement}` है"
+help = "`{glyph}` की जगह `{replacement}` लिखें; `⇇` टेंसर भंडार में नकल करता है या sink में एक आइटम जोड़ता है, जो (value, target) युग्म तय करता है"
+
 [diagnostics.PARSE001.issues.copy_into_value_expected]
 message = "कॉपी-इन ऑपरेटर `{operator}` के बाद एक मान आवश्यक है"
 help = "`⇇` के बाद स्रोत अभिव्यक्ति लिखें"
 
-[diagnostics.PARSE001.issues.sink_into_item_expected]
-message = "सिंक-इन ऑपरेटर `{operator}` के बाद एक आइटम आवश्यक है"
-help = "`⇜` के बाद आइटम अभिव्यक्ति लिखें"
 
 [diagnostics.PARSE001.issues.duplicate_tuple_element_label]
 message = "टपल तत्व लेबल `{label}` एक से अधिक बार प्रयोग किया गया है"
@@ -840,9 +841,6 @@ help = "मान्य case expression उपयोग करें"
 message = "अमान्य अभिव्यक्ति"
 help = "अभिव्यक्ति syntax जांचें"
 
-[diagnostics.PARSE030.issues.sink_into_chain]
-message = "'⇜' श्रृंखलाबद्ध नहीं होता"
-help = "प्रति कथन एक 'sink ⇜ item' लिखें; '⇜' एक ही लेखन है और उसमें श्रृंखला के लिए कोई परिणाम नहीं है"
 
 [diagnostics.PARSE030.issues.ceiling_floor_delimiters]
 message = "ceiling के delimiter `⌈` और `⌉` ceiling बंद करते हैं; `⌈x⌋` rounding का रूप नहीं है"
@@ -1656,8 +1654,8 @@ message = "HIR लोअरिंग विफल हुई"
 help = "लोअरिंग के लिए AST संरचना ठीक करें"
 
 [diagnostics.SEM008.issues.sink_into_unsupported]
-message = "'⇜' सिंक-इन रूप का अभी कोई लोअरिंग नहीं है"
-help = "sinking अनुबंध बाद की इकाई में लोअर होगा; अभी के लिए '⇜' कथन हटा दें"
+message = "'⇇' सिंक-इन रूप का अभी कोई लोअरिंग नहीं है"
+help = "sinking अनुबंध बाद की इकाई में लोअर होगा; अभी के लिए '⇇' कथन हटा दें"
 
 [diagnostics.SEM008.issues.unknown_namespace]
 message = "अज्ञात namespace"
@@ -4852,11 +4850,8 @@ help = "C कंपाइलर बाइनरी लिंक नहीं क
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
 message = "sink target {target} value {value} को स्वीकार नहीं करता"
-help = "आइटम को स्पष्ट रूप से बदलें: 'console.out ⇜ \"§\"(n)', 'console.out ⇜ n' कभी नहीं"
+help = "आइटम को स्पष्ट रूप से बदलें: 'console.out ⇇ \"§\"(n)', 'console.out ⇇ n' कभी नहीं"
 
-[diagnostics.SEM010.issues.sink_into_value_used]
-message = "'⇜' कथन का कोई मान नहीं होता"
-help = "sink को अलग कथन के रूप में लिखें; '⇜' एक आइटम देता है और कुछ भी परिणाम में नहीं देता"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' रूप (जिसमें बायाँ भाग callable है) हटा दिया गया है"

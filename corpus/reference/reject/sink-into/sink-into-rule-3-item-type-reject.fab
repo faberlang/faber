@@ -1,12 +1,12 @@
 +++ toml
-term = "⇜"
+term = "⇇"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "sink_into", "transfer", "assignment", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "transfer", "assignment", "expression", "literal", "nota_stmt"]
 category = "tensor"
 canonical = false
 summary = "Rule 3 rejects an item that is not exactly the T of Sink<T>."
-syntax = "sink ⇜ item of a different type"
-related = ["⇜"]
+syntax = "sink ⇇ item of a different type"
+related = ["⇇"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "SEM010:sink_into_item_type_mismatch"
@@ -15,7 +15,7 @@ diagnostic = "SEM010:sink_into_item_type_mismatch"
 check_only = true
 
 +++ faber
-# Rule 3: the item must be exactly the type parameter in Sink<T>; ⇜ never
+# Rule 3: the item must be exactly the type parameter in Sink<T>; ⇇ never
 # inserts an implicit conversion.
 
 @ radix contract "sinking"
@@ -36,7 +36,7 @@ class TextSink implements Sink<string> {
 }
 
 fn write(mut TextSink sink) → void {
-    sink ⇜ 7
+    sink ⇇ 7
 }
 
 main {}

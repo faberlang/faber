@@ -408,13 +408,14 @@ help = "去掉標籤 `{label}` 並按位置傳值，或改為呼叫範本字面�
 message = "spread 引數不能帶標籤"
 help = "去掉 spread 引數上的標籤"
 
+[diagnostics.PARSE001.issues.sink_into_glyph_retired]
+message = "`{glyph}` 是已廢棄的運算子；唯一的 into 運算子為 `{replacement}`"
+help = "用 `{replacement}` 取代 `{glyph}`；`⇇` 複製到張量儲存或向 sink 加入一個項目，由值與目標這一對決定"
+
 [diagnostics.PARSE001.issues.copy_into_value_expected]
 message = "複製入運算子 `{operator}` 後需要一個值"
 help = "在 `⇇` 之後寫來源運算式"
 
-[diagnostics.PARSE001.issues.sink_into_item_expected]
-message = "sink 寫入運算子 `{operator}` 後需要一個項目"
-help = "在 `⇜` 之後寫項目運算式"
 
 [diagnostics.PARSE001.issues.duplicate_tuple_element_label]
 message = "元組元素標籤 `{label}` 被使用了多次"
@@ -888,9 +889,6 @@ help = "檢查運算式語法"
 message = "上取整的定界符是 `⌈` 和 `⌉`；`⌈x⌋` 不是取整形式"
 help = "用 `⌊x⌉` 取最近整數，平手取偶數鄰值；用 `⌈x⌉` 上取整，或用 `⌊x⌋` 下取整"
 
-[diagnostics.PARSE030.issues.sink_into_chain]
-message = "'⇜' 不能鏈式連接"
-help = "每個敘述只寫一個 'sink ⇜ item'；'⇜' 是一次寫入，沒有可供鏈式連接的結果"
 
 [diagnostics.PARSE030.issues.neq_glyph_retired]
 message = "`{glyph}` 是已廢棄的運算子；`≡` 的否定寫作 `{replacement}`"
@@ -4834,11 +4832,8 @@ help = "C 編譯器無法連結二進位檔；詳情為連結器自身的輸出"
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
 message = "sink 目標 {target} 不接受值 {value}"
-help = "明確轉換項目：'console.out ⇜ \"§\"(n)'，不要寫 'console.out ⇜ n'"
+help = "明確轉換項目：'console.out ⇇ \"§\"(n)'，不要寫 'console.out ⇇ n'"
 
-[diagnostics.SEM010.issues.sink_into_value_used]
-message = "'⇜' 陳述式沒有值"
-help = "將 sink 單獨寫成一個陳述式；'⇜' 傳遞一個項目，不會產生結果"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' 形式（左側為可呼叫物件）已廢止"

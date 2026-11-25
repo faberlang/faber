@@ -350,7 +350,7 @@ impl FragmentDefinitionChecker<'_> {
                 self.check_expr(target);
                 self.check_expr(value);
             }
-            // `sink ⇜ item` writes through the sink, an effect fragments admit
+            // `sink ⇇ item` writes through the sink, an effect fragments admit
             // no more than `⇇`.
             HirExpressionKind::SinkInto { sink, item } => {
                 self.effect(expr.span, "dynamic_function");

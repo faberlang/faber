@@ -5,8 +5,8 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "A sink-into past the maximum of a length range aborts and names the range."
-syntax = "xs ⇜ item — aborts when xs is already at the maximum"
-related = ["list<T, size lo ‥ hi>", "⇜"]
+syntax = "xs ⇇ item — aborts when xs is already at the maximum"
+related = ["list<T, size lo ‥ hi>", "⇇"]
 locale = "en"
 
 [case.expect]
@@ -15,18 +15,18 @@ stderr_contains = "list length range: push past the maximum"
 
 +++ faber
 # =============================================================================
-# list<T, size lo ‥ hi> — ⇜ past the maximum aborts
+# list<T, size lo ‥ hi> — ⇇ past the maximum aborts
 # =============================================================================
 # This exemplum intentionally aborts. `xs` holds lengths 1 and 2, so the
-# second `⇜` fits and the third dies with
+# second `⇇` fits and the third dies with
 # "list length range: push past the maximum"; the method form `append` reports
 # the same failure on the error channel instead.
 
 main {
     mut list<int, size 1 … 2> xs ← [1]
-    xs ⇜ 2
+    xs ⇇ 2
     print xs
-    xs ⇜ 3
+    xs ⇇ 3
     print xs
 }
 

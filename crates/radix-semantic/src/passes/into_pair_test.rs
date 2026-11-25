@@ -97,7 +97,7 @@ fn sink_rewrite_in_a_value_position_keeps_the_value_used_diagnostic() {
                 && diagnostic
                     .args
                     .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "sink_into_value_used")
+                    .any(|arg| arg.name == "issue" && arg.value == "copy_into_value_used")
         }),
         "{:?}",
         result.diagnostics

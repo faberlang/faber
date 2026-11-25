@@ -1,6 +1,6 @@
-//! MIR lowering pins for `sink ⇜ item` (need-5).
+//! MIR lowering pins for `sink ⇇ item` (need-5).
 //!
-//! `⇜` is the operator form of `sink.sink(item)` that dies on a failed write,
+//! `⇇` is the operator form of `sink.sink(item)` that dies on a failed write,
 //! while the method form reports. The call therefore lowers to the sinking
 //! contract's `sink` method inside one trap whose fail block panics instead of
 //! recovering, and a channel's send view lowers to the sermo send intrinsic
@@ -80,7 +80,7 @@ impl Fixture {
         }
     }
 
-    /// The lowered `sink ⇜ item` statement, `vacuum`-typed.
+    /// The lowered `sink ⇇ item` statement, `vacuum`-typed.
     fn statement(&self, sink: HirExpression, item: HirExpression) -> HirExpression {
         HirExpression {
             id: HirId(3),
@@ -232,7 +232,7 @@ fn single_append<'a>(builder: &'a FunctionBuilder<'a>) -> Option<&'a radix_mir::
             _ => None,
         });
     let first = appends.next()?;
-    assert!(appends.next().is_none(), "a `⇜` write appends exactly once");
+    assert!(appends.next().is_none(), "a `⇇` write appends exactly once");
     Some(first)
 }
 

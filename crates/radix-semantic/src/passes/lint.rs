@@ -1045,7 +1045,7 @@ impl HirVisitor for LintContext<'_> {
                 self.visit_expr(target);
                 self.visit_expr(value);
             }
-            // `sink ⇜ item` writes through the sink: a mutation of its place.
+            // `sink ⇇ item` writes through the sink: a mutation of its place.
             HirExpressionKind::SinkInto { sink, item } => {
                 self.mark_place_mutated(sink);
                 self.visit_expr(sink);

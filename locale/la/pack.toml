@@ -444,13 +444,14 @@ help = "drop the label `{label}` and pass the value by position, or call a templ
 message = "a spread argument cannot carry a label"
 help = "remove the label from the spread argument"
 
+[diagnostics.PARSE001.issues.sink_into_glyph_retired]
+message = "`{glyph}` signum retractum est; unum signum iniectionis `{replacement}` est"
+help = "scribe `{replacement}` pro `{glyph}`; `⇇` in conditorium tensoris exscribit vel unam rem sink addit, quod ex pari valoris et termini constat"
+
 [diagnostics.PARSE001.issues.copy_into_value_expected]
 message = "a value is required after the copy-in operator `{operator}`"
 help = "write the source expression after `⇇`"
 
-[diagnostics.PARSE001.issues.sink_into_item_expected]
-message = "res post operatorem iniectionis `{operator}` requiritur"
-help = "scribe expressionem rei post `⇜`"
 
 [diagnostics.PARSE001.issues.duplicate_tuple_element_label]
 message = "tuple element label `{label}` is used more than once"
@@ -1133,9 +1134,6 @@ help = "write the spec in quotes, like 'x ¶ \".2\"'; a computed spec is not all
 message = "'⇇' does not chain"
 help = "write one 'target ⇇ value' per statement; '⇇' has no result to chain"
 
-[diagnostics.PARSE030.issues.sink_into_chain]
-message = "'⇜' non catenatur"
-help = "scribe unum 'sink ⇜ res' per sententiam; '⇜' unus scriptus est, sine resultato catenando"
 
 [diagnostics.PARSE030.issues.format_chained]
 message = "'¶' does not chain"
@@ -3049,12 +3047,9 @@ message = "a '⇇' statement has no value"
 help = "write the copy as its own statement; to rebind a name to a tensor, use '←' on a local binding"
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
-message = "res iniectionis '⇜' eadem ac 'T' contractus esse debet"
-help = "rem explicite converte: 'console.out ⇜ \"§\"(n)', numquam 'console.out ⇜ n'"
+message = "res iniectionis '⇇' eadem ac 'T' contractus esse debet"
+help = "rem explicite converte: 'console.out ⇇ \"§\"(n)', numquam 'console.out ⇇ n'"
 
-[diagnostics.SEM010.issues.sink_into_value_used]
-message = "sententia '⇜' valorem non habet"
-help = "iniectionem ut sententiam propriam scribe; '⇜' rem tradit nec quicquam reddit"
 
 [diagnostics.SEM011]
 message = "invalid operand types"

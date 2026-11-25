@@ -482,7 +482,7 @@ fn imported_variant_pattern_uses_qualified_spelling() {
 
 // ── ⇇ copy-into re-emission ─────────────────────────────────────────
 
-// ── ⇜ sink-into re-emission ───────────────────────────────────────────
+// ── ⇇ sink-into re-emission ───────────────────────────────────────────
 
 // ── Bounded type + marker-hole surface routing ─────────────────────────
 

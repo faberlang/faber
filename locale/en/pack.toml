@@ -308,7 +308,7 @@ cumulata = "cumulate"
 decapita = "remove_first"
 extende = "extend"
 filtrata = "filter"
-# The sinking contract's method form (`immerge`); the `⇜` operator twin is its
+# The sinking contract's method form (`immerge`); the `⇇` operator twin is its
 # identity, and both append.
 immerge = "sink"
 # `inversa` serves two owners: Lista (immutable reverse) and Matrix
@@ -752,13 +752,14 @@ help = "drop the label `{label}` and pass the value by position, or call a templ
 message = "a spread argument cannot carry a label"
 help = "remove the label from the spread argument"
 
+[diagnostics.PARSE001.issues.sink_into_glyph_retired]
+message = "`{glyph}` is a retired operator; the one into-operator is `{replacement}`"
+help = "write `{replacement}` for `{glyph}`; `⇇` copies into tensor storage or adds one item to a sink, decided by the value and target pair"
+
 [diagnostics.PARSE001.issues.copy_into_value_expected]
 message = "a value is required after the copy-in operator `{operator}`"
 help = "Write the source expression after `{operator}`."
 
-[diagnostics.PARSE001.issues.sink_into_item_expected]
-message = "an item is required after the sink-in operator `{operator}`"
-help = "Write the item expression after `{operator}`."
 
 [diagnostics.PARSE001.issues.duplicate_tuple_element_label]
 message = "tuple element label `{label}` is used more than once"
@@ -1441,9 +1442,6 @@ help = "write the spec in quotes, like 'x ¶ \".2\"'; a computed spec is not all
 message = "'⇇' does not chain"
 help = "write one 'target ⇇ value' per statement; '⇇' has no result to chain"
 
-[diagnostics.PARSE030.issues.sink_into_chain]
-message = "'⇜' does not chain"
-help = "write one 'sink ⇜ item' per statement; '⇜' is one write with no result to chain"
 
 [diagnostics.PARSE030.issues.format_chained]
 message = "'¶' does not chain"
@@ -3475,11 +3473,8 @@ help = "Keep `target ⇇ source` as a statement; if you meant to rebind a mutabl
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
 message = "sink target {target} does not accept value {value}"
-help = "convert the item explicitly: 'console.out ⇜ \"§\"(n)', never 'console.out ⇜ n'"
+help = "convert the item explicitly: 'console.out ⇇ \"§\"(n)', never 'console.out ⇇ n'"
 
-[diagnostics.SEM010.issues.sink_into_value_used]
-message = "a '⇜' statement has no value"
-help = "write the sink as its own statement; '⇜' delivers an item and yields nothing"
 
 [diagnostics.SEM011]
 message = "invalid operand types"
@@ -4167,7 +4162,7 @@ help = "reach members through the import binding (`m.f(...)`) or import the memb
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' (a callable on the left) was retired"
-help = "call the function as `function(value)`; for output use `{nota} value` or send to a sink with `sink ⇜ value`"
+help = "call the function as `function(value)`; for output use `{nota} value` or send to a sink with `sink ⇇ value`"
 
 [diagnostics.SEM013]
 message = "wrong arity"

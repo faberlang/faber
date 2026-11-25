@@ -83,8 +83,6 @@ pub(crate) const ISSUE_INTO_PAIR_UNDEFINED: &str = "into_pair_undefined";
 pub(crate) const ISSUE_COPY_INTO_VALUE_USED: &str = "copy_into_value_used";
 /// The item is not mutually assignable with the sink's item type.
 pub(crate) const ISSUE_SINK_INTO_ITEM_TYPE_MISMATCH: &str = "sink_into_item_type_mismatch";
-/// A `⇜` statement has no result to store as a value.
-pub(crate) const ISSUE_SINK_INTO_VALUE_USED: &str = "sink_into_value_used";
 /// The old callable-target form of `⇇` is rejected rather than interpreted as a sink operation.
 pub(crate) const ISSUE_TRANSFER_SINK_RETIRED: &str = "transfer_sink_retired";
 /// Directional view methods use the receiver's payload and accept no method type arguments.
@@ -2625,7 +2623,7 @@ impl TypeChecker<'_> {
         CopyIntoDecision::Checked(vacuum)
     }
 
-    /// Type `sink ⇜ item` using a directional send view or a recognized sinking contract.
+    /// Type `sink ⇇ item` using a directional send view or a recognized sinking contract.
     ///
     /// Ordinary sinks obtain their item type from the registered contract role or a built-in
     /// array/set element, not the receiver's own type. The item synthesizes without an expected
@@ -2908,41 +2906,23 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Resolve a preflight `⇇` target without rechecking its expression so the value-used
-    /// diagnostic follows the same target-directed pair choice as expression typechecking.
-    fn copy_into_targets_sink(&self, target: &HirExpression) -> bool {
-        let target_ty = target.ty.or_else(|| {
-            let HirExpressionKind::Path(def_id) = target.kind else {
-                return None;
-            };
-            self.lookup_binding(def_id).map(|binding| binding.ty)
-        });
-        let Some(target_ty) = target_ty else {
-            return false;
-        };
-        let resolved = self.resolve_inferred_type(target_ty);
-        matches!(
-            self.directional_view_payload(resolved),
-            Some((DirectionalViewKind::Meus, _))
-        ) || self.sink_contract_item(resolved).is_some()
-    }
-
     /// Report a copy-into or sink-into statement used where a value is required.
     ///
-    /// Only inspects the supplied outer HIR kind; it does not recurse or typecheck operands.
-    /// Returns `true` after appending the corresponding value-used diagnostic, or `false` for other
+    /// Both HIR kinds are one `⇇` statement in source, so both report
+    /// `copy_into_value_used`. Only inspects the supplied outer HIR kind; it does not recurse or
+    /// typecheck operands. Returns `true` after appending the diagnostic, or `false` for other
     /// kinds. The caller must invoke it at value-requiring boundaries because these statement
     /// expressions otherwise have the `vacuum` type.
     pub fn reject_copy_into_value(&mut self, value: &HirExpression) -> bool {
-        let issue = match &value.kind {
-            HirExpressionKind::CopyInto { target, .. } if self.copy_into_targets_sink(target) => {
-                ISSUE_SINK_INTO_VALUE_USED
-            }
-            HirExpressionKind::CopyInto { .. } => ISSUE_COPY_INTO_VALUE_USED,
-            HirExpressionKind::SinkInto { .. } => ISSUE_SINK_INTO_VALUE_USED,
+        match &value.kind {
+            HirExpressionKind::CopyInto { .. } | HirExpressionKind::SinkInto { .. } => {}
             _ => return false,
-        };
-        self.error_issue(SemanticErrorKind::TypeMismatch, issue, value.span);
+        }
+        self.error_issue(
+            SemanticErrorKind::TypeMismatch,
+            ISSUE_COPY_INTO_VALUE_USED,
+            value.span,
+        );
         true
     }
 

@@ -2323,7 +2323,7 @@ pub enum HirExpressionKind {
         value: Box<HirExpression>,
     },
 
-    /// Sink-into: `sink ⇜ item` (U+21DC).
+    /// Sink-into: `sink ⇇ item` (U+21DC).
     ///
     /// The operator form of `sink.sink(item)`. A failed write dies here, while
     /// the method form reports it. The expression is a statement with no value

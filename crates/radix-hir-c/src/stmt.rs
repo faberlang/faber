@@ -646,7 +646,7 @@ impl Emitter<'_> {
         }
     }
 
-    /// Emit `place ⇜ item` as one mutation statement: an append for a list
+    /// Emit `place ⇇ item` as one mutation statement: an append for a list
     /// (duplicates kept) and an insert for a set (no-op when present). The
     /// item follows the receiver's element store rule; receiver and item are
     /// sequenced so the sink order stays left to right. A bounded receiver's

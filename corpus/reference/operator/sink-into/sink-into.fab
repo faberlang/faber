@@ -1,12 +1,12 @@
 +++ toml
-term = "⇜"
-explains = ["⇜"]
+term = "Sink<T> ⇇ T"
+explains = ["Sink<T> ⇇ T"]
 kind = "operator"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "entry_header", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "sink_into", "transfer", "assignment", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "typed_constructor", "field_list", "field_init", "literal", "nota_stmt", "radix_annotation", "radix_directive"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "entry_header", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "transfer", "assignment", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "typed_constructor", "field_list", "field_init", "literal", "nota_stmt", "radix_annotation", "radix_directive"]
 category = "tensor"
 canonical = true
-summary = "Sink-into writes one exactly typed item with ⇜, the operator form of sink.sink(item)."
-syntax = "<mut Sink<T>> ⇜ <T>"
+summary = "Sink-into writes one exactly typed item with ⇇, the operator form of sink.sink(item)."
+syntax = "<mut Sink<T>> ⇇ <T>"
 related = ["⇇", "transfer"]
 locale = "en"
 
@@ -15,11 +15,11 @@ args = ["sink"]
 
 +++ faber
 # =============================================================================
-# ⇜ — sink-into writes one item to a Sink<T>
+# ⇇ — sink-into writes one item to a Sink<T>
 # =============================================================================
 #
 # What this teaches:
-#   • `sink ⇜ item` is the statement form of `sink.sink(item)`
+#   • `sink ⇇ item` is the statement form of `sink.sink(item)`
 #   • The item must be exactly the `T` in `Sink<T>`; the operator does not
 #     implicitly convert it
 #   • A sink chooses its own meaning for one item and for `flush()`
@@ -46,7 +46,7 @@ class TextSink implements Sink<string> {
 
 fn write(mut TextSink sink) → void ⇥ string {
     sink.sink("method")
-    sink ⇜ "operator"
+    sink ⇇ "operator"
     sink.flush()
 }
 

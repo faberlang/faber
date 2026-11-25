@@ -1,6 +1,6 @@
 //! `immerge` — the contract's `sink` method form on the collection receivers.
 //!
-//! `xs.sink(v)` is the method twin of the `⇜` sink-into operator: the
+//! `xs.sink(v)` is the method twin of the `⇇` sink-into operator: the
 //! canonical Latin `immerge` is registered once on `lista` and once on
 //! `copia`, both lowering to the `collection Append` MIR op that `appende` /
 //! `adde` already use. The English surface is `sink`; the item must be exactly

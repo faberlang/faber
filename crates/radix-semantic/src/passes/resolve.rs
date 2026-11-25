@@ -2016,10 +2016,6 @@ fn resolve_expr(
             resolve_expr(resolver, interner, &expr.target, errors);
             resolve_expr(resolver, interner, &expr.value, errors);
         }
-        ExprKind::SinkInto(expr) => {
-            resolve_expr(resolver, interner, &expr.sink, errors);
-            resolve_expr(resolver, interner, &expr.item, errors);
-        }
         // Capturing an alternate exit does not introduce a function or loop
         // context; lexical visibility still follows an ordinary block.
         ExprKind::Trap(trap) => {

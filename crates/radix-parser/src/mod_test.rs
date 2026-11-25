@@ -5420,27 +5420,40 @@ fn eot_transfer_inside_assignment_value() {
 }
 
 // =============================================================================
-// 0c4d3dc1 — `s ⇜ x` sink-into syntax
+// 0c4d3dc1 — `⇜` retires into the one into-operator `⇇`
 // =============================================================================
 
 #[test]
-fn sink_into_statement_parses() {
-    let result = parse_ok_la("output \u{21dc} \"salve\\n\"");
-    let ExprKind::SinkInto(sink) = &eot_transfer_expr(&result).kind else {
-        panic!(
-            "expected sink-into expression, got {:?}",
-            eot_transfer_expr(&result).kind
-        );
+fn sink_into_retired_glyph_reports_and_recovers_as_copy_into() {
+    let result = parse_program_la("output \u{21dc} \"salve\\n\"");
+    assert_parse_error_issue_la("output \u{21dc} \"salve\\n\"", "sink_into_glyph_retired");
+    let error = result
+        .errors
+        .iter()
+        .find(|err| has_arg(err, "issue", "sink_into_glyph_retired"))
+        .expect("retired glyph diagnostic");
+    assert!(has_arg(error, "glyph", "\u{21dc}"));
+    assert!(has_arg(error, "replacement", "\u{21c7}"));
+    let expr = eot_transfer_expr(&result);
+    let ExprKind::CopyInto(copy) = &expr.kind else {
+        panic!("expected copy-into expression, got {:?}", expr.kind);
     };
-    let ExprKind::Ident(sink_name) = &sink.sink.kind else {
-        panic!("expected ident sink, got {:?}", sink.sink.kind);
+    let ExprKind::Ident(target) = &copy.target.kind else {
+        panic!("expected ident target, got {:?}", copy.target.kind);
     };
-    assert_eq!(symbol_name(&result, sink_name.name), "output");
+    assert_eq!(symbol_name(&result, target.name), "output");
     assert!(
-        matches!(sink.item.kind, ExprKind::Literal(Literal::String(_))),
-        "item is the string literal, got {:?}",
-        sink.item.kind
+        matches!(copy.value.kind, ExprKind::Literal(Literal::String(_))),
+        "value is the string literal, got {:?}",
+        copy.value.kind
     );
+}
+
+#[test]
+fn sink_into_retired_glyph_chains_are_copy_into_chain() {
+    assert_parse_error_issue_la("a \u{21dc} b \u{21c7} c", "copy_into_chain");
+    assert_parse_error_issue_la("a \u{21c7} b \u{21dc} c", "copy_into_chain");
+    assert_parse_error_issue_la("a \u{21dc} b \u{21dc} c", "copy_into_chain");
 }
 
 struct EnSizePack;

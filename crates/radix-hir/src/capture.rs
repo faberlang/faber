@@ -246,7 +246,7 @@ impl HirVisitor for CaptureCollector {
                 self.note_content_mutation(receiver);
                 self.note_mut_args(args);
             }
-            // The `⇇` target and the `⇜` sink are mutated in place; their
+            // The `⇇` target and the `⇇` sink are mutated in place; their
             // operands stay reads.
             HirExpressionKind::CopyInto { target, .. } => self.note_content_mutation(target),
             HirExpressionKind::SinkInto { sink, .. } => self.note_content_mutation(sink),

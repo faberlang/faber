@@ -1,6 +1,6 @@
-//! `sink ⇜ item` sink-into: the lowering and typing rules 3, 5 and 8.
+//! `sink ⇇ item` sink-into: the lowering and typing rules 3, 5 and 8.
 //!
-//! `⇜` is the operator form of `sink.sink(item)`. It dies on a failed write
+//! `⇇` is the operator form of `sink.sink(item)`. It dies on a failed write
 //! where the method call reports, and it writes exactly the item it is given.
 //! Each rule below has a positive fixture and negative fixtures asserting the
 //! diagnostic kind and issue (never prose).
@@ -86,7 +86,7 @@ fn with_sinking(body: &str) -> String {
 fn a_conforming_class_takes_the_operator_form() {
     assert_accepts(&with_sinking(
         r#"fn write(mut Box sink) → void {
-    sink ⇜ "x"
+    sink ⇇ "x"
 }
 main {}"#,
     ));
@@ -96,7 +96,7 @@ main {}"#,
 fn a_parameter_bounded_by_the_sinking_contract_takes_the_operator_form() {
     assert_accepts(&with_sinking(
         r"fn feed<T implements Sink<T>>(mut T sink, T item) → void {
-    sink ⇜ item
+    sink ⇇ item
 }
 main {}",
     ));
@@ -111,7 +111,7 @@ fn rule3_an_int_item_into_a_string_sink_is_rejected() {
     assert_rejects(
         &with_sinking(
             r"fn write(mut Box sink) → void {
-    sink ⇜ 1
+    sink ⇇ 1
 }
 main {}",
         ),
@@ -125,7 +125,7 @@ fn rule3_a_wider_item_is_not_converted() {
     assert_rejects(
         &with_sinking(
             r"fn write(mut Box sink, f64 n) → void {
-    sink ⇜ n
+    sink ⇇ n
 }
 main {}",
         ),
@@ -143,12 +143,12 @@ fn rule5_a_sink_into_is_not_a_value_to_initialize_with() {
     assert_rejects(
         &with_sinking(
             r#"fn write(mut Box sink) → void {
-    let int v ← sink ⇜ "x"
+    let int v ← sink ⇇ "x"
 }
 main {}"#,
         ),
         SemanticErrorKind::TypeMismatch,
-        "sink_into_value_used",
+        "copy_into_value_used",
     );
 }
 
@@ -157,16 +157,16 @@ main {}"#,
 // =============================================================================
 
 #[test]
-fn rule8_a_tensor_receiver_is_not_a_sink() {
+fn rule8_a_tensor_target_rejects_a_non_tensor_item_as_a_copy() {
     assert_rejects(
         &with_sinking(
             r#"fn write(mut tf32[2, 2] grid) → void {
-    grid ⇜ "x"
+    grid ⇇ "x"
 }
 main {}"#,
         ),
-        SemanticErrorKind::OperandTypesInvalid,
-        "into_pair_undefined",
+        SemanticErrorKind::TypeMismatch,
+        "copy_into_type_mismatch",
     );
 }
 
@@ -175,7 +175,7 @@ fn rule8_an_int_receiver_is_not_a_sink() {
     assert_rejects(
         &with_sinking(
             r#"fn write(int x) → void {
-    x ⇜ "x"
+    x ⇇ "x"
 }
 main {}"#,
         ),
@@ -189,7 +189,7 @@ fn rule8_a_list_receiver_rejects_a_wider_item() {
     assert_rejects(
         &with_sinking(
             r"fn write(mut list<string> xs) → void {
-    xs ⇜ 1
+    xs ⇇ 1
 }
 main {}",
         ),
@@ -203,14 +203,14 @@ fn read_only_list_and_ref_view_targets_are_rejected_by_the_operator() {
     assert_rejects(
         r#"main {
     let list<string> target ← empty
-    target ⇜ "text"
+    target ⇇ "text"
 }"#,
         SemanticErrorKind::ImmutableAssignment,
         "imperativus_operator_method_requires_varia_receiver",
     );
     assert_rejects(
         r#"fn send(ref list<string> target) → void {
-    target ⇜ "text"
+    target ⇇ "text"
 }
 main {}"#,
         SemanticErrorKind::AssignToImmutableBorrow,
@@ -228,7 +228,7 @@ fn rule6_a_sink_reached_through_a_let_name_is_rejected() {
         &with_sinking(
             r#"main {
     let Box sink ← Box { items = [] }
-    sink ⇜ "x"
+    sink ⇇ "x"
 }"#,
         ),
         SemanticErrorKind::ImmutableAssignment,
@@ -241,14 +241,14 @@ fn rule6_a_mut_local_is_writable() {
     assert_accepts(&with_sinking(
         r#"main {
     mut Box sink ← Box { items = [] }
-    sink ⇜ "x"
+    sink ⇇ "x"
 }"#,
     ));
 }
 
 // =============================================================================
 // The var lint counts a sink write as the mutation: a `mut` local written only
-// through `⇜` or `.sink` draws no `unnecessary_varia` warning (WARN013).
+// through `⇇` or `.sink` draws no `unnecessary_varia` warning (WARN013).
 // =============================================================================
 
 #[test]
@@ -256,7 +256,7 @@ fn a_mut_list_written_only_through_the_operator_is_not_an_unneeded_mut() {
     let fixture = analyze_en(
         r#"main {
     mut list<string> xs ← []
-    xs ⇜ "x"
+    xs ⇇ "x"
 }"#,
     );
     assert!(
@@ -292,7 +292,7 @@ fn a_mut_sink_written_only_through_the_operator_is_not_an_unneeded_mut() {
     let fixture = analyze_en(&with_sinking(
         r#"main {
     mut Box sink ← Box { items = [] }
-    sink ⇜ "x"
+    sink ⇇ "x"
 }"#,
     ));
     assert!(
@@ -306,7 +306,7 @@ fn a_mut_sink_written_only_through_the_operator_is_not_an_unneeded_mut() {
 }
 
 // =============================================================================
-// R7 no `⇜` into a collection the enclosing loop iterates
+// R7 no `⇇` into a collection the enclosing loop iterates
 // =============================================================================
 
 #[test]
@@ -316,7 +316,7 @@ fn rule7_a_sink_into_inside_a_loop_over_the_same_name_is_rejected() {
             r#"main {
     mut list<string> xs ← ["a"]
     for from xs let x {
-        xs ⇜ x
+        xs ⇇ x
     }
 }"#,
         ),

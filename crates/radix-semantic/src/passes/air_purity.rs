@@ -300,7 +300,7 @@ impl AirPurityChecker<'_> {
                 self.check_expr(target);
                 self.check_expr(value);
             }
-            // `sink ⇜ item` writes through the sink, the same mutation of a
+            // `sink ⇇ item` writes through the sink, the same mutation of a
             // place that `←` is; reject it exactly like `⇇`.
             HirExpressionKind::SinkInto { sink, item } => {
                 self.reject(expr.span, "assignment_mutation");

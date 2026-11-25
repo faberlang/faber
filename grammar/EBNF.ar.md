@@ -380,263 +380,261 @@ reice_stmt ::= 'ارفض' expression 'ارم' expression
 expression ::= assignment
 # [185] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [186] sink_into
-sink_into ::= transfer ('⇜' ternary)?
-# [187] value_marker
+# [186] value_marker
 value_marker ::= 'ملك' | 'نسخة'
-# [188] assignment
-assignment ::= sink_into ('←' 'نسخة'? assignment | '↤' assignment via_clause? inline_default?)?
-# [189] inc_dec_stmt
+# [187] assignment
+assignment ::= transfer ('←' 'نسخة'? assignment | '↤' assignment via_clause? inline_default?)?
+# [188] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [190] place
+# [189] place
 place ::= call_expr
-# [191] ternary
+# [190] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [192] aut_expr
+# [191] aut_expr
 aut_expr ::= et_expr (('أو') et_expr)*
-# [193] et_expr
+# [192] et_expr
 et_expr ::= equality (('و') equality)*
-# [194] equality
+# [193] equality
 equality ::= comparison equality_tail*
-# [195] equality_tail
+# [194] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('هو' | 'ليس' 'هو') type_annotation
-# [196] comparison
+# [195] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [197] format_expr
+# [196] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [198] bitwise_or_expr
+# [197] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [199] bitwise_xor_expr
+# [198] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [200] bitwise_and_expr
+# [199] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [201] shift_expr
+# [200] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [202] range_expr
+# [201] range_expr
 range_expr ::= additive_expr range_tail?
-# [203] range_tail
+# [202] range_tail
 range_tail ::= ('‥' | '…' | 'قبل' | 'حتى') additive_expr ('كل' additive_expr)?
-# [204] additive_expr
+# [203] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [205] multiplicative_expr
+# [204] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [206] vel_expr
+# [205] vel_expr
 vel_expr ::= unary_expr ('عوض' 'فرادى'? vel_rhs)*
-# [207] vel_rhs
+# [206] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [208] vel_range_tail
+# [207] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'قبل' | 'حتى') unary_expr ('كل' unary_expr)?
-# [209] unary_expr
+# [208] unary_expr
 unary_expr ::= ('-' | '¬' | 'ليس' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [210] rounding_expr
+# [209] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [211] gradient_expr
+# [210] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [212] gradient_selection
+# [211] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [213] gradient_place
+# [212] gradient_place
 gradient_place ::= expression
-# [214] cast_expr
+# [213] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [215] conversio_expr
+# [214] conversio_expr
 conversio_expr ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [216] interval_target
+# [215] interval_target
 interval_target ::= range_expr
-# [217] via_clause
+# [216] via_clause
 via_clause ::= 'عبر' IDENTIFIER
-# [218] inline_default
+# [217] inline_default
 inline_default ::= '⊥' unary_expr
-# [219] call_expr
+# [218] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [220] call_suffix
+# [219] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [221] member_suffix
+# [220] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [222] transpose_suffix
+# [221] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [223] optional_suffix
+# [222] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [224] non_null_suffix
+# [223] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [225] argument_list
+# [224] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [226] argument
+# [225] argument
 argument ::= template_argument | (call_marker | 'محور')? 'انشر'? expression
-# [227] call_marker
+# [226] call_marker
 call_marker ::= 'عن' | 'متغير' | 'ملك' | 'نسخة'
-# [228] template_argument
+# [227] template_argument
 template_argument ::= 'انشر'? IDENTIFIER ':' expression
-# [229] literal
+# [228] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'صواب' | 'خطأ' | 'غائب' | '∞' | 'nan' | 'π' | 'ℯ'
-# [230] regex_literal
+# [229] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [231] primary
+# [230] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'ذات' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [232] ad_expr
+# [231] ad_expr
 ad_expr ::= 'اتصل' ASCII_STRING ad_opener?
-# [233] ad_opener
+# [232] ad_opener
 ad_opener ::= '(' expression ')'
-# [234] array_literal
+# [233] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [235] array_element_list
+# [234] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [236] array_element
+# [235] array_element
 array_element ::= argument | '_'
-# [237] iuncta_expr
+# [236] iuncta_expr
 iuncta_expr ::= 'توبل' type_arguments '[' argument_list? ']'
-# [238] json_literal
+# [237] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [239] json_member
+# [238] json_member
 json_member ::= STRING ':' json_value
-# [240] typed_constructor
+# [239] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [241] field_list
+# [240] field_list
 field_list ::= field_init (',' field_init)*
-# [242] field_init
+# [241] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [243] field_key
+# [242] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [244] construction_source
+# [243] construction_source
 construction_source ::= 'من' call_expr
-# [245] json_value
+# [244] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [246] json_object
+# [245] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [247] json_array
+# [246] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [248] json_string
+# [247] json_string
 json_string ::= STRING
-# [249] json_number
+# [248] json_number
 json_number ::= NUMBER
-# [250] finge_expr
+# [249] finge_expr
 finge_expr ::= 'أنشئ' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [251] qualified_ident
+# [250] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [252] praefixum_expr
+# [251] praefixum_expr
 praefixum_expr ::= 'بادئة' block_stmt
-# [253] scriptum_expr
+# [252] scriptum_expr
 scriptum_expr ::= 'حرر' '(' STRING (',' expression)* ')'
-# [254] lege_expr
+# [253] lege_expr
 lege_expr ::= 'اقرأ' 'سطرا'?
-# [255] reducta_expr
+# [254] reducta_expr
 reducta_expr ::= 'اختزل' 'عبر' reducta_op ('من' reducta_source | implied_range_tight) ('و' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [256] reducta_op
+# [255] reducta_op
 reducta_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الكل' | 'أي' | 'العدّ' | 'الأول'
-# [257] reducta_source
+# [256] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [258] implied_range_tight
+# [257] implied_range_tight
 implied_range_tight ::= ('قبل' | 'حتى') unary_expr ('كل' unary_expr)?
-# [259] reducta_group
+# [258] reducta_group
 reducta_group ::= 'حسب' (group_key | '[' expression (',' expression)* ']')
-# [260] group_key
+# [259] group_key
 group_key ::= unary_expr
-# [261] reducta_body
+# [260] reducta_body
 reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER ('و' IDENTIFIER)* block_stmt
-# [262] carried_reducta_expr
+# [261] carried_reducta_expr
 carried_reducta_expr ::= 'اختزل' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? 'مع' expression 'كـ' IDENTIFIER ('متغير' itera_binding | 'ليكن'? itera_binding)? block_stmt
-# [263] scan_expr
+# [262] scan_expr
 scan_expr ::= 'scan' 'عبر' scan_op ('total' ('inclusive' | 'exclusive'))? 'من' expression apud_clause scan_group? scan_order_clause? filum_clause 'ليكن' IDENTIFIER block_stmt
-# [264] scan_op
+# [263] scan_op
 scan_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'الكل' | 'أي' | 'العدّ'
-# [265] scan_group
+# [264] scan_group
 scan_group ::= 'حسب' expression
-# [266] scan_order_clause
+# [265] scan_order_clause
 scan_order_clause ::= 'order' ('تصاعدي' | 'تنازلي')
-# [267] sort_expr
+# [266] sort_expr
 sort_expr ::= 'رتب' 'عبر' sort_direction ('من' | 'عن') expression sort_body?
-# [268] sort_direction
+# [267] sort_direction
 sort_direction ::= 'تصاعدي' | 'تنازلي'
-# [269] sort_body
+# [268] sort_body
 sort_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
-# [270] filum_clause
+# [269] filum_clause
 filum_clause ::= 'خيط' IDENTIFIER
-# [271] capta_expr
+# [270] capta_expr
 capta_expr ::= 'فخ' block_stmt
-# [272] object_pattern
+# [271] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [273] pattern_property
+# [272] pattern_property
 pattern_property ::= 'باقي'? IDENTIFIER ('كـ' IDENTIFIER)?
-# [274] array_pattern
+# [273] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [275] array_pattern_element
+# [274] array_pattern_element
 array_pattern_element ::= '?' | 'باقي'? name_slot
-# [276] nota_stmt
+# [275] nota_stmt
 nota_stmt ::= ('اعرض' | 'شاهد' | 'نبه' | 'اكتب') expression (',' expression)*
-# [277] entry_header
+# [276] entry_header
 entry_header ::= ('وسائط' IDENTIFIER)? 'غيرمتزامن'? ('مخرج' expression)?
-# [278] incipit_stmt
+# [277] incipit_stmt
 incipit_stmt ::= 'بداية' entry_header block_stmt
-# [279] incipiet_stmt
+# [278] incipiet_stmt
 incipiet_stmt ::= 'استهلال' entry_header block_stmt
-# [280] probandum_decl
+# [279] probandum_decl
 probandum_decl ::= 'مختبر' STRING proba_modifier* '{' probandum_body '}'
-# [281] probandum_body
+# [280] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [282] proba_stmt
+# [281] proba_stmt
 proba_stmt ::= 'اختبر' STRING proba_modifier* block_stmt
-# [283] proba_modifier
+# [282] proba_modifier
 proba_modifier ::= 'توقع_الفشل' | 'أهمل' STRING | 'مستقبلي' STRING | 'فقط' | 'وسم' STRING | 'زمني' NATURAL | 'قس' | 'معاد' NATURAL | 'هش' NATURAL | 'حصري' STRING
-# [284] praepara_block
+# [283] praepara_block
 praepara_block ::= ('جهز' | 'سيهيئ' | 'لاحق' | 'سيلحق') 'الكل'? 'غيرمتزامن'? block_stmt
-# [285] fac_stmt
+# [284] fac_stmt
 fac_stmt ::= 'افعل' fac_modifier? block_stmt cape_clause? ('طالما' expression)?
-# [286] fac_modifier
+# [285] fac_modifier
 fac_modifier ::= 'الكل' | 'gregatim' | 'جهاز' | 'مؤهل'
-# [287] IDENTIFIER
+# [286] IDENTIFIER
 IDENTIFIER ::=
-# [288] MATH_WORD
+# [287] MATH_WORD
 MATH_WORD ::=
-# [289] NUMBER
+# [288] NUMBER
 NUMBER ::=
-# [290] NATURAL
+# [289] NATURAL
 NATURAL ::=
-# [291] STRING
+# [290] STRING
 STRING ::=
-# [292] ASCII_STRING
+# [291] ASCII_STRING
 ASCII_STRING ::=
-# [293] BACKTICK_STRING
+# [292] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [294] OCTETI_STRING
+# [293] OCTETI_STRING
 OCTETI_STRING ::=
-# [295] REGEX_TYPE_WORD
+# [294] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [296] REGEX_BODY
+# [295] REGEX_BODY
 REGEX_BODY ::=
-# [297] NEWLINE
+# [296] NEWLINE
 NEWLINE ::=
-# [298] WIDTH_MARKER
+# [297] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [299] LISTA_WIDTH_SUGAR
+# [298] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [300] TENSOR_WIDTH_SUGAR
+# [299] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [301] SPARSA_WIDTH_SUGAR
+# [300] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [302] VECTOR_WIDTH_SUGAR
+# [301] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [303] MATRIX_WIDTH_SUGAR
+# [302] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [304] FRONTMATTER_DELIMITER
+# [303] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [305] TOML_LINES
+# [304] TOML_LINES
 TOML_LINES ::=
-# [306] TOML_MARKER
+# [305] TOML_MARKER
 TOML_MARKER ::=
-# [307] FABER_MARKER
+# [306] FABER_MARKER
 FABER_MARKER ::=
-# [308] FABER_TEST_MARKER
+# [307] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [309] STREAM_MARKER
+# [308] STREAM_MARKER
 STREAM_MARKER ::=
-# [310] STREAM_LINES
+# [309] STREAM_LINES
 STREAM_LINES ::=
-# [311] ANNOTATION_NAME
+# [310] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [312] ANNOTATION_FIELD_NAME
+# [311] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [313] NON_NEWLINE_TOKEN
+# [312] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [314] NO_NEWLINE
+# [313] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -857,7 +855,6 @@ NO_NEWLINE ::=
 | [`reice_stmt`](#reice-stmt) | `#ارفض-stmt` | live |
 | [`expression`](#expression) | `#expression` | live |
 | [`transfer`](#transfer) | `#transfer` | live |
-| [`sink_into`](#sink-into) | `#sink-into` | live |
 | [`value_marker`](#value-marker) | `#value-marker` | live |
 | [`assignment`](#assignment) | `#assignment` | live |
 | [`inc_dec_stmt`](#inc-dec-stmt) | `#inc-dec-stmt` | live |
@@ -2837,9 +2834,12 @@ is true division and yields a float (`f32` for 8- and 16-bit integer operands,
 two values. They are pure arithmetic operators at the additive tier with `+`
 and `-`, left-associative: `a ⤒ b ⤓ c` is `(a ⤒ b) ⤓ c`.
 
-**Copy-into (`⇇`):** `target ⇇ value` copies every value of `value` into the existing storage of `target`. The storage of `target` keeps its identity: `←` only ever rebinds a name, and `⇇` is the one way to write into a tensor that already exists (a `mut` parameter, a `var` local, a field of a writable root). `⇇` binds above assignment and below ternary, so every binary operator, postfix call, and conversion on the right finishes first: `output ⇇ (q · kt) ⊙ s` copies the whole product. It is a statement and its result is `vacuum`, so it cannot be chained or used as a value (`a ⇇ b ⇇ c` is `copy_into_chain`; `x ← a ⇇ b` is `copy_into_value_used`). The left side must be writable tensor storage: a `const` or a non-`mut` parameter is `copy_into_target_immutable`; a scalar, list, matrix, or vector is `copy_into_target_not_tensor` (a value type is written by `←`); a view, including `out.sectio(…)`, is `copy_into_target_view` (a view target is a future question, not an admitted form). Both sides have the same element type and shape. A static mismatch is a compile error (`copy_into_type_mismatch` for the element type, `incompatible_tensor_index` for the shape); extents known only at run time stop the program with `tensor نسخة into shape mismatch`, not a recoverable error value, and a generic shape compares in declared-symbol space. The right side may be any tensor expression, including a view, but it must not alias the left: a view of the target, the target itself, or a `←` alias of either is `copy_into_alias`. A host function may rebind a `mut` tensor parameter whole with a plain `←`; that is the ordinary rebind. Inside a kernel a parameter is a device buffer with no binding to rebind, so a plain `←` of a whole tensor into a `mut` tensor parameter is rejected there (`mut_tensor_param_rebind`) and `⇇` is the one write. The earlier callable-sink form `sink ⇇ payload` is retired: a callable on the left is `transfer_sink_retired`.
+**Into (`⇇`):** `target ⇇ value` is the one into-operator, and the pair `(value, target)` decides what it does. When `target` is writable tensor storage, every value of `value` is copied into that existing storage, and the storage of `target` keeps its identity: `←` only ever rebinds a name, and `⇇` is the one way to write into a tensor that already exists (a `mut` parameter, a `var` local, a field of a writable root). `⇇` binds above assignment and below ternary, so every binary operator, postfix call, and conversion on the right finishes first: `output ⇇ (q · kt) ⊙ s` copies the whole product. The left side must be writable tensor storage: a `const` or a non-`mut` parameter is `copy_into_target_immutable`; a view, including `out.sectio(…)`, is `copy_into_target_view` (a view target is a future question, not an admitted form). Both sides have the same element type and shape. A static mismatch is a compile error (`copy_into_type_mismatch` for the element type, `incompatible_tensor_index` for the shape); extents known only at run time stop the program with `tensor نسخة into shape mismatch`, not a recoverable error value, and a generic shape compares in declared-symbol space. The right side may be any tensor expression, including a view, but it must not alias the left: a view of the target, the target itself, or a `←` alias of either is `copy_into_alias`. A host function may rebind a `mut` tensor parameter whole with a plain `←`; that is the ordinary rebind. Inside a kernel a parameter is a device buffer with no binding to rebind, so a plain `←` of a whole tensor into a `mut` tensor parameter is rejected there (`mut_tensor_param_rebind`) and `⇇` is the one write.
 
-**Sink-into (`⇜`):** `s ⇜ x` adds one item, `x`, into the sink `s`, and is the operator form of the method call `s.sink(x)`. They differ when the write fails: the method checks and reports, while the operator dies. The item must be exactly the sink's element type `T`, with no implicit conversion, so `console.out ⇜ "§"(n)` is legal and `console.out ⇜ n` is not. A sink writes exactly what it is given; no sink adds a newline or any other framing. The operator is a statement with no value, so using it as a value is `sink_into_value_used` and chaining it (`a ⇜ b ⇜ c`) is `sink_into_chain`. A `⇜` into a sink reached through a `let` name is refused, exactly as a mutating method call on that name is; a `⇜` into a collection inside a loop over that same collection is `loop_collection_shape_change`, the same as `append`. A left operand that is not a `Sink<T>` — tensors, vectors, and matrices included, whose write stays `⇇` — is `sink_into_receiver_not_sink`. A channel's send view implements `Sink<T>`, so `m ⇜ "ping"` is legal.
+When `target` is a `Sink<T>` — a type that declares the sinking contract, or a list, set or channel send view that sinks — `target ⇇ item` adds one item to the sink, and is the operator form of the method call `target.sink(item)`. They differ when the write fails: the method checks and reports, while the operator dies. The item must be exactly the sink's element type `T`, with no implicit conversion, so `console.out ⇇ "§"(n)` is legal and `console.out ⇇ n` is not. A sink writes exactly what it is given; no sink adds a newline or any other framing. An `⇇` into a sink reached through a `let` name is refused, exactly as a mutating method call on that name is; an `⇇` into a collection inside a loop over that same collection is `loop_collection_shape_change`, the same as `append`. A channel's send view implements `Sink<T>`, so `m ⇇ "ping"` is legal.
+
+A pair that is neither tensor storage nor a sink is `into_pair_undefined`; a scalar, list, matrix, or vector target is written by `←`, not `⇇`. `⇇` is a statement and its result is `vacuum`, so it cannot be chained or used as a value (`a ⇇ b ⇇ c` is `copy_into_chain`; `x ← a ⇇ b` is `copy_into_value_used`). The earlier callable-sink form `sink ⇇ payload` is retired: a callable on the left is `transfer_sink_retired`. The retired sink-only glyph `⇜` is `sink_into_glyph_retired`, with help to write `⇇`; it still lexes so that a file keeps parsing, and a chain that mixes `⇜` with `⇇` is `copy_into_chain`.
+
 
 **Conversion-directed assignment (`↤` / conversio-assign):** `place ↤ value`
 evaluates the right side, converts it to the statically known type of the left

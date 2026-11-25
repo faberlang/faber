@@ -233,9 +233,6 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         // `⇇` copy-into lowers to the typed HIR node; typecheck owns the
         // tensor-storage, exact-type and alias rules.
         ExprKind::CopyInto(copy) => lowerer.lower_copy_into(copy),
-        // `⇜` sink-into lowers to the typed HIR node; typecheck owns the
-        // contract conformance, the exact item type, and the statement shape.
-        ExprKind::SinkInto(sink) => lowerer.lower_sink_into(sink),
         ExprKind::Trap(trap) => lower_trap(lowerer, trap),
         ExprKind::CallDefault(call_default) => lower_call_default(lowerer, call_default),
         // `value ¶ "spec"` keeps the spec literal's text; typecheck parses
@@ -1805,17 +1802,6 @@ impl Lowerer<'_> {
         HirExpressionKind::CopyInto {
             target: Box::new(target),
             value: Box::new(value),
-        }
-    }
-
-    /// `sink ⇜ item`: both operands lower normally; the statement's typing and
-    /// access rules live in typecheck and the statement passes.
-    fn lower_sink_into(&mut self, sink: &radix_syntax::SinkIntoExpr) -> HirExpressionKind {
-        let target = lower_expr(self, &sink.sink);
-        let item = lower_expr(self, &sink.item);
-        HirExpressionKind::SinkInto {
-            sink: Box::new(target),
-            item: Box::new(item),
         }
     }
 

@@ -417,12 +417,6 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             scan_rust_expr(&copy.target, file, diagnostics);
             scan_rust_expr(&copy.value, file, diagnostics);
         }
-        // `⇜` sink-into: walk the subexpressions only; semantic lowering fails
-        // closed for unsupported sinking forms.
-        ExprKind::SinkInto(sink) => {
-            scan_rust_expr(&sink.sink, file, diagnostics);
-            scan_rust_expr(&sink.item, file, diagnostics);
-        }
         ExprKind::Paren(expr) => scan_rust_expr(expr, file, diagnostics),
         ExprKind::Format(format) => scan_rust_expr(&format.value, file, diagnostics),
         ExprKind::Literal(_)

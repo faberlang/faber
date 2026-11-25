@@ -60,7 +60,7 @@ import from "norma:sink" snk
 main {
     mut snk.Collector via_operator ← snk.Collector { received = [] }
     mut snk.Collector via_method ← snk.Collector { received = [] }
-    via_operator ⇜ "one"
+    via_operator ⇇ "one"
     via_method.sink("one")
     print via_operator.to_list()
     print via_method.to_list()

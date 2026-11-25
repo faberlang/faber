@@ -506,7 +506,7 @@ fn tensor_element_lists_refuse_other_operations_by_name() {
     );
     let sink = rejected_construct(
         "tensor_list_sink.fab",
-        &format!("{list}    mut list<tf32[1, 2]> ys ← [g]\n    ys ⇜ g\n}}"),
+        &format!("{list}    mut list<tf32[1, 2]> ys ← [g]\n    ys ⇇ g\n}}"),
     );
     assert!(sink.contains("sink into a list of tensors"), "{sink}");
 }

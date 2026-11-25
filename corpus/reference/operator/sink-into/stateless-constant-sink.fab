@@ -1,0 +1,47 @@
++++ toml
+term = "stateless constant sink"
+kind = "operator"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "entry_header", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "genus_decl", "genus_member", "functio_method_decl", "transfer", "assignment", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "typed_constructor", "field_list", "literal", "nota_stmt", "radix_annotation", "radix_directive"]
+category = "tensor"
+canonical = false
+summary = "A field-less sink held in a const accepts both the operator and the method form."
+syntax = "const Sink<T> NAME = Genus {}; NAME ⇇ item"
+related = ["Sink<T> ⇇ T"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# ⇇ — a const field-less sink is a receiver for the operator and the method
+# =============================================================================
+#
+# What this teaches:
+#   • A sink class with no fields is constructed once (`Echo {}`) and held in a
+#     `const`, so there is no per-write state to thread through
+#   • The one into-operator `⇇` and the method `sink` reach the same contract
+#     member; the operator dies on a failed write, the method reports
+
+@ radix contract "sinking"
+interface Sink<T> {
+    fn sink(T item) → void ⇥ string
+    fn flush() → void ⇥ string
+}
+
+class Echo implements Sink<string> {
+    fn sink(string item) → void ⇥ string {
+        print item
+    }
+
+    fn flush() → void ⇥ string {
+    }
+}
+
+const Echo OUT = Echo {}
+
+main {
+    OUT ⇇ "operator"
+    OUT.sink("method")
+}
+
++++ text stdout
+operator
+method

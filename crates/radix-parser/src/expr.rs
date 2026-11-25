@@ -168,7 +168,6 @@ impl Parser {
         let start = self.current_span();
         let expr = self.parse_ternary()?;
         let expr = self.parse_copy_into(expr, start)?;
-        let expr = self.parse_sink_into(expr, start)?;
         self.parse_assignment_tail(expr, start)
     }
 
@@ -188,9 +187,16 @@ impl Parser {
     /// complete ternary so binary operators group into the value, not around
     /// the statement. The form is a statement, not a pipeline of results, so a
     /// second `⇇` is rejected here rather than parsed as a chain.
+    ///
+    /// The retired `⇜` (U+21DC) glyph is still lexed and means the same operator
+    /// here: it reports `sink_into_glyph_retired` and parses on, so a file that
+    /// still writes the old spelling recovers as if it had written `⇇`.
     fn parse_copy_into(&mut self, target: Expr, start: Span) -> Result<Expr, ParseError> {
-        if !self.check(&TokenKind::Transfer) {
+        if !self.check(&TokenKind::Transfer) && !self.check(&TokenKind::SinkInto) {
             return Ok(target);
+        }
+        if self.check(&TokenKind::SinkInto) {
+            self.record_retired_sink_into_glyph();
         }
 
         let target = Box::new(target);
@@ -203,7 +209,7 @@ impl Parser {
             );
         }
         let value = Box::new(self.parse_ternary()?);
-        if self.check(&TokenKind::Transfer) {
+        if self.check(&TokenKind::Transfer) || self.check(&TokenKind::SinkInto) {
             return Err(self.invalid_expression_error("copy_into_chain"));
         }
 
@@ -212,53 +218,6 @@ impl Parser {
         Ok(Expr {
             id,
             kind: ExprKind::CopyInto(CopyIntoExpr { target, value }),
-            span,
-        })
-    }
-
-    /// Parse the `⇜` (U+21DC) sink-into suffix, tighter than assignment and
-    /// looser than the conditional tier.
-    ///
-    /// Grammar sketch:
-    ///
-    /// ```text
-    ///   `sink_into` := ternary ('⇜' ternary)?
-    /// ```
-    ///
-    /// WHY: `sink ⇜ item` delivers one `item` to the sinking contract of
-    /// `sink`. The sink is the complete expression already parsed (calls,
-    /// conversions, and string-constructor applications finished inside
-    /// `parse_ternary`'s postfix level); the item is a complete ternary so
-    /// binary operators group into the item, not around the statement. One `⇜`
-    /// is one write, so a second `⇜`, a following `⇇`, or a sink that is
-    /// already a copy-into is rejected here as a chain.
-    fn parse_sink_into(&mut self, sink: Expr, start: Span) -> Result<Expr, ParseError> {
-        if !self.check(&TokenKind::SinkInto) {
-            return Ok(sink);
-        }
-        if matches!(sink.kind, ExprKind::CopyInto(_)) {
-            return Err(self.invalid_expression_error("sink_into_chain"));
-        }
-
-        let sink = Box::new(sink);
-        self.advance();
-        if !Self::can_start_expression(&self.peek().kind) {
-            return Err(
-                ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                    .with_arg("issue", "sink_into_item_expected")
-                    .with_arg("operator", "⇜"),
-            );
-        }
-        let item = Box::new(self.parse_ternary()?);
-        if self.check(&TokenKind::SinkInto) || self.check(&TokenKind::Transfer) {
-            return Err(self.invalid_expression_error("sink_into_chain"));
-        }
-
-        let span = start.merge(self.previous_span());
-        let id = self.next_id();
-        Ok(Expr {
-            id,
-            kind: ExprKind::SinkInto(SinkIntoExpr { sink, item }),
             span,
         })
     }
@@ -638,6 +597,34 @@ impl Parser {
                 .with_arg("issue", "neq_glyph_retired")
                 .with_arg("glyph", "≠")
                 .with_arg("replacement", "≢"),
+        );
+    }
+
+    /// Record the migration diagnostic for the retired `⇜` (U+21DC) sink-into
+    /// glyph sitting in operator position: `PARSE001 sink_into_glyph_retired`,
+    /// args `glyph` (as written) and `replacement` (`⇇`).
+    ///
+    /// The caller still parses the operator as `⇇` so recovery can continue and
+    /// the second `⇇` is the one into-operator for both the (value, target)
+    /// pair and the sink-item pair. The diagnostic remains in the parser's error
+    /// list even though a syntax node is returned.
+    fn record_retired_sink_into_glyph(&mut self) {
+        let span = self.current_span();
+        // A speculative sub-parse that is re-run must not report the same glyph twice.
+        if self.errors.iter().any(|err| {
+            err.span == span
+                && err
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "sink_into_glyph_retired")
+        }) {
+            return;
+        }
+        self.errors.push(
+            ParseError::structured(ParseErrorKind::Expected, span)
+                .with_arg("issue", "sink_into_glyph_retired")
+                .with_arg("glyph", "⇜")
+                .with_arg("replacement", "⇇"),
         );
     }
 
