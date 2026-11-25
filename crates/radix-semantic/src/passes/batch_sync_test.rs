@@ -231,3 +231,23 @@ fn host(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → int {{
     );
     assert_silent(&source);
 }
+
+#[test]
+fn a_whole_binding_assignment_clears_the_earlier_write() {
+    let source = format!(
+        r"{KERNELS}
+fn host(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → f32 {{
+    do batch {{
+        fill(src, mut out)
+        out ← tf32[4] {{}}
+        let f32 first ← out[0]
+        return first
+    }}
+    catch err {{
+        return 0.0
+    }}
+}}
+"
+    );
+    assert_silent(&source);
+}
