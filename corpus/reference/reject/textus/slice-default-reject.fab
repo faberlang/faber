@@ -1,0 +1,29 @@
++++ toml
+term = "textus"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "text"
+canonical = false
+summary = "A text slice cannot take a `⊥` default: the window is infallible and traps out of range."
+syntax = "fn f(string s) → string { return s.slice(0, 1) ⊥ \"\" }  — rejected"
+related = ["textus", "slice-window", "⊥"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:call_default_on_infallible_call"
+
+[case.expect]
+check_only = true
+
++++ faber
+# textus reject case — a `⊥` default on an infallible text slice is refused.
+# `slice` traps on out-of-range bounds rather than reporting on the error
+# channel, so attaching `⊥` to it is rejected with
+# `call_default_on_infallible_call`. This exemplum intentionally fails to check.
+
+fn first(string s) → string {
+    return s.slice(0, 1) ⊥ ""
+}
+
+main {
+    print first("abc")
+}

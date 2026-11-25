@@ -113,17 +113,17 @@ fn split(string url) → Url {
 
     if sep ≺ 0 then return Url {}
 
-    let string scheme ← ascii_lower(url.slice(0, sep) ⊥ "")
+    let string scheme ← ascii_lower(url.slice(0, sep))
 
     if not is_scheme(scheme) then return Url {}
 
-    let string rest ← url.slice(sep + 3, url.length()) ⊥ ""
+    let string rest ← url.slice(sep + 3, url.length())
     let int auth_end ← authority_end(rest)
 
     if auth_end ≺ 0 then return Url {}
 
-    let string authority ← rest.slice(0, auth_end) ⊥ ""
-    let string remainder ← rest.slice(auth_end, rest.length()) ⊥ ""
+    let string authority ← rest.slice(0, auth_end)
+    let string remainder ← rest.slice(auth_end, rest.length())
     let string hostport ← strip_userinfo(authority)
     let string host ← ascii_lower(host_of(hostport))
 
@@ -492,7 +492,7 @@ fn find_scheme_sep(string url) → int {
     mut int i ← 0
 
     while i + 2 ≺ url.length() {
-        if (url.slice(i, i + 3) ⊥ "") ≡ "://" then return i
+        if (url.slice(i, i + 3)) ≡ "://" then return i
 
         i ← i + 1
     }
@@ -503,7 +503,7 @@ fn find_scheme_sep(string url) → int {
 fn is_scheme(string scheme) → bool {
     if scheme.length() ≡ 0 then return false
 
-    if not is_alpha(scheme.slice(0, 1) ⊥ "") then return false
+    if not is_alpha(scheme.slice(0, 1)) then return false
 
     for exclusive scheme.length() let i {
         let string c ← scheme.slice(i, i + 1)
@@ -554,13 +554,13 @@ fn strip_userinfo(string authority) → string {
 
     if at ≺ 0 then return authority
 
-    return authority.slice(at + 1, authority.length()) ⊥ ""
+    return authority.slice(at + 1, authority.length())
 }
 
 fn host_of(string hostport) → string {
     if hostport.length() ≡ 0 then return ""
 
-    if (hostport.slice(0, 1) ⊥ "") ≡ "[" {
+    if (hostport.slice(0, 1)) ≡ "[" {
         for exclusive hostport.length() let i {
             if i ≻ 0 and hostport.slice(i, i + 1) ≡ "]" then return hostport.slice(1, i)
         }
@@ -580,7 +580,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
 
     mut string digits ← ""
 
-    if (hostport.slice(0, 1) ⊥ "") ≡ "[" {
+    if (hostport.slice(0, 1)) ≡ "[" {
         mut int i ← 1
         mut bool closed ← false
 
@@ -598,9 +598,9 @@ fn port_of(string hostport, string scheme) → int ∪ none {
 
         if i ≡ hostport.length() then return default_port(scheme)
 
-        if (hostport.slice(i, i + 1) ⊥ "") ≢ ":" then return null
+        if (hostport.slice(i, i + 1)) ≢ ":" then return null
 
-        digits ← hostport.slice(i + 1, hostport.length()) ⊥ ""
+        digits ← hostport.slice(i + 1, hostport.length())
     }
     else {
         mut int colon ← -1
@@ -615,7 +615,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
 
         if colon ≺ 0 then return default_port(scheme)
 
-        digits ← hostport.slice(colon + 1, hostport.length()) ⊥ ""
+        digits ← hostport.slice(colon + 1, hostport.length())
     }
 
     if digits.length() ≡ 0 then return null
@@ -670,7 +670,7 @@ fn host_literal(string host) → string {
 fn remainder_path(string remainder) → string {
     if remainder.length() ≡ 0 then return "/"
 
-    let string first ← remainder.slice(0, 1) ⊥ ""
+    let string first ← remainder.slice(0, 1)
 
     if first ≡ "?" or first ≡ "#" then return "/"
 
@@ -700,7 +700,7 @@ fn remainder_query(string remainder) → string {
             mut int j ← start
 
             while j ≺ remainder.length() {
-                if (remainder.slice(j, j + 1) ⊥ "") ≡ "#" then return remainder.slice(start, j) ⊥ ""
+                if (remainder.slice(j, j + 1)) ≡ "#" then return remainder.slice(start, j)
 
                 j ← j + 1
             }
@@ -728,7 +728,7 @@ fn lower_char(string c) → string {
     mut int i ← 0
 
     while i ≺ 26 {
-        if (upper.slice(i, i + 1) ⊥ "") ≡ c then return lower.slice(i, i + 1) ⊥ ""
+        if (upper.slice(i, i + 1)) ≡ c then return lower.slice(i, i + 1)
 
         i ← i + 1
     }

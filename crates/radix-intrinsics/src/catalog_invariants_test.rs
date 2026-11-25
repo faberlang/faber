@@ -51,8 +51,6 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::Lista, "sectio", 2),
         (IntrinsicReceiver::Tabula, "apud", 1),
         (IntrinsicReceiver::Textus, "apud", 1),
-        // Q-B3: the text window reports on `⇥` exactly like the list window.
-        (IntrinsicReceiver::Textus, "sectio", 2),
         (IntrinsicReceiver::Tensor, "accipe", 1),
         (IntrinsicReceiver::Tensor, "sectio", 2),
         (IntrinsicReceiver::Tensor, "sectio", 3),
@@ -961,11 +959,11 @@ fn tensor_slice_rows_are_failable_and_keep_the_tensor_slice_operation() {
     }
 }
 
-/// Q-B3: the text window reports on `⇥` like the list window, so its row is
-/// failable and still the `Slice` collection op.
+/// Text `sectio` is infallible and traps on out-of-range bounds rather than
+/// reporting on `⇥`.
 #[test]
-fn text_slice_row_is_failable() {
+fn text_slice_row_is_infallible() {
     let row = lookup_method(IntrinsicReceiver::Textus, "sectio", 2).expect("textus sectio");
-    assert!(row.failable);
+    assert!(!row.failable);
     assert_eq!(mir_collection_op(row), Some(MirCollectionOp::Slice));
 }

@@ -743,19 +743,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Textus, "munita", 0, &[], Textus, collection TextEscape),
     intrinsic!(Textus, "muta", 2, &[IntrinsicParamKind::Textus, IntrinsicParamKind::Textus], Textus, collection Replace),
     intrinsic!(Textus, "recide", 0, &[], Textus, collection Trim),
-    // Text slicing retains the list window's recoverable bounds contract; a shared Slice
-    // operation alone would not distinguish it from an infallible signature.
-    MethodIntrinsic {
-        failable: true,
-        ..intrinsic!(
-            Textus,
-            "sectio",
-            2,
-            &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::NumerusIndex],
-            Textus,
-            collection Slice
-        )
-    },
+    intrinsic!(
+        Textus,
+        "sectio",
+        2,
+        &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::NumerusIndex],
+        Textus,
+        collection Slice
+    ),
     intrinsic!(Textus, "vacua", 0, &[], Bool, collection IsEmpty),
     // queue (FIFO)
     intrinsic!(Queue, "appende", 1, &[IntrinsicParamKind::Inner], Vacuum, collection Append),

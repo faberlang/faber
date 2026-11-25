@@ -767,13 +767,11 @@ impl FunctionBuilder<'_> {
             && method_name == "sectio"
             && args.len() == 2
             && self.device_role.is_none()
-            && (self.is_lista_receiver(receiver)
-                || self.is_byte_list_receiver(receiver)
-                || self.is_textus_receiver(receiver))
+            && (self.is_lista_receiver(receiver) || self.is_byte_list_receiver(receiver))
             && let (Some(start_ty), Some(end_ty), Some(receiver_ty)) = (
                 self.expr_ty(&args[0].expr),
                 self.expr_ty(&args[1].expr),
-                self.checked_window_receiver_ty(receiver),
+                self.checked_tensor_receiver_ty(receiver),
             )
         {
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));

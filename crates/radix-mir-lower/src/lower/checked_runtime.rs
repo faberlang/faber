@@ -550,24 +550,6 @@ impl FunctionBuilder<'_> {
         id
     }
 
-    /// Use widened `textus` for cord window helpers, otherwise the access-peeled receiver type.
-    pub(super) fn checked_window_receiver_ty(&mut self, receiver: &HirExpression) -> Option<MirType> {
-        if self.is_textus_receiver(receiver) {
-            return Some(MirType::semantic(self.types.primitive(Primitive::Textus)));
-        }
-        self.checked_tensor_receiver_ty(receiver)
-    }
-
-    /// Recognize unbounded text or bounded text/ASCII after receiver payload normalization.
-    pub(super) fn is_textus_receiver(&self, receiver: &HirExpression) -> bool {
-        receiver.ty.is_some_and(|ty| {
-            matches!(
-                self.types.get(self.method_receiver_payload_id(ty)),
-                Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. } | Type::BoundedAscii { .. }
-            )
-        })
-    }
-
     /// Recognize dynamic, bounded, or length-ranged lists after receiver payload normalization.
     pub(super) fn is_lista_receiver(&self, receiver: &HirExpression) -> bool {
         receiver.ty.is_some_and(|ty| {

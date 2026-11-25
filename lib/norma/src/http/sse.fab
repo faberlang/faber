@@ -45,8 +45,8 @@ fn parse(string wire) → list<Event> ⇥ string {
     mut string src ← wire
     let string bom ↤ |ef bb bf|
 
-    if src.length() ≻ 0 and (src.slice(0, 1) ⊥ "") ≡ bom {
-        src ← src.slice(1, src.length()) ⊥ ""
+    if src.length() ≻ 0 and (src.slice(0, 1)) ≡ bom {
+        src ← src.slice(1, src.length())
     }
 
     mut list<Event> events ← []
@@ -62,7 +62,7 @@ fn parse(string wire) → list<Event> ⇥ string {
 
     while i ≺ n {
         let int line_end_pos ← line_end(src, i)
-        let string line ← src.slice(i, line_end_pos) ⊥ ""
+        let string line ← src.slice(i, line_end_pos)
         i ← after_line(src, line_end_pos)
 
         if line.length() ≡ 0 {
@@ -84,7 +84,7 @@ fn parse(string wire) → list<Event> ⇥ string {
             has_data ← false
             has_id ← false
         }
-        elif (line.slice(0, 1) ⊥ "") ≡ ":" {
+        elif (line.slice(0, 1)) ≡ ":" {
             # comment / keep-alive
         }
         else {
@@ -93,11 +93,11 @@ fn parse(string wire) → list<Event> ⇥ string {
             mut string field_value ← ""
 
             if colon ≥ 0 {
-                field_name ← line.slice(0, colon) ⊥ ""
-                field_value ← line.slice(colon + 1, line.length()) ⊥ ""
+                field_name ← line.slice(0, colon)
+                field_value ← line.slice(colon + 1, line.length())
 
-                if field_value.length() ≻ 0 and (field_value.slice(0, 1) ⊥ "") ≡ " " {
-                    field_value ← field_value.slice(1, field_value.length()) ⊥ ""
+                if field_value.length() ≻ 0 and (field_value.slice(0, 1)) ≡ " " {
+                    field_value ← field_value.slice(1, field_value.length())
                 }
             }
 
@@ -146,12 +146,12 @@ fn data_lines(string data) → list<string> {
 
     for exclusive data.length() let i {
         if data.slice(i, i + 1) ≡ "\n" {
-            lines.append(data.slice(start, i) ⊥ "")
+            lines.append(data.slice(start, i))
             start ← i + 1
         }
     }
 
-    lines.append(data.slice(start, data.length()) ⊥ "")
+    lines.append(data.slice(start, data.length()))
     return lines
 }
 
@@ -159,7 +159,7 @@ fn line_end(string s, int start) → int {
     mut int i ← start
 
     while i ≺ s.length() {
-        let string c ← s.slice(i, i + 1) ⊥ ""
+        let string c ← s.slice(i, i + 1)
 
         if c ≡ "\n" or c ≡ "\r" then return i
 
@@ -172,8 +172,8 @@ fn line_end(string s, int start) → int {
 fn after_line(string s, int line_end) → int {
     if line_end ≥ s.length() then return s.length()
 
-    if (s.slice(line_end, line_end + 1) ⊥ "") ≡ "\r" {
-        if line_end + 1 ≺ s.length() and (s.slice(line_end + 1, line_end + 2) ⊥ "") ≡ "\n" then return line_end + 2
+    if (s.slice(line_end, line_end + 1)) ≡ "\r" {
+        if line_end + 1 ≺ s.length() and (s.slice(line_end + 1, line_end + 2)) ≡ "\n" then return line_end + 2
 
         return line_end + 1
     }
@@ -213,8 +213,8 @@ fn finish_event(string name, string data, string id, string retry, string last_i
 
     mut string payload ← data
 
-    if payload.length() ≻ 0 and (payload.slice(payload.length() - 1, payload.length()) ⊥ "") ≡ "\n" {
-        payload ← payload.slice(0, payload.length() - 1) ⊥ ""
+    if payload.length() ≻ 0 and (payload.slice(payload.length() - 1, payload.length())) ≡ "\n" {
+        payload ← payload.slice(0, payload.length() - 1)
     }
 
     if payload.length() ≡ 0 then return null

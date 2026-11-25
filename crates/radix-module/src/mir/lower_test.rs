@@ -6559,8 +6559,8 @@ fn text_slice_return_into_nullable_result_lowers_without_a_contract_diagnostic()
     // intrinsic contract instead of `text slice result is not textus`.
     let session = Session::new(Config::default().with_target(Target::HirTypeScript));
     let source = r#"
-fn element_tag(string text, int a, int b) → string ∪ none {
-    return text.slice(a, b) ⊥ null
+fn element_tag(string text, int a) → string ∪ none {
+    return text.at(a) ⊥ null
 }
 fn tag_catch(string text, int a, int b) → string ∪ none {
     do { return text.slice(a, b) } catch err { return null }

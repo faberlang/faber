@@ -2667,7 +2667,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_slice(
     list_new_from(arena, &items[start..end])
 }
 
-/// A new text of the clamped character range `start..end`.
+/// A new text of the character range `start..end`; traps if out of bounds.
 ///
 /// # Safety
 ///
@@ -2679,7 +2679,18 @@ pub unsafe extern "C" fn __faber_clif_v1_text_slice(
     start: i64,
     end: i64,
 ) -> *const u8 {
-    let sliced = slice_text_byte_window(unsafe { text_bytes(handle) }, start, end);
+    window_trap_if_negative(start, end);
+    let bytes = unsafe { text_bytes(handle) };
+    let char_len = if bytes.is_ascii() {
+        bytes.len()
+    } else {
+        text_str(bytes).chars().count()
+    };
+    let (start_i, end_i) = (i128::from(start), i128::from(end));
+    if window_inside(start_i, end_i, char_len).is_none() {
+        exact_trap(&trap_text::text_window_outside(start_i, end_i, char_len));
+    }
+    let sliced = slice_text_byte_window(bytes, start, end);
     text_new(arena, &sliced)
 }
 

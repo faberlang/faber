@@ -177,3 +177,34 @@ fn interval_intersection_and_union_report_overlaps_and_gaps() {
         Value::Nil
     );
 }
+
+#[test]
+fn text_slice_traps_on_out_of_bounds_and_preserves_valid_slices() {
+    let text = || Value::Str(Text::new("aé中".to_owned()));
+    assert_eq!(
+        eval_collection(
+            MirCollectionOp::Slice,
+            vec![text(), Value::Int(1), Value::Int(3)],
+        )
+        .unwrap(),
+        Value::Str(Text::new("é中".to_owned()))
+    );
+    assert_eq!(
+        eval_collection(
+            MirCollectionOp::Slice,
+            vec![text(), Value::Int(3), Value::Int(3)],
+        )
+        .unwrap(),
+        Value::Str(Text::new(String::new()))
+    );
+    for (start, end) in [(0, 4), (2, 1), (-1, 2)] {
+        assert!(
+            eval_collection(
+                MirCollectionOp::Slice,
+                vec![text(), Value::Int(start), Value::Int(end)],
+            )
+            .is_err(),
+            "slice ({start}, {end}) must trap"
+        );
+    }
+}

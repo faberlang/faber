@@ -1122,9 +1122,28 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         let start = start.min(end);
                         Ok(array_value(borrow[start..end].to_vec()))
                     }
-                    Value::Str(text) => Ok(Value::Str(
-                        crate::text_slice::slice_text_by_characters(&text, start, end).into(),
-                    )),
+                    Value::Str(text) => {
+                        let len = text.scalar_len();
+                        if start > end || end > len {
+                            let (start, end) = (start as i128, end as i128);
+                            return Err(window_failure(
+                                RunnerError::internal_with_issue(
+                                    span,
+                                    text_window_outside(start, end, len),
+                                    "runner_text_range_out_of_bounds",
+                                )
+                                .with_fault_identity(
+                                    &Trap::TextWindowOutOfBounds { start, end, len },
+                                ),
+                                start,
+                                end,
+                                len,
+                            ));
+                        }
+                        Ok(Value::Str(
+                            crate::text_slice::slice_text_by_characters(&text, start, end).into(),
+                        ))
+                    }
                     _ => Err(RunnerError::internal(
                         span,
                         "slice receiver is not textus or array",

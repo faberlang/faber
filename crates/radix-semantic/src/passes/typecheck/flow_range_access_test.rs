@@ -285,16 +285,16 @@ fn the_whole_and_the_tail_windows_are_proven() {
 #[test]
 fn a_variable_addend_proves_nothing() {
     rejected(&int_fn(
-        "textus s, numerus b",
-        "    itera ab 0‥s.longitudo() sit i { n ← s.sectio(i, i + b).longitudo() }",
+        "lista<numerus> xs, numerus b",
+        "    itera ab 0‥xs.longitudo() sit i { n ← xs.sectio(i, i + b).longitudo() }",
     ));
 }
 
 #[test]
 fn a_window_between_unrelated_bindings_keeps_the_handler() {
     rejected(&int_fn(
-        "textus s, numerus a, numerus b",
-        "    si a ≥ 0 et b ≥ 0 et a ≺ s.longitudo() et b ≺ s.longitudo() {\n        n ← s.sectio(a, b).longitudo()\n    }",
+        "lista<numerus> xs, numerus a, numerus b",
+        "    si a ≥ 0 et b ≥ 0 et a ≺ xs.longitudo() et b ≺ xs.longitudo() {\n        n ← xs.sectio(a, b).longitudo()\n    }",
     ));
 }
 
@@ -331,8 +331,8 @@ fn a_provably_out_of_range_slice_keeps_the_handler() {
 #[test]
 fn a_while_walk_with_only_the_upper_bound_keeps_the_handler() {
     rejected(&int_fn(
-        "textus s",
-        "    varia numerus i ← 0\n    dum i ≺ s.longitudo() {\n        n ← n + s.sectio(i, i + 1).longitudo()\n        i ← i + 1\n    }",
+        "lista<numerus> xs",
+        "    varia numerus i ← 0\n    dum i ≺ xs.longitudo() {\n        n ← n + xs.sectio(i, i + 1).longitudo()\n        i ← i + 1\n    }",
     ));
 }
 
