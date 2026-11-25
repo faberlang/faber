@@ -2317,20 +2317,44 @@ impl Parser {
         // The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or
         // a written range with operand bounds. A following operator, including `vel`, applies to
         // the reduction's result, so `reducta via summa ex xs + 1` is `(… ex xs) + 1`.
-        let source = if self.check_keyword_ident(TokenKind::Ante)
-            || self.check_keyword_ident(TokenKind::Usque)
+        let source = self.parse_reducta_source(true)?;
+        // `et` joins lockstep sources, except at a loop-head depth where the
+        // enclosing clause owns it.
+        let joins_allowed = self.itera_source_and_barred_at != Some(self.expression_contexts);
+        let mut lockstep = Vec::new();
+        if joins_allowed {
+            if self.check_keyword_ident(TokenKind::Et)
+                && matches!(source.kind, ExprKind::Intervallum(_))
+            {
+                return Err(self.reducta_lockstep_range_source_error(source.span));
+            }
+            while self.eat_keyword_ident(TokenKind::Et) {
+                let extra = self.parse_reducta_source(false)?;
+                if matches!(extra.kind, ExprKind::Intervallum(_)) {
+                    return Err(self.reducta_lockstep_range_source_error(extra.span));
+                }
+                lockstep.push(extra);
+            }
+        }
+        // A comma clause (`, ex …`) belongs to a loop head, never a reduction head.
+        if self.check(&TokenKind::Comma)
+            && matches!(
+                self.keyword_ident_at(1),
+                Some(TokenKind::Ex | TokenKind::Ante | TokenKind::Usque | TokenKind::Ab)
+            )
         {
-            self.parse_implied_range(true)?
-        } else {
-            self.expect_keyword_issue(TokenKind::Ex, "reducta_source")?;
-            self.parse_vel_rhs()?
-        };
+            return Err(self.reducta_named_error("reducta_comma_clause"));
+        }
+        let lockstep_active = !lockstep.is_empty();
         let apud = if self.eat_keyword_ident(TokenKind::Apud) {
             self.parse_apud_clause()?
         } else {
             Vec::new()
         };
         let group = if self.is_keyword_key("pro") {
+            if lockstep_active {
+                return Err(self.reducta_named_error("reducta_lockstep_group_refused"));
+            }
             self.advance();
             let group = if self.check(&TokenKind::LBracket) {
                 self.parse_primary()?
@@ -2344,21 +2368,42 @@ impl Parser {
             None
         };
         let thread = if self.is_keyword_key("filum") {
+            if lockstep_active {
+                return Err(self.reducta_named_error("reducta_lockstep_filum_refused"));
+            }
             self.advance();
             Some(self.parse_ident()?)
         } else {
             None
         };
-        let has_body = !body_barred && self.inline_body_head();
-        let (mutability, binding, body) = if has_body {
-            (
-                self.parse_binder_mutability()?,
-                Some(self.parse_ident()?),
-                Some(self.parse_block()?),
-            )
+        let has_body = !body_barred && self.inline_lockstep_body_head();
+        let (mutability, binding, lockstep_bindings, body) = if has_body {
+            let mutability = self.parse_binder_mutability()?;
+            let mut binders = vec![self.parse_ident()?];
+            while self.eat_keyword_ident(TokenKind::Et) {
+                binders.push(self.parse_ident()?);
+            }
+            let binding = Some(binders.remove(0));
+            let body = Some(self.parse_block()?);
+            (mutability, binding, binders, body)
         } else {
-            (AstMutability::Immutable, None, None)
+            (AstMutability::Immutable, None, Vec::new(), None)
         };
+        if lockstep_active && !has_body {
+            return Err(self.reducta_named_error_at("reducta_lockstep_requires_body", start));
+        }
+        if has_body {
+            let expected = 1 + lockstep.len();
+            let actual = 1 + lockstep_bindings.len();
+            if actual != expected {
+                return Err(
+                    ParseError::structured(ParseErrorKind::Expected, self.current_span())
+                        .with_arg("issue", "reducta_lockstep_binder_arity")
+                        .with_arg("expected", expected.to_string())
+                        .with_arg("actual", actual.to_string()),
+                );
+            }
+        }
         // A following `vel` is the ordinary coalesce operator on the reduction's result,
         // parsed by the caller; the reduction owns no identity slot.
         let identity = None;
@@ -2367,11 +2412,13 @@ impl Parser {
             kind: ExprKind::Reducta(Box::new(ReductaExpr {
                 op,
                 source: Box::new(source),
+                lockstep,
                 apud,
                 group,
                 filum: thread,
                 mutability,
                 binding,
+                lockstep_bindings,
                 body,
                 identity,
             })),
@@ -2643,6 +2690,60 @@ impl Parser {
         self.binder_head_word_at(0)
             && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
             && self.peek_at(2).kind == TokenKind::LBrace
+    }
+
+    /// Whether a binder-mutability word, one or more `IDENTIFIER` binders joined
+    /// by `et`, and `{` start at the cursor.
+    ///
+    /// A lockstep reduction body binds one name per source; the caller keeps
+    /// the loop-body bar and checks the binder/source arity by name.
+    fn inline_lockstep_body_head(&self) -> bool {
+        if !self.binder_head_word_at(0) || !matches!(self.peek_at(1).kind, TokenKind::Ident(_)) {
+            return false;
+        }
+        let mut offset = 2;
+        loop {
+            if self.peek_at(offset).kind == TokenKind::LBrace {
+                return true;
+            }
+            if self.keyword_ident_at(offset) != Some(TokenKind::Et)
+                || !matches!(self.peek_at(offset + 1).kind, TokenKind::Ident(_))
+            {
+                return false;
+            }
+            offset += 2;
+        }
+    }
+
+    /// Parse one tight reduction source.
+    ///
+    /// The first source is introduced by `ex`, or is an implied range word; a
+    /// joined source is a bare operand or an implied range. A written range on
+    /// either side of a join is refused by the caller.
+    fn parse_reducta_source(&mut self, requires_ex: bool) -> Result<Expr, ParseError> {
+        if self.check_keyword_ident(TokenKind::Ante) || self.check_keyword_ident(TokenKind::Usque) {
+            self.parse_implied_range(true)
+        } else {
+            if requires_ex {
+                self.expect_keyword_issue(TokenKind::Ex, "reducta_source")?;
+            }
+            self.parse_vel_rhs()
+        }
+    }
+
+    /// Build a named `PARSE001` reduction refusal at the current token.
+    fn reducta_named_error(&self, issue: &'static str) -> ParseError {
+        self.reducta_named_error_at(issue, self.current_span())
+    }
+
+    /// Build a named `PARSE001` reduction refusal at a caller-selected span.
+    fn reducta_named_error_at(&self, issue: &'static str, span: Span) -> ParseError {
+        ParseError::structured(ParseErrorKind::Expected, span).with_arg("issue", issue)
+    }
+
+    /// Refuse a written range joined into a lockstep head.
+    fn reducta_lockstep_range_source_error(&self, span: Span) -> ParseError {
+        self.reducta_named_error_at("reducta_lockstep_range_source", span)
     }
 
     /// Return the head word when a former reduction occurs in its old expression shape.

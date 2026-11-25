@@ -2222,6 +2222,10 @@ help = "scribe `magnitudo w` ut valor ut testimonium magnitudinis utatur"
 message = "vocatio generica argumentum magnitudinis vel figurae sustinere non potest"
 help = "utere constante aut nomine magnitudinis aut valore `magnitudo w` scripto"
 
+[diagnostics.SEM008.issues.reducta_lockstep_unsupported]
+message = "demissio reductionis lockstep nondum effecta est"
+help = "Unum fontem nunc reduc; caput quod fontes `{et}` iungit demissionem nondum habet."
+
 [diagnostics.SEM008.issues.unknown_type_name]
 message = "unknown type name"
 help = "fix the AST construct for lowering"
@@ -5599,6 +5603,30 @@ help = "scribe '{keyword}' hic"
 [diagnostics.PARSE001.issues.reducta_source]
 message = "expected a reduction source after the reduction operator"
 help = "Post operatorium reductionis scribe `{ex} source`."
+
+[diagnostics.PARSE001.issues.reducta_lockstep_requires_body]
+message = "reductio lockstep corpore eget"
+help = "Post fontes iunctos nomen pro fonte quoque et corpus adde, ut `{reducta} {via} {summa} {ex} a {et} b {sit} x {et} y` deinde corpus."
+
+[diagnostics.PARSE001.issues.reducta_lockstep_binder_arity]
+message = "corpus reductionis unum nomen pro fonte quoque postulat"
+help = "{expected} nomen vel nomina exspectabantur, {actual} inventa sunt. Unum nomen `{sit}` pro fonte quoque scribe, `{et}` iuncta."
+
+[diagnostics.PARSE001.issues.reducta_lockstep_group_refused]
+message = "reductio lockstep clausula `{pro}` non utitur"
+help = "Clausulam `{pro}` e reductione tolle quae fontes `{et}` iungit."
+
+[diagnostics.PARSE001.issues.reducta_lockstep_filum_refused]
+message = "reductio lockstep clausula `{filum}` non utitur"
+help = "Clausulam `{filum}` e reductione tolle quae fontes `{et}` iungit."
+
+[diagnostics.PARSE001.issues.reducta_comma_clause]
+message = "caput reductionis clausulam comma non accipit"
+help = "Clausula comma ad caput `{itera}` pertinet; fontes reductionis `{et}` iunge."
+
+[diagnostics.PARSE001.issues.reducta_lockstep_range_source]
+message = "fons reductionis lockstep intervallum scriptum esse non potest"
+help = "Duo valores iunge, non intervalla; iunctura intervallorum in capite reductionis sicut in capite `{itera}` negatur."
 
 [diagnostics.PARSE001.issues.lege_lineam]
 message = "expected '{lege}' or '{lineam}'"

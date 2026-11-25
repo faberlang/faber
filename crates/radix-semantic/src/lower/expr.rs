@@ -270,6 +270,12 @@ fn lower_reducta(
     lowerer: &mut Lowerer,
     reduction: &radix_syntax::ReductaExpr,
 ) -> HirExpressionKind {
+    // Lockstep heads have no lowering yet. Refuse by name rather than dropping
+    // the joined sources and lowering a single-source reduction.
+    if !reduction.lockstep.is_empty() {
+        lowerer.error("reducta_lockstep_unsupported");
+        return HirExpressionKind::Error;
+    }
     let source = Box::new(lower_expr(lowerer, &reduction.source));
     let identity = reduction
         .identity

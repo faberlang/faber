@@ -2590,6 +2590,10 @@ help = "write `size w` to use the value as a size witness"
 message = "generic call size or shape argument is unsupported"
 help = "Pass a literal or a size name, or a shape of natural numbers, after `{magnitudo}`"
 
+[diagnostics.SEM008.issues.reducta_lockstep_unsupported]
+message = "lockstep reduction lowering is not implemented"
+help = "Reduce one source for now; a head that joins sources with `{et}` has no lowering yet."
+
 [diagnostics.SEM008.issues.unknown_type_name]
 message = "unknown type name"
 help = "Use a declared or imported type name, and check its spelling"
@@ -6282,6 +6286,30 @@ help = "add '{keyword}' here"
 [diagnostics.PARSE001.issues.reducta_source]
 message = "expected a reduction source after the reduction operator"
 help = "Write `{ex} source` after the reduction operator."
+
+[diagnostics.PARSE001.issues.reducta_lockstep_requires_body]
+message = "a lockstep reduction needs a body"
+help = "Add a binder for each source and a block after the joined sources, as in `{reducta} {via} {summa} {ex} a {et} b {sit} x {et} y` followed by a block."
+
+[diagnostics.PARSE001.issues.reducta_lockstep_binder_arity]
+message = "a reduction body needs one binder per source"
+help = "Expected {expected} binder(s) for the sources, found {actual}. Write one `{sit}` name per source, joined by `{et}`."
+
+[diagnostics.PARSE001.issues.reducta_lockstep_group_refused]
+message = "a lockstep reduction takes no grouping clause"
+help = "Remove `{pro}` from a reduction that joins sources with `{et}`."
+
+[diagnostics.PARSE001.issues.reducta_lockstep_filum_refused]
+message = "a lockstep reduction takes no thread clause"
+help = "Remove `{filum}` from a reduction that joins sources with `{et}`."
+
+[diagnostics.PARSE001.issues.reducta_comma_clause]
+message = "a reduction head takes no comma clause"
+help = "A comma clause belongs to a `{itera}` head; join reduction sources with `{et}` instead."
+
+[diagnostics.PARSE001.issues.reducta_lockstep_range_source]
+message = "a lockstep reduction source cannot be a written range"
+help = "Join two values, not ranges; a range join is refused in a reduction head as in a `{itera}` head."
 
 [diagnostics.PARSE001.issues.lege_lineam]
 message = "expected '{lege}' or '{lineam}'"

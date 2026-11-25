@@ -579,6 +579,9 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
         }
         ExprKind::Reducta(reduction) => {
             visitor.visit_expr(&reduction.source);
+            for source in &reduction.lockstep {
+                visitor.visit_expr(source);
+            }
             for coordinate in &reduction.apud {
                 visitor.visit_ident(coordinate);
             }
@@ -589,6 +592,9 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
                 visitor.visit_ident(filum);
             }
             if let Some(binding) = &reduction.binding {
+                visitor.visit_ident(binding);
+            }
+            for binding in &reduction.lockstep_bindings {
                 visitor.visit_ident(binding);
             }
             if let Some(body) = &reduction.body {

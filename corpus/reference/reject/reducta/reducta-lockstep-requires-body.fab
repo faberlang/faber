@@ -1,0 +1,19 @@
++++ toml
+term = "reducta"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "redde_stmt", "expression", "reducta_expr", "reducta_op", "reducta_source"]
+category = "reduction"
+summary = "A lockstep reduction requires a body; joined sources without one are refused by name."
+syntax = "reducta via <op> ex <tensor> et <tensor>"
+related = ["reducta", "et", "sit"]
+locale = "la"
+diagnostics = ["PARSE001:reducta_lockstep_requires_body"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus {
+    redde reducta via summa ex a et b
+}

@@ -517,120 +517,122 @@ scriptum_expr ::= 'scriptum' '(' STRING (',' expression)* ')'
 # [253] lege_expr
 lege_expr ::= 'lege' 'lineam'?
 # [254] reducta_expr
-reducta_expr ::= 'reducta' 'via' reducta_op ('ex' vel_rhs | implied_range_tight) apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= 'reducta' 'via' reducta_op ('ex' reducta_source | implied_range_tight) ('et' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [255] reducta_op
 reducta_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
-# [256] implied_range_tight
+# [256] reducta_source
+reducta_source ::= vel_rhs | implied_range_tight
+# [257] implied_range_tight
 implied_range_tight ::= ('ante' | 'usque') unary_expr ('per' unary_expr)?
-# [257] reducta_group
+# [258] reducta_group
 reducta_group ::= 'pro' (group_key | '[' expression (',' expression)* ']')
-# [258] group_key
+# [259] group_key
 group_key ::= unary_expr
-# [259] reducta_body
-reducta_body ::= ('sit' | 'varia') IDENTIFIER block_stmt
-# [260] scan_expr
+# [260] reducta_body
+reducta_body ::= ('sit' | 'varia') IDENTIFIER ('et' IDENTIFIER)* block_stmt
+# [261] scan_expr
 scan_expr ::= 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER block_stmt
-# [261] scan_op
+# [262] scan_op
 scan_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'omnia' | 'quilibet' | 'numeratio'
-# [262] scan_group
+# [263] scan_group
 scan_group ::= 'pro' expression
-# [263] scan_order_clause
+# [264] scan_order_clause
 scan_order_clause ::= 'scan_order' ('ascendens' | 'descendens')
-# [264] sort_expr
+# [265] sort_expr
 sort_expr ::= 'ordinata' 'via' sort_direction ('ex' | 'de') expression sort_body?
-# [265] sort_direction
+# [266] sort_direction
 sort_direction ::= 'ascendens' | 'descendens'
-# [266] sort_body
+# [267] sort_body
 sort_body ::= ('sit' | 'varia') IDENTIFIER block_stmt
-# [267] filum_clause
+# [268] filum_clause
 filum_clause ::= 'filum' IDENTIFIER
-# [268] capta_expr
+# [269] capta_expr
 capta_expr ::= 'capta' block_stmt
-# [269] object_pattern
+# [270] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [270] pattern_property
+# [271] pattern_property
 pattern_property ::= 'ceteri'? IDENTIFIER ('ut' IDENTIFIER)?
-# [271] array_pattern
+# [272] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [272] array_pattern_element
+# [273] array_pattern_element
 array_pattern_element ::= '?' | 'ceteri'? name_slot
-# [273] nota_stmt
+# [274] nota_stmt
 nota_stmt ::= ('nota' | 'vide' | 'mone' | 'scribe') expression (',' expression)*
-# [274] entry_header
+# [275] entry_header
 entry_header ::= ('argumenta' IDENTIFIER)? 'fiet'? ('exitus' expression)?
-# [275] incipit_stmt
+# [276] incipit_stmt
 incipit_stmt ::= 'incipit' entry_header block_stmt
-# [276] incipiet_stmt
+# [277] incipiet_stmt
 incipiet_stmt ::= 'incipiet' entry_header block_stmt
-# [277] probandum_decl
+# [278] probandum_decl
 probandum_decl ::= 'probandum' STRING proba_modifier* '{' probandum_body '}'
-# [278] probandum_body
+# [279] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [279] proba_stmt
+# [280] proba_stmt
 proba_stmt ::= 'proba' STRING proba_modifier* block_stmt
-# [280] proba_modifier
+# [281] proba_modifier
 proba_modifier ::= 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'tag' STRING | 'temporis' NATURAL | 'metior' | 'repete' NATURAL | 'fragilis' NATURAL | 'solum_in' STRING
-# [281] praepara_block
+# [282] praepara_block
 praepara_block ::= ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? 'fiet'? block_stmt
-# [282] fac_stmt
+# [283] fac_stmt
 fac_stmt ::= 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
-# [283] fac_modifier
+# [284] fac_modifier
 fac_modifier ::= 'omnia' | 'gregatim' | 'machina' | 'idonea'
-# [284] IDENTIFIER
+# [285] IDENTIFIER
 IDENTIFIER ::=
-# [285] MATH_WORD
+# [286] MATH_WORD
 MATH_WORD ::=
-# [286] NUMBER
+# [287] NUMBER
 NUMBER ::=
-# [287] NATURAL
+# [288] NATURAL
 NATURAL ::=
-# [288] STRING
+# [289] STRING
 STRING ::=
-# [289] ASCII_STRING
+# [290] ASCII_STRING
 ASCII_STRING ::=
-# [290] BACKTICK_STRING
+# [291] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [291] OCTETI_STRING
+# [292] OCTETI_STRING
 OCTETI_STRING ::=
-# [292] REGEX_TYPE_WORD
+# [293] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [293] REGEX_BODY
+# [294] REGEX_BODY
 REGEX_BODY ::=
-# [294] NEWLINE
+# [295] NEWLINE
 NEWLINE ::=
-# [295] WIDTH_MARKER
+# [296] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [296] LISTA_WIDTH_SUGAR
+# [297] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [297] TENSOR_WIDTH_SUGAR
+# [298] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [298] SPARSA_WIDTH_SUGAR
+# [299] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [299] VECTOR_WIDTH_SUGAR
+# [300] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [300] MATRIX_WIDTH_SUGAR
+# [301] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [301] FRONTMATTER_DELIMITER
+# [302] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [302] TOML_LINES
+# [303] TOML_LINES
 TOML_LINES ::=
-# [303] TOML_MARKER
+# [304] TOML_MARKER
 TOML_MARKER ::=
-# [304] FABER_MARKER
+# [305] FABER_MARKER
 FABER_MARKER ::=
-# [305] FABER_TEST_MARKER
+# [306] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [306] STREAM_MARKER
+# [307] STREAM_MARKER
 STREAM_MARKER ::=
-# [307] STREAM_LINES
+# [308] STREAM_LINES
 STREAM_LINES ::=
-# [308] ANNOTATION_NAME
+# [309] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [309] ANNOTATION_FIELD_NAME
+# [310] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [310] NON_NEWLINE_TOKEN
+# [311] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [311] NO_NEWLINE
+# [312] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -921,6 +923,7 @@ NO_NEWLINE ::=
 | [`lege_expr`](#lege-expr) | `#lege-expr` | live |
 | [`reducta_expr`](#reducta-expr) | `#reducta-expr` | live |
 | [`reducta_op`](#reducta-op) | `#reducta-op` | live |
+| [`reducta_source`](#reducta-source) | `#reducta-source` | live |
 | [`implied_range_tight`](#implied-range-tight) | `#implied-range-tight` | live |
 | [`reducta_group`](#reducta-group) | `#reducta-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
@@ -3300,6 +3303,8 @@ call arguments. Copy-with-changes uses `Genus { … } ex source`, and labelled r
 
 
 `reducta via <op> ex source [apud [coords]] [pro key | pro [key, …]] ([filum f] (fixum | varia) x { redde term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `reducta via summa ex xs + 1` is `(reducta via summa ex xs) + 1`, and a compound source is parenthesized, `reducta via summa ex (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`vel`) fallback clause on a reduction. A grouped `maxima` / `minima` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `vel singula v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. Over a source not proven non-empty an extremum is optional; a following `vel v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `reducta via maxima ex xs vel 0.0`. `via` is mandatory and selects exactly one of `summa`, `factum`, `maxima`, `minima`, `argmaxima`, `argminima`, `omnia`, `quilibet`, `numeratio`, or `prima`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `via` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.reducta(f)` (en `xs.reduce(f)`).
+
+A head may join several sources in lockstep with `and` (la `et`): `reduce via sum from a and b let x and y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `and` joins sources only; every other operator applies to the reduction's result, so a logical AND on a result needs parentheses, `(reduce via all from f) and r`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. A written range joined in a lockstep head is refused (`reducta_lockstep_range_source`), as in a `for` head; lockstep with `per` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `apud [coords]` binds one integer coordinate per source axis. A body is claimed only when `(fixum | varia) IDENTIFIER '{'` follows, so a declaration such as `fixum numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `redde` term per element. Without a body, each source element is the term. `filum f` requires a body and a kernel context; it retains the existing sum path, while other `filum` operators fail closed by name until their lowering is implemented. Without `filum`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

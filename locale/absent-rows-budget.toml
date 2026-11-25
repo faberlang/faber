@@ -37,12 +37,15 @@
 # each) and the en rows added after the last budget update (WARN021 and the
 # WebAssembly tensor-lift rows); en/la carry the refusals, translated packs
 # budget the absent translation.
+# 2026-11-25: +14 each for the seven lockstep reduction rows (six PARSE001
+# refusals and the SEM008 lowering refusal, message + help each); en/la carry
+# them, translated packs budget the absent translation.
 # 2026-11-25: +2 each for PARSE022.issues.itera_binder_type_before_name
 # (message + help); en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 817
-hi = 818
-"th-TH" = 818
-vi = 819
-"zh-Hans" = 824
-"zh-Hant" = 826
+ar = 831
+hi = 832
+"th-TH" = 832
+vi = 833
+"zh-Hans" = 838
+"zh-Hant" = 840

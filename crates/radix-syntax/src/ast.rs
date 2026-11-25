@@ -1689,6 +1689,8 @@ pub struct ReductaExpr {
     pub op: ReductaOp,
     /// Reduction input expression.
     pub source: Box<Expr>,
+    /// Additional lockstep sources joined by `et`; empty for a single-source reduction.
+    pub lockstep: Vec<Expr>,
     /// Coordinate binders in source order; empty when no coordinate clause was written.
     pub apud: Vec<Ident>,
     /// Grouping expression from `pro`, or `None` for an ungrouped reduction.
@@ -1699,6 +1701,8 @@ pub struct ReductaExpr {
     pub mutability: AstMutability,
     /// Optional per-element binder; parser construction pairs it with `body`.
     pub binding: Option<Ident>,
+    /// Additional lockstep binders joined by `et`, in source order after `binding`.
+    pub lockstep_bindings: Vec<Ident>,
     /// Optional mapped-value/predicate body; absent together with `binding`.
     pub body: Option<BlockStmt>,
     /// Explicit `vel` identity expression, or `None` when none was supplied.

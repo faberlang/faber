@@ -1781,6 +1781,9 @@ fn resolve_expr(
         }
         ExprKind::Reducta(expr) => {
             resolve_expr(resolver, interner, &expr.source, errors);
+            for source in &expr.lockstep {
+                resolve_expr(resolver, interner, source, errors);
+            }
             if let Some(identity) = &expr.identity {
                 resolve_expr(resolver, interner, identity, errors);
             }
@@ -1809,6 +1812,16 @@ fn resolve_expr(
                 );
             }
             if let Some(binding) = &expr.binding {
+                define_symbol(
+                    resolver,
+                    binding.name,
+                    binding.span,
+                    SymbolKind::Local,
+                    expr.mutability == radix_syntax::AstMutability::Mutable,
+                    errors,
+                );
+            }
+            for binding in &expr.lockstep_bindings {
                 define_symbol(
                     resolver,
                     binding.name,

@@ -375,6 +375,9 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
         }
         ExprKind::Reducta(reduction) => {
             scan_rust_expr(&reduction.source, file, diagnostics);
+            for source in &reduction.lockstep {
+                scan_rust_expr(source, file, diagnostics);
+            }
             if let Some(group) = &reduction.group {
                 scan_rust_expr(group, file, diagnostics);
             }

@@ -517,120 +517,122 @@ scriptum_expr ::= '格式文字' '(' STRING (',' expression)* ')'
 # [253] lege_expr
 lege_expr ::= '讀取' '行'?
 # [254] reducta_expr
-reducta_expr ::= '歸約' '經由' reducta_op ('取自' vel_rhs | implied_range_tight) apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= '歸約' '經由' reducta_op ('取自' reducta_source | implied_range_tight) ('且' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [255] reducta_op
 reducta_op ::= '求和' | '求積' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '計數' | '第一個'
-# [256] implied_range_tight
+# [256] reducta_source
+reducta_source ::= vel_rhs | implied_range_tight
+# [257] implied_range_tight
 implied_range_tight ::= ('之前' | '直到') unary_expr ('每' unary_expr)?
-# [257] reducta_group
+# [258] reducta_group
 reducta_group ::= '按' (group_key | '[' expression (',' expression)* ']')
-# [258] group_key
+# [259] group_key
 group_key ::= unary_expr
-# [259] reducta_body
-reducta_body ::= ('設為' | '變值') IDENTIFIER block_stmt
-# [260] scan_expr
+# [260] reducta_body
+reducta_body ::= ('設為' | '變值') IDENTIFIER ('且' IDENTIFIER)* block_stmt
+# [261] scan_expr
 scan_expr ::= 'scan' '經由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '設為' IDENTIFIER block_stmt
-# [261] scan_op
+# [262] scan_op
 scan_op ::= '求和' | '求積' | '最大' | '最小' | '全部' | '任一' | '計數'
-# [262] scan_group
+# [263] scan_group
 scan_group ::= '按' expression
-# [263] scan_order_clause
+# [264] scan_order_clause
 scan_order_clause ::= 'order' ('升序' | '降序')
-# [264] sort_expr
+# [265] sort_expr
 sort_expr ::= '排序' '經由' sort_direction ('取自' | '從') expression sort_body?
-# [265] sort_direction
+# [266] sort_direction
 sort_direction ::= '升序' | '降序'
-# [266] sort_body
+# [267] sort_body
 sort_body ::= ('設為' | '變值') IDENTIFIER block_stmt
-# [267] filum_clause
+# [268] filum_clause
 filum_clause ::= '執行緒' IDENTIFIER
-# [268] capta_expr
+# [269] capta_expr
 capta_expr ::= '陷阱' block_stmt
-# [269] object_pattern
+# [270] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [270] pattern_property
+# [271] pattern_property
 pattern_property ::= '其餘'? IDENTIFIER ('作為' IDENTIFIER)?
-# [271] array_pattern
+# [272] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [272] array_pattern_element
+# [273] array_pattern_element
 array_pattern_element ::= '?' | '其餘'? name_slot
-# [273] nota_stmt
+# [274] nota_stmt
 nota_stmt ::= ('註記' | '檢視' | '警告' | '寫出') expression (',' expression)*
-# [274] entry_header
+# [275] entry_header
 entry_header ::= ('引數' IDENTIFIER)? '異步'? ('出口' expression)?
-# [275] incipit_stmt
+# [276] incipit_stmt
 incipit_stmt ::= '入口' entry_header block_stmt
-# [276] incipiet_stmt
+# [277] incipiet_stmt
 incipiet_stmt ::= '非同步入口' entry_header block_stmt
-# [277] probandum_decl
+# [278] probandum_decl
 probandum_decl ::= '測試規格' STRING proba_modifier* '{' probandum_body '}'
-# [278] probandum_body
+# [279] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [279] proba_stmt
+# [280] proba_stmt
 proba_stmt ::= '測試' STRING proba_modifier* block_stmt
-# [280] proba_modifier
+# [281] proba_modifier
 proba_modifier ::= '預期失敗' | '略過' STRING | '預期' STRING | '僅限' | '標籤' STRING | '時限' NATURAL | '測量' | '重複' NATURAL | '脆弱' NATURAL | '僅限於' STRING
-# [281] praepara_block
+# [282] praepara_block
 praepara_block ::= ('準備' | '準備非同步' | '後置準備' | '後置準備非同步') '全部'? '異步'? block_stmt
-# [282] fac_stmt
+# [283] fac_stmt
 fac_stmt ::= '執行' fac_modifier? block_stmt cape_clause? ('當' expression)?
-# [283] fac_modifier
+# [284] fac_modifier
 fac_modifier ::= '全部' | 'gregatim' | '裝置' | '合格'
-# [284] IDENTIFIER
+# [285] IDENTIFIER
 IDENTIFIER ::=
-# [285] MATH_WORD
+# [286] MATH_WORD
 MATH_WORD ::=
-# [286] NUMBER
+# [287] NUMBER
 NUMBER ::=
-# [287] NATURAL
+# [288] NATURAL
 NATURAL ::=
-# [288] STRING
+# [289] STRING
 STRING ::=
-# [289] ASCII_STRING
+# [290] ASCII_STRING
 ASCII_STRING ::=
-# [290] BACKTICK_STRING
+# [291] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [291] OCTETI_STRING
+# [292] OCTETI_STRING
 OCTETI_STRING ::=
-# [292] REGEX_TYPE_WORD
+# [293] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [293] REGEX_BODY
+# [294] REGEX_BODY
 REGEX_BODY ::=
-# [294] NEWLINE
+# [295] NEWLINE
 NEWLINE ::=
-# [295] WIDTH_MARKER
+# [296] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [296] LISTA_WIDTH_SUGAR
+# [297] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [297] TENSOR_WIDTH_SUGAR
+# [298] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [298] SPARSA_WIDTH_SUGAR
+# [299] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [299] VECTOR_WIDTH_SUGAR
+# [300] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [300] MATRIX_WIDTH_SUGAR
+# [301] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [301] FRONTMATTER_DELIMITER
+# [302] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [302] TOML_LINES
+# [303] TOML_LINES
 TOML_LINES ::=
-# [303] TOML_MARKER
+# [304] TOML_MARKER
 TOML_MARKER ::=
-# [304] FABER_MARKER
+# [305] FABER_MARKER
 FABER_MARKER ::=
-# [305] FABER_TEST_MARKER
+# [306] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [306] STREAM_MARKER
+# [307] STREAM_MARKER
 STREAM_MARKER ::=
-# [307] STREAM_LINES
+# [308] STREAM_LINES
 STREAM_LINES ::=
-# [308] ANNOTATION_NAME
+# [309] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [309] ANNOTATION_FIELD_NAME
+# [310] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [310] NON_NEWLINE_TOKEN
+# [311] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [311] NO_NEWLINE
+# [312] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -921,6 +923,7 @@ NO_NEWLINE ::=
 | [`lege_expr`](#lege-expr) | `#讀取-expr` | live |
 | [`reducta_expr`](#reducta-expr) | `#歸約-expr` | live |
 | [`reducta_op`](#reducta-op) | `#歸約-op` | live |
+| [`reducta_source`](#reducta-source) | `#歸約-source` | live |
 | [`implied_range_tight`](#implied-range-tight) | `#implied-range-tight` | live |
 | [`reducta_group`](#reducta-group) | `#歸約-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
@@ -3300,6 +3303,8 @@ call arguments. Copy-with-changes uses `Genus { … } 取自 source`, and labell
 
 
 `歸約 經由 <op> 取自 source [在 [coords]] [按 key | 按 [key, …]] ([執行緒 f] (定值 | 變值) x { 傳回 term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `歸約 經由 求和 取自 xs + 1` is `(歸約 經由 求和 取自 xs) + 1`, and a compound source is parenthesized, `歸約 經由 求和 取自 (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`或取`) fallback clause on a reduction. A grouped `最大` / `最小` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `或取 逐項 v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. Over a source not proven non-empty an extremum is optional; a following `或取 v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `歸約 經由 最大 取自 xs 或取 0.0`. `經由` is mandatory and selects exactly one of `求和`, `求積`, `最大`, `最小`, `最大值索引`, `最小值索引`, `全部`, `任一`, `計數`, or `第一個`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `經由` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.歸約(f)` (en `xs.reduce(f)`).
+
+A head may join several sources in lockstep with `and` (la `且`): `reduce 經由 sum from a and b let x and y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `and` joins sources only; every other operator applies to the reduction's result, so a logical AND on a result needs parentheses, `(reduce 經由 all from f) and r`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. A written range joined in a lockstep head is refused (`reducta_lockstep_range_source`), as in a `for` head; lockstep with `每` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `在 [coords]` binds one integer coordinate per source axis. A body is claimed only when `(定值 | 變值) IDENTIFIER '{'` follows, so a declaration such as `定值 numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `傳回` term per element. Without a body, each source element is the term. `執行緒 f` requires a body and a kernel context; it retains the existing sum path, while other `執行緒` operators fail closed by name until their lowering is implemented. Without `執行緒`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

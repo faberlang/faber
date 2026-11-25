@@ -6,7 +6,82 @@ use crate::test_support::{
     ParseExpectation, assert_parse_error_issue_la, assert_parse_error_matches_la, parse_ok_la,
     parse_program_la,
 };
+use crate::{ParseResult, parse};
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{ExprKind, ReductaOp, StmtKind};
+
+/// The English reader surface for a reduction head, so the joined-source shape
+/// is pinned in both locales.
+struct ReductionEnPack;
+
+impl KeywordPack for ReductionEnPack {
+    fn pack_id(&self) -> &'static str {
+        "en-reduction-test"
+    }
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        match text {
+            "reduce" => Some("reducta"),
+            "via" => Some("via"),
+            "sum" => Some("summa"),
+            "all" => Some("omnia"),
+            "from" => Some("ex"),
+            "and" => Some("et"),
+            "let" => Some("sit"),
+            "mut" => Some("varia"),
+            "per" => Some("pro"),
+            "thread" => Some("filum"),
+            "range" => Some("ab"),
+            "exclusive" => Some("ante"),
+            "inclusive" => Some("usque"),
+            "return" => Some("redde"),
+            _ => None,
+        }
+    }
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+    fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
+        match latin_key {
+            "reducta" => Some("reduce"),
+            "via" => Some("via"),
+            "summa" => Some("sum"),
+            "omnia" => Some("all"),
+            "ex" => Some("from"),
+            "et" => Some("and"),
+            "sit" => Some("let"),
+            "varia" => Some("mut"),
+            "pro" => Some("per"),
+            "filum" => Some("thread"),
+            "ab" => Some("range"),
+            "ante" => Some("exclusive"),
+            "usque" => Some("inclusive"),
+            "redde" => Some("return"),
+            _ => None,
+        }
+    }
+}
+
+fn parse_ok_en(source: &str) -> ParseResult {
+    let result = parse(lex_with_locale_pack(source, &ReductionEnPack));
+    assert!(
+        result.success(),
+        "expected English reduction parse for {source}, got {:?}",
+        result.errors
+    );
+    result
+}
+
+/// Return the first expression statement of a one-expression program.
+fn expression_statement(result: &ParseResult) -> &radix_syntax::Expr {
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Expr(statement) = &program.statements[0].kind else {
+        panic!("expected an expression statement");
+    };
+    &statement.expr
+}
 
 #[test]
 fn reduction_head_requires_via_and_known_operator() {
@@ -308,4 +383,170 @@ fn no_reduction_operator_owns_a_fallback_clause() {
             );
         }
     }
+}
+
+#[test]
+fn lockstep_sources_and_binders_parse_in_latin() {
+    let result = parse_ok_la("reducta via summa ex a et b sit x et y { redde x * y }");
+    let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+        panic!("expected a Reduction node");
+    };
+    assert_eq!(reduction.lockstep.len(), 1);
+    assert!(matches!(reduction.source.kind, ExprKind::Ident(_)));
+    assert!(matches!(reduction.lockstep[0].kind, ExprKind::Ident(_)));
+    assert_eq!(
+        result
+            .interner
+            .resolve(reduction.binding.as_ref().unwrap().name),
+        "x"
+    );
+    assert_eq!(reduction.lockstep_bindings.len(), 1);
+    assert_eq!(
+        result.interner.resolve(reduction.lockstep_bindings[0].name),
+        "y"
+    );
+    assert!(reduction.body.is_some());
+}
+
+#[test]
+fn lockstep_sources_and_binders_parse_in_english() {
+    let result = parse_ok_en("reduce via sum from a and b let x and y { return x * y }");
+    let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+        panic!("expected a Reduction node");
+    };
+    assert_eq!(reduction.lockstep.len(), 1);
+    assert!(matches!(reduction.source.kind, ExprKind::Ident(_)));
+    assert!(matches!(reduction.lockstep[0].kind, ExprKind::Ident(_)));
+    assert_eq!(
+        result
+            .interner
+            .resolve(reduction.binding.as_ref().unwrap().name),
+        "x"
+    );
+    assert_eq!(
+        result.interner.resolve(reduction.lockstep_bindings[0].name),
+        "y"
+    );
+    assert!(reduction.body.is_some());
+}
+
+#[test]
+fn a_logical_and_on_a_reduction_result_stays_a_binary_operator() {
+    let result = parse_ok_en("(reduce via all from f) and r");
+    let ExprKind::Binary(and) = &expression_statement(&result).kind else {
+        panic!("expected the logical AND on the reduction result");
+    };
+    assert_eq!(and.op, radix_syntax::BinOp::And);
+    assert!(matches!(and.rhs.kind, ExprKind::Ident(_)));
+    let ExprKind::Paren(inner) = &and.lhs.kind else {
+        panic!("expected the parenthesized reduction on the left");
+    };
+    let ExprKind::Reducta(reduction) = &inner.kind else {
+        panic!("expected a Reduction node inside the parentheses");
+    };
+    assert!(reduction.lockstep.is_empty());
+}
+
+#[test]
+fn a_tight_reduction_source_still_leaves_the_following_operator() {
+    let result = parse_ok_en("reduce via sum from xs + 1");
+    let ExprKind::Binary(sum) = &expression_statement(&result).kind else {
+        panic!("expected `(reduce via sum from xs) + 1`");
+    };
+    assert_eq!(sum.op, radix_syntax::BinOp::Add);
+    assert!(matches!(sum.lhs.kind, ExprKind::Reducta(_)));
+}
+
+#[test]
+fn a_for_head_still_owns_the_and_between_its_sources() {
+    // A bare reduce source stays refused by the loop-source rule, but its `and`
+    // must reach the enclosing clause rather than the reduction's lockstep head.
+    let result = parse_program_la("itera ex reducta via summa ex xs et ys sit x et y { tacet }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Itera(stmt) = &program.statements[0].kind else {
+        panic!("expected itera");
+    };
+    assert_eq!(stmt.clauses[0].sources.len(), 2);
+    let ExprKind::Reducta(reduction) = &stmt.clauses[0].sources[0].kind else {
+        panic!("expected the first loop source to be a reduction");
+    };
+    assert!(reduction.lockstep.is_empty());
+    assert!(
+        result.errors.iter().any(|error| error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "itera_source_sort_reduce_unbound")),
+        "expected the existing loop-source refusal, got {:?}",
+        result.errors
+    );
+}
+
+#[test]
+fn a_call_argument_after_a_reduction_source_is_not_a_comma_clause() {
+    let result = parse_ok_en("f(reduce via sum from xs, y)");
+    let ExprKind::Call(call) = &expression_statement(&result).kind else {
+        panic!("expected a call");
+    };
+    assert_eq!(call.args.len(), 2);
+    assert!(matches!(call.args[0].value.kind, ExprKind::Reducta(_)));
+}
+
+#[test]
+fn lockstep_refusals_carry_their_named_issue() {
+    for (source, issue) in [
+        (
+            "reducta via summa ex a et b",
+            "reducta_lockstep_requires_body",
+        ),
+        (
+            "reducta via summa ex a et b sit x { redde x }",
+            "reducta_lockstep_binder_arity",
+        ),
+        (
+            "reducta via summa ex a sit x et y { redde x }",
+            "reducta_lockstep_binder_arity",
+        ),
+        (
+            "reducta via summa ex a et b pro k sit x et y { redde x }",
+            "reducta_lockstep_group_refused",
+        ),
+        (
+            "reducta via summa ex a et b filum f sit x et y { redde x }",
+            "reducta_lockstep_filum_refused",
+        ),
+        (
+            "reducta via summa ex a, ex b sit x { redde x }",
+            "reducta_comma_clause",
+        ),
+        (
+            "reducta via summa ex a et 0 ‥ 4 sit x et y { redde x }",
+            "reducta_lockstep_range_source",
+        ),
+        (
+            "reducta via summa ex 0 ‥ 4 et b sit x et y { redde x }",
+            "reducta_lockstep_range_source",
+        ),
+    ] {
+        assert_parse_error_issue_la(source, issue);
+    }
+}
+
+#[test]
+fn binder_arity_names_the_expected_and_actual_counts() {
+    assert_parse_error_matches_la(
+        "reducta via summa ex a et b sit x { redde x }",
+        ParseExpectation::Args(&[
+            ("issue", "reducta_lockstep_binder_arity"),
+            ("expected", "2"),
+            ("actual", "1"),
+        ]),
+    );
+    assert_parse_error_matches_la(
+        "reducta via summa ex a sit x et y { redde x }",
+        ParseExpectation::Args(&[
+            ("issue", "reducta_lockstep_binder_arity"),
+            ("expected", "1"),
+            ("actual", "2"),
+        ]),
+    );
 }
