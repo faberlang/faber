@@ -1228,6 +1228,34 @@ pub const LANE_LAUNCH_PUBLISH: RuntimeItem = RuntimeItem {
     kind: RuntimeKind::Fn,
     targets: DISPLAY_TS,
 };
+/// `lane_launch.register`: TypeScript Node worker kernel body registration.
+pub const LANE_LAUNCH_REGISTER: RuntimeItem = RuntimeItem {
+    ns: Namespace::LaneLaunch,
+    name: "register",
+    kind: RuntimeKind::Fn,
+    targets: DISPLAY_TS,
+};
+/// `lane_launch.runNode`: TypeScript Node `worker_threads` + `SharedArrayBuffer` lane executor.
+pub const LANE_LAUNCH_RUN_NODE: RuntimeItem = RuntimeItem {
+    ns: Namespace::LaneLaunch,
+    name: "runNode",
+    kind: RuntimeKind::Fn,
+    targets: DISPLAY_TS,
+};
+/// `lane_launch.runWorker`: TypeScript Node worker entry loop.
+pub const LANE_LAUNCH_RUN_WORKER: RuntimeItem = RuntimeItem {
+    ns: Namespace::LaneLaunch,
+    name: "runWorker",
+    kind: RuntimeKind::Fn,
+    targets: DISPLAY_TS,
+};
+/// `lane_launch.moduleSpec`: TypeScript module URL/path resolver for `worker_threads`.
+pub const LANE_LAUNCH_MODULE_SPEC: RuntimeItem = RuntimeItem {
+    ns: Namespace::LaneLaunch,
+    name: "moduleSpec",
+    kind: RuntimeKind::Fn,
+    targets: DISPLAY_TS,
+};
 
 /// `routes.table`: TypeScript route registry accessor entry.
 pub const ROUTES_TABLE: RuntimeItem = RuntimeItem {
@@ -1260,6 +1288,10 @@ pub const ROUTES_REGISTRY: RuntimeItem = RuntimeItem {
 pub const TABLE: &[RuntimeItem] = &[
     LANE_LAUNCH_RUN,
     LANE_LAUNCH_PUBLISH,
+    LANE_LAUNCH_REGISTER,
+    LANE_LAUNCH_RUN_NODE,
+    LANE_LAUNCH_RUN_WORKER,
+    LANE_LAUNCH_MODULE_SPEC,
     ROUTES_TABLE,
     ROUTES_HANDLER,
     ROUTES_REGISTRY,

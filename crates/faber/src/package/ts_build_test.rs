@@ -353,3 +353,82 @@ fn regio_default_module_binding_builds_and_runs_on_ts() {
     let expected = stdout_section(&corpus_product("regio").join("regio.fab"));
     assert_eq!(stdout, expected);
 }
+
+#[test]
+fn sibling_module_kernel_emits_worker_guard_in_project_route() {
+    let root = temp_package("sibling-kernel-emit");
+    write_package(
+        &root,
+        "sibling-kernel-emit",
+        "import from \"./kernels\"\n\nmain {\n    mut tensor<i32, [8]> a ← ti32[8] {}\n    for exclusive 8 let i {\n        a[[i]] ← i + 1\n    }\n    mut tensor<i32, [8]> b ← ti32[8] {}\n    kernels.add_one(a, mut b)\n    print b[[0]]\n    print b[[7]]\n}\n",
+        &[(
+            "kernels.fab",
+            "module kernels\n\n@ kernel\n@ public\nfn add_one(tensor<i32, [8]> inp, mut tensor<i32, [8]> out) {\n    for from inp at [i] thread lane let v {\n        out[[i]] ← v + 1\n    }\n}\n",
+        )],
+    );
+    let mut config = Config::default().with_target(radix::module::codegen::Target::HirTypeScript);
+    config.host_worker_count = Some(radix::module::driver::HostWorkerCount::Fixed(
+        std::num::NonZeroU32::new(2).expect("positive worker count"),
+    ));
+    let files = radix::program::emit::package_rust_runtime_plan(
+        &config,
+        &root,
+        &super::super::faber_analysis_seams(),
+        |package, _| Ok(generate_ts_project_files(package, config.host_worker_count)),
+    )
+    .expect("package plan")
+    .expect("ts project files");
+    let sibling = files
+        .files
+        .iter()
+        .find(|file| file.path.ends_with("kernels.ts"))
+        .expect("kernels.ts emitted");
+    assert!(
+        sibling.code.contains("if (!faberIsMainThread) {"),
+        "sibling module missing worker guard:\n{}",
+        sibling.code
+    );
+    assert!(
+        sibling
+            .code
+            .contains("lane_launch.runWorker(faberWorkerData);"),
+        "sibling module missing runWorker call:\n{}",
+        sibling.code
+    );
+    fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
+fn sibling_module_kernel_runs_on_node_with_multiple_workers() {
+    if !tool_available("tsc") || !tool_available("node") {
+        return;
+    }
+    let root = temp_package("sibling-kernel-node");
+    write_package(
+        &root,
+        "sibling-kernel-node",
+        "import from \"./kernels\"\n\nmain {\n    mut tensor<i32, [8]> a ← ti32[8] {}\n    for exclusive 8 let i {\n        a[[i]] ← i + 1\n    }\n    mut tensor<i32, [8]> b ← ti32[8] {}\n    kernels.add_one(a, mut b)\n    print b[[0]]\n    print b[[7]]\n}\n",
+        &[(
+            "kernels.fab",
+            "module kernels\n\n@ kernel\n@ public\nfn add_one(tensor<i32, [8]> inp, mut tensor<i32, [8]> out) {\n    for from inp at [i] thread lane let v {\n        out[[i]] ← v + 1\n    }\n}\n",
+        )],
+    );
+    let mut config = Config::default().with_target(radix::module::codegen::Target::HirTypeScript);
+    config.host_worker_count = Some(radix::module::driver::HostWorkerCount::Fixed(
+        std::num::NonZeroU32::new(2).expect("positive worker count"),
+    ));
+    let layout = super::super::cmd::discover_build_layout(&root, &root).expect("layout");
+    let program = build_ts_program(&config, &root, &layout).expect("builds");
+    let output = Command::new("node")
+        .arg(&program.launcher)
+        .output()
+        .expect("node runs");
+    fs::remove_dir_all(&root).ok();
+    assert!(
+        output.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "2\n9\n");
+}
