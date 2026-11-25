@@ -23,7 +23,7 @@ fn fill(mut tensor<f32, [8]> f, f32 value) → void {
 @ public
 fn floor_all(tensor<f32, [8]> x, mut tensor<i32, [8]> oi) → void ⇥ string {
     for from x at [i] thread lane let v {
-        oi[[i]] ← v ↦ i32 via Floor
+        oi[[i]] ← v ↦ i32 via floor
     }
 }
 

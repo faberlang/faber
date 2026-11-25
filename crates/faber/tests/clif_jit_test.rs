@@ -891,7 +891,7 @@ main {
 fn read(list<u8> bytes, int offset) → int ⇥ Bad {
     reject offset ≺ 0 throw Bad.Oops
     let list<b8> window ← bytes[offset‥offset + 3] ↦ list<b8>
-    return window ↦ u64 via Le ↦ int ⊥ 0
+    return window ↦ u64 via le ↦ int ⊥ 0
 }
 
 main {
@@ -920,9 +920,9 @@ main {
         print parse("12345")
         print parse("-123456789012345678901234567890")
         print parse("+42")
-        print "ff" ↦ inf via Hex
-        print "101" ↦ inf via Bin
-        print "777" ↦ inf via Oct
+        print "ff" ↦ inf via hex
+        print "101" ↦ inf via bin
+        print "777" ↦ inf via oct
         let inf big ← parse("99999999999999999999")
         print big + 1
         print "x1" ↦ inf ⊥ 7
@@ -1013,11 +1013,11 @@ main {
         (
             "byte_list_as_u64_stays_exact",
             r#"fn count(list<b8> window) → int {
-    return window ↦ u64 via Le ↦ int ⊥ 0
+    return window ↦ u64 via le ↦ int ⊥ 0
 }
 
 fn top_bit(list<b8> window) → bool {
-    let u64 n ← window ↦ u64 via Le
+    let u64 n ← window ↦ u64 via le
     let u64 top ← n ⇒ 63
     return top ≡ 1 ∷ u64
 }
@@ -1038,7 +1038,7 @@ main {
     print top_bit(big)
     print top_bit(sign)
     let list<b8> ordered ← [1, 2, 3, 4, 5, 6, 7, 8] ↦ list<b8>
-    let int network ← ordered ↦ u64 via Be ↦ int ⊥ 0
+    let int network ← ordered ↦ u64 via be ↦ int ⊥ 0
     print network
     let list<b8> short ← [1, 2] ↦ list<b8>
     print "before"
@@ -1189,7 +1189,7 @@ main {
 
 fn decode_u64(list<b8> window) → int ⇥ Bad {
     do {
-        return window ↦ u64 via Le ↦ int
+        return window ↦ u64 via le ↦ int
     }
     catch err {
         throw variant BadBounds { message = "exceeds" }
@@ -1230,7 +1230,7 @@ main {
 
 fn decode_u64(list<b8> window) → int ⇥ Bad {
     do {
-        return window ↦ u64 via Le ↦ int
+        return window ↦ u64 via le ↦ int
     }
     catch err {
         throw variant BadBounds { message = err }
@@ -1239,7 +1239,7 @@ fn decode_u64(list<b8> window) → int ⇥ Bad {
 
 fn decode_big(list<b8> window) → int ⇥ Bad {
     do {
-        let int value ← window ↦ u64 via Be ↦ int
+        let int value ← window ↦ u64 via be ↦ int
         return value
     }
     catch err {
@@ -1280,7 +1280,7 @@ main {
 }
 
 fn lookup(list<b8> window) → int ⇥ unknown {
-    return window ↦ u64 via Le ↦ int
+    return window ↦ u64 via le ↦ int
 }
 
 main {
@@ -1385,7 +1385,7 @@ fn a_byte_list_read_as_u64_matches_runner_above_signed_range() {
     let source = write(
         dir.path(),
         "narrowed_bytes",
-        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
+        "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via le\n    print n\n}\n",
     );
     let runner = outcome(
         faber()

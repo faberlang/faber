@@ -1281,7 +1281,7 @@ main args args {{
     );
 }
 
-/// A byte list read as a tensor (`list<b8> ↦ tensor<E, dims> via Le|Be`) on the JIT host decodes
+/// A byte list read as a tensor (`list<b8> ↦ tensor<E, dims> via le|be`) on the JIT host decodes
 /// through the interpreter's own dense decoder: literal and run-time extents, both byte orders,
 /// the dense element kinds, the `⊥` recovery and the caught and fatal length mismatch. The host
 /// half runs on the JIT with no fallback and prints, fails and exits as the interpreter does.
@@ -1301,7 +1301,7 @@ fn scale_into(tensor<f32, [4]> input, f32 factor, mut tensor<f32, [4]> output) �
 }
 
 fn matrix<size N, size K>(list<b8> raw, tensor<f32, [N]> rows, tensor<f32, [K]> cols) → tensor<f32, [N, K]> ⇥ string {
-    let tensor<f32, [N, K]> loaded ← raw ↦ tensor<f32, [size N, size K]> via Le
+    let tensor<f32, [N, K]> loaded ← raw ↦ tensor<f32, [size N, size K]> via le
     print rows[[1]] + cols[[0]]
     return loaded
 }
@@ -1311,19 +1311,19 @@ main {
     mut tf32[4] output ← tf32[4] {}
     scale_into(input, 2.0, mut output)
     let list<b8> floats ← [0, 0, 128, 63, 0, 0, 0, 64, 0, 0, 64, 64, 0, 0, 128, 64] ↦ list<b8>
-    let tensor<f32, [2, 2]> grid ← floats ↦ tensor<f32, [2, 2]> via Le
+    let tensor<f32, [2, 2]> grid ← floats ↦ tensor<f32, [2, 2]> via le
     print grid[[0, 0]]
     print grid[[1, 1]]
-    let tensor<f32, [4]> flat ← floats ↦ tensor<f32, [4]> via Le
+    let tensor<f32, [4]> flat ← floats ↦ tensor<f32, [4]> via le
     print flat[[2]]
-    let tensor<f32, [4]> swapped ← floats ↦ tensor<f32, [4]> via Be
+    let tensor<f32, [4]> swapped ← floats ↦ tensor<f32, [4]> via be
     print swapped[[0]]
     let list<b8> doubles ← [63, 240, 0, 0, 0, 0, 0, 0, 64, 4, 0, 0, 0, 0, 0, 0] ↦ list<b8>
-    let tensor<f64, [2]> pair ← doubles ↦ tensor<f64, [2]> via Be
+    let tensor<f64, [2]> pair ← doubles ↦ tensor<f64, [2]> via be
     print pair[[0]]
     print pair[[1]]
     let list<b8> ints ← [1, 0, 0, 0, 255, 255, 255, 255] ↦ list<b8>
-    let tensor<i32, [2]> signed ← ints ↦ tensor<i32, [2]> via Le
+    let tensor<i32, [2]> signed ← ints ↦ tensor<i32, [2]> via le
     print signed[[0]]
     print signed[[1]]
     let list<b8> raw ← [7, 9, 250] ↦ list<b8>
@@ -1334,17 +1334,17 @@ main {
     let tensor<f32, [2, 2]> general ← matrix(floats, rows, cols)
     print general[[1, 0]]
     let tensor<f32, [4]> fallback ← tf32[4] {}
-    let tensor<f32, [4]> short ← raw ↦ tensor<f32, [4]> via Le ⊥ fallback
+    let tensor<f32, [4]> short ← raw ↦ tensor<f32, [4]> via le ⊥ fallback
     print short[[0]]
     do {
-        let tensor<f32, [4]> bad ← raw ↦ tensor<f32, [4]> via Le
+        let tensor<f32, [4]> bad ← raw ↦ tensor<f32, [4]> via le
         print bad[[0]]
     }
     catch err {
         print err
     }
     print "before"
-    let tensor<f32, [4]> fatal ← raw ↦ tensor<f32, [4]> via Le
+    let tensor<f32, [4]> fatal ← raw ↦ tensor<f32, [4]> via le
     print fatal[[0]]
     print "after"
 }
@@ -2187,7 +2187,7 @@ fn strided(tensor<f32, [8]> x, mut tensor<f32, [8]> o, i32 s) → void {
 @ public
 fn floor_all(tensor<f32, [8]> x, mut tensor<i32, [8]> oi) → void ⇥ string {
     for from x at [i] thread lane let v {
-        oi[[i]] ← v ↦ i32 via Floor
+        oi[[i]] ← v ↦ i32 via floor
     }
 }
 

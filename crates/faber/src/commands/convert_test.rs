@@ -1046,11 +1046,11 @@ locale = "en"
 main {
     let list<b8> raw ← |3c 00 00 00|
     let char big ← 'A'
-    let u16 a ← raw[0‥2] ↦ u16 via Le
+    let u16 a ← raw[0‥2] ↦ u16 via le
     let f16 b ← a ↦ b16 ↦ f16
-    let int c ← "ff" ↦ i32 via Hex ⊥ 0
-    let u32 d ← big ↦ u32 via Code
-    let char e ← 65 ↦ char via Code ⊥ '?'
+    let int c ← "ff" ↦ i32 via hex ⊥ 0
+    let u32 d ← big ↦ u32 via code
+    let char e ← 65 ↦ char via code ⊥ '?'
     let int via ← c
     print via
 }
@@ -1067,29 +1067,29 @@ fn convert_keeps_hints_in_the_via_clause() {
     let _ = fs::remove_file(&fixture);
 
     for (needle, what) in [
-        ("↦ u16 via Le", "the endian read keeps its clause"),
+        ("↦ u16 via le", "the endian read keeps its clause"),
         ("(a ↦ b16) ↦ f16", "the pattern chain stays"),
-        ("↦ i32 via Hex ⊥ 0", "the clause binds before the default"),
-        ("↦ u32 via Code", "the code-point read"),
+        ("↦ i32 via hex ⊥ 0", "the clause binds before the default"),
+        ("↦ u32 via code", "the code-point read"),
         (
-            "↦ char via Code ⊥ '?'",
+            "↦ char via code ⊥ '?'",
             "the code-point build keeps its clause",
         ),
     ] {
         assert!(formatted.contains(needle), "{what}:\n{formatted}");
     }
     assert!(
-        !formatted.contains(", Le>")
-            && !formatted.contains(", Hex>")
-            && !formatted.contains("<Code>"),
+        !formatted.contains(", le>")
+            && !formatted.contains(", hex>")
+            && !formatted.contains("<code>"),
         "no hint stays a type argument:\n{formatted}"
     );
     assert!(
         formatted.contains("let int via ← c") && formatted.contains("print via"),
         "`via` stays an ordinary name:\n{formatted}"
     );
-    assert!(latin.contains("↦ u16 via Le"), "{latin}");
-    assert!(latin.contains("↦ littera via Code ⊥ '?'"), "{latin}");
+    assert!(latin.contains("↦ u16 via le"), "{latin}");
+    assert!(latin.contains("↦ littera via code ⊥ '?'"), "{latin}");
 }
 
 #[test]
@@ -1124,8 +1124,8 @@ fn convert_spells_the_via_clause_in_each_pack_and_reads_it_back() {
         let localized =
             run_faber_convert_stdout_with_args(&["convert", "--to", locale, "--stdout", path]);
         assert!(
-            localized.contains(&format!(" {word} Le"))
-                && localized.contains(&format!(" {word} Hex")),
+            localized.contains(&format!(" {word} le"))
+                && localized.contains(&format!(" {word} hex")),
             "{locale} must spell the clause `{word}`:\n{localized}"
         );
         // Re-reading the localized source and converting back to Latin must
@@ -1144,11 +1144,11 @@ fn convert_rejects_the_retired_type_argument_hint_pointing_at_the_clause() {
     // is the wrapper diagnostic; the `char` head keeps the hint diagnostic.
     for (source, issue) in [
         (
-            "main {\n    let int c ← \"ff\" ↦ int<i32, Hex> ⊥ 0\n}\n",
+            "main {\n    let int c ← \"ff\" ↦ int<i32, hex> ⊥ 0\n}\n",
             "numeric_wrapper_retired",
         ),
         (
-            "main {\n    let char e ← 65 ↦ char<Code> ⊥ '?'\n}\n",
+            "main {\n    let char e ← 65 ↦ char<code> ⊥ '?'\n}\n",
             "conversio_hint_type_argument",
         ),
     ] {
