@@ -2250,6 +2250,8 @@ families (integer, `d64`, float) always needs `↦`, in arithmetic and at stores
 operand is a compile error in every join (arithmetic, `✓ ✗` branches, `∧ ∨ ⊻`,
 collection literals, `tổng`): `u64_signed_arithmetic_requires_conversion`,
 fixed with `↦` (to `i64` or to `inf`). Untyped constants are exempt (`x - 1` with `x: u64` is fine).
+Kernels widen integers the same way, and refuse an implicit join that would yield
+`f64` (write `x ↦ f64`).
 
 **Division.** `/` is the programmer's division and `÷` the mathematician's. On
 integers `a / b` is ⌊a / b⌋ and `a % b` is `a − b·⌊a / b⌋`, which takes the
