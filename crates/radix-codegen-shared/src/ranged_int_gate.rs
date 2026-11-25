@@ -47,8 +47,7 @@ fn first_ranged_int(types: &TypeTable) -> Option<(&'static str, &'static str)> {
 /// lowering for it.
 pub fn reject_ranged_int_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     // A witness-ended range needs a run-time store check. Refuse it by its own name unless the
-    // target carries that check: a target without ranged stores has none, and the interpreter
-    // applies ordinary ranged stores but has no witness check yet.
+    // target carries that check; a target without ranged stores has no such store path.
     if !target.lowers_witness_ranged_int() && names_witness_ranged_int(types) {
         return Err(witness_not_built(target));
     }

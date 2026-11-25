@@ -492,13 +492,12 @@ impl Target {
 
     /// Whether the target applies a run-time store check to a witness-ended ranged integer.
     ///
-    /// True for every target that admits ranged stores except the interpreter: the Cranelift
-    /// JIT, Rust and Faber re-emission carry the witness ends, while the interpreter has no
-    /// run-time witness check yet and refuses the shape by name. This flag does not inspect a
-    /// type table or validate a store.
+    /// True for every target that admits ranged stores: the Cranelift JIT, Rust, Faber
+    /// re-emission and interpreter all carry or apply the witness ends. This flag does not inspect
+    /// a type table or validate a store.
     #[must_use]
     pub fn lowers_witness_ranged_int(self) -> bool {
-        self.lowers_ranged_int() && self != Self::MirStepper
+        self.lowers_ranged_int()
     }
 
     /// Whether shared emission gates admit list length refinements for this target.

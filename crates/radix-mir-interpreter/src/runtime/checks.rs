@@ -38,25 +38,22 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         args: &[MirOperand],
         span: Span,
     ) -> Result<Value, RunnerError> {
-        // A store into a witness-ended ranged cell carries its inclusive lo/hi ends as two
-        // further operands. The interpreter applies ordinary ranged stores but does not apply
-        // that run-time witness check yet, so it refuses the shape by name rather than reading
-        // the bounds as a tensor shape or failing an arity check.
-        if let [_, _, _] = args
-            && matches!(
-                self.types.get(conversion.target_ty.semantic_id()),
-                Type::WitnessRangedInt { .. }
-            )
-        {
-            return Err(RunnerError::not_yet(
-                span,
-                "witness-ended ranged integer store",
-            ));
-        }
+        // A witness-ended store carries its inclusive lo/hi ends as two further operands; do not
+        // mistake them for the runtime tensor shape carried by a two-operand conversion.
+        let witness_bounds = match (
+            self.types
+                .witness_ranged_parts(conversion.target_ty.semantic_id())
+                .is_some(),
+            args,
+        ) {
+            (true, [_, low, high]) => Some((low, high)),
+            _ => None,
+        };
         let (source, shape) = match args {
             [source] => (source, None),
             // A second operand supplies runtime tensor extents.
             [source, shape] => (source, Some(self.conversion_shape_arg(shape, span)?)),
+            [source, _, _] if witness_bounds.is_some() => (source, None),
             _ => return Err(RunnerError::internal(span, "conversion runtime arity")),
         };
         let value = self.eval_operand(source, span)?;
@@ -64,6 +61,26 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             && let Some(recovery) = &conversion.recovery
         {
             return self.eval_recovery(recovery, span);
+        }
+        if let Some((low, high)) = witness_bounds {
+            let low = self.eval_operand(low, span)?;
+            let high = self.eval_operand(high, span)?;
+            let Some(site) = &conversion.store else {
+                return Err(RunnerError::not_yet(
+                    span,
+                    "witness-ended ranged integer conversion without a store",
+                ));
+            };
+            if let Some(stored) = self.eval_witness_implicit_store(
+                site,
+                conversion.target_ty.semantic_id(),
+                &value,
+                &low,
+                &high,
+                span,
+            ) {
+                return stored;
+            }
         }
         if let Some(site) = &conversion.store
             && let Some(stored) =

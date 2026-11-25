@@ -372,6 +372,21 @@ fn ranged_integer_and_list_lowering_is_admitted_on_clif_execution() {
 }
 
 #[test]
+fn witness_ranged_integer_store_checks_match_admitted_execution_targets() {
+    for target in [
+        Target::HirFaber,
+        Target::HirRust,
+        Target::MirClif,
+        Target::MirStepper,
+    ] {
+        assert!(target.lowers_witness_ranged_int(), "{target:?}");
+    }
+    for target in [Target::MirLlvm, Target::MirMetal, Target::MirWasm] {
+        assert!(!target.lowers_witness_ranged_int(), "{target:?}");
+    }
+}
+
+#[test]
 fn evm_is_an_opt_in_emit_only_target() {
     assert_eq!(Target::from_spelling("evm"), Some(Target::MirEvm));
     assert_eq!(Target::MirEvm.required_feature(), Some("mir-evm"));

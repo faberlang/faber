@@ -35,7 +35,7 @@ use crate::value::{
 };
 use radix_hir::{HirStoreKind, HirStoreSite};
 use radix_lexer::Span;
-use radix_types::{FloatPolicy, NumericWidth, Primitive, Type, TypeId};
+use radix_types::{FloatPolicy, IntPolicy, NumericWidth, Primitive, Type, TypeId};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -232,6 +232,82 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
+    /// Apply a witness-ended integer policy using the inclusive bounds already evaluated by MIR.
+    /// The type table supplies policy and width, while the operands supply this store's run-time
+    /// range. Empty ranges trap for every policy before wrapping or saturation can run.
+    pub(crate) fn eval_witness_implicit_store(
+        &self,
+        site: &HirStoreSite,
+        target: TypeId,
+        value: &Value,
+        low: &Value,
+        high: &Value,
+        span: Span,
+    ) -> Option<Result<Value, RunnerError>> {
+        let (policy, width, _, _) = self.types.witness_ranged_parts(target)?;
+        let low = crate::exact_int::int_value(low)?;
+        let high = crate::exact_int::int_value(high)?;
+        let (value_text, negative) = match value {
+            Value::Int(value) => (value.to_string(), *value < 0),
+            Value::UInt(value) => (value.to_string(), false),
+            Value::Magnus(value) => (value.to_string(), value.is_negative()),
+            _ => return None,
+        };
+        let policy = match policy {
+            IntPolicy::Trapping => SlotPolicy::Trapping,
+            IntPolicy::Wrapping => SlotPolicy::Wrapping,
+            IntPolicy::Saturating => SlotPolicy::Saturating,
+        };
+        if low > high {
+            return Some(Err(self.witness_store_trap(
+                site, value_text, negative, policy, width, span,
+            )));
+        }
+        if let Value::Magnus(big) = value {
+            return Some(match policy {
+                SlotPolicy::Trapping => {
+                    match big.to_i128().filter(|exact| (low..=high).contains(exact)) {
+                        Some(exact) => exact_carrier(exact, width).ok_or_else(|| {
+                            self.witness_store_trap(
+                                site,
+                                value_text.clone(),
+                                negative,
+                                policy,
+                                width,
+                                span,
+                            )
+                        }),
+                        None => Err(self
+                            .witness_store_trap(site, value_text, negative, policy, width, span)),
+                    }
+                }
+                SlotPolicy::Wrapping => Ok(ranged_big_wrap(big, width, low, high)),
+                SlotPolicy::Saturating => Ok(ranged_big_clamp(big, width, low, high)),
+            });
+        }
+        let exact = int_value(value)?;
+        Some(match policy {
+            SlotPolicy::Trapping => {
+                if (low..=high).contains(&exact) {
+                    exact_carrier(exact, width).ok_or_else(|| {
+                        self.witness_store_trap(
+                            site,
+                            value_text.clone(),
+                            negative,
+                            policy,
+                            width,
+                            span,
+                        )
+                    })
+                } else {
+                    Err(self.witness_store_trap(site, value_text, negative, policy, width, span))
+                }
+            }
+            SlotPolicy::Wrapping => Ok(ranged_carrier(ranged_wrap(exact, low, high), width)),
+            SlotPolicy::Saturating => Ok(ranged_carrier(exact.clamp(low, high), width)),
+        })
+    }
+
     /// Check a float landing in a `trapping<W>` or `saturating<W>` cell.
     ///
     /// Only a `trapping` cell checks, and only here: NaN, infinity, or a value rounding to infinity
@@ -371,6 +447,26 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             )),
             _ => None,
         }
+    }
+
+    /// A witness-ended store trap names the policy and witness-ended range, matching other runner
+    /// backends that cannot render a concrete run-time endpoint in the type name.
+    fn witness_store_trap(
+        &self,
+        site: &HirStoreSite,
+        value: String,
+        negative: bool,
+        policy: SlotPolicy,
+        width: NumericWidth,
+        span: Span,
+    ) -> RunnerError {
+        let policy = match policy {
+            SlotPolicy::Trapping => IntPolicy::Trapping,
+            SlotPolicy::Wrapping => IntPolicy::Wrapping,
+            SlotPolicy::Saturating => IntPolicy::Saturating,
+        };
+        let ty = format!("{}<{}, witness range>", policy.word(), width.rust_type());
+        self.store_trap_in(site, value, negative, &ty, width.is_unsigned_int(), span)
     }
 
     /// A value outside a trapping ranged cell: the store identity names the range, `trapping<i32,

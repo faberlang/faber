@@ -2635,25 +2635,38 @@ fn functions_without_value_operands_record_no_assign_results() {
     );
 }
 
-#[test]
-fn a_witness_ended_store_declines_by_name_before_reading_its_bounds() {
+fn run_witness_ended_store(
+    policy: radix_types::IntPolicy,
+    width: radix_types::NumericWidth,
+    value: i64,
+    low: i64,
+    high: i64,
+) -> Result<Value, RunnerError> {
     use crate::host::BufferHost;
-    use radix_lexer::Interner;
+    use radix_hir::{HirStoreKind, HirStoreSite};
+    use radix_lexer::{Interner, Symbol};
     use radix_mir::{MirConversion, MirConversionFlavor, MirValidationContext};
-    use radix_types::{IndexExpr, IntPolicy, NumericWidth, Primitive, TypeTable};
+    use radix_types::{IndexExpr, Primitive, TypeTable};
 
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
-    let zero = types.intern_index(IndexExpr::Literal(0));
-    let n = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(1)));
-    let witness = types.witness_ranged_int(IntPolicy::Trapping, NumericWidth::I32, zero, n);
+    let low_index = types.intern_index(IndexExpr::Literal(
+        u64::try_from(low).expect("witness lower bounds in this test are nonnegative"),
+    ));
+    let high_index = types.intern_index(IndexExpr::Param(Symbol(1)));
+    let witness = types.witness_ranged_int(policy, width, low_index, high_index);
     let program = MirProgram::new();
     let context = MirValidationContext::new(&types);
     let interner = Interner::new();
     let mut host = BufferHost::default();
     let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
     let conversion = MirConversion {
-        store: None,
+        store: Some(HirStoreSite {
+            kind: HirStoreKind::Declaration,
+            slot: None,
+            inferred_from: None,
+            inferred_text: None,
+        }),
         flavor: MirConversionFlavor::Runtime,
         source_ty: MirType::semantic(numerus),
         target_ty: MirType::semantic(witness),
@@ -2662,18 +2675,59 @@ fn a_witness_ended_store_declines_by_name_before_reading_its_bounds() {
         recovery_block: None,
         struct_defaults: Vec::new(),
     };
-    // The third operand is the ship of a witness store; it must not be read as a
-    // tensor shape, and the shape's arity check must not be what reports it.
     let args = [
-        MirOperand::Constant(MirConstant::Int(3)),
-        MirOperand::Constant(MirConstant::Int(0)),
-        MirOperand::Constant(MirConstant::Int(6)),
+        MirOperand::Constant(MirConstant::Int(value)),
+        MirOperand::Constant(MirConstant::Int(low)),
+        MirOperand::Constant(MirConstant::Int(high)),
     ];
-    let error = runner
-        .eval_convert(&conversion, &args, Span::default())
-        .expect_err("the interpreter has no run-time witness check yet");
+    runner.eval_convert(&conversion, &args, Span::default())
+}
+
+#[test]
+fn witness_ended_stores_apply_runtime_bounds_and_all_policies() {
+    use radix_types::{IntPolicy, NumericWidth};
+
     assert_eq!(
-        error.issue,
-        "runner_faberscript_unsupported_witness_ended_ranged_integer_store_not_yet"
+        run_witness_ended_store(IntPolicy::Wrapping, NumericWidth::U32, 8, 0, 5)
+            .expect("wrapping store uses its witness range"),
+        Value::Int(2)
     );
+    assert_eq!(
+        run_witness_ended_store(IntPolicy::Saturating, NumericWidth::I32, 20, 0, 5)
+            .expect("saturating store clamps to its witness range"),
+        Value::Int(5)
+    );
+    assert_eq!(
+        run_witness_ended_store(IntPolicy::Trapping, NumericWidth::I32, 3, 0, 5)
+            .expect("in-range trapping store is unchanged"),
+        Value::Int(3)
+    );
+
+    let trap = run_witness_ended_store(IntPolicy::Trapping, NumericWidth::I32, 5, 0, 3)
+        .expect_err("an out-of-range trapping store aborts");
+    assert_eq!(trap.issue, "implicit_store_out_of_range");
+    assert_eq!(
+        trap.args
+            .iter()
+            .find(|(name, _)| name == "type")
+            .map(|(_, value)| value.as_str()),
+        Some("trapping<i32, witness range>")
+    );
+
+    for (policy, name) in [
+        (IntPolicy::Trapping, "trapping"),
+        (IntPolicy::Wrapping, "wrapping"),
+        (IntPolicy::Saturating, "saturating"),
+    ] {
+        let trap = run_witness_ended_store(policy, NumericWidth::I32, 0, 1, 0)
+            .expect_err("every policy traps on an empty witness range");
+        assert_eq!(trap.issue, "implicit_store_out_of_range");
+        assert_eq!(
+            trap.args
+                .iter()
+                .find(|(name, _)| name == "type")
+                .map(|(_, value)| value.as_str()),
+            Some(format!("{name}<i32, witness range>").as_str())
+        );
+    }
 }

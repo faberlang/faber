@@ -15,23 +15,24 @@ fn clif_admits_the_range_carrier_for_ranged_lists() {
     assert!(reject_ranged_list_type(&types, Target::HirGo).is_err());
 }
 
-/// A witness-ended range is refused by name wherever the run-time store check is missing,
-/// including the interpreter, which admits ordinary ranged stores.
+/// The interpreter, Rust and Cranelift apply witness-ended range stores; LLVM still refuses them.
 #[test]
-fn witness_ended_ranges_are_refused_by_name_without_a_run_time_store_check() {
+fn witness_ended_ranges_follow_the_run_time_store_check_targets() {
     let mut types = TypeTable::new();
     let zero = types.intern_index(IndexExpr::Literal(0));
     let n = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(1)));
     types.witness_ranged_int(IntPolicy::Trapping, NumericWidth::I32, zero, n);
 
-    for target in [Target::MirStepper, Target::MirLlvm] {
-        let error = reject_ranged_int_type(&types, target)
-            .expect_err("a witness-ended store needs a run-time check this target lacks");
-        assert_eq!(
-            radix_diagnostics::parse_arg_value(&error.args, "issue").as_deref(),
-            Some("ranged_witness_store_not_built_not_yet"),
-            "{target:?}"
+    let error = reject_ranged_int_type(&types, Target::MirLlvm)
+        .expect_err("LLVM still lacks a witness-ended range store check");
+    assert_eq!(
+        radix_diagnostics::parse_arg_value(&error.args, "issue").as_deref(),
+        Some("ranged_witness_store_not_built_not_yet")
+    );
+    for target in [Target::MirStepper, Target::HirRust, Target::MirClif] {
+        assert!(
+            reject_ranged_int_type(&types, target).is_ok(),
+            "{target:?} applies witness-ended range stores"
         );
     }
-    assert!(reject_ranged_int_type(&types, Target::MirClif).is_ok());
 }
