@@ -168,9 +168,9 @@ fn cases() -> Vec<Case> {
     out
 }
 
-fn cpu_program(case: &Case) -> Program {
+fn cpu_program(case: &Case, tier: KernelTier) -> Program {
     let target = Target::cranelift();
-    let classes = build_classes(&case.spec, &target, KernelTier::Default).expect("builds");
+    let classes = build_classes(&case.spec, &target, tier).expect("builds");
     assert_eq!(classes.len(), 1, "the CPU target has one class");
     let program = classes.into_iter().next().unwrap();
     validate(&program, &target).unwrap_or_else(|e| panic!("{:?}: {e:?}", case.spec.kind));
@@ -180,24 +180,29 @@ fn cpu_program(case: &Case) -> Program {
 #[test]
 fn the_cranelift_target_has_one_cpu_class_that_the_printer_runs_like_the_oracle() {
     for case in cases() {
-        let program = cpu_program(&case);
-        assert_eq!(program.stages.len(), 1);
+        let relaxed = cpu_program(&case, KernelTier::Relaxed);
+        assert_eq!(relaxed.stages.len(), 1);
         let rows = u32::try_from(case.rows).unwrap();
-        assert_matches_oracle(&program, &case.memory, &[(0, rows)]);
+        assert_matches_oracle(&relaxed, &case.memory, &[(0, rows)]);
         // One lane per row, so the lane interval splits anywhere.
-        assert_matches_oracle(&program, &case.memory, &[(0, 1), (1, rows)]);
+        assert_matches_oracle(&relaxed, &case.memory, &[(0, 1), (1, rows)]);
+
+        let default = cpu_program(&case, KernelTier::Default);
+        let whole = native(&default, &case.memory, &[(0, rows)]);
+        let split = native(&default, &case.memory, &[(0, 1), (1, rows)]);
+        assert_eq!(whole.buffers["y"], split.buffers["y"]);
     }
 }
 
 #[test]
 fn a_cpu_row_has_the_bits_of_the_gpu_classes_defined_order() {
     for case in cases() {
-        let cpu = cpu_program(&case);
+        let cpu = cpu_program(&case, KernelTier::Relaxed);
         let rows = u32::try_from(case.rows).unwrap();
         let got = native(&cpu, &case.memory, &[(0, rows)]);
         for class in [RowClass::Narrow, RowClass::Standard] {
             let gpu =
-                build(&case.spec, &Target::metal(), KernelTier::Default, class).expect("builds");
+                build(&case.spec, &Target::metal(), KernelTier::Relaxed, class).expect("builds");
             let (expected, execution) = oracle(&gpu, &case.memory);
             assert_eq!(execution.fault, None);
             assert_eq!(
@@ -218,7 +223,7 @@ fn a_rows_window_runs_only_its_rows() {
         if case.rows < 3 {
             continue;
         }
-        let program = cpu_program(&case);
+        let program = cpu_program(&case, KernelTier::Relaxed);
         let rows = u32::try_from(case.rows).unwrap();
         let windowed = Case {
             memory: case.memory.clone().with_range("rows", 1, 3),

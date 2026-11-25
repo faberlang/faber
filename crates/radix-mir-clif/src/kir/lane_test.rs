@@ -365,12 +365,140 @@ fn float_arithmetic_comparison_and_math_match_the_oracle() {
     let picked = select(gt(v.clone(), lit_f32(0.0)), lit_u32(7), lit_u32(9));
     let ordered = select(ge(v.clone(), lit_f32(0.0)), lit_u32(100), lit_u32(0));
     k.store(flags.at(i), add(picked, ordered));
-    let program = one_stage(k.finish(), grid(8));
+    let mut builder = ProgramBuilder::new("t", &Target::cranelift(), KernelTier::Relaxed);
+    builder.stage(k.finish(), grid(8));
+    let program = builder.build();
     let memory = Memory::new()
         .with_buffer("x", f32_buffer(&f32_ramp(8)))
         .with_buffer("out", Buffer::zeroed(ScalarType::F32, 8))
         .with_buffer("flags", Buffer::zeroed(ScalarType::U32, 8));
     assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn default_tier_math_expansions_match_radix_kir_math_bit_for_bit() {
+    use radix_kir_math::Function;
+    use radix_kir_math::eval::Evaluator;
+
+    let f32_cases: &[(MathFn, Function)] = &[
+        (MathFn::Exp, Function::Exp),
+        (MathFn::Exp2, Function::Exp2),
+        (MathFn::Log, Function::Log),
+        (MathFn::Log2, Function::Log2),
+        (MathFn::Sin, Function::Sin),
+        (MathFn::Cos, Function::Cos),
+        (MathFn::Tanh, Function::Tanh),
+        (MathFn::Erf, Function::Erf),
+        (MathFn::Pow, Function::Pow),
+        (MathFn::Rsqrt, Function::Rsqrt),
+        (MathFn::Atan2, Function::Atan2),
+    ];
+    let xs32: [f32; 4] = [0.5, 1.25, 3.5, 100.0];
+    let ys32: [f32; 4] = [2.0, -0.5, 1.5, 0.25];
+    for &(math_fn, kir_fn) in f32_cases {
+        let mut k = KernelBuilder::new("m32");
+        k.lane_domain();
+        let a = k.buffer("a", ScalarType::F32, Access::Read);
+        let b = k.buffer("b", ScalarType::F32, Access::Read);
+        let out = k.buffer("out", ScalarType::F32, Access::Write);
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+        let expr = if math_fn.arity() == 2 {
+            math2(math_fn, a.load(i.clone()), b.load(i.clone()))
+        } else {
+            math1(math_fn, a.load(i.clone()))
+        };
+        k.store(out.at(i), expr);
+        let program = one_stage(k.finish(), grid(4));
+        let memory = Memory::new()
+            .with_buffer("a", f32_buffer(&xs32))
+            .with_buffer("b", f32_buffer(&ys32))
+            .with_buffer("out", Buffer::zeroed(ScalarType::F32, 4));
+        let got = native(&program, &memory, &whole(&program));
+        let prog = kir_fn.expand_f32();
+        let mut eval = Evaluator::new();
+        for lane in 0..4 {
+            let expected = if math_fn.arity() == 2 {
+                eval.f32x2(&prog, xs32[lane], ys32[lane])
+            } else {
+                eval.f32(&prog, xs32[lane])
+            };
+            let actual = f32::from_le_bytes(
+                got.buffers["out"][lane * 4..(lane + 1) * 4]
+                    .try_into()
+                    .unwrap(),
+            );
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "f32 {} lane {lane}: actual {actual} vs expected {expected}",
+                math_fn.name()
+            );
+        }
+    }
+
+    let f64_cases: &[(MathFn, Function)] = &[
+        (MathFn::Exp, Function::Exp),
+        (MathFn::Exp2, Function::Exp2),
+        (MathFn::Log, Function::Log),
+        (MathFn::Log2, Function::Log2),
+        (MathFn::Rsqrt, Function::Rsqrt),
+        (MathFn::Sin, Function::Sin),
+        (MathFn::Cos, Function::Cos),
+    ];
+    let xs64: [f64; 4] = [0.5, 1.25, 3.5, 100.0];
+    let x64_bytes: Vec<u8> = xs64.iter().flat_map(|v| v.to_le_bytes()).collect();
+    for &(math_fn, kir_fn) in f64_cases {
+        let mut k = KernelBuilder::new("m64");
+        k.lane_domain();
+        let a = k.buffer("a", ScalarType::F64, Access::Read);
+        let out = k.buffer("out", ScalarType::F64, Access::Write);
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+        k.store(out.at(i.clone()), math1(math_fn, a.load(i)));
+        let program = one_stage(k.finish(), grid(4));
+        let memory = Memory::new()
+            .with_buffer("a", Buffer::from_bytes(ScalarType::F64, x64_bytes.clone()))
+            .with_buffer("out", Buffer::zeroed(ScalarType::F64, 4));
+        let got = native(&program, &memory, &whole(&program));
+        let prog = kir_fn.expand_f64().expect("f64 expansion");
+        let mut eval = Evaluator::new();
+        for lane in 0..4 {
+            let expected = eval.f64(&prog, xs64[lane]);
+            let actual = f64::from_le_bytes(
+                got.buffers["out"][lane * 8..(lane + 1) * 8]
+                    .try_into()
+                    .unwrap(),
+            );
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "f64 {} lane {lane}: actual {actual} vs expected {expected}",
+                math_fn.name()
+            );
+        }
+    }
+
+    // Verify Default avoids libm calls while Relaxed emits them.
+    let clif_text = |tier: KernelTier| -> String {
+        let mut k = KernelBuilder::new("exp_tier");
+        k.lane_domain();
+        let a = k.buffer("a", ScalarType::F32, Access::Read);
+        let out = k.buffer("out", ScalarType::F32, Access::Write);
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+        k.store(out.at(i.clone()), math1(MathFn::Exp, a.load(i)));
+        let mut builder = ProgramBuilder::new("t", &Target::cranelift(), tier);
+        builder.stage(k.finish(), grid(4));
+        let printed = ClifPrinter
+            .print(&builder.build(), &Target::cranelift())
+            .expect("prints");
+        let radix_kir::printer::Artifact::Text(text) = printed.artifact else {
+            panic!("expected text");
+        };
+        text
+    };
+    let default_clif = clif_text(KernelTier::Default);
+    assert!(!default_clif.contains("call fn"), "{default_clif}");
+    let relaxed_clif = clif_text(KernelTier::Relaxed);
+    assert!(relaxed_clif.contains("call fn"), "{relaxed_clif}");
 }
 
 #[test]
