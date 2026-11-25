@@ -758,6 +758,11 @@ pub enum MirCollectionOp {
     /// Appended to preserve the postcard discriminants of preceding
     /// `MirCollectionOp` variants in FMIR artifacts.
     Atan2,
+    /// The Euclidean two-operand hypotenuse (`hypot`, en `hypot`): operands
+    /// `[y, x]` give `sqrt(y² + x²)` without intermediate overflow or
+    /// underflow, as IEEE/libm `hypot`. Appended to preserve the postcard
+    /// discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
+    Hypot,
 }
 
 /// Identity of a unary math function shared by scalar-float methods and tensor lifts.

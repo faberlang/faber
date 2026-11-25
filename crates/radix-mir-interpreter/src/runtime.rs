@@ -1018,6 +1018,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 self.scalar_math(function, args, span, return_ty)
             }
             MirCollectionOp::Atan2 => self.scalar_atan2(args, span, return_ty),
+            MirCollectionOp::Hypot => self.scalar_hypot(args, span, return_ty),
             MirCollectionOp::TensorGelu => self.tensor_gelu(args, span),
             MirCollectionOp::TensorRelu => self.tensor_relu(args, span),
             MirCollectionOp::TensorSoftmax => self.tensor_softmax(args, span),

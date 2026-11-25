@@ -872,6 +872,7 @@ fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::Maximum => "maximum",
         MirCollectionOp::Approximate => "approximate",
         MirCollectionOp::Atan2 => "atan2",
+        MirCollectionOp::Hypot => "hypot",
         MirCollectionOp::Sum => "sum",
         MirCollectionOp::ArgMax => "argmax",
         MirCollectionOp::ArgMin => "argmin",

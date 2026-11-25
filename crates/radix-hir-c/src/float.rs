@@ -451,7 +451,7 @@ impl Emitter<'_> {
                 let call = format!("{helper}_{suffix}({}, {})", left.text, right.text);
                 return Ok(Operand::new(wrap(&prelude, &call), float_value).with_effect(effect));
             }
-            IntrinsicMirKind::Collection(MirCollectionOp::Atan2) => {
+            IntrinsicMirKind::Collection(MirCollectionOp::Atan2 | MirCollectionOp::Hypot) => {
                 let Some(arg) = args.first() else {
                     return Err(not_yet("float method outside the subset"));
                 };
@@ -463,11 +463,16 @@ impl Emitter<'_> {
                 let prelude = self.sequence(&mut operands)?;
                 let [y, x] = operands;
                 let effect = effect || x.effect;
+                let name = if matches!(kind, IntrinsicMirKind::Collection(MirCollectionOp::Hypot)) {
+                    "hypot"
+                } else {
+                    "atan2"
+                };
                 // An `f32` pair computes in double and rounds back, as the runner does.
                 let call = if float_value == Value::Float32 {
-                    format!("(float)atan2((double)({}), (double)({}))", y.text, x.text)
+                    format!("(float){name}((double)({}), (double)({}))", y.text, x.text)
                 } else {
-                    format!("atan2({}, {})", y.text, x.text)
+                    format!("{name}({}, {})", y.text, x.text)
                 };
                 return Ok(Operand::new(wrap(&prelude, &call), float_value).with_effect(effect));
             }

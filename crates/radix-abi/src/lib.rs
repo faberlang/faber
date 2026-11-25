@@ -297,6 +297,7 @@ abi_string_family! {
         SYMBOL_SCALAR_MATH_LOG1P = "__faber_rt_v1_scalar_math_log1p",
         SYMBOL_SCALAR_MATH_LOG2 = "__faber_rt_v1_scalar_math_log2",
         SYMBOL_SCALAR_ATAN2 = "__faber_rt_v1_scalar_atan2",
+        SYMBOL_SCALAR_HYPOT = "__faber_rt_v1_scalar_hypot",
         SYMBOL_ASCII_TRUTHY = "__faber_rt_v1_ascii_truthy",
         // Opaque `inf` handles own unbounded Magnus values. Arithmetic rows never narrow to an
         // LLVM scalar; operation errors return a non-OK status for the caller to trap or recover.

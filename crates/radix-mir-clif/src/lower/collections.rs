@@ -521,8 +521,45 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Atan2, Rep::Float) => {
                 self.collection_atan2_scalar(destination, args, handle)
             }
+            (MirCollectionOp::Hypot, Rep::Float) => {
+                self.collection_hypot_scalar(destination, args, handle)
+            }
             _ => self.collection_pattern(destination, op, args, receiver, handle, rep),
         }
+    }
+
+    /// The two-operand `hypot(y, x)` through the `__faber_clif_v1_float_hypot`
+    /// runtime symbol, computed in f64 and narrowed like `atan2`.
+    pub(super) fn collection_hypot_scalar(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        y: Value,
+    ) -> Lowered<()> {
+        let result = {
+            let Some(destination) = destination else {
+                return Err(Decline::new("hypot without destination"));
+            };
+            let [_, x] = args else {
+                return Err(Decline::new("hypot arity"));
+            };
+            let (x, x_rep) = self.scalar(x)?;
+            if x_rep != Rep::Float {
+                return Err(Decline::new("hypot operand representation"));
+            }
+            let computed = self
+                .call_runtime(&abi::FLOAT_HYPOT, &[y, x])?
+                .ok_or_else(|| Decline::new("hypot result"))?;
+            let rounded = if self.float_narrow_place(destination) == 1 {
+                let narrow = self.builder.ins().fdemote(types::F32, computed);
+                self.builder.ins().fpromote(types::F64, narrow)
+            } else {
+                computed
+            };
+            (Some(rounded), Rep::Float)
+        };
+
+        self.finish_collection(destination, result)
     }
 
     /// Regex/match methods precede interval dispatch.

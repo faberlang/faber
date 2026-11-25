@@ -174,6 +174,7 @@ struct LibmRefs {
     log2: cranelift_codegen::ir::FuncRef,
     expm1: cranelift_codegen::ir::FuncRef,
     log1p: cranelift_codegen::ir::FuncRef,
+    hypot: cranelift_codegen::ir::FuncRef,
     fmod: cranelift_codegen::ir::FuncRef,
     atan2: cranelift_codegen::ir::FuncRef,
 }
@@ -245,6 +246,7 @@ fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         fn log2(value: f64) -> f64;
         fn expm1(value: f64) -> f64;
         fn log1p(value: f64) -> f64;
+        fn hypot(y: f64, x: f64) -> f64;
         fn fmod(left: f64, right: f64) -> f64;
         fn atan2(y: f64, x: f64) -> f64;
     }
@@ -269,6 +271,7 @@ fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         ("log2", log2 as *const u8),
         ("expm1", expm1 as *const u8),
         ("log1p", log1p as *const u8),
+        ("hypot", hypot as *const u8),
         ("fmod", fmod as *const u8),
         ("atan2", atan2 as *const u8),
     ]
@@ -313,6 +316,7 @@ fn declare_libm(
         log2: import("log2", &unary)?,
         expm1: import("expm1", &unary)?,
         log1p: import("log1p", &unary)?,
+        hypot: import("hypot", &binary)?,
         fmod: import("fmod", &binary)?,
         atan2: import("atan2", &binary)?,
     })
@@ -2597,6 +2601,24 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let y = self.widen_to_f64(y, y_carrier)?;
                 let x = self.widen_to_f64(x, x_carrier)?;
                 let call = self.builder.ins().call(self.libm.atan2, &[y, x]);
+                let computed = self.builder.inst_results(call)[0];
+                let (computed, carrier) = self.round_to_place(computed, destination)?;
+                self.store_slot(destination, computed, carrier)
+            }
+            MirIntrinsic::Collection(MirCollectionOp::Hypot) => {
+                let [y, x] = call.args.as_slice() else {
+                    return Err("kernel hypot arity".to_owned());
+                };
+                let (y, y_carrier) = self.eval_operand(y)?;
+                let (x, x_carrier) = self.eval_operand(x)?;
+                if !y_carrier.is_float() || !x_carrier.is_float() {
+                    return Err("kernel hypot carrier".to_owned());
+                }
+                let destination = destination.ok_or("kernel hypot without destination")?;
+                // Computed in f64 and rounded to the destination, like scalar math.
+                let y = self.widen_to_f64(y, y_carrier)?;
+                let x = self.widen_to_f64(x, x_carrier)?;
+                let call = self.builder.ins().call(self.libm.hypot, &[y, x]);
                 let computed = self.builder.inst_results(call)[0];
                 let (computed, carrier) = self.round_to_place(computed, destination)?;
                 self.store_slot(destination, computed, carrier)

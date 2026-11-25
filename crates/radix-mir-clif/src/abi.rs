@@ -1042,6 +1042,12 @@ pub const FLOAT_ATAN2: RuntimeSymbol = RuntimeSymbol {
     params: &[F64, F64],
     ret: Some(F64),
 };
+/// Two-operand hypotenuse `hypot(y, x)` (libm).
+pub const FLOAT_HYPOT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_float_hypot",
+    params: &[F64, F64],
+    ret: Some(F64),
+};
 /// Float remainder with the sign of the dividend (`fmod`).
 pub const FLOAT_REM: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_float_rem",
@@ -3028,6 +3034,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SET_SUBSET,
     MATH_F64,
     FLOAT_ATAN2,
+    FLOAT_HYPOT,
     FLOAT_REM,
     LIST_ARG_EXTREMUM,
     APPROX_INT,

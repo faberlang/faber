@@ -225,7 +225,7 @@ const KEPT_IDENTITY: &[&str] = &[
 /// the industry name (2026-10-27), plus the elementary exponential/logarithm
 /// four of the ruled elementary math surface (operator ruling 2026-11-25).
 const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
-    "sqrt", "cbrt", "exp", "ln", "log10", "abs", "rank", "norm", "exp2", "log2", "expm1", "log1p",
+    "sqrt", "cbrt", "exp", "ln", "log10", "abs", "rank", "norm", "exp2", "log2", "expm1", "log1p", "hypot",
 ];
 
 /// Every non-la pack spells the standard math names as themselves: a pack may

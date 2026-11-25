@@ -256,6 +256,30 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         Ok(Value::Float(round_float(y.atan2(x), width)))
     }
 
+    /// Host `hypot(y, x)` over `[y, x]`, rounded to the declared width.
+    pub(super) fn scalar_hypot(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+        return_ty: MirType,
+    ) -> Result<Value, RunnerError> {
+        let [y, x] = args else {
+            return Err(RunnerError::internal(span, "hypot arity"));
+        };
+        let (Value::Float(y), Value::Float(x)) =
+            (self.eval_operand(y, span)?, self.eval_operand(x, span)?)
+        else {
+            return Err(RunnerError::internal(span, "hypot operand type mismatch"));
+        };
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
+            .filter(|width| width.is_float())
+            .unwrap_or(NumericWidth::F64);
+        Ok(Value::Float(round_float(y.hypot(x), width)))
+    }
+
     /// Map runner GELU over Float cells; retain shape/compatible backing kind.
     pub(super) fn tensor_gelu(
         &mut self,

@@ -814,6 +814,8 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::Approximate,
         // `y.atan2(x)` is a direct receiver intrinsic, not a variant payload.
         MirCollectionOp::Atan2,
+        // `y.hypot(x)` is likewise a direct receiver intrinsic.
+        MirCollectionOp::Hypot,
         MirCollectionOp::Sum,
         // LSR-W0-SEMANTIC: the list method twins — reachable through the
         // method registry probe surface (`.argmax()` / `.argmin()`).

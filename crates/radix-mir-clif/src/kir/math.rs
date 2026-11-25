@@ -97,6 +97,7 @@ impl Lane<'_, '_> {
             MathFn::Pow => self.libm_call("pow", single, &[x, args[1].one()]),
             MathFn::Fmod => self.libm_call("fmod", single, &[x, args[1].one()]),
             MathFn::Atan2 => self.libm_call("atan2", single, &[x, args[1].one()]),
+            MathFn::Hypot => self.libm_call("hypot", single, &[x, args[1].one()]),
             MathFn::Erf => self.libm_call("erf", single, &[x]),
         };
         Ok(Val::scalar(ty, value))

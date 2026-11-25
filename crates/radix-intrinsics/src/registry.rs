@@ -999,6 +999,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         collection Atan2
     ),
+    intrinsic!(
+        Fractus,
+        "hypot",
+        1,
+        &[IntrinsicParamKind::Inner],
+        SameAsReceiver,
+        collection Hypot
+    ),
     intrinsic!(Fractus, "asin", 0, &[], SameAsReceiver, scalar_math Asin),
     intrinsic!(Fractus, "acos", 0, &[], SameAsReceiver, scalar_math Acos),
     intrinsic!(Fractus, "atan", 0, &[], SameAsReceiver, scalar_math Atan),

@@ -3370,6 +3370,12 @@ pub extern "C" fn __faber_clif_v1_float_atan2(_arena: *const Arena, y: f64, x: f
     y.atan2(x)
 }
 
+/// `hypot(y, x)`: the two-operand hypotenuse (the runner's libm call).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_float_hypot(_arena: *const Arena, y: f64, x: f64) -> f64 {
+    y.hypot(x)
+}
+
 /// `a % b` on floats: `fmod`, the sign of the dividend.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_float_rem(_arena: *const Arena, a: f64, b: f64) -> f64 {
