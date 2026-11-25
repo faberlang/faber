@@ -5081,6 +5081,13 @@ impl FunctionLower<'_, '_> {
         let (handle, rep) = self.scalar(operand)?;
         let tests = member_tests(self.state.input.types, op.ty.semantic_id())
             .ok_or_else(|| Decline::new("type check target"))?;
+        if matches!(rep, Rep::Opt | Rep::Record)
+            && tests.iter().any(|test| matches!(test, MemberTest::Never))
+        {
+            return Err(Decline::new(
+                "type check includes an untagged tensor family",
+            ));
+        }
         if !matches!(rep, Rep::Opt | Rep::Record) {
             // A monomorphized generic can leave a plain scalar operand: its
             // one type is known, so the test is decided here.

@@ -11,11 +11,12 @@
 //! `stmt` trivia slots. Rendering appends to the supplied writer and can record deferred type
 //! errors through delegated writers; it performs no I/O or semantic analysis.
 
-use crate::surface::KeywordSurface;
+use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{DefId, HirCasuArm, HirExpression, HirExpressionKind, HirPattern};
 use radix_lexer::{Symbol, TokenKind};
+use radix_semantic::TensorFamilyKind;
 
 impl super::FaberCodegen<'_> {
     /// Write `discerne` arms from lowered pattern data.
@@ -110,6 +111,25 @@ impl super::FaberCodegen<'_> {
                     writer.write(surface.contextual_keyword("sit"));
                     writer.write(" ");
                     self.write_binding_patterns(patterns, names, surface, writer);
+                }
+            }
+            HirPattern::Family {
+                family, binding, ..
+            } => {
+                let family = match family {
+                    radix_hir::HirPatternFamily::Record => {
+                        surface.type_surface(TypeBindingKind::Ratio)
+                    }
+                    radix_hir::HirPatternFamily::Tensor => surface
+                        .type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Tensor)),
+                };
+                writer.write(family);
+                if let Some((def_id, name)) = binding {
+                    writer.write(" ");
+                    writer.write(surface.keyword(TokenKind::Ut));
+                    writer.write(" ");
+                    let name = Self::resolved_binding_symbol(*def_id, *name, names);
+                    writer.write(&self.symbol_to_string(name));
                 }
             }
             HirPattern::TypeTest {

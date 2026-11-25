@@ -111,7 +111,7 @@ impl FunctionBuilder<'_> {
         if arms
             .iter()
             .flat_map(|arm| arm.patterns.iter())
-            .any(|pattern| matches!(pattern, HirPattern::TypeTest { .. }))
+            .any(|pattern| matches!(pattern, HirPattern::TypeTest { .. } | HirPattern::Family { .. }))
         {
             let [scrutinee] = scrutinees else {
                 self.errors.push(MirError::not_yet(
@@ -284,21 +284,30 @@ impl FunctionBuilder<'_> {
                 ));
                 return None;
             };
-            let HirPattern::TypeTest { ty, binding, .. } = pattern else {
-                if matches!(pattern, HirPattern::Wildcard | HirPattern::Binding(_, _)) {
-                    has_default = true;
-                    self.lower_type_test_arm_body(arm, destination.clone(), result_ty)?;
-                    reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), arm.span);
-                    break;
+            let (ty, binding) = match pattern {
+                HirPattern::TypeTest { ty, binding, .. } => (*ty, binding),
+                HirPattern::Family { resolved: Some(ty), binding, .. } => (*ty, binding),
+                HirPattern::Family { resolved: None, .. } => {
+                    self.errors
+                        .push(MirError::unsupported(arm.span, "unresolved family pattern before MIR lowering"));
+                    return None;
                 }
-                self.errors
-                    .push(MirError::unsupported(arm.span, "non-type-test pattern in type-test discerne"));
-                return None;
+                _ => {
+                    if matches!(pattern, HirPattern::Wildcard | HirPattern::Binding(_, _)) {
+                        has_default = true;
+                        self.lower_type_test_arm_body(arm, destination.clone(), result_ty)?;
+                        reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), arm.span);
+                        break;
+                    }
+                    self.errors
+                        .push(MirError::unsupported(arm.span, "non-type-test pattern in type-test discerne"));
+                    return None;
+                }
             };
 
             // Type equality makes this arm unconditional; probing dynamically would add
             // a spurious miss edge for a case already established by the static type.
-            if self.types.equals(*ty, scrutinee_ty) {
+            if self.types.equals(ty, scrutinee_ty) {
                 has_default = true;
                 if let Some((def_id, name)) = binding {
                     self.bind_type_test_family(*def_id, *name, &scrutinee_place, scrutinee_ty, arm.span);
@@ -309,7 +318,7 @@ impl FunctionBuilder<'_> {
             }
 
             let condition = self.runtime_call_value(
-                MirIntrinsic::TypeCheck(MirTypeCheckOp { positive: true, ty: MirType::semantic(*ty) }),
+                MirIntrinsic::TypeCheck(MirTypeCheckOp { positive: true, ty: MirType::semantic(ty) }),
                 vec![value.clone()],
                 bool_ty,
                 arm.span,
@@ -323,7 +332,7 @@ impl FunctionBuilder<'_> {
 
             self.switch_to(then_id);
             if let Some((def_id, name)) = binding {
-                self.bind_type_test_family(*def_id, *name, &scrutinee_place, *ty, arm.span);
+                self.bind_type_test_family(*def_id, *name, &scrutinee_place, ty, arm.span);
             }
             self.lower_type_test_arm_body(arm, destination.clone(), result_ty)?;
             reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), arm.span);

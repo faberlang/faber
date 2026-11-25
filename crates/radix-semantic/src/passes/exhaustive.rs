@@ -454,6 +454,9 @@ fn pattern_type_id(pattern: &HirPattern) -> Option<TypeId> {
             candidate: None,
             ..
         } => Some(*ty),
+        HirPattern::Family {
+            resolved: Some(ty), ..
+        } => Some(*ty),
         HirPattern::Alias(_, _, inner) => pattern_type_id(inner),
         _ => None,
     }
@@ -650,6 +653,7 @@ fn is_catchall_pattern(pattern: &HirPattern) -> bool {
         HirPattern::Or(alternatives) => alternatives.iter().any(is_catchall_pattern),
         HirPattern::Variant(_, _)
         | HirPattern::TypeTest { .. }
+        | HirPattern::Family { .. }
         | HirPattern::Literal(_)
         | HirPattern::NegatedLiteral(_) => false,
     }

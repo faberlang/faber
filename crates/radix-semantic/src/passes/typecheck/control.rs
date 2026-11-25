@@ -386,7 +386,7 @@ impl TypeChecker<'_> {
                 .enumerate()
             {
                 let narrowed =
-                    super::pattern::resolve_type_test_target(self, pattern, scrutinee_ty);
+                    super::pattern::resolve_type_test_target(self, pattern, scrutinee_ty, arm.span);
                 self.check_pattern(pattern, scrutinee_ty, arm.span);
                 if let (Some(narrowed), Some(HirExpressionKind::Path(def_id))) = (
                     narrowed,

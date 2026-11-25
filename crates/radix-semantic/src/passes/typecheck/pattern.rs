@@ -28,6 +28,8 @@ const ISSUE_PATTERN_TYPE_MISMATCH: &str = "pattern_type_mismatch";
 /// union's members, an enum's variants, or the one type of a non-union
 /// scrutinee.
 const ISSUE_DISCERNE_PATTERN_NOT_IN_CLOSED_SET: &str = "discerne_pattern_not_in_closed_set";
+/// A family pattern whose closed set contains multiple concrete members of that family.
+const ISSUE_DISCERNE_FAMILY_PATTERN_AMBIGUOUS: &str = "discerne_family_pattern_ambiguous";
 /// A variant pattern whose enum parent differs from the scrutinee's.
 const ISSUE_VARIANT_PATTERN_SCRUTINEE_MISMATCH: &str = "variant_pattern_scrutinee_mismatch";
 
@@ -48,10 +50,61 @@ pub fn resolve_type_test_target(
     checker: &mut TypeChecker<'_>,
     pattern: &mut HirPattern,
     expected: TypeId,
+    span: radix_lexer::Span,
 ) -> Option<TypeId> {
     if let HirPattern::Or(alternatives) = pattern {
         for alternative in alternatives {
-            resolve_type_test_target(checker, alternative, expected);
+            resolve_type_test_target(checker, alternative, expected, span);
+        }
+        return None;
+    }
+
+    if let HirPattern::Family {
+        family,
+        binding: _,
+        resolved,
+    } = pattern
+    {
+        let Some(members) = checker.union_members_of(expected) else {
+            let pattern = family_pattern_name(*family).to_owned();
+            let scrutinee = checker.format_type_for_diagnostic(expected);
+            checker.error_issue_with_args(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_DISCERNE_PATTERN_NOT_IN_CLOSED_SET,
+                span,
+                &[("pattern", pattern), ("scrutinee", scrutinee)],
+            );
+            return None;
+        };
+        let matching: Vec<_> = members
+            .into_iter()
+            .filter(|member| family_matches_type(checker.types, *member, *family))
+            .collect();
+        match matching.as_slice() {
+            [member] => {
+                *resolved = Some(*member);
+                return Some(*member);
+            }
+            [] => {
+                let pattern = family_pattern_name(*family).to_owned();
+                let scrutinee = checker.format_type_for_diagnostic(expected);
+                checker.error_issue_with_args(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_DISCERNE_PATTERN_NOT_IN_CLOSED_SET,
+                    span,
+                    &[("pattern", pattern), ("scrutinee", scrutinee)],
+                );
+            }
+            _ => {
+                let family_name = family_pattern_name(*family).to_owned();
+                let scrutinee = checker.format_type_for_diagnostic(expected);
+                checker.error_issue_with_args(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_DISCERNE_FAMILY_PATTERN_AMBIGUOUS,
+                    span,
+                    &[("family", family_name), ("scrutinee", scrutinee)],
+                );
+            }
         }
         return None;
     }
@@ -85,6 +138,24 @@ pub fn resolve_type_test_target(
     // the candidate so every emitter sees one settled HIR representation.
     *candidate = None;
     Some(named_ty)
+}
+
+fn family_pattern_name(family: HirPatternFamily) -> &'static str {
+    match family {
+        HirPatternFamily::Record => "record",
+        HirPatternFamily::Tensor => "tensor",
+    }
+}
+
+fn family_matches_type(types: &TypeTable, ty: TypeId, family: HirPatternFamily) -> bool {
+    match types.get(ty) {
+        Type::Record(_) => family == HirPatternFamily::Record,
+        Type::Tensor(_, _) => family == HirPatternFamily::Tensor,
+        Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Applied(inner, _) => {
+            family_matches_type(types, *inner, family)
+        }
+        _ => false,
+    }
 }
 
 impl TypeChecker<'_> {
@@ -171,6 +242,16 @@ impl TypeChecker<'_> {
                 self.insert_binding(*def_id, expected);
             }
             HirPattern::Or(alternatives) => self.check_or_pattern(alternatives, expected, span),
+            HirPattern::Family {
+                resolved: Some(target),
+                binding,
+                ..
+            } => {
+                if let Some((def_id, _name)) = binding {
+                    self.insert_binding(*def_id, *target);
+                }
+            }
+            HirPattern::Family { resolved: None, .. } => {}
             HirPattern::TypeTest { ty, binding, .. } => {
                 let target = self.resolve_inferred_type(*ty);
                 let constrained = self.constrain_type_pattern(
@@ -354,7 +435,7 @@ fn collect_or_pattern_bindings(
             bindings.push((*def_id, *name));
             collect_or_pattern_bindings(inner, bindings);
         }
-        HirPattern::TypeTest { binding, .. } => {
+        HirPattern::TypeTest { binding, .. } | HirPattern::Family { binding, .. } => {
             if let Some((def_id, name)) = binding {
                 bindings.push((*def_id, *name));
             }

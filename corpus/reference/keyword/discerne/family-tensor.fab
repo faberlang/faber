@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+term = "discerne family tensor"
+kind = "keyword"
+category = "branch"
+grammar = ["discerne_stmt", "pattern", "type_pattern"]
+summary = "A tensor family arm selects the single tensor member of a closed set."
+syntax = "case tensor as <binding> { ... }"
+
++++ faber
+fn rank_or_value(tensor<f32, [2]> ∪ int value) → int {
+    match value {
+        case tensor as t { return t.rank() }
+        case int { return value }
+    }
+}
+
+main {
+    let tf32[2] values ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    print rank_or_value(values)
+    print rank_or_value(5)
+}
+
++++ text stdout
+1
+5

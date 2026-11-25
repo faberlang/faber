@@ -751,7 +751,7 @@ pub fn walk_pattern<V: HirVisitor>(visitor: &mut V, pattern: &HirPattern) {
                 visitor.visit_pattern(alternative);
             }
         }
-        HirPattern::TypeTest { binding, .. } => {
+        HirPattern::TypeTest { binding, .. } | HirPattern::Family { binding, .. } => {
             if let Some((def_id, name)) = binding {
                 visitor.visit_def(*def_id, *name);
             }
@@ -1508,7 +1508,7 @@ pub fn walk_pattern_mut<V: HirVisitorMut>(visitor: &mut V, pattern: &mut HirPatt
                 visitor.visit_pattern_mut(alternative);
             }
         }
-        HirPattern::TypeTest { binding, .. } => {
+        HirPattern::TypeTest { binding, .. } | HirPattern::Family { binding, .. } => {
             if let Some((def_id, name)) = binding {
                 visitor.visit_def(*def_id, *name);
             }

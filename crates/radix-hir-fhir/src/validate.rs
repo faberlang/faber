@@ -874,7 +874,8 @@ fn collect_pattern_defs(pat: &radix_hir::HirPattern, registry: &mut FxHashSet<ra
                 collect_pattern_defs(pattern, registry);
             }
         }
-        radix_hir::HirPattern::TypeTest { binding, .. } => {
+        radix_hir::HirPattern::TypeTest { binding, .. }
+        | radix_hir::HirPattern::Family { binding, .. } => {
             if let Some((def_id, _)) = binding {
                 registry.insert(*def_id);
             }
@@ -2721,6 +2722,22 @@ pub(crate) fn validate_referential_integrity(
         pat: &radix_hir::HirPattern,
         checks: &IntegrityChecks<'_>,
     ) -> Result<(), HirArtifactError> {
+        fn family_pattern_type_matches(
+            types: &[radix_types::Type],
+            ty: radix_types::TypeId,
+            family: radix_hir::HirPatternFamily,
+        ) -> bool {
+            match &types[ty.0 as usize] {
+                radix_types::Type::Record(_) => family == radix_hir::HirPatternFamily::Record,
+                radix_types::Type::Tensor(_, _) => family == radix_hir::HirPatternFamily::Tensor,
+                radix_types::Type::Alias(_, inner)
+                | radix_types::Type::Ref(_, inner)
+                | radix_types::Type::Applied(inner, _) => {
+                    family_pattern_type_matches(types, *inner, family)
+                }
+                _ => false,
+            }
+        }
         match pat {
             radix_hir::HirPattern::Binding(def_id, sym) => {
                 checks.check_def(*def_id)?;
@@ -2757,6 +2774,29 @@ pub(crate) fn validate_referential_integrity(
                 if let Some(def_id) = candidate {
                     checks.check_variant_def(*def_id)?;
                     checks.check_def(*def_id)?;
+                }
+                if let Some((def_id, sym)) = binding {
+                    checks.check_def(*def_id)?;
+                    checks.check_symbol(*sym)?;
+                }
+            }
+            radix_hir::HirPattern::Family {
+                family,
+                resolved,
+                binding,
+            } => {
+                let Some(ty) = resolved else {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "family pattern",
+                        detail: "family pattern has no resolved closed-set member".to_owned(),
+                    });
+                };
+                checks.check_type(*ty)?;
+                if !family_pattern_type_matches(checks.types, *ty, *family) {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "family pattern",
+                        detail: "resolved type does not belong to the recorded family".to_owned(),
+                    });
                 }
                 if let Some((def_id, sym)) = binding {
                     checks.check_def(*def_id)?;

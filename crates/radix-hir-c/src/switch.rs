@@ -351,6 +351,7 @@ impl Emitter<'_> {
                 self.variant_pattern(subject, *def_id, parts, arm)
             }
             HirPattern::TypeTest { .. } => Err(not_yet("type-test pattern")),
+            HirPattern::Family { .. } => Err(not_yet("family pattern")),
         }
     }
 

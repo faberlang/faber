@@ -3277,6 +3277,10 @@ help = "Make the pattern's literal or type agree with the value being matched."
 message = "`match` discriminates a closed set; pattern type '{pattern}' is not a member of '{scrutinee}'"
 help = "Test numeric widths with `{est}`; test lengths and range membership in `{si}` conditions. Use `{discerne}` for union members, enum variants, or boolean and null literals."
 
+[diagnostics.SEM010.issues.discerne_family_pattern_ambiguous]
+message = "family pattern '{family}' matches several members of '{scrutinee}'"
+help = "Use a concrete type pattern to select one member of the closed set."
+
 [diagnostics.SEM010.issues.discerne_literal_arm_not_in_closed_set]
 message = "`{discerne}` discriminates a closed set; a literal arm tests a value of an open set"
 help = "test values with `{elige}`; `{discerne}` accepts only the members of a union, the variants of an enum, or the bool and absent literals"

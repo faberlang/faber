@@ -333,6 +333,7 @@ fn is_catchall_pattern(pattern: &radix_hir::HirPattern) -> bool {
         HirPattern::Or(alternatives) => alternatives.iter().any(is_catchall_pattern),
         HirPattern::Variant(_, _)
         | HirPattern::TypeTest { .. }
+        | HirPattern::Family { .. }
         | HirPattern::Literal(_)
         | HirPattern::NegatedLiteral(_) => false,
     }

@@ -25,7 +25,7 @@
 
 use super::Lowerer;
 use crate::{IndexExpr, Type};
-use radix_hir::{HirLiteral, HirPattern};
+use radix_hir::{HirLiteral, HirPattern, HirPatternFamily};
 use radix_lexer::Span;
 use radix_syntax::{
     AstMutability, Literal, PathPattern, Pattern, PatternBind, TypeExpr, TypeExprKind,
@@ -130,7 +130,7 @@ fn collect_pattern_bindings(
             bindings.push((*def_id, *name));
             collect_pattern_bindings(inner, bindings);
         }
-        HirPattern::TypeTest { binding, .. } => {
+        HirPattern::TypeTest { binding, .. } | HirPattern::Family { binding, .. } => {
             if let Some((def_id, name)) = binding {
                 bindings.push((*def_id, *name));
             }
@@ -174,7 +174,7 @@ fn rewrite_pattern_bindings_at(
             *index += 1;
             rewrite_pattern_bindings_at(inner, canonical, index);
         }
-        HirPattern::TypeTest { binding, .. } => {
+        HirPattern::TypeTest { binding, .. } | HirPattern::Family { binding, .. } => {
             if let Some((def_id, _)) = binding {
                 *def_id = canonical[*index].0;
                 *index += 1;
@@ -211,6 +211,18 @@ fn lower_type_pattern(
     bind: Option<&PatternBind>,
 ) -> HirPattern {
     lowerer.current_span = ty_expr.span;
+    if let TypeExprKind::Named(ident, params) = &ty_expr.kind
+        && params.is_empty()
+    {
+        let family = match lowerer.interner.resolve(ident.name) {
+            "ratio" => Some(HirPatternFamily::Record),
+            "tensor" => Some(HirPatternFamily::Tensor),
+            _ => None,
+        };
+        if let Some(family) = family {
+            return lower_family_pattern(lowerer, family, bind);
+        }
+    }
     let lowered_ty = lowerer.lower_type(ty_expr);
     let ty = normalize_pattern_width_hole(lowerer, lowered_ty);
     let candidate = match &ty_expr.kind {
@@ -260,6 +272,52 @@ fn lower_type_pattern(
         ty,
         candidate,
         binding,
+    }
+}
+
+/// Lower a bare family pattern without asking ordinary type lowering to instantiate it.
+fn lower_family_pattern(
+    lowerer: &mut Lowerer,
+    family: HirPatternFamily,
+    bind: Option<&PatternBind>,
+) -> HirPattern {
+    let binding = match bind {
+        None => None,
+        Some(PatternBind::Alias(alias)) => {
+            let def_id = lowerer.next_def_id();
+            lowerer.bind_local(alias.name, def_id);
+            Some((def_id, alias.name))
+        }
+        Some(PatternBind::Bindings {
+            mutability,
+            bindings,
+        }) => {
+            reject_mutable_pattern_binding(lowerer, *mutability);
+            let Some(field) = bindings.first() else {
+                lowerer.error("type_pattern_binding_required");
+                return HirPattern::Family {
+                    family,
+                    binding: None,
+                    resolved: None,
+                };
+            };
+            if bindings.len() > 1 {
+                lowerer.error("type_pattern_binding_arity");
+            }
+            let name = field.alias.as_ref().unwrap_or(&field.name);
+            if lowerer.interner.resolve(name.name) == "?" {
+                None
+            } else {
+                let def_id = lowerer.next_def_id();
+                lowerer.bind_local(name.name, def_id);
+                Some((def_id, name.name))
+            }
+        }
+    };
+    HirPattern::Family {
+        family,
+        binding,
+        resolved: None,
     }
 }
 

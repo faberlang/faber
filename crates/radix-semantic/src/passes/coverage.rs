@@ -230,6 +230,7 @@ fn is_catchall(pattern: &HirPattern) -> bool {
         HirPattern::Or(alternatives) => alternatives.iter().any(is_catchall),
         HirPattern::Variant(_, _)
         | HirPattern::TypeTest { .. }
+        | HirPattern::Family { .. }
         | HirPattern::Literal(_)
         | HirPattern::NegatedLiteral(_) => false,
     }
@@ -261,6 +262,13 @@ fn normalize(
             _ if column_ty.is_some_and(|column| types.equals(*ty, column)) => Head::Wild,
             _ => Head::TypeTest(*ty),
         },
+        HirPattern::Family {
+            resolved: Some(ty), ..
+        } => match column_ty {
+            Some(column) if types.equals(*ty, column) => Head::Wild,
+            _ => Head::TypeTest(*ty),
+        },
+        HirPattern::Family { resolved: None, .. } => return None,
         HirPattern::Literal(HirLiteral::Bool(value)) => Head::Bool(*value),
         HirPattern::Literal(HirLiteral::Nil) => Head::Nil,
         // A signed number literal is one value of an open space.

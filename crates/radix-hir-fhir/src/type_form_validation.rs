@@ -368,14 +368,16 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
 
     /// Type-test patterns share their enclosing expression's single pattern-type slot.
     fn visit_pattern(&mut self, pattern: &radix_hir::HirPattern) {
-        if let (Some(owner), radix_hir::HirPattern::TypeTest { ty, .. }) =
-            (self.current_expr, pattern)
-        {
+        let pattern_ty = match pattern {
+            radix_hir::HirPattern::TypeTest { ty, .. } => Some(*ty),
+            _ => None,
+        };
+        if let (Some(owner), Some(ty)) = (self.current_expr, pattern_ty) {
             register_type_site(
                 &mut self.sites,
                 radix_hir::HirOwnerRef::Hir(owner),
                 radix_hir::HirTypeSlot::PatternType,
-                *ty,
+                ty,
             );
         }
         radix_hir::visit::walk_pattern(self, pattern);

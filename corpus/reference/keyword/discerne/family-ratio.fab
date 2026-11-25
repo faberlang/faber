@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+term = "discerne family record"
+kind = "keyword"
+category = "branch"
+grammar = ["discerne_stmt", "pattern", "type_pattern"]
+summary = "A record family arm selects the single record member of a closed set."
+syntax = "case record as <binding> { ... }"
+
++++ faber
+fn read_x(record<x: int> ∪ int value) → int {
+    match value {
+        case record as r { return r.x }
+        case int { return value }
+    }
+}
+
+main {
+    let record<x: int> point ← record<x: int> { x = 7 }
+    print read_x(point)
+    print read_x(3)
+}
+
++++ text stdout
+7
+3

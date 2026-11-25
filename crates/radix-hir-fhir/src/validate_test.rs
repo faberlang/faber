@@ -1764,6 +1764,81 @@ fn authored_root_witness_mismatch_fails_closed() {
     ));
 }
 
+#[test]
+fn family_pattern_wire_variant_requires_schema_v78() {
+    assert!(
+        crate::artifact::SCHEMA_VERSION >= 78,
+        "family pattern HIR variants are part of the serialized unit schema from version 78"
+    );
+}
+
+#[test]
+fn family_pattern_before_type_test_does_not_claim_pattern_type_site() {
+    let mut artifact = stub_artifact();
+    let mut types = TypeTable::new();
+    let record_ty = types.record(std::iter::empty());
+    let authored_ty = types.primitive(Primitive::Numerus);
+    artifact.types = types.snapshot();
+    stub_function(&mut artifact).body = Some(HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(5),
+            kind: HirStatementKind::Expr(HirExpression {
+                id: HirId(1),
+                kind: HirExpressionKind::Discerne {
+                    scrutinees: vec![HirExpression {
+                        id: HirId(4),
+                        kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                        ty: None,
+                        span: Span::default(),
+                    }],
+                    arms: vec![
+                        radix_hir::HirCasuArm {
+                            patterns: vec![radix_hir::HirPattern::Family {
+                                family: radix_hir::HirPatternFamily::Record,
+                                binding: None,
+                                resolved: Some(record_ty),
+                            }],
+                            body: lit(2, 0),
+                            span: Span::default(),
+                        },
+                        radix_hir::HirCasuArm {
+                            patterns: vec![radix_hir::HirPattern::TypeTest {
+                                ty: authored_ty,
+                                candidate: None,
+                                binding: None,
+                            }],
+                            body: lit(3, 1),
+                            span: Span::default(),
+                        },
+                    ],
+                    exhaustive: false,
+                },
+                ty: None,
+                span: Span::default(),
+            }),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    ));
+    artifact.presentation.authored_types = vec![radix_hir::HirAuthoredTypeUse {
+        site: radix_hir::HirTypeSite {
+            owner: radix_hir::HirOwnerRef::Hir(HirId(1)),
+            slot: radix_hir::HirTypeSlot::PatternType,
+        },
+        form: radix_hir::HirTypeForm {
+            ty: authored_ty,
+            head: radix_hir::HirTypeFormHead::Semantic(TypeFormLevel::LONG),
+            args: Vec::new(),
+            label: None,
+        },
+    }];
+
+    let bytes = crate::encode(&artifact).expect("encode artifact");
+    crate::decode(&bytes)
+        .expect("the authored type-test owns PatternType even after an earlier family arm");
+}
+
 /// Shape obligations are validated through one shared table helper, so the
 /// unit's own table gets the same boundary/kind checks as nested provider
 /// tables: a call row carrying a function-boundary relation fails closed

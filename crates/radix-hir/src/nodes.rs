@@ -3130,6 +3130,15 @@ pub enum HirPattern {
         binding: Option<(DefId, Symbol)>,
     },
 
+    /// A family predicate (`ratio`/`record` or `tensor`) resolved against a closed scrutinee set.
+    /// `resolved` is populated only when exactly one member has that family; consumers must not
+    /// treat an unresolved family as a wildcard or infer a target from its spelling.
+    Family {
+        family: HirPatternFamily,
+        binding: Option<(DefId, Symbol)>,
+        resolved: Option<TypeId>,
+    },
+
     /// Alternatives for one subject pattern, written `casu A aut B`.
     ///
     /// Every alternative shares one binding environment; semantic checking
@@ -3145,6 +3154,15 @@ pub enum HirPattern {
     /// on the pattern. The payload is always `Int`, `Float`, or `FloatText`
     /// holding the non-negative magnitude.
     NegatedLiteral(HirLiteral),
+}
+
+/// Closed concrete type families that may be selected by a family pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HirPatternFamily {
+    /// Structural records (`ratio` in the canonical locale).
+    Record,
+    /// Dense tensors.
+    Tensor,
 }
 
 // ---------------------------------------------------------------------------

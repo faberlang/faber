@@ -895,9 +895,10 @@ pub struct FunctionProvenanceTableWire {
 /// imported authored device contracts with their body channels, closed scalar-f32 source proof
 /// contracts for imported ordinary callables, test-hook presentation facts alongside their
 /// hook-expanded semantic test bodies, word-origin division routes per binary site, affine
-/// range bounds, the renamed await HIR variants `Await` and `ReturnAwait`, and implied range-head
-/// presentation witnesses.
-pub const SCHEMA_VERSION: u32 = 77;
+/// range bounds, the renamed await HIR variants `Await` and `ReturnAwait`, implied range-head
+/// presentation witnesses, and family predicate HIR patterns (`Record`/`Tensor`, optional binding
+/// and resolved member).
+pub const SCHEMA_VERSION: u32 = 78;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

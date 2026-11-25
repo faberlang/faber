@@ -47,8 +47,8 @@ use radix_hir::{
     DefId, HirArrayElement, HirAvailability, HirBinOp, HirBlock, HirCape, HirCasuArm,
     HirConversioTarget, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
     HirLiteral, HirLocal, HirModule, HirObjectField, HirObjectKey, HirParam, HirParamMode,
-    HirPattern, HirPresentation, HirStatement, HirStatementKind, HirStruct, HirTypeForm,
-    HirTypeFormArg, HirTypeParam, NucleumRole,
+    HirPattern, HirPatternFamily, HirPresentation, HirStatement, HirStatementKind, HirStruct,
+    HirTypeForm, HirTypeFormArg, HirTypeParam, NucleumRole,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_target::Target;
@@ -274,6 +274,9 @@ mod discerne_closed_set_test;
 mod empty_dense_test;
 /// Validation of tensor broadcast-back axis calls before ordinary call checking.
 pub mod expanded_axis;
+#[cfg(test)]
+#[path = "family_pattern_test.rs"]
+mod family_pattern_test;
 #[cfg(test)]
 #[path = "kernel_coordinate_int_test.rs"]
 mod kernel_coordinate_int_test;
