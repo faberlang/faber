@@ -121,6 +121,7 @@ pub struct RecordLeafSchema {
 pub struct RecordProjection {
     root: DefId,
     leaves: Vec<RecordLeaf>,
+    schema: RecordLeafSchema,
 }
 
 impl RecordLeaf {
@@ -293,6 +294,7 @@ impl RecordLeafSchema {
         Ok(RecordProjection {
             root: self.root,
             leaves,
+            schema: self.clone(),
         })
     }
 
@@ -405,8 +407,81 @@ impl ProjectionError {
 }
 
 impl RecordProjection {
+    pub fn root(&self) -> DefId {
+        self.root
+    }
+
     pub fn leaves(&self) -> &[RecordLeaf] {
         &self.leaves
+    }
+
+    pub fn schema_leaves(&self) -> &[RecordLeaf] {
+        self.schema.leaves()
+    }
+
+    pub(crate) fn schema(&self) -> &RecordLeafSchema {
+        &self.schema
+    }
+
+    /// Build this projection's full structural gradient slot.
+    ///
+    /// # Errors
+    /// Refuses an invalid leaf classification or a projection from another schema.
+    pub fn gradient_type(&self, types: &mut TypeTable) -> Result<TypeId, ProjectionError> {
+        self.validate_schema()?;
+        self.schema.gradient_type(self, types)
+    }
+
+    /// Find this projection's full structural gradient type without extending the arena.
+    ///
+    /// The signature planner must have interned the slot already; `None` means that exact
+    /// record type is absent from `types`.
+    pub fn find_gradient_type(&self, types: &TypeTable) -> Result<Option<TypeId>, ProjectionError> {
+        self.validate_schema()?;
+        let mut leaves = Vec::with_capacity(self.schema.leaves.len());
+        for leaf in &self.schema.leaves {
+            let ty = match leaf.tensor {
+                Some(tensor) if leaf.is_floating(types)? => {
+                    if self
+                        .leaves
+                        .iter()
+                        .any(|selected| selected.key.path == leaf.key.path)
+                    {
+                        let Some(ty) =
+                            types.find_equal(&Type::Tensor(tensor.element, tensor.shape))
+                        else {
+                            return Ok(None);
+                        };
+                        ty
+                    } else {
+                        types.primitive(Primitive::Nihil)
+                    }
+                }
+                _ => leaf.ty,
+            };
+            leaves.push((leaf.key.path.clone(), ty));
+        }
+        Ok(find_record(types, &leaves, 0))
+    }
+
+    fn validate_schema(&self) -> Result<(), ProjectionError> {
+        if self.schema.root != self.root
+            || self.leaves.iter().any(|selected| {
+                !self
+                    .schema
+                    .leaves
+                    .iter()
+                    .any(|leaf| leaf.key == selected.key)
+            })
+        {
+            return Err(ProjectionError::ExtraLeaf {
+                path: self
+                    .leaves
+                    .first()
+                    .map_or_else(Vec::new, |leaf| leaf.key.path.clone()),
+            });
+        }
+        Ok(())
     }
 
     /// Build a structural record retaining selected elements and symbolic shape handles.
@@ -537,6 +612,26 @@ impl RecordProjection {
         }
         Ok(build_record(types, &leaves, 0))
     }
+}
+
+fn find_record(types: &TypeTable, leaves: &[(FieldPath, TypeId)], depth: usize) -> Option<TypeId> {
+    let mut fields = Vec::new();
+    let mut start = 0;
+    while start < leaves.len() {
+        let label = leaves[start].0.get(depth).copied()?;
+        let mut end = start + 1;
+        while end < leaves.len() && leaves[end].0[depth] == label {
+            end += 1;
+        }
+        let ty = if leaves[start].0.len() == depth + 1 {
+            leaves[start].1
+        } else {
+            find_record(types, &leaves[start..end], depth + 1)?
+        };
+        fields.push((label, ty));
+        start = end;
+    }
+    types.find_equal(&Type::Record(fields.into_iter().collect()))
 }
 
 fn build_record(types: &mut TypeTable, leaves: &[(FieldPath, TypeId)], depth: usize) -> TypeId {

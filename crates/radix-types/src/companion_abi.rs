@@ -165,6 +165,27 @@ pub fn gradient_slot_with_selection(
     plan_gradient_slot(ty, Some(paths), types, interner)
 }
 
+/// Classify a record slot from the explicit projection that selected its leaves.
+///
+/// This AIR-facing form needs no interner because the projection retains the schema from
+/// which it was selected. The projection must be built from this parameter's record type.
+pub fn gradient_slot_for_projection(
+    ty: TypeId,
+    selection: &RecordProjection,
+    types: &TypeTable,
+) -> Result<Option<GradientSlot>, ProjectionError> {
+    let (_, payload) = types.peel_access_marker(ty);
+    if !matches!(types.get(payload), Type::Record(_)) {
+        return Ok(None);
+    }
+    let schema = selection.schema();
+    let plan = gradient_plan(schema, selection, types)?;
+    let Some(gradient) = selection.find_gradient_type(types)? else {
+        return Ok(None);
+    };
+    Ok(Some(GradientSlot::Record { gradient, plan }))
+}
+
 fn plan_gradient_slot(
     ty: TypeId,
     selection: Option<&[FieldPath]>,
