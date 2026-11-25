@@ -486,6 +486,18 @@ locale pack.
   in archived sources or stale docs, say so and verify live support first.
   Do not mistake checker refusals for runner gaps: string `≈` is rejected during checking (`SEM011 numeric_value_equality_operands_required`), and an untyped `[]` is rejected during checking (`SEM016 inferred_constructor_no_expected_type`).
 
+## Generic Parameters
+
+Generic parameters follow the declaration name in `<>`, with type parameters before `size`
+parameters: `fn f<T, size N>(...)` (la `functio f<T, magnitudo N>(...)`). A float-constrained
+parameter puts the selected locale's float type word before its name: `fn keep<float F>(F value) → F`
+(la `functio keep<fractus F>(F value) → F`). That type word claims the marker slot only when a
+name follows, so `<float>` by itself is an ordinary type parameter named `float`. Float parameters
+may have a type default (`<float F = f32>`), but do not take `implet` bounds. Defaults must trail:
+once a parameter has a default, every later parameter must have one. See
+[`references/grammar.md`](references/grammar.md#functions) and
+`corpus/reference/concept/float-param/float-param.fab`.
+
 Operator table, precedence, tensor glyphs, and the error-conversion seam law
 (`@ conversion`) live in `references/operators.md`.
 

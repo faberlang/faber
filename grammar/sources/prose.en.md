@@ -355,7 +355,7 @@ anywhere else (`x ← insere "p"`, a call argument, a `redde` value) it is `SEM0
 
 ### Functions
 
-- Generic parameter lists put type parameters first and `magnitudo` (en `size`) parameters after them (`<T, U, magnitudo N>`); a type parameter after a size parameter is `type_param_after_magnitudo`. Once one parameter has a default (`= numerus`, `magnitudo N = 3`), every later parameter needs one (`generic_default_not_trailing`).
+- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `fractus F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Float parameters allow type defaults (`= f32`), not `implet` bounds. Defaults must trail (`generic_default_not_trailing`).
 - The `exitus` function modifier takes an identifier or a non-negative integer literal; the entry-point `exitus` (below) takes an expression.
 
 ### Closures

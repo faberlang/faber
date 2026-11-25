@@ -390,6 +390,9 @@ pub struct TypeParam {
     pub kind: GenericParamKind,
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Source span of the float type marker (`fractus` / locale spelling), when authored.
+    /// The marker constrains this otherwise ordinary type parameter to float witnesses.
+    pub float_marker: Option<Span>,
     /// Declared `=` default, or `None` when omitted. Parser construction matches
     /// its variant to the declared generic sort, so consumers need not infer
     /// whether the default is a type or an index from the payload's shape.

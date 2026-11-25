@@ -668,6 +668,7 @@ fn walk_func_decl_walks_type_params() {
     decl.type_params = vec![TypeParam {
         kind: GenericParamKind::Typus,
         name: test_ident(20),
+        float_marker: None,
         default: Some(GenericParamDefault::Typus(Box::new(named_type(21)))),
         bounds: vec![ContractRefExpr {
             name: test_ident(22),

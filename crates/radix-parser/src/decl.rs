@@ -4643,14 +4643,21 @@ impl Parser {
         let mut seen_default = false;
         loop {
             let start = self.current_span();
-            let (kind, name) = if self.eat_keyword_ident(TokenKind::Magnitudo) {
+            let (kind, name, float_marker) = if self.eat_keyword_ident(TokenKind::Magnitudo) {
                 seen_magnitudo = true;
-                (GenericParamKind::Magnitudo, self.parse_ident()?)
+                (GenericParamKind::Magnitudo, self.parse_ident()?, None)
+            } else if self.starts_float_type_param() {
+                if seen_magnitudo {
+                    return Err(self.type_param_after_magnitudo_error());
+                }
+                let marker = self.current_span();
+                self.advance();
+                (GenericParamKind::Typus, self.parse_ident()?, Some(marker))
             } else {
                 if seen_magnitudo {
                     return Err(self.type_param_after_magnitudo_error());
                 }
-                (GenericParamKind::Typus, self.parse_ident()?)
+                (GenericParamKind::Typus, self.parse_ident()?, None)
             };
 
             // A type parameter may name contracts its witnesses must
@@ -4658,7 +4665,10 @@ impl Parser {
             // several bounds join with `∩` only. Size parameters take no
             // bound; `implet` after one fails at the separator below.
             let mut bounds = Vec::new();
-            if kind == GenericParamKind::Typus && self.eat_keyword_ident(TokenKind::Implet) {
+            if kind == GenericParamKind::Typus
+                && float_marker.is_none()
+                && self.eat_keyword_ident(TokenKind::Implet)
+            {
                 loop {
                     bounds.push(self.parse_contract_ref()?);
                     if !self.eat(&TokenKind::Cap) {
@@ -4686,6 +4696,7 @@ impl Parser {
             params.push(TypeParam {
                 kind,
                 name,
+                float_marker,
                 default,
                 bounds,
                 span,
@@ -4814,6 +4825,19 @@ impl Parser {
             .with_arg("sort", Self::generic_default_sort(kind))
             .with_arg("parameter", self.interner.resolve(name.name).to_owned())
             .with_arg("expected", Self::generic_default_expectation(kind))
+    }
+
+    /// Whether an active locale's float type spelling claims a marker before a parameter name.
+    /// A lone type spelling remains an ordinary parameter name (`<float>` in English).
+    fn starts_float_type_param(&self) -> bool {
+        let TokenKind::Ident(symbol) = self.peek().kind else {
+            return false;
+        };
+        let spelling = self.interner.resolve(symbol);
+        self.reader_type_latin_keys
+            .get(spelling)
+            .is_some_and(|key| key == "fractus")
+            && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
     }
 
     /// Diagnose a type parameter after the list has entered its size-parameter suffix.

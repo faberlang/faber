@@ -1,0 +1,156 @@
+//! Source-to-HIR-to-Faber emission preserves float generic parameters in both reader locales.
+
+use crate::FaberCodegen;
+use crate::surface::{KeywordSurface, TypeBindingKind};
+use radix_hir::HirItemKind;
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
+use radix_parser::{ParseResult, parse};
+use radix_semantic::PassConfig;
+use radix_syntax::{GenericParamKind, StmtKind};
+use radix_types::Primitive;
+
+struct FloatParamLocale {
+    english: bool,
+}
+
+impl FloatParamLocale {
+    fn float_spelling(&self) -> &'static str {
+        if self.english { "float" } else { "fractus" }
+    }
+
+    fn reader_id(&self) -> &'static str {
+        if self.english { "en" } else { "la" }
+    }
+}
+
+impl KeywordPack for FloatParamLocale {
+    fn pack_id(&self) -> &'static str {
+        self.reader_id()
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        if !self.english {
+            return None;
+        }
+        match text {
+            "fn" => Some("functio"),
+            "return" => Some("redde"),
+            _ => None,
+        }
+    }
+
+    fn type_latin_key(&self, text: &str) -> Option<&str> {
+        (text == self.float_spelling()).then_some("fractus")
+    }
+
+    fn type_surfaces(&self) -> Vec<(String, String)> {
+        vec![("fractus".to_owned(), self.float_spelling().to_owned())]
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+impl KeywordSurface for FloatParamLocale {
+    fn keyword(&self, kind: TokenKind) -> &str {
+        match (self.english, kind) {
+            (true, TokenKind::Functio) => "fn",
+            (true, TokenKind::Redde) => "return",
+            (false, TokenKind::Functio) => "functio",
+            (false, TokenKind::Redde) => "redde",
+            _ => "keyword",
+        }
+    }
+
+    fn contextual_keyword(&self, latin_key: &'static str) -> &str {
+        if self.english {
+            match latin_key {
+                "functio" => "fn",
+                "redde" => "return",
+                _ => latin_key,
+            }
+        } else {
+            latin_key
+        }
+    }
+
+    fn type_surface(&self, kind: TypeBindingKind) -> &str {
+        match kind {
+            TypeBindingKind::Primitive(Primitive::Fractus) => self.float_spelling(),
+            _ => "type",
+        }
+    }
+}
+
+fn parse_source(source: &str, locale: &FloatParamLocale) -> ParseResult {
+    parse(lex_with_locale_pack(source, locale))
+}
+
+fn reemit_roundtrip(source: &str, locale: FloatParamLocale) {
+    let mut parsed = parse_source(source, &locale);
+    assert!(parsed.success(), "source parse errors: {:?}", parsed.errors);
+    let program = parsed.program.take().expect("parsed program");
+    let mut interner = parsed.interner;
+    let analysis = radix_semantic::analyze(&program, &PassConfig::base(), &mut interner);
+    assert!(
+        analysis.success(),
+        "analysis diagnostics: {:?}",
+        analysis.diagnostics
+    );
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let HirItemKind::Function(function) = &hir.items[0].kind else {
+        panic!("expected function HIR item");
+    };
+    assert_eq!(function.type_params[0].kind, GenericParamKind::Typus);
+    assert_eq!(
+        function.type_params[0].constraint,
+        radix_hir::HirTypeParamConstraint::Float
+    );
+
+    let output = FaberCodegen::new(&analysis.types, &interner)
+        .generate(hir, &analysis.presentation, &locale)
+        .expect("float-constrained source re-emits")
+        .code;
+    assert!(
+        output.contains(if locale.english {
+            "<float F>"
+        } else {
+            "<fractus F>"
+        }),
+        "re-emitted source lost the float marker:\n{output}"
+    );
+
+    let reparsed = parse_source(&output, &locale);
+    assert!(
+        reparsed.success(),
+        "re-emitted parse errors: {:?}\nsource:\n{output}",
+        reparsed.errors
+    );
+    let Some(StmtKind::Func(function)) = reparsed
+        .program
+        .as_ref()
+        .and_then(|program| program.statements.first())
+        .map(|statement| &statement.kind)
+    else {
+        panic!("expected re-emitted function AST");
+    };
+    assert_eq!(function.type_params[0].kind, GenericParamKind::Typus);
+    assert!(function.type_params[0].float_marker.is_some());
+}
+
+#[test]
+fn source_float_param_round_trips_through_faber_emitter_in_both_locales() {
+    reemit_roundtrip(
+        "fn passthrough<float F>(F value) → F { return value }",
+        FloatParamLocale { english: true },
+    );
+    reemit_roundtrip(
+        "functio passthrough<fractus F>(F value) → F { redde value }",
+        FloatParamLocale { english: false },
+    );
+}

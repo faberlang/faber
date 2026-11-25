@@ -1,0 +1,26 @@
++++ toml
+term = "float-param"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "float_param", "generic_type_default", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = true
+summary = "A float-constrained generic type parameter stays opaque while accepting f32 and f64 witnesses."
+syntax = "fn identity<float F>(F value) → F — the locale's float type word constrains F"
+related = ["generic", "generic-defaults"]
+locale = "en"
+
++++ faber
+fn identity<float F>(F value) → F {
+    return value
+}
+
+main {
+    let f32 narrow ← 1.5
+    let f64 wide ← 2.5
+    print identity(narrow)
+    print identity(wide)
+}
+
++++ text stdout
+1.5
+2.5

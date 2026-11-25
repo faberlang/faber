@@ -167,13 +167,13 @@ impl Lowerer<'_> {
 
     // PARAMETER AND MODIFIER SCOPE
 
-    /// Allocate a generic row with unconstrained parameters and lowered optional defaults.
+    /// Allocate a generic row with float-marker constraints and lowered optional defaults.
     ///
-    /// Does not push the row into scope or resolve its bounds. Callers do that afterward, so
+    /// Does not push the row into scope or resolve contract bounds. Callers do that afterward, so
     /// default types lower in the scope that was already active. Sibling parameters in this
     /// newly allocated row are not yet visible to those defaults. Missing defaults stay `None`;
-    /// the parser, not this helper, enforces the default's type-versus-size variant. Even a
-    /// recovered default type leaves its parameter unconstrained until bounds are applied.
+    /// the parser, not this helper, enforces the default's type-versus-size variant. A recovered
+    /// default type does not alter the float constraint recorded by its source marker.
     fn lower_type_params(&mut self, params: &[TypeParam]) -> Vec<HirTypeParam> {
         params
             .iter()
@@ -182,7 +182,11 @@ impl Lowerer<'_> {
                 kind: param.kind,
                 name: param.name.name,
                 span: param.span,
-                constraint: HirTypeParamConstraint::Any,
+                constraint: if param.float_marker.is_some() {
+                    HirTypeParamConstraint::Float
+                } else {
+                    HirTypeParamConstraint::Any
+                },
                 // The parser guarantees the default variant matches the
                 // declared sort, so lowering maps the payload without
                 // re-checking the pairing.

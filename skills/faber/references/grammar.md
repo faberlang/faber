@@ -185,6 +185,10 @@ Parameter and field markers:
 - `coalesce` (la `vel`) — default expression on a declaration slot
 - generic parameters live in `<>` after the name: `fn f<T, size N>( … )`, type parameters first,
   `size` (la `magnitudo`) size parameters after them; there is no `prae typus` parameter form
+- a float-constrained type parameter takes the locale's float type word before its name:
+  `fn keep<float F>(F value) → F` (la `functio keep<fractus F>(F value) → F`); `float`/`fractus`
+  is claimed as a marker only when followed by a parameter name, so `<float>` remains an ordinary
+  type parameter named `float`. It may take a type default (`<float F = f32>`), but no `implet` bound.
 - explicit generic arguments at a call echo the kind the signature declares: an explicit size
   carries the `size` marker (la `magnitudo`), `mk<int, size 4>(xs)` for `fn mk<T, size N>`,
   `tensor.construct<int, size [4]>(xs)` for a whole shape (`size [2, 3]`, naturals only), and
