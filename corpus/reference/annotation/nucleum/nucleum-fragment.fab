@@ -26,8 +26,8 @@ locale = "la"
 #     checks and runs on the host lane
 #
 # Common mistakes:
-#   • writing `@ fragment` alone — the bare fragment name stays the graphics
-#     statement annotation, not the nucleum modifier
+#   • writing `@ fragment` without a user contract — it is an unknown annotation,
+#     not the nucleum modifier or a built-in graphics stage
 #   • expecting the marked function to be called from a host `incipit`
 #
 # See also: nucleum, annotation-sugar

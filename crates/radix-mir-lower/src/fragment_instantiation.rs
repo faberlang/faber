@@ -11,8 +11,8 @@
 //!
 //! Kernel-to-kernel and supported device-helper calls receive signature, shape, layout, mode,
 //! target-type, return, and effect checks. The current context matrix still rejects a fragment
-//! calling a kernel-role function, device code calling host/graphics functions, and host or
-//! graphics code calling a device fragment. Host calls to kernels remain launch boundaries.
+//! calling a kernel-role function, device code calling host or manifest-bound stage functions,
+//! and host or stage-bound code calling a device fragment. Host calls to kernels remain launch boundaries.
 //! A compute stage or absent source definition alone does not establish device identity.
 //!
 //! This is an additional pre-composition check, not a replacement for general MIR validation.
@@ -95,8 +95,8 @@ fn nucleum_fragment_context_message(reason: &str, args: &[DiagnosticArg]) -> Str
     match (caller, reason) {
         (_, "entry_callee") => "@ nucleum fragment cannot call an @ nucleum entry",
         (_, "nested_dispatch") => "@ nucleum cannot call another @ nucleum entry",
-        (Some("entry"), "graphics_stage") => "@ nucleum cannot call a graphics @ fragment or @ vertex",
-        (_, "graphics_stage") => "@ nucleum fragment cannot call a graphics @ fragment or @ vertex",
+        (Some("entry"), "graphics_stage") => "@ nucleum cannot call a manifest-bound vertex or fragment stage",
+        (_, "graphics_stage") => "@ nucleum fragment cannot call a manifest-bound vertex or fragment stage",
         (Some("host"), "host_callable") => "host code cannot call an @ nucleum fragment",
         (Some("entry"), "host_callable") => "@ nucleum cannot call a host function or other non-device-safe callable",
         (_, "host_callable") => "@ nucleum fragment cannot call a host function or other non-device-safe callable",
@@ -144,21 +144,21 @@ fn nucleum_fragment_type_message(reason: &str, args: &[DiagnosticArg]) -> Option
 enum RoleKind {
     /// A source kernel or inferred kernel entry/helper, including private compute helpers.
     Entry,
-    /// A source fragment or inferred fragment-role helper, not a graphics fragment stage.
+    /// A source fragment or inferred fragment-role helper, not a stage-bound graphics entry.
     Fragment,
     /// A source-less synthetic kernel closure: device-side for call checking
     /// (kernel callers and fragments compose it; host callers launch it),
     /// never a launch entry. Classified only through the explicit metadata
     /// carrier — never from `source: None`, a name, or the compute stage.
     SyntheticKernel,
-    /// A vertex or graphics-fragment stage without a stronger source/metadata role.
+    /// A manifest-bound vertex or fragment stage without a stronger source/metadata role.
     Graphics,
     /// No proven device identity; a compute stage alone still lands here.
     Ordinary,
 }
 
 impl RoleKind {
-    /// Stable diagnostic label; graphics stages share the host-side label for call checking.
+    /// Stable diagnostic label; stage-bound functions share the host-side label for call checking.
     fn caller_arg(self) -> &'static str {
         match self {
             Self::Entry => "entry",
@@ -180,9 +180,9 @@ impl RoleKind {
 /// it never creates a missing specialization.
 ///
 /// Kernel and synthetic-kernel callers may call any device role. Fragment callers may call
-/// fragments or synthetic closures, but not kernel-role functions. Host/graphics callers may
+/// fragments or synthetic closures, but not kernel-role functions. Host/stage callers may
 /// launch kernels or synthetic closures without signature checks here, but cannot call
-/// fragments. Device callers cannot call host/graphics functions or indirect targets.
+/// fragments. Device callers cannot call host/stage functions or indirect targets.
 ///
 /// `summaries` optionally adds the semantic device-effect allowlist check. `None`, an absent
 /// source definition, or a missing summary row skips that additional check, but signature flags

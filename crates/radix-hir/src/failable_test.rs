@@ -44,8 +44,6 @@ fn func(
         is_generator: false,
         is_kernel: false,
         nucleum_fragment: false,
-        is_vertex: false,
-        is_fragment: false,
         posture: CallablePosture::SyncFinite,
         is_async: false,
         test: None,

@@ -783,7 +783,7 @@ pub struct InterfaceTensorEdgePolicyRequirement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceDeviceContract {
     /// `@ nucleum` compute role or `@ nucleum fragment` composition role.
-    /// Graphics `@ fragment` is a different annotation and never appears here.
+    /// Manifest-bound graphics stages use a separate target contract.
     pub role: InterfaceDeviceRole,
     /// Launch-surface visibility from `@ publica`/`@ public`.
     /// Only a public `Kernel` is an entry candidate; a `Fragment` remains a composition helper.

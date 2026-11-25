@@ -1,4 +1,4 @@
-//! Resolve caller-supplied route maps for WGSL graphics emission.
+//! Resolve caller-supplied route maps for WGSL target-bound stage emission.
 //!
 //! `Config` carries already loaded maps; this module reads no manifest and performs no I/O.
 //! Routes use the original import specifier and exported name, not a consumer's namespace alias.
@@ -7,9 +7,8 @@
 //! namespace. The resulting call/type/stage tables stay local to that analyzed/lowered program.
 //! The carrier exists independently of backend features; resolution helpers require `mir-wgsl`.
 //!
-//! The driver selects manifest-bound stages before its built-in graphics or compute routes.
-//! Function and type maps serve the built-in graphics route; annotation maps select the separate
-//! typed-parameter stage route. Filling one map does not imply that every route consumes it.
+//! The driver selects manifest-bound stages before falling through to compute emission.
+//! Function, type, and annotation maps are consumed by that typed-parameter stage route.
 //!
 //! Unmatched routes are ignored here rather than inventing bindings. A missing function binding
 //! can therefore become a later emitter refusal. Function/type spellings are opaque; this layer

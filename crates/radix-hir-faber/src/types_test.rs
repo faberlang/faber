@@ -417,8 +417,6 @@ fn closure_params_preserve_sponte_and_defaults() {
         is_generator: false,
         is_kernel: false,
         nucleum_fragment: false,
-        is_vertex: false,
-        is_fragment: false,
         test: None,
     };
 

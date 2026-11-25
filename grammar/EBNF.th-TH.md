@@ -1596,8 +1596,9 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `ผ่อนปรน`, `ไม่ปลอดภัย`
 or `ส่วนย่อย` (en `relaxed`, `unsafe`, `ส่วนย่อย`); omission selects the default
 tier. For example, `เคอร์เนล helper<T>(T value) ส่วนย่อย → T { คืน value }` is a
-composition helper, not a dispatch entry and not the graphics `@ ส่วนย่อย`
-stage. A fragment takes the tier of the entry that composes it; it does not
+composition helper, not a dispatch entry. A standalone `@ ส่วนย่อย` is an
+unknown annotation unless a user contract declares and binds it. A fragment
+takes the tier of the entry that composes it; it does not
 also declare a tier.
 
 The head reuses the existing `เคอร์เนล` keyword identity in every reader locale.
@@ -1646,8 +1647,9 @@ divide-by-zero refusal remains.
 
 The accepted legacy `@ เคอร์เนล ส่วนย่อย` is a modifier on the `เคอร์เนล`
 annotation (sugar or braced `ส่วนย่อย = จริง` / `เท็จ`), not a fused
-annotation name and not the graphics `@ ส่วนย่อย` stage. Standalone
-`@ ส่วนย่อย` is unchanged. Legacy tier annotations are `@ เคอร์เนล ผ่อนปรน` and
+annotation name. A standalone `@ ส่วนย่อย` is an unknown annotation without
+a user contract; graphics stages use manifest-bound annotation contracts.
+Legacy tier annotations are `@ เคอร์เนล ผ่อนปรน` and
 `@ เคอร์เนล ไม่ปลอดภัย` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
 form carries `ส่วนย่อย` alone.
 

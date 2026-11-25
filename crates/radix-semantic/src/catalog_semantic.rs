@@ -1139,8 +1139,8 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
 
 /// Explain an invalid fragment call context from optional `caller` and `reason` facts.
 ///
-/// Known reasons distinguish entry dispatch, graphics stages, and host calls. `caller` refines
-/// graphics-stage and host-call advice; an absent or unrecognized caller uses those reasons'
+/// Known reasons distinguish entry dispatch and host calls. `caller` refines
+/// host-call advice; an absent or unrecognized caller uses those reasons'
 /// fragment-body defaults. An absent or unrecognized `reason` selects the generic fragment-only
 /// calling recommendation. All paths return text, even with no facts.
 fn nucleum_fragment_context_help(args: &[DiagnosticArg]) -> String {
@@ -1152,10 +1152,6 @@ fn nucleum_fragment_context_help(args: &[DiagnosticArg]) -> String {
             (_, Some("nested_dispatch")) => {
                 "compose an @ nucleum fragment into the entry instead of dispatching another entry"
             }
-            (Some("entry"), Some("graphics_stage")) => {
-                "keep graphics @ fragment / @ vertex stages out of nucleus entries"
-            }
-            (_, Some("graphics_stage")) => "keep graphics @ fragment / @ vertex stages out of nucleus fragment bodies",
             (Some("host"), Some("host_callable")) => {
                 "call an @ nucleum fragment only from an @ nucleum entry or another fragment"
             }

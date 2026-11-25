@@ -1596,8 +1596,9 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `مسترخ`, `غير_آمن`
 or `جزء` (en `relaxed`, `unsafe`, `جزء`); omission selects the default
 tier. For example, `نواة helper<T>(T value) جزء → T { أعد value }` is a
-composition helper, not a dispatch entry and not the graphics `@ جزء`
-stage. A fragment takes the tier of the entry that composes it; it does not
+composition helper, not a dispatch entry. A standalone `@ جزء` is an
+unknown annotation unless a user contract declares and binds it. A fragment
+takes the tier of the entry that composes it; it does not
 also declare a tier.
 
 The head reuses the existing `نواة` keyword identity in every reader locale.
@@ -1646,8 +1647,9 @@ divide-by-zero refusal remains.
 
 The accepted legacy `@ نواة جزء` is a modifier on the `نواة`
 annotation (sugar or braced `جزء = صواب` / `خطأ`), not a fused
-annotation name and not the graphics `@ جزء` stage. Standalone
-`@ جزء` is unchanged. Legacy tier annotations are `@ نواة مسترخ` and
+annotation name. A standalone `@ جزء` is an unknown annotation without
+a user contract; graphics stages use manifest-bound annotation contracts.
+Legacy tier annotations are `@ نواة مسترخ` and
 `@ نواة غير_آمن` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
 form carries `جزء` alone.
 

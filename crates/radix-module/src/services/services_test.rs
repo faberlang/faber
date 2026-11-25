@@ -11,7 +11,6 @@ use crate::services::{
     discoverable_targets, target_capabilities, target_capabilities_for_surface, target_extension, target_leaves,
     target_name, verify_source,
 };
-use std::path::PathBuf;
 
 fn temp_fab(label: &str, content: &str) -> (tempfile::TempDir, String) {
     let dir = crate::test_support::test_temp_dir(&format!("main-{label}"));
@@ -47,32 +46,23 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
     .expect("pack should validate")
 }
 
-/// Path to the triga-free shader-contract source fixture (U4).
-fn shader_contract_source_fixture_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/fixtures/shader-contract-source-facts.fab")
-}
-
-/// Compile the triga-free shader-contract fixture through the CLI WGSL path.
-///
-/// The driver ingests the fixture's `@ shader_contract "vertex_layout"`
-/// contract calls by resolved identity (U2) and emits the generic source
-/// vertex entry — no `triga:` imports, no live-sibling checkout resolution.
-fn compile_shader_contract_source_fixture() -> crate::CompileResult {
-    compile_cli_path(&shader_contract_source_fixture_path(), false, crate::codegen::Target::MirWgsl)
-}
-
 #[cfg(feature = "mir-wgsl")]
-fn wgsl_output_reflection(result: crate::CompileResult) -> (String, crate::mir::MirGpuReflection) {
-    let output = result.output.expect("wgsl output");
-    let crate::Output::WgslText(wgsl_output) = &output else {
-        panic!("expected WGSL output");
-    };
-    let reflection = wgsl_output
-        .reflection
-        .as_ref()
-        .expect("WGSL reflection")
-        .clone();
-    (wgsl_output.code.clone(), reflection)
+fn analyze_shader_contract_source_fixture() -> crate::driver::AnalyzedModule {
+    let source = include_str!("../fixtures/shader-contract-source-facts.fab");
+    let peeled = crate::driver::peel_raw_source("shader-contract-source-facts.fab", source)
+        .expect("shader-contract fixture peels");
+    let session = crate::driver::Session::new(
+        crate::driver::Config::default()
+            .with_latin_locale()
+            .with_target(crate::codegen::Target::MirWgsl),
+    );
+    crate::driver::analyze_source(
+        &session,
+        "shader-contract-source-facts.fab",
+        peeled.body,
+        AnalyzeRequest::default(),
+    )
+    .expect("shader-contract facts analyze")
 }
 
 const OMNIA_EXEMPLUM: &str = include_str!(concat!(
@@ -1312,33 +1302,6 @@ fn emit_reflection_json_serializes_metal_target_contract() {
     );
 }
 
-fn naga_available() -> bool {
-    std::process::Command::new("naga")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
-fn validate_wgsl_with_naga(source: &str, fixture_name: &str) {
-    if !naga_available() {
-        eprintln!("naga not found on PATH; skipping {fixture_name} WGSL validation");
-        return;
-    }
-    let dir = crate::test_support::test_temp_dir(&format!("tool-wgsl-naga-{fixture_name}"));
-    let path = dir.path().join(format!("{fixture_name}.wgsl"));
-    std::fs::write(&path, source).expect("write temp wgsl");
-    let validate = std::process::Command::new("naga")
-        .arg(&path)
-        .output()
-        .expect("run naga; install with `cargo install naga-cli --version 30.0.0`");
-    assert!(
-        validate.status.success(),
-        "naga rejected {fixture_name} WGSL\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&validate.stdout),
-        String::from_utf8_lossy(&validate.stderr)
-    );
-}
-
 #[cfg(feature = "mir-wgsl")]
 #[test]
 fn emit_reflection_json_serializes_vertex_input_layout_fact() {
@@ -1382,314 +1345,33 @@ fn emit_reflection_json_serializes_vertex_input_layout_fact() {
 
 #[cfg(feature = "mir-wgsl")]
 #[test]
-fn shader_contract_source_vertex_entry_emits_wgsl_contract() {
-    let result = compile_shader_contract_source_fixture();
-    assert!(result.success(), "{:?}", result.diagnostics);
-    let (wgsl, reflection) = wgsl_output_reflection(result);
-    let vertex = &reflection.kernels[0];
-
-    assert_eq!(vertex.shader_stage, crate::mir::MirKernelShaderStage::Vertex);
-    assert_eq!(vertex.entry_name, "shader_plane_vertex");
-    assert_eq!(vertex.vertex_inputs.len(), 3);
-    assert!(wgsl.contains("@vertex"));
-    assert!(wgsl.contains("fn shader_plane_vertex(input: ShaderPlaneVertexInput) -> ShaderPlaneVertexOutput"));
-    assert!(wgsl.contains("@location(0) position: vec3<f32>"));
-    assert!(wgsl.contains("@location(1) normal: vec3<f32>"));
-    assert!(wgsl.contains("@location(2) uv: vec2<f32>"));
-    assert!(wgsl.contains("@builtin(position) position: vec4<f32>"));
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
-fn shader_contract_source_vertex_entry_validates_with_naga() {
-    let result = compile_shader_contract_source_fixture();
-    assert!(result.success(), "{:?}", result.diagnostics);
-    let (wgsl, _) = wgsl_output_reflection(result);
-
-    if !naga_available() {
-        eprintln!("naga CLI not found on PATH; skipping shader-contract source vertex-entry naga gate");
-        return;
-    }
-    validate_wgsl_with_naga(&wgsl, "shader-contract-source-vertex-entry");
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
-fn shader_contract_source_vertex_entry_emits_validated_wgsl_through_cli_path() {
-    let result = compile_shader_contract_source_fixture();
-    assert!(result.success(), "{:?}", result.diagnostics);
-    let output = result.output.expect("wgsl output");
-    let crate::Output::WgslText(wgsl_output) = &output else {
-        panic!("expected WGSL output");
-    };
-    let reflection = wgsl_output.reflection.as_ref().expect("WGSL reflection");
-    let vertex = &reflection.kernels[0];
-
-    assert_eq!(vertex.shader_stage, crate::mir::MirKernelShaderStage::Vertex);
-    assert_eq!(vertex.entry_name, "shader_plane_vertex");
-    assert_eq!(vertex.vertex_inputs.len(), 3);
-    let source_def = vertex
-        .source_function_provenance()
-        .expect("source vertex reflection must carry source definition provenance");
-    assert!(wgsl_output.code.contains("@vertex"));
-    assert!(wgsl_output.code.contains("fn shader_plane_vertex"));
-    let json = output_reflection_json(&output)
-        .expect("serialize source vertex reflection")
-        .expect("source vertex reflection JSON");
-    let reflection_json: serde_json::Value = serde_json::from_str(&json).expect("source vertex reflection JSON");
-    let kernel_json = &reflection_json["kernels"][0];
-    assert_eq!(kernel_json.get("function"), None);
-    assert_eq!(kernel_json["provenance"]["kind"], serde_json::json!("source-function"));
-    assert_eq!(kernel_json["provenance"]["source_def"], serde_json::json!(source_def.0));
-    if !naga_available() {
-        eprintln!("naga CLI not found on PATH; skipping shader-contract CLI-path vertex-entry naga gate");
-        return;
-    }
-    validate_wgsl_with_naga(&wgsl_output.code, "shader-contract-cli-path-vertex-entry");
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_vertex_names_ignore_assertion_message_text() {
-    let source = include_str!("../fixtures/shader-contract-source-facts.fab")
-        .replace(
-            "position layout fixes location 0, Float32x3, zero offset, 12-byte stride, and vertex step mode",
-            "normal prose must not drive vertex ABI identity",
-        )
-        .replace(
-            "normal layout fixes location 1, Float32x3, zero offset, 12-byte stride, and vertex step mode",
-            "uv prose must not drive vertex ABI identity",
-        )
-        .replace(
-            "uv layout fixes location 2, Float32x2, zero offset, 8-byte stride, and vertex step mode",
-            "position prose must not drive vertex ABI identity",
-        );
-    let (_td, file) = temp_fab("vertex-source-prose-ignored", &source);
-    let path = PathBuf::from(&file);
-    let result = compile_cli_path(&path, false, crate::codegen::Target::MirWgsl);
-    let _ = std::fs::remove_file(&path);
-
-    assert!(result.success(), "{:?}", result.diagnostics);
-    let output = result.output.expect("wgsl output");
-    let crate::Output::WgslText(wgsl_output) = &output else {
-        panic!("expected WGSL output");
-    };
-    let reflection = wgsl_output.reflection.as_ref().expect("WGSL reflection");
-    let vertex = &reflection.kernels[0];
-
-    assert_eq!(vertex.vertex_inputs.len(), 3);
-    assert_eq!(vertex.vertex_inputs[0].source_name.as_deref(), Some("position"));
-    assert_eq!(vertex.vertex_inputs[1].source_name.as_deref(), Some("normal"));
-    assert_eq!(vertex.vertex_inputs[2].source_name.as_deref(), Some("uv"));
-    assert!(
-        wgsl_output
-            .code
-            .contains("@location(0) position: vec3<f32>")
-    );
-    assert!(wgsl_output.code.contains("@location(1) normal: vec3<f32>"));
-    assert!(wgsl_output.code.contains("@location(2) uv: vec2<f32>"));
-}
-
-fn assert_shader_contract_vertex_source_variant_rejects(source: &str, issue: &str) {
-    let (_td, file) = temp_fab("vertex-source-invalid", source);
-    let path = PathBuf::from(&file);
-    let result = compile_cli_path(&path, false, crate::codegen::Target::MirWgsl);
-    let _ = std::fs::remove_file(&path);
-
-    assert!(!result.success(), "invalid source vertex entry must fail closed");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some(issue)),
-        "expected issue {issue}, got {:?}",
-        result.diagnostics
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_vertex_entry_rejects_annotation_payload() {
-    let source = include_str!("../fixtures/shader-contract-source-facts.fab")
-        .replace("@ vertex", "@ vertex { mode = \"main\" }");
-
-    assert_shader_contract_vertex_source_variant_rejects(&source, "mir_wgsl_vertex_source_annotation_payload");
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_vertex_entry_rejects_parameters() {
-    let source = include_str!("../fixtures/shader-contract-source-facts.fab").replace(
-        "functio shader_plane_vertex() → vacuum",
-        "functio shader_plane_vertex(numerus x) → vacuum",
-    );
-
-    assert_shader_contract_vertex_source_variant_rejects(&source, "mir_wgsl_vertex_source_params");
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_vertex_entry_rejects_non_void_return() {
-    // The source body now lowers far enough for WGSL entry validation to report
-    // the non-vacuum return directly.
-    let source = include_str!("../fixtures/shader-contract-source-facts.fab").replace(
-        "functio shader_plane_vertex() → vacuum {\n}",
-        "functio shader_plane_vertex() → numerus {\n    redde 1\n}",
-    );
-
-    assert_shader_contract_vertex_source_variant_rejects(&source, "mir_wgsl_vertex_source_return");
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_vertex_entry_rejects_error_type() {
-    let source = include_str!("../fixtures/shader-contract-source-facts.fab").replace(
-        "functio shader_plane_vertex() → vacuum",
-        "functio shader_plane_vertex() → vacuum ⇥ textus",
-    );
-
-    assert_shader_contract_vertex_source_variant_rejects(&source, "mir_wgsl_vertex_source_error_type");
-}
-
-#[test]
-fn wgsl_text_source_vertex_entry_accepts_non_empty_body() {
-    // Non-empty vertex body is no longer rejected (U4 gate removal).
-    // The body uses `tacet` (a no-op statement that passes semantic analysis)
-    // to prove the rejection gate is gone. Full MIR-body splice is covered
-    // by the shader-contract integration tests when implicit locals are available.
-    let source = include_str!("../fixtures/shader-contract-source-facts.fab").replace(
-        "functio shader_plane_vertex() → vacuum {\n}",
-        "functio shader_plane_vertex() → vacuum {\n    tacet\n}",
-    );
-
-    let (_td, file) = temp_fab("vertex-source-nonempty-body", &source);
-    let path = PathBuf::from(&file);
-    let result = compile_cli_path(&path, false, crate::codegen::Target::MirWgsl);
-    let _ = std::fs::remove_file(&path);
-
-    // The vertex body gate is removed — the compilation should proceed
-    // (it may still fail on other grounds but NOT on mir_wgsl_vertex_source_body).
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("mir_wgsl_vertex_source_body")),
-        "mir_wgsl_vertex_source_body rejection gate must be removed: {:?}",
-        result.diagnostics
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_vertex_entry_rejects_missing_layout_facts() {
-    let source = r#"+++
-locale = "la"
-+++
-@ vertex
-functio lonely_vertex() → vacuum {
-}
-"#;
-    let result = compile_cli_source("missing-layout.fab", source, crate::codegen::Target::MirWgsl);
-
-    assert!(!result.success(), "source vertex without layout facts must fail closed");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("mir_wgsl_vertex_source_layout_missing")),
-        "{:?}",
-        result.diagnostics
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_vertex_entry_rejects_layout_without_position() {
-    let source = include_str!("../fixtures/shader-contract-source-facts.fab").replace(
-        r#"    adfirma vertex_layout_matches(0, 0, "position", 0, 3, 0, 12, 1, 1) mori "position layout fixes location 0, Float32x3, zero offset, 12-byte stride, and vertex step mode"
-"#,
-        "",
-    );
-    let (_td, file) = temp_fab("vertex-missing-position", &source);
-    let path = PathBuf::from(&file);
-    let result = compile_cli_path(&path, false, crate::codegen::Target::MirWgsl);
-    let _ = std::fs::remove_file(&path);
-
-    assert!(!result.success(), "source vertex without position layout must fail closed");
-    assert!(
-        result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.issue() == Some("mir_wgsl_text_unsupported")
-                && diagnostic
-                    .args
-                    .contains(&crate::diagnostics::DiagnosticArg::new(
-                        "shape",
-                        "wgsl vertex entry requires a float32x3 input with the position stage-I/O role",
-                    ))
-        }),
-        "{:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn wgsl_text_source_vertex_entry_rejects_duplicate_layout_location() {
-    // U2's identity-resolved ingestion rejects a duplicate vertex-input
-    // location at contract-collection time (fail-closed, never merged).
-    let source = include_str!("../fixtures/shader-contract-source-facts.fab").replace(
-        "vertex_layout_matches(0, 1, \"normal\", 1, 3, 0, 12, 1, 4)",
-        "vertex_layout_matches(0, 1, \"normal\", 0, 3, 0, 12, 1, 4)",
-    );
-    let (_td, file) = temp_fab("vertex-duplicate-layout-location", &source);
-    let path = PathBuf::from(&file);
-    let result = compile_cli_path(&path, false, crate::codegen::Target::MirWgsl);
-    let _ = std::fs::remove_file(&path);
-
-    assert!(!result.success(), "duplicate source vertex location must fail closed");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("shader_contract_fact_conflict")),
-        "{:?}",
-        result.diagnostics
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
 fn shader_contract_vertex_layout_facts_extracted_correctly() {
-    // U2's identity-resolved ingestion extracts the three vertex-layout
-    // facts from the triga-free fixture's contract calls. The canonical
-    // reflection fields prove the full fact surface survived ingestion.
-    let result = compile_shader_contract_source_fixture();
-    assert!(result.success(), "{:?}", result.diagnostics);
-    let (_, reflection) = wgsl_output_reflection(result);
-    let vertex = &reflection.kernels[0];
-    let inputs = &vertex.vertex_inputs;
-    assert_eq!(inputs.len(), 3);
+    // Contract facts remain available on analyzed source without selecting the
+    // removed built-in graphics-entry route.
+    let analysis = analyze_shader_contract_source_fixture();
+    let attributes = &analysis.graphics_source.shader_vertex_attributes;
+    assert_eq!(attributes.len(), 3);
 
-    assert_eq!(inputs[0].source_name.as_deref(), Some("position"));
-    assert_eq!(inputs[0].location, 0);
-    assert_eq!(inputs[0].format, crate::mir::MirVertexInputFormat::Float32x3);
-    assert_eq!(inputs[0].offset_bytes, 0);
-    assert_eq!(inputs[0].stride_bytes, 12);
-    assert_eq!(inputs[0].step_mode, crate::mir::MirInputStepMode::Vertex);
+    assert_eq!(attributes[0].semantic.as_deref(), Some("position"));
+    assert_eq!(attributes[0].location, 0);
+    assert_eq!(attributes[0].format, crate::mir::MirVertexInputFormat::Float32x3);
+    assert_eq!(attributes[0].offset_bytes, 0);
+    assert_eq!(attributes[0].stride_bytes, 12);
+    assert_eq!(attributes[0].step_mode, crate::mir::MirInputStepMode::Vertex);
 
-    assert_eq!(inputs[1].source_name.as_deref(), Some("normal"));
-    assert_eq!(inputs[1].location, 1);
-    assert_eq!(inputs[1].format, crate::mir::MirVertexInputFormat::Float32x3);
-    assert_eq!(inputs[1].offset_bytes, 0);
-    assert_eq!(inputs[1].stride_bytes, 12);
-    assert_eq!(inputs[1].step_mode, crate::mir::MirInputStepMode::Vertex);
+    assert_eq!(attributes[1].semantic.as_deref(), Some("normal"));
+    assert_eq!(attributes[1].location, 1);
+    assert_eq!(attributes[1].format, crate::mir::MirVertexInputFormat::Float32x3);
+    assert_eq!(attributes[1].offset_bytes, 0);
+    assert_eq!(attributes[1].stride_bytes, 12);
+    assert_eq!(attributes[1].step_mode, crate::mir::MirInputStepMode::Vertex);
 
-    assert_eq!(inputs[2].source_name.as_deref(), Some("uv"));
-    assert_eq!(inputs[2].location, 2);
-    assert_eq!(inputs[2].format, crate::mir::MirVertexInputFormat::Float32x2);
-    assert_eq!(inputs[2].offset_bytes, 0);
-    assert_eq!(inputs[2].stride_bytes, 8);
-    assert_eq!(inputs[2].step_mode, crate::mir::MirInputStepMode::Vertex);
+    assert_eq!(attributes[2].semantic.as_deref(), Some("uv"));
+    assert_eq!(attributes[2].location, 2);
+    assert_eq!(attributes[2].format, crate::mir::MirVertexInputFormat::Float32x2);
+    assert_eq!(attributes[2].offset_bytes, 0);
+    assert_eq!(attributes[2].stride_bytes, 8);
+    assert_eq!(attributes[2].step_mode, crate::mir::MirInputStepMode::Vertex);
 }
 
 #[cfg(feature = "mir-wgsl")]
@@ -2106,193 +1788,6 @@ function f0 -> ty#1 {
     return %1
 }
 "
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_fragment_entry_rejects_annotation_payload() {
-    let source = r#"+++
-locale = "la"
-+++
-@ fragment { mode = "x" }
-functio bad_fragment() → vacuum {
-}
-"#;
-    let result = compile_cli_source("fragment-payload.fab", source, crate::codegen::Target::MirWgsl);
-
-    assert!(!result.success(), "fragment annotation with payload must fail closed");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("mir_wgsl_fragment_source_annotation_payload")),
-        "expected mir_wgsl_fragment_source_annotation_payload, got {:?}",
-        result.diagnostics
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_fragment_entry_rejects_parameters() {
-    let source = r#"+++
-locale = "la"
-+++
-@ fragment
-functio bad_fragment(numerus x) → vacuum {
-}
-"#;
-    let result = compile_cli_source("fragment-params.fab", source, crate::codegen::Target::MirWgsl);
-
-    assert!(!result.success(), "fragment entry with parameters must fail closed");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("mir_wgsl_fragment_source_params")),
-        "expected mir_wgsl_fragment_source_params, got {:?}",
-        result.diagnostics
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_fragment_entry_rejects_non_void_return() {
-    let source = r#"+++
-locale = "la"
-+++
-@ fragment
-functio bad_fragment() → numerus {
-    redde 1
-}
-"#;
-    let result = compile_cli_source("fragment-return.fab", source, crate::codegen::Target::MirWgsl);
-
-    assert!(!result.success(), "fragment entry with non-vacuum return must fail closed");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("mir_wgsl_fragment_source_return")),
-        "expected mir_wgsl_fragment_source_return, got {:?}",
-        result.diagnostics
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_fragment_entry_rejects_error_type() {
-    let source = r#"+++
-locale = "la"
-+++
-@ fragment
-functio bad_fragment() → vacuum ⇥ textus {
-}
-"#;
-    let result = compile_cli_source("fragment-error.fab", source, crate::codegen::Target::MirWgsl);
-
-    assert!(!result.success(), "fragment entry with error type must fail closed");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("mir_wgsl_fragment_source_error_type")),
-        "expected mir_wgsl_fragment_source_error_type, got {:?}",
-        result.diagnostics
-    );
-}
-
-#[test]
-fn wgsl_text_source_fragment_entry_accepts_non_empty_body() {
-    // Fragment body rejection gate removed in U4; fragment body lowering is deferred
-    // to a follow-up unit but the gate no longer blocks compilation.
-    let source = r"
-@ fragment
-functio ok_fragment() → vacuum {
-    tacet
-}
-";
-    let result = compile_cli_source("fragment-body.fab", source, crate::codegen::Target::MirWgsl);
-
-    // Fragment body lowering is deferred; non-empty body is no longer rejected.
-    // The fragment path may still fail on other grounds (e.g. missing layout facts),
-    // but the mir_wgsl_fragment_source_body rejection gate is gone.
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("mir_wgsl_fragment_source_body")),
-        "mir_wgsl_fragment_source_body rejection gate must be removed: {:?}",
-        result.diagnostics
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-fn assert_wgsl_body_reads_uv(fixture: &str, name: &str, source: &str) {
-    let (_td, file) = temp_fab(name, source);
-    let path = PathBuf::from(&file);
-    let result = compile_cli_path(&path, false, crate::codegen::Target::MirWgsl);
-    let _ = std::fs::remove_file(&path);
-
-    assert!(result.success(), "{:?}", result.diagnostics);
-    let output = result.output.expect("wgsl output");
-    let crate::Output::WgslText(wgsl_output) = &output else {
-        panic!("expected WGSL output");
-    };
-    assert!(
-        wgsl_output.code.contains("input.uv"),
-        "expected input.uv in WGSL:\n{}",
-        wgsl_output.code
-    );
-    validate_wgsl_with_naga(&wgsl_output.code, fixture);
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
-fn wgsl_text_fragment_body_reads_uv() {
-    assert_wgsl_body_reads_uv(
-        "shader-contract-fragment-uv",
-        "fragment-reads-uv",
-        include_str!("../fixtures/shader-contract-fragment-uv.fab"),
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-#[ignore = "toolchain test: spawns naga; run with scripta/toolchain-tests"]
-fn wgsl_text_vertex_body_reads_uv() {
-    assert_wgsl_body_reads_uv(
-        "shader-contract-vertex-uv",
-        "vertex-reads-uv",
-        include_str!("../fixtures/shader-contract-vertex-uv.fab"),
-    );
-}
-
-#[cfg(feature = "mir-wgsl")]
-#[test]
-fn wgsl_text_source_fragment_entry_rejects_multiple_entries() {
-    let source = r#"+++
-locale = "la"
-+++
-@ fragment
-functio first_fragment() → vacuum {
-}
-
-@ fragment
-functio second_fragment() → vacuum {
-}
-"#;
-    let result = compile_cli_source("fragment-count.fab", source, crate::codegen::Target::MirWgsl);
-
-    assert!(!result.success(), "multiple fragment entries must fail closed");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("mir_wgsl_fragment_source_entry_count")),
-        "expected mir_wgsl_fragment_source_entry_count, got {:?}",
-        result.diagnostics
     );
 }
 

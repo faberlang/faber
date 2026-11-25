@@ -714,7 +714,7 @@ the head adds no HIR family, launch form or capability. `@ conversion` must
 accept the kernel head or refuse it by name.
 
 - **Tiers:** `kernel name(...) { … }` is the default tier (IEEE-correct float math, every unproven index check kept), `kernel name(...) relaxed { … }` adds approximate `/` and `sqrt`, fast transcendentals, flush-to-zero and float reassociation, and `kernel name(...) unsafe { … }` includes `relaxed` and permits dropping unproven index checks (out-of-range is undefined behaviour). la `nucleum name(...)`, `nucleum name(...) laxus`, `nucleum name(...) intutus`. One ordered choice, never both tier words (`PARSE018 duplicate_nucleum_tier`); an unknown word is `unknown_nucleum_tier`, a tier on a fragment is `nucleum_tier_on_fragment`, on anything but a kernel function `nucleum_tier_non_kernel`. `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in `faber.toml` run every kernel at the default tier (they only lower a tier; no environment variable). Exemplars `corpus/reference/annotation/nucleum/tier.fab`, `tier-la.fab` still use accepted legacy annotations; tier checks: `crates/radix-semantic/src/passes/kernel_tier_test.rs`.
-- **Fragments:** `kernel helper(...) fragment { … }` (la `nucleum helper(...) fragment`) is a device-composition helper, not a dispatch entry or graphics `@ fragment`. It takes the tier of the entry that composes it and cannot also declare a tier.
+- **Fragments:** `kernel helper(...) fragment { … }` (la `nucleum helper(...) fragment`) is a device-composition helper, not a dispatch entry. A standalone `@ fragment` is an unknown annotation unless a user contract declares and binds it. A kernel fragment takes the tier of the entry that composes it and cannot also declare a tier.
 - **Kernel contracts in 1.17:** the tiers state permissions, not that every backend implements each one: Metal selects precise or fast math from the tier; CUDA does not yet select math by tier, so `--safe` is no precise-math guarantee there, and `unsafe` does not yet remove unproven index checks. Explicit source checks stay and integer and decimal results stay exact. **Kernel numeric widths:** `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` are legal kernel values (`nucleum_wide_integer` and `nucleum_d64` are retired); Metal carries wide integer lanes and decimals (stores round half-even to eight fractional digits; overflow and division by zero are device faults); unsupported operations or devices refuse by name. `f64` is legal, including inferred integer `÷` results at 32- and 64-bit widths: the CPU device and CUDA carry native binary64, while Metal and WGSL refuse it and AMD refuses it pending a verified native path. No target silently narrows or emulates it; explicitly `f32` destinations retain their rounding rules. Select CPU explicitly (or in the manifest) without a compatible GPU, since `auto` remains GPU-only (`corpus/reference/kernel/f64-cpu/f64-cpu.fab`). A host-free kernel may declare `⇥ string`; another error type is `SEM008 nucleum_typed_error_channel`.
 
 **Accepted legacy form:** `@ kernel` followed by `fn` (la `@ nucleum` followed
@@ -749,8 +749,8 @@ corresponding idiom entry for:
 - shared union fields (`@ shared`, la `@ commune`)
 - generic class and explicit call-site application, including the newly landed
   `size` (la `magnitudo`) kind
-- kernel fragments (`kernel helper(...) fragment`, la `nucleum helper(...) fragment`) versus
-  graphics `@ fragment`
+- kernel fragments (`kernel helper(...) fragment`, la `nucleum helper(...) fragment`) and
+  manifest-bound stage contracts (`@ fragment` has no built-in meaning)
 - tagged-union `variant` construction and `case` payload binding
 - recoverable `require`
 - its boolean opposite `reject` (throws when the condition holds)

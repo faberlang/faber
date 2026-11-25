@@ -310,11 +310,7 @@ impl Widen<'_> {
 
     /// Whether a function body must keep kernel (per-operation) rounding.
     fn keeps_device_rounding(&self, def_id: DefId, function: &HirFunction) -> bool {
-        function.is_kernel
-            || function.nucleum_fragment
-            || function.is_vertex
-            || function.is_fragment
-            || self.device_callables.contains(&def_id)
+        function.is_kernel || function.nucleum_fragment || self.device_callables.contains(&def_id)
     }
 }
 

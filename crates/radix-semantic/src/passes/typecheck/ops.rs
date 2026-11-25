@@ -1093,14 +1093,6 @@ impl TypeChecker<'_> {
             self.check_expr(value);
             return target_ty;
         }
-        if self.is_shader_vec3_to_vec4_output_target(target, target_ty) {
-            let value_ty = self.check_expr(value);
-            if self.is_f32_vector_width(value_ty, 3) {
-                return target_ty;
-            }
-            self.unify_assign_issue(value_ty, target_ty, value.span, ASSIGNMENT_TYPE_MISMATCH);
-            return target_ty;
-        }
         let site = self.assignment_store_site(target);
         if let Some((def_id, info)) = saved_target_fact {
             self.reinstate_flow_fact(def_id, info);
@@ -1318,38 +1310,6 @@ impl TypeChecker<'_> {
             }
             _ => false,
         }
-    }
-
-    /// Recognize the local shader assignment exception for a bare-path `f32` four-vector.
-    ///
-    /// Despite the name, this predicate tests shader context and type, not whether
-    /// the path denotes a particular output definition.
-    fn is_shader_vec3_to_vec4_output_target(
-        &self,
-        target: &HirExpression,
-        target_ty: TypeId,
-    ) -> bool {
-        self.current_shader_function
-            && matches!(target.kind, HirExpressionKind::Path(_))
-            && self.is_f32_vector_width(target_ty, 4)
-    }
-
-    /// Match a direct vector carrier with the interned `f32` element and literal width.
-    ///
-    /// Resolves aliases/substitutions on the outer type but does not peel access
-    /// markers or evaluate symbolic widths. Missing `f32` in the table returns `false`.
-    fn is_f32_vector_width(&self, ty: TypeId, width: u64) -> bool {
-        let resolved = self.resolve_inferred_type(ty);
-        let Some(f32_id) = self
-            .types
-            .find_sized_numeric(Primitive::Fractus, NumericWidth::F32)
-        else {
-            return false;
-        };
-        matches!(
-            self.types.get(resolved),
-            Type::Vector(elem, index) if *elem == f32_id && matches!(self.types.get_index(*index), IndexExpr::Literal(n) if *n == width)
-        )
     }
 
     /// Check a unary expression's operand and return its result type.

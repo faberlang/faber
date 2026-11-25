@@ -694,12 +694,13 @@ reminders, not a second EBNF.
   `tensor.construct<int, size [4]>(xs)`; a bare natural there is
   `SEM057 size_marker_required`.
 
-### Kernel fragments versus graphics fragments
+### Kernel fragments and manifest-bound graphics stages
 
-- **What:** The role is spelled `kernel helper(...) fragment { … }` in the English
+- **What:** The kernel role is spelled `kernel helper(...) fragment { … }` in the English
   reader surface (la `nucleum helper(...) fragment { … }`). The mode follows
-  the parameter list, before any return clause. It is a device-composition helper, while
-  `@ fragment` is the graphics fragment stage.
+  the parameter list, before any return clause. It is a device-composition helper.
+  Graphics stages use a user-declared annotation contract bound through the target manifest;
+  a standalone `@ fragment` is `SEM018 annotatio_unknown_contract`.
 - **Why:** A kernel fragment is not a dispatch entry. It has no entry ABI,
   reflection identity, standalone symbol, or runtime address; it is composed
   into a `kernel` entry.
@@ -712,7 +713,7 @@ reminders, not a second EBNF.
   `fragment_instantiation_test.rs`. Legacy `@ kernel fragment` followed by `fn`
   (la `@ nucleum fragment` followed by `functio`) stays accepted and ordinary
   formatting preserves it; only explicit normalization (`--normalize-kernel-heads`) may rewrite its head.
-- **Wrong form:** Do not use graphics `@ fragment`, call an entry from a
+- **Wrong form:** Do not use unbound `@ fragment`, call an entry from a
   fragment, make a fragment async/failable, create a cycle, or leave a
   fragment call/symbol after composition. The existing tensor glyph and
   sum/thread guidance above still governs device arithmetic; this section does

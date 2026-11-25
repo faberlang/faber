@@ -79,8 +79,6 @@ fn emits_basic_function_and_entry() {
         is_generator: false,
         is_kernel: false,
         nucleum_fragment: false,
-        is_vertex: false,
-        is_fragment: false,
 
         test: None,
     };
@@ -132,8 +130,6 @@ fn emits_alternate_exit_signature() {
                 is_generator: false,
                 is_kernel: false,
                 nucleum_fragment: false,
-                is_vertex: false,
-                is_fragment: false,
 
                 test: None,
             })),
@@ -195,8 +191,6 @@ fn emits_post_name_declaration_markers_for_params_and_fields() {
                     is_generator: false,
                     is_kernel: false,
                     nucleum_fragment: false,
-                    is_vertex: false,
-                    is_fragment: false,
 
                     test: None,
                 })),
@@ -401,8 +395,6 @@ fn emits_parameter_references_with_original_names() {
         is_generator: false,
         is_kernel: false,
         nucleum_fragment: false,
-        is_vertex: false,
-        is_fragment: false,
 
         test: None,
     };
@@ -539,8 +531,6 @@ fn emits_if_elif_else_chain_with_then_return() {
         is_generator: false,
         is_kernel: false,
         nucleum_fragment: false,
-        is_vertex: false,
-        is_fragment: false,
 
         test: None,
     };
@@ -642,8 +632,6 @@ fn canonical_if_continuations_start_on_new_lines() {
         is_generator: false,
         is_kernel: false,
         nucleum_fragment: false,
-        is_vertex: false,
-        is_fragment: false,
 
         test: None,
     };
@@ -1049,8 +1037,6 @@ fn emits_synthetic_test_functions_as_test_cases() {
         is_generator: false,
         is_kernel: false,
         nucleum_fragment: false,
-        is_vertex: false,
-        is_fragment: false,
 
         test: Some(HirTestMetadata {
             name,
@@ -1458,8 +1444,6 @@ fn emits_async_posture_word_from_hir() {
         is_generator: false,
         is_kernel: false,
         nucleum_fragment: false,
-        is_vertex: false,
-        is_fragment: false,
         test: None,
     };
 
@@ -1818,8 +1802,6 @@ fn re_emits_self_as_self_keyword_not_type_name() {
             is_generator: false,
             is_kernel: false,
             nucleum_fragment: false,
-            is_vertex: false,
-            is_fragment: false,
             test: None,
         },
         receiver: HirReceiver::None,

@@ -121,7 +121,7 @@ impl TypeChecker<'_> {
                     if symbol.kind == crate::SymbolKind::IndexParam {
                         self.immutable_assignment("assignment_to_size_param", target.span);
                         self.types.primitive(Primitive::Numerus)
-                    // Resolver-registered builtins (e.g. @vertex out_position).
+                    // Resolver-registered symbols may carry their own declared type.
                     } else if let Some(ty) = symbol.ty {
                         self.insert_binding(*def_id, ty);
                         ty
@@ -1772,7 +1772,7 @@ impl TypeChecker<'_> {
                 return self.types.primitive(Primitive::Ignotum);
             }
 
-            // Resolver-stored types (e.g. @vertex shader position/out_position).
+            // Resolver-stored types remain available when no lexical binding shadows them.
             if let Some(ty) = symbol.ty {
                 self.insert_binding(def_id, ty);
                 return ty;

@@ -473,8 +473,6 @@ pub fn scalar_f32_helpers(
         .iter()
         .filter_map(|(id, function)| {
             let signature = function.nucleum_role().is_none()
-                && !function.is_vertex
-                && !function.is_fragment
                 && !function.is_async
                 && !function.is_generator
                 && !function.posture.is_async()

@@ -434,8 +434,7 @@ pub enum HirAnnotationValue {
 /// a module-internal helper), and composition keys on device callers calling
 /// device callees rather than on this role. `Fragment` survives as the
 /// never-launchable composition-sugar marker the fragment-survivor scan
-/// proves standalone symbols against. Graphics `@ fragment` remains
-/// [`HirFunction::is_fragment`] and is not this type.
+/// proves standalone symbols against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NucleumRole {
     /// `@ nucleum` — device item; dispatch/reflection/`DeviceProgram`
@@ -492,14 +491,8 @@ pub struct HirFunction {
 
     /// `@ nucleum fragment` composition sugar; the never-launchable
     /// [`NucleumRole::Fragment`] half. Mutually exclusive with
-    /// [`Self::is_kernel`] and with graphics stage flags.
+    /// [`Self::is_kernel`].
     pub nucleum_fragment: bool,
-
-    /// Graphics vertex shader entry (`@ vertex`).
-    pub is_vertex: bool,
-
-    /// Graphics fragment shader entry (`@ fragment`).
-    pub is_fragment: bool,
 
     /// Structured metadata for lowered Faber test cases.
     pub test: Option<HirTestMetadata>,

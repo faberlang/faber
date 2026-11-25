@@ -808,8 +808,6 @@ fn gate_function_item(id: u32, statements: Vec<HirStatement>) -> HirItem {
             is_generator: false,
             is_kernel: false,
             nucleum_fragment: false,
-            is_vertex: false,
-            is_fragment: false,
             test: None,
         })),
         span: test_span_between(10, 20),

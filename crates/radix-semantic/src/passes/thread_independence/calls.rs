@@ -409,12 +409,10 @@ pub(crate) fn is_inlinable_kernel(function: &HirFunction) -> bool {
 }
 
 /// Whether a top-level ordinary callable can be considered for caller-relative helper proof.
-/// This deliberately admits only host-role, non-graphics functions with the same synchronous
-/// posture bounds as kernel helpers; safety comes from analyzing the complete body at each call.
+/// This deliberately admits only host-role functions with the same synchronous posture bounds
+/// as kernel helpers; safety comes from analyzing the complete body at each call.
 fn is_inlinable_ordinary(function: &HirFunction) -> bool {
     function.nucleum_role().is_none()
-        && !function.is_vertex
-        && !function.is_fragment
         && !function.is_async
         && !function.posture.is_async()
         && !function.is_generator

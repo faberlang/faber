@@ -1,8 +1,8 @@
 //! Parser tests for structured `@ kernel` / `@ kernel fragment`.
 //!
 //! `@ kernel fragment` is typed modifier data on the kernel annotation, not
-//! an untyped name/argument. Standalone `@ fragment` stays the graphics
-//! annotation.
+//! an untyped name/argument. Standalone `@ fragment` remains an ordinary
+//! annotation application and is not folded into this modifier.
 
 use crate::test_support::{
     ParseExpectation, assert_parse_error_matches_la, parse_ok_la, symbol_name,

@@ -808,9 +808,6 @@ pub(crate) struct TypeChecker<'a> {
     /// distributed form only inside kernels.
     pub current_nucleum_entry: bool,
 
-    /// Whether the active body is a source-owned graphics shader entry.
-    pub current_shader_function: bool,
-
     /// Whether the active body is a cursor generator.
     pub current_generator_function: bool,
 
@@ -1239,7 +1236,6 @@ impl<'a> TypeChecker<'a> {
             pending_conversion: None,
             current_device_function: false,
             current_nucleum_entry: false,
-            current_shader_function: false,
             current_generator_function: false,
             current_await_context: false,
             current_await_return_context: false,
@@ -1528,7 +1524,6 @@ pub(crate) struct BodyFrame {
     pub(crate) current_device_function: bool,
     pub(crate) current_air_function: bool,
     pub(crate) current_nucleum_entry: bool,
-    pub(crate) current_shader_function: bool,
     pub(crate) current_generator_function: bool,
     pub(crate) current_await_context: bool,
     pub(crate) current_await_return_context: bool,
@@ -1554,10 +1549,6 @@ impl TypeChecker<'_> {
             current_nucleum_entry: std::mem::replace(
                 &mut self.current_nucleum_entry,
                 frame.current_nucleum_entry,
-            ),
-            current_shader_function: std::mem::replace(
-                &mut self.current_shader_function,
-                frame.current_shader_function,
             ),
             current_generator_function: std::mem::replace(
                 &mut self.current_generator_function,
@@ -1589,7 +1580,6 @@ impl TypeChecker<'_> {
             current_device_function: self.current_device_function,
             current_air_function: self.current_air_function,
             current_nucleum_entry: self.current_nucleum_entry,
-            current_shader_function: self.current_shader_function,
             ..BodyFrame::default()
         }
     }

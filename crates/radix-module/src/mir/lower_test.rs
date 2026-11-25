@@ -36,6 +36,19 @@ fn analyze(source: &str) -> AnalyzedModule {
     crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default()).expect("analysis succeeds")
 }
 
+fn assert_stage_annotation_requires_contract(source: &str) {
+    let session = Session::new(la_config().with_target(Target::HirTypeScript));
+    let Err(errors) = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default()) else {
+        panic!("unbound graphics annotation must fail analysis")
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue() == Some("annotatio_unknown_contract")),
+        "expected unknown-contract diagnostic, got {errors:?}"
+    );
+}
+
 fn dump_source(source: &str) -> String {
     let unit = analyze(source);
     dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds")
@@ -4617,10 +4630,8 @@ incipit {
 
 // ──────────────────────────────────────────────────────────────────────
 // Shader stage identity (MirKernelShaderStage) assigned during HIR→MIR
-// lowering. Stage 4 seam: @ kernel → Compute, @ vertex → Vertex,
-// @ fragment → Fragment. Conflicting annotations fail-closed to None.
-// MirDeviceRole stays compute-only (Kernel/Device) — shader stage identity
-// is a separate axis.
+// lowering. Kernel metadata selects Compute; graphics stages are supplied by
+// stage bindings. MirDeviceRole stays compute-only (Kernel/Device).
 // ──────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -4642,31 +4653,13 @@ fn lowers_kernel_annotation_to_compute_shader_stage() {
 }
 
 #[test]
-fn lowers_vertex_annotation_to_vertex_shader_stage() {
-    let unit = analyze("@ vertex\nfunctio vertex_entry() → vacuum { redde }");
-    let program = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .map(|lowered| lowered.validated.into_parts().0)
-        .expect("MIR lowering succeeds");
-    let function = &program.functions[0];
-    assert_eq!(
-        function.shader_stage,
-        Some(MirKernelShaderStage::Vertex),
-        "@ vertex must lower to MirKernelShaderStage::Vertex"
-    );
+fn vertex_annotation_requires_a_contract() {
+    assert_stage_annotation_requires_contract("@ vertex\nfunctio vertex_entry() → vacuum { redde }");
 }
 
 #[test]
-fn lowers_fragment_annotation_to_fragment_shader_stage() {
-    let unit = analyze("@ fragment\nfunctio fragment_entry() → vacuum { redde }");
-    let program = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .map(|lowered| lowered.validated.into_parts().0)
-        .expect("MIR lowering succeeds");
-    let function = &program.functions[0];
-    assert_eq!(
-        function.shader_stage,
-        Some(MirKernelShaderStage::Fragment),
-        "@ fragment must lower to MirKernelShaderStage::Fragment"
-    );
+fn fragment_annotation_requires_a_contract() {
+    assert_stage_annotation_requires_contract("@ fragment\nfunctio fragment_entry() → vacuum { redde }");
 }
 
 #[test]
@@ -4680,247 +4673,32 @@ fn lowers_plain_function_without_shader_stage() {
 }
 
 #[test]
-fn shader_stage_rejects_conflicting_annotations() {
-    // CTO a7c616ed: one function must not simultaneously carry compute and
-    // graphics annotations. Fail-closed: conflicting annotations produce no
-    // shader stage.
-    use crate::hir::HirFunction;
-    use crate::lexer::Symbol;
-
-    fn make_func(is_kernel: bool, is_vertex: bool, is_fragment: bool) -> HirFunction {
-        HirFunction {
-            name: Symbol(0),
-            type_params: Vec::new(),
-            params: Vec::new(),
-            cli_args: None,
-            ret_ty: None,
-            err_ty: None,
-            body: None,
-            posture: radix_syntax::CallablePosture::SyncFinite,
-            is_async: false,
-            is_generator: false,
-            is_kernel,
-            nucleum_fragment: false,
-            is_vertex,
-            is_fragment,
-            test: None,
-        }
-    }
-
-    // Kernel-only → Compute.
-    assert_eq!(
-        shader_stage_for_function(&make_func(true, false, false)),
-        Some(MirKernelShaderStage::Compute)
-    );
-
-    // Vertex-only → Vertex.
-    assert_eq!(
-        shader_stage_for_function(&make_func(false, true, false)),
-        Some(MirKernelShaderStage::Vertex)
-    );
-
-    // Fragment-only → Fragment.
-    assert_eq!(
-        shader_stage_for_function(&make_func(false, false, true)),
-        Some(MirKernelShaderStage::Fragment)
-    );
-
-    // Conflicting kernel + vertex: fail-closed, no stage.
-    assert_eq!(shader_stage_for_function(&make_func(true, true, false)), None);
-
-    // Conflicting vertex + fragment: fail-closed, no stage.
-    assert_eq!(shader_stage_for_function(&make_func(false, true, true)), None);
+fn vertex_and_fragment_annotations_each_require_contracts() {
+    assert_stage_annotation_requires_contract("@ vertex\n@ fragment\nfunctio conflict() → vacuum { redde }");
 }
 
 #[test]
-fn conflicting_shader_annotations_emit_diagnostic() {
-    // @vertex + @fragment on a single function must produce a diagnostic.
-    let unit = analyze("@ vertex\n@ fragment\nfunctio conflict() → vacuum { redde }");
-    let errors = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).unwrap_err();
-    assert_eq!(errors.len(), 1, "expected exactly one error for conflicting annotations");
-    assert!(
-        errors[0].issue.contains("conflicting"),
-        "error issue must mention conflicting: {}",
-        errors[0].issue
+fn vertex_annotation_requires_contract_even_on_a_kernel() {
+    assert_stage_annotation_requires_contract("@ nucleum\n@ vertex\nfunctio conflict() → vacuum { redde }");
+}
+
+#[test]
+fn vertex_method_annotation_requires_a_contract() {
+    assert_stage_annotation_requires_contract(
+        "genus Renderer {\n  varia numerus dummy = 0\n  @ vertex\n  functio draw() → vacuum { redde }\n}",
     );
 }
 
 #[test]
-fn conflicting_shader_annotations_with_kernel_emit_diagnostic() {
-    // @kernel + @vertex must also produce a diagnostic.
-    let unit = analyze("@ nucleum\n@ vertex\nfunctio conflict() → vacuum { redde }");
-    let errors = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).unwrap_err();
-    assert_eq!(errors.len(), 1, "expected exactly one error for @nucleum + @vertex");
-    assert!(
-        errors[0].issue.contains("conflicting"),
-        "error issue must mention conflicting: {}",
-        errors[0].issue
+fn fragment_method_annotation_requires_a_contract() {
+    assert_stage_annotation_requires_contract(
+        "genus Renderer {\n  varia numerus dummy = 0\n  @ fragment\n  functio shade() → vacuum { redde }\n}",
     );
 }
 
 #[test]
-fn lowers_vertex_method_inside_class_to_shader_stage() {
-    let unit = analyze(
-        "genus Renderer {\n  varia numerus dummy = 0\n  @ vertex\n  functio draw() → vacuum { redde }\n}\n\nincipit {\n  sit _ r ← Renderer {}\n}",
-    );
-    let program = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .map(|lowered| lowered.validated.into_parts().0)
-        .expect("MIR lowering succeeds");
-    let draw = program
-        .functions
-        .iter()
-        .find(|f| f.name.is_some())
-        .expect("genus method must be lowered with a name");
-    assert_eq!(
-        draw.shader_stage,
-        Some(MirKernelShaderStage::Vertex),
-        "genus method with @vertex must lower to MirKernelShaderStage::Vertex"
-    );
-}
-
-#[test]
-fn lowers_fragment_method_inside_class_to_shader_stage() {
-    let unit = analyze(
-        "genus Renderer {\n  varia numerus dummy = 0\n  @ fragment\n  functio shade() → vacuum { redde }\n}\n\nincipit {\n  sit _ r ← Renderer {}\n}",
-    );
-    let program = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .map(|lowered| lowered.validated.into_parts().0)
-        .expect("MIR lowering succeeds");
-    let shade = program
-        .functions
-        .iter()
-        .find(|f| f.name.is_some())
-        .expect("genus method must be lowered with a name");
-    assert_eq!(
-        shade.shader_stage,
-        Some(MirKernelShaderStage::Fragment),
-        "genus method with @fragment must lower to MirKernelShaderStage::Fragment"
-    );
-}
-
-#[test]
-fn vertex_function_injects_out_position_local_for_empty_body() {
-    // Even a @vertex function with an empty body must have out_position
-    // injected as a synthetic local during MIR lowering.
-    let mut unit = analyze("@ vertex\nfunctio v() → vacuum { redde }");
-    let out_position_name = unit.interner.intern("out_position");
-    let program = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .map(|lowered| lowered.validated.into_parts().0)
-        .expect("MIR lowering succeeds");
-    let function = &program.functions[0];
-    assert_eq!(
-        function.shader_stage,
-        Some(MirKernelShaderStage::Vertex),
-        "@ vertex must lower to MirKernelShaderStage::Vertex"
-    );
-
-    let out_position = function
-        .locals
-        .iter()
-        .find(|local| local.name == Some(out_position_name))
-        .expect("out_position local must be injected for @vertex function");
-    assert!(out_position.mutable, "out_position must be writable (mutable=true)");
-}
-
-#[test]
-fn lowers_vertex_vec3_to_vec4_widen() {
-    use crate::hir::{DefId, HirBinOp, HirExpression, HirExpressionKind, HirId, HirLiteral};
-    use crate::mir::{
-        MirAggregateFields, MirAggregateItem, MirAggregateKind, MirOperand, MirPlaceBase, MirStatementKind,
-    };
-    use crate::semantic::{IndexExpr, NumericWidth, Primitive, TypeTable};
-
-    let mut types = TypeTable::new();
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let vec3_id = {
-        let width = types.intern_index(IndexExpr::Literal(3));
-        types.vector_with_width(f32_id, width)
-    };
-    let vec4_id = {
-        let width = types.intern_index(IndexExpr::Literal(4));
-        types.vector_with_width(f32_id, width)
-    };
-
-    let vec3_mir = MirType::semantic(vec3_id);
-    let vec4_mir = MirType::semantic(vec4_id);
-    let span = Span::default();
-
-    let mut builder = FunctionBuilder::new(&types);
-    builder.shader_stage = Some(MirKernelShaderStage::Vertex);
-
-    // Set up bindings: position → vec3 (read-only), out_position → vec4 (writable)
-    let position_def = DefId(100);
-    let out_def = DefId(101);
-    builder.add_test_binding(position_def, vec3_mir, false);
-    let out_local = builder.add_test_binding(out_def, vec4_mir, true);
-
-    // Create HIR expression: position * 0.5  (type = vec3)
-    let position_expr =
-        HirExpression { id: HirId(0), kind: HirExpressionKind::Path(position_def), ty: Some(vec3_id), span };
-    let half_expr = HirExpression {
-        id: HirId(1),
-        kind: HirExpressionKind::Literal(HirLiteral::Float(0.5)),
-        ty: Some(f32_id),
-        span,
-    };
-    let mul_expr = HirExpression {
-        id: HirId(2),
-        kind: HirExpressionKind::Binary(HirBinOp::Mul, Box::new(position_expr), Box::new(half_expr)),
-        ty: Some(vec3_id),
-        span,
-    };
-
-    // Lower: out_position ← position * 0.5
-    let entry = builder.fresh_block(span);
-    builder.switch_to(entry);
-    let result = builder.lower_expr_to_destination(&mul_expr, MirPlace::local(out_local), vec4_mir);
-
-    assert!(result.is_some(), "lowering should succeed");
-    assert!(builder.errors.is_empty(), "unexpected errors: {:?}", builder.errors);
-
-    // Check that a Construct(Vector) statement was emitted
-    let stmts = &builder.blocks[0].statements;
-    // Expected: lower_expr_value emits temp = position * 0.5 (Assign),
-    // then emit_vec3_to_vec4_construct emits Construct out_position = vec4(temp, 1.0)
-    let construct_stmt = stmts
-        .iter()
-        .find(|s| matches!(s.kind, MirStatementKind::Construct { .. }))
-        .expect("must have a Construct statement");
-    let MirStatementKind::Construct { destination, aggregate } = &construct_stmt.kind else {
-        panic!("unreachable: find already matched Construct");
-    };
-    assert_eq!(
-        destination.base,
-        MirPlaceBase::Local(out_local),
-        "destination should be out_position local"
-    );
-    assert_eq!(aggregate.kind, MirAggregateKind::Vector, "aggregate kind must be Vector");
-    assert_eq!(aggregate.ty, vec4_mir, "aggregate type must be vec4<f32>");
-
-    let MirAggregateFields::Ordered(items) = &aggregate.fields else {
-        panic!("expected Ordered fields, got {:?}", aggregate.fields);
-    };
-    // Scalar-per-lane widening: four scalar elements, not the old mixed [vec3, scalar].
-    assert_eq!(items.len(), 4, "construct should have 4 scalar-lane operands");
-    // lanes 0..2 are VectorLane projections of the vec3 source.
-    for (lane, item) in items.iter().take(3).enumerate() {
-        let MirAggregateItem::Operand(MirOperand::Place(place)) = item else {
-            panic!("lane {lane} should be a Place operand, got {item:?}");
-        };
-        assert!(
-            place
-                .projections
-                .iter()
-                .any(|p| matches!(p, MirProjection::VectorLane(n) if *n as usize == lane)),
-            "lane {lane} should project VectorLane({lane}), got {place:?}"
-        );
-    }
-    // lane 3 is the materialized 1.0 w-component (assigned to a temp).
-    assert!(
-        matches!(items[3], MirAggregateItem::Operand(MirOperand::Temp(_))),
-        "fourth operand must be the materialized 1.0 w-component (temp), got {:?}",
-        items[3]
-    );
+fn vertex_annotation_is_rejected_even_with_an_empty_body() {
+    assert_stage_annotation_requires_contract("@ vertex\nfunctio v() → vacuum { redde }");
 }
 
 // ──────────────────────────────────────────────────────────────────────

@@ -143,7 +143,6 @@ impl TypeChecker<'_> {
             current_device_function: func.is_kernel || func.nucleum_fragment,
             current_air_function: self.air_lane_defs.contains(&def_id),
             current_nucleum_entry: func.is_kernel,
-            current_shader_function: func.is_vertex || func.is_fragment,
             current_generator_function: func.is_generator,
             current_await_context: func.is_async,
             current_await_return_context: func.is_async && !func.is_generator,

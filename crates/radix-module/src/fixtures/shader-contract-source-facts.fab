@@ -20,14 +20,13 @@ locale = "la"
 #     `@ shader_contract "<role>"` (U2 driver ingestion)
 #   * contract facts declared by calling the annotated functions inside
 #     `adfirma` assertions in `incipit` with constant positional arguments
-#   * an `@ vertex` stage entry with an empty body
 #
 # Contract-role annotation grammar and identity-resolved recognition are
-# implemented by U2 (driver ingestion): the driver registers every
-# `@ shader_contract "<role>"` function by its resolved definition identity and
-# collects facts only from calls whose callee resolves to a registered role
-# function. Unresolvable roles, non-constant arguments, malformed calls, and
-# duplicate/conflicting facts are structured diagnostics (fail closed).
+# implemented by the driver: it registers every `@ shader_contract "<role>"`
+# function by resolved definition identity and collects facts only from calls
+# whose callee resolves to a registered role function. Unresolvable roles,
+# non-constant arguments, malformed calls, and duplicate/conflicting facts are
+# structured diagnostics (fail closed).
 #
 # This fixture is the source U4-B tests compile once U2+U3 land; it replaces
 # the Triga-importing `triga-stage4-source-facts.fab` (moved to U5's
@@ -47,13 +46,6 @@ functio vertex_layout_matches(numerus geo, numerus index, textus source_name, nu
 }
 
 # ---------------------------------------------------------------------------
-# Stage entry
-# ---------------------------------------------------------------------------
-
-@ vertex
-functio shader_plane_vertex() → vacuum {
-}
-
 # ---------------------------------------------------------------------------
 # Program body: declare the vertex-layout contract facts with constant
 # arguments — the declaration surface U2 ingests. The three attributes mirror

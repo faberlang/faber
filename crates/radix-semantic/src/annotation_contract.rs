@@ -1214,10 +1214,7 @@ fn is_compiler_owned_family(name: &str) -> bool {
             | "imperia"
             | "json"
             | "versio"
-            // Shader families. External-binding spellings are absent from
-            // this allowlist, so active references are rejected.
-            | "vertex"
-            | "fragment"
+            // Shader contracts remain user-defined annotation contracts.
             | "shader_contract"
             | "pure"
             // Declaration and formatting metadata families.

@@ -103,8 +103,8 @@ use crate::diagnostics::DiagnosticConvert;
 use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, Severity, Span, locale_unknown_spec};
 use crate::hir::visit::{HirVisitor, walk_expr};
 use crate::hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirModule, HirModuleEnd,
-    HirPresentation, HirSourceAnchorId, LibraryRegistry,
+    DefId, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirModule, HirModuleEnd, HirPresentation,
+    HirSourceAnchorId, LibraryRegistry,
 };
 use crate::lexer;
 use crate::lexer::Interner;
@@ -1522,29 +1522,6 @@ fn prepare_mir_lowering_interner(analysis: &mut AnalyzedModule) {
     crate::mir::prepare_mir_lowering_interner(&mut analysis.interner);
 }
 
-/// Lower the full analyzed module with default options; stage selection happens afterward.
-#[cfg(feature = "mir-wgsl")]
-#[cfg(feature = "mir-core")]
-fn lower_graphics_mir_with_context_for_target(
-    analysis: &mut AnalyzedModule,
-    device_mode: DeviceMode,
-) -> Result<crate::mir::LoweredMirUnit<'_>, SpannedCodegenError> {
-    // Do NOT filter the HIR to shader-only entries — the graphics path only
-    // extracts vertex/fragment MIR functions from the lowered result, and an
-    // in-place HIR mutation would corrupt the program for any fallback path
-    // that continues to compute lowering (F-107). The full HIR lowers safely
-    // to target-neutral MIR; graphics-specific filtering is a selection on
-    // the output, not a precondition on the input.
-    crate::mir::lower_analyzed_unit(
-        analysis.application_view(),
-        crate::mir::MirLoweringOptions {
-            infer_kernel_helpers: device_mode == DeviceMode::Eligible,
-            ..crate::mir::MirLoweringOptions::default()
-        },
-    )
-    .map_err(|errors| mir_errors_to_spanned(&errors))
-}
-
 /// Run ordinary target lowering with default MIR options and optional AIR companions.
 #[cfg_attr(not(feature = "device"), allow(unused_variables))]
 #[cfg(feature = "mir-core")]
@@ -2121,7 +2098,7 @@ pub struct AnalyzedModule {
     /// Empty means none were registered in this module's semantic analysis.
     pub gpu_builtins: Vec<(crate::hir::DefId, radix_types::MirKernelBuiltin)>,
 
-    /// Source-stage graphics facts collected before backend emission.
+    /// Identity-resolved shader-contract facts collected before backend emission.
     #[cfg(feature = "mir-core")]
     pub graphics_source: GraphicsSourceFacts,
 
@@ -2480,7 +2457,7 @@ impl CodegenAnalysis for ProviderAnalysisUnit<'_> {
     }
 }
 
-/// Source-stage entries and resolved shader-contract facts retained for graphics emission.
+/// Identity-resolved shader-contract facts retained for WGSL target-bound stages.
 ///
 /// `collect_graphics_source_facts` reads the analyzed HIR, type arena, and
 /// interner before backend emission. Contract rows use the public
@@ -2491,22 +2468,17 @@ impl CodegenAnalysis for ProviderAnalysisUnit<'_> {
 /// Empty vectors mean no facts were collected, not that a default layout or
 /// pipeline was established. Collection reports malformed contracts through
 /// the module's diagnostics; holding this value alone is not an admission
-/// certificate. The builtin WGSL graphics path checks required facts later.
+/// certificate. Target-bound stage emission checks required facts later.
 #[derive(Debug, Clone, Default)]
 #[cfg(feature = "mir-core")]
 pub struct GraphicsSourceFacts {
-    /// Top-level functions annotated `vertex`, in HIR item order; empty means no vertex entry.
-    pub vertex_entries: Vec<GraphicsVertexEntry>,
-    /// Top-level functions annotated `fragment`, in HIR item order; empty means no fragment entry.
-    pub fragment_entries: Vec<GraphicsFragmentEntry>,
-    /// Source vertex layout rows; the builtin vertex path requires a nonempty layout.
+    /// Source vertex layout rows collected from shader-contract facts.
     pub shader_vertex_attributes: Vec<radix_mir::ShaderVertexAttribute>,
     /// Declared stage-varying rows, converted to vertex/fragment reflection without defaults.
     pub shader_varyings: Vec<radix_mir::ShaderVarying>,
-    /// Declared fragment output rows; the builtin fragment path requires at least one.
+    /// Declared fragment output rows collected from shader-contract facts.
     pub shader_fragment_outputs: Vec<radix_mir::ShaderFragmentOutput>,
-    /// Declared graphics pipeline state rows. Combined-stage emission uses the first;
-    /// empty leaves pipeline reflection absent rather than inventing a state.
+    /// Declared graphics pipeline state rows, retained in source order.
     pub shader_pipeline_states: Vec<radix_mir::ShaderPipelineState>,
     /// Declared unbound resource rows used to build stage reflection.
     pub shader_resource_bindings: Vec<radix_mir::ShaderResourceBinding>,
@@ -2525,77 +2497,6 @@ pub struct GraphicsStageParam {
     /// Struct definition in the owning module, or `None` for any non-struct type.
     /// `Some` still needs a matching target-bound type contract before WGSL admission.
     pub type_def: Option<crate::hir::DefId>,
-}
-
-/// Source signature and body summary for a top-level `vertex` function.
-///
-/// Collection records facts without validating the graphics ABI. The builtin
-/// WGSL path requires exactly one vertex entry, no annotation payload, only
-/// target-bound parameters (or none), `vacuum` return, and no error type.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GraphicsVertexEntry {
-    /// Source function definition in the owning module's semantic namespace.
-    pub def_id: crate::hir::DefId,
-    /// Interned function name resolved to an owned spelling for reflection/emission.
-    pub entry_name: String,
-    /// Sum of named fields and raw arguments across matching stage annotations.
-    /// Zero means the annotations carried no payload, not that none was present.
-    pub annotation_payload_count: usize,
-    /// Ordinary parameter count plus one when a separate CLI-args parameter exists.
-    pub param_count: usize,
-    /// Ordinary parameters in declaration order; excludes the separate CLI-args parameter.
-    pub params: Vec<GraphicsStageParam>,
-    /// True only for an explicitly recorded semantic `vacuum` return type.
-    /// A missing return-type ID records false.
-    pub returns_vacuum: bool,
-    /// Whether an alternate error return type is declared.
-    pub has_error_type: bool,
-    /// Whether reflection may supply a default body or MIR must supply authored behavior.
-    pub body_shape: GraphicsVertexBodyShape,
-}
-
-/// Source body classification shared by builtin vertex and fragment entries.
-///
-/// Compiler-injected runtime-provided locals do not count as authored statements.
-/// This classifies reflection-default eligibility, not the MIR emitter's entire
-/// supported subset; the `Unsupported` name does not itself reject a body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GraphicsVertexBodyShape {
-    /// Present block with no user statements, tail expression, or breakable marker.
-    /// Eligible for reflection-generated default behavior if lowering is unavailable.
-    EmptyBlock,
-    /// Declaration has no body at all; not an authored empty block.
-    Missing,
-    /// Contains authored structure that cannot use the empty-body default.
-    /// Graphics emission must obtain its behavior from successfully lowered MIR.
-    Unsupported,
-}
-
-/// Source signature and body summary for a top-level `fragment` function.
-///
-/// Uses the same source-shape accounting as [`GraphicsVertexEntry`]. The builtin
-/// WGSL path independently requires exactly one fragment entry and declared
-/// output facts; a collected entry alone does not prove those requirements.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GraphicsFragmentEntry {
-    /// Source function definition in the owning module's semantic namespace.
-    pub def_id: crate::hir::DefId,
-    /// Interned function name resolved to an owned spelling for reflection/emission.
-    pub entry_name: String,
-    /// Sum of named fields and raw arguments across matching stage annotations.
-    /// Zero means the annotations carried no payload, not that none was present.
-    pub annotation_payload_count: usize,
-    /// Ordinary parameter count plus one when a separate CLI-args parameter exists.
-    pub param_count: usize,
-    /// Ordinary parameters in declaration order; excludes the separate CLI-args parameter.
-    pub params: Vec<GraphicsStageParam>,
-    /// True only for an explicitly recorded semantic `vacuum` return type.
-    /// A missing return-type ID records false.
-    pub returns_vacuum: bool,
-    /// Whether an alternate error return type is declared.
-    pub has_error_type: bool,
-    /// Whether reflection may supply a default body or MIR must supply authored behavior.
-    pub body_shape: GraphicsVertexBodyShape,
 }
 
 /// Caller-supplied inputs for the single [`analyze_source`] entry.
@@ -3963,8 +3864,6 @@ fn collect_graphics_source_facts(
 ) -> GraphicsSourceFacts {
     let contract = shader_contract::collect_shader_contract_facts(hir, types, interner, name, diagnostics);
     GraphicsSourceFacts {
-        vertex_entries: collect_vertex_entries(hir, types, interner),
-        fragment_entries: collect_fragment_entries(hir, types, interner),
         shader_vertex_attributes: contract.vertex_attributes,
         shader_varyings: contract.varyings,
         shader_fragment_outputs: contract.fragment_outputs,
@@ -3972,123 +3871,6 @@ fn collect_graphics_source_facts(
         shader_resource_bindings: contract.resource_bindings,
         bound_resource_bindings: contract.bound_resource_bindings,
     }
-}
-
-/// Summarize top-level vertex annotations and signatures in HIR item order, without ABI admission.
-fn collect_vertex_entries(
-    hir: &HirModule,
-    types: &semantic::TypeTable,
-    interner: &Interner,
-) -> Vec<GraphicsVertexEntry> {
-    let mut entries = Vec::new();
-    for item in &hir.items {
-        let crate::hir::HirItemKind::Function(function) = &item.kind else {
-            continue;
-        };
-        let vertex_payload_count: usize = item
-            .annotations
-            .iter()
-            .filter(|annotation| interner.resolve(annotation.family) == "vertex")
-            .map(|annotation| annotation.fields.len() + annotation.raw_args.len())
-            .sum();
-        if item
-            .annotations
-            .iter()
-            .any(|annotation| interner.resolve(annotation.family) == "vertex")
-        {
-            entries.push(GraphicsVertexEntry {
-                def_id: item.def_id,
-                entry_name: interner.resolve(function.name).to_owned(),
-                annotation_payload_count: vertex_payload_count,
-                param_count: function.params.len() + usize::from(function.cli_args.is_some()),
-                params: stage_params(function, types, interner),
-                returns_vacuum: function_returns_vacuum(function, types),
-                has_error_type: function.err_ty.is_some(),
-                body_shape: vertex_body_shape(function.body.as_ref()),
-            });
-        }
-    }
-    entries
-}
-
-/// Record ordinary parameters in declaration order, retaining nominal identity only for structs.
-fn stage_params(function: &HirFunction, types: &semantic::TypeTable, interner: &Interner) -> Vec<GraphicsStageParam> {
-    function
-        .params
-        .iter()
-        .map(|param| GraphicsStageParam {
-            name: interner.resolve(param.name).to_owned(),
-            type_def: match types.get(param.ty) {
-                Type::Struct(def_id) => Some(*def_id),
-                _ => None,
-            },
-        })
-        .collect()
-}
-
-/// Recognize a recorded vacuum return type; a missing type is not presumed vacuum.
-fn function_returns_vacuum(function: &HirFunction, types: &semantic::TypeTable) -> bool {
-    matches!(
-        function.ret_ty.map(|ty| types.get(ty)),
-        Some(Type::Primitive(Primitive::Vacuum))
-    )
-}
-
-/// Summarize top-level fragment annotations and signatures without synthesizing output facts.
-fn collect_fragment_entries(
-    hir: &HirModule,
-    types: &semantic::TypeTable,
-    interner: &Interner,
-) -> Vec<GraphicsFragmentEntry> {
-    let mut entries = Vec::new();
-    for item in &hir.items {
-        let crate::hir::HirItemKind::Function(function) = &item.kind else {
-            continue;
-        };
-        if !item
-            .annotations
-            .iter()
-            .any(|annotation| interner.resolve(annotation.family) == "fragment")
-        {
-            continue;
-        }
-        let fragment_payload_count: usize = item
-            .annotations
-            .iter()
-            .filter(|annotation| interner.resolve(annotation.family) == "fragment")
-            .map(|annotation| annotation.fields.len() + annotation.raw_args.len())
-            .sum();
-        entries.push(GraphicsFragmentEntry {
-            def_id: item.def_id,
-            entry_name: interner.resolve(function.name).to_owned(),
-            annotation_payload_count: fragment_payload_count,
-            param_count: function.params.len() + usize::from(function.cli_args.is_some()),
-            params: stage_params(function, types, interner),
-            returns_vacuum: function_returns_vacuum(function, types),
-            has_error_type: function.err_ty.is_some(),
-            body_shape: vertex_body_shape(function.body.as_ref()),
-        });
-    }
-    entries
-}
-
-/// Distinguish default-eligible blocks from authored bodies, ignoring injected locals.
-fn vertex_body_shape(body: Option<&HirBlock>) -> GraphicsVertexBodyShape {
-    let Some(body) = body else {
-        return GraphicsVertexBodyShape::Missing;
-    };
-    // Ignore compiler-injected synthetic locals (runtime_provided) when
-    // deciding whether a source body is empty. HIR lowering injects shader
-    // implicit inputs as synthetic locals; they do not make an empty source
-    // body "authored."
-    let has_user_statements = body
-        .statements
-        .iter()
-        .any(|stmt| !matches!(&stmt.kind, crate::hir::HirStatementKind::Local(l) if l.runtime_provided));
-    if has_user_statements || body.expr.is_some() || body.breakable.is_some() {
-        return GraphicsVertexBodyShape::Unsupported;
-    }
-    GraphicsVertexBodyShape::EmptyBlock
 }
 
 /// Treat only error severity as a phase-stopping diagnostic; warnings remain non-fatal here.
@@ -4295,21 +4077,6 @@ mod print_text_kind_tests;
 #[cfg(test)]
 #[path = "compile_analyzed_test.rs"]
 mod compile_analyzed_tests;
-
-#[cfg(test)]
-#[cfg(feature = "mir-wgsl")]
-#[path = "wgsl_bound_call_test.rs"]
-mod wgsl_bound_call_tests;
-
-#[cfg(test)]
-#[cfg(feature = "mir-wgsl")]
-#[path = "wgsl_bound_params_test.rs"]
-mod wgsl_bound_params_tests;
-
-#[cfg(test)]
-#[cfg(feature = "mir-wgsl")]
-#[path = "wgsl_bound_bindings_test.rs"]
-mod wgsl_bound_bindings_tests;
 
 #[cfg(test)]
 #[cfg(feature = "mir-wgsl")]

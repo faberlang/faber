@@ -40,8 +40,37 @@ fn compile_analyzed_matches_compile() {
 fn fhir_round_trip_rebuilds_wgsl_source_stage_facts() {
     use crate::codegen::Target;
 
-    const SOURCE: &str =
-        include_str!("../../../../corpus/behavior/resolve/stage-annotation-defines-stage-locals/main.fab");
+    // Standalone shader-contract facts: FHIR intentionally omits the derived
+    // facts table, so the loaded unit must recollect it from the reconstructed
+    // HIR. The rebuilt table must equal the one collected from source analysis,
+    // and the compile results must agree, so target-bound stage emission sees
+    // the same facts whether the unit came from source or an artifact.
+    const SOURCE: &str = r#"+++ toml
+origin = "crates/radix-module/src/driver/compile_analyzed_test.rs::fhir_round_trip_rebuilds_wgsl_source_stage_facts"
+locale = "la"
+
++++ faber
+@ shader_contract "vertex_layout"
+functio vertex_layout_matches(
+numerus geo, numerus index, textus source_name,
+numerus location, numerus format_code, numerus offset_bytes,
+numerus stride_bytes, numerus step_mode_code, numerus role_code
+) → bivalens {
+redde verum
+}
+
+@ shader_contract "bound_resource_binding"
+functio bound_resource_binding_matches(
+numerus group, numerus binding, textus source_name
+) → bivalens {
+redde verum
+}
+
+incipit {
+adfirma vertex_layout_matches(0, 0, "position", 0, 3, 0, 12, 1, 1) mori "position layout"
+adfirma bound_resource_binding_matches(0, 1, "transform") mori "transform buffer"
+}
+"#;
     let session = Session::new(
         Config::default()
             .with_target(Target::MirWgsl)
@@ -53,11 +82,43 @@ fn fhir_round_trip_rebuilds_wgsl_source_stage_facts() {
     let bytes = postcard::to_allocvec(&artifact).expect("serialize FHIR artifact");
     let loaded = crate::hir::artifact::load_fhir(&bytes).expect("load FHIR artifact");
 
+    let mut rebuild_diagnostics = Vec::new();
+    let rebuilt = super::rebuild_graphics_source_facts(&loaded, "loaded FHIR artifact", &mut rebuild_diagnostics);
+    assert!(
+        rebuild_diagnostics.is_empty(),
+        "unexpected rebuild diagnostics: {rebuild_diagnostics:?}"
+    );
+    assert_eq!(
+        rebuilt.shader_vertex_attributes,
+        analysis.graphics_source.shader_vertex_attributes
+    );
+    assert_eq!(rebuilt.shader_varyings, analysis.graphics_source.shader_varyings);
+    assert_eq!(
+        rebuilt.shader_fragment_outputs,
+        analysis.graphics_source.shader_fragment_outputs
+    );
+    assert_eq!(rebuilt.shader_pipeline_states, analysis.graphics_source.shader_pipeline_states);
+    assert_eq!(
+        rebuilt.shader_resource_bindings,
+        analysis.graphics_source.shader_resource_bindings
+    );
+    assert_eq!(
+        rebuilt.bound_resource_bindings,
+        analysis.graphics_source.bound_resource_bindings
+    );
+    assert_eq!(
+        rebuilt.bound_resource_bindings.len(),
+        1,
+        "the source declares one bound binding"
+    );
+    assert_eq!(rebuilt.shader_vertex_attributes.len(), 1, "the source declares one layout row");
+
     let direct = compile_analyzed(&session, "stage-annotation.fab", SOURCE, analysis);
     let from_artifact = compile_analyzed(&session, "stage-annotation.fab", "", loaded);
-    assert!(direct.output.is_none(), "this source lacks the WGSL vertex-layout contract");
-    assert!(from_artifact.output.is_none(), "the loaded source must retain the same refusal");
-
+    assert!(
+        direct.output.is_none(),
+        "a source with no stage entry compiles to no WGSL output"
+    );
     let diagnostic_keys = |result: &super::CompileResult| {
         result
             .diagnostics
@@ -66,14 +127,7 @@ fn fhir_round_trip_rebuilds_wgsl_source_stage_facts() {
             .map(|diagnostic| (diagnostic.code, diagnostic.issue().map(str::to_owned)))
             .collect::<Vec<_>>()
     };
-    let direct_keys = diagnostic_keys(&direct);
-    assert!(
-        direct_keys.iter().any(|(code, issue)| {
-            *code == Some("CODEGEN001") && issue.as_deref() == Some("mir_wgsl_vertex_source_layout_missing")
-        }),
-        "unexpected direct diagnostics: {direct_keys:?}"
-    );
-    assert_eq!(diagnostic_keys(&from_artifact), direct_keys);
+    assert_eq!(diagnostic_keys(&from_artifact), diagnostic_keys(&direct));
 }
 
 #[cfg(feature = "mir-sexp")]

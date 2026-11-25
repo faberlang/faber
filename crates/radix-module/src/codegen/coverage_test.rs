@@ -246,8 +246,6 @@ fn go_rejects_call_with_stable_slug() {
                 is_generator: false,
                 is_kernel: false,
                 nucleum_fragment: false,
-                is_vertex: false,
-                is_fragment: false,
                 test: None,
             })),
             span: Span::default(),

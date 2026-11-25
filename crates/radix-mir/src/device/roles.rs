@@ -391,22 +391,16 @@ pub fn device_roles_from_hir(hir: &HirModule) -> FxHashMap<DefId, MirDeviceRole>
 
 /// Read a function's kernel or composition-fragment role without considering visibility.
 ///
-/// `None` means no such role or more than one of kernel, composition fragment, vertex shader, and
-/// fragment shader was marked. A sole graphics stage also returns `None`: graphics shader stages
-/// are not composition roles in this enum. This helper emits no diagnostic.
+/// `None` means no such role or both kernel and composition fragment were marked.
+/// This helper emits no diagnostic.
 #[must_use]
 pub fn device_role_for_hir_function(func: &HirFunction) -> Option<MirDeviceRole> {
     // Conflicting annotations must not let precedence accidentally create a device role. Semantic
     // analysis owns the diagnostic; this lookup withholds the role.
-    let conflicting = [
-        func.is_kernel,
-        func.nucleum_fragment,
-        func.is_vertex,
-        func.is_fragment,
-    ]
-    .iter()
-    .filter(|&&b| b)
-    .count();
+    let conflicting = [func.is_kernel, func.nucleum_fragment]
+        .iter()
+        .filter(|&&b| b)
+        .count();
     if conflicting > 1 {
         return None;
     }

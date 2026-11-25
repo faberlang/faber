@@ -243,7 +243,7 @@ pub struct Config {
     /// package layer so that the module is evaluated in a single dependency-ordered pass.
     pub defer_imported_praefixum: bool,
 
-    /// Opaque route-to-spelling maps for WGSL graphics paths.
+    /// Opaque route-to-spelling maps for manifest-bound WGSL stages.
     /// Function maps bind provider calls, type maps admit imported stage parameter types,
     /// and annotation maps select contract-bound stages and field IO. Empty by default;
     /// unmatched library calls can fail closed in the leaf emitter. Other targets ignore them.

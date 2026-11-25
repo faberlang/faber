@@ -104,17 +104,6 @@ fn lower_source_with_locale_pack(
     (lowered, interner, types)
 }
 
-fn assert_lower_rejects_issue(source: &str, issue: &str) {
-    let (_lowered, errors, _interner, _types) = lower_source_result(source);
-    assert!(
-        errors.iter().any(|error| error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)),
-        "expected lowering issue {issue}, got {errors:?}"
-    );
-}
-
 fn test_metadata(item: &crate::hir::HirItem) -> &HirTestMetadata {
     let HirItemKind::Function(function) = &item.kind else {
         panic!("expected lowered test function");
@@ -1071,41 +1060,6 @@ fn stream() async generator → int {
 
     assert_morphology_hir_identities(&latin_lowered);
     assert_morphology_hir_identities(&llm_lowered);
-}
-
-#[test]
-fn lowers_vertex_into_hir_annotation_without_device_flags() {
-    let source = r"
-@ vertex
-functio plane_vertex() → vacuum { redde }
-";
-    let (lowered, interner, _) = lower_source(source);
-    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
-        panic!("expected function item");
-    };
-    assert!(!func.is_kernel);
-    assert!(!func.nucleum_fragment);
-    assert!(func.is_vertex, "is_vertex should be true after @vertex annotation wiring");
-    assert!(!func.is_fragment);
-    assert_eq!(lowered.hir.items[0].annotations.len(), 1);
-    assert_eq!(interner.resolve(lowered.hir.items[0].annotations[0].family), "vertex");
-    assert!(lowered.hir.items[0].annotations[0].fields.is_empty());
-}
-
-#[test]
-fn lowers_fragment_into_hir_annotation_with_is_fragment_flag() {
-    let source = r"
-@ fragment
-functio plane_fragment() → vacuum { redde }
-";
-    let (lowered, _, _) = lower_source(source);
-    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
-        panic!("expected function item");
-    };
-    assert!(!func.is_kernel);
-    assert!(!func.nucleum_fragment);
-    assert!(func.is_fragment, "is_fragment should be true after @fragment annotation wiring");
-    assert!(!func.is_vertex);
 }
 
 #[test]

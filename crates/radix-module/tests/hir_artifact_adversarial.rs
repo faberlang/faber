@@ -50,8 +50,6 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
             is_generator: false,
             is_kernel: false,
             nucleum_fragment: false,
-            is_vertex: false,
-            is_fragment: false,
             test: None,
         })),
         span: radix_lexer::Span::default(),

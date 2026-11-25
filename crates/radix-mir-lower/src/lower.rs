@@ -1795,8 +1795,8 @@ impl<'a> MirLowerer<'a> {
         }
     }
 
-    /// Prefer an exclusive HIR stage flag, then a caller-supplied stage binding.
-    /// Conflicting flags are diagnosed only when neither route yields a stage.
+    /// `@ nucleum` selects compute; all other stages come from caller bindings.
+    /// Conflicting device roles are diagnosed when neither route selects a stage.
     fn compute_shader_stage(
         &mut self,
         function: &HirFunction,
@@ -1807,7 +1807,7 @@ impl<'a> MirLowerer<'a> {
         if stage.is_none() && !annotations_exclusive(function) {
             self.errors.push(MirError::validation(
                 span,
-                "conflicting shader-stage annotations: at most one of @nucleum, @nucleum fragment, @vertex, or @fragment is allowed",
+                "conflicting device roles: @nucleum and @nucleum fragment are mutually exclusive",
             ));
         }
         stage
@@ -2285,27 +2285,20 @@ fn inherited_lane_binding_locals(
         .collect()
 }
 
-/// Device-role and shader-stage assignment share one exclusivity check: at most one compute-entry,
-/// composition-fragment, vertex, or fragment annotation may be set.
+/// Device entry and composition-fragment roles are mutually exclusive.
 fn annotations_exclusive(function: &HirFunction) -> bool {
-    [
-        function.is_kernel,
-        function.nucleum_fragment,
-        function.is_vertex,
-        function.is_fragment,
-    ]
-    .iter()
-    .filter(|&&b| b)
-    .count()
+    [function.is_kernel, function.nucleum_fragment]
+        .iter()
+        .filter(|&&b| b)
+        .count()
         <= 1
 }
 
 /// Map HIR function flags to MIR device roles.
 ///
 /// `MirDeviceRole` classifies compute entry (`Kernel`) and the kernel composition role
-/// (`Fragment`). Graphics shader stages (`@ vertex`/ `@ fragment`) set `is_vertex`/`is_fragment` on
-/// `HirFunction`, but the shader-stage identity seam is `MirKernelShaderStage`, not
-/// `MirDeviceRole`: execution stage and compute helper role are distinct.
+/// (`Fragment`). Graphics stages are assigned separately through caller stage bindings and never
+/// form a `MirDeviceRole`.
 fn device_role_for_function(function: &HirFunction) -> Option<MirDeviceRole> {
     if !annotations_exclusive(function) {
         return None;
@@ -2319,23 +2312,11 @@ fn device_role_for_function(function: &HirFunction) -> Option<MirDeviceRole> {
     }
 }
 
-/// Translate built-in HIR flags to compute, vertex, or fragment stage.
+/// Translate the built-in kernel flag to the compute stage.
 ///
-/// `None` means no execution-stage flag or conflicting flags. A composition-fragment flag alone has
-/// no execution stage. This helper emits no diagnostic and ignores caller stage bindings.
+/// Graphics stages are assigned only through explicit caller stage bindings.
 pub fn shader_stage_for_function(function: &HirFunction) -> Option<MirKernelShaderStage> {
-    if !annotations_exclusive(function) {
-        return None;
-    }
-    if function.is_kernel {
-        Some(MirKernelShaderStage::Compute)
-    } else if function.is_vertex {
-        Some(MirKernelShaderStage::Vertex)
-    } else if function.is_fragment {
-        Some(MirKernelShaderStage::Fragment)
-    } else {
-        None
-    }
+    function.is_kernel.then_some(MirKernelShaderStage::Compute)
 }
 
 impl MirLowerer<'_> {

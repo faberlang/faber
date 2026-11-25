@@ -1596,8 +1596,9 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `शिथिल`, `असुरक्षित`
 or `खंड` (en `relaxed`, `unsafe`, `खंड`); omission selects the default
 tier. For example, `कर्नेल helper<T>(T value) खंड → T { लौटाओ value }` is a
-composition helper, not a dispatch entry and not the graphics `@ खंड`
-stage. A fragment takes the tier of the entry that composes it; it does not
+composition helper, not a dispatch entry. A standalone `@ खंड` is an
+unknown annotation unless a user contract declares and binds it. A fragment
+takes the tier of the entry that composes it; it does not
 also declare a tier.
 
 The head reuses the existing `कर्नेल` keyword identity in every reader locale.
@@ -1646,8 +1647,9 @@ divide-by-zero refusal remains.
 
 The accepted legacy `@ कर्नेल खंड` is a modifier on the `कर्नेल`
 annotation (sugar or braced `खंड = सत्य` / `असत्य`), not a fused
-annotation name and not the graphics `@ खंड` stage. Standalone
-`@ खंड` is unchanged. Legacy tier annotations are `@ कर्नेल शिथिल` and
+annotation name. A standalone `@ खंड` is an unknown annotation without
+a user contract; graphics stages use manifest-bound annotation contracts.
+Legacy tier annotations are `@ कर्नेल शिथिल` and
 `@ कर्नेल असुरक्षित` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
 form carries `खंड` alone.
 

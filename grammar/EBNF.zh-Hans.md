@@ -1596,8 +1596,9 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `宽松`, `不安全`
 or `片段` (en `relaxed`, `unsafe`, `片段`); omission selects the default
 tier. For example, `内核 helper<T>(T value) 片段 → T { 返回 value }` is a
-composition helper, not a dispatch entry and not the graphics `@ 片段`
-stage. A fragment takes the tier of the entry that composes it; it does not
+composition helper, not a dispatch entry. A standalone `@ 片段` is an
+unknown annotation unless a user contract declares and binds it. A fragment
+takes the tier of the entry that composes it; it does not
 also declare a tier.
 
 The head reuses the existing `内核` keyword identity in every reader locale.
@@ -1646,8 +1647,9 @@ divide-by-zero refusal remains.
 
 The accepted legacy `@ 内核 片段` is a modifier on the `内核`
 annotation (sugar or braced `片段 = 真` / `假`), not a fused
-annotation name and not the graphics `@ 片段` stage. Standalone
-`@ 片段` is unchanged. Legacy tier annotations are `@ 内核 宽松` and
+annotation name. A standalone `@ 片段` is an unknown annotation without
+a user contract; graphics stages use manifest-bound annotation contracts.
+Legacy tier annotations are `@ 内核 宽松` and
 `@ 内核 不安全` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
 form carries `片段` alone.
 

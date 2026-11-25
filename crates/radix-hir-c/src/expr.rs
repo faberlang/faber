@@ -1702,8 +1702,6 @@ impl Emitter<'_> {
             || function.is_async
             || function.is_kernel
             || function.nucleum_fragment
-            || function.is_vertex
-            || function.is_fragment
             || function.test.is_some()
             || function.cli_args.is_some()
             || function.err_ty.is_some()
@@ -1862,8 +1860,6 @@ impl Emitter<'_> {
             || function.is_generator
             || function.is_kernel
             || function.nucleum_fragment
-            || function.is_vertex
-            || function.is_fragment
             || function.test.is_some()
         {
             return false;

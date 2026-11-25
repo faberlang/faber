@@ -19,7 +19,7 @@
 //!
 //! Besides returning items, this file interns types and names, registers shared union fields and
 //! conversion pairs in the resolver, and records trivia and authored forms in `HirPresentation`.
-//! Runtime-provided modifier and shader locals are declarations without initializers, not ordinary
+//! Runtime-provided modifier locals are declarations without initializers, not ordinary
 //! uninitialized source variables. Keep the resulting HIR with its resolver, arenas, and sidecar.
 //! These local scopes belong to `Lowerer`, not the resolver; conversion enrollment uses the
 //! resolver's already-active scope rather than opening a callable scope there.
@@ -34,7 +34,7 @@
 //! must also retain the source-form and trivia records established here.
 
 use super::Lowerer;
-use crate::{CommuneField, IndexExpr, NumericWidth, Primitive, Type, TypeId};
+use crate::{CommuneField, Primitive, Type, TypeId};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
     DefId, HirAnnotation, HirBlock, HirConst, HirEnum, HirExpression, HirExpressionKind, HirField,
@@ -55,9 +55,6 @@ use radix_syntax::{
 /// Runtime-supplied modifier binding as `(definition, binding name, source span)`.
 /// Its type is supplied as `ignotum` when materialized into the body.
 type ModifierLocal = (DefId, Symbol, Span);
-/// Injected stage binding as `(definition, name, span, semantic type, mutable)`.
-/// The type belongs to this run's table; synthetic stage bindings use a default span.
-type ShaderLocal = (DefId, Symbol, Span, TypeId, bool);
 /// Diagnostic issue for disagreeing written and annotation-derived callable postures.
 const ISSUE_CALLABLE_POSTURE_CONFLICT: &str = "callable_posture_conflict";
 /// Type-declaration parameters cannot carry `implet` bounds; bounds are
@@ -420,129 +417,6 @@ impl Lowerer<'_> {
         body
     }
 
-    // SHADER STAGE LOCALS
-
-    /// Register typed vertex I/O definitions without yet binding their local names.
-    /// Inputs are immutable; the four-component position output is mutable. Synthetic spans
-    /// are empty because these declarations have no authored source range.
-    fn inject_vertex_shader_locals(&mut self) -> Vec<ShaderLocal> {
-        let (vec2_ty, vec3_ty, vec4_ty) = self.shader_stage_vec_types();
-        let span = Span::default();
-        vec![
-            self.define_shader_local("position", vec3_ty, false, span),
-            self.define_shader_local("uv", vec2_ty, false, span),
-            self.define_shader_local("out_position", vec4_ty, true, span),
-        ]
-    }
-
-    /// Fragment stage locals, skipping any name the vertex stage already bound.
-    ///
-    /// A function carrying both stage annotations is diagnosed later, at MIR
-    /// lowering; it must reach that diagnostic rather than fail analysis on a
-    /// doubly-bound stage local.
-    fn inject_fragment_shader_locals(&mut self, bound: &[ShaderLocal]) -> Vec<ShaderLocal> {
-        let (vec2_ty, vec3_ty, vec4_ty) = self.shader_stage_vec_types();
-        let span = Span::default();
-        let wanted = [
-            ("normal", vec3_ty, false),
-            ("color", vec3_ty, false),
-            ("uv", vec2_ty, false),
-            ("out_color", vec4_ty, true),
-        ];
-        let mut locals = Vec::new();
-        for (name, ty, mutable) in wanted {
-            let name_sym = self.interner.intern(name);
-            if bound
-                .iter()
-                .any(|&(_, bound_name, ..)| bound_name == name_sym)
-            {
-                continue;
-            }
-            locals.push(self.define_shader_local(name, ty, mutable, span));
-        }
-        locals
-    }
-
-    /// Bind injected stage I/O names into the function's local scope so bodies
-    /// resolve them like authored locals.
-    fn bind_shader_locals(&mut self, locals: &[ShaderLocal]) {
-        for &(def_id, name, ..) in locals {
-            self.bind_local(name, def_id);
-        }
-    }
-
-    /// Intern the two-, three-, and four-component F32 vector types used by stage I/O.
-    /// Width indices and returned types belong to the shared semantic table, not target layouts.
-    fn shader_stage_vec_types(&mut self) -> (TypeId, TypeId, TypeId) {
-        let f32_ty = self
-            .types
-            .sized_numeric(Primitive::Fractus, NumericWidth::F32);
-        let width2 = self.types.intern_index(IndexExpr::Literal(2));
-        let width3 = self.types.intern_index(IndexExpr::Literal(3));
-        let width4 = self.types.intern_index(IndexExpr::Literal(4));
-        (
-            self.types.vector_with_width(f32_ty, width2),
-            self.types.vector_with_width(f32_ty, width3),
-            self.types.vector_with_width(f32_ty, width4),
-        )
-    }
-
-    /// Register a typed stage definition by ID without changing resolver name lookup.
-    /// `ty` must belong to this run's table. The returned tuple still needs local-scope binding
-    /// and a runtime-provided body declaration; registration alone supplies neither.
-    fn define_shader_local(
-        &mut self,
-        name: &str,
-        ty: TypeId,
-        mutable: bool,
-        span: Span,
-    ) -> ShaderLocal {
-        let def_id = self.next_def_id();
-        let name = self.interner.intern(name);
-        // Function-local names bind in the lowerer's scope, not the resolver's
-        // global frame (which already contains builtin stage names). Keep the
-        // fresh symbol's type available to `check_path` by DefId only.
-        self.resolver.register_unbound_symbol(crate::Symbol {
-            def_id,
-            name,
-            kind: crate::SymbolKind::Local,
-            ty: Some(ty),
-            mutable,
-            span,
-        });
-        (def_id, name, span, ty, mutable)
-    }
-
-    /// Insert typed runtime-provided declarations for stage bindings already in local scope.
-    /// Each insertion is at index zero: callers reverse each input group to preserve its order.
-    /// A later group precedes an earlier one; these locals precede modifier and authored locals.
-    fn prepend_runtime_provided_locals(
-        &mut self,
-        body: &mut HirBlock,
-        locals: impl IntoIterator<Item = ShaderLocal>,
-    ) {
-        for (def_id, name, span, ty, mutable) in locals {
-            body.statements.insert(
-                0,
-                HirStatement {
-                    id: self.next_hir_id(),
-                    kind: HirStatementKind::Local(HirLocal {
-                        def_id,
-                        name,
-                        ty: Some(ty),
-                        init: None,
-                        mutable,
-                        is_await: false,
-                        runtime_provided: true,
-                        await_store: None,
-                        size: radix_hir::HirLocalSize::None,
-                    }),
-                    span,
-                },
-            );
-        }
-    }
-
     // ITEM LOWERING
 
     /// Lower an identifier-bound top-level variable into HIR's constant item representation.
@@ -626,9 +500,8 @@ impl Lowerer<'_> {
     /// later shapes and return/error contracts to reference their IDs. Body aliases determine
     /// local names. Annotation normalization precedes generic allocation; generic bounds and
     /// annotation-derived domains are then applied before parameters. CLI arguments and named
-    /// modifiers receive synthetic bindings. Shader annotations inject typed stage locals only
-    /// on this standalone path, not on the class-method path. Parameter ordinals and lexical
-    /// scopes are restored after body lowering.
+    /// modifiers receive synthetic bindings. Parameter ordinals and lexical scopes are restored
+    /// after body lowering.
     ///
     /// Always returns `Some`. Missing body means a declaration-only callable; missing return or
     /// error type means no authored clause, not a typecheck failure. Kernel-head syntax is
@@ -718,43 +591,13 @@ impl Lowerer<'_> {
         }
         let modifier_locals = self.bind_modifier_locals(&decl.modifiers);
 
-        let is_vertex = stmt
-            .annotations
-            .iter()
-            .any(|annotation| self.annotation_ast_family_is(annotation, "vertex"));
-        let is_fragment = stmt
-            .annotations
-            .iter()
-            .any(|annotation| self.annotation_ast_family_is(annotation, "fragment"));
-
-        let vertex_locals = if is_vertex {
-            self.inject_vertex_shader_locals()
-        } else {
-            Vec::new()
-        };
-        self.bind_shader_locals(&vertex_locals);
-
-        let fragment_locals = if is_fragment {
-            self.inject_fragment_shader_locals(&vertex_locals)
-        } else {
-            Vec::new()
-        };
-        self.bind_shader_locals(&fragment_locals);
-
         let body = decl.body.as_ref().map(|body| self.lower_block(body));
         self.pop_scope();
         self.pop_type_params();
         self.parameter_ordinals = previous_parameter_ordinals;
         let (nucleum_entry, nucleum_fragment) =
             Self::nucleum_role_bits(&annotations, self.interner);
-        let mut body = body.map(|body| self.prepend_modifier_locals(body, modifier_locals));
-        // Fragment declarations are inserted last and therefore appear first. Reversing each
-        // group preserves its internal order; all stage I/O precedes modifiers and source locals.
-        if let Some(ref mut body) = body {
-            self.prepend_runtime_provided_locals(body, vertex_locals.into_iter().rev());
-            self.prepend_runtime_provided_locals(body, fragment_locals.into_iter().rev());
-        }
-
+        let body = body.map(|body| self.prepend_modifier_locals(body, modifier_locals));
         let posture = self.resolve_callable_posture(decl.posture, &annotations, stmt.span);
 
         if let Some(marker_span) = stmt
@@ -787,8 +630,6 @@ impl Lowerer<'_> {
             is_generator: posture.is_stream(),
             is_kernel: nucleum_entry,
             nucleum_fragment,
-            is_vertex,
-            is_fragment,
             test: None,
         };
 
@@ -1073,8 +914,6 @@ impl Lowerer<'_> {
             is_generator: posture.is_stream(),
             is_kernel: nucleum_entry,
             nucleum_fragment,
-            is_vertex: Self::annotation_family_is(&annotations, self.interner, "vertex"),
-            is_fragment: Self::annotation_family_is(&annotations, self.interner, "fragment"),
             test: None,
         };
 

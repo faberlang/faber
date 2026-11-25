@@ -381,13 +381,6 @@ fn resolve_stmt(
                     errors,
                 );
             }
-            define_shader_stage_locals_for_resolution(
-                resolver,
-                interner,
-                &stmt.annotations,
-                stmt_span,
-                errors,
-            );
             if let Some(ret) = &decl.ret {
                 resolve_type_expr(resolver, interner, ret, errors);
             }
@@ -3557,52 +3550,6 @@ fn define_binding_pattern(
                     mutable,
                     errors,
                 );
-            }
-        }
-    }
-}
-
-/// Expose implicit stage names in a function before its source body is resolved.
-///
-/// Only statement/braced annotations named `vertex` or `fragment` participate.
-/// Names are inserted only if already interned, so this pass does not mutate the
-/// interner. Outputs are mutable, inputs immutable; actual types and stage legality
-/// are assigned/checked elsewhere, not proved by these lexical bindings.
-fn define_shader_stage_locals_for_resolution(
-    resolver: &mut Resolver,
-    interner: &Interner,
-    annotations: &[radix_syntax::Annotation],
-    span: radix_lexer::Span,
-    errors: &mut Vec<SemanticError>,
-) {
-    let has_annotation = |family: &str| {
-        annotations.iter().any(|annotation| match &annotation.kind {
-            radix_syntax::AnnotationKind::Statement(stmt) => {
-                interner.resolve(stmt.name.name) == family
-            }
-            radix_syntax::AnnotationKind::Braced(braced) => {
-                interner.resolve(braced.name.name) == family
-            }
-            _ => false,
-        })
-    };
-
-    if has_annotation("vertex") {
-        for (name, mutable) in [("position", false), ("uv", false), ("out_position", true)] {
-            if let Some(symbol) = interner.lookup(name) {
-                define_symbol(resolver, symbol, span, SymbolKind::Local, mutable, errors);
-            }
-        }
-    }
-    if has_annotation("fragment") {
-        for (name, mutable) in [
-            ("normal", false),
-            ("color", false),
-            ("uv", false),
-            ("out_color", true),
-        ] {
-            if let Some(symbol) = interner.lookup(name) {
-                define_symbol(resolver, symbol, span, SymbolKind::Local, mutable, errors);
             }
         }
     }

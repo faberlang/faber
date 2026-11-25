@@ -61,8 +61,6 @@ pub(crate) fn stub_artifact() -> HirArtifact {
             is_generator: false,
             is_kernel: false,
             nucleum_fragment: false,
-            is_vertex: false,
-            is_fragment: false,
             test: None,
         })),
         span: Span::default(),

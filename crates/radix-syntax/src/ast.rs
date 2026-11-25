@@ -2996,7 +2996,8 @@ impl KernelTier {
 
 /// Structured `@ nucleum` annotation, with the optional `fragment` modifier.
 /// The modifier is typed data on this family, not an untyped annotation
-/// argument; `fragment` remains distinct from graphics `@ fragment`. The
+/// argument; `fragment` remains distinct from a standalone `@ fragment`
+/// annotation, which requires a user contract before it has meaning. The
 /// removed `lane` binding has no AST shape: the parser rejects its spelling.
 #[derive(Debug)]
 pub struct NucleumAnnotation {

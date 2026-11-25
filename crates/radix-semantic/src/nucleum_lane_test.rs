@@ -67,12 +67,14 @@ fn a_kernel_without_a_lane_binding_parses() {
 }
 
 #[test]
-fn a_function_with_both_shader_stages_does_not_shadow_stage_locals() {
-    // Both stage injectors provide `uv`; a function carrying both annotations
-    // is diagnosed at MIR lowering, so analysis must not reject it first.
+fn graphics_stage_names_require_annotation_contracts() {
     let issues = issues("@ vertex\n@ fragment\nfunctio both() → vacuum { redde }\n");
-    assert!(
-        !issues.contains(&"shadowed_variable".to_owned()),
-        "issues: {issues:?}"
+    assert_eq!(
+        issues
+            .iter()
+            .filter(|issue| issue.as_str() == "annotatio_unknown_contract")
+            .count(),
+        2,
+        "both graphics annotation names must fail closed: {issues:?}"
     );
 }

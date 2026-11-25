@@ -427,8 +427,9 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `laxus`, `intutus`
 or `fragment` (en `relaxed`, `unsafe`, `fragment`); omission selects the default
 tier. For example, `nucleum helper<T>(T value) fragment → T { redde value }` is a
-composition helper, not a dispatch entry and not the graphics `@ fragment`
-stage. A fragment takes the tier of the entry that composes it; it does not
+composition helper, not a dispatch entry. A standalone `@ fragment` is an
+unknown annotation unless a user contract declares and binds it. A fragment
+takes the tier of the entry that composes it; it does not
 also declare a tier.
 
 The head reuses the existing `nucleum` keyword identity in every reader locale.
@@ -477,8 +478,9 @@ divide-by-zero refusal remains.
 
 The accepted legacy `@ nucleum fragment` is a modifier on the `nucleum`
 annotation (sugar or braced `fragment = verum` / `falsum`), not a fused
-annotation name and not the graphics `@ fragment` stage. Standalone
-`@ fragment` is unchanged. Legacy tier annotations are `@ nucleum laxus` and
+annotation name. A standalone `@ fragment` is an unknown annotation without
+a user contract; graphics stages use manifest-bound annotation contracts.
+Legacy tier annotations are `@ nucleum laxus` and
 `@ nucleum intutus` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
 form carries `fragment` alone.
 

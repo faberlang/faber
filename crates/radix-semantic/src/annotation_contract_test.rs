@@ -179,6 +179,18 @@ functio f() → vacuum {
 }
 
 #[test]
+fn rejects_vertex_without_contract() {
+    expect_issue(
+        r#"
+@ vertex
+functio f() → vacuum {
+}
+"#,
+        "annotatio_unknown_contract",
+    );
+}
+
+#[test]
 fn rejects_non_contract_record_as_annotation() {
     expect_issue(
         r#"

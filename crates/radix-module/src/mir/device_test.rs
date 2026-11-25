@@ -1381,7 +1381,7 @@ fn device_safe_reports_rank2_tensor_device_view_layout_gap() {
     );
 }
 
-fn role_func(is_kernel: bool, nucleum_fragment: bool, is_vertex: bool, is_fragment: bool) -> HirFunction {
+fn role_func(is_kernel: bool, nucleum_fragment: bool) -> HirFunction {
     use crate::lexer::Symbol;
     HirFunction {
         name: Symbol(0),
@@ -1396,8 +1396,6 @@ fn role_func(is_kernel: bool, nucleum_fragment: bool, is_vertex: bool, is_fragme
         is_generator: false,
         is_kernel,
         nucleum_fragment,
-        is_vertex,
-        is_fragment,
         test: None,
     }
 }
@@ -1406,98 +1404,24 @@ fn role_func(is_kernel: bool, nucleum_fragment: bool, is_vertex: bool, is_fragme
 fn device_role_accepts_kernel_only() {
     // CTO a7c616ed: kernel-only annotation yields MirDeviceRole::Kernel.
     assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(true, false, false, false)),
+        crate::mir::device::device_role_for_hir_function(&role_func(true, false)),
         Some(MirDeviceRole::Kernel)
-    );
-}
-
-#[test]
-fn device_role_rejects_vertex_only() {
-    // Vertex-only is a graphics stage (MirKernelShaderStage), not a
-    // MirDeviceRole — returns None.
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(false, false, true, false)),
-        None
-    );
-}
-
-#[test]
-fn device_role_rejects_fragment_only() {
-    // Fragment-only is a graphics stage, not a MirDeviceRole.
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(false, false, false, true)),
-        None
-    );
-}
-
-#[test]
-fn device_role_rejects_conflicting_kernel_vertex() {
-    // Conflicting compute + graphics: fail-closed, no device role.
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(true, false, true, false)),
-        None
-    );
-}
-
-#[test]
-fn device_role_rejects_conflicting_kernel_fragment() {
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(true, false, false, true)),
-        None
-    );
-}
-
-#[test]
-fn device_role_rejects_conflicting_vertex_fragment() {
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(false, false, true, true)),
-        None
     );
 }
 
 #[test]
 fn device_role_accepts_kernel_fragment_only() {
     assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(false, true, false, false)),
+        crate::mir::device::device_role_for_hir_function(&role_func(false, true)),
         Some(MirDeviceRole::Fragment)
     );
-    assert_eq!(
-        role_func(false, true, false, false).nucleum_role(),
-        Some(crate::hir::NucleumRole::Fragment)
-    );
+    assert_eq!(role_func(false, true).nucleum_role(), Some(crate::hir::NucleumRole::Fragment));
 }
 
 #[test]
 fn device_role_rejects_conflicting_entry_and_fragment() {
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(true, true, false, false)),
-        None
-    );
-    assert_eq!(role_func(true, true, false, false).nucleum_role(), None);
-}
-
-#[test]
-fn device_role_rejects_kernel_fragment_plus_vertex() {
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(false, true, true, false)),
-        None
-    );
-}
-
-#[test]
-fn device_role_rejects_kernel_fragment_plus_graphics_fragment() {
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(false, true, false, true)),
-        None
-    );
-}
-
-#[test]
-fn device_role_rejects_kernel_entry_plus_graphics_fragment() {
-    assert_eq!(
-        crate::mir::device::device_role_for_hir_function(&role_func(true, false, false, true)),
-        None
-    );
+    assert_eq!(crate::mir::device::device_role_for_hir_function(&role_func(true, true)), None);
+    assert_eq!(role_func(true, true).nucleum_role(), None);
 }
 
 fn first_function_item(analysis: &crate::driver::AnalyzedModule) -> (&crate::hir::DefId, &HirFunction) {

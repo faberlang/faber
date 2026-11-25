@@ -1596,8 +1596,9 @@ list, then function modifiers, at most one `kernel_mode`, the optional `→`
 return and `⇥` error clauses, and a required body. The mode is `nới_lỏng`, `không_an_toàn`
 or `mảnh` (en `relaxed`, `unsafe`, `mảnh`); omission selects the default
 tier. For example, `hạt_nhân helper<T>(T value) mảnh → T { trả value }` is a
-composition helper, not a dispatch entry and not the graphics `@ mảnh`
-stage. A fragment takes the tier of the entry that composes it; it does not
+composition helper, not a dispatch entry. A standalone `@ mảnh` is an
+unknown annotation unless a user contract declares and binds it. A fragment
+takes the tier of the entry that composes it; it does not
 also declare a tier.
 
 The head reuses the existing `hạt_nhân` keyword identity in every reader locale.
@@ -1646,8 +1647,9 @@ divide-by-zero refusal remains.
 
 The accepted legacy `@ hạt_nhân mảnh` is a modifier on the `hạt_nhân`
 annotation (sugar or braced `mảnh = đúng` / `sai`), not a fused
-annotation name and not the graphics `@ mảnh` stage. Standalone
-`@ mảnh` is unchanged. Legacy tier annotations are `@ hạt_nhân nới_lỏng` and
+annotation name. A standalone `@ mảnh` is an unknown annotation without
+a user contract; graphics stages use manifest-bound annotation contracts.
+Legacy tier annotations are `@ hạt_nhân nới_lỏng` and
 `@ hạt_nhân không_an_toàn` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
 form carries `mảnh` alone.
 

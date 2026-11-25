@@ -134,9 +134,6 @@ enum CalleeKind {
     /// `@ nucleum` entry kernel: a dispatchable device stage, not a
     /// composable helper.
     Entry,
-    /// A graphics-stage callback (`vertex`/`fragment` posture): belongs to
-    /// the graphics pipeline, not the device-lane vocabulary.
-    Graphics,
     /// Host or library function: a fragment may not call it.
     Ordinary,
 }
@@ -713,7 +710,6 @@ impl FragmentDefinitionChecker<'_> {
         {
             CalleeKind::Fragment => self.record(DeviceEffectKind::FragmentCall, span),
             CalleeKind::Entry => self.context(span, "entry_callee"),
-            CalleeKind::Graphics => self.context(span, "graphics_stage"),
             CalleeKind::Ordinary => self.context(span, "host_callable"),
         }
     }
@@ -894,14 +890,12 @@ fn collect_callee_kinds(hir: &HirModule) -> FxHashMap<DefId, CalleeKind> {
     roles
 }
 
-/// A callable's role: fragment and entry come from `nucleum_role`, the
-/// graphics stages from their own posture markers, everything else is an
-/// ordinary host callable.
+/// A callable's role: fragment and entry come from `nucleum_role`; everything
+/// else is an ordinary host callable.
 fn callee_kind(function: &HirFunction) -> CalleeKind {
     match function.nucleum_role() {
         Some(NucleumRole::Fragment) => CalleeKind::Fragment,
         Some(NucleumRole::Entry) => CalleeKind::Entry,
-        None if function.is_vertex || function.is_fragment => CalleeKind::Graphics,
         None => CalleeKind::Ordinary,
     }
 }

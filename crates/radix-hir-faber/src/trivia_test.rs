@@ -216,8 +216,6 @@ fn function_item(
             is_generator: false,
             is_kernel: false,
             nucleum_fragment: false,
-            is_vertex: false,
-            is_fragment: false,
             test: None,
         })),
         span: span(),

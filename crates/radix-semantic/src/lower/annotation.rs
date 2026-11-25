@@ -608,7 +608,7 @@ impl Lowerer<'_> {
 
         if matches!(
             family_name,
-            "futura" | "cursor" | "nucleum" | "vertex" | "fragment" | "solum" | "omitte" | "metior"
+            "futura" | "cursor" | "nucleum" | "solum" | "omitte" | "metior"
         ) && stmt.args.is_empty()
         {
             let mut annotation = HirAnnotation::with_fields(family, Vec::new(), span);

@@ -361,64 +361,6 @@ functio wrap(f32 x) → f32 {
 }
 
 #[test]
-fn matrix_fragment_to_graphics_is_rejected() {
-    let source = r"
-@ fragment
-functio shade() → vacuum {
-    redde
-}
-
-@ nucleum fragment
-functio helper() → vacuum {
-    shade()
-    redde
-}
-
-@ nucleum
-functio k() → vacuum {
-    redde helper()
-}
-";
-    let errors = analyze_err(source);
-    let err = expect_analyze_issue(&errors, ISSUE_CONTEXT, "graphics_stage");
-    assert_eq!(arg(&err.args, "site"), Some("definition"));
-    let span = err.span.expect("graphics_stage needs a span");
-    assert_eq!(
-        spanned(source, span),
-        "shade()",
-        "graphics rejection must point at the call: {span:?}"
-    );
-}
-
-#[test]
-fn matrix_entry_to_graphics_is_rejected() {
-    let source = r"
-@ fragment
-functio shade() → vacuum {
-    redde
-}
-
-@ nucleum fragment
-functio helper() → vacuum {
-    redde
-}
-
-@ nucleum
-functio k() → vacuum {
-    shade()
-    redde helper()
-}
-";
-    let errors = analyze_err(source);
-    let err = expect_analyze_call_issue(&errors, "shade");
-    assert_eq!(
-        spanned(source, err.span.expect("call diagnostic needs a span")),
-        "shade()",
-        "entry→graphics span must be the call"
-    );
-}
-
-#[test]
 fn matrix_entry_to_ordinary_is_rejected() {
     let source = r"
 functio host_add(f32 x) → f32 {

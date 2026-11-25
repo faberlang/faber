@@ -1,8 +1,8 @@
 //! Analysis-setup registration and end-of-lowering injection of compiler-owned builtins.
 //!
 //! This gateway owns phase order and usage gates; leaf modules own canonical identities, type
-//! shapes, and synthesis details. `analyze_with_cli` registers `forma`, GPU calls, implicit vertex
-//! locals, `erratum`, `trapped`, and conversion rows before user declaration collection. Builtin
+//! shapes, and synthesis details. `analyze_with_cli` registers `forma`, GPU calls, `erratum`,
+//! `trapped`, and conversion rows before user declaration collection. Builtin
 //! IDs are allocated sequentially from a separate low range, so this order is deterministic and
 //! does not advance the ordinary definition counter. Frame registration uses a conservative
 //! syntax scan; imported interfaces can also install frame identities for their metadata.
@@ -11,8 +11,7 @@
 //! `lower` calls the injection gateway after lowering user items and before typechecking.
 //! Declaration gates are conservative: `forma` has a syntax gate, the error carriers have
 //! type-table gates (plus a capture flag for `trapped`), and frame shells repeat the syntax gate
-//! rather than inferring use from registration. GPU calls and vertex locals do not inject
-//! top-level items.
+//! rather than inferring use from registration. GPU calls do not inject top-level items.
 //!
 //! No entry point emits diagnostics, performs I/O, or executes user code. Existing names/items
 //! are generally skipped by leaves, but registration as a whole must run exactly once: duplicate
@@ -47,13 +46,12 @@ use radix_lexer::Interner;
 /// # Panics
 ///
 /// In debug builds, panics if either builtin conversion direction was seeded before, or a leaf's
-/// registration assertion fails. GPU and vertex-local definition failures panic in every profile.
+/// registration assertion fails. GPU registration assertion failures panic in every profile.
 /// Duplicate conversion errors are ignored in release builds, not returned as diagnostics; this
 /// does not make repeated calls a supported contract.
 pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut Interner) {
     forma::register(resolver, types, interner);
     gpu::register(resolver, types, interner);
-    register_vertex_shader_locals(resolver, types, interner);
     erratum::register(resolver, types, interner);
     trapped::register(resolver, types, interner);
     register_builtin_conversion_rows(resolver, types);
@@ -81,52 +79,6 @@ fn register_builtin_conversion_rows(resolver: &mut Resolver, types: &mut TypeTab
             result.is_ok(),
             "builtin conversion rows must seed exactly once per analysis"
         );
-    }
-}
-
-/// Pre-register the implicit `@vertex` shader input/output identifiers.
-///
-/// `position` (a 3-element `f32` vector input) and `out_position` (a mutable
-/// 4-element `f32` vector output) are nameable inside a `@vertex` function
-/// without a declaration. Binding them here keeps resolution from reporting
-/// `unknown_identifier`; the binding is global, HIR lowering mints the
-/// per-function stage locals that actually carry values. MIR lowering handles their
-/// runtime-provided storage and stage annotations; registration grants no stage capability.
-/// A name that is already bound is left untouched. An unexpected definition failure panics
-/// in every profile; the preceding lookup normally prevents that collision.
-fn register_vertex_shader_locals(
-    resolver: &mut Resolver,
-    types: &mut TypeTable,
-    interner: &mut Interner,
-) {
-    use crate::{IndexExpr, NumericWidth, Primitive, SymbolKind};
-
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let width3 = types.intern_index(IndexExpr::Literal(3));
-    let width4 = types.intern_index(IndexExpr::Literal(4));
-    let vec3_ty = types.vector_with_width(f32_ty, width3);
-    let vec4_ty = types.vector_with_width(f32_ty, width4);
-    let span = radix_lexer::Span::default();
-
-    for (spelling, ty, mutable) in [
-        ("position", vec3_ty, false),
-        ("out_position", vec4_ty, true),
-    ] {
-        let name = interner.intern(spelling);
-        if resolver.lookup(name).is_some() {
-            continue;
-        }
-        let def_id = resolver.fresh_builtin_def_id();
-        resolver
-            .define(crate::Symbol {
-                def_id,
-                name,
-                kind: SymbolKind::Local,
-                ty: Some(ty),
-                mutable,
-                span,
-            })
-            .expect("vertex shader locals must have unique names");
     }
 }
 

@@ -1765,10 +1765,10 @@ fn authored_root_witness_mismatch_fails_closed() {
 }
 
 #[test]
-fn family_pattern_wire_variant_requires_schema_v78() {
+fn family_pattern_wire_variant_requires_schema_v79() {
     assert!(
-        crate::artifact::SCHEMA_VERSION >= 78,
-        "family pattern HIR variants are part of the serialized unit schema from version 78"
+        crate::artifact::SCHEMA_VERSION >= 79,
+        "family pattern HIR variants are part of the serialized unit schema from version 79"
     );
 }
 

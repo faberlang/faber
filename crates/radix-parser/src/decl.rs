@@ -1559,9 +1559,8 @@ impl Parser {
 
     /// Fold a kernel head's synthesized marker into the same declaration's authored stack.
     ///
-    /// Both heads on one declaration are refused by name — no silent merge —
-    /// and a fragment mode conflicts with a graphics fragment annotation
-    /// exactly as the annotation form's modifier does. The synthesized marker
+    /// Both heads on one declaration are refused by name — no silent merge.
+    /// The synthesized marker
     /// takes the front of the stack, the canonical position the annotation
     /// form writes it in, so both spellings lower to one annotation sequence. Conflicts append
     /// diagnostics but still return the combined stack; callers must not treat that as validation.
@@ -1577,15 +1576,6 @@ impl Parser {
             self.errors.push(
                 ParseError::structured(ParseErrorKind::AnnotationInvalid, head.span)
                     .with_arg("issue", "nucleum_double_head"),
-            );
-        } else if matches!(&head.kind, AnnotationKind::Nucleum(nucleum) if nucleum.is_fragment)
-            && let Some(graphics) = annotations
-                .iter()
-                .find(|annotation| self.is_graphics_fragment_annotation(&annotation.kind))
-        {
-            self.errors.push(
-                ParseError::structured(ParseErrorKind::AnnotationInvalid, graphics.span)
-                    .with_arg("issue", "nucleum_fragment_conflicts_with_fragment"),
             );
         }
         annotations.insert(0, head);
@@ -4192,18 +4182,16 @@ impl Parser {
         Err(self.invalid_annotation_error("invalid_nucleum_fragment_value"))
     }
 
-    /// Reject a second kernel marker, or a kernel-fragment marker beside graphics `@ fragment`.
+    /// Reject a second kernel marker in a completed annotation stack.
     ///
-    /// Reports the later kernel marker for duplication and the graphics annotation for a fragment
-    /// conflict. Reads a completed stack without mutation; callers decide how to recover the error.
+    /// Reads the stack without mutation; callers decide how to recover the error.
     fn check_nucleum_annotation_conflicts(
         &self,
         annotations: &[Annotation],
     ) -> Result<(), ParseError> {
         let mut nucleum_span = None;
-        let mut nucleum_fragment = false;
         for annotation in annotations {
-            if let AnnotationKind::Nucleum(nucleum) = &annotation.kind {
+            if let AnnotationKind::Nucleum(_) = &annotation.kind {
                 if nucleum_span.is_some() {
                     return Err(ParseError::structured(
                         ParseErrorKind::AnnotationInvalid,
@@ -4212,34 +4200,10 @@ impl Parser {
                     .with_arg("issue", "duplicate_nucleum"));
                 }
                 nucleum_span = Some(annotation.span);
-                nucleum_fragment = nucleum.is_fragment;
-            }
-        }
-
-        if nucleum_fragment {
-            for annotation in annotations {
-                if self.is_graphics_fragment_annotation(&annotation.kind) {
-                    return Err(ParseError::structured(
-                        ParseErrorKind::AnnotationInvalid,
-                        annotation.span,
-                    )
-                    .with_arg("issue", "nucleum_fragment_conflicts_with_fragment"));
-                }
             }
         }
 
         Ok(())
-    }
-
-    /// Recognize normalized `fragment` on generic sugar or record annotations, regardless of args.
-    /// The structured kernel annotation is intentionally not the graphics-stage annotation.
-    fn is_graphics_fragment_annotation(&self, kind: &AnnotationKind) -> bool {
-        let name = match kind {
-            AnnotationKind::Statement(stmt) => stmt.name.name,
-            AnnotationKind::Braced(braced) => braced.name.name,
-            _ => return false,
-        };
-        self.interner.resolve(name) == "fragment"
     }
 
     /// Consume a `String` or `Ident` lane value and return its existing interned symbol.
