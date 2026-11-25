@@ -740,3 +740,115 @@ fn imported_method_disjoint_storage_call_is_accepted() {
     let found = imported_errors(&imported_program("    m.read(mut xs, ys)"));
     assert!(found.is_empty(), "expected no error, got: {found:?}");
 }
+
+// =============================================================================
+// Field-path call arguments: `mut p.a` borrows the field path on `p`, so a
+// sibling field path can carry its own argument borrow while whole-root
+// access still conflicts with each of them
+// =============================================================================
+
+/// `Pair` holds two writable sibling tensor fields. `h`'s record parameter
+/// carries `ref` because an unmarked record destination is a value read that
+/// registers no call borrow, so the whole-record conflict this section proves
+/// could not fire; `g`'s tensor parameter carries `mut` so its argument is a
+/// real call borrow (an unmarked one is only read, reporting
+/// `use_while_mutably_borrowed`).
+const PAIR_PRELUDE: &str = r"class Pair {
+    mut tf32[2, 2] a
+    mut tf32[2, 2] b
+}
+
+fn f(mut tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    a ⇇ b
+}
+
+fn h(ref Pair p, mut tf32[2, 2] a) → void {
+    a ⇇ p.a
+}
+
+fn g(mut Pair q, mut tf32[2, 2] x) → void {
+    x ⇇ q.a
+}
+";
+
+/// `body` runs in `main` after `t` and `u`, two independent tensors.
+fn pair_program(body: &str) -> String {
+    format!(
+        r"{PAIR_PRELUDE}
+main {{
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    mut tf32[2, 2] t ← flat ↦ tf32[2, 2]
+    mut tf32[2, 2] u ← flat ↦ tf32[2, 2]
+{body}
+}}
+"
+    )
+}
+
+fn pair_errors(body: &str) -> Vec<(SemanticErrorKind, String)> {
+    analyze_en(&pair_program(body))
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| (d.kind.clone(), issue(d).unwrap_or_default().to_string()))
+        .collect()
+}
+
+fn pair_rejects(body: &str, expected: &str) {
+    let found = pair_errors(body);
+    assert!(
+        found.iter().any(|(_, issue)| issue == expected),
+        "expected issue {expected:?}, got: {found:?}"
+    );
+}
+
+#[test]
+fn sibling_field_arguments_borrow_independent_field_paths() {
+    let found = pair_errors("    mut Pair p ← Pair { a = t, b = u }\n    f(mut p.a, mut p.b)");
+    assert!(
+        !found
+            .iter()
+            .any(|(_, issue)| issue == "mutable_borrow_conflict"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn the_same_field_argument_twice_is_rejected() {
+    pair_rejects(
+        "    mut Pair p ← Pair { a = t, b = u }\n    f(mut p.a, mut p.a)",
+        "mutable_borrow_conflict",
+    );
+}
+
+#[test]
+fn a_read_whole_record_argument_conflicts_with_a_mut_field_argument() {
+    pair_rejects(
+        "    mut Pair p ← Pair { a = t, b = u }\n    h(p, mut p.a)",
+        "mutable_borrow_conflict",
+    );
+}
+
+/// `g(mut q, t)` also reports `call_marker_missing` (`t` lacks the marker its
+/// `mut` parameter declares); the assertion stays on code + issue.
+#[test]
+fn a_mut_record_argument_conflicts_with_a_tensor_held_in_its_fields() {
+    pair_rejects(
+        "    mut Pair q ← Pair { a = t, b = u }\n    g(mut q, t)",
+        "mutable_borrow_conflict",
+    );
+}
+
+#[test]
+fn field_argument_borrows_release_at_the_call_scope() {
+    let found = pair_errors(
+        "    mut Pair p ← Pair { a = t, b = u }\n    f(mut p.a, mut p.b)\n    f(mut p.a, mut p.b)",
+    );
+    assert!(
+        !found
+            .iter()
+            .any(|(_, issue)| issue == "mutable_borrow_conflict"),
+        "{found:?}"
+    );
+}

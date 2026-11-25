@@ -309,9 +309,12 @@ enum Rebind {
 
 /// Per-definition ownership state tracked at the root value level.
 ///
-/// The pass intentionally does not model partial moves or field-granular
-/// borrowing. Projections collapse through `root_def_id`, which keeps the
-/// pre-codegen check conservative and aligned with the current HIR surface.
+/// Moves and region borrows stay whole-root: a moved root or a live region
+/// borrow conflicts with every field path on it. Whole-root shared and
+/// exclusive borrows keep their flags; field borrows are tracked per root by
+/// field path in `field_borrows`, so sibling paths of one record root can
+/// carry simultaneous borrows while whole-root access still conflicts with
+/// each of them.
 #[derive(Clone, Default)]
 struct BorrowState {
     /// A whole-root transfer has made this binding unavailable until revived.
@@ -320,10 +323,35 @@ struct BorrowState {
     shared: u32,
     /// A scope-retained exclusive borrow without a borrowing-local region key.
     mutable: bool,
+    /// Scope-retained borrows of one field path of this root, registered with
+    /// [`ScopeBorrow::FlaggedField`] and released by path at scope exit.
+    /// Whole-root borrows never land here, so paths are non-empty.
+    field_borrows: Vec<(Vec<radix_lexer::Symbol>, BorrowKind)>,
     /// Borrows keyed by the borrowing local, including tensor-view binds.
     /// Supplied regions can shorten their conflicts; missing region facts
     /// conservatively retain them to scope exit.
     region_borrows: Vec<TrackedRegionBorrow>,
+}
+
+impl BorrowState {
+    /// Whole-root exclusive access, or any outstanding field borrow carrying
+    /// it: whole-root reads, writes, moves and new whole-root borrows conflict.
+    fn any_mutable(&self) -> bool {
+        self.mutable
+            || self
+                .field_borrows
+                .iter()
+                .any(|(_, kind)| matches!(kind, BorrowKind::Mutable))
+    }
+
+    /// A whole-root shared borrow, or any outstanding field borrow carrying it.
+    fn any_shared(&self) -> bool {
+        self.shared > 0
+            || self
+                .field_borrows
+                .iter()
+                .any(|(_, kind)| matches!(kind, BorrowKind::Shared))
+    }
 }
 
 /// One borrow tied to a borrowing local, retained on the source's `BorrowState`.
@@ -354,10 +382,13 @@ enum BorrowKind {
 /// `Region` entries borrow the block-scope lifetime (they are dropped when
 /// the block exits) but their conflict decision while in scope belongs to the
 /// region engine.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum ScopeBorrow {
     /// Release a counter/flag borrow from the source root at scope exit.
     Flagged(DefId, BorrowKind),
+    /// Remove the first recorded `(path, kind)` field borrow from the source
+    /// root at scope exit; registration and release are one-to-one.
+    FlaggedField(DefId, Vec<radix_lexer::Symbol>, BorrowKind),
     /// Remove tracked entries stored on `source` for `borrower` at scope exit;
     /// the source/borrower pair is the release key, not a region-vector index.
     Region { source: DefId, borrower: DefId },
@@ -2095,7 +2126,7 @@ impl<'a> BorrowChecker<'a> {
         let borrowed = self
             .element_storage_names(root)
             .into_iter()
-            .find(|name| self.states.get(name).is_some_and(|state| state.mutable));
+            .find(|name| self.states.get(name).is_some_and(BorrowState::any_mutable));
         if let Some(name) = borrowed {
             self.conflict(ISSUE_USE_WHILE_MUTABLY_BORROWED, name, expr.span);
         }
@@ -2304,10 +2335,10 @@ impl<'a> BorrowChecker<'a> {
             let Some(state) = self.states.get(&name) else {
                 continue;
             };
-            if state.mutable {
+            if state.any_mutable() {
                 return Some(name);
             }
-            if !mutable_only && state.shared > 0 {
+            if !mutable_only && state.any_shared() {
                 return Some(name);
             }
             for tracked in &state.region_borrows {
@@ -2340,11 +2371,17 @@ impl<'a> BorrowChecker<'a> {
     /// every name of the argument's storage (itself first), so a `mut`
     /// argument conflicts with another argument naming the same tensor
     /// through `←` aliases exactly as it does for the direct spelling.
-    /// Element projections additionally borrow known element storage. The first
-    /// failed registration stops this argument's expansion to avoid duplicates;
-    /// successful registrations before that failure stay until the call scope
-    /// is popped. Hash iteration gives no stable order after the root.
+    /// A field-path argument such as `p.a` borrows its field path on the root
+    /// instead of the whole root, so a sibling field path can carry its own
+    /// argument borrow; every other storage name still gets a whole-name
+    /// borrow. Element projections additionally borrow known element storage,
+    /// and a record argument borrows the roots its known field rows hold.
+    /// The first failed registration stops this argument's expansion to avoid
+    /// duplicates; successful registrations before that failure stay until the
+    /// call scope is popped. Hash iteration gives no stable order after the
+    /// root.
     fn borrow_arg_storage(&mut self, expr: &HirExpression, kind: BorrowKind) {
+        self.seed_place_root(expr);
         let Some(root) = self
             .element_read_root_def_id(expr)
             .or_else(|| Self::root_def_id(expr))
@@ -2359,16 +2396,51 @@ impl<'a> BorrowChecker<'a> {
         }
         let mut names = vec![root];
         names.extend(storage.into_iter().filter(|n| *n != root));
-        for name in names {
-            let before = self.errors.len();
-            match kind {
-                BorrowKind::Shared => self.borrow_shared_with(name, None, expr.span),
-                BorrowKind::Mutable => self.borrow_mut_with(name, None, expr.span),
+        if expr.ty.is_some_and(|ty| self.record_def_id(ty).is_some()) {
+            // A record argument hands its fields' storage to the callee, so
+            // the roots its known field rows hold are borrowed with it.
+            let field_roots = self
+                .field_storage
+                .get(&root)
+                .into_iter()
+                .flatten()
+                .flat_map(|(_, places)| places.iter().map(|(place_root, _)| *place_root));
+            for place_root in field_roots {
+                if !names.contains(&place_root) {
+                    names.push(place_root);
+                }
             }
+        }
+        if let Some((_, path)) = Self::place_key(expr).filter(|(_, path)| !path.is_empty()) {
+            let before = self.errors.len();
+            self.borrow_field_with(root, path, kind, expr.span);
             if self.errors.len() != before {
+                return;
+            }
+            for name in names.into_iter().skip(1) {
+                if !self.borrow_arg_name(name, kind, expr.span) {
+                    break;
+                }
+            }
+            return;
+        }
+        for name in names {
+            if !self.borrow_arg_name(name, kind, expr.span) {
                 break;
             }
         }
+    }
+
+    /// One whole-name borrow of an argument's storage, as arguments have
+    /// always been registered: `false` when it reported, so the caller stops
+    /// this argument's expansion.
+    fn borrow_arg_name(&mut self, name: DefId, kind: BorrowKind, span: radix_lexer::Span) -> bool {
+        let before = self.errors.len();
+        match kind {
+            BorrowKind::Shared => self.borrow_shared_with(name, None, span),
+            BorrowKind::Mutable => self.borrow_mut_with(name, None, span),
+        }
+        self.errors.len() == before
     }
 
     /// The places a `⇇` value reads through: the value itself when it is a
@@ -2448,6 +2520,17 @@ impl<'a> BorrowChecker<'a> {
             root_expr = object;
         }
         Some((root, self.record_def_id(root_expr.ty?)?))
+    }
+
+    /// Register the declared record type of a place's root, as
+    /// `record_value_places` does for record values. Call-argument field
+    /// borrows classify sibling paths through this table; without a row,
+    /// `places_overlap` conservatively treats every sibling pair on the root
+    /// as overlapping.
+    fn seed_place_root(&mut self, expr: &HirExpression) {
+        if let Some((root, record)) = self.place_root_record(expr) {
+            self.record_root_types.entry(root).or_insert(record);
+        }
     }
 
     /// The record and `(field, value)` entries of a construction literal.
@@ -2611,10 +2694,10 @@ impl<'a> BorrowChecker<'a> {
             _ => &[],
         };
         for arg in args {
-            if !arg
+            if arg
                 .expr
                 .ty
-                .is_some_and(|ty| self.record_def_id(ty).is_some())
+                .is_none_or(|ty| self.record_def_id(ty).is_none())
             {
                 continue;
             }
@@ -3396,7 +3479,7 @@ impl<'a> BorrowChecker<'a> {
             self.error(SemanticErrorKind::UseAfterMove, ISSUE_USE_AFTER_MOVE, span);
             return;
         }
-        if state.mutable || region_mut_live {
+        if state.any_mutable() || region_mut_live {
             self.conflict(ISSUE_USE_WHILE_MUTABLY_BORROWED, def_id, span);
             return;
         }
@@ -3464,7 +3547,7 @@ impl<'a> BorrowChecker<'a> {
             self.error(SemanticErrorKind::UseAfterMove, ISSUE_USE_AFTER_MOVE, span);
             return;
         }
-        if state.mutable || state.shared > 0 || region_any_live {
+        if state.any_mutable() || state.any_shared() || region_any_live {
             self.conflict(ISSUE_WRITE_WHILE_BORROWED, def_id, span);
         } else if let Some(name) = self.conflicting_borrow_on_storage(def_id, def_id, false) {
             self.conflict(ISSUE_WRITE_WHILE_BORROWED, name, span);
@@ -3485,7 +3568,7 @@ impl<'a> BorrowChecker<'a> {
             self.error(SemanticErrorKind::UseAfterMove, ISSUE_USE_AFTER_MOVE, span);
             return;
         }
-        if state.mutable || state.shared > 0 || region_any_live {
+        if state.any_mutable() || state.any_shared() || region_any_live {
             self.error(
                 SemanticErrorKind::CannotMoveOut,
                 ISSUE_CANNOT_MOVE_WHILE_BORROWED,
@@ -3532,7 +3615,7 @@ impl<'a> BorrowChecker<'a> {
             );
             return;
         }
-        if state.mutable || region_mut_live {
+        if state.any_mutable() || region_mut_live {
             self.conflict(ISSUE_SHARED_BORROW_CONFLICT, def_id, span);
             return;
         }
@@ -3592,7 +3675,7 @@ impl<'a> BorrowChecker<'a> {
             );
             return;
         }
-        if state.mutable || state.shared > 0 || region_any_live {
+        if state.any_mutable() || state.any_shared() || region_any_live {
             self.conflict(ISSUE_MUTABLE_BORROW_CONFLICT, def_id, span);
             return;
         }
@@ -3619,6 +3702,73 @@ impl<'a> BorrowChecker<'a> {
                     .borrows
                     .push(ScopeBorrow::Flagged(def_id, BorrowKind::Mutable));
             }
+        }
+    }
+
+    /// Acquire access to one field path of a root, for a call argument spelled
+    /// as a projection of that root. The conflict order mirrors the whole-root
+    /// functions: a moved root reports the same moved diagnostic; the
+    /// whole-root flags and live region borrows conflict under the same kind
+    /// rules; then each outstanding field borrow on the same root whose place
+    /// overlaps this path conflicts under those rules (two shared borrows
+    /// never conflict). The diagnostic names the root, the place whose other
+    /// field borrow is live. A successful registration is released through
+    /// [`ScopeBorrow::FlaggedField`] at scope exit.
+    fn borrow_field_with(
+        &mut self,
+        root: DefId,
+        path: Vec<radix_lexer::Symbol>,
+        kind: BorrowKind,
+        span: radix_lexer::Span,
+    ) {
+        let (region_mut_live, region_any_live) = self.region_liveness(root);
+        let issue = match kind {
+            BorrowKind::Shared => ISSUE_SHARED_BORROW_CONFLICT,
+            BorrowKind::Mutable => ISSUE_MUTABLE_BORROW_CONFLICT,
+        };
+        if self.states.entry(root).or_default().moved {
+            self.error(
+                if self.rust_lifetime {
+                    SemanticErrorKind::BorrowOfMoved
+                } else {
+                    SemanticErrorKind::UseAfterMove
+                },
+                if self.rust_lifetime {
+                    ISSUE_BORROW_OF_MOVED
+                } else {
+                    ISSUE_USE_AFTER_MOVE
+                },
+                span,
+            );
+            return;
+        }
+        let whole_root_conflict = {
+            let state = self.states.entry(root).or_default();
+            match kind {
+                BorrowKind::Shared => state.mutable || region_mut_live,
+                BorrowKind::Mutable => state.mutable || state.shared > 0 || region_any_live,
+            }
+        };
+        if whole_root_conflict {
+            self.conflict(issue, root, span);
+            return;
+        }
+        let outstanding = self.states.entry(root).or_default().field_borrows.clone();
+        for (other_path, other_kind) in outstanding {
+            if matches!((kind, other_kind), (BorrowKind::Shared, BorrowKind::Shared)) {
+                continue;
+            }
+            if self.places_overlap(&(root, path.clone()), &(root, other_path)) {
+                self.conflict(issue, root, span);
+                return;
+            }
+        }
+        let state = self.states.entry(root).or_default();
+        state.field_borrows.push((path.clone(), kind));
+        if let Some(scope) = self.scopes.last_mut() {
+            scope
+                .borrows
+                .push(ScopeBorrow::FlaggedField(root, path, kind));
         }
     }
 
@@ -3687,6 +3837,19 @@ impl<'a> BorrowChecker<'a> {
                                 state.mutable = false;
                             }
                         }
+                    }
+                }
+                ScopeBorrow::FlaggedField(def_id, path, kind) => {
+                    if let Some(state) = self.states.get_mut(&def_id)
+                        && let Some(index) =
+                            state
+                                .field_borrows
+                                .iter()
+                                .position(|(recorded, recorded_kind)| {
+                                    *recorded_kind == kind && *recorded == path
+                                })
+                    {
+                        state.field_borrows.remove(index);
                     }
                 }
                 ScopeBorrow::Region { source, borrower } => {
