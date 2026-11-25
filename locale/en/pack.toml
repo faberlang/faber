@@ -107,7 +107,7 @@ idonea = "eligible"
 scriptum = "format"
 sparge = "spread"
 ut = "as"
-# Convert-hint clause after a `↦` target (D11.9): `x ↦ u32 via Hex`; same word in en and la.
+# Convert-hint clause after a `↦` target (D11.9): `x ↦ u32 via hex`; same word in en and la.
 via = "via"
 # Range and iteration
 ante = "exclusive"
@@ -1421,15 +1421,15 @@ help = "use ⊥; `{vel}` is only for nullish coalescing"
 
 [diagnostics.PARSE030.issues.conversio_via_missing_hint]
 message = "`via` needs a convert hint after it"
-help = "add a valid hint after `via`, for example `x ↦ u32 via Hex`"
+help = "add a valid hint after `via`, for example `x ↦ u32 via hex`"
 
 [diagnostics.PARSE030.issues.conversio_hint_type_argument]
 message = "a convert hint is not a type argument"
-help = "write the hint as a via clause after the target: `u32 via Le`, `ascii<{magnitudo} 8> via Hex`, `{littera} via Code`"
+help = "write the hint as a via clause after the target: `u32 via le`, `ascii<{magnitudo} 8> via hex`, `{littera} via code`"
 
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "a convert hint does not follow the target in angle brackets"
-help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo} 16> via Le`"
+help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo} 16> via le`"
 
 [diagnostics.PARSE030.issues.conversio_before_binary_operator]
 message = "a conversion ends the expression, so an operator cannot follow it here"
@@ -2424,8 +2424,8 @@ message = "precision marker must be a bare spelling such as ms or us"
 help = "use one bare precision marker: `{instans}<ms>`, `{instans}<us>`, or `{instans}<ns>`"
 
 [diagnostics.SEM008.issues.ascii_format_hint_not_capacity]
-message = "slot 1 of ascii is a capacity (NATURAL or `_`), never a format hint; write ascii<{magnitudo} N> via Hex|Bin|Oct"
-help = "put the capacity in the type and the format on a conversion, for example `value ↦ ascii<{magnitudo} N> via Hex` (or `Bin`/`Oct`); N is the digit width"
+message = "slot 1 of ascii is a capacity (NATURAL or `_`), never a format hint; write ascii<{magnitudo} N> via hex|bin|oct"
+help = "put the capacity in the type and the format on a conversion, for example `value ↦ ascii<{magnitudo} N> via hex` (or `bin`/`oct`); N is the digit width"
 
 [diagnostics.SEM008.issues.primitive_params]
 message = "primitive type cannot accept parameters"
@@ -3559,7 +3559,7 @@ help = "use ⊙ for elementwise multiplication of two lists; `*` takes a scalar 
 
 [diagnostics.SEM011.issues.lista_bits_whole_equality_only]
 message = "ordering a list of bit values is unsupported; a bits list has whole-value equality only"
-help = "Use `≡` or `≢` to compare whole lists. To order elements, convert the list with `↦` to numeric elements first; add `via Le` or `via Be` if the bit width changes"
+help = "Use `≡` or `≢` to compare whole lists. To order elements, convert the list with `↦` to numeric elements first; add `via le` or `via be` if the bit width changes"
 
 [diagnostics.SEM011.issues.approx_requires_numeric_operands]
 message = "{op} compares numbers; a {kind} that is not a numeric tensor cannot be compared with it"
@@ -4343,7 +4343,7 @@ help = "Convert the iterator to `{lista}`, then convert that list to `{valor}`"
 
 [diagnostics.SEM016.issues.numeric_to_octeti_unspecified]
 message = "conversion to {lista}<b8> from int, float, or bool is unspecified (byte width and endianness); use `chorda` or explicit byte verbs instead"
-help = "Choose a 16-, 32-, or 64-bit number and convert it to `{lista}<b8, {magnitudo} N>` with `{via} Le` or `{via} Be`; set N to its byte width"
+help = "Choose a 16-, 32-, or 64-bit number and convert it to `{lista}<b8, {magnitudo} N>` with `{via} le` or `{via} be`; set N to its byte width"
 
 [diagnostics.SEM016.issues.bits_conversion_width_mismatch]
 message = "a bN converts only to a number or bits type of the same width"
@@ -4354,20 +4354,20 @@ message = "a same-width bits conversion takes no via clause"
 help = "remove the via clause; a same-width bN conversion keeps the bit pattern and takes no hint"
 
 [diagnostics.SEM016.issues.bits_via_clause_required]
-message = "a bits list conversion that changes the bit width needs a via Le or via Be clause"
-help = "Write the byte order with the conversion, such as `{lista}<b8> ↦ {lista}<u16> {via} Le`; a same-width conversion takes no clause"
+message = "a bits list conversion that changes the bit width needs a via le or via be clause"
+help = "Write the byte order with the conversion, such as `{lista}<b8> ↦ {lista}<u16> {via} le`; a same-width conversion takes no clause"
 
 [diagnostics.SEM016.issues.octeti_to_numerus_unspecified]
 message = "conversion from {lista}<b8> to int is unspecified (byte width and endianness); use `chorda` or explicit byte verbs instead"
-help = "Select a fixed-width target and an exact byte window, for example `bytes[0 ‥ 4] ↦ u32 {via} Le`"
+help = "Select a fixed-width target and an exact byte window, for example `bytes[0 ‥ 4] ↦ u32 {via} le`"
 
 [diagnostics.SEM016.issues.octeti_endian_width_mismatch]
 message = "{lista}<b8> endian conversion requires a window whose length matches the target width (2, 4, or 8 bytes)"
 help = "Use a window of 2, 4, or 8 bytes for a 16-, 32-, or 64-bit integer, or a 32- or 64-bit float"
 
 [diagnostics.SEM016.issues.ascii_format_hint_not_capacity]
-message = "slot 1 of ascii is a capacity (NATURAL or `_`), never a format hint; write ascii<{magnitudo} N> via Hex|Bin|Oct"
-help = "write ascii<{magnitudo} N> via Hex, ascii<{magnitudo} N> via Bin, or ascii<{magnitudo} N> via Oct with N as digit width"
+message = "slot 1 of ascii is a capacity (NATURAL or `_`), never a format hint; write ascii<{magnitudo} N> via hex|bin|oct"
+help = "write ascii<{magnitudo} N> via hex, ascii<{magnitudo} N> via bin, or ascii<{magnitudo} N> via oct with N as digit width"
 
 [diagnostics.SEM016.issues.ascii_pack_width_overflow]
 message = "ascii format pack needs more digits than the declared capacity N; widen N or narrow the source first"
@@ -4379,11 +4379,11 @@ help = "ensure the value is nonnegative, then choose an unsigned width that fits
 
 [diagnostics.SEM016.issues.octeti_to_fractus_unspecified]
 message = "conversion from {lista}<b8> to float is unspecified (IEEE width and endianness); use `chorda` or explicit byte verbs instead"
-help = "read an exact-width byte window with an explicit order, e.g. `raw[0 ‥ 4] ↦ f32 via Le`"
+help = "read an exact-width byte window with an explicit order, e.g. `raw[0 ‥ 4] ↦ f32 via le`"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_unspecified]
-message = "conversion from {lista}<b8> to a tensor needs the byte order of each element; write `via Le` or `via Be`"
-help = "write `{lista}<b8> ↦ tensor<f32, [rows, cols]> via Le` (or via Be) for elements wider than 8 bits; `u8` and `i8` take no hint"
+message = "conversion from {lista}<b8> to a tensor needs the byte order of each element; write `via le` or `via be`"
+help = "write `{lista}<b8> ↦ tensor<f32, [rows, cols]> via le` (or via be) for elements wider than 8 bits; `u8` and `i8` take no hint"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_element_unsupported]
 message = "{lista}<b8> convert only to a tensor of u8, i8, i16, u16, i32, u32, i64, u64, f32, or f64 elements"
@@ -4394,32 +4394,32 @@ message = "the {lista}<b8> length must equal the element count times the element
 help = "size the {lista}<b8> window to product(shape) times the element width, or change the tensor shape"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
-message = "a record tensor reads its bytes in the little-endian layout of the record; write `via Le`, not `via Be`"
-help = "write {lista}<b8> ↦ tensor<Record, [n]> via Le; a record element has one byte order, fixed by its layout"
+message = "a record tensor reads its bytes in the little-endian layout of the record; write `via le`, not `via be`"
+help = "write {lista}<b8> ↦ tensor<Record, [n]> via le; a record element has one byte order, fixed by its layout"
 
 [diagnostics.SEM016.issues.tensor_to_list_b8_unspecified]
-message = "conversion from a tensor to {lista}<b8> needs the byte order of each element; write `via Le` or `via Be`"
-help = "write `tensor<f32, [rows, cols]> ↦ {lista}<b8> via Le` (or via Be) for elements wider than 8 bits; `u8` and `i8` take no hint"
+message = "conversion from a tensor to {lista}<b8> needs the byte order of each element; write `via le` or `via be`"
+help = "write `tensor<f32, [rows, cols]> ↦ {lista}<b8> via le` (or via be) for elements wider than 8 bits; `u8` and `i8` take no hint"
 
 [diagnostics.SEM016.issues.tensor_to_list_b8_element_unsupported]
 message = "a tensor converts to {lista}<b8> only when its elements are u8, i8, i16, u16, i32, u32, i64, u64, f32, or f64"
 help = "use one of u8, i8, i16, u16, i32, u32, i64, u64, f32, or f64 as the tensor element type"
 
 [diagnostics.SEM016.issues.code_hint_pair_mismatch]
-message = "the Code hint converts only char ↦ u32 via Code (read a code point) and int ↦ char via Code (build one)"
-help = "use char ↦ u32 via Code or int ↦ char via Code; without Code a number converts to its digits"
+message = "the code hint converts only char ↦ u32 via code (read a code point) and int ↦ char via code (build one)"
+help = "use char ↦ u32 via code or int ↦ char via code; without code a number converts to its digits"
 
 [diagnostics.SEM016.issues.conversio_via_unknown_hint]
 message = "`{hint}` is not a convert hint"
-help = "use one of Hex, Bin, Oct, Be, Le, or Code after via; Floor, Ceil, HalfEven and Trunc belong only to a float or decimal converted to an integer"
+help = "use one of hex, bin, oct, be, le, or code after via; floor, ceil, half_even and trunc belong only to a float or decimal converted to an integer"
 
 [diagnostics.SEM016.issues.conversio_via_target_takes_no_hint]
 message = "this conversion target takes no convert hint"
-help = "drop `via` here. Use it only where the conversion defines a hint, such as `↦ i32 via Hex`, `↦ f32 via Le`, or `↦ {ascii}<{magnitudo} N> via Hex`"
+help = "drop `via` here. Use it only where the conversion defines a hint, such as `↦ i32 via hex`, `↦ f32 via le`, or `↦ {ascii}<{magnitudo} N> via hex`"
 
 [diagnostics.SEM016.issues.float_to_integer_requires_rounding]
 message = "a float or decimal does not convert to an integer without naming the rounding"
-help = "name a rounding rule, for example `x ↦ {numerus} via Floor` or `x ↦ {numerus} via HalfEven` (also `Ceil` and `Trunc`)"
+help = "name a rounding rule, for example `x ↦ {numerus} via floor` or `x ↦ {numerus} via half_even` (also `ceil` and `trunc`)"
 
 [diagnostics.SEM016.issues.conversio_via_bits_retired]
 message = "`via Bits` is retired: a bit pattern is held in a bN marker, not selected by a hint"
@@ -4603,7 +4603,7 @@ help = "remove the recovery arm; use the truthiness result directly"
 
 [diagnostics.SEM016.issues.decimal_endianness_hint_rejected]
 message = "decimal conversion does not take an endianness hint"
-help = "decode bytes to a fixed-width integer or float with `via Be` or `via Le`, then convert to decimal; convert decimal to a fixed-width number before byte output"
+help = "decode bytes to a fixed-width integer or float with `via be` or `via le`, then convert to decimal; convert decimal to a fixed-width number before byte output"
 
 [diagnostics.SEM016.issues.decimal_radix_hint_rejected]
 message = "decimal conversion does not take a radix hint"
@@ -4615,11 +4615,11 @@ help = "use a rank-1 tensor whose literal extent matches the bounded list capaci
 
 [diagnostics.SEM016.issues.octeti_to_vector_unspecified]
 message = "{lista}<b8> to vector conversion needs an element type"
-help = "add `via Be` or `via Le`; the byte window needs 2 bytes per `u16` element or 4 per `u32` element"
+help = "add `via be` or `via le`; the byte window needs 2 bytes per `u16` element or 4 per `u32` element"
 
 [diagnostics.SEM016.issues.vector_to_octeti_unspecified]
 message = "vector to {lista}<b8> conversion needs an element type"
-help = "add `via Be` or `via Le` and use a bounded `{lista}<b8, {magnitudo} N>` target"
+help = "add `via be` or `via le` and use a bounded `{lista}<b8, {magnitudo} N>` target"
 
 [diagnostics.SEM016.issues.register_bridge_element_unsupported]
 message = "register bridge element type is not supported"

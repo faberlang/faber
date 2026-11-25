@@ -896,15 +896,15 @@ help = "dùng ⊥; vel chỉ dùng cho phép hợp nhất nullish"
 
 [diagnostics.PARSE030.issues.conversio_via_missing_hint]
 message = "`via` cần một hint chuyển đổi theo sau"
-help = "ghi tên hint ngay sau via, như trong `x ↦ u32 via Hex`; các hint là Hex, Bin, Oct, Be, Le và Code"
+help = "ghi tên hint ngay sau via, như trong `x ↦ u32 via hex`; các hint là hex, bin, oct, be, le và code"
 
 [diagnostics.PARSE030.issues.conversio_hint_type_argument]
 message = "hint chuyển đổi không phải là đối số kiểu"
-help = "viết hint thành mệnh đề via sau đích: `u32 via Le`, `ascii<{magnitudo} 8> via Hex`, `littera via Code`"
+help = "viết hint thành mệnh đề via sau đích: `u32 via le`, `ascii<{magnitudo} 8> via hex`, `littera via code`"
 
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "hint chuyển đổi không đi theo sau đích trong ngoặc nhọn"
-help = "viết hint thành mệnh đề via sau đích: `{lista}<b8, {magnitudo} 16> via Le`"
+help = "viết hint thành mệnh đề via sau đích: `{lista}<b8, {magnitudo} 16> via le`"
 
 [diagnostics.PARSE030.issues.expected_expression]
 message = "cần biểu thức"
@@ -2971,8 +2971,8 @@ message = "chuyển đổi bits cùng độ rộng không nhận mệnh đề vi
 help = "xóa mệnh đề via; chuyển đổi bN cùng độ rộng giữ nguyên mẫu bit và không nhận hint"
 
 [diagnostics.SEM016.issues.bits_via_clause_required]
-message = "chuyển đổi danh sách bits làm thay đổi độ rộng bit cần một mệnh đề via Le hoặc via Be"
-help = "viết thứ tự byte cùng phép chuyển đổi, ví dụ lista<b8> ↦ lista<u16> via Le; chuyển đổi cùng độ rộng không nhận mệnh đề nào"
+message = "chuyển đổi danh sách bits làm thay đổi độ rộng bit cần một mệnh đề via le hoặc via be"
+help = "viết thứ tự byte cùng phép chuyển đổi, ví dụ lista<b8> ↦ lista<u16> via le; chuyển đổi cùng độ rộng không nhận mệnh đề nào"
 
 [diagnostics.SEM016.issues.octeti_to_numerus_unspecified]
 message = "chuyển đổi từ {lista}<b8> sang numerus chưa được đặc tả (độ rộng byte và thứ tự byte); thay vào đó sử dụng `chorda` hoặc các động từ byte rõ ràng"
@@ -2983,16 +2983,16 @@ message = "chuyển đổi từ {lista}<b8> sang fractus chưa được đặc t
 help = "sử dụng chorda hoặc các trình trợ giúp chuyển đổi byte rõ ràng"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
-message = "tensor bản ghi đọc byte theo bố cục little-endian của bản ghi; viết `via Le`, không viết `via Be`"
-help = "viết {lista}<b8> ↦ tensor<Record, [n]> via Le; phần tử bản ghi chỉ có một thứ tự byte, do bố cục của nó quy định"
+message = "tensor bản ghi đọc byte theo bố cục little-endian của bản ghi; viết `via le`, không viết `via be`"
+help = "viết {lista}<b8> ↦ tensor<Record, [n]> via le; phần tử bản ghi chỉ có một thứ tự byte, do bố cục của nó quy định"
 
 [diagnostics.SEM016.issues.code_hint_pair_mismatch]
-message = "the Code hint converts only littera ↦ u32 via Code (read a code point) and numerus ↦ littera via Code (build one)"
-help = "use littera ↦ u32 via Code or numerus ↦ littera via Code; without Code a number converts to its digits"
+message = "the code hint converts only littera ↦ u32 via code (read a code point) and numerus ↦ littera via code (build one)"
+help = "use littera ↦ u32 via code or numerus ↦ littera via code; without code a number converts to its digits"
 
 [diagnostics.SEM016.issues.conversio_via_unknown_hint]
 message = "`{hint}` không phải là hint chuyển đổi"
-help = "dùng một trong Hex, Bin, Oct, Be, Le hoặc Code sau via; Floor, Ceil, HalfEven và Trunc chỉ thuộc về phép chuyển fractus hoặc thập phân sang số nguyên"
+help = "dùng một trong hex, bin, oct, be, le hoặc code sau via; floor, ceil, half_even và trunc chỉ thuộc về phép chuyển fractus hoặc thập phân sang số nguyên"
 
 [diagnostics.SEM016.issues.conversio_via_target_takes_no_hint]
 message = "đích chuyển đổi này không nhận hint chuyển đổi"
@@ -3000,7 +3000,7 @@ help = "drop the via clause; only numeric, ascii, littera, vector, and {lista}<b
 
 [diagnostics.SEM016.issues.float_to_integer_requires_rounding]
 message = "fractus hoặc thập phân không chuyển đổi sang số nguyên mà không nêu tên phép làm tròn"
-help = "viết `x ↦ int via Floor`, `via Ceil`, `via HalfEven` (khi hòa chọn số chẵn lân cận) hoặc `via Trunc`; vị trí `↤` nhận cùng mệnh đề, `a ↤ x via Trunc`; hoặc làm tròn trước bằng ⌊x⌋, ⌈x⌉ hoặc ⌊x⌉ rồi chuyển đổi kết quả"
+help = "viết `x ↦ int via floor`, `via ceil`, `via half_even` (khi hòa chọn số chẵn lân cận) hoặc `via trunc`; vị trí `↤` nhận cùng mệnh đề, `a ↤ x via trunc`; hoặc làm tròn trước bằng ⌊x⌋, ⌈x⌉ hoặc ⌊x⌉ rồi chuyển đổi kết quả"
 
 [diagnostics.SEM016.issues.conversio_via_bits_retired]
 message = "`via Bits` đã bị loại bỏ: mẫu bit được giữ trong dấu bN, không được chọn bằng hint"

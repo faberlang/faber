@@ -904,15 +904,15 @@ help = "使用 ⊥；vel 仅用于 nullish coalescing"
 
 [diagnostics.PARSE030.issues.conversio_via_missing_hint]
 message = "`via` 之后需要一个转换提示"
-help = "把提示紧写在 via 之后，例如 `x ↦ u32 via Hex`；提示有 Hex、Bin、Oct、Be、Le 和 Code"
+help = "把提示紧写在 via 之后，例如 `x ↦ u32 via hex`；提示有 hex、bin、oct、be、le 和 code"
 
 [diagnostics.PARSE030.issues.conversio_hint_type_argument]
 message = "转换提示不是类型参数"
-help = "把提示写成目标之后的 via 子句：`u32 via Le`、`ascii<{magnitudo} 8> via Hex`、`littera via Code`"
+help = "把提示写成目标之后的 via 子句：`u32 via le`、`ascii<{magnitudo} 8> via hex`、`littera via code`"
 
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "转换提示不写在目标之后的尖括号中"
-help = "把提示写成目标之后的 via 子句：`{lista}<b8, {magnitudo} 16> via Le`"
+help = "把提示写成目标之后的 via 子句：`{lista}<b8, {magnitudo} 16> via le`"
 
 [diagnostics.PARSE030.issues.expected_expression]
 message = "需要表达式"
@@ -2983,8 +2983,8 @@ message = "相同宽度的 bits 转换不接受 via 子句"
 help = "移除 via 子句；相同宽度的 bN 转换保留位模式，不接受提示"
 
 [diagnostics.SEM016.issues.bits_via_clause_required]
-message = "改变位宽的 bits 列表转换需要 via Le 或 via Be 子句"
-help = "在转换中写出字节序，例如 lista<b8> ↦ lista<u16> via Le；相同宽度的转换不接受子句"
+message = "改变位宽的 bits 列表转换需要 via le 或 via be 子句"
+help = "在转换中写出字节序，例如 lista<b8> ↦ lista<u16> via le；相同宽度的转换不接受子句"
 
 [diagnostics.SEM016.issues.octeti_to_numerus_unspecified]
 message = "从 {lista}<b8> 到 numerus 的 conversion 未指定"
@@ -2995,16 +2995,16 @@ message = "从 {lista}<b8> 到 fractus 的 conversion 未指定"
 help = "使用 chorda 或显式 byte conversion helpers"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
-message = "记录 tensor 按记录的小端布局读取字节；请写 `via Le`，不要写 `via Be`"
-help = "写 {lista}<b8> ↦ tensor<Record, [n]> via Le；记录元素只有一种字节序，由其布局决定"
+message = "记录 tensor 按记录的小端布局读取字节；请写 `via le`，不要写 `via be`"
+help = "写 {lista}<b8> ↦ tensor<Record, [n]> via le；记录元素只有一种字节序，由其布局决定"
 
 [diagnostics.SEM016.issues.code_hint_pair_mismatch]
-message = "the Code hint converts only littera ↦ u32 via Code (read a code point) and numerus ↦ littera via Code (build one)"
-help = "use littera ↦ u32 via Code or numerus ↦ littera via Code; without Code a number converts to its digits"
+message = "the code hint converts only littera ↦ u32 via code (read a code point) and numerus ↦ littera via code (build one)"
+help = "use littera ↦ u32 via code or numerus ↦ littera via code; without code a number converts to its digits"
 
 [diagnostics.SEM016.issues.conversio_via_unknown_hint]
 message = "`{hint}` 不是转换提示"
-help = "在 via 之后使用 Hex、Bin、Oct、Be、Le 或 Code 之一；Floor、Ceil、HalfEven 和 Trunc 只属于浮点或十进制向整数的转换"
+help = "在 via 之后使用 hex、bin、oct、be、le 或 code 之一；floor、ceil、half_even 和 trunc 只属于浮点或十进制向整数的转换"
 
 [diagnostics.SEM016.issues.conversio_via_target_takes_no_hint]
 message = "此转换目标不接受转换提示"
@@ -3012,7 +3012,7 @@ help = "去掉 via 子句；只有 numeric、ascii、littera、vector 和 {lista
 
 [diagnostics.SEM016.issues.float_to_integer_requires_rounding]
 message = "float 或 decimal 不指名 rounding 就不能转换为 integer"
-help = "写 `x ↦ int via Floor`、`via Ceil`、`via HalfEven`（平局取偶数邻值）或 `via Trunc`；`↤` 位置接受相同 clause，`a ↤ x via Trunc`；或先用 ⌊x⌋、⌈x⌉ 或 ⌊x⌉ 取整，再转换结果"
+help = "写 `x ↦ int via floor`、`via ceil`、`via half_even`（平局取偶数邻值）或 `via trunc`；`↤` 位置接受相同 clause，`a ↤ x via trunc`；或先用 ⌊x⌋、⌈x⌉ 或 ⌊x⌉ 取整，再转换结果"
 
 [diagnostics.SEM016.issues.conversio_via_bits_retired]
 message = "`via Bits` 已弃用：位模式保存在 bN 标记中，不由提示选择"

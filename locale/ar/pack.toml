@@ -860,15 +860,15 @@ help = "استخدم ⊥؛ {vel} للـ nullish coalescing فقط"
 
 [diagnostics.PARSE030.issues.conversio_via_missing_hint]
 message = "`via` يحتاج تلميح تحويل بعده"
-help = "سمِّ التلميح مباشرة بعد via، مثل `x ↦ u32 via Hex`؛ والتلميحات هي Hex وBin وOct وBe وLe وCode"
+help = "سمِّ التلميح مباشرة بعد via، مثل `x ↦ u32 via hex`؛ والتلميحات هي hex وbin وoct وbe وle وcode"
 
 [diagnostics.PARSE030.issues.conversio_hint_type_argument]
 message = "تلميح التحويل ليس معامل نوع"
-help = "اكتب التلميح كجملة via بعد الهدف: `u32 via Le`، `ascii<{magnitudo} 8> via Hex`، `littera via Code`"
+help = "اكتب التلميح كجملة via بعد الهدف: `u32 via le`، `ascii<{magnitudo} 8> via hex`، `littera via code`"
 
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "تلميح التحويل لا يتبع الهدف بين قوسين زاويين"
-help = "اكتب التلميح كجملة via بعد الهدف: `{lista}<b8, {magnitudo} 16> via Le`"
+help = "اكتب التلميح كجملة via بعد الهدف: `{lista}<b8, {magnitudo} 16> via le`"
 
 [diagnostics.PARSE030.issues.expected_expression]
 message = "تعبير مطلوب"
@@ -2935,8 +2935,8 @@ message = "تحويل البتات بالعرض نفسه لا يقبل جملة 
 help = "أزل جملة via؛ فتحويل bN بالعرض نفسه يحتفظ بنمط البتات ولا يقبل تلميحا"
 
 [diagnostics.SEM016.issues.bits_via_clause_required]
-message = "تحويل قائمة بتات يغيّر عرض البتات يحتاج جملة via Le أو via Be"
-help = "اكتب ترتيب البايتات مع التحويل، مثل lista<b8> ↦ lista<u16> via Le؛ والتحويل بالعرض نفسه لا يقبل جملة"
+message = "تحويل قائمة بتات يغيّر عرض البتات يحتاج جملة via le أو via be"
+help = "اكتب ترتيب البايتات مع التحويل، مثل lista<b8> ↦ lista<u16> via le؛ والتحويل بالعرض نفسه لا يقبل جملة"
 
 [diagnostics.SEM016.issues.octeti_to_numerus_unspecified]
 message = "conversion من {lista}<b8> إلى {numerus} غير محدد (byte width و endianness)؛ استخدم `chorda` أو explicit byte verbs بدلا من ذلك"
@@ -2947,16 +2947,16 @@ message = "conversion من {lista}<b8> إلى {fractus} غير محدد (IEEE wi
 help = "استخدم chorda أو explicit byte conversion helpers"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
-message = "يقرأ tensor السجلات بياناته وفق تخطيط السجل little-endian؛ اكتب `via Le` وليس `via Be`"
-help = "اكتب {lista}<b8> ↦ tensor<Record, [n]> via Le؛ لعنصر السجل ترتيب بايتات واحد يحدده تخطيطه"
+message = "يقرأ tensor السجلات بياناته وفق تخطيط السجل little-endian؛ اكتب `via le` وليس `via be`"
+help = "اكتب {lista}<b8> ↦ tensor<Record, [n]> via le؛ لعنصر السجل ترتيب بايتات واحد يحدده تخطيطه"
 
 [diagnostics.SEM016.issues.code_hint_pair_mismatch]
-message = "the Code hint converts only littera ↦ u32 via Code (read a code point) and numerus ↦ littera via Code (build one)"
-help = "use littera ↦ u32 via Code or numerus ↦ littera via Code; without Code a number converts to its digits"
+message = "the code hint converts only littera ↦ u32 via code (read a code point) and numerus ↦ littera via code (build one)"
+help = "use littera ↦ u32 via code or numerus ↦ littera via code; without code a number converts to its digits"
 
 [diagnostics.SEM016.issues.conversio_via_unknown_hint]
 message = "`{hint}` ليس تلميح تحويل"
-help = "استخدم واحدا من Hex أو Bin أو Oct أو Be أو Le أو Code بعد via؛ وFloor وCeil وHalfEven وTrunc تخص فقط عائما أو عشريا محولا إلى صحيح"
+help = "استخدم واحدا من hex أو bin أو oct أو be أو le أو code بعد via؛ وfloor وceil وhalf_even وtrunc تخص فقط عائما أو عشريا محولا إلى صحيح"
 
 [diagnostics.SEM016.issues.conversio_via_target_takes_no_hint]
 message = "هدف التحويل هذا لا يقبل تلميح تحويل"
@@ -2964,7 +2964,7 @@ help = "drop the via clause; only numeric, ascii, littera, vector, and {lista}<b
 
 [diagnostics.SEM016.issues.float_to_integer_requires_rounding]
 message = "العائم أو العشري لا يتحول إلى صحيح دون تسمية التقريب"
-help = "اكتب `x ↦ int via Floor` أو `via Ceil` أو `via HalfEven` (التعادل إلى الجار الزوجي) أو `via Trunc`؛ وموضع `↤` يقبل الجملة نفسها، `a ↤ x via Trunc`؛ أو قرّب أولا بـ ⌊x⌋ أو ⌈x⌉ أو ⌊x⌉ وحوّل النتيجة"
+help = "اكتب `x ↦ int via floor` أو `via ceil` أو `via half_even` (التعادل إلى الجار الزوجي) أو `via trunc`؛ وموضع `↤` يقبل الجملة نفسها، `a ↤ x via trunc`؛ أو قرّب أولا بـ ⌊x⌋ أو ⌈x⌉ أو ⌊x⌉ وحوّل النتيجة"
 
 [diagnostics.SEM016.issues.conversio_via_bits_retired]
 message = "`via Bits` ملغى: نمط البتات يُحمل في علامة bN ولا يُختار بتلميح"

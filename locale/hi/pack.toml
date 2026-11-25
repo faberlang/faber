@@ -860,15 +860,15 @@ help = "⊥ उपयोग करें; vel केवल nullish coalescing �
 
 [diagnostics.PARSE030.issues.conversio_via_missing_hint]
 message = "`via` के बाद रूपांतरण संकेत आवश्यक है"
-help = "via के ठीक बाद संकेत का नाम लिखें, जैसे `x ↦ u32 via Hex`; संकेत हैं Hex, Bin, Oct, Be, Le, और Code"
+help = "via के ठीक बाद संकेत का नाम लिखें, जैसे `x ↦ u32 via hex`; संकेत हैं hex, bin, oct, be, le, और code"
 
 [diagnostics.PARSE030.issues.conversio_hint_type_argument]
 message = "रूपांतरण संकेत कोई प्रकार तर्क नहीं है"
-help = "संकेत को लक्ष्य के बाद via उपवाक्य के रूप में लिखें: `u32 via Le`, `ascii<{magnitudo} 8> via Hex`, `littera via Code`"
+help = "संकेत को लक्ष्य के बाद via उपवाक्य के रूप में लिखें: `u32 via le`, `ascii<{magnitudo} 8> via hex`, `littera via code`"
 
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "रूपांतरण संकेत लक्ष्य के बाद कोणीय कोष्ठकों में नहीं आता"
-help = "संकेत को लक्ष्य के बाद via उपवाक्य के रूप में लिखें: `{lista}<b8, {magnitudo} 16> via Le`"
+help = "संकेत को लक्ष्य के बाद via उपवाक्य के रूप में लिखें: `{lista}<b8, {magnitudo} 16> via le`"
 
 [diagnostics.PARSE030.issues.expected_expression]
 message = "अभिव्यक्ति अपेक्षित है"
@@ -2950,8 +2950,8 @@ message = "same-width bits conversion कोई via clause नहीं ले�
 help = "via clause हटाएं; same-width bN conversion bit pattern रखता है और कोई hint नहीं लेता"
 
 [diagnostics.SEM016.issues.bits_via_clause_required]
-message = "bit width बदलने वाले bits list conversion को via Le या via Be clause चाहिए"
-help = "conversion के साथ byte order लिखें, जैसे lista<b8> ↦ lista<u16> via Le; same-width conversion कोई clause नहीं लेता"
+message = "bit width बदलने वाले bits list conversion को via le या via be clause चाहिए"
+help = "conversion के साथ byte order लिखें, जैसे lista<b8> ↦ lista<u16> via le; same-width conversion कोई clause नहीं लेता"
 
 [diagnostics.SEM016.issues.octeti_to_numerus_unspecified]
 message = "{lista}<b8> से numerus में रूपांतरण निर्दिष्ट नहीं है (byte width और endianness); इसके बजाय `chorda` या स्पष्ट byte verbs का उपयोग करें"
@@ -2962,16 +2962,16 @@ message = "{lista}<b8> से fractus में रूपांतरण नि�
 help = "chorda या स्पष्ट byte conversion helpers का उपयोग करें"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
-message = "रिकॉर्ड tensor अपने bytes को रिकॉर्ड के little-endian लेआउट में पढ़ता है; `via Le` लिखें, `via Be` नहीं"
-help = "{lista}<b8> ↦ tensor<Record, [n]> via Le लिखें; रिकॉर्ड तत्व का एक ही byte क्रम होता है, जो उसके लेआउट से तय होता है"
+message = "रिकॉर्ड tensor अपने bytes को रिकॉर्ड के little-endian लेआउट में पढ़ता है; `via le` लिखें, `via be` नहीं"
+help = "{lista}<b8> ↦ tensor<Record, [n]> via le लिखें; रिकॉर्ड तत्व का एक ही byte क्रम होता है, जो उसके लेआउट से तय होता है"
 
 [diagnostics.SEM016.issues.code_hint_pair_mismatch]
-message = "the Code hint converts only littera ↦ u32 via Code (read a code point) and numerus ↦ littera via Code (build one)"
-help = "use littera ↦ u32 via Code or numerus ↦ littera via Code; without Code a number converts to its digits"
+message = "the code hint converts only littera ↦ u32 via code (read a code point) and numerus ↦ littera via code (build one)"
+help = "use littera ↦ u32 via code or numerus ↦ littera via code; without code a number converts to its digits"
 
 [diagnostics.SEM016.issues.conversio_via_unknown_hint]
 message = "`{hint}` रूपांतरण संकेत नहीं है"
-help = "via के बाद Hex, Bin, Oct, Be, Le, या Code में से एक उपयोग करें; Floor, Ceil, HalfEven और Trunc केवल पूर्णांक में रूपांतरित float या decimal के हैं"
+help = "via के बाद hex, bin, oct, be, le, या code में से एक उपयोग करें; floor, ceil, half_even और trunc केवल पूर्णांक में रूपांतरित float या decimal के हैं"
 
 [diagnostics.SEM016.issues.conversio_via_target_takes_no_hint]
 message = "यह रूपांतरण लक्ष्य कोई रूपांतरण संकेत नहीं लेता"
@@ -2979,7 +2979,7 @@ help = "via उपवाक्य हटाएं; केवल numeric, ascii, 
 
 [diagnostics.SEM016.issues.float_to_integer_requires_rounding]
 message = "float या decimal rounding का नाम दिए बिना integer में convert नहीं होता"
-help = "`x ↦ int via Floor`, `via Ceil`, `via HalfEven` (बराबरी पर सम पड़ोसी) या `via Trunc` लिखें; `↤` site भी यही clause लेता है, `a ↤ x via Trunc`; या पहले ⌊x⌋, ⌈x⌉ या ⌊x⌉ से round करें और result को convert करें"
+help = "`x ↦ int via floor`, `via ceil`, `via half_even` (बराबरी पर सम पड़ोसी) या `via trunc` लिखें; `↤` site भी यही clause लेता है, `a ↤ x via trunc`; या पहले ⌊x⌋, ⌈x⌉ या ⌊x⌉ से round करें और result को convert करें"
 
 [diagnostics.SEM016.issues.conversio_via_bits_retired]
 message = "`via Bits` हटा दिया गया है: bit pattern bN marker में रखा जाता है, किसी hint से नहीं चुना जाता"
