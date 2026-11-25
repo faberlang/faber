@@ -16,7 +16,11 @@
 //! body can be differentiated. Invalid handles can panic; no diagnostics or I/O occur here.
 //! See `radix-semantic`'s companion-signature pass for signature assembly.
 
-use crate::{Primitive, Type, TypeId, TypeTable};
+use crate::record_projection::{
+    FieldPath, ProjectionError, RecordLeafSchema, RecordProjection, refuse_sparse_leaf,
+};
+use crate::{DefId, Primitive, Type, TypeId, TypeTable};
+use radix_lexer::Interner;
 
 /// Positional type description of a primal function's backward companion.
 ///
@@ -82,6 +86,10 @@ impl BackwardCompanionAbi {
 /// tensor-containing records, other carriers, errors, and unresolved types return `false`.
 /// This is slot classification, not a general differentiability check.
 ///
+/// [`gradient_slot`] will replace this tensor-only predicate once the signature pass,
+/// the MIR driver, linking, the AIR transform and the call graph consume record slots;
+/// until then every caller keeps this tensor-only answer.
+///
 /// # Panics
 /// Panics for a handle outside `types`, including a traversed payload. Alias chains must
 /// terminate; this routine does not detect cycles.
@@ -89,4 +97,126 @@ impl BackwardCompanionAbi {
 pub fn differentiates(ty: TypeId, types: &TypeTable) -> bool {
     let (_, payload) = types.peel_access_marker(ty);
     matches!(types.get(payload), Type::Tensor(_, _))
+}
+
+/// The paths a record gradient slot selects, freezes and forwards.
+///
+/// Paths are lexical and carry source identity from one analyzed record root. Grouping
+/// describes the plan's structure only; it supplies no gradient value and proves no AD
+/// support or device execution.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GradientPlan {
+    /// Selected floating tensor leaves: the slot holds their tensor cotangents.
+    pub selected: Vec<FieldPath>,
+    /// Unselected floating tensor leaves: the slot holds `nihil`.
+    pub frozen: Vec<FieldPath>,
+    /// Non-floating leaves: the slot forwards the original type unchanged.
+    pub forwarded: Vec<FieldPath>,
+}
+
+/// The gradient slot a primal parameter contributes to its backward companion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GradientSlot {
+    /// A plain tensor parameter: the slot is the parameter's own type.
+    Tensor(TypeId),
+    /// A record parameter: the slot is the record built by
+    /// [`RecordLeafSchema::gradient_type`] for the plan's selection.
+    Record {
+        gradient: TypeId,
+        plan: GradientPlan,
+    },
+}
+
+/// Classify one primal parameter's gradient slot, selecting every floating tensor leaf.
+///
+/// `Ok(None)` keeps [`differentiates`]'s negative answer for a parameter that contributes
+/// no slot: not a tensor and not a record. `Ok(Some(GradientSlot::Tensor(ty)))` is exactly
+/// the tensor [`differentiates`] accepts.
+///
+/// # Errors
+/// Refuses a record whose shape cannot be planned, including a `Sparsa` leaf, which is
+/// reported with the identity `record_gradient_sparse_unsettled` before the schema's
+/// generic refusal.
+///
+/// # Panics
+/// Panics for a handle outside `types`; alias chains must terminate.
+pub fn gradient_slot(
+    ty: TypeId,
+    types: &mut TypeTable,
+    interner: &Interner,
+) -> Result<Option<GradientSlot>, ProjectionError> {
+    plan_gradient_slot(ty, None, types, interner)
+}
+
+/// Classify one primal parameter's gradient slot with an explicit path selection.
+///
+/// An empty path names the record root; a selected subtree keeps its tensor leaves while
+/// every other floating leaf becomes `nihil`.
+///
+/// # Errors
+/// Refuses unknown, overlapping or nondifferentiable selectors, and a record whose shape
+/// cannot be planned.
+pub fn gradient_slot_with_selection(
+    ty: TypeId,
+    paths: &[FieldPath],
+    types: &mut TypeTable,
+    interner: &Interner,
+) -> Result<Option<GradientSlot>, ProjectionError> {
+    plan_gradient_slot(ty, Some(paths), types, interner)
+}
+
+fn plan_gradient_slot(
+    ty: TypeId,
+    selection: Option<&[FieldPath]>,
+    types: &mut TypeTable,
+    interner: &Interner,
+) -> Result<Option<GradientSlot>, ProjectionError> {
+    let (_, payload) = types.peel_access_marker(ty);
+    if matches!(types.get(payload), Type::Tensor(_, _)) {
+        return Ok(Some(GradientSlot::Tensor(ty)));
+    }
+    if !matches!(types.get(payload), Type::Record(_)) {
+        return Ok(None);
+    }
+    refuse_sparse_leaf(payload, types, interner)?;
+    // The plan describes slot structure, not a source parameter identity; the schema
+    // visit still needs a root handle, and this query carries none.
+    let schema = RecordLeafSchema::extract(DefId::INVALID, payload, types, interner)?;
+    let selected = match selection {
+        Some(paths) => schema.select(paths, types)?,
+        None => match schema.select(&[Vec::new()], types) {
+            Ok(all) => all,
+            // A record with no floating leaf selects nothing at all.
+            Err(ProjectionError::NonDifferentiable { .. }) => schema.select(&[], types)?,
+            Err(other) => return Err(other),
+        },
+    };
+    let plan = gradient_plan(&schema, &selected, types)?;
+    let gradient = schema.gradient_type(&selected, types)?;
+    Ok(Some(GradientSlot::Record { gradient, plan }))
+}
+
+fn gradient_plan(
+    schema: &RecordLeafSchema,
+    selected: &RecordProjection,
+    types: &TypeTable,
+) -> Result<GradientPlan, ProjectionError> {
+    let mut plan = GradientPlan::default();
+    for leaf in schema.leaves() {
+        let path = leaf.key.path.clone();
+        if leaf.is_floating(types)? {
+            if selected
+                .leaves()
+                .iter()
+                .any(|selection| selection.key.path == path)
+            {
+                plan.selected.push(path);
+            } else {
+                plan.frozen.push(path);
+            }
+        } else {
+            plan.forwarded.push(path);
+        }
+    }
+    Ok(plan)
 }

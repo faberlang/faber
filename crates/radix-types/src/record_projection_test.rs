@@ -1,6 +1,11 @@
 //! Behavioral proofs for static record contracts; runtime gradients are outside this unit.
 
-use crate::record_projection::{FieldPath, ProjectionError, RecordLeafSchema};
+use crate::companion_abi::{
+    GradientSlot, differentiates, gradient_slot, gradient_slot_with_selection,
+};
+use crate::record_projection::{
+    FieldPath, ProjectionError, RECORD_GRADIENT_SPARSE_UNSETTLED, RecordLeafSchema,
+};
 use crate::{
     AppliedArg, DefId, IndexExpr, NumericWidth, Primitive, SemanticMutability, Type, TypeId,
     TypeTable,
@@ -431,5 +436,212 @@ fn record_projection_alias_cycles_are_typed_refusals() {
             path: vec![],
             ty: cycle
         })
+    );
+}
+
+/// Paths, whether the gradient leaf is still a tensor, and whether it forwards the
+/// source type, for the `Model` record of
+/// `corpus/acceptance/training-static-facts/model.fab`.
+fn model_gradient_leaves(f: &mut Fixture, subtree: Option<FieldPath>) -> Vec<(String, bool, bool)> {
+    let schema = f.schema().expect("model schema");
+    let selection = match subtree {
+        Some(path) => schema.select(&[path], &f.types).expect("subtree selection"),
+        None => schema.select(&[vec![]], &f.types).expect("all floats"),
+    };
+    let gradient = schema
+        .gradient_type(&selection, &mut f.types)
+        .expect("gradient record");
+    let observed = RecordLeafSchema::extract(DefId(300), gradient, &f.types, &f.names)
+        .expect("gradient leaves");
+    assert_eq!(schema.leaves().len(), observed.leaves().len());
+    schema
+        .leaves()
+        .iter()
+        .zip(observed.leaves())
+        .map(|(source, output)| {
+            let path = f.paths([source.key.path.clone()]).pop().expect("one path");
+            assert_eq!(source.key.path, output.key.path);
+            (
+                path,
+                output.tensor.is_some(),
+                f.types.equals(source.ty, output.ty),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn record_gradient_type_keeps_selected_tensors_and_forwards_metadata() {
+    let mut f = Fixture::new();
+    let schema = f.schema().expect("model schema");
+    let selection = schema.select(&[vec![]], &f.types).expect("all floats");
+    let gradient = schema
+        .gradient_type(&selection, &mut f.types)
+        .expect("gradient record");
+    let observed = RecordLeafSchema::extract(DefId(300), gradient, &f.types, &f.names)
+        .expect("gradient leaves");
+    assert_eq!(
+        f.paths(observed.leaves().iter().map(|leaf| leaf.key.path.clone())),
+        f.paths(schema.leaves().iter().map(|leaf| leaf.key.path.clone()))
+    );
+    for (source, output) in schema.leaves().iter().zip(observed.leaves()) {
+        assert_eq!(source.tensor, output.tensor);
+        assert_eq!(source.ty, output.ty);
+    }
+    let step = observed
+        .leaves()
+        .iter()
+        .find(|leaf| leaf.key.path == [f.step])
+        .expect("step leaf");
+    assert_eq!(step.tensor, None);
+    assert!(matches!(
+        f.types.get(step.ty),
+        Type::Primitive(Primitive::Numerus)
+    ));
+    assert_eq!(
+        model_gradient_leaves(&mut f, None),
+        [
+            ("enabled".to_owned(), false, true),
+            ("encoder.bias".to_owned(), true, true),
+            ("encoder.weight".to_owned(), true, true),
+            ("frozen".to_owned(), true, true),
+            ("integer_tensor".to_owned(), true, true),
+            ("step".to_owned(), false, true),
+        ]
+    );
+}
+
+#[test]
+fn record_gradient_type_makes_unselected_float_leaves_nihil() {
+    let mut f = Fixture::new();
+    let schema = f.schema().expect("model schema");
+    let selection = schema
+        .select(&[vec![f.encoder]], &f.types)
+        .expect("encoder selection");
+    let gradient = schema
+        .gradient_type(&selection, &mut f.types)
+        .expect("gradient record");
+    let observed = RecordLeafSchema::extract(DefId(300), gradient, &f.types, &f.names)
+        .expect("gradient leaves");
+    let bias = f.names.lookup("bias").expect("bias label");
+    let leaf = |path: &[Symbol]| {
+        observed
+            .leaves()
+            .iter()
+            .find(|leaf| leaf.key.path == path)
+            .expect("gradient leaf")
+    };
+    assert!(leaf(&[f.encoder, f.weight]).tensor.is_some());
+    assert!(leaf(&[f.encoder, bias]).tensor.is_some());
+    let frozen = leaf(&[f.frozen]);
+    assert_eq!(frozen.tensor, None);
+    assert!(matches!(
+        f.types.get(frozen.ty),
+        Type::Primitive(Primitive::Nihil)
+    ));
+    let original_frozen = schema
+        .leaves()
+        .iter()
+        .find(|leaf| leaf.key.path == [f.frozen])
+        .expect("frozen leaf")
+        .ty;
+    assert!(!f.types.equals(frozen.ty, original_frozen));
+    assert!(matches!(
+        f.types.get(leaf(&[f.step]).ty),
+        Type::Primitive(Primitive::Numerus)
+    ));
+    let encoder = f.encoder;
+    assert_eq!(
+        model_gradient_leaves(&mut f, Some(vec![encoder])),
+        [
+            ("enabled".to_owned(), false, true),
+            ("encoder.bias".to_owned(), true, true),
+            ("encoder.weight".to_owned(), true, true),
+            ("frozen".to_owned(), false, false),
+            ("integer_tensor".to_owned(), true, true),
+            ("step".to_owned(), false, true),
+        ]
+    );
+}
+
+#[test]
+fn companion_gradient_slot_keeps_differentiates_tensor_only() {
+    let mut f = Fixture::new();
+    let shape = f.types.intern_index(IndexExpr::Literal(2));
+    let tensor = f.types.tensor_with_shape(f.f32_ty, shape);
+    assert!(differentiates(tensor, &f.types));
+    assert_eq!(
+        gradient_slot(tensor, &mut f.types, &f.names),
+        Ok(Some(GradientSlot::Tensor(tensor)))
+    );
+    let scalar = f.types.primitive(Primitive::Numerus);
+    assert!(!differentiates(scalar, &f.types));
+    assert_eq!(gradient_slot(scalar, &mut f.types, &f.names), Ok(None));
+    // Records gain a slot in the ABI description but keep the tensor-only answer.
+    assert!(!differentiates(f.model, &f.types));
+    let slot = gradient_slot(f.model, &mut f.types, &f.names)
+        .expect("model slot")
+        .expect("record slot");
+    let GradientSlot::Record { gradient, plan } = slot else {
+        panic!("model parameter must plan a record gradient slot")
+    };
+    assert_eq!(
+        f.paths(plan.selected),
+        ["encoder.bias", "encoder.weight", "frozen"]
+    );
+    assert_eq!(
+        f.paths(plan.forwarded),
+        ["enabled", "integer_tensor", "step"]
+    );
+    assert!(plan.frozen.is_empty());
+    let schema = f.schema().expect("model schema");
+    let all = schema.select(&[vec![]], &f.types).expect("all floats");
+    let expected = schema
+        .gradient_type(&all, &mut f.types)
+        .expect("gradient record");
+    assert!(f.types.equals(gradient, expected));
+}
+
+#[test]
+fn companion_gradient_slot_with_explicit_selection_freezes_the_rest() {
+    let mut f = Fixture::new();
+    let slot = gradient_slot_with_selection(f.model, &[vec![f.encoder]], &mut f.types, &f.names)
+        .expect("model slot")
+        .expect("record slot");
+    let GradientSlot::Record { plan, .. } = slot else {
+        panic!("model parameter must plan a record gradient slot")
+    };
+    assert_eq!(f.paths(plan.selected), ["encoder.bias", "encoder.weight"]);
+    assert_eq!(f.paths(plan.frozen), ["frozen"]);
+    assert_eq!(
+        f.paths(plan.forwarded),
+        ["enabled", "integer_tensor", "step"]
+    );
+}
+
+#[test]
+fn companion_gradient_slot_refuses_sparse_leaves_before_unsupported_type() {
+    let mut f = Fixture::new();
+    let shape = f.types.intern_index(IndexExpr::Literal(2));
+    let sparse = f.types.intern(Type::Sparsa(f.f32_ty, shape));
+    let block = f.types.record([(f.weight, sparse)]);
+    let model = f.types.record([(f.encoder, block)]);
+    assert_eq!(
+        gradient_slot(model, &mut f.types, &f.names),
+        Err(ProjectionError::SparseGradientUnsettled {
+            path: vec![f.encoder, f.weight]
+        })
+    );
+    // The schema alone still refuses the same leaf generically; the slot query names it.
+    assert_eq!(
+        RecordLeafSchema::extract(DefId(1), model, &f.types, &f.names),
+        Err(ProjectionError::UnsupportedType {
+            path: vec![f.encoder, f.weight],
+            ty: sparse
+        })
+    );
+    assert_eq!(
+        RECORD_GRADIENT_SPARSE_UNSETTLED,
+        "record_gradient_sparse_unsettled"
     );
 }

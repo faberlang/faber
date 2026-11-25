@@ -19,6 +19,9 @@ use crate::{DefId, IndexExpr, IndexId, Primitive, Type, TypeId, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::{Interner, Symbol};
 
+/// Refusal identity for a record carrying a `Sparsa` leaf (D8).
+pub const RECORD_GRADIENT_SPARSE_UNSETTLED: &str = "record_gradient_sparse_unsettled";
+
 /// Outer-to-inner record labels in the accompanying interner.
 pub type FieldPath = Vec<Symbol>;
 
@@ -98,6 +101,11 @@ pub enum ProjectionError {
         expected: IndexId,
         observed: IndexId,
     },
+    /// A `Sparsa` leaf cannot carry a record gradient yet; the shape stays unsettled.
+    /// Its identity is [`RECORD_GRADIENT_SPARSE_UNSETTLED`].
+    SparseGradientUnsettled {
+        path: FieldPath,
+    },
 }
 
 /// Lexically ordered leaves and record nodes from one source parameter.
@@ -113,6 +121,72 @@ pub struct RecordLeafSchema {
 pub struct RecordProjection {
     root: DefId,
     leaves: Vec<RecordLeaf>,
+}
+
+impl RecordLeaf {
+    /// Whether this leaf is a floating tensor the projection can select.
+    ///
+    /// # Errors
+    /// Refuses an element whose alias chain cycles.
+    pub fn is_floating(&self, types: &TypeTable) -> Result<bool, ProjectionError> {
+        match self.tensor {
+            Some(tensor) => floating_element(tensor.element, types, &self.key.path),
+            None => Ok(false),
+        }
+    }
+}
+
+/// Refuse a `Sparsa` leaf anywhere under a prospective record gradient root.
+///
+/// # Errors
+/// Reports [`ProjectionError::SparseGradientUnsettled`] before the schema's generic
+/// [`ProjectionError::UnsupportedType`] can stand in for the unsettled shape, and any
+/// cyclic alias or access chain encountered on the way.
+pub fn refuse_sparse_leaf(
+    ty: TypeId,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Result<(), ProjectionError> {
+    scan_sparse(
+        ty,
+        &mut Vec::new(),
+        types,
+        interner,
+        &mut FxHashSet::default(),
+    )
+}
+
+fn scan_sparse(
+    ty: TypeId,
+    path: &mut FieldPath,
+    types: &TypeTable,
+    interner: &Interner,
+    ancestors: &mut FxHashSet<TypeId>,
+) -> Result<(), ProjectionError> {
+    let payload = normalize(ty, types, path)?;
+    if !ancestors.insert(payload) {
+        return Err(ProjectionError::CyclicType {
+            path: path.clone(),
+            ty: payload,
+        });
+    }
+    match types.get(payload) {
+        Type::Record(fields) => {
+            let mut fields: Vec<_> = fields.iter().collect();
+            fields.sort_by_key(|(label, _)| interner.resolve(**label));
+            for (label, field) in fields {
+                path.push(*label);
+                scan_sparse(*field, path, types, interner, ancestors)?;
+                path.pop();
+            }
+        }
+        Type::Sparsa(_, _) => {
+            return Err(ProjectionError::SparseGradientUnsettled { path: path.clone() });
+        }
+        _ => {}
+    }
+    ancestors.remove(&payload);
+    Ok(())
 }
 
 impl RecordLeafSchema {
@@ -203,6 +277,41 @@ impl RecordLeafSchema {
             root: self.root,
             leaves,
         })
+    }
+
+    /// Build the full record shape of a backward gradient slot.
+    ///
+    /// Every source path is retained. A selected floating tensor leaf keeps its tensor
+    /// type, an unselected floating tensor leaf becomes `nihil`, and every other leaf
+    /// (scalar metadata, non-floating tensors) forwards its original type.
+    ///
+    /// # Errors
+    /// Refuses a leaf whose element cannot be classified. The selection must come from
+    /// this schema over one coherent table; it is matched by source path.
+    pub fn gradient_type(
+        &self,
+        selection: &RecordProjection,
+        types: &mut TypeTable,
+    ) -> Result<TypeId, ProjectionError> {
+        let mut leaves = Vec::with_capacity(self.leaves.len());
+        for leaf in &self.leaves {
+            let ty = match leaf.tensor {
+                Some(tensor) if leaf.is_floating(types)? => {
+                    if selection
+                        .leaves()
+                        .iter()
+                        .any(|selected| selected.key.path == leaf.key.path)
+                    {
+                        types.tensor_with_shape(tensor.element, tensor.shape)
+                    } else {
+                        types.primitive(Primitive::Nihil)
+                    }
+                }
+                _ => leaf.ty,
+            };
+            leaves.push((leaf.key.path.clone(), ty));
+        }
+        Ok(build_record(types, &leaves, 0))
     }
 
     fn visit(
