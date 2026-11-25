@@ -1,0 +1,142 @@
+//! Ruling 51: integer stores are keyed on the destination. A bounded integer
+//! of one policy family stores into a bounded integer slot of another family
+//! through an implicit store node of the destination type, `inf` stores into a
+//! bounded slot through that node, and a bounded word stores into an `inf`
+//! slot through a node of type `inf`. Tests read the HIR after typecheck and
+//! pin the node's presence and its destination type, never message text.
+
+use super::test_support;
+use crate::Primitive;
+use crate::types::Type;
+use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
+use radix_hir::{HirConversioTarget, HirExpression, HirExpressionKind, HirStoreKind};
+use radix_types::TypeId;
+
+/// One implicit store node found in the analyzed HIR.
+struct Store {
+    kind: HirStoreKind,
+    target: TypeId,
+}
+
+#[derive(Default)]
+struct Collector {
+    stores: Vec<Store>,
+}
+
+impl HirVisitor for Collector {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Conversio {
+            target: HirConversioTarget::Type(target),
+            implicit: Some(site),
+            ..
+        } = &expr.kind
+        {
+            self.stores.push(Store {
+                kind: site.kind,
+                target: *target,
+            });
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Analyze `source` (which must be accepted) and return its implicit stores
+/// in source order, with the analyzed table for type inspection.
+fn stores_of(source: &str) -> (Vec<Store>, test_support::AnalyzedFixture) {
+    let result = test_support::analyze_ok_la(source);
+    let hir = result.hir.as_ref().expect("hir");
+    let mut collector = Collector::default();
+    walk_program(&mut collector, hir);
+    (collector.stores, result)
+}
+
+/// The store must be accepted and carry exactly one implicit node: a
+/// declaration store whose target type satisfies `is`.
+fn assert_one_declaration_store(source: &str, is: impl Fn(&Type) -> bool) {
+    let (stores, result) = stores_of(source);
+    assert_eq!(stores.len(), 1, "expected one implicit store node");
+    assert_eq!(stores[0].kind, HirStoreKind::Declaration);
+    assert!(
+        is(result.types.get(stores[0].target)),
+        "the node's target is not the destination type"
+    );
+}
+
+/// The node's target must be the `inf` type.
+fn assert_one_inf_store(source: &str) {
+    let (stores, result) = stores_of(source);
+    assert_eq!(stores.len(), 1, "expected one implicit store node");
+    assert_eq!(stores[0].kind, HirStoreKind::Declaration);
+    assert!(
+        radix_types::numeric_width::is_unbounded_integer_type(&result.types, stores[0].target),
+        "the node's target is not the `inf` type"
+    );
+}
+
+fn is_modular_u8(ty: &Type) -> bool {
+    matches!(ty, Type::ModularWord(radix_types::NumericWidth::U8))
+}
+
+fn is_saturating_u8(ty: &Type) -> bool {
+    matches!(ty, Type::SaturatingWord(radix_types::NumericWidth::U8))
+}
+
+fn is_plain_numerus(ty: &Type) -> bool {
+    matches!(ty, Type::Primitive(Primitive::Numerus))
+}
+
+#[test]
+fn saturating_source_reduces_is_clamped_into_wrapping() {
+    // saturating → wrapping: the wrapping destination reduces.
+    let source = "incipit {\nsit saturatus<u8> s ← 250\nsit modulus<u8> w ← s\nnota w\n}\n";
+    assert_one_declaration_store(source, is_modular_u8);
+}
+
+#[test]
+fn wrapping_source_stores_into_saturating() {
+    // wrapping → saturating: the saturating destination clamps.
+    let source = "incipit {\nsit modulus<u8> w ← 200\nsit saturatus<u8> s ← w\nnota s\n}\n";
+    assert_one_declaration_store(source, is_saturating_u8);
+}
+
+#[test]
+fn ranged_source_stores_into_wrapping() {
+    // ranged → wrapping: the wrapping destination reduces the ranged value.
+    let source = "incipit {\nsit saturatus<u8, 0 ‥ 100> r ← 80\nsit modulus<u8> w ← r\nnota w\n}\n";
+    assert_one_declaration_store(source, is_modular_u8);
+}
+
+#[test]
+fn inf_source_stores_into_wrapping() {
+    // inf → wrapping<u8>: the wrapping destination reduces the unbounded value.
+    let source = "incipit {\nsit inf x ← 300\nsit modulus<u8> w ← x\nnota w\n}\n";
+    assert_one_declaration_store(source, is_modular_u8);
+}
+
+#[test]
+fn wrapping_source_stores_into_inf() {
+    // wrapping<u8> → inf: the total `inf` destination takes the word through
+    // an implicit node of type `inf`, without an authored `↦`.
+    let source = "incipit {\nsit modulus<u8> w ← 200\nsit inf x ← w\nnota x\n}\n";
+    assert_one_inf_store(source);
+}
+
+#[test]
+fn saturating_source_stores_into_inf() {
+    let source = "incipit {\nsit saturatus<u8> s ← 200\nsit inf x ← s\nnota x\n}\n";
+    assert_one_inf_store(source);
+}
+
+#[test]
+fn word_source_stores_into_plain_int() {
+    // `int c ← s` (s: saturating<u8>): the plain destination takes the word
+    // through the destination-keyed node, like `s + 0`.
+    let source = "incipit {\nsit saturatus<u8> s ← 200\nsit numerus c ← s\nnota c\n}\n";
+    assert_one_declaration_store(source, is_plain_numerus);
+    let plus_zero = "incipit {\nsit saturatus<u8> s ← 200\nsit numerus c ← s + 0\nnota c\n}\n";
+    let (stores, _) = stores_of(plus_zero);
+    assert!(
+        stores.is_empty(),
+        "an exact `s + 0` into `numerus` needs no node"
+    );
+}

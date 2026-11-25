@@ -250,12 +250,15 @@ fn inf_widens_into_nothing_implicitly_a_bounded_slot_takes_a_checked_narrowing()
     // The implicit store of ruling 38: accepted, a trap at run time.
     test_support::assert_accepts_la("functio f(inf a) → u8 {\nsit u8 z ← a\nredde z\n}\n");
     test_support::assert_accepts_la("functio f(inf a) → numerus {\nredde a\n}\n");
-    // Policy-word slots still need an authored conversion.
+    // Policy-word slots take the destination-keyed store: the implicit node
+    // applies the slot's own wrap or clamp.
     for slot in ["modulus<u8>", "saturatus<u8>"] {
-        assert_rejects(
-            &format!("functio f(inf a) → numerus {{\nsit {slot} z ← a\nredde 0\n}}\n"),
-            "expression_type_mismatch",
-        );
+        let source = format!("functio f(inf a) → numerus {{\nsit {slot} z ← a\nredde 0\n}}\n");
+        let fixture = test_support::analyze_ok_la(&source);
+        let hir = fixture.hir.as_ref().expect("hir");
+        let mut stores = ImplicitStores::default();
+        walk_program(&mut stores, hir);
+        assert_eq!(stores.count, 1, "the store into {slot} carries its node");
     }
 }
 

@@ -531,7 +531,7 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         self.store_narrowing_target(ty, slot_ty)
             .or_else(|| self.capped_store_target(expr, ty, slot_ty))
-            .or_else(|| self.word_store_target(expr, ty, slot_ty))
+            .or_else(|| self.word_store_target(ty, slot_ty))
             .or_else(|| self.trapping_float_store_target(expr, ty, slot_ty))
             .or_else(|| self.decimal_store_target(expr, ty, slot_ty))
     }
@@ -825,23 +825,13 @@ impl TypeChecker<'_> {
 
     /// The `wrapping` or `saturating` slot an exactly computed word expression
     /// lands in: its plain integer type is reduced or clamped into the slot at
-    /// the store.
-    fn word_store_target(
-        &self,
-        expr: &HirExpression,
-        ty: TypeId,
-        slot_ty: TypeId,
-    ) -> Option<TypeId> {
+    /// the store, whatever word the expression's origin carried.
+    fn word_store_target(&self, ty: TypeId, slot_ty: TypeId) -> Option<TypeId> {
         let (_, src) = self.store_int_slot(ty)?;
         let (dst_ty, dst) = self.store_int_target(slot_ty)?;
-        let origin_family = self
-            .word_origin(expr)
-            .and_then(|word| self.store_int_slot(word))
-            .map(|(_, slot)| slot.family)?;
         (src.family == IntFamily::Plain
-            && matches!(dst.family, IntFamily::Saturating | IntFamily::Modular)
-            && dst.family == origin_family)
-            .then_some(dst_ty)
+            && matches!(dst.family, IntFamily::Saturating | IntFamily::Modular))
+        .then_some(dst_ty)
     }
 
     /// Preserve the acquisition policy of an unannotated or `_` slot's arithmetic origin.
@@ -1187,29 +1177,38 @@ impl TypeChecker<'_> {
 
     /// The type a narrowing store lands in, when a value of type `ty` needs an
     /// implicit store node to reach `slot_ty`. `None` leaves general assignment checking to
-    /// the caller; it does not prove the value fits. Bounded integers require the same policy
-    /// family and a non-assignable destination; `inf` narrows only to a plain trapping slot.
-    /// Indexed containers must match kind and shape before their elements can narrow.
+    /// the caller; it does not prove the value fits. Any integer source is admitted: the
+    /// destination decides, and the node applies the destination's trap, wrap or clamp; an
+    /// equal source and destination stays node-free. Indexed containers must match kind and
+    /// shape before their elements can narrow.
     pub(super) fn store_narrowing_target(&self, ty: TypeId, slot_ty: TypeId) -> Option<TypeId> {
         if self.is_inf_type(ty) {
-            // An `inf` value into a bounded trapping slot is the
-            // implicit checked narrowing (a trap, never `⇥`). An `inf` slot
-            // is total (no node), and a word slot needs an authored `↦`.
-            let (dst_ty, dst) = self.store_int_target(slot_ty)?;
-            return (dst.family == IntFamily::Plain).then_some(dst_ty);
+            // An `inf` value takes the implicit checked narrowing into any
+            // bounded integer slot, whatever its policy: the node applies the
+            // destination's trap, wrap or clamp. An `inf` slot is total
+            // (no node).
+            let (dst_ty, _) = self.store_int_target(slot_ty)?;
+            return Some(dst_ty);
         }
         if let Some(container) = self.indexed_container_narrowing_target(ty, slot_ty) {
             return Some(container);
         }
-        let (src_ty, src) = self.store_int_slot(ty)?;
+        // A bounded integer into an `inf` slot: `store_int_target` passes
+        // `inf` slots over (they have no range to check), so the word lands
+        // through the total `inf` destination instead of being refused as
+        // unassignable.
+        if let Some(slot) = self.store_inf_target(slot_ty)
+            && self.store_int_slot(ty).is_some()
+            && !self.types.is_assignable(ty, slot)
+        {
+            return Some(slot);
+        }
+        let (src_ty, _) = self.store_int_slot(ty)?;
         let (dst_ty, dst) = self.store_int_target(slot_ty)?;
         let slot_ty = self
             .types
             .peel_access_marker(self.resolve_inferred_type(slot_ty))
             .1;
-        if src.family != dst.family {
-            return None;
-        }
         // A witness-ended cell checks its run-time range at every store
         // except a copy whose source already inhabits the same witness: those
         // ends are the source's own invariant, and the copy cannot leave
@@ -1223,10 +1222,34 @@ impl TypeChecker<'_> {
             }
             _ => false,
         };
-        if (dst.witness.is_some() && !same_witness) || !self.types.is_assignable(src_ty, slot_ty) {
+        if (dst.family != IntFamily::Plain && !self.types.equals(src_ty, slot_ty))
+            || (dst.witness.is_some() && !same_witness)
+            || !self.types.is_assignable(src_ty, slot_ty)
+        {
             return Some(dst_ty);
         }
         None
+    }
+
+    /// The `inf` destination a bounded integer store can take: a direct `inf`
+    /// slot, or a union or optional whose single numeric member is `inf`.
+    /// `store_int_target` deliberately passes `inf` slots over (they have no
+    /// range), so this is their counterpart; `None` keeps the ordinary
+    /// assignment rules.
+    fn store_inf_target(&self, slot_ty: TypeId) -> Option<TypeId> {
+        let resolved = self.resolve_inferred_type(slot_ty);
+        let peeled = self.types.peel_access_marker(resolved).1;
+        if self.is_inf_type(peeled) {
+            return Some(peeled);
+        }
+        let members: Vec<TypeId> = match self.types.get(peeled) {
+            Type::Union(members) => members.clone(),
+            Type::Option(inner) => vec![*inner],
+            _ => return None,
+        };
+        let mut infs = members.into_iter().filter(|m| self.is_inf_type(*m));
+        let only = infs.next()?;
+        infs.next().is_none().then_some(only)
     }
 
     /// The indexed-container twin of the scalar narrowing rule: a value of the

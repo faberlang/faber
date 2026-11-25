@@ -999,6 +999,15 @@ impl FunctionLower<'_, '_> {
         let width = match resolve(self.state.input.types, target.semantic_id()) {
             Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
             Type::SizedNumeric(Primitive::Numerus, width) => *width,
+            // Ruling 51: a word or ranged slot takes the inf under the
+            // destination's own policy — the Convert lowering's exact wrap or
+            // clamp rows, neither of which fails, so no failure edge.
+            Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. } => {
+                let wide = self.wide_slots.contains(&Self::base_slot(destination));
+                let converted = self.inf_word_store(target.semantic_id(), value, wide)?;
+                self.builder.def_var(variable, converted);
+                return Ok(());
+            }
             _ => {
                 return Err(crate::lower::decline_not_yet!(
                     "inf_store_into_a_non_trapping_integer_slot",

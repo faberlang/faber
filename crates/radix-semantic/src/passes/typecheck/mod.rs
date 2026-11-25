@@ -1739,6 +1739,10 @@ mod potentia_exponent_test;
 mod store_position_test;
 
 #[cfg(test)]
+#[path = "store_policy_test.rs"]
+mod store_policy_test;
+
+#[cfg(test)]
 #[path = "g1_repair_test.rs"]
 mod g1_repair_test;
 

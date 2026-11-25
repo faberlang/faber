@@ -4056,6 +4056,24 @@ impl FunctionLower<'_, '_> {
         })
     }
 
+    /// The inf store into a word or ranged slot: the destination's own wrap or
+    /// clamp, lowered with the exact rows of [`Self::convert_inf_word`]. Neither
+    /// policy fails, so the store carries no failure edge; a trapping range has
+    /// no landing row and declines like the Rust target's not-yet row.
+    pub(super) fn inf_word_store(
+        &mut self,
+        target: TypeId,
+        value: Value,
+        wide: bool,
+    ) -> Lowered<Value> {
+        let Some(kind) = int_kind(self.state.input.types, target) else {
+            return Err(Decline::new("inf store range"));
+        };
+        let (converted, failure) = self.convert_inf_word(value, kind, wide)?;
+        debug_assert!(failure.is_none(), "a wrap or clamp inf store cannot fail");
+        Ok(converted)
+    }
+
     /// Reduce or clamp an unbounded integer into a word target; neither policy fails.
     ///
     /// A wrapping target keeps the low `width` bits of the exact value (the floor remainder

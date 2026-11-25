@@ -593,18 +593,41 @@ fn saturating_word_list_sum_is_clamped_by_the_store() {
 }
 
 #[test]
-fn word_list_sum_still_needs_a_conversion_across_families() {
-    assert_rejected(
-        "incipit {\nsit lista<modulus<u8>> ws ← [200, 100]\nsit saturatus<u8> s ← ws.summa()\nnota s\n}\n",
-    );
+fn word_list_sum_clamps_into_the_other_family() {
+    // The sum adds exactly; the destination decides, so the store into a
+    // `saturatus<u8>` slot carries the node that clamps it.
+    let source = "incipit {\nsit lista<modulus<u8>> ws ← [200, 100]\nsit saturatus<u8> s ← ws.summa()\nnota s\n}\n";
+    let (stores, result) = stores_of(source);
+    let declarations: Vec<_> = stores
+        .iter()
+        .filter(|store| store.site.kind == HirStoreKind::Declaration)
+        .collect();
+    assert_eq!(declarations.len(), 1);
+    assert!(matches!(
+        result.types.get(declarations[0].target),
+        Type::SaturatingWord(radix_types::NumericWidth::U8)
+    ));
 }
 
 #[test]
-fn crossing_policy_families_still_needs_a_conversion() {
-    assert_rejected("incipit {\nsit numerus n ← 200\nsit saturatus<u8> w ← n\nnota w\n}\n");
-    assert_rejected(
-        "incipit {\nsit saturatus<u16> big ← 1000\nsit modulus<u8> small ← big\nnota small\n}\n",
-    );
+fn crossing_policy_families_stores_through_the_destination() {
+    // The destination applies its own policy: a plain value clamps into a
+    // `saturatus` slot, and a `saturatus` value reduces into a `modulus` slot.
+    let source = "incipit {\nsit numerus n ← 200\nsit saturatus<u8> w ← n\nnota w\n}\n";
+    let (stores, result) = stores_of(source);
+    assert_eq!(stores.len(), 1);
+    assert!(matches!(
+        result.types.get(stores[0].target),
+        Type::SaturatingWord(radix_types::NumericWidth::U8)
+    ));
+    let crossing =
+        "incipit {\nsit saturatus<u16> big ← 1000\nsit modulus<u8> small ← big\nnota small\n}\n";
+    let (stores, result) = stores_of(crossing);
+    assert_eq!(stores.len(), 1);
+    assert!(matches!(
+        result.types.get(stores[0].target),
+        Type::ModularWord(radix_types::NumericWidth::U8)
+    ));
 }
 
 #[test]
