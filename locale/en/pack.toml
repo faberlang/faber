@@ -933,7 +933,7 @@ message = "enum member value is outside the signed 64-bit range"
 help = "choose a value between −2^63 and 2^63−1"
 
 [diagnostics.PARSE002.issues.exitus_value_out_of_range]
-message = "exitus code is outside the signed 64-bit range"
+message = "{exitus} code is outside the signed 64-bit range"
 help = "choose a value between −2^63 and 2^63−1"
 
 [diagnostics.PARSE002.issues.json_integer_overflow]
@@ -990,7 +990,7 @@ help = "remove `nexum`; declare `{sit} T name` for a read-only field or `{varia}
 
 [diagnostics.PARSE002.issues.construction_spread_removed]
 message = "'{sparge}' is not valid in a construction literal"
-help = "name each field; copy-with-changes is 'Genus {{ field = value } {ex} source'"
+help = "name each field; copy-with-changes is '{genus} {{ field = value } {ex} source'"
 
 [diagnostics.PARSE002.issues.construction_source_repeated]
 message = "a construction literal takes exactly one '{ex}' source"
@@ -1050,7 +1050,7 @@ message = "sum types are data only; an {ordo} or {discretio} cannot {implet} a c
 help = "write top-level functions that use {discerne} on the value, or use a {genus} that {implet} the contract"
 
 [diagnostics.PARSE010.issues.schema_inheritance]
-message = "a schema cannot attach sub, implet, or an interface"
+message = "a schema cannot attach sub, {implet}, or an interface"
 help = "remove that clause; schemas define columns only"
 
 [diagnostics.PARSE010.issues.schema_method]
@@ -1230,7 +1230,7 @@ message = "invalid @ {annotation} modifier"
 help = "use a supported modifier for this annotation"
 
 [diagnostics.PARSE018.issues.empty_radix_typus_domain]
-message = "@ radix typus domain requires at least one allowed type"
+message = "@ radix {typus} domain requires at least one allowed type"
 help = "list at least one allowed type after in"
 
 [diagnostics.PARSE018.issues.expected_annotation_ident]
@@ -1266,7 +1266,7 @@ message = "unknown `@ annotation` target"
 help = "use `target = {functio}` in v1"
 
 [diagnostics.PARSE018.issues.duplicate_nucleum]
-message = "a declaration carries more than one `@ nucleum` annotation"
+message = "a declaration carries more than one `@ {nucleum}` annotation"
 help = "keep a single `@ {nucleum}` annotation"
 
 [diagnostics.PARSE018.issues.nucleum_double_head]
@@ -1294,7 +1294,7 @@ message = "a kernel tier needs a kernel function"
 help = "write the tier on an `@ {nucleum}` function declaration, or remove it"
 
 [diagnostics.PARSE018.issues.nucleum_fragment_conflicts_with_fragment]
-message = "a `@ nucleum` fragment conflicts with a graphics fragment annotation"
+message = "a `@ {nucleum}` fragment conflicts with a graphics fragment annotation"
 help = "remove one of the fragment annotations"
 
 [diagnostics.PARSE019]
@@ -1354,7 +1354,7 @@ message = "∴ is only for compact clausurae; use {ergo} for a single-statement 
 help = "use '{ergo}' for a single-statement body, or wrap the body in braces"
 
 [diagnostics.PARSE027]
-message = "{ergo} is only for single-statement bodies; use ∴ for a compact clausura"
+message = "{ergo} is only for single-statement bodies; use ∴ for a compact {clausura}"
 help = "use '∴' between a closure signature and its body"
 
 [diagnostics.PARSE023]
@@ -1386,7 +1386,7 @@ message = "the typed zero of a type is written `Type` followed by empty braces; 
 help = "write the zero as the type followed by empty braces"
 
 [diagnostics.PARSE030.issues.retired_null_value_spelling]
-message = "'nihil' is not the null value; the null value is '{replacement}'"
+message = "'{nihil}' is not the null value; the null value is '{replacement}'"
 help = "write '{replacement}' for the null value; '{nihil}' names only the null type"
 
 [diagnostics.PARSE030.issues.comparison_ascii_retired]
@@ -1419,7 +1419,7 @@ help = "add a valid hint after `via`, for example `x ↦ u32 via Hex`"
 
 [diagnostics.PARSE030.issues.conversio_hint_type_argument]
 message = "a convert hint is not a type argument"
-help = "write the hint as a via clause after the target: `u32 via Le`, `ascii<{magnitudo} 8> via Hex`, `littera via Code`"
+help = "write the hint as a via clause after the target: `u32 via Le`, `ascii<{magnitudo} 8> via Hex`, `{littera} via Code`"
 
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "a convert hint does not follow the target in angle brackets"
@@ -1530,7 +1530,7 @@ message = "invalid type"
 help = "check type syntax"
 
 [diagnostics.PARSE040.issues.promissum_alternate_uses_exit_arrow]
-message = "a promissum alternate must use the error arrow `⇥`, not the return arrow `→`"
+message = "a {promissum} alternate must use the error arrow `⇥`, not the return arrow `→`"
 help = "write the alternate arm with `⇥`"
 
 [diagnostics.PARSE040.issues.expected_type_name]
@@ -1570,8 +1570,8 @@ message = "`?` is not a nullable type suffix; write `{replacement}`"
 help = "nullable types use the union form `{replacement}`"
 
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
-message = "iuncta arity {count} exceeds maximum of 16; use a class instead"
-help = "reduce the iuncta arity to 16 or fewer, or declare a class for more fields"
+message = "{iuncta} arity {count} exceeds maximum of 16; use a class instead"
+help = "reduce the {iuncta} arity to 16 or fewer, or declare a class for more fields"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "type '{type}' is not declared on this reader surface"
@@ -1777,7 +1777,7 @@ message = "missing required struct field"
 help = "initialize every required struct field"
 
 [diagnostics.SEM004.issues.ratio_field_missing]
-message = "missing required ratio field"
+message = "missing required {ratio} field"
 help = "initialize every required {ratio} field"
 
 [diagnostics.SEM004.issues.missing_variant_field_name]
@@ -1873,11 +1873,11 @@ message = "two schema columns declare the same public name"
 help = "rename one of the columns"
 
 [diagnostics.SEM005.issues.duplicate_commune_field]
-message = "duplicate commune field"
+message = "duplicate {commune} field"
 help = "Declare each field once in the union's `@ {commune}` region"
 
 [diagnostics.SEM005.issues.union_variant_redeclares_shared_field]
-message = "variant redeclares a commune field"
+message = "variant redeclares a {commune} field"
 help = "Declare the field in `@ {commune}` only, not again in the variant"
 
 [diagnostics.SEM005.issues.companion_name_collision]
@@ -1902,7 +1902,7 @@ help = "check the import path"
 
 [diagnostics.SEM006.issues.kernel_glob_reexport]
 message = "`{path}` glob imports cannot be re-exported"
-help = "remove the publica marker"
+help = "remove the {publica} marker"
 
 [diagnostics.SEM006.issues.kernel_glob_named_alias]
 message = "`{path}` must be imported as a named glob alias"
@@ -1917,7 +1917,7 @@ message = "unknown faber kernel module '{module}'; see faber host manifest"
 help = "Use a current `norma:<module>` import; no `faber:` kernel modules are available"
 
 [diagnostics.SEM006.issues.import_interna_cross_package]
-message = "`{name}` is `@ interna` and cannot be imported across a package boundary"
+message = "`{name}` is `@ {interna}` and cannot be imported across a package boundary"
 help = "Import `@ {interna}` names only from files in the same package"
 
 [diagnostics.SEM006.issues.import_module_private]
@@ -1989,15 +1989,15 @@ message = "an {implet} bound is allowed only on a function's type parameter"
 help = "Put the bound on each `{functio}` type parameter that needs it; a `{genus}` declares conformance with an `{implet}` clause"
 
 [diagnostics.SEM008.issues.iuncta_union_type_arg_unsupported]
-message = "iuncta element type argument ∪ is unsupported"
+message = "{iuncta} element type argument ∪ is unsupported"
 help = "use _ for a monomorphic hole or a concrete union type"
 
 [diagnostics.SEM008.issues.radix_typus_bounded_param]
-message = "@ radix typus cannot constrain a type parameter that already has an {implet} bound"
+message = "@ radix {typus} cannot constrain a type parameter that already has an {implet} bound"
 help = "keep either the {implet} bound or the closed type list, not both"
 
 [diagnostics.SEM008.issues.ratio_union_type_arg_unsupported]
-message = "ratio element type argument ∪ is unsupported"
+message = "{ratio} element type argument ∪ is unsupported"
 help = "use _ for a monomorphic hole or a concrete union type"
 
 [diagnostics.SEM008.issues.lista_arity]
@@ -2110,7 +2110,7 @@ help = "fix the AST construct for lowering"
 
 [diagnostics.SEM008.issues.conversio_signature]
 message = "a `@ conversion` function must take exactly one parameter and declare exactly one return type"
-help = "write `functio name(Source) → Destination` for the conversion pair"
+help = "write `{functio} name(Source) → Destination` for the conversion pair"
 
 [diagnostics.SEM008.issues.conversio_generic_row]
 message = "a `@ conversion` function cannot have generic parameters"
@@ -2133,7 +2133,7 @@ message = "set requires one type parameter"
 help = "use `{copia}<T>` with one element type"
 
 [diagnostics.SEM008.issues.promissum_arity]
-message = "promissum requires one type parameter"
+message = "{promissum} requires one type parameter"
 help = "use `{promissum}<T>` with one result type"
 
 [diagnostics.SEM008.issues.cursor_arity]
@@ -2429,15 +2429,15 @@ message = "qualified type prefix must name a namespace"
 help = "qualify the type with an imported module namespace, or import the type directly by name"
 
 [diagnostics.SEM008.issues.radix_typus_allowed_type_not_concrete]
-message = "@ radix typus allowed type must be concrete"
+message = "@ radix {typus} allowed type must be concrete"
 help = "remove application-authored `@ radix` metadata; it is reserved for the compiler"
 
 [diagnostics.SEM008.issues.radix_typus_non_type_param]
-message = "@ radix typus can constrain only type parameters"
+message = "@ radix {typus} can constrain only type parameters"
 help = "remove application-authored `@ radix` metadata; it is reserved for the compiler"
 
 [diagnostics.SEM008.issues.radix_typus_unknown_generic]
-message = "@ radix typus names an unknown generic parameter"
+message = "@ radix {typus} names an unknown generic parameter"
 help = "remove application-authored `@ radix` metadata; it is reserved for the compiler"
 
 [diagnostics.SEM008.issues.schema_nested_column]
@@ -2445,11 +2445,11 @@ message = "a column cannot be a nested schema declaration"
 help = "use a non-schema type for each column; schemas describe flat result columns"
 
 [diagnostics.SEM008.issues.scrinium_arity]
-message = "scrinium accepts at most one payload type parameter"
+message = "{scrinium} accepts at most one payload type parameter"
 help = "use `{scrinium}<T>` for one payload type, or bare `{scrinium}` for the default payload"
 
 [diagnostics.SEM008.issues.scrinium_missing_builtin]
-message = "builtin scrinium type is not registered"
+message = "builtin {scrinium} type is not registered"
 help = "this is a compiler registration error; report it rather than changing the type"
 
 [diagnostics.SEM008.issues.sermo_arity]
@@ -2457,7 +2457,7 @@ message = "{sermo} takes no type arguments or exactly two: {sermo}<O, R>"
 help = "write {sermo}<Opener, Reply> or bare {sermo}"
 
 [diagnostics.SEM008.issues.sermo_missing_builtin]
-message = "builtin sermo type is not registered"
+message = "builtin {sermo} type is not registered"
 help = "this is a compiler registration error; report it rather than changing the type"
 
 [diagnostics.SEM008.issues.series_params]
@@ -2537,7 +2537,7 @@ message = "unhandled statement kind in lowering"
 help = "This statement could not be lowered; try a supported form or report the compiler error"
 
 [diagnostics.SEM008.issues.unknown_finge_variant]
-message = "unknown variant in finge expression"
+message = "unknown variant in {finge} expression"
 help = "Use a declared variant name; qualify it with its union or module when needed"
 
 [diagnostics.SEM008.issues.unknown_interface]
@@ -2642,7 +2642,7 @@ help = "write one comma-separated binder group for each loop clause"
 
 
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
-message = "filum iteration requires a single source"
+message = "{filum} iteration requires a single source"
 help = "Use {filum} with a single-source loop"
 
 [diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
@@ -2674,11 +2674,11 @@ message = "kernel integer extent {extent} is not proven to fit the portable rang
 help = "constrain the extent to values in the portable integer range"
 
 [diagnostics.SEM008.issues.nucleum_f64]
-message = "f64 is not supported in a nucleum kernel"
+message = "f64 is not supported in a {nucleum}"
 help = "use f32 for floating-point kernel values"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "store of width {width} cannot fit in a nucleum kernel: no value it can produce fits"
+message = "store of width {width} cannot fit in a {nucleum}: no value it can produce fits"
 help = "every execution of this store would trap; change the value, or store into a wider, wrapping or saturating cell"
 
 [diagnostics.SEM008.issues.nucleum_wide_intermediate]
@@ -2710,7 +2710,7 @@ message = "'{ubique}' options and operands must be declared on the @ cli entry p
 help = "Move `{ubique}` options and operands from the command to the root `@ cli` `{incipit}` declaration."
 
 [diagnostics.SEM009.issues.command_params_unsupported]
-message = "Phase 04 CLI commands must receive parsed values through 'argumenta <ident>', not ordinary parameters"
+message = "Phase 04 CLI commands must receive parsed values through '{argumenta} <ident>', not ordinary parameters"
 help = "Remove ordinary parameters from the command function; bind parsed values with `{argumenta} args` instead."
 
 [diagnostics.SEM009.issues.duplicate_binding]
@@ -2782,7 +2782,7 @@ message = "{label} option '{binding}' collides with a global CLI binding"
 help = "Rename this local option or the global binding so their names differ."
 
 [diagnostics.SEM009.issues.missing_entry_argument]
-message = "@ cli programs must use an explicit '{incipit} argumenta <ident>' entry point"
+message = "@ cli programs must use an explicit '{incipit} {argumenta} <ident>' entry point"
 help = "fix the CLI annotation contract before emitting runnable CLI code"
 
 [diagnostics.SEM009.issues.malformed_annotation]
@@ -2790,7 +2790,7 @@ message = "{annotation} field `{field}` must be {expected}"
 help = "Set `{field}` on `{annotation}` to the required form shown above."
 
 [diagnostics.SEM009.issues.missing_option_flag]
-message = "{label} option '{binding}' needs brevis or longum"
+message = "{label} option '{binding}' needs {brevis} or {longum}"
 help = "Add a `{brevis}` or `{longum}` flag to the option annotation."
 
 [diagnostics.SEM009.issues.mounted_module_root_cli]
@@ -2798,7 +2798,7 @@ message = "mounted CLI command modules must not declare their own @ cli entry po
 help = "Remove `@ cli` from the mounted module; keep the CLI entry point in the root program."
 
 [diagnostics.SEM009.issues.nested_module_mount]
-message = "@ imperia module mounts may only be declared on the root CLI entry point"
+message = "@ {imperia} module mounts may only be declared on the root CLI entry point"
 help = "Declare `{imperia}` mounts only on the root `@ cli` `{incipit}`, not inside a mounted module."
 
 [diagnostics.SEM009.issues.operand_after_rest]
@@ -2806,7 +2806,7 @@ message = "operand '{binding}' appears after {ceteri} operand"
 help = "Move this operand before the `{ceteri}` operand; a rest operand must come last."
 
 [diagnostics.SEM009.issues.orphan_cli_surface]
-message = "@ optio and @ operandus must annotate @ cli {incipit} or @ {imperium} {functio}"
+message = "@ {optio} and @ {operandus} must annotate @ cli {incipit} or @ {imperium} {functio}"
 help = "Attach `@ {optio}` or `@ {operandus}` to the root `@ cli` `{incipit}` or a `@ {imperium}` function."
 
 [diagnostics.SEM009.issues.rest_not_final]
@@ -2926,16 +2926,16 @@ message = "coalesce fallback type mismatch"
 help = "make the fallback match the nullable value's inner type"
 
 [diagnostics.SEM010.issues.tensor_coalesce_element_nullable_required]
-message = "{vel} on a tensor needs elements that may be nihil"
+message = "{vel} on a tensor needs elements that may be {nihil}"
 help = "use a tensor whose element type is `T ∪ {nihil}`, or drop the {vel}"
 
 [diagnostics.SEM010.issues.tensor_coalesce_requires_each]
-message = "{vel} acts on the whole value, and a tensor is never nihil"
-help = "use `{vel} {singula} v` to fill the tensor's nihil cells"
+message = "{vel} acts on the whole value, and a tensor is never {nihil}"
+help = "use `{vel} {singula} v` to fill the tensor's {nihil} cells"
 
 [diagnostics.SEM010.issues.coalesce_each_requires_tensor]
-message = "{vel} {singula} fills the cells of a tensor whose cells may be nihil"
-help = "use a plain {vel} on a value that may itself be nihil"
+message = "{vel} {singula} fills the cells of a tensor whose cells may be {nihil}"
+help = "use a plain {vel} on a value that may itself be {nihil}"
 
 [diagnostics.SEM010.issues.common_type_mismatch]
 message = "incompatible types"
@@ -2954,11 +2954,11 @@ message = "array spread element type mismatch"
 help = "spread a list whose element type matches the target element type"
 
 [diagnostics.SEM010.issues.conversio_failure_channel_type_mismatch]
-message = "propagating conversio failure channel mismatch"
+message = "propagating {conversio} failure channel mismatch"
 help = "use an enclosing `⇥` type that accepts the failure, or give the conversion a `⊥` fallback"
 
 [diagnostics.SEM010.issues.conversio_recovery_type_mismatch]
-message = "conversio recovery type mismatch"
+message = "{conversio} recovery type mismatch"
 help = "make the `⊥` fallback a value of the conversion target type"
 
 [diagnostics.SEM010.issues.conversio_assign_inference_hole_destination]
@@ -2994,8 +2994,8 @@ message = "field initializer type mismatch"
 help = "make the initializer match the field's declared type, converting it explicitly when supported"
 
 [diagnostics.SEM010.issues.construction_source_type_mismatch]
-message = "the '{ex}' source must be the genus being constructed"
-help = "copy from a value of the same genus type"
+message = "the '{ex}' source must be the {genus} being constructed"
+help = "copy from a value of the same {genus} type"
 
 [diagnostics.SEM010.issues.failable_call_enclosing_error_type_mismatch]
 message = "failable call error type does not match enclosing ⇥"
@@ -3070,7 +3070,7 @@ message = "constant {value} does not fit {slot}"
 help = "write a value the slot holds"
 
 [diagnostics.SEM010.issues.numerus_literal_out_of_range]
-message = "integer literal is outside the numerus range"
+message = "integer literal is outside the {numerus} range"
 help = "write a value from -9223372036854775808 to 9223372036854775807, store a larger non-negative value in a `u64` slot, or declare the slot `inf` to hold any integer"
 
 [diagnostics.SEM010.issues.bits_literal_out_of_range]
@@ -3170,7 +3170,7 @@ message = "live {tuus} cursor values cannot be copied or moved between locals ye
 help = "Use the original cursor directly with {itera} {ex}; do not copy it into another local"
 
 [diagnostics.SEM010.issues.live_tuus_cursor_conversio]
-message = "live {tuus} cursor values cannot be converted through aggregate conversio yet"
+message = "live {tuus} cursor values cannot be converted through aggregate {conversio} yet"
 help = "Iterate the cursor locally and convert or store its yielded items, not the cursor itself"
 
 [diagnostics.SEM010.issues.live_tuus_cursor_direct_initializer]
