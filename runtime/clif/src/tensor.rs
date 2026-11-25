@@ -2647,7 +2647,13 @@ fn row_gather(
 /// Rotate the leading `dim` cells of every row by the angles a
 /// `[batch, dim / 2, 3]` table stores as (angle, cosine, sine). Consecutive
 /// pairs rotate for the norm form, half-split pairs for the half form.
-#[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
+// WHY: arena, region, kind, shape, cells, form, dim, table and handle arrive
+// as the dispatcher's explicit slots, as in every row operation here.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::too_many_lines,
+    clippy::too_many_arguments
+)]
 fn row_rope(
     arena: *const Arena,
     alloc: RegionAllocator,
@@ -2718,8 +2724,11 @@ fn row_rope(
 
 /// Sum one axis of a rank-two floating tensor, retaining the result element
 /// kind, in the bridge's accumulation order.
+// WHY: arena, region, kind, shape, cells, axis, result code and handle arrive
+// as the dispatcher's explicit slots, as in every row operation here.
 #[allow(clippy::cast_precision_loss)]
 #[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 fn row_sum_axis(
     arena: *const Arena,
     alloc: RegionAllocator,
@@ -2847,7 +2856,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
             );
         }
         9 => return row_sum_axis(arena, alloc, kind, &shape, &cells, axis, beta, handle),
-        0 | 1 | 2 | 3 | 4 => {}
+        0..=4 => {}
         _ => exit_trap("tensor row operation code", TrapKind::ProgramLogic),
     }
     if shape.is_empty() || shape.iter().any(|extent| *extent <= 0) {
