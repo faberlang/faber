@@ -910,6 +910,173 @@ fn dense_float_method(
     Some(tensor_handle(state, &Rc::new(RefCell::new(tensor))))
 }
 
+/// The interpreter's batched matmul rules, shared by the boxed and dense paths so every
+/// shape and batch trap stays identical: a rank-two-to-four receiver, an argument whose
+/// batch axes are a receiver prefix (a vector only beside rank two), and agreeing
+/// contracted extents.
+struct MatmulPlan {
+    vector_rhs: bool,
+    rows: i64,
+    inner: i64,
+    columns: i64,
+    matrices: i64,
+    trailing_repeat: i64,
+}
+
+fn matmul_plan(arena: &Arena, l_shape: &[i64], r_shape: &[i64]) -> MatmulPlan {
+    if !(2..=4).contains(&l_shape.len()) {
+        trap(arena, "tensor matmul requires rank-2..4 tensor receiver");
+    }
+    let vector_rhs = r_shape.len() == 1 && l_shape.len() == 2;
+    if !vector_rhs && !(2..=l_shape.len()).contains(&r_shape.len()) {
+        trap(arena, "tensor matmul requires rank-2..4 tensor argument");
+    }
+    let left_batch = &l_shape[..l_shape.len() - 2];
+    let right_batch: &[i64] = if vector_rhs {
+        &[]
+    } else {
+        &r_shape[..r_shape.len() - 2]
+    };
+    if right_batch.len() > left_batch.len() || left_batch[..right_batch.len()] != *right_batch {
+        trap(
+            arena,
+            radix_runtime_contract::tensor::ERR_MATMUL_BATCH_DIMENSION,
+        );
+    }
+    let rows = l_shape[l_shape.len() - 2];
+    let inner = l_shape[l_shape.len() - 1];
+    let inner_right = if vector_rhs {
+        r_shape[0]
+    } else {
+        r_shape[r_shape.len() - 2]
+    };
+    if inner != inner_right {
+        trap(arena, "tensor matmul inner dimension mismatch");
+    }
+    let columns = if vector_rhs {
+        1
+    } else {
+        r_shape[r_shape.len() - 1]
+    };
+    let matrices = left_batch
+        .iter()
+        .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
+        .unwrap_or_else(|| trap(arena, "tensor element count overflows"));
+    // The right's batch axes are a prefix: its matrices broadcast across
+    // the left's remaining trailing axes.
+    let trailing_repeat = left_batch[right_batch.len()..]
+        .iter()
+        .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
+        .unwrap_or_else(|| trap(arena, "tensor element count overflows"));
+    let (rows, inner, columns) = (rows.max(0), inner.max(0), columns.max(0));
+    MatmulPlan {
+        vector_rhs,
+        rows,
+        inner,
+        columns,
+        matrices,
+        trailing_repeat,
+    }
+}
+
+/// The dense-float form of [`tensor_matmul`]: read each operand's row-major float prefix
+/// directly ([`TensorValue::float_prefix`]), run the matrix and vector kernels in binary64
+/// with each cell's k ascending (`acc += a*b`, no mul_add), and store the result as typed
+/// dense storage — no boxed carriers cross the bridge. The shared batch rules
+/// ([`matmul_plan`]) keep every shape and batch trap identical to the boxed path, and the
+/// stored cells are the boxed path's bits: binary64 keeps the accumulation, binary32
+/// rounds each finished cell once through [`narrow_f64`] as [`lift_result_value`] and
+/// [`lift_result_tensor`] do together. `None` declines anything else — non-float, boxed,
+/// deferred, short backings, or unrepresentable shapes — and the caller keeps its boxed
+/// path, so every such run behaves exactly as before.
+fn dense_float_matmul(
+    arena: &Arena,
+    state: &mut BridgeState,
+    left: i64,
+    right: i64,
+    kind_code: i64,
+) -> Option<i64> {
+    let result_kind = match kind_code {
+        x if x == device::DENSE_KIND_F64 => DenseKind::F64,
+        x if x == device::DENSE_KIND_F32 => DenseKind::F32,
+        _ => return None,
+    };
+    let left_tensor = lookup_tensor(arena, state, left);
+    let right_tensor = lookup_tensor(arena, state, right);
+    let (l_shape, r_shape) = {
+        let left = left_tensor.borrow();
+        let right = right_tensor.borrow();
+        (left.shape.clone(), right.shape.clone())
+    };
+    let l_count = tensor_shape_element_count(&l_shape)?;
+    let r_count = tensor_shape_element_count(&r_shape)?;
+    let (a, b) = {
+        let left = left_tensor.borrow();
+        let right = right_tensor.borrow();
+        let a = left.float_prefix(l_count)?;
+        let b = right.float_prefix(r_count)?;
+        (a, b)
+    };
+    let MatmulPlan {
+        vector_rhs,
+        rows,
+        inner,
+        columns,
+        matrices,
+        trailing_repeat,
+    } = matmul_plan(arena, &l_shape, &r_shape);
+    let left_stride = (rows * inner) as usize;
+    let right_stride = if vector_rhs {
+        inner as usize
+    } else {
+        (inner * columns) as usize
+    };
+    let matrix_cells = (rows * columns) as usize;
+    let mut data = vec![0.0_f64; matrix_cells * matrices as usize];
+    for batch in 0..matrices {
+        let left_base = batch as usize * left_stride;
+        let rhs_batch = (batch / trailing_repeat.max(1)) as usize;
+        let right_base = rhs_batch * right_stride;
+        if right_base + right_stride > b.len() {
+            trap(arena, "tensor matmul inner dimension mismatch");
+        }
+        let out_base = batch as usize * matrix_cells;
+        if vector_rhs {
+            // The vector kernel: one accumulator per row, k ascending.
+            for i in 0..rows {
+                let mut acc = 0.0_f64;
+                for kk in 0..inner {
+                    acc += a[left_base + (i * inner + kk) as usize] * b[right_base + kk as usize];
+                }
+                data[out_base + i as usize] = acc;
+            }
+        } else {
+            // The matrix kernel: the receiver's k ascending per cell.
+            for i in 0..rows {
+                for kk in 0..inner {
+                    let factor = a[left_base + (i * inner + kk) as usize];
+                    for j in 0..columns {
+                        data[out_base + (i * columns + j) as usize] +=
+                            factor * b[right_base + (kk * columns + j) as usize];
+                    }
+                }
+            }
+        }
+    }
+    let storage = match result_kind {
+        DenseKind::F64 => DenseStorage::F64(data),
+        DenseKind::F32 => DenseStorage::F32(data.into_iter().map(narrow_f64).collect()),
+        _ => return None,
+    };
+    let mut shape = l_shape[..l_shape.len() - 2].to_vec();
+    shape.push(rows);
+    if !vector_rhs {
+        shape.push(columns);
+    }
+    let tensor = TensorValue::try_contiguous_typed(storage, shape)?;
+    Some(tensor_handle(state, &Rc::new(RefCell::new(tensor))))
+}
+
 /// Apply one floating operator to all cells after selecting it once for the whole lift.
 /// Monomorphized operators keep division out of the existing add/subtract/multiply cell loops.
 fn lift_float_values(
@@ -1347,6 +1514,10 @@ pub(super) unsafe extern "C" fn tensor_matmul(
     with_bridge(arena, move |state| {
         let overflow =
             move || -> ! { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
+        collect_if_due(arena, state, &[left, right]);
+        if let Some(handle) = dense_float_matmul(arena, state, left, right, kind_code) {
+            return handle;
+        }
         let left_tensor = lookup_tensor(arena, state, left);
         let right_tensor = lookup_tensor(arena, state, right);
         let (l_shape, r_shape, l_values, r_values) = {
@@ -1362,54 +1533,14 @@ pub(super) unsafe extern "C" fn tensor_matmul(
             };
             (left.shape.clone(), right.shape.clone(), l_values, r_values)
         };
-        // The interpreter's batched rules: a rank-two-to-four receiver, an
-        // argument whose batch axes are a receiver prefix (a vector only beside
-        // rank two), and agreeing contracted extents.
-        if !(2..=4).contains(&l_shape.len()) {
-            trap(arena, "tensor matmul requires rank-2..4 tensor receiver");
-        }
-        let vector_rhs = r_shape.len() == 1 && l_shape.len() == 2;
-        if !vector_rhs && !(2..=l_shape.len()).contains(&r_shape.len()) {
-            trap(arena, "tensor matmul requires rank-2..4 tensor argument");
-        }
-        let left_batch = &l_shape[..l_shape.len() - 2];
-        let right_batch: &[i64] = if vector_rhs {
-            &[]
-        } else {
-            &r_shape[..r_shape.len() - 2]
-        };
-        if right_batch.len() > left_batch.len() || left_batch[..right_batch.len()] != *right_batch {
-            trap(
-                arena,
-                radix_runtime_contract::tensor::ERR_MATMUL_BATCH_DIMENSION,
-            );
-        }
-        let rows = l_shape[l_shape.len() - 2];
-        let inner = l_shape[l_shape.len() - 1];
-        let inner_right = if vector_rhs {
-            r_shape[0]
-        } else {
-            r_shape[r_shape.len() - 2]
-        };
-        if inner != inner_right {
-            trap(arena, "tensor matmul inner dimension mismatch");
-        }
-        let columns = if vector_rhs {
-            1
-        } else {
-            r_shape[r_shape.len() - 1]
-        };
-        let matrices = left_batch
-            .iter()
-            .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
-            .unwrap_or_else(|| trap(arena, "tensor element count overflows"));
-        // The right's batch axes are a prefix: its matrices broadcast across
-        // the left's remaining trailing axes.
-        let trailing_repeat = left_batch[right_batch.len()..]
-            .iter()
-            .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
-            .unwrap_or_else(|| trap(arena, "tensor element count overflows"));
-        let (rows, inner, columns) = (rows.max(0), inner.max(0), columns.max(0));
+        let MatmulPlan {
+            vector_rhs,
+            rows,
+            inner,
+            columns,
+            matrices,
+            trailing_repeat,
+        } = matmul_plan(arena, &l_shape, &r_shape);
         let matrix_cells = (rows * columns) as usize;
         let data: Vec<Value> = if matches!(kind, DenseKind::F32 | DenseKind::F64)
             || l_values
@@ -1562,8 +1693,7 @@ pub(super) unsafe extern "C" fn tensor_matmul(
             }
             out
         };
-        collect_if_due(arena, state, &[left, right]);
-        let mut shape = left_batch.to_vec();
+        let mut shape = l_shape[..l_shape.len() - 2].to_vec();
         if vector_rhs {
             shape.push(rows);
         } else {

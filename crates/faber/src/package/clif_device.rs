@@ -2323,6 +2323,10 @@ mod edge_test;
 #[path = "clif_device_narrow_test.rs"]
 mod narrow_test;
 
+#[cfg(test)]
+#[path = "clif_device_matmul_test.rs"]
+mod matmul_test;
+
 #[cfg(all(feature = "interpreter", test))]
 #[path = "clif_device_test.rs"]
 mod tests;
