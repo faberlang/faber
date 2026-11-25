@@ -8,10 +8,10 @@
 use std::rc::Rc;
 
 use super::{
-    FloatCC, InstBuilder, IntCC, KernelLowerer, MirBinOp, MirCollectionOp, MirIntrinsic,
-    MirMathFunction, MirOperand, MirPlace, MirPlaceBase, MirRuntimeCall, MirStatementKind, MirType,
-    Scalar, SemanticType, SlotKey, TensorBinding, Value, carrier_of, cell_carrier,
-    intrinsic_variant_name, owned_binding, rounds_f32, types,
+    FloatCC, GatherSite, InstBuilder, IntCC, KernelLowerer, MirBinOp, MirCollectionOp,
+    MirIntrinsic, MirMathFunction, MirOperand, MirPlace, MirPlaceBase, MirRuntimeCall,
+    MirStatementKind, MirType, Scalar, SemanticType, SlotKey, TensorBinding, Value, carrier_of,
+    cell_carrier, intrinsic_variant_name, owned_binding, rounds_f32, types,
 };
 
 pub(super) enum TensorExpression {
@@ -421,6 +421,14 @@ impl KernelLowerer<'_, '_> {
                 let token = self.builder.ins().udiv(index, cols);
                 let col = self.builder.ins().urem(index, cols);
                 let (id, _) = self.load_tensor_cell(ids, token);
+                let site = GatherSite {
+                    ids: ids.binding,
+                    rows: table.extent_args[0],
+                    id_codec: ids.codec,
+                };
+                if !self.gather_sites.contains(&site) {
+                    self.gather_sites.push(site);
+                }
                 // A negative id reads as a huge unsigned one: out of range like any other.
                 // The host stops the program with the named gather error rather than
                 // reading a substitute row.

@@ -52,7 +52,7 @@ mod scan_lower;
 mod tensor_lower;
 
 use super::abi::{self, PackedArgRepr};
-use super::{BindingFact, CellCodec, LaneKernelJit, LaneKernelRequest, ParamSeed};
+use super::{BindingFact, CellCodec, GatherSite, LaneKernelJit, LaneKernelRequest, ParamSeed};
 
 /// The compiled entry's declared name inside its module.
 const ENTRY_NAME: &str = "faber_clif_lane_chunk";
@@ -423,6 +423,7 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
     let libm = declare_libm(&mut module, &mut ctx.func)?;
     let grouped = declare_grouped(&mut module, &mut ctx.func, pointer)?;
     let mut fb_ctx = FunctionBuilderContext::new();
+    let gather_sites;
     {
         let builder = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
         let mut lowerer = KernelLowerer::new(
@@ -439,6 +440,7 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
             },
         )?;
         lowerer.emit()?;
+        gather_sites = lowerer.gather_sites.clone();
         lowerer.builder.seal_all_blocks();
         let config = module.isa().frontend_config();
         lowerer.builder.finalize(config);
@@ -456,6 +458,7 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
     Ok(LaneKernelJit {
         image: super::SyncFrozenImage(Box::new(module)),
         entry,
+        gather: gather_sites,
     })
 }
 
@@ -687,6 +690,9 @@ struct KernelLowerer<'a, 'f> {
     takes_args: bool,
     /// Set when this function emitted any guard that can fault.
     faults_possible: bool,
+    /// The body's gather sites, in lowering order: where a gather-bounds fault
+    /// reads the id and row extent it names.
+    gather_sites: Vec<GatherSite>,
     /// Scaffolding blocks.
     loop_head: Block,
     lane_next: Block,
@@ -878,6 +884,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             output,
             takes_args,
             faults_possible: false,
+            gather_sites: Vec::new(),
             lane,
             fault_detail,
             lane_end_param: None,

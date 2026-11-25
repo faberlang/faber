@@ -123,6 +123,18 @@ pub enum BindingFact {
     Opaque,
 }
 
+/// Where one gather site keeps the bindings a gather-bounds fault names: the
+/// ids vector and the table's leading-axis extent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GatherSite {
+    /// The launch binding of the gather's ids vector.
+    pub ids: usize,
+    /// The launch binding of the table's leading-axis (row) extent scalar.
+    pub rows: usize,
+    /// The cell codec of one id.
+    pub id_codec: CellCodec,
+}
+
 /// How one MIR parameter of the kernel body is fed, in parameter order.
 #[derive(Clone, Debug)]
 pub enum ParamSeed {
@@ -175,6 +187,9 @@ pub struct LaneKernelJit {
     image: SyncFrozenImage,
     /// The finalized chunk entry inside `image`.
     entry: ChunkEntry,
+    /// The body's gather sites, in lowering order, so a gather-bounds fault can
+    /// name the id and row extent.
+    gather: Vec<GatherSite>,
 }
 
 /// The finalized JIT image, shareable across worker threads.
@@ -209,7 +224,14 @@ impl LaneKernelJit {
         Self {
             image: SyncFrozenImage(Box::new(module)),
             entry,
+            gather: Vec::new(),
         }
+    }
+
+    /// The body's gather sites, in lowering order.
+    #[must_use]
+    pub fn gather_sites(&self) -> &[GatherSite] {
+        &self.gather
     }
 
     /// The compiled chunk entry. Calling it is subject to the native-boundary
