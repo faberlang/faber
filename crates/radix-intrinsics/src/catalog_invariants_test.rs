@@ -46,6 +46,8 @@ fn macro_rows_keep_default_policy_unless_named() {
         // need: the list trims report on `⇥`, so they deviate from
         // the `intrinsic!` default policy exactly as the `at` read does.
         (IntrinsicReceiver::Lista, "prima", 1),
+        (IntrinsicReceiver::Lista, "ultima", 1),
+        (IntrinsicReceiver::Lista, "omissa", 1),
         (IntrinsicReceiver::Lista, "sectio", 2),
         (IntrinsicReceiver::Tabula, "apud", 1),
         (IntrinsicReceiver::Textus, "apud", 1),

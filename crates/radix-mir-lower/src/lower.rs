@@ -660,6 +660,8 @@ pub fn lower_analyzed_unit(
         at_out_of_range: interner.intern("at: index out of range or key missing"),
         slice_out_of_range: interner.intern("slice_out_of_range § § §"),
         take_out_of_range: interner.intern("take_out_of_range § §"),
+        take_last_out_of_range: interner.intern("take_last_out_of_range § §"),
+        drop_out_of_range: interner.intern("drop_out_of_range § §"),
         ranged_push_past_maximum: interner.intern("list length range: push past the maximum"),
         ranged_remove_below_minimum: interner.intern("list length range: removal below the minimum"),
         bounded_push_past_capacity: interner
@@ -1599,6 +1601,10 @@ struct DiagnosticSymbols {
     /// The list `take` trim's (la `prima`) fault payload template: the fault kind plus count and
     /// list length as data.
     take_out_of_range: Symbol,
+    /// The list `take_last` trim's (la `ultima`) fault payload template.
+    take_last_out_of_range: Symbol,
+    /// The list `drop` trim's (la `omissa`) fault payload template.
+    drop_out_of_range: Symbol,
     /// A push past the maximum of a list length range.
     ranged_push_past_maximum: Symbol,
     /// A removal below the minimum of a list length range.
@@ -2688,6 +2694,10 @@ pub struct FunctionBuilderContext<'a> {
     diagnostic_slice_out_of_range: Symbol,
     /// The list `take` fault payload template.
     diagnostic_take_out_of_range: Symbol,
+    /// The list `take_last` fault payload template.
+    diagnostic_take_last_out_of_range: Symbol,
+    /// The list `drop` fault payload template.
+    diagnostic_drop_out_of_range: Symbol,
     diagnostic_ranged_push_past_maximum: Symbol,
     diagnostic_ranged_remove_below_minimum: Symbol,
     diagnostic_bounded_push_past_capacity: Symbol,
@@ -2807,6 +2817,8 @@ impl<'a> FunctionBuilderContext<'a> {
             diagnostic_at_out_of_range: Symbol(0),
             diagnostic_slice_out_of_range: Symbol(0),
             diagnostic_take_out_of_range: Symbol(0),
+            diagnostic_take_last_out_of_range: Symbol(0),
+            diagnostic_drop_out_of_range: Symbol(0),
             diagnostic_ranged_push_past_maximum: Symbol(0),
             diagnostic_ranged_remove_below_minimum: Symbol(0),
             diagnostic_bounded_push_past_capacity: Symbol(0),

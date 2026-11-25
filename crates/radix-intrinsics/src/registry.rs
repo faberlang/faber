@@ -579,7 +579,12 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         MapperArray,
         HigherOrderMap
     ),
-    intrinsic!(Lista, "omissa", 1, &[IntrinsicParamKind::NumerusIndex], ArrayInner, collection DropFirst),
+    // The 2026-11-25 ruling reports a negative or past-the-end count on `⇥`, not a
+    // silent clamp; the row also serves byte lists, which share the Lista family.
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(Lista, "omissa", 1, &[IntrinsicParamKind::NumerusIndex], ArrayInner, collection DropFirst)
+    },
     intrinsic!(
         Lista,
         "omnia",
@@ -644,7 +649,12 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         )
     },
     intrinsic!(Lista, "summa", 0, &[], NumericSum, collection Sum),
-    intrinsic!(Lista, "ultima", 1, &[IntrinsicParamKind::NumerusIndex], ArrayInner, collection TakeLast),
+    // The 2026-11-25 ruling reports a negative or past-the-end count on `⇥`, not a
+    // silent clamp; the row also serves byte lists, which share the Lista family.
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(Lista, "ultima", 1, &[IntrinsicParamKind::NumerusIndex], ArrayInner, collection TakeLast)
+    },
     intrinsic!(Lista, "ultimus", 0, &[], OptionInner, collection Last),
     intrinsic!(Lista, "vacua", 0, &[], Bool, collection IsEmpty),
     // tabula

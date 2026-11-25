@@ -664,6 +664,8 @@ impl FunctionBuilder<'_> {
             diagnostic_at_out_of_range: context.diagnostic_at_out_of_range,
             diagnostic_slice_out_of_range: context.diagnostic_slice_out_of_range,
             diagnostic_take_out_of_range: context.diagnostic_take_out_of_range,
+            diagnostic_take_last_out_of_range: context.diagnostic_take_last_out_of_range,
+            diagnostic_drop_out_of_range: context.diagnostic_drop_out_of_range,
             diagnostic_ranged_push_past_maximum: context.diagnostic_ranged_push_past_maximum,
             diagnostic_ranged_remove_below_minimum: context.diagnostic_ranged_remove_below_minimum,
             diagnostic_bounded_push_past_capacity: context.diagnostic_bounded_push_past_capacity,

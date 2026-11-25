@@ -578,6 +578,16 @@ impl FunctionBuilder<'_> {
         })
     }
 
+    /// Recognize a byte-list receiver (`octeti`, `list<b8>`) after payload normalization.
+    pub(super) fn is_byte_list_receiver(&self, receiver: &HirExpression) -> bool {
+        receiver.ty.is_some_and(|ty| {
+            matches!(
+                self.types.get(self.method_receiver_payload_id(ty)),
+                Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. }
+            )
+        })
+    }
+
     /// Call a strict axis-zero slice helper through ordinary failable-call routing.
     ///
     /// `params` contains receiver, start, end, and optional step types. The helper
@@ -700,10 +710,10 @@ impl FunctionBuilder<'_> {
 
     /// Cache a strict slice/prefix helper while preserving the bare intrinsic's trimming behavior.
     ///
-    /// `Slice` requires receiver/start/end types and checks `0 <= start <= end <= len`; `Take`
-    /// requires receiver/count and checks `0 <= count <= len`. Empty windows at legal positions
-    /// succeed. Failure returns a formatted fault kind plus bounds/length; the collection op runs
-    /// only on success. Equal keys reuse the first span.
+    /// `Slice` requires receiver/start/end types and checks `0 <= start <= end <= len`; `Take`,
+    /// `TakeLast` and `DropFirst` require receiver/count and check `0 <= count <= len`. Empty
+    /// windows at legal positions succeed. Failure returns a formatted fault kind plus
+    /// bounds/length; the collection op runs only on success. Equal keys reuse the first span.
     ///
     /// # Panics
     /// Panics if parameter types omit the receiver or bounds required by the selected operation.
@@ -767,7 +777,11 @@ impl FunctionBuilder<'_> {
             span,
         );
         let zero = MirOperand::Constant(MirConstant::Int(0));
-        let checks = if op == MirCollectionOp::Take {
+        let count_window = matches!(
+            op,
+            MirCollectionOp::Take | MirCollectionOp::TakeLast | MirCollectionOp::DropFirst
+        );
+        let checks = if count_window {
             vec![
                 (bounds[0].clone(), MirBinOp::Lt, zero),
                 (bounds[0].clone(), MirBinOp::Gt, length.clone()),
@@ -802,6 +816,10 @@ impl FunctionBuilder<'_> {
         nested.switch_to(fail);
         let template = if op == MirCollectionOp::Take {
             nested.context.diagnostic_take_out_of_range
+        } else if op == MirCollectionOp::TakeLast {
+            nested.context.diagnostic_take_last_out_of_range
+        } else if op == MirCollectionOp::DropFirst {
+            nested.context.diagnostic_drop_out_of_range
         } else {
             nested.context.diagnostic_slice_out_of_range
         };

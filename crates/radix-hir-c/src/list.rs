@@ -720,6 +720,7 @@ impl Emitter<'_> {
         elem: Elem,
         first: &HirExpression,
         second: Option<&HirExpression>,
+        op: MirCollectionOp,
     ) -> Result<Operand, CodegenError> {
         let lo = self.expr(first)?;
         if !matches!(lo.value, Value::Int | Value::Exact) {
@@ -771,10 +772,14 @@ impl Emitter<'_> {
             Some(_) => format!("!({start} >= 0 && {start} <= {end} && {end} <= {len})"),
             None => format!("!({start} >= 0 && {start} <= {len})"),
         };
-        let opening = self.text_literal(if hi.is_some() {
+        let opening = self.text_literal(if op == MirCollectionOp::Slice {
             "slice_out_of_range "
-        } else {
+        } else if op == MirCollectionOp::Take {
             "take_out_of_range "
+        } else if op == MirCollectionOp::TakeLast {
+            "take_last_out_of_range "
+        } else {
+            "drop_out_of_range "
         })?;
         let space = self.text_literal(" ")?;
         let mut pieces = vec![opening, format!("faber_int_text(faber_a, {start})")];
@@ -790,9 +795,14 @@ impl Emitter<'_> {
             pieces.join(", ")
         );
         let route = self.fault_route(&payload);
-        let read = match hi.as_deref() {
-            Some(_) => format!("faber_list_{suffix}_slice(faber_a, {list}, {start}, {end})"),
-            None => format!("faber_list_{suffix}_slice(faber_a, {list}, 0, {start})"),
+        let read = if op == MirCollectionOp::Slice {
+            format!("faber_list_{suffix}_slice(faber_a, {list}, {start}, {end})")
+        } else if op == MirCollectionOp::Take {
+            format!("faber_list_{suffix}_slice(faber_a, {list}, 0, {start})")
+        } else if op == MirCollectionOp::TakeLast {
+            format!("faber_list_{suffix}_slice(faber_a, {list}, {len} - {start}, {len})")
+        } else {
+            format!("faber_list_{suffix}_slice(faber_a, {list}, {start}, {len})")
         };
         let text = format!(
             "(__extension__ ({{ {prelude}int64_t {start} = (int64_t)({}); \
@@ -928,10 +938,26 @@ impl Emitter<'_> {
             return self.list_at_read(list, elem, &args[0].expr);
         }
         if entry.failable && entry.faber_name == "sectio" && args.len() == 2 {
-            return self.checked_list_window(list, elem, &args[0].expr, Some(&args[1].expr));
+            return self.checked_list_window(
+                list,
+                elem,
+                &args[0].expr,
+                Some(&args[1].expr),
+                MirCollectionOp::Slice,
+            );
         }
-        if entry.failable && entry.faber_name == "prima" && args.len() == 1 {
-            return self.checked_list_window(list, elem, &args[0].expr, None);
+        if entry.failable
+            && matches!(entry.faber_name, "prima" | "ultima" | "omissa")
+            && args.len() == 1
+        {
+            let op = if entry.faber_name == "prima" {
+                MirCollectionOp::Take
+            } else if entry.faber_name == "ultima" {
+                MirCollectionOp::TakeLast
+            } else {
+                MirCollectionOp::DropFirst
+            };
+            return self.checked_list_window(list, elem, &args[0].expr, None, op);
         }
         match entry.mir_kind {
             IntrinsicMirKind::HigherOrderSortBy if entry.faber_name == "ordina" => {

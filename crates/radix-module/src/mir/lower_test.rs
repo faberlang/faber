@@ -2564,6 +2564,27 @@ incipit {
 }
 
 #[test]
+fn lowers_byte_list_count_windows_through_the_checked_helper() {
+    let dump = dump_source(
+        r"
+incipit {
+    sit _ octeti ← |01 02 03|
+    sit _ ultimaduo ← octeti.ultima(2)
+    sit _ omissaduo ← octeti.omissa(1)
+    nota ultimaduo, omissaduo
+}
+",
+    );
+
+    assert!(dump.contains("try_call f1"));
+    assert!(dump.contains("try_call f2"));
+    assert!(dump.contains("runtime collection take_last"));
+    assert!(dump.contains("runtime collection drop_first"));
+    assert!(dump.contains("return_error"));
+    assert!(!dump.contains("method call before runtime/provider MIR lowering"));
+}
+
+#[test]
 fn lowers_tensor_length_to_collection_length() {
     let dump = dump_source(
         r"

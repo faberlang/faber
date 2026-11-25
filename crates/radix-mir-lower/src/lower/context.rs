@@ -471,6 +471,8 @@ impl<'a> LoweringContextMaps<'a> {
             diagnostic_at_out_of_range: diagnostics.at_out_of_range,
             diagnostic_slice_out_of_range: diagnostics.slice_out_of_range,
             diagnostic_take_out_of_range: diagnostics.take_out_of_range,
+            diagnostic_take_last_out_of_range: diagnostics.take_last_out_of_range,
+            diagnostic_drop_out_of_range: diagnostics.drop_out_of_range,
             diagnostic_ranged_push_past_maximum: diagnostics.ranged_push_past_maximum,
             diagnostic_ranged_remove_below_minimum: diagnostics.ranged_remove_below_minimum,
             diagnostic_bounded_push_past_capacity: diagnostics.bounded_push_past_capacity,

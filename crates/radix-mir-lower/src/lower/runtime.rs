@@ -780,11 +780,17 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
-        if op == MirCollectionOp::Take
-            && method_name == "prima"
-            && args.len() == 1
+        if matches!(
+            op,
+            MirCollectionOp::Take | MirCollectionOp::TakeLast | MirCollectionOp::DropFirst
+        ) && matches!(
+            (op, method_name.as_str()),
+            (MirCollectionOp::Take, "prima")
+                | (MirCollectionOp::TakeLast, "ultima")
+                | (MirCollectionOp::DropFirst, "omissa")
+        ) && args.len() == 1
             && self.device_role.is_none()
-            && self.is_lista_receiver(receiver)
+            && (self.is_lista_receiver(receiver) || self.is_byte_list_receiver(receiver))
             && let (Some(count_ty), Some(receiver_ty)) =
                 (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
         {
