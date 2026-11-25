@@ -3968,6 +3968,12 @@ impl BodyFacts<'_> {
         value: AbstractRange,
     ) -> (AbstractRange, bool) {
         if is_numeric_container(slot, self.types) {
+            // A container store still lands each element in the element slot.
+            // Check that element so a wider source container narrowed at a
+            // conversion keeps its run-time store guard.
+            if let Some(element) = tensor_element(slot, self.types) {
+                self.check_store_status(span, element, value.clone());
+            }
             return (value, true);
         }
         let Some((width, slot_range, is_wrapping, is_saturating)) = integer_slot(slot, self.types)

@@ -345,7 +345,7 @@ fn a_term_with_a_helper_call_and_a_branch_lowers_to_its_own_function() {
     // parameters; composition inlined `clampabs` into it, so it holds the
     // branch and the early-return join itself, and returns the term value.
     let term = function_lines(&dump, "f2");
-    assert!(term[0].starts_with("function f2 -> ty#25"), "{}", term[0]);
+    assert!(term[0].starts_with("function f2 -> ty#29"), "{}", term[0]);
     assert!(
         term.iter().any(|line| line.contains("branch")),
         "the helper's branch is in the term:\n{dump}"
@@ -366,8 +366,8 @@ fn a_returned_reduction_with_an_explicit_annotation_lowers_to_the_grid_node() {
     let source = r"
 @ kernel
 @ public
-fn k(tensor<f32, [_]> state) → i32 {
-    return (reduce via argmax from state at [i] thread lane let s { return s } coalesce (-1)) ↦ i32
+fn k(tensor<f32, [_]> state) → int {
+    return (reduce via argmax from state at [i] thread lane let s { return s } coalesce (-1)) ↦ int
 }
 main {}
 ";

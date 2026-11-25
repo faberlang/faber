@@ -2426,6 +2426,53 @@ main {}
 }
 
 #[test]
+fn reduction_coordinate_kernels_are_admitted_on_wgsl_without_wide_intermediates() {
+    // A reduction coordinate and a count result are `int`; a literal extent
+    // proves their range fits the 32-bit envelope, so the coordinate list
+    // needs no carried wide intermediate on a 32-bit target.
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn peak(tensor<f32, [32]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from src at [i] thread lane let v { return v }
+}
+
+@ kernel
+@ public
+fn tally(tensor<f32, [32]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via count from src at [i] thread lane let v { return v ≻ 0.0 }
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    for kernel in ["peak", "tally"] {
+        let requirement = fixture
+            .kernel_requirements
+            .kernels
+            .iter()
+            .find(|requirement| requirement.name == kernel)
+            .unwrap_or_else(|| panic!("missing kernel requirement row for {kernel}"));
+        assert!(
+            requirement.carried_intermediates.is_empty(),
+            "{kernel}: the int coordinate list needs no carried wide intermediate: {:?}",
+            requirement.carried_intermediates
+        );
+        let row = target_row(&fixture, kernel, Target::MirWgsl);
+        assert!(row.admitted, "{kernel}: {:?}", row.failures);
+        assert!(
+            !row.failures.iter().any(|failure| matches!(
+                failure,
+                KernelRequirementFailure::UnsupportedIntegerWidth { .. }
+            )),
+            "{kernel}: no wide intermediate is refused: {:?}",
+            row.failures
+        );
+    }
+}
+
+#[test]
 fn stepped_size_generic_ranges_keep_lane_and_extent_bounds() {
     let fixture = analyze_en(
         r"

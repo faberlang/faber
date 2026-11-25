@@ -8,8 +8,8 @@
 //!
 //! Inputs are resolved HIR plus the same analysis's type arena, interner, resolver, function
 //! roles, constant values, and lexical/range state. Lowering supplies a body and element binder
-//! together, or neither. Coordinate and lane bindings use `i32` in a kernel and `numerus` on
-//! the host; a grouped reduction needs an expected tensor bucket shape with known rank, while
+//! together, or neither. Coordinate and lane bindings use the program's `int` in a kernel and
+//! on the host; a grouped reduction needs an expected tensor bucket shape with known rank, while
 //! extents may be runtime values. Axis sum/mean probes also need synthetic coordinate spellings
 //! interned by `numeric_twin.rs`.
 //!
@@ -972,14 +972,11 @@ pub(super) fn check_reduction_expr(
         }
     }
     checker.push_scope();
-    // Coordinates are `i32` inside a kernel (the device index width) and
-    // `numerus` on the host; the list type is interned here because lowering
-    // reads it from the read-only type table.
-    let integer = if checker.current_nucleum_entry {
-        checker.width_type(radix_types::NumericWidth::I32)
-    } else {
-        checker.number_type()
-    };
+    // Reduction coordinates keep the program's `int`, as kernel iteration
+    // coordinates do; the device launch proof carries them in 32 bits. The
+    // list type is interned here because lowering reads it from the read-only
+    // type table.
+    let integer = checker.number_type();
     checker.types.array(integer);
     for (id, _) in coordinates {
         checker.insert_binding(*id, integer);
@@ -1293,10 +1290,7 @@ fn check_range_reduction_expr(
     }
     let result = match op {
         HirReductionOp::All | HirReductionOp::Any => boolean,
-        // A count is a coordinate-width integer, as for a tensor source.
-        HirReductionOp::Count if checker.current_nucleum_entry => {
-            checker.width_type(radix_types::NumericWidth::I32)
-        }
+        // A count is the program's `int`, as for a tensor source.
         HirReductionOp::Count => checker.number_type(),
         HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
         _ => term_ty,
