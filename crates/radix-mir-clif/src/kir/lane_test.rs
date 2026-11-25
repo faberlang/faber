@@ -794,6 +794,36 @@ fn a_gather_bounds_fault_takes_the_fatal_gather_status_at_its_lane() {
     assert_eq!(got.status, [abi::STATUS_FATAL, 2, abi::FATAL_GATHER_BOUNDS]);
 }
 
+#[test]
+fn a_gather_bounds_fault_at_lane_zero_is_not_read_as_no_fault() {
+    let mut k = KernelBuilder::new("gather_bounds_lane_zero");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::I32, Access::Read);
+    let out = k.buffer("out", ScalarType::I32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let v = k.bind(x.load(i.clone()));
+    k.if_then(lt(v.clone(), lit_i32(0)), |k| {
+        k.fault(radix_kir::FAULT_FATAL_GATHER_BOUNDS, None)
+    });
+    k.store(out.at(i), mul(v, lit_i32(10)));
+    let program = one_stage(k.finish(), grid(8));
+    let memory = Memory::new()
+        .with_buffer("x", Buffer::from_i32(&[-1, 2, 3, 4, 5, 6, 7, 8]))
+        .with_buffer("out", Buffer::from_i32(&[0; 8]));
+    let (_, execution) = oracle(&program, &memory);
+    let report = execution.fault.expect("the oracle faults");
+    assert_eq!(report.lane, 0);
+    assert_eq!(
+        report.kind,
+        radix_kir_oracle::FaultKind::Explicit {
+            code: radix_kir::FAULT_FATAL_GATHER_BOUNDS,
+            detail: None,
+        }
+    );
+    let got = native(&program, &memory, &whole(&program));
+    assert_eq!(got.status, [abi::STATUS_FATAL, 0, abi::FATAL_GATHER_BOUNDS]);
+}
+
 // ---- control flow, wide access and the window ----------------------------------
 
 #[test]
