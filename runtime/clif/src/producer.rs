@@ -78,6 +78,10 @@ struct ProducerSide {
     resume: Receiver<()>,
     /// Where each yield and the terminal outcome are delivered.
     deliver: SyncSender<Outcome>,
+    /// Explicit error payload recorded by [`__faber_clif_v1_producer_fail`],
+    /// taking precedence over the body's `i64` return code so `0` payloads
+    /// are distinguishable from normal completion.
+    error: Option<i64>,
 }
 
 thread_local! {
@@ -261,7 +265,13 @@ pub(crate) fn reset_producers() {
 /// Run one producer body on its own thread: park before the first effect,
 /// run the body only on a resume, then deliver the terminal outcome.
 fn run_body(body: ProducerFn, env: SendPtr, resume: Receiver<()>, deliver: SyncSender<Outcome>) {
-    SIDE.with(|cell| *cell.borrow_mut() = Some(ProducerSide { resume, deliver }));
+    SIDE.with(|cell| {
+        *cell.borrow_mut() = Some(ProducerSide {
+            resume,
+            deliver,
+            error: None,
+        });
+    });
     // EDGE: abandoned before the first resume — exit without running the
     // body at all, exactly as an unread lazy stream is never forced.
     if SIDE.with_borrow(|side| {
@@ -277,7 +287,11 @@ fn run_body(body: ProducerFn, env: SendPtr, resume: Receiver<()>, deliver: SyncS
     if let Some(side) = side {
         // A send error here means the consumer finished without reading the
         // outcome: the body's effects are already done, so exit quietly.
-        let _ = side.deliver.send(outcome_of(code));
+        let outcome = match side.error {
+            Some(payload) => Outcome::Error(payload),
+            None => outcome_of(code),
+        };
+        let _ = side.deliver.send(outcome);
     }
 }
 
@@ -443,6 +457,18 @@ fn park_forever() -> ! {
     loop {
         park();
     }
+}
+
+/// Record an explicit error payload for the current producer before its body
+/// returns, so zero-bit payloads (such as `0`, `false`, or unit) are not
+/// confused with normal completion.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_producer_fail(_arena: *const super::Arena, payload: i64) {
+    SIDE.with_borrow_mut(|side| {
+        if let Some(side) = side.as_mut() {
+            side.error = Some(payload);
+        }
+    });
 }
 
 /// Cancel a producer the consumer abandons and free its handle: every later

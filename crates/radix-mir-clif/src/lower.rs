@@ -933,12 +933,6 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         .functions
         .get(&function.id)
         .ok_or_else(|| Decline::new("function not declared"))?;
-    if function.is_generator && function.error_ty.is_some() {
-        return Err(crate::lower::decline_not_yet!(
-            "failable_generator_function",
-            "failable generator function"
-        ));
-    }
     let ret_rep = rep_of(state.input.types, function.return_ty)?;
     let return_rounding =
         if ret_rep == Rep::Float && rounds_f32(state.input.types, function.return_ty) {
@@ -1412,7 +1406,13 @@ impl FunctionLower<'_, '_> {
         match &terminator.kind {
             MirTerminatorKind::Return(_) if self.function_kind == FunctionKind::Generator => {
                 self.leave_function_frame()?;
-                self.builder.ins().return_(&[]);
+                if self.error_rep.is_some() {
+                    let ok = self.builder.ins().iconst(types::I8, 0);
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    self.builder.ins().return_(&[ok, zero]);
+                } else {
+                    self.builder.ins().return_(&[]);
+                }
                 Ok(())
             }
             MirTerminatorKind::Return(value) => {
@@ -1450,16 +1450,7 @@ impl FunctionLower<'_, '_> {
                 let (value, have) = self.scalar(operand)?;
                 let value = self.coerce(value, have, error_rep)?;
                 let payload = self.element_bits(value, error_rep);
-                self.write_back_pointer_params()?;
-                let mut results = vec![self.builder.ins().iconst(types::I8, 1)];
-                let ret_rep = self.ret_rep;
-                if let Some(zero) = self.zero(ret_rep) {
-                    results.push(zero);
-                }
-                results.push(payload);
-                self.leave_function_frame()?;
-                self.builder.ins().return_(&results);
-                Ok(())
+                self.error_return_bits(payload)
             }
             MirTerminatorKind::TryCall {
                 destination,

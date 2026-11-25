@@ -47,13 +47,23 @@ impl Counts {
     }
 }
 
-struct StubProducer {
-    resume: SyncSender<()>,
-    outcome: Receiver<Option<i64>>,
+enum StubOutcome {
+    Yield(i64),
+    Done,
+    Error(i64),
 }
 
-/// The producer thread's ends: where it parks for a resume, and where it delivers.
-type ProducerSide = (Receiver<()>, SyncSender<Option<i64>>);
+struct StubProducer {
+    resume: SyncSender<()>,
+    outcome: Receiver<StubOutcome>,
+}
+
+/// The producer thread's ends: where it parks for a resume, where it delivers, and any error.
+struct ProducerSide {
+    resume: Receiver<()>,
+    deliver: SyncSender<StubOutcome>,
+    error: Option<i64>,
+}
 
 thread_local! {
     static SIDE: RefCell<Option<ProducerSide>> =
@@ -113,19 +123,30 @@ unsafe extern "C" fn producer_start(_: *const c_void, body: Option<Body>, env: *
     };
     COUNTS.lock().unwrap().starts += 1;
     let (resume, resumed) = sync_channel::<()>(0);
-    let (deliver, outcome) = sync_channel::<Option<i64>>(0);
+    let (deliver, outcome) = sync_channel::<StubOutcome>(0);
     let env = SendPtr(env);
     std::thread::spawn(move || {
         let env = env;
         if resumed.recv().is_err() {
             return;
         }
-        SIDE.with(|side| *side.borrow_mut() = Some((resumed, deliver)));
+        SIDE.with(|side| {
+            *side.borrow_mut() = Some(ProducerSide {
+                resume: resumed,
+                deliver,
+                error: None,
+            });
+        });
         // SAFETY: the generated trampoline and its environment, as the runtime contract has it.
         let code = unsafe { body(env.0) };
         let side = SIDE.with(|side| side.borrow_mut().take());
-        if let Some((_, deliver)) = side {
-            let _ = deliver.send((code != 0).then_some(code));
+        if let Some(side) = side {
+            let result = match side.error {
+                Some(payload) => StubOutcome::Error(payload),
+                None if code == 0 => StubOutcome::Done,
+                None => StubOutcome::Error(code),
+            };
+            let _ = side.deliver.send(result);
         }
     });
     let mut table = PRODUCERS.lock().unwrap();
@@ -148,16 +169,20 @@ unsafe extern "C" fn producer_next(_: *const c_void, handle: i64, cell: *mut i64
         .resume
         .send(())
         .ok()
-        .and_then(|()| entry.outcome.recv().ok())
-        .flatten();
+        .and_then(|()| entry.outcome.recv().ok());
     match outcome {
-        Some(bits) => {
+        Some(StubOutcome::Yield(bits)) => {
             PRODUCERS.lock().unwrap()[index] = Some(entry);
             // SAFETY: the generated out cell is a writable i64 stack slot.
             unsafe { *cell = bits };
             1
         }
-        None => 0,
+        Some(StubOutcome::Error(bits)) => {
+            // SAFETY: the generated out cell is a writable i64 stack slot.
+            unsafe { *cell = bits };
+            -1
+        }
+        Some(StubOutcome::Done) | None => 0,
     }
 }
 
@@ -165,10 +190,10 @@ unsafe extern "C" fn producer_yield(_: *const c_void, value: i64) -> i8 {
     COUNTS.lock().unwrap().yields += 1;
     SIDE.with(|side| {
         let side = side.borrow();
-        let Some((resumed, deliver)) = side.as_ref() else {
+        let Some(side) = side.as_ref() else {
             return 0;
         };
-        if deliver.send(Some(value)).is_err() || resumed.recv().is_err() {
+        if side.deliver.send(StubOutcome::Yield(value)).is_err() || side.resume.recv().is_err() {
             // Abandoned: never run another producer effect.
             loop {
                 std::thread::park();
@@ -176,6 +201,14 @@ unsafe extern "C" fn producer_yield(_: *const c_void, value: i64) -> i8 {
         }
         1
     })
+}
+
+unsafe extern "C" fn producer_fail(_: *const c_void, payload: i64) {
+    SIDE.with(|side| {
+        if let Some(side) = side.borrow_mut().as_mut() {
+            side.error = Some(payload);
+        }
+    });
 }
 
 unsafe extern "C" fn producer_finish(_: *const c_void, handle: i64) {
@@ -742,6 +775,7 @@ fn run(program: &MirProgram, types: &TypeTable) -> (Vec<i64>, Counts) {
         (crate::abi::PRODUCER_START.name, producer_start as *const u8),
         (crate::abi::PRODUCER_NEXT.name, producer_next as *const u8),
         (crate::abi::PRODUCER_YIELD.name, producer_yield as *const u8),
+        (crate::abi::PRODUCER_FAIL.name, producer_fail as *const u8),
         (
             crate::abi::PRODUCER_FINISH.name,
             producer_finish as *const u8,
@@ -944,17 +978,112 @@ fn stepped_walk_admission_names_each_refused_shape() {
         "a cursor read outside its walk stays refused"
     );
 
-    // A failable producer is another part.
+    // An unstepped (eager) cursor stream over a failable generator stays refused.
+    let mut eager_entry = consumer(&mut types, Vec::new(), 3);
+    if let MirStatementKind::RuntimeCall { call, .. } =
+        &mut eager_entry.blocks[0].statements[0].kind
+        && let MirIntrinsic::CursorStream(stream) = &mut call.intrinsic
+    {
+        stream.stepped = false;
+    }
     let mut failable = generator(&types, false);
     failable.error_ty = Some(number);
     let program = MirProgram {
-        functions: vec![consumer(&mut types, Vec::new(), 3), failable],
+        functions: vec![eager_entry, failable],
     };
     assert!(
-        gaps(&program, &types).contains(&"stepped cursor stream of a failable producer".to_owned()),
+        gaps(&program, &types).contains(&"eager failable generator cursor".to_owned()),
         "{:?}",
         gaps(&program, &types)
     );
+}
+
+fn run_failable_looping_producer(throw_value: i64) {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+
+    // Producer: loop i from 0; if i == 2 throw <throw_value>; else print(100 + i); yield i; i += 1.
+    let mut failable = generator(&types, false);
+    failable.error_ty = Some(number);
+    failable.temps.push(temp(10, boolean));
+    let throw_block = block(
+        3,
+        Vec::new(),
+        MirTerminatorKind::ReturnError(int(throw_value)),
+    );
+    let old_body = failable.blocks.remove(1);
+    let check_block = block(
+        1,
+        vec![assign(
+            MirPlace::temp(MirTempId(10)),
+            10,
+            boolean,
+            MirValueKind::Binary {
+                op: MirBinOp::Eq,
+                lhs: place_local(0),
+                rhs: int(2),
+            },
+        )],
+        MirTerminatorKind::Branch {
+            condition: MirOperand::Temp(MirTempId(10)),
+            then_block: MirBlockId(3),
+            else_block: MirBlockId(4),
+        },
+    );
+    let mut yield_block = old_body;
+    yield_block.id = MirBlockId(4);
+    yield_block.terminator.kind = MirTerminatorKind::Goto(MirBlockId(1));
+    failable.blocks.push(check_block);
+    failable.blocks.push(throw_block);
+    failable.blocks.push(yield_block);
+
+    // Consumer: walk the failable generator, settle via TryCall into error_block which prints error.
+    let mut entry = consumer(&mut types, Vec::new(), -1);
+    entry.locals.push(local(2, number));
+    let error_place = MirPlace::local(MirLocalId(2));
+    let ok_block = MirBlockId(5);
+    let error_block = MirBlockId(6);
+    entry.blocks[4].terminator.kind = MirTerminatorKind::TryCall {
+        destination: None,
+        callee: MirCallee::Value(MirOperand::Place(MirPlace::temp(MirTempId(0)))),
+        args: Vec::new(),
+        ok_block,
+        error_place: error_place.clone(),
+        error_block,
+    };
+    entry
+        .blocks
+        .push(block(5, Vec::new(), MirTerminatorKind::Return(None)));
+    entry.blocks.push(block(
+        6,
+        vec![nota(MirOperand::Place(error_place), vacuum)],
+        MirTerminatorKind::Return(None),
+    ));
+
+    let program = MirProgram {
+        functions: vec![entry, failable],
+    };
+    let (printed, counts) = run(&program, &types);
+    assert_eq!(printed, [100, 0, 101, 1, throw_value]);
+    assert_eq!(counts.starts, 1);
+    assert_eq!(counts.nexts, 3);
+    assert_eq!(counts.yields, 2);
+    assert_eq!(counts.live_finishes, 0);
+}
+
+#[test]
+fn failable_looping_producer_yields_in_order_and_settles_thrown_error() {
+    run_failable_looping_producer(42);
+}
+
+#[test]
+fn failable_looping_producer_throwing_zero_settles_as_error_not_completion() {
+    run_failable_looping_producer(0);
 }
 
 #[test]

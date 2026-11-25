@@ -181,6 +181,8 @@ pub struct ClifCapability<'a> {
     slot_tys: Vec<(radix_mir::MirPlaceBase, MirType)>,
     /// Cursor producers whose current body is effect-free and eligible for eager materialization.
     eager_generators: FxHashSet<DefId>,
+    /// Failable generator definitions; unstepped (eager) cursor streams over these remain refused.
+    failable_generators: FxHashSet<DefId>,
     /// Dense host tensors that participate in a supported value conversion. This admits their
     /// carrier without admitting unrelated tensor construction or collection operations.
     host_tensors: FxHashSet<TypeId>,
@@ -478,6 +480,7 @@ impl<'a> ClifCapability<'a> {
             sermo_handles: FxHashSet::default(),
             slot_tys: Vec::new(),
             eager_generators: FxHashSet::default(),
+            failable_generators: FxHashSet::default(),
             host_tensors: FxHashSet::default(),
             object_runtime,
             gaps: Vec::new(),
@@ -638,6 +641,12 @@ impl<'a> ClifCapability<'a> {
                     .source
                     .filter(|source| finite_pure_generator_source(program, *source))
             })
+            .collect();
+        self.failable_generators = program
+            .functions
+            .iter()
+            .filter(|function| function.is_generator && function.error_ty.is_some())
+            .filter_map(|function| function.source)
             .collect();
         self.stepped_producers = program
             .functions
@@ -1685,12 +1694,6 @@ impl MirVisitor for ClifCapability<'_> {
         // slot only receives values, or pass none under the parameter's own type (bare
         // `optional`). Lowering holds a parameter some direct call passes none-like as an
         // optional box; only a function-value use (below) stays refused.
-        if function.is_generator && function.error_ty.is_some() {
-            self.record(gap_not_yet!(
-                "failable_generator",
-                "failable generator function"
-            ));
-        }
         if function.shader_stage.is_some() {
             self.record(Gap::Policy(self.shader_function_shape(function)));
         }
@@ -1726,33 +1729,38 @@ impl MirVisitor for ClifCapability<'_> {
         // A stepped stream is lazy in the oracle: materializing it would change what the
         // program prints and hang on an unbounded producer under `break`. A producer that
         // is not provably finite and effect-free runs as a resumable producer, one `cede`
-        // per walk step, which takes only a walk whose cursor temp nothing else reads and an
-        // infallible generator body.
+        // per walk step, which takes only a walk whose cursor temp nothing else reads.
+        // An unstepped (eager) cursor stream over a failable generator stays refused.
         if let MirStatementKind::RuntimeCall { destination, call } = &statement.kind
             && let MirIntrinsic::CursorStream(stream) = &call.intrinsic
-            && stream.stepped
-            && !self.eager_generators.contains(&stream.callee)
         {
-            let walk = destination.as_ref().is_some_and(|place| {
-                place.projections.is_empty()
-                    && matches!(place.base, radix_mir::MirPlaceBase::Temp(temp)
-                        if self.stepped_walk_temps.get(&temp) == Some(&stream.callee))
-            });
-            if walk {
-                // A callee with no body in this program resolves like an ambiguous one.
-                let refusal = self
-                    .stepped_producers
-                    .get(&stream.callee)
-                    .copied()
-                    .unwrap_or(Some("stepped cursor stream of an ambiguous producer"));
-                if let Some(reason) = refusal {
-                    self.record(gap_not_yet!("stepped_cursor_stream", reason.to_owned()));
-                }
-            } else {
+            if !stream.stepped && self.failable_generators.contains(&stream.callee) {
                 self.record(gap_not_yet!(
-                    "stepped_cursor_stream",
-                    crate::lower::STEPPED_SHAPE_GAP.to_owned()
+                    "failable_generator_cursor",
+                    "eager failable generator cursor"
                 ));
+            } else if stream.stepped && !self.eager_generators.contains(&stream.callee) {
+                let walk = destination.as_ref().is_some_and(|place| {
+                    place.projections.is_empty()
+                        && matches!(place.base, radix_mir::MirPlaceBase::Temp(temp)
+                            if self.stepped_walk_temps.get(&temp) == Some(&stream.callee))
+                });
+                if walk {
+                    // A callee with no body in this program resolves like an ambiguous one.
+                    let refusal = self
+                        .stepped_producers
+                        .get(&stream.callee)
+                        .copied()
+                        .unwrap_or(Some("stepped cursor stream of an ambiguous producer"));
+                    if let Some(reason) = refusal {
+                        self.record(gap_not_yet!("stepped_cursor_stream", reason.to_owned()));
+                    }
+                } else {
+                    self.record(gap_not_yet!(
+                        "stepped_cursor_stream",
+                        crate::lower::STEPPED_SHAPE_GAP.to_owned()
+                    ));
+                }
             }
         }
         radix_mir::visit::walk_stmt(self, statement);

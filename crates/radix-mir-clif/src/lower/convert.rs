@@ -4904,14 +4904,7 @@ impl FunctionLower<'_, '_> {
             };
             match self.error_rep {
                 Some(Rep::Text) => {
-                    let mut results = vec![self.builder.ins().iconst(types::I8, 1)];
-                    let ret_rep = self.ret_rep;
-                    if let Some(zero) = self.zero(ret_rep) {
-                        results.push(zero);
-                    }
-                    results.push(message);
-                    self.leave_function_frame()?;
-                    self.builder.ins().return_(&results);
+                    self.error_return_bits(message)?;
                 }
                 Some(Rep::Opt) => {
                     // The `ignotum` channel carries the same failure text, as an open-data value.

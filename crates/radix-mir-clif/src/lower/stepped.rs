@@ -29,10 +29,10 @@
 
 use super::{
     AbiParam, Decline, FuncId, FunctionBuilder, FunctionBuilderContext, FunctionLower, FxHashMap,
-    InstBuilder, Lowered, MemFlagsData, MirFunction, MirFunctionId, MirIntrinsic, MirOperand,
-    MirPlace, MirPlaceBase, MirProgram, MirProjection, MirStatementKind, MirTempId, MirValueKind,
-    ModuleState, Rep, StackSlotData, StackSlotKind, TrapCode, Type, Value, Variable, abi,
-    cranelift_error, rep_of, resolve, types,
+    InstBuilder, Lowered, MemFlagsData, MirBlockId, MirCallee, MirFunction, MirFunctionId,
+    MirIntrinsic, MirOperand, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirStatementKind,
+    MirTempId, MirTerminatorKind, MirValueKind, ModuleState, Rep, StackSlotData, StackSlotKind,
+    TrapCode, Type, Value, Variable, abi, cranelift_error, rep_of, resolve, types,
 };
 use radix_hir::DefId;
 use radix_mir::MirCollectionOp;
@@ -43,13 +43,15 @@ const ENV_WORD: u32 = 16;
 
 /// The `producer_next` status for a value that crossed into the out cell.
 const NEXT_VALUE: i64 = 1;
+/// The `producer_next` status for a producer that ended with an error payload in the out cell.
+const NEXT_ERROR: i64 = -1;
 
 /// Refusal of a stepped walk whose consumer shape this lowering does not take.
 pub(crate) const STEPPED_SHAPE_GAP: &str =
     "stepped cursor stream (requires lazy generator suspension)";
 
 /// Why a stepped stream over `callee` cannot run as a resumable producer, or `None` when its
-/// unique generator body is infallible.
+/// unique generator body is admitted.
 #[must_use]
 pub(crate) fn stepped_producer_refusal(
     program: &MirProgram,
@@ -64,8 +66,6 @@ pub(crate) fn stepped_producer_refusal(
     };
     if !function.is_generator {
         Some("stepped cursor stream of a non-generator")
-    } else if function.error_ty.is_some() {
-        Some("stepped cursor stream of a failable producer")
     } else {
         None
     }
@@ -99,26 +99,44 @@ pub(crate) fn stepped_walk_temps(function: &MirFunction) -> FxHashMap<MirTempId,
     }
     // Every admitted use, plus the one write, must account for every appearance of the temp.
     let mut allowed: FxHashMap<MirTempId, usize> = FxHashMap::default();
-    for statement in function.blocks.iter().flat_map(|block| &block.statements) {
-        let temp = match &statement.kind {
-            MirStatementKind::RuntimeCall { call, .. }
-                if matches!(
-                    call.intrinsic,
-                    MirIntrinsic::Collection(MirCollectionOp::Length)
-                ) =>
-            {
-                match call.args.as_slice() {
-                    [MirOperand::Place(place)] if place.projections.is_empty() => temp_base(place),
-                    _ => None,
+    for block in &function.blocks {
+        for statement in &block.statements {
+            let temp = match &statement.kind {
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(
+                        call.intrinsic,
+                        MirIntrinsic::Collection(MirCollectionOp::Length)
+                    ) =>
+                {
+                    match call.args.as_slice() {
+                        [MirOperand::Place(place)] if place.projections.is_empty() => {
+                            temp_base(place)
+                        }
+                        _ => None,
+                    }
                 }
-            }
-            MirStatementKind::Assign { value, .. } => match &value.kind {
-                MirValueKind::Operand(MirOperand::Place(place)) => element_read_temp(place),
+                MirStatementKind::Assign { value, .. } => match &value.kind {
+                    MirValueKind::Operand(MirOperand::Place(place)) => element_read_temp(place),
+                    _ => None,
+                },
                 _ => None,
-            },
-            _ => None,
-        };
-        if let Some(temp) = temp {
+            };
+            if let Some(temp) = temp {
+                *allowed.entry(temp).or_default() += 1;
+            }
+        }
+        if let MirTerminatorKind::TryCall {
+            callee: MirCallee::Value(operand),
+            args,
+            ..
+        } = &block.terminator.kind
+            && args.is_empty()
+            && let Some(temp) = match operand {
+                MirOperand::Place(place) if place.projections.is_empty() => temp_base(place),
+                MirOperand::Temp(temp) => Some(*temp),
+                _ => None,
+            }
+        {
             *allowed.entry(temp).or_default() += 1;
         }
     }
@@ -185,8 +203,14 @@ pub(super) struct SteppedCursor {
     pending: Variable,
     /// The last pulled value's payload bits.
     current: Variable,
+    /// 1 when the producer ended with an error not yet settled.
+    failed: Variable,
+    /// The error payload bits delivered by `NEXT_ERROR`.
+    error_bits: Variable,
     /// The element carrier.
     element: Rep,
+    /// The producer's declared error representation, if failable.
+    error_rep: Option<Rep>,
 }
 
 impl ModuleState<'_> {
@@ -232,6 +256,12 @@ pub(super) fn define_producer_body(
         .find(|candidate| candidate.id == generator)
         .ok_or_else(|| Decline::new("unknown producer"))?;
     let inner = state.signature_for(function)?;
+    let has_error = function.error_ty.is_some();
+    let fail_id = if has_error {
+        Some(state.runtime_id(&abi::PRODUCER_FAIL)?)
+    } else {
+        None
+    };
     let pointer = state.pointer;
     let mut signature = state.module.make_signature();
     signature.params.push(AbiParam::new(pointer));
@@ -255,7 +285,23 @@ pub(super) fn define_producer_body(
             args.push(builder.ins().load(param.value_type, flags, env, offset));
         }
         let reference = state.module.declare_func_in_func(target, builder.func);
-        builder.ins().call(reference, &args);
+        let call = builder.ins().call(reference, &args);
+        if let Some(fail_id) = fail_id {
+            let results = builder.inst_results(call);
+            let status = results[0];
+            let payload = results[1];
+            let fail_block = builder.create_block();
+            let done_block = builder.create_block();
+            builder.ins().brif(status, fail_block, &[], done_block, &[]);
+
+            builder.switch_to_block(fail_block);
+            let fail_ref = state.module.declare_func_in_func(fail_id, builder.func);
+            builder.ins().call(fail_ref, &[arena, payload]);
+            let done = builder.ins().iconst(types::I64, 0);
+            builder.ins().return_(&[done]);
+
+            builder.switch_to_block(done_block);
+        }
         let done = builder.ins().iconst(types::I64, 0);
         builder.ins().return_(&[done]);
         builder.seal_all_blocks();
@@ -291,13 +337,23 @@ impl FunctionLower<'_, '_> {
                 continue;
             }
             let element = self.stepped_element(temp)?;
+            let error_rep = self
+                .state
+                .input
+                .program
+                .functions
+                .iter()
+                .find(|candidate| candidate.source == Some(callee))
+                .and_then(|candidate| candidate.error_ty)
+                .map(|error_ty| rep_of(self.state.input.types, error_ty))
+                .transpose()?;
             let zero = self.builder.ins().iconst(types::I64, 0);
-            let variables: [Variable; 4] =
+            let variables: [Variable; 6] =
                 std::array::from_fn(|_| self.builder.declare_var(types::I64));
             for variable in variables {
                 self.builder.def_var(variable, zero);
             }
-            let [handle, pulled, pending, current] = variables;
+            let [handle, pulled, pending, current, failed, error_bits] = variables;
             self.stepped.insert(
                 temp,
                 SteppedCursor {
@@ -305,7 +361,10 @@ impl FunctionLower<'_, '_> {
                     pulled,
                     pending,
                     current,
+                    failed,
+                    error_bits,
                     element,
+                    error_rep,
                 },
             );
         }
@@ -394,8 +453,14 @@ impl FunctionLower<'_, '_> {
             })
             .collect::<Lowered<_>>()?;
         let cursor = &self.stepped[&temp];
-        let (handle, pulled, pending, current) =
-            (cursor.handle, cursor.pulled, cursor.pending, cursor.current);
+        let (handle, pulled, pending, current, failed, error_bits) = (
+            cursor.handle,
+            cursor.pulled,
+            cursor.pending,
+            cursor.current,
+            cursor.failed,
+            cursor.error_bits,
+        );
         // A unit `cede` hands nothing to the sink, so such a walk would never step.
         if cursor.element == Rep::Unit {
             return Err(crate::lower::decline_not_yet!(
@@ -458,6 +523,8 @@ impl FunctionLower<'_, '_> {
         self.builder.def_var(pulled, zero);
         self.builder.def_var(pending, zero);
         self.builder.def_var(current, zero);
+        self.builder.def_var(failed, zero);
+        self.builder.def_var(error_bits, zero);
         Ok(())
     }
 
@@ -479,12 +546,19 @@ impl FunctionLower<'_, '_> {
             return Ok(None);
         };
         let cursor = &self.stepped[&temp];
-        let (handle, pulled, pending, current) =
-            (cursor.handle, cursor.pulled, cursor.pending, cursor.current);
+        let (handle, pulled, pending, current, failed, error_bits) = (
+            cursor.handle,
+            cursor.pulled,
+            cursor.pending,
+            cursor.current,
+            cursor.failed,
+            cursor.error_bits,
+        );
 
         let pull = self.builder.create_block();
         let got = self.builder.create_block();
         let ended = self.builder.create_block();
+        let errored = self.builder.create_block();
         let join = self.builder.create_block();
         let unread = self.builder.use_var(pending);
         self.builder.ins().brif(unread, join, &[], pull, &[]);
@@ -523,10 +597,26 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().jump(join, &[]);
 
         // The runtime retired the handle on its terminal outcome; forget it so no later finish
-        // can reach a handle reissued to another producer.
+        // can reach a handle reissued to another producer. If the producer ended with an error,
+        // latch its payload for the loop's trailing settlement `TryCall`.
         self.builder.switch_to_block(ended);
         let zero = self.builder.ins().iconst(types::I64, 0);
         self.builder.def_var(handle, zero);
+        let is_error = self.builder.ins().icmp_imm_s(
+            cranelift_codegen::ir::condcodes::IntCC::Equal,
+            status,
+            NEXT_ERROR,
+        );
+        self.builder.ins().brif(is_error, errored, &[], join, &[]);
+
+        self.builder.switch_to_block(errored);
+        let err_bits = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), cell, 0);
+        let one = self.builder.ins().iconst(types::I64, 1);
+        self.builder.def_var(failed, one);
+        self.builder.def_var(error_bits, err_bits);
         self.builder.ins().jump(join, &[]);
 
         self.builder.switch_to_block(join);
@@ -554,6 +644,49 @@ impl FunctionLower<'_, '_> {
             self.call_runtime(&abi::PRODUCER_FINISH, &[live])?;
         }
         Ok(())
+    }
+
+    /// Settle a stepped cursor stream after its loop exits: if the producer ended with an error,
+    /// clear the one-shot failure flag, store the payload into `error_place`, and jump to
+    /// `error_block`; otherwise jump to `ok_block`.
+    pub(super) fn try_stepped_cursor_settle(
+        &mut self,
+        operand: &MirOperand,
+        ok_block: MirBlockId,
+        error_place: &MirPlace,
+        error_block: MirBlockId,
+    ) -> Lowered<Option<()>> {
+        let temp = match operand {
+            MirOperand::Place(place) if place.projections.is_empty() => self.stepped_temp(place),
+            MirOperand::Temp(temp) if self.stepped.contains_key(temp) => Some(*temp),
+            _ => None,
+        };
+        let Some(temp) = temp else {
+            return Ok(None);
+        };
+        let cursor = &self.stepped[&temp];
+        let (failed, error_bits, error_rep) = (cursor.failed, cursor.error_bits, cursor.error_rep);
+        let ok_target = self.block(ok_block)?;
+        let error_target = self.block(error_block)?;
+        let is_failed = self.builder.use_var(failed);
+        let failed_block = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(is_failed, failed_block, &[], ok_target, &[]);
+
+        self.builder.switch_to_block(failed_block);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.def_var(failed, zero);
+        let Some(error_rep) = error_rep else {
+            return Err(Decline::new("stepped cursor settle without error type"));
+        };
+        let bits = self.builder.use_var(error_bits);
+        let error = self.element_value(bits, error_rep);
+        let (variable, slot_rep) = self.place_slot(error_place)?;
+        let error = self.coerce(error, error_rep, slot_rep)?;
+        self.define_slot(variable, error);
+        self.builder.ins().jump(error_target, &[]);
+        Ok(Some(()))
     }
 
     /// Hand one `cede` to the generator's sink: a nonzero sink is the eager collector list, and

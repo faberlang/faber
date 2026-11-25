@@ -497,13 +497,34 @@ fn clif_jit_runs_an_importing_lone_file_like_the_runner() {
 
 #[test]
 fn clif_jit_refuses_what_clif_refuses_with_the_same_diagnostics() {
-    // A failable generator stays refused by name (its error channel has no lazy
-    // suspension); the conversation exemplar this test originally used now lowers.
-    let declined = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/reference/concept/failable-generator/failable-generator.fab")
-        .canonicalize()
-        .expect("corpus exemplar");
+    // An unstepped (eager) cursor over a failable generator stays refused by name;
+    // stepped failable-generator walks now lower.
     let dir = tempfile::tempdir().expect("scratch");
+    let declined = write(
+        dir.path(),
+        "eager_failable_cursor",
+        r#"fn gen(int n) generator → int ⇥ string {
+    for exclusive n let i {
+        if i ≡ 2 {
+            throw "two"
+        }
+        yield i
+    }
+}
+
+main {
+    do {
+        let _ items ← gen(5)
+        for from items let x {
+            print x
+        }
+    }
+    catch e {
+        print "caught §"(e)
+    }
+}
+"#,
+    );
     let built = outcome(
         faber()
             .args(["build", "--target", "clif", "--out-dir"])

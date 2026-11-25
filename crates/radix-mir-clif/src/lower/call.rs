@@ -165,6 +165,11 @@ impl ModuleState<'_> {
         }
         let rep = rep_of(self.input.types, function.return_ty)?;
         if function.is_generator {
+            if let Some(error_ty) = function.error_ty {
+                rep_of(self.input.types, error_ty)?;
+                signature.returns.push(AbiParam::new(types::I8));
+                signature.returns.push(AbiParam::new(types::I64));
+            }
             return Ok(signature);
         }
         if function.error_ty.is_some() {
@@ -924,6 +929,12 @@ impl FunctionLower<'_, '_> {
         if !target.is_generator {
             return Err(Decline::new("cursor stream of a non-generator"));
         }
+        if target.error_ty.is_some() {
+            return Err(crate::lower::decline_not_yet!(
+                "failable_generator_cursor",
+                "eager failable generator cursor"
+            ));
+        }
         let id = target.id;
         let params: Vec<Rep> = target
             .params
@@ -999,6 +1010,14 @@ impl FunctionLower<'_, '_> {
         error_place: &MirPlace,
         error_block: MirBlockId,
     ) -> Lowered<()> {
+        if let MirCallee::Value(operand) = callee
+            && args.is_empty()
+            && self
+                .try_stepped_cursor_settle(operand, ok_block, error_place, error_block)?
+                .is_some()
+        {
+            return Ok(());
+        }
         let (target, param_reps, result_rep, error_rep, abi_signature, indirect_flags) =
             match callee {
                 MirCallee::Value(operand) => self.try_indirect_target(operand)?,

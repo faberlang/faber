@@ -283,6 +283,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(sermo, __faber_clif_v1_sermo_set_opener_i64),
         sym!(sermo, __faber_clif_v1_sermo_set_opener_nil),
         sym!(sermo, __faber_clif_v1_sermo_set_opener_valor),
+        sym!(producer, __faber_clif_v1_producer_fail),
         sym!(producer, __faber_clif_v1_producer_finish),
         sym!(producer, __faber_clif_v1_producer_next),
         sym!(producer, __faber_clif_v1_producer_start),

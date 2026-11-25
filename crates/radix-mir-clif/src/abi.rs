@@ -2041,6 +2041,13 @@ pub const PRODUCER_YIELD: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(I8),
 };
+/// Record an explicit error payload on the current producer thread before returning:
+/// (payload) -> unit. Allows zero-bit error payloads to be distinguished from normal completion.
+pub const PRODUCER_FAIL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_producer_fail",
+    params: &[I64],
+    ret: None,
+};
 /// Cancel a producer the consumer abandons (an early `break`) and free its handle: (handle) ->
 /// unit. Every later [`PRODUCER_NEXT`] on the handle answers 0.
 pub const PRODUCER_FINISH: RuntimeSymbol = RuntimeSymbol {
@@ -3185,6 +3192,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PRODUCER_START,
     PRODUCER_NEXT,
     PRODUCER_YIELD,
+    PRODUCER_FAIL,
     PRODUCER_FINISH,
     // The host-tensor surface the runtime archive exports for the object
     // route (the JIT bridge serves the same names from the embedder's table).
