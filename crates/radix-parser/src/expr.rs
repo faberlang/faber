@@ -1910,8 +1910,8 @@ impl Parser {
     /// A conversion hint belongs in a `via` clause, not a type argument. Two
     /// retired spellings get a specific diagnostic pointing at the
     /// clause: the hint as a further type argument of the scalar head
-    /// (`ascii<N, Hex>`, `littera<Code>`) and the hint as a bracketed tail
-    /// after the target (`list<b8, magnitudo 16><Le>`). The wrapped numeric spelling
+    /// (`ascii<N, hex>`, `littera<code>`) and the hint as a bracketed tail
+    /// after the target (`list<b8, magnitudo 16><le>`). The wrapped numeric spelling
     /// (`int<u32, Bits>`) is rejected earlier, in type position, as a whole.
     ///
     /// WHY: only the scalar heads that ever took a hint are checked, so a
@@ -1989,7 +1989,7 @@ impl Parser {
     /// ordinary name. It is claimed only on the same line as the conversion
     /// target, so a following statement that starts with the identifier `via`
     /// stays a new statement. The clause binds tighter than the `⊥` default:
-    /// `x ↦ u32 via Hex ⊥ 0` is `(x ↦ u32 via Hex) ⊥ 0`. Whether the hint is
+    /// `x ↦ u32 via hex ⊥ 0` is `(x ↦ u32 via hex) ⊥ 0`. Whether the hint is
     /// known, and whether the target takes one, is semantic (lowering). `None`
     /// leaves the cursor unchanged; an authored `via` must have an identifier
     /// hint on that same line or it returns `conversio_via_missing_hint`.

@@ -3,7 +3,7 @@
 //! The parent dispatcher supplies an evaluated `Value`, hint symbols from the runner's interner,
 //! and an optional recovery operand from the active MIR frame. A character arrives as `Char` or
 //! as the byte carrier of an ASCII character. Ordinary integer input must name a single decimal
-//! digit; `Code` instead selects Unicode-scalar construction or extraction. Typechecking owns
+//! digit; `code` instead selects Unicode-scalar construction or extraction. Typechecking owns
 //! which source/target pairs admit that hint; these helpers do not repeat target-width checks.
 //!
 //! Successful results are `Char`, `Int` for digits, or `UInt` for code points. Text must contain
@@ -19,10 +19,10 @@ use radix_runtime_contract::trap::text as trap_text;
 impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Build one Unicode scalar from a character, single-scalar string, or integer digit.
     ///
-    /// Without `Code`, integer carriers must be in 0..=9. With `Code`, only `Int`/`UInt` carriers
+    /// Without `code`, integer carriers must be in 0..=9. With `code`, only `Int`/`UInt` carriers
     /// are accepted; their value must fit u32 and exclude surrogates and values above U+10FFFF.
     /// The caller supplies hints interned in this runner's interner; empty hints select digits.
-    /// `Char` and single-scalar strings are accepted only without `Code`: the code-point row
+    /// `Char` and single-scalar strings are accepted only without `code`: the code-point row
     /// requires an integer even when another carrier already denotes a valid character.
     /// Existing ASCII bytes are widened without another ASCII-range check.
     ///
@@ -40,7 +40,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let converted = if self.has_code_point_hint(params) {
-            // `Code` changes the interpretation of an integer, not the accepted text spelling.
+            // `code` changes the interpretation of an integer, not the accepted text spelling.
             // Checked narrowing before `from_u32` excludes negative and oversized carriers.
             integer_value(&value)
                 .and_then(|n| u32::try_from(n).ok())
@@ -61,17 +61,17 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
     }
 
-    /// Read a radix-10 digit as `Int`, or a `Code` scalar value as `UInt`.
+    /// Read a radix-10 digit as `Int`, or a `code` scalar value as `UInt`.
     ///
     /// The parent selects this row only for character sources. There is no target type argument:
-    /// typechecking must establish the permitted numeric target, including u32 for `Code`.
+    /// typechecking must establish the permitted numeric target, including u32 for `code`.
     /// The digit row uses Rust's `char::to_digit(10)`, so only ASCII `0` through `9` qualify,
     /// not every Unicode character in a decimal-digit category. Neither row applies a numeric
     /// destination policy or narrows the returned carrier.
     ///
     /// # Errors
     ///
-    /// A nondigit without `Code` evaluates recovery or returns a conversion error. The code-point
+    /// A nondigit without `code` evaluates recovery or returns a conversion error. The code-point
     /// path is infallible for a Rust `char`; recovery errors propagate on the digit path.
     pub(crate) fn convert_littera_to_numerus(
         &mut self,

@@ -1911,7 +1911,7 @@ fn division_by_zero_exits_one_with_a_named_trap() {
     );
 }
 
-/// `n ↦ ascii<N> via Hex` over a sized or an unbounded integer: the good rows print
+/// `n ↦ ascii<N> via hex` over a sized or an unbounded integer: the good rows print
 /// their zero-padded digits, and a failing source traps with its own identity — a negative
 /// source with `ascii_pack_negative_source` (before any width check, as the runner reports
 /// it) and a too-wide source with `ascii_pack_width_overflow`.

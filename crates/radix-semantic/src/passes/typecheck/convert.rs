@@ -98,12 +98,12 @@ const ISSUE_BYTES_TO_TENSOR_RECORD_BIG_ENDIAN: &str = "list_b8_to_tensor_record_
 const ISSUE_TENSOR_TO_BYTES_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
 const ISSUE_TENSOR_TO_BYTES_ELEMENT_UNSUPPORTED: &str = "tensor_to_list_b8_element_unsupported";
 // The conversion `via` hints are integer-family machinery: radix text parse
-// (Hex/Bin/Oct) and endian unpack (Be/Le) reject decimal targets and sources
+// (hex/bin/oct) and endian unpack (be/le) reject decimal targets and sources
 // with these named teaching issues instead of a generic mismatch.
 const ISSUE_DECIMAL_RADIX_HINT_REJECTED: &str = "decimal_radix_hint_rejected";
 const ISSUE_DECIMAL_ENDIAN_HINT_REJECTED: &str = "decimal_endianness_hint_rejected";
 // A float or decimal does not become an integer bare; the rounding mode is
-// named (`via Floor|Ceil|HalfEven|Trunc`).
+// named (`via floor|ceil|half_even|trunc`).
 const ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING: &str = "float_to_integer_requires_rounding";
 const ISSUE_CONVERSION_VIA_UNKNOWN_HINT: &str = "conversio_via_unknown_hint";
 const ISSUE_BYTES_TO_BIVALENS_UNSUPPORTED: &str = "octeti_to_bivalens_unsupported";
@@ -258,7 +258,7 @@ fn list_to_tensor_issue(error: ListaToTensorError) -> Option<&'static str> {
     }
 }
 
-/// Byte width an endian `via Be|Le` row reads or writes for one scalar of
+/// Byte width an endian `via be|le` row reads or writes for one scalar of
 /// this type: the 2/4/8-byte integer and float widths, and nothing else (an
 /// 8-bit value has no byte order; `f16`/`bf16` and unsized number have no
 /// exact row).
@@ -273,7 +273,7 @@ fn endian_read_width_bytes(ty: &Type) -> Option<usize> {
     }
 }
 
-/// Byte width of one element of an `octeti ↦ tensor<E, [..]> via Be|Le`
+/// Byte width of one element of an `octeti ↦ tensor<E, [..]> via be|le`
 /// reinterpretation: the scalar endian row's widths plus the one-byte kinds.
 fn bytes_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
     match ty {
@@ -605,7 +605,7 @@ fn integer_width_range(width: NumericWidth) -> Option<(i128, i128)> {
 /// the exact `i128` domain: converting the bounds to `f64` rounds up for the
 /// 64-bit widths (2^63, 2^64), so compare the rounded value after checked
 /// integer conversion instead. NaN and infinities never fit. `mode` is the
-/// named rounding (`Floor`, `Ceil`, `HalfEven`, `Trunc`); no hint rounds toward
+/// named rounding (`floor`, `ceil`, `half_even`, `trunc`); no hint rounds toward
 /// zero, as the runner does.
 fn float_rounding_fits(value: f64, mode: Option<&str>, (lo, hi): (i128, i128)) -> bool {
     let rounded = match mode {
@@ -1107,7 +1107,7 @@ impl TypeChecker<'_> {
             return result_ty;
         }
 
-        // `tensor<E, [shape]> ↦ octeti via Be|Le`: the infallible inverse of
+        // `tensor<E, [shape]> ↦ octeti via be|le`: the infallible inverse of
         // the row below (the byte length is product(shape) x width).
         if let Some(result_ty) =
             self.check_tensor_to_bytes_conversion(source_ty, target_resolved, params, span)
@@ -1761,7 +1761,7 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let target_family = self.bytes_conversion_family(target_resolved);
         // A bounded `octeti<N>` source is the read inverse of the write row
-        // (`W ↦ octeti<N> via Be|Le`): route it to the endian-decode rows when
+        // (`W ↦ octeti<N> via be|le`): route it to the endian-decode rows when
         // the target is a numeric scalar. Every other pair (bool, text,
         // ascii) keeps its ordinary family below.
         let source_family = match self.types.get(self.resolve_inferred_type(source_ty)) {
@@ -1782,7 +1782,7 @@ impl TypeChecker<'_> {
                 | PrimitiveConversionFamily::Bivalens,
                 PrimitiveConversionFamily::Bytes,
             ) => {
-                // `inf ↦ octeti via Be|Le` is the one integer row with a
+                // `inf ↦ octeti via be|le` is the one integer row with a
                 // total byte form (minimal two's complement).
                 (!(self.is_inf_type(source_ty) && self.conversion_has_endian_hint(params)))
                     .then_some(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED)
@@ -1823,7 +1823,7 @@ impl TypeChecker<'_> {
         if !self.conversion_has_endian_hint(params) {
             return Some(ISSUE_BYTES_TO_NUMBER_UNSPECIFIED);
         }
-        // `octeti ↦ inf via Be|Le` decodes any length (the exact inverse of
+        // `octeti ↦ inf via be|le` decodes any length (the exact inverse of
         // the minimal two's-complement encode); no window width.
         if self.is_inf_type(target_resolved) {
             return None;
@@ -1881,7 +1881,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether a `Be` clause is among `params` (the record row admits `Le` only).
+    /// Whether a `be` clause is among `params` (the record row admits `le` only).
     fn conversion_has_big_endian_hint(&self, params: &[Symbol]) -> bool {
         let Some(interner) = self.interner else {
             return false;
@@ -1909,7 +1909,7 @@ impl TypeChecker<'_> {
     ///
     /// A float/decimal fact paired with an integer-family target (`numerus`,
     /// sized integers, `inf`, wrapping/saturating words) needs a recognized
-    /// `Floor`/`Ceil`/`HalfEven`/`Trunc` hint. Missing rounding and rounding on
+    /// `floor`/`ceil`/`half_even`/`trunc` hint. Missing rounding and rounding on
     /// an inapplicable pair receive different named diagnostics.
     /// `Ok(true)` means a rounding hint was accepted; `Ok(false)` means this
     /// pair does not require rounding and none was supplied. `Err(())` means
@@ -1963,7 +1963,7 @@ impl TypeChecker<'_> {
 
     /// Select the radix/endian refusal for a direct decimal number target.
     ///
-    /// Only recognized `Hex`/`Bin`/`Oct` and `Be`/`Le` spellings are refused;
+    /// Only recognized `hex`/`bin`/`oct` and `be`/`le` spellings are refused;
     /// other hints, an absent interner, or another target produce `None`.
     /// Radix parsing and endian unpacking are integer-family operations here,
     /// not a decimal representation choice.
@@ -2021,7 +2021,7 @@ impl TypeChecker<'_> {
                     self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
                     return Some(self.error_type);
                 }
-                // `n ↦ ascii<N> via Hex` is integer digit packing; a scaled
+                // `n ↦ ascii<N> via hex` is integer digit packing; a scaled
                 // decimal has no radix digits.
                 if matches!(
                     self.types.get(self.resolve_inferred_type(source_ty)),
@@ -2071,7 +2071,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether a `Hex`/`Bin`/`Oct` format clause is among the `via` params
+    /// Whether a `hex`/`bin`/`oct` format clause is among the `via` params
     /// (`crate::numeric_width::is_ascii_format_hint` owns the accepted
     /// spellings). With no interner available no hint is seen.
     fn conversion_has_ascii_format_hint(&self, params: &[Symbol]) -> bool {
@@ -2083,7 +2083,7 @@ impl TypeChecker<'_> {
             .any(|param| crate::numeric_width::is_ascii_format_hint(interner.resolve(*param)))
     }
 
-    /// The radix of the first `Hex`/`Bin`/`Oct` format clause in `params` —
+    /// The radix of the first `hex`/`bin`/`oct` format clause in `params` —
     /// 16, 2, or 8. `None` with no clause or no interner.
     fn ascii_format_radix(&self, params: &[Symbol]) -> Option<u32> {
         let interner = self.interner?;
@@ -2097,7 +2097,7 @@ impl TypeChecker<'_> {
             })
     }
 
-    /// The const refusal for a literal `n ↦ ascii<N> via Hex|Bin|Oct`: a
+    /// The const refusal for a literal `n ↦ ascii<N> via hex|bin|oct`: a
     /// negative literal, or a non-negative literal whose digit count in the
     /// hinted radix exceeds the literal capacity `N`. `None` when the source
     /// is not a literal or the capacity is not yet a literal (the runtime

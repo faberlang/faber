@@ -634,17 +634,17 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
         "octeti_endian_width_mismatch" => {
             Some("use a window of 2, 4, or 8 bytes matching i16/u16, i32/u32, or i64/u64".to_owned())
         }
-        "list_b8_to_tensor_unspecified" => Some("write bytes ↦ tensor<f32, [rows, cols]> via Le (or via Be); no other hint applies, and the hint is required for every element width".to_owned()),
+        "list_b8_to_tensor_unspecified" => Some("write bytes ↦ tensor<f32, [rows, cols]> via le (or via be); no other hint applies, and the hint is required for every element width".to_owned()),
         "list_b8_to_tensor_element_unsupported" | "tensor_to_list_b8_element_unsupported" => {
             Some("use one of u8, i8, i16, u16, i32, u32, i64, u64, f32, or f64 as the tensor element type".to_owned())
         }
-        "list_b8_to_tensor_record_big_endian" => Some("write bytes ↦ tensor<Record, [n]> via Le; a record element has one byte order, fixed by its layout".to_owned()),
-        "tensor_to_list_b8_unspecified" => Some("write tensor ↦ octeti via Le (or via Be); no other hint applies, and the hint is required for every element width".to_owned()),
+        "list_b8_to_tensor_record_big_endian" => Some("write bytes ↦ tensor<Record, [n]> via le; a record element has one byte order, fixed by its layout".to_owned()),
+        "tensor_to_list_b8_unspecified" => Some("write tensor ↦ octeti via le (or via be); no other hint applies, and the hint is required for every element width".to_owned()),
         "list_b8_to_tensor_length_mismatch" => {
             Some("size the byte window to product(shape) times the element width, or change the tensor shape".to_owned())
         }
         "float_to_integer_requires_rounding" => {
-            Some("write `x ↦ int via Floor`, `via Ceil`, `via HalfEven` (ties to the even neighbour) or `via Trunc`; a `↤` site takes the same clause, `a ↤ x via Trunc`; or round first with ⌊x⌋, ⌈x⌉ or ⌊x⌉ and convert the result".to_owned())
+            Some("write `x ↦ int via floor`, `via ceil`, `via half_even` (ties to the even neighbour) or `via trunc`; a `↤` site takes the same clause, `a ↤ x via trunc`; or round first with ⌊x⌋, ⌈x⌉ or ⌊x⌉ and convert the result".to_owned())
         }
         "conversio_via_bits_retired" => {
             Some("write `x ↦ b32` to read a float as its bit pattern (b16, b32 or b64 by width) and `b32 ↦ f32` to build one; a pattern held in a number goes through its marker first, as in `u16 ↦ b16 ↦ f16`".to_owned())
@@ -653,16 +653,16 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("write the map with `string` keys; a conversion never parses keys, and `@ json` on a class defines the wire mapping".to_owned())
         }
         "code_hint_pair_mismatch" => {
-            Some("Code reads a code point as littera ↦ u32 via Code or builds one as numerus ↦ littera via Code".to_owned())
+            Some("code reads a code point as littera ↦ u32 via code or builds one as numerus ↦ littera via code".to_owned())
         }
         "conversio_via_unknown_hint" => {
-            Some("use one of Hex, Bin, Oct, Be, Le, or Code after via; Floor, Ceil, HalfEven and Trunc belong only to a float or decimal converted to an integer".to_owned())
+            Some("use one of hex, bin, oct, be, le, or code after via; floor, ceil, half_even and trunc belong only to a float or decimal converted to an integer".to_owned())
         }
         "conversio_via_target_takes_no_hint" => {
             Some("drop the via clause; only numeric, ascii, littera, vector, and octeti<N> targets take a hint".to_owned())
         }
         "ascii_format_hint_not_capacity" => {
-            Some("write ascii<size N> via Hex, ascii<size N> via Bin, or ascii<size N> via Oct with N as digit width".to_owned())
+            Some("write ascii<size N> via hex, ascii<size N> via bin, or ascii<size N> via oct with N as digit width".to_owned())
         }
         "ascii_pack_width_overflow" => {
             Some("increase N or convert the source to a width whose digit count fits".to_owned())
@@ -1000,7 +1000,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "remove the via clause; a same-width bN conversion keeps the bit pattern and takes no hint".to_owned(),
         ),
         "bits_via_clause_required" => Some(
-            "write the byte order with the conversion, such as lista<b8> ↦ lista<u16> via Le; a same-width conversion takes no clause".to_owned(),
+            "write the byte order with the conversion, such as lista<b8> ↦ lista<u16> via le; a same-width conversion takes no clause".to_owned(),
         ),
         "bits_literal_out_of_range" => {
             Some("write a literal that fits in the bits width, such as 0xff for a b8".to_owned())

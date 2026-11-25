@@ -4,7 +4,7 @@
 //! from the runner's matching type table. Alias chains must be acyclic and cells must be available
 //! for immutable borrowing; a conflicting mutable borrow panics through `RefCell`. Width regrouping
 //! requires different widths, at least one bits list or primitive byte buffer, and an interned
-//! Le/Be hint. Numeric-only and equal-width pairs remain with ordinary conversion. Supported cells
+//! le/be hint. Numeric-only and equal-width pairs remain with ordinary conversion. Supported cells
 //! are raw bits and bounded 8/16/32/64-bit integers or binary floats.
 //!
 //! Regrouping writes each source pattern as bytes, then reads complete target-width groups in
@@ -108,7 +108,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// Regroup bits/numeric lists or primitive byte buffers when widths differ and Le/Be is supplied.
+    /// Regroup bits/numeric lists or primitive byte buffers when widths differ and le/be is supplied.
     ///
     /// `target` must already be the resolved target type; source and element aliases are peeled
     /// here. At least one side must contain raw bits or be primitive `octeti`. `None` leaves
@@ -118,8 +118,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// `Le`/`le` or `Be`/`be` parameter wins; absent hints leave the row unselected. Conflicting
     /// later hints are not diagnosed here.
     ///
-    /// For example, raw b8 cells `[0x12, 0x34]` become one b16 pattern `0x1234` with `Be`, or
-    /// `0x3412` with `Le`. Output length is source count times source byte width divided by target
+    /// For example, raw b8 cells `[0x12, 0x34]` become one b16 pattern `0x1234` with `be`, or
+    /// `0x3412` with `le`. Output length is source count times source byte width divided by target
     /// byte width; incomplete groups fail rather than being padded or truncated.
     ///
     /// # Errors

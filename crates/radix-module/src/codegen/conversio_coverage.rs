@@ -724,8 +724,8 @@ fn rust_dedicated_composite_arm(src: ConversioTypeFamily, tgt: ConversioTypeFami
         return true;
     }
 
-    // `octeti ↦ tensor<E, [shape]> via Le|Be`: chunked `from_*_bytes` decode;
-    // `tensor<E, [shape]> ↦ octeti via Le|Be`: `to_*_bytes` flatten.
+    // `octeti ↦ tensor<E, [shape]> via le|be`: chunked `from_*_bytes` decode;
+    // `tensor<E, [shape]> ↦ octeti via le|be`: `to_*_bytes` flatten.
     if matches!((src, tgt), (Octeti, Tensor) | (Tensor, Octeti)) {
         return true;
     }

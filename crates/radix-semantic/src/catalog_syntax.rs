@@ -1287,13 +1287,13 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
     match issue {
         "conversio_recovery_uses_vel" => Some("use ⊥; vel is nullish coalescing only".to_owned()),
         "conversio_via_missing_hint" => Some(
-            "name the hint right after via, as in `x ↦ u32 via Hex`; the hints are Hex, Bin, Oct, Be, Le, and Code".to_owned(),
+            "name the hint right after via, as in `x ↦ u32 via hex`; the hints are hex, bin, oct, be, le, and code".to_owned(),
         ),
         "conversio_hint_type_argument" => Some(
-            "write the hint as a via clause after the target: `u32 via Le`, `ascii<size 8> via Hex`, `char via Code`".to_owned(),
+            "write the hint as a via clause after the target: `u32 via le`, `ascii<size 8> via hex`, `char via code`".to_owned(),
         ),
         "conversio_hint_tail_argument" => Some(
-            "write the hint as a via clause after the target: `octeti<16> via Le`".to_owned(),
+            "write the hint as a via clause after the target: `octeti<16> via le`".to_owned(),
         ),
         "conversio_before_binary_operator" => Some(
             "wrap the conversion and apply the operator to its result: `(x ↦ float) / 1.0e9`"

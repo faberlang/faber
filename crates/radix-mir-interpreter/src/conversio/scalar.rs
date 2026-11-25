@@ -602,7 +602,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// A float rounded by the `via` clause (`Trunc` when none is named).
+    /// A float rounded by the `via` clause (`trunc` when none is named).
     fn float_rounding(&self, params: &[Symbol], value: f64) -> f64 {
         self.rounding_hint(params)
             .unwrap_or(RoundingMode::Trunc)

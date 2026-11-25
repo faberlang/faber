@@ -466,7 +466,7 @@ pub(crate) enum Seq {
     WriteScalar { bytes: u32, float: bool },
     /// Every element of a list written as its own bytes in the byte order of the conversion's
     /// `via` hint, into one unbounded byte list: the bulk encode behind
-    /// `list<f32> ↦ list<b8> via Le|Be` and its wide-scalar siblings. `signed` narrows the
+    /// `list<f32> ↦ list<b8> via le|be` and its wide-scalar siblings. `signed` narrows the
     /// integer carrier per element, exactly as [`Seq::ReadScalar`] reads one scalar.
     EncodeBytes {
         bytes: u32,
@@ -1068,7 +1068,7 @@ pub(crate) fn sequence_conversion(
         }
         // A list of floats bulk-encoded as bytes: each element becomes its own IEEE `bytes`
         // in the hint's byte order, into one unbounded byte list (`list<f32> ↦ list<b8> via
-        // Le|Be`). Integer elements are a bit regroup and keep the rewidth arm below. The
+        // le|be`). Integer elements are a bit regroup and keep the rewidth arm below. The
         // guard claims only pairs with a plan, so same-element copies and byte retags keep
         // their later arms.
         (Type::Array(from) | Type::BoundedArray { element: from, .. }, Type::Array(to))

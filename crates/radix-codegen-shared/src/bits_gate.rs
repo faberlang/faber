@@ -170,7 +170,7 @@ pub fn reject_list_width_decode(
     };
     Err(CodegenError::not_yet(
         format!(
-            "the conversion `{from}` to `{to}` through a byte order (`via Le` or `via Be`) \
+            "the conversion `{from}` to `{to}` through a byte order (`via le` or `via be`) \
              is not supported on the {backend} target yet"
         ),
         vec![

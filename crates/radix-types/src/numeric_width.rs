@@ -567,8 +567,8 @@ pub fn decimal_text_to_scaled(text: &str) -> Option<(i128, i32)> {
 
 /// Recognize the supported `via` conversion hints, not just numeric radices.
 ///
-/// Accepts exactly lower- or title-case `Hex`, `Bin`, `Oct`, `Be`, `Le`, and `Code`.
-/// The first three select text bases; `Be`/`Le` describe byte-window endianness and `Code`
+/// Accepts exactly lower- or title-case `hex`, `bin`, `oct`, `be`, `le`, and `code`.
+/// The first three select text bases; `be`/`le` describe byte-window endianness and `code`
 /// selects code-point conversion. Other spellings, including all-uppercase forms, return
 /// `false`. Recognition alone does not validate the source/target conversion pair.
 #[must_use]
@@ -586,7 +586,7 @@ pub fn is_code_point_hint(marker: &str) -> bool {
     marker == "code" || marker == "Code"
 }
 
-/// Recognize exactly lower- or title-case `Hex`, `Bin`, and `Oct` for ASCII digit formatting.
+/// Recognize exactly lower- or title-case `hex`, `bin`, and `oct` for ASCII digit formatting.
 ///
 /// Unlike [`is_conversio_radix_hint`], excludes endianness and code-point hints. This only
 /// classifies the spelling; bounded ASCII capacity and conversion types are checked elsewhere.

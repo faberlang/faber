@@ -226,7 +226,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return Ok(Self::convert_textus_to_bits_list(text, width));
         }
         // A `lista<b8>` value read as a number or as ascii (`bytes ↦ u16 via
-        // Le`, `bytes ↦ inf via Be`) takes the byte rows: gather the patterns
+        // le`, `bytes ↦ inf via be`) takes the byte rows: gather the patterns
         // into the byte carrier those rows decode.
         let value = match &value {
             Value::Array(cell)
@@ -377,7 +377,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 self.convert_to_queue_stack(value, source_ty, *element, struct_defaults, span)
             }
             Type::Cursor(_) | Type::Tensor(_, _) | Type::Sparsa(_, _) => match value {
-                // `octeti ↦ tensor<E, [shape]> via Le|Be`: faithful bulk
+                // `octeti ↦ tensor<E, [shape]> via le|be`: faithful bulk
                 // reinterpretation; the `via` hint rides in `params`.
                 Value::Octeti(bytes) if matches!(target, Type::Tensor(_, _)) => {
                     self.convert_octeti_to_tensor(bytes, target_ty, None, params, recovery, span)

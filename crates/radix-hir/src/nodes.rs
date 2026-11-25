@@ -2249,7 +2249,7 @@ pub enum HirExpressionKind {
         /// What the value is converted to (see [`HirConversioTarget`]).
         target: HirConversioTarget,
 
-        /// Codegen hint parameters (e.g., `i32`, `Hex` in `↦ i32 via Hex`).
+        /// Codegen hint parameters (e.g., `i32`, `hex` in `↦ i32 via hex`).
         /// Stored as raw symbols because these are target-specific hints, not Faber types.
         params: Vec<Symbol>,
 

@@ -2342,7 +2342,7 @@ unsafe extern "C" fn tensor_create(
     })
 }
 
-/// Decode a byte list into a dense tensor, the bridge's `list<b8> ↦ tensor via Le|Be`.
+/// Decode a byte list into a dense tensor, the bridge's `list<b8> ↦ tensor via le|be`.
 ///
 /// The decoder is the interpreter's own ([`decode_dense_tensor`]), so both routes read the same
 /// bytes the same way. A byte count that is not the shape's element count times the element

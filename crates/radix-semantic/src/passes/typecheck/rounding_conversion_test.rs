@@ -54,10 +54,10 @@ fn named_error_help_names_the_glyphs_and_the_via_forms() {
         "⌊x⌋",
         "⌈x⌉",
         "⌊x⌉",
-        "via Floor",
-        "via Ceil",
-        "via HalfEven",
-        "via Trunc",
+        "via floor",
+        "via ceil",
+        "via half_even",
+        "via trunc",
     ] {
         assert!(help.contains(needle), "help must name {needle}: {help}");
     }

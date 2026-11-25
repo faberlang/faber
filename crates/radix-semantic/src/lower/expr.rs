@@ -3102,7 +3102,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
     loop {
         match lowerer.types.get(ty) {
             crate::Type::Option(inner) | crate::Type::Ref(_, inner) => ty = *inner,
-            // `Bytes` takes `Be`/`Le` for the `inf` encode row.
+            // `Bytes` takes `be`/`le` for the `inf` encode row.
             crate::Type::Primitive(
                 Primitive::Numerus
                 | Primitive::Fractus
@@ -3117,7 +3117,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
             | crate::Type::BoundedAscii { .. }
             | crate::Type::BoundedOcteti { .. }
             | crate::Type::Vector(..)
-            // `octeti ↦ tensor<E, [shape]> via Be|Le` (byte reinterpretation).
+            // `octeti ↦ tensor<E, [shape]> via be|le` (byte reinterpretation).
             | crate::Type::Tensor(..)
             | crate::Type::Param(_)
             | crate::Type::Alias(..)
@@ -3125,7 +3125,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
             // the width stays the same.
             | crate::Type::Bits(_)
             | crate::Type::Error => return true,
-            // `lista<bN> ↔ lista<number>` takes `via Le|Be` exactly when the
+            // `lista<bN> ↔ lista<number>` takes `via le|be` exactly when the
             // width changes; the checker owns that rule, since only it sees
             // the source type. Any other numeric list refuses there too.
             crate::Type::Array(elem) => {

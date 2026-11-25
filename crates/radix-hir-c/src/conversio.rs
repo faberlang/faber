@@ -2126,7 +2126,7 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
-    /// Resolve the first explicit Be/Le hint for the unbounded-integer byte route.
+    /// Resolve the first explicit be/le hint for the unbounded-integer byte route.
     fn inf_endian(&self, params: &[Symbol]) -> Option<EndianHint> {
         hints::endian_hint(params, |param| {
             hints::classify(self.names.resolve_symbol(*param))

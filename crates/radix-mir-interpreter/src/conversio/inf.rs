@@ -58,9 +58,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Existing integer carriers pass through; the caller must already use `Magnus` only outside
     /// both machine-carrier ranges. Booleans become zero or one. Floats default to truncation and
     /// decimals to half-even rounding, with explicit rounding hints overriding those defaults.
-    /// Text accepts signed ASCII digits in decimal or the hinted Hex/Bin/Oct radix, without
+    /// Text accepts signed ASCII digits in decimal or the hinted hex/bin/oct radix, without
     /// whitespace, radix prefixes, or separators, subject to the parse ceiling. Byte sources
-    /// require Be/Le and decode signed two's complement, not an unsigned magnitude. Empty bytes
+    /// require be/le and decode signed two's complement, not an unsigned magnitude. Empty bytes
     /// yield zero; redundant sign-extension bytes are accepted.
     /// A nullable dynamic source accepts only integer carriers, not numeric coercions. Type IDs
     /// and hint symbols must belong to this runner's tables; recovery is returned without a
@@ -167,7 +167,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
 
     /// Produce opaque bytes, using the semantic source type to select integer or tensor codecs.
     ///
-    /// `inf` with Be/Le yields minimal two's-complement bytes: zero is one zero byte, and a
+    /// `inf` with be/le yields minimal two's-complement bytes: zero is one zero byte, and a
     /// positive high-bit value gains a sign byte. For example, big-endian 128 is `00 80`, not `80`
     /// (which decodes as -128). Other cases fall through to tensor or ordinary scalar byte
     /// conversion; an `inf` value without a hint reaches the ordinary converter and is refused.

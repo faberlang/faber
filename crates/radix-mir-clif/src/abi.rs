@@ -2425,7 +2425,7 @@ pub mod device {
     };
     /// Decode a byte image into a dense tensor: (byte list, shape list of `TAG_INT` cells, element
     /// kind code, flags) -> handle. Flag bit 0 selects big-endian wide elements. The bridge reads
-    /// the bytes exactly as the interpreter's `list<b8> ↦ tensor via Le|Be` does. The handle is zero
+    /// the bytes exactly as the interpreter's `list<b8> ↦ tensor via le|be` does. The handle is zero
     /// when the byte count is not the shape's element count times the element width, which the
     /// caller routes as the conversion's recoverable failure; a shape cell that is not a
     /// nonnegative integer terminates the run.

@@ -98,8 +98,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// intended rank and extents: this row checks their product, not agreement with symbolic
     /// dimensions in the type, and never infers a shape from the byte count.
     ///
-    /// One-byte numeric elements need no endian hint; wider elements need `Le` or `Be`, and record
-    /// elements need `Le` and fixed layout metadata. Success owns new tensor storage with zero
+    /// One-byte numeric elements need no endian hint; wider elements need `le` or `be`, and record
+    /// elements need `le` and fixed layout metadata. Success owns new tensor storage with zero
     /// offset, no view history, and no device residency, reusing the byte allocation for `u8` and
     /// records. Float images are decoded without rejecting NaN or infinity.
     ///

@@ -20,7 +20,7 @@ use radix_lexer::{Span, Symbol};
 use radix_types::{IndexExpr, NumericWidth, TypeId, effective_width};
 
 impl<H: Host + ?Sized> Runner<'_, H> {
-    /// Encode one scalar in the `Le` or `Be` order named by `params`.
+    /// Encode one scalar in the `le` or `be` order named by `params`.
     ///
     /// `source_ty` and `capacity` must refer to this runner's type table. The caller must supply a
     /// carrier consistent with that type and already valid for its width: integer values are not
@@ -30,7 +30,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ///
     /// `capacity` is an exact byte length on this path, not an upper bound: neither larger nor
     /// smaller capacities are accepted. The output has no logical padding; for example, signed
-    /// `i16` -2 yields `fe ff` with `Le` and `ff fe` with `Be`. Existing byte-buffer capacity
+    /// `i16` -2 yields `fe ff` with `le` and `ff fe` with `be`. Existing byte-buffer capacity
     /// checks use `convert_to_bounded_octeti` instead.
     ///
     /// # Errors

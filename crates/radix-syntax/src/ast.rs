@@ -2234,7 +2234,7 @@ pub struct AssignExpr {
     /// syntax tree so no erasure happens before the destination type is known.
     pub recovery: Option<Box<Expr>>,
     /// `via HINT` rounding/codegen hint, legal only on `↤` and written before
-    /// the `⊥` default (`a ↤ x via Trunc ⊥ 0`). It is the same hint a
+    /// the `⊥` default (`a ↤ x via trunc ⊥ 0`). It is the same hint a
     /// `↦ T via HINT` conversion carries, with `T` the assigned cell's type.
     pub via: Option<Ident>,
 }
@@ -2413,7 +2413,7 @@ pub struct ConversioExpr {
     pub expr: Box<Expr>,
     /// Written target type or clamp-range expression.
     pub target: ConversioTarget,
-    /// Optional `via` hint (`x ↦ u32 via Hex`), absent when not written.
+    /// Optional `via` hint (`x ↦ u32 via hex`), absent when not written.
     /// The identifier selects conversion policy; it is not part of the target type.
     pub via: Option<Ident>,
     /// Inline `⊥` fallback expression, or `None` when no fallback was written.

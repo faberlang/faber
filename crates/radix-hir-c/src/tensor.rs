@@ -709,7 +709,7 @@ impl Emitter<'_> {
     /// a mismatch takes the shared conversion payload through the channel handler when
     /// one is active, a supplied `recovery` instead, or the runner's conversion trap.
     /// Only after that proof does the constructor run. A one-byte element has no byte
-    /// order and copies the bytes as they are; a wider one needs a `Le`/`Be` hint and is
+    /// order and copies the bytes as they are; a wider one needs a `le`/`be` hint and is
     /// decoded byte by byte in the requested order.
     ///
     /// # Errors

@@ -206,7 +206,7 @@ pub enum KeywordOwner {
     /// Route expression in expression or statement position (`ad`).
     RouteExpression,
 
-    /// Convert-hint clause after a `↦` target type (`u32 via Hex`).
+    /// Convert-hint clause after a `↦` target type (`u32 via hex`).
     ConversionHint,
 
     /// Head of a reduce expression (`reducta via Op ex source …`; `reducta`, and
@@ -1342,7 +1342,7 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         category: KeywordKind::Misc,
     },
     // `via` introduces a same-line convert hint after a `↦` target type
-    // (`x ↦ u32 via Hex`) and is also claimed by reduction/scan heads. The
+    // (`x ↦ u32 via hex`) and is also claimed by reduction/scan heads. The
     // owner list keeps these uses contextual instead of reserving the word.
     KeywordSpec {
         text: "via",

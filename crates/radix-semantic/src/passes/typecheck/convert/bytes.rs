@@ -128,7 +128,7 @@ impl TypeChecker<'_> {
         Some(target_resolved)
     }
 
-    /// `W ↦ octeti<N> via Be|Le` is the infallible write inverse of
+    /// `W ↦ octeti<N> via be|le` is the infallible write inverse of
     /// `octeti ↦ W`. The byte length is exactly the element width, so the row
     /// takes no `⊥` recovery and no failure channel. A source without an
     /// exact endian width (`int`, `u8`/`i8`, `f16`, `bf16`, policy floats) or
@@ -178,7 +178,7 @@ impl TypeChecker<'_> {
         Some(target_resolved)
     }
 
-    /// `tensor<E, [d1, ..]> ↦ octeti via Be|Le` is the exact inverse of
+    /// `tensor<E, [d1, ..]> ↦ octeti via be|le` is the exact inverse of
     /// `octeti ↦ tensor`: element `i` becomes bytes `[i*w, (i+1)*w)` in the
     /// hinted order, no numeric conversion. The hint is required for every
     /// element wider than 8 bits and the row cannot fail (the length is
@@ -231,12 +231,12 @@ impl TypeChecker<'_> {
         Some(target_resolved)
     }
 
-    /// `octeti ↦ tensor<E, [d1, ..]> via Be|Le` is a faithful bit
+    /// `octeti ↦ tensor<E, [d1, ..]> via be|le` is a faithful bit
     /// reinterpretation of the bytes (row-major, byte order from the hint).
     /// The hint is required for every element wider than 8 bits and forbidden
     /// on 8-bit ones; `E` is one of u8 i8 i16 u16 i32
     /// u32 i64 u64 f32 f64, or a fixed-layout genus (little-endian only:
-    /// `Le` required, width from the layout law). The byte length
+    /// `le` required, width from the layout law). The byte length
     /// must equal `product(shape) x width` exactly: checked here only when the
     /// source length is static (a byte-list literal or a constant window), every
     /// extent is a literal and the element is a scalar; otherwise it is a
@@ -259,7 +259,7 @@ impl TypeChecker<'_> {
         // A genus element is a fixed-layout record whose byte
         // image is the device layout law's: little-endian, field offsets from
         // `resolve_struct_layout`. The checker cannot see that layout, so it
-        // admits the element, requires the explicit `Le` clause (a `Be` clause
+        // admits the element, requires the explicit `le` clause (a `be` clause
         // is refused by name) and leaves the byte count to the run-time check:
         // truncation, misalignment and overflow are named conversion failures.
         if matches!(
@@ -353,7 +353,7 @@ impl TypeChecker<'_> {
     /// (`vector<T, size N> ↦ lista<T>` / `↦ octeti<N>`), and element bridges
     /// (`vector<T, size N> ↦ vector<U, size N>`). Window elements are u16/u32
     /// only in the current row set; every window needs a static byte length
-    /// with `widths × count = N` and a `Be`/`Le` hint. Out-of-set bridges and
+    /// with `widths × count = N` and a `be`/`le` hint. Out-of-set bridges and
     /// wrong widths fail closed.
     pub(super) fn check_register_conversion(
         &mut self,
