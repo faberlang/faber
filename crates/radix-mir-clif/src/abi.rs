@@ -3188,6 +3188,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_LIFT,
     device::TENSOR_MAP,
     device::TENSOR_MATMUL,
+    device::TENSOR_ROWS,
     device::FRAME_ENTER,
     device::FRAME_LEAVE,
     device::TENSOR_PIN,

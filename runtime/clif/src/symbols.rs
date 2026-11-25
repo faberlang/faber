@@ -312,6 +312,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(tensor, __faber_clif_v1_tensor_lift),
         sym!(tensor, __faber_clif_v1_tensor_map),
         sym!(tensor, __faber_clif_v1_tensor_matmul),
+        sym!(tensor, __faber_clif_v1_tensor_rows),
         sym!(tensor, __faber_clif_v1_frame_enter),
         sym!(tensor, __faber_clif_v1_frame_leave),
         sym!(tensor, __faber_clif_v1_tensor_pin),
