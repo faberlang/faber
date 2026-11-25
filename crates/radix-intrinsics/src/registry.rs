@@ -237,9 +237,10 @@ pub enum IntrinsicMirKind {
     /// The catalog retains both in-place and copy-result rows; current semantic checking
     /// accepts the in-place form and rejects keyed copy-sort as `sorted_key_retired`.
     HigherOrderSortBy,
-    /// A per-lane scalar math function lifted over vector lanes by MIR expansion.
-    /// The row carries the function itself; float-only classification follows
-    /// [`MirMathFunction::float_only`], so absolute value admits integer lanes.
+    /// A scalar math function lifted over vector lanes or matrix cells by MIR
+    /// expansion. The row carries the function itself; float-only classification
+    /// follows [`MirMathFunction::float_only`], so absolute value admits integer
+    /// elements.
     RegisterMath(MirMathFunction),
     /// Seeded serial prefix scan, expanded by MIR lowering into collection operations.
     HigherOrderCumulata,
@@ -1499,6 +1500,28 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             collection TensorSet
         )
     },
+    // The cataloged unary scalar math functions lift over matrix cells cell by
+    // cell: MIR lowering reads each cell, applies the scalar operation, and
+    // assembles the result matrix. `MirMathFunction` owns float-only
+    // classification, so `absolutum` also takes integer cells.
+    intrinsic!(Matrix, "absolutum", 0, &[], SameAsReceiver, register_math Abs),
+    intrinsic!(Matrix, "radix", 0, &[], SameAsReceiver, register_math Sqrt),
+    intrinsic!(Matrix, "radix_cubica", 0, &[], SameAsReceiver, register_math Cbrt),
+    intrinsic!(Matrix, "exponentia", 0, &[], SameAsReceiver, register_math Exp),
+    intrinsic!(Matrix, "logarithmus", 0, &[], SameAsReceiver, register_math Ln),
+    intrinsic!(Matrix, "logarithmus_decimalis", 0, &[], SameAsReceiver, register_math Log10),
+    intrinsic!(Matrix, "sin", 0, &[], SameAsReceiver, register_math Sin),
+    intrinsic!(Matrix, "cos", 0, &[], SameAsReceiver, register_math Cos),
+    intrinsic!(Matrix, "tan", 0, &[], SameAsReceiver, register_math Tan),
+    intrinsic!(Matrix, "asin", 0, &[], SameAsReceiver, register_math Asin),
+    intrinsic!(Matrix, "acos", 0, &[], SameAsReceiver, register_math Acos),
+    intrinsic!(Matrix, "atan", 0, &[], SameAsReceiver, register_math Atan),
+    intrinsic!(Matrix, "sinh", 0, &[], SameAsReceiver, register_math Sinh),
+    intrinsic!(Matrix, "cosh", 0, &[], SameAsReceiver, register_math Cosh),
+    intrinsic!(Matrix, "tanh", 0, &[], SameAsReceiver, register_math Tanh),
+    intrinsic!(Matrix, "asinh", 0, &[], SameAsReceiver, register_math Asinh),
+    intrinsic!(Matrix, "acosh", 0, &[], SameAsReceiver, register_math Acosh),
+    intrinsic!(Matrix, "atanh", 0, &[], SameAsReceiver, register_math Atanh),
     // vector
     intrinsic!(
         Vector,

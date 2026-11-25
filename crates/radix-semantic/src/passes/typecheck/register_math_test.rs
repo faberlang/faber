@@ -1,8 +1,9 @@
-//! Vector lane-lift typing: the cataloged unary scalar math functions lift
-//! over a vector lane by lane, under the same element rules as the tensor
-//! lift. Registry-driven: the lifted set is `MirMathFunction::ALL` by canonical
-//! Latin name; `absolutum` takes any numeric element (with the host range
-//! rule refining an integer element) and every other member takes floats.
+//! Vector and matrix lane-lift typing: the cataloged unary scalar math
+//! functions lift over a vector lane by lane and over a matrix cell by cell,
+//! under the same element rules as the tensor lift. Registry-driven: the lifted
+//! set is `MirMathFunction::ALL` by canonical Latin name; `absolutum` takes any
+//! numeric element (with the host range rule refining an integer element) and
+//! every other member takes floats.
 
 use radix_diagnostics::DiagnosticArg;
 use radix_types::MirMathFunction;
@@ -81,5 +82,41 @@ fn non_numeric_lanes_refuse_the_lift() {
     rejects_with_issue(
         "functio lifted(vector<bivalens, magnitudo 2> x) → vector<bivalens, magnitudo 2> {\n    redde x.absolutum()\n}",
         ISSUE_NUMERIC_ELEMENT,
+    );
+}
+
+#[test]
+fn every_function_preserves_a_float_matrix_type() {
+    for function in MirMathFunction::ALL {
+        let name = function.latin_name();
+        accepts(&format!(
+            "functio lifted(matrix<f32, [2, 2]> x) → matrix<f32, [2, 2]> {{\n    redde x.{name}()\n}}"
+        ));
+    }
+}
+
+#[test]
+fn float_only_functions_reject_integer_matrix_cells() {
+    for function in MirMathFunction::ALL.into_iter().filter(|f| f.float_only()) {
+        let name = function.latin_name();
+        rejects_with_issue(
+            &format!(
+                "functio lifted(matrix<i32, [2, 2]> x) → matrix<i32, [2, 2]> {{\n    redde x.{name}()\n}}"
+            ),
+            ISSUE_FLOAT_ELEMENT,
+        );
+    }
+}
+
+#[test]
+fn absolute_takes_integer_matrix_cells_and_range_types_them() {
+    // The host range rule gives `absolutum` the same element refinement the
+    // tensor lift has: an `i8` matrix's cells hold `|x|` in `u8`.
+    accepts(
+        "functio lifted(matrix<i8, [2, 2]> x) → matrix<u8, [2, 2]> {\n    redde x.absolutum()\n}",
+    );
+    rejects_with_issue(
+        "functio lifted(matrix<i8, [2, 2]> x) → matrix<u8, [2, 2]> {\n    redde x.radix()\n}",
+        ISSUE_FLOAT_ELEMENT,
     );
 }

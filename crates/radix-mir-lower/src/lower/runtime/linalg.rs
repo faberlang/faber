@@ -27,7 +27,7 @@ impl FunctionBuilder<'_> {
         // never reaches the generic collection-method fallthrough, which has
         // no direct operation for it.
         let catalog_math = if args.is_empty() {
-            self.vector_register_math(receiver_ty, method_name)
+            self.receiver_register_math(receiver_ty, method_name, 0)
         } else {
             None
         };
@@ -112,11 +112,16 @@ impl FunctionBuilder<'_> {
         )))
     }
 
-    /// The cataloged lane-lift math function of a zero-argument vector method,
+    /// The cataloged lane-lift math function of a zero-argument register method,
     /// or `None` when the method has no `RegisterMath` row on this receiver.
-    fn vector_register_math(&self, receiver_ty: TypeId, method_name: &str) -> Option<MirMathFunction> {
+    fn receiver_register_math(
+        &self,
+        receiver_ty: TypeId,
+        method_name: &str,
+        arg_count: usize,
+    ) -> Option<MirMathFunction> {
         let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
-        let entry = radix_intrinsics::lookup_method_for_type(payload, method_name, 0)?;
+        let entry = radix_intrinsics::lookup_method_for_type(payload, method_name, arg_count)?;
         match entry.mir_kind {
             radix_intrinsics::IntrinsicMirKind::RegisterMath(function) => Some(function),
             _ => None,
@@ -207,6 +212,12 @@ impl FunctionBuilder<'_> {
             self.errors
                 .push(MirError::not_yet(expr.span, "matrix register method exceeds 4x4 CPU subset"));
             return None;
+        }
+        // A cataloged `RegisterMath` row names its per-cell function directly;
+        // route it here before the scalar operand recipes below, which have no
+        // direct operation for it.
+        if let Some(function) = self.receiver_register_math(receiver_ty, method_name, args.len()) {
+            return self.lower_matrix_math(function, receiver, expr);
         }
         let lhs = self.lower_expr_value(receiver)?;
         let matrix_ty = MirType::semantic(receiver_ty);

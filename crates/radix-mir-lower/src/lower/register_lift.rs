@@ -659,6 +659,47 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Build a new row-major matrix by applying one cataloged unary math function to each cell.
+    ///
+    /// The result shape bounds the unrolling and the receiver is read once as matrix storage.
+    /// Each cell reaches the same scalar collection call tensor lifting uses: `Abs` lifts as
+    /// `Absolute`, which keeps integer cells exact, and every other function lifts as
+    /// `ScalarMath` of itself, which analysis has already restricted to float elements. The
+    /// per-cell result keeps the receiver element type, so no store policy applies here.
+    /// Returns `None` for a failed shape/source/type lookup or a non-matrix receiver.
+    pub(super) fn lower_matrix_math(
+        &mut self,
+        function: MirMathFunction,
+        receiver: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let (element, rows, columns) = self.matrix_lift_shape(expr)?;
+        let LaneSource::Cells(place) = self.matrix_lift_source(receiver)? else {
+            return None;
+        };
+        let element = MirType::semantic(element);
+        let result_ty = self.expr_ty(expr)?;
+        let op = match function {
+            MirMathFunction::Abs => MirCollectionOp::Absolute,
+            other => MirCollectionOp::ScalarMath(other),
+        };
+        let mut fields = Vec::with_capacity(usize::from(rows) * usize::from(columns));
+        for row in 0..rows {
+            for column in 0..columns {
+                let cell = matrix_cell_operand(&place, row, column);
+                let mut lanes = MatrixLanes { builder: self, span: expr.span };
+                let value = lanes.lane_call(MirIntrinsic::Collection(op), vec![cell], element);
+                fields.push(MirAggregateItem::Operand(value));
+            }
+        }
+        Some(self.construct_temp(
+            MirAggregateKind::Matrix,
+            MirAggregateFields::Ordered(fields),
+            result_ty,
+            expr.span,
+        ))
+    }
+
     /// Apply the shared binary lane rule to two sources and construct one row-major matrix temp.
     ///
     /// The caller supplies compatible source storage, `(rows, columns)`, and `matrix_ty` in the

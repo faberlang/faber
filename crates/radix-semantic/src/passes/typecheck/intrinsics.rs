@@ -1071,8 +1071,8 @@ fn tensor_numeric_element_allowed(
 
 /// Enforce float elements for catalog operations marked float-only.
 ///
-/// Covers tensor math rows and the lane-lifted vector math rows. Other rows
-/// pass unchanged. A missing or non-float element emits the dedicated
+/// Covers tensor math rows and the lane-lifted vector and matrix math rows. Other
+/// rows pass unchanged. A missing or non-float element emits the dedicated
 /// tensor math issue and returns `false`, without introducing a conversion.
 fn tensor_float_element_allowed(
     checker: &mut TypeChecker<'_>,
@@ -1082,7 +1082,9 @@ fn tensor_float_element_allowed(
 ) -> bool {
     let float_only = matches!(
         entry.receiver,
-        radix_intrinsics::IntrinsicReceiver::Tensor | radix_intrinsics::IntrinsicReceiver::Vector
+        radix_intrinsics::IntrinsicReceiver::Tensor
+            | radix_intrinsics::IntrinsicReceiver::Vector
+            | radix_intrinsics::IntrinsicReceiver::Matrix
     ) && matches!(
         entry.mir_kind,
         IntrinsicMirKind::Collection(radix_types::MirCollectionOp::TensorMath(function))
