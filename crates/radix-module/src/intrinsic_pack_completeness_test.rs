@@ -74,6 +74,113 @@ fn en_pack_maps_the_four_named_examples() {
     assert_eq!(en.intrinsic_surface("appende"), "append");
 }
 
+/// The en rows that keep the canonical Latin spelling as their surface.
+///
+/// Grouped by WHY the English term is the key itself, because the next locale
+/// sweep must be able to tell a deliberate English identity from a Latin word
+/// that was never translated.
+const EN_KEPT_IDENTITY: &[&str] = &[
+    // keywords — English words.
+    "schema",
+    "own",
+    "copy",
+    "axis",
+    "via",
+    "before",
+    "until",
+    "tag",
+    "cli",
+    "cursor",
+    "vertex",
+    "fragment",
+    "lane",
+    "scan",
+    // keywords — proper name; the project's own spelling, kept by default.
+    "radix",
+    // types — English words and settled programming terms of art.
+    "ascii",
+    "regex",
+    "json",
+    "queue",
+    "stack",
+    "tensor",
+    "vector",
+    "matrix",
+    "atomic",
+    "series",
+    "census",
+    "trapped",
+    // intrinsics — English words and verbs.
+    "compare_exchange",
+    "exchange",
+    "load",
+    "store",
+    "cursor",
+    "gather",
+    "materialize",
+    "union",
+    // intrinsics — algorithm and shader-domain terms of art (operator ruling
+    // 2026-10-27): industry names with no settled English replacement.
+    "matmul",
+    "rope_half",
+    "softmax_causal",
+    "gelu",
+    "silu",
+    "swizzle",
+    "rank",
+    "norm",
+    // intrinsics — the trigonometric family's canonical keys are the standard
+    // math names (operator ruling 2026-11-09).
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "asinh",
+    "acosh",
+    "atanh",
+    "atan2",
+    "sigmoid",
+];
+
+/// The en keyword, type and intrinsic rows whose surface still equals the
+/// canonical key (or that keep the key as an alias) are exactly the enumerated
+/// English identities. Any other identity row leaks a Latin spelling back into
+/// an English source, so a translation that regresses is caught here, and a
+/// deliberate identity row has to be added to the list with its reason.
+#[test]
+fn en_identity_rows_are_english_terms() {
+    let en = owned_installed_pack("en");
+    let mut identity = BTreeSet::new();
+    let mut note = |key: &str, canonical: &str, aliases: &[String]| {
+        if canonical == key || aliases.iter().any(|alias| alias == key) {
+            identity.insert(key.to_owned());
+        }
+    };
+    for (key, binding) in &en.keywords {
+        note(key, &binding.canonical, &binding.aliases);
+    }
+    for (key, binding) in &en.types {
+        note(key, &binding.canonical, &binding.aliases);
+    }
+    for (key, binding) in &en.intrinsics {
+        note(key, &binding.canonical, &binding.aliases);
+    }
+
+    let expected: BTreeSet<String> = EN_KEPT_IDENTITY
+        .iter()
+        .map(|key| (*key).to_owned())
+        .collect();
+    assert_eq!(
+        identity, expected,
+        "en identity rows must be exactly the enumerated English terms"
+    );
+}
+
 /// Technical names en keeps as identity rows and the translated packs keep
 /// too (algorithm and shader-domain identifiers with no settled native term).
 /// Every other canonical must carry a translated surface in every non-la pack.

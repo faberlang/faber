@@ -70,7 +70,7 @@ existing `production_hygiene_budgets` pattern.
    of range"` becomes `"{fractus} to {numerus} …"` rendered in the program's locale, or
    neutral English type names if the runtime cannot know the locale).
 5. **Check:** a pack test fails if an `en` message or help string contains a word from the
-   `la` spelling column outside a placeholder (about 141 strings today), and the reverse
+   `la` spelling column outside a placeholder (about 142 strings today), and the reverse
    for `la` once its translation is complete (about 1,540 `la` strings are still English).
 
 ## R4. Comments and docs

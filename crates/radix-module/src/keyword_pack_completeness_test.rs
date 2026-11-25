@@ -141,8 +141,8 @@ fn key_set_drift(section: &str, sections: &[(&str, BTreeSet<String>)]) -> Vec<St
 /// can join them on the Latin key. `[keywords]` and `[types]` are compared
 /// across all eight; `[intrinsics]` across the seven non-la packs (la owns no
 /// section: identity-by-absence, asserted by the intrinsic completeness gate).
-/// Keys are read from the parsed binding maps, so a table-valued row such as
-/// en `approximata = { canonical = "approx", .. }` counts like a string row.
+/// Keys are read from the parsed binding maps, so a row counts whatever shape it
+/// takes; en `approximata = "approx"` is the localized sample checked below.
 #[test]
 fn installed_packs_carry_one_key_set_per_section() {
     let packs: Vec<(&str, LocalePack)> = INSTALLED_LOCALES
@@ -172,7 +172,7 @@ fn installed_packs_carry_one_key_set_per_section() {
         .1;
     assert!(
         en.intrinsics.contains_key("approximata"),
-        "table-valued en `approximata` row must be counted by the parity check"
+        "en `approximata` row must be counted by the parity check"
     );
 }
 
