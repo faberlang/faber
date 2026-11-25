@@ -709,6 +709,23 @@ fn collect_expr_defs(
             }
             collect_block_defs(body, registry);
         }
+        // Field-walk binders are definition sites reached from the body; the
+        // node records them without their spelling.
+        HirExpressionKind::IteraCampi {
+            source,
+            name_binding,
+            value_binding,
+            authored_body,
+            steps,
+        } => {
+            registry.insert(*name_binding);
+            registry.insert(*value_binding);
+            collect_expr_defs(source, registry);
+            collect_block_defs(authored_body, registry);
+            for step in steps {
+                collect_block_defs(&step.body, registry);
+            }
+        }
         // Range-product binders are definition sites, so paths in the body
         // must be able to resolve them even though no local statement declares them.
         HirExpressionKind::IteraRange {
@@ -1109,6 +1126,18 @@ fn collect_hir_registry_for_hir<'a>(
                     collect_expr(source, registry);
                 }
                 collect_block(body, registry);
+            }
+            HirExpressionKind::IteraCampi {
+                source,
+                authored_body,
+                steps,
+                ..
+            } => {
+                collect_expr(source, registry);
+                collect_block(authored_body, registry);
+                for step in steps {
+                    collect_block(&step.body, registry);
+                }
             }
             // Range expressions can own side-table sites independently of the body.
             HirExpressionKind::IteraRange { ranges, body, .. } => {
@@ -2448,6 +2477,21 @@ pub(crate) fn validate_referential_integrity(
                     validate_expr(source, checks)?;
                 }
                 validate_block(body, checks)?;
+            }
+            HirExpressionKind::IteraCampi {
+                source,
+                name_binding,
+                value_binding,
+                authored_body,
+                steps,
+            } => {
+                checks.check_def(*name_binding)?;
+                checks.check_def(*value_binding)?;
+                validate_expr(source, checks)?;
+                validate_block(authored_body, checks)?;
+                for step in steps {
+                    validate_block(&step.body, checks)?;
+                }
             }
             // Product binders are declared by this expression rather than local
             // statements, but their names still belong to the same interner.

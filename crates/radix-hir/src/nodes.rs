@@ -1999,6 +1999,31 @@ pub enum HirExpressionKind {
         mutable: bool,
     },
 
+    /// Concrete field walk `itera ex <subject> apud [name] <value>`.
+    ///
+    /// Typecheck unrolls the walk over one subject whose type is a structural
+    /// record or a nominal `genus` (class), producing one
+    /// [`HirFieldStep`] per immediate instance field. Static (`fixum`) fields
+    /// are excluded. `name` binds each field's spelling as text and `value`
+    /// binds that field's own concrete type, so no union or erased carrier is
+    /// introduced. `authored_body` is the source body before unrolling;
+    /// `steps` holds the checked per-field clones.
+    ///
+    /// Which step runs first is decided by the producer for determinism only:
+    /// no field order is promised, so a program may not depend on it.
+    IteraCampi {
+        /// Subject expression whose record or genus fields are walked.
+        source: Box<HirExpression>,
+        /// `apud` binder receiving each field's spelling as text.
+        name_binding: DefId,
+        /// Element binder receiving each field's value at its own type.
+        value_binding: DefId,
+        /// Authored body, before per-field unrolling.
+        authored_body: Box<HirBlock>,
+        /// One checked body clone per immediate instance field.
+        steps: Vec<HirFieldStep>,
+    },
+
     /// Cartesian `itera ab` range-product walk over N >= 2 declared domains.
     ///
     /// N == 1 lowers through [`HirExpressionKind::Itera`] unchanged. The
@@ -3867,4 +3892,19 @@ pub struct HirModuleEnd {
 
     /// Source span of the structural end.
     pub span: Span,
+}
+
+/// One unrolled field step of an [`HirExpressionKind::IteraCampi`] walk.
+///
+/// The step owns a checked clone of the authored body whose local definition
+/// identities were remapped away from the authored body's, so every step is
+/// independently typed and lowered. Step order is for determinism only; no
+/// field order is promised to a program.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirFieldStep {
+    /// Field spelling, bound to the walk's `name` binder.
+    pub name: Symbol,
+
+    /// Checked body clone for this field.
+    pub body: Box<HirBlock>,
 }

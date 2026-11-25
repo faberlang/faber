@@ -431,6 +431,18 @@ impl FragmentDefinitionChecker<'_> {
                 }
                 self.check_block(body);
             }
+            HirExpressionKind::IteraCampi {
+                source,
+                authored_body,
+                steps,
+                ..
+            } => {
+                self.check_expr(source);
+                self.check_block(authored_body);
+                for step in steps {
+                    self.check_block(&step.body);
+                }
+            }
             HirExpressionKind::IteraRange { ranges, body, .. } => {
                 for range in ranges {
                     self.check_expr(range);

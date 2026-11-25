@@ -3421,6 +3421,9 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::IteraRange { .. } => {
             "range-product itera before ordered-walk MIR lowering"
         }
+        HirExpressionKind::IteraCampi { .. } => {
+            "field-walk itera before concrete-field MIR lowering"
+        }
         HirExpressionKind::Reduction { .. } => "reducta_not_lowered",
         HirExpressionKind::Scan { .. } => "scan_not_lowered",
         HirExpressionKind::Sort { .. } => "sort_expression_not_lowered",

@@ -901,6 +901,32 @@ impl super::FaberCodegen<'_> {
                 });
                 writer.write("}");
             }
+            HirExpressionKind::IteraCampi {
+                source,
+                name_binding,
+                value_binding,
+                authored_body,
+                ..
+            } => {
+                // Print the authored walk, not its unrolled steps.
+                writer.write(surface.keyword(TokenKind::Itera));
+                writer.write(" ");
+                writer.write(surface.keyword(TokenKind::Ex));
+                writer.write(" ");
+                self.write_expr(source, names, surface, writer);
+                writer.write(" ");
+                writer.write(surface.keyword(TokenKind::Apud));
+                writer.write(" [");
+                writer.write(&self.name_for_def_imported(*name_binding, names));
+                writer.write("] ");
+                writer.write(&self.name_for_def_imported(*value_binding, names));
+                writer.writeln(" {");
+                writer.indented(|writer| {
+                    self.write_block(authored_body, names, surface, writer);
+                    self.write_block_end_trivia(authored_body, writer);
+                });
+                writer.write("}");
+            }
             // A legacy range-product HIR node prints the equivalent explicit
             // nested clauses; the parser and lowering no longer use an implicit
             // comma-separated range series.

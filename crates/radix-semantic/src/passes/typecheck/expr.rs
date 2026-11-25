@@ -1151,6 +1151,21 @@ impl TypeChecker<'_> {
             } => super::range::check_range_product_expr(
                 self, ranges, bindings, *mutable, body, expr.span,
             ),
+            HirExpressionKind::IteraCampi {
+                source,
+                authored_body,
+                steps,
+                ..
+            } => {
+                // No producer unrolls a field walk yet; check the children so
+                // independent errors still surface, then recover as vacuum.
+                self.check_expr(source);
+                self.check_block(authored_body, None);
+                for step in steps.iter_mut() {
+                    self.check_block(&mut step.body, None);
+                }
+                self.vacuum_type()
+            }
             HirExpressionKind::Reduction {
                 op,
                 source,

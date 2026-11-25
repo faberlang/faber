@@ -2329,6 +2329,42 @@ pub(super) fn rewrite_expr(
                 diagnostics,
             );
         }
+        HirExpressionKind::IteraCampi {
+            source,
+            authored_body,
+            steps,
+            ..
+        } => {
+            rewrite_expr(
+                unit_path,
+                source,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
+            rewrite_block(
+                unit_path,
+                authored_body,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
+            for step in steps {
+                rewrite_block(
+                    unit_path,
+                    &mut step.body,
+                    interner,
+                    targets,
+                    data_member_targets,
+                    namespaces,
+                    diagnostics,
+                );
+            }
+        }
         // Every Cartesian range extent can contain a linked call, just like the loop body. This
         // traversal adds no equal-length policy: range products are not lockstep iteration.
         HirExpressionKind::IteraRange { ranges, body, .. } => {

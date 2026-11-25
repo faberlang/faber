@@ -388,6 +388,20 @@ impl AirPurityChecker<'_> {
                 }
                 self.check_block(body);
             }
+            HirExpressionKind::IteraCampi {
+                source,
+                authored_body,
+                steps,
+                ..
+            } => {
+                // Same fail-closed stance as the other itera loops.
+                self.reject(expr.span, "itera_loop");
+                self.check_expr(source);
+                self.check_block(authored_body);
+                for step in steps {
+                    self.check_block(&step.body);
+                }
+            }
             HirExpressionKind::IteraRange { ranges, body, .. } => {
                 // Same AIR fail-closed stance as the other itera loops: the
                 // product is rejected as a loop effect while its ranges and

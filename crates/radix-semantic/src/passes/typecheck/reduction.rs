@@ -1654,6 +1654,18 @@ impl ReductionBodyState {
                 }
                 self.walk_block(checker, body);
             }
+            HirExpressionKind::IteraCampi {
+                source,
+                authored_body,
+                steps,
+                ..
+            } => {
+                self.walk_expr(checker, source);
+                self.walk_block(checker, authored_body);
+                for step in steps {
+                    self.walk_block(checker, &step.body);
+                }
+            }
             HirExpressionKind::IteraRange { ranges, body, .. } => {
                 for range in ranges {
                     self.walk_expr(checker, range);
