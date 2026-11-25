@@ -8,7 +8,7 @@ locale = "en"
 @ public
 kernel k<size R, size C>(tensor<i32, [R, C]> tab, tensor<f64, [R, C]> a, mut tensor<f64, [R, C]> out) → void {
     for from out at [i, j] thread lane let old {
-        let i32 sc_p1 ← ((j ↦ f64) + 1.0) ↦ i32 via Floor ⊥ 0
+        let i32 sc_p1 ← ((j ↦ f64) + 1.0) ↦ i32 via floor ⊥ 0
         out[[i, j]] ← a[[i, sc_p1]]
     }
 }

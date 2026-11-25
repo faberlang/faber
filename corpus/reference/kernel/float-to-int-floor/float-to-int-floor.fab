@@ -3,7 +3,7 @@ term = "float-to-int-floor"
 kind = "kernel"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "kernel_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "conversio_expr", "filum_clause", "expression", "nota_stmt", "incipit_stmt"]
 category = "kernel"
-summary = "A kernel converts f32 to i32 with an explicit rounding word: `via Floor ⊥ 0` floors in the lane, the i32 store is exact, and a value the integer cannot hold takes the ⊥ default — on the reference oracle and the CPU and Metal devices alike."
+summary = "A kernel converts f32 to i32 with an explicit rounding word: `via floor ⊥ 0` floors in the lane, the i32 store is exact, and a value the integer cannot hold takes the ⊥ default — on the reference oracle and the CPU and Metal devices alike."
 related = ["nucleum", "fractus", "↦", "via", "⊥"]
 locale = "en"
 
@@ -13,10 +13,10 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `q ↦ i32 via Floor ⊥ 0` is legal kernel code on the device routes:
+#   • `q ↦ i32 via floor ⊥ 0` is legal kernel code on the device routes:
 #     the conversion lowers on the CPU workers and on Metal (the fusion
 #     containment cell helper `cella` is the production user)
-#   • The rounding word decides the value (Floor: toward negative infinity,
+#   • The rounding word decides the value (floor: toward negative infinity,
 #     so `-0.5` floors to `-1`); the bare `q ↦ i32` without `via` is a
 #     compile error
 #   • A value the i32 carrier cannot hold (here 3e9) takes the `⊥ 0`
@@ -35,7 +35,7 @@ locale = "en"
 @ public
 kernel floornum<size N>(tensor<f32, [N]> qs, mut tensor<i32, [N]> cells) → void {
     for from qs at [i] thread lane let q {
-        cells[[i]] ← q ↦ i32 via Floor ⊥ 0
+        cells[[i]] ← q ↦ i32 via floor ⊥ 0
     }
 }
 

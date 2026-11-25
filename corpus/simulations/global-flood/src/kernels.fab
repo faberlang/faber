@@ -27,7 +27,7 @@
 #    f64 scalar kernel parameter (GF6: parameters live in `prm`), `prm` and
 #    `clock` slots read into locals before the lane loop (GF5), lane
 #    coordinates used as `i ↦ f64` (GF8), integers stored with
-#    `↦ i32 via Floor ⊥ 0` and never negative (GF1), reductions over one
+#    `↦ i32 via floor ⊥ 0` and never negative (GF1), reductions over one
 #    plane's own binder (GF4).
 #  * State: four planes h (m), qx, qy, qz (m^2/s): h times the velocity as a
 #    3-D Cartesian vector, kept tangent to the sphere (remove the radial part

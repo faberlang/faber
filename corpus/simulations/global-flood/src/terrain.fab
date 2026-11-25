@@ -27,7 +27,7 @@
 #                  (west faces 0..N of each row); sill_y and open_y are
 #                  6 x (N + 1) x N (south faces 0..N of each column).
 #
-# The loader decodes each file in one `↦ tensor<f64, [...]> via Le`
+# The loader decodes each file in one `↦ tensor<f64, [...]> via le`
 # conversion and scatters it into the panel layout with a kernel (never an
 # element-by-element host loop), then fills the ghost cells of `bed` with
 # `fill_ghosts`.

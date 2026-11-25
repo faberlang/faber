@@ -63,3 +63,29 @@ fn decimal_store_recovery_effect_is_sequenced_with_its_sibling() {
         "the call consumes the ordered temporaries:\n{code}"
     );
 }
+
+#[test]
+fn lower_case_radix_hints_pack_and_parse_like_title_case() {
+    let code = emitted(
+        "main {\n    let ascii<size 2> text ← 255 ↦ ascii<size 2> via hex\n    print text\n    let i32 parsed ← \"ff\" ↦ i32 via hex\n    print parsed\n    let i32 bits ← \"101\" ↦ i32 via bin\n    print bits\n    let i32 octal ← \"777\" ↦ i32 via oct\n    print octal\n}",
+    );
+    assert!(
+        code.contains("faber_try_ascii_pack(faber_a, INT64_C(255), 16, 2,"),
+        "the lower-case hex hint packs at radix 16:\n{code}"
+    );
+    assert!(
+        code.contains("faber_try_text_int(\"ff\", 16,")
+            && code.contains("faber_try_text_int(\"101\", 2,")
+            && code.contains("faber_try_text_int(\"777\", 8,"),
+        "the lower-case radix hints reach the parser:\n{code}"
+    );
+}
+
+#[test]
+fn lower_case_rounding_hint_rounds_like_title_case() {
+    let code = emitted("main {\n    let float f ← 2.5\n    print f ↦ int via floor\n}");
+    assert!(
+        code.contains("faber_try_float_int(l_f, 0,"),
+        "the lower-case floor hint selects mode 0:\n{code}"
+    );
+}

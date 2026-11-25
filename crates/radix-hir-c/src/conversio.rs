@@ -1458,8 +1458,8 @@ impl Emitter<'_> {
 
     /// Format an integer as exactly `capacity` zero-padded ASCII radix digits in the arena.
     ///
-    /// A `Hex`, `Bin`, or `Oct` hint is required; the last recognized hint wins and other symbols
-    /// are ignored. Negative values and digits exceeding capacity select text recovery or call
+    /// A `Hex`/`hex`, `Bin`/`bin`, or `Oct`/`oct` hint is required; the last recognized hint wins
+    /// and other symbols are ignored. Negative values and digits exceeding capacity select text recovery or call
     /// `faber_conv_fail`. The recovery must emit `Value::Text`; boundedness is an upstream type
     /// obligation. Returns hint, expression, or recovery-class errors and preserves effects from
     /// both the source and a potentially effectful recovery. Numeric attempt helpers use an
@@ -1477,14 +1477,16 @@ impl Emitter<'_> {
         let mut radix = 10;
         for param in params {
             match self.names.resolve_symbol(*param) {
-                "Hex" => radix = 16,
-                "Bin" => radix = 2,
-                "Oct" => radix = 8,
+                "Hex" | "hex" => radix = 16,
+                "Bin" | "bin" => radix = 2,
+                "Oct" | "oct" => radix = 8,
                 _ => {}
             }
         }
         if radix == 10 {
-            return Err(not_yet("ascii pack without a Hex, Bin, or Oct hint"));
+            return Err(not_yet(
+                "ascii pack without a Hex/hex, Bin/bin, or Oct/oct hint",
+            ));
         }
         let n = self.temps;
         self.temps += 1;
@@ -2257,19 +2259,21 @@ impl Emitter<'_> {
         }
     }
 
-    /// Choose a text-integer radix: decimal by default, or the last `Hex`/`Bin`/`Oct` hint.
+    /// Choose a text-integer radix: decimal by default, or the last `Hex`/`hex`, `Bin`/`bin`, or
+    /// `Oct`/`oct` hint.
     ///
-    /// Other hints are ignored except `Be`, `Le`, and `Code`, which return a named refusal.
+    /// Other hints are ignored except `Be`/`be`, `Le`/`le`, and `Code`/`code`, which return a named
+    /// refusal.
     /// This helper is also called by the checked integer and float-to-integer paths, although
     /// those runtime attempts do not consume its radix result.
     fn radix_hint(&self, params: &[Symbol]) -> Result<u32, CodegenError> {
         let mut radix = 10;
         for param in params {
             match self.names.resolve_symbol(*param) {
-                "Hex" => radix = 16,
-                "Bin" => radix = 2,
-                "Oct" => radix = 8,
-                "Be" | "Le" | "Code" => {
+                "Hex" | "hex" => radix = 16,
+                "Bin" | "bin" => radix = 2,
+                "Oct" | "oct" => radix = 8,
+                "Be" | "be" | "Le" | "le" | "Code" | "code" => {
                     return Err(not_yet("byte-order or code conversion hint"));
                 }
                 _ => {}

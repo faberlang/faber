@@ -19,8 +19,8 @@ locale = "en"
 #   • Both directions — `n ↦ b32 ↦ f32` reads a pattern held in a u32 as a float, and `x ↦ b32 ↦ u32` takes the pattern out of a float (plus the u16/f16 and u64/f64 twins).
 #   • Exact pairs only — b16 pairs with f16, b32 with f32, b64 with f64; anything else rejects.
 #   • Bit-identical for the pinned payloads, NaN spellings included: the runner keeps a NaN's sign and payload through the f16/bf16 slot (0xFE00 stays 0xFE00).
-#   • The chain — `list<b8>[0‥2] ↦ u16 via Le ↦ b16 ↦ f16 ↦ f32` widens the f16 value exactly, with no intermediate binding.
-#   • Extended composition law, observable side — `list<b8>[0‥2] ↦ u16 via Le ↦ b16 ↦ f16 ↦ f32` equals the oracle f32 value. The direct `list<b8>[0‥2] ↦ f16 via Le` window row is unshipped (OQ1); the equivalence to it is the derived claim, not executed here.
+#   • The chain — `list<b8>[0‥2] ↦ u16 via le ↦ b16 ↦ f16 ↦ f32` widens the f16 value exactly, with no intermediate binding.
+#   • Extended composition law, observable side — `list<b8>[0‥2] ↦ u16 via le ↦ b16 ↦ f16 ↦ f32` equals the oracle f32 value. The direct `list<b8>[0‥2] ↦ f16 via le` window row is unshipped (OQ1); the equivalence to it is the derived claim, not executed here.
 #   • A pattern is not a value conversion — the same u16 window prints 15872.0 without the marker and 1.5 through `b16 ↦ f16`.
 #
 # Common mistakes:
@@ -53,13 +53,13 @@ locale = "en"
 
 main {
     # 0x7fc00000 is a quiet NaN payload; it must survive the round trip.
-    let _ nan_bits ← |00 00 c0 7f|[0 ‥ 4] ↦ u32 via Le
+    let _ nan_bits ← |00 00 c0 7f|[0 ‥ 4] ↦ u32 via le
     let _ nan ← (nan_bits ↦ b32) ↦ f32
     let _ back ← (nan ↦ b32) ↦ u32
 
     # Composition algebra: endian read + bitcast ≡ direct float endian read.
-    let _ composed ← ((|00 00 c0 7f|[0 ‥ 4] ↦ u32 via Le) ↦ b32) ↦ f32
-    let _ direct ← |00 00 c0 7f|[0 ‥ 4] ↦ f32 via Le
+    let _ composed ← ((|00 00 c0 7f|[0 ‥ 4] ↦ u32 via le) ↦ b32) ↦ f32
+    let _ direct ← |00 00 c0 7f|[0 ‥ 4] ↦ f32 via le
     let _ composed_bits ← (composed ↦ b32) ↦ u32
     let _ direct_bits ← (direct ↦ b32) ↦ u32
 
@@ -80,16 +80,16 @@ main {
     let _ sub_f16 ← (1 ∷ u16 ↦ b16) ↦ f16
     let _ sub_bits16 ← (sub_f16 ↦ b16) ↦ u16
 
-    # Extended composition law, observable side: u16 Le window → b16 → f16 →
+    # Extended composition law, observable side: u16 le window → b16 → f16 →
     # widen f32. `|00 3c|` is 0x3C00 = 1.0f16, so the fold equals the oracle f32
-    # value 1.0. The direct `f16 via Le` window row is unshipped (OQ1);
+    # value 1.0. The direct `f16 via le` window row is unshipped (OQ1);
     # the equivalence to it is the derived claim, not executed here.
-    let _ folded ← (((|00 3c|[0 ‥ 2] ↦ u16 via Le) ↦ b16) ↦ f16) ↦ f32
+    let _ folded ← (((|00 3c|[0 ‥ 2] ↦ u16 via le) ↦ b16) ↦ f16) ↦ f32
 
     # A pattern is reinterpretation, not value conversion: the same 0x3E00
     # window is 15872 as an integer value, 1.5 as f16 bits.
-    let _ value ← (|00 3e|[0 ‥ 2] ↦ u16 via Le) ↦ f32
-    let _ reinterp ← (((|00 3e|[0 ‥ 2] ↦ u16 via Le) ↦ b16) ↦ f16) ↦ f32
+    let _ value ← (|00 3e|[0 ‥ 2] ↦ u16 via le) ↦ f32
+    let _ reinterp ← (((|00 3e|[0 ‥ 2] ↦ u16 via le) ↦ b16) ↦ f16) ↦ f32
     print back
     print direct_bits
     print one_bits

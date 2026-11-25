@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Bulk typed reinterpretation of lista<b8> as a tensor whose extent is a run-time size read from a binding."
-syntax = "lista<b8> ↦ tensor<E, [N, magnitudo n]> via Be|Le"
+syntax = "lista<b8> ↦ tensor<E, [N, magnitudo n]> via be|le"
 related = ["↦", "list<b8>", "tensor", "float"]
 locale = "la"
 
@@ -28,12 +28,12 @@ locale = "la"
 #     extent — Rust cannot read a value for it and declines by name. A
 #     `magnitudo` parameter witnessed by a tensor argument axis works, as does
 #     an expression extent over an in-scope binding (`magnitudo (n - 1)`).
-#   • Omitting Be/Le — the byte order is never implied, for any element width.
+#   • Omitting be/le — the byte order is never implied, for any element width.
 #
 # See also: ↦, lista<b8>, tensor, magnitudo
 # =============================================================================
 
-# conversio — lista<b8> ↦ tensor<E, [N, magnitudo n]> via Be|Le
+# conversio — lista<b8> ↦ tensor<E, [N, magnitudo n]> via be|le
 #
 # EXPECTED stdout: see octeti-tensor-runtime-extent-la.expected
 #
@@ -49,14 +49,14 @@ incipit {
     sit numerus n ← runtime_extent(3)
     sit lista<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
     sit lista<b8> short_raw ← |00 00 80 3f 00 00 00 40|
-    sit tensor<f32, [2, magnitudo n]> grid ← raw ↦ tensor<f32, [2, magnitudo n]> via Le
+    sit tensor<f32, [2, magnitudo n]> grid ← raw ↦ tensor<f32, [2, magnitudo n]> via le
     sit lista<numerus, magnitudo 2> dims ← grid.magnitudines()
     nota grid[[0, 0]]
     nota grid[[1, 2]]
     nota dims
 
     fac {
-        sit tensor<f32, [2, magnitudo n]> bad ← short_raw ↦ tensor<f32, [2, magnitudo n]> via Le
+        sit tensor<f32, [2, magnitudo n]> bad ← short_raw ↦ tensor<f32, [2, magnitudo n]> via le
         nota bad[[0, 0]]
     }
     cape err {

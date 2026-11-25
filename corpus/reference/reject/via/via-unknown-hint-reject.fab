@@ -7,7 +7,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "A conversion hint must be one of the fixed supported words; unknown hint names are refused."
-syntax = "\"ff\" ↦ i32 via Base16 — rejected; write via Hex"
+syntax = "\"ff\" ↦ i32 via Base16 — rejected; write via hex"
 related = ["↦", "via"]
 locale = "en"
 
@@ -20,9 +20,9 @@ check_only = true
 # =============================================================================
 #
 # What this teaches:
-#   • Conversion hints are the fixed set Hex, Bin, Oct, Be, Le and Code.
+#   • Conversion hints are the fixed set hex, bin, oct, be, le and code.
 #     An unknown word is refused by name instead of falling back.
-#   • `via Hex` is the spelling that works; a hint on a target that takes
+#   • `via hex` is the spelling that works; a hint on a target that takes
 #     none is refused too.
 #
 main {

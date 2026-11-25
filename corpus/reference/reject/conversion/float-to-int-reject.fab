@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Rejected route: a bare float or decimal to integer conversion has no rounding choice."
-syntax = "<float|d64> ↦ <integer> — rejected without via Floor|Ceil|HalfEven|Trunc"
+syntax = "<float|d64> ↦ <integer> — rejected without via floor|ceil|half_even|trunc"
 related = ["↦", "via"]
 locale = "en"
 no_expected = "rejects"
@@ -23,7 +23,7 @@ check_only = true
 # What this teaches:
 #   • A bare `float ↦ int` is a compile error: the checker refuses it with one
 #     named diagnostic (SEM016 float_to_integer_requires_rounding, need).
-#   • Say the rounding: `via Floor`, `via Ceil`, `via HalfEven` or `via Trunc`.
+#   • Say the rounding: `via floor`, `via ceil`, `via half_even` or `via trunc`.
 #
 # Common mistakes:
 #   • expecting `↦` to truncate — there is no default rounding.

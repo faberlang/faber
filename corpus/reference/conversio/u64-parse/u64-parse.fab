@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Parsing text into `u64` is exact through the whole unsigned range, in decimal and at a radix; text outside the range, or not a number, takes the `⊥` default."
-syntax = "<textus> ↦ u64 [via Hex|Bin|Oct] [⊥ <default>]"
+syntax = "<textus> ↦ u64 [via hex|bin|oct] [⊥ <default>]"
 related = ["↦", "⊥", "via", "u64"]
 locale = "en"
 
@@ -16,8 +16,8 @@ locale = "en"
 #
 # What this teaches:
 #   • `"18446744073709551615" ↦ u64` is the largest `u64`, and the upper half
-#     of the range (from 2^63) parses exactly, in decimal and with `via Hex`,
-#     `via Bin` and `via Oct`.
+#     of the range (from 2^63) parses exactly, in decimal and with `via hex`,
+#     `via bin` and `via oct`.
 #   • Text outside the target's range — 2^64, a minus sign into an unsigned
 #     target, 2^63 into `i64` — and text that is not a number take the `⊥`
 #     default; the parse never wraps and never rounds.
@@ -50,12 +50,12 @@ main {
     print "twelve" ↦ u64 ⊥ 7
 
     # 3. The same range at a radix.
-    print "ffffffffffffffff" ↦ u64 via Hex ⊥ 7
-    print "8000000000000000" ↦ u64 via Hex ⊥ 7
-    print "10000000000000000" ↦ u64 via Hex ⊥ 7
-    print "1111111111111111111111111111111111111111111111111111111111111111" ↦ u64 via Bin ⊥ 7
-    print "1777777777777777777777" ↦ u64 via Oct ⊥ 7
-    print "2000000000000000000000" ↦ u64 via Oct ⊥ 7
+    print "ffffffffffffffff" ↦ u64 via hex ⊥ 7
+    print "8000000000000000" ↦ u64 via hex ⊥ 7
+    print "10000000000000000" ↦ u64 via hex ⊥ 7
+    print "1111111111111111111111111111111111111111111111111111111111111111" ↦ u64 via bin ⊥ 7
+    print "1777777777777777777777" ↦ u64 via oct ⊥ 7
+    print "2000000000000000000000" ↦ u64 via oct ⊥ 7
 
     # 4. `i64` keeps its own bounds.
     print "-9223372036854775808" ↦ i64 ⊥ 7

@@ -28,7 +28,7 @@ fn narrow(int n) → u8 ⇥ string {
 }
 
 fn truncate(float x) → int ⇥ string {
-    return x ↦ int via Trunc
+    return x ↦ int via trunc
 }
 
 main {
@@ -54,7 +54,7 @@ main {
     }
 
     do {
-        let int c ← huge ↦ int via Trunc
+        let int c ← huge ↦ int via trunc
         print c
     }
     catch err {

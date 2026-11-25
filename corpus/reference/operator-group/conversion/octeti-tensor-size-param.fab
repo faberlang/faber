@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Bulk typed reinterpretation of list<b8> as a tensor whose extent is a size parameter witnessed by a tensor argument axis."
-syntax = "list<b8> ↦ tensor<E, [N]> via Be|Le"
+syntax = "list<b8> ↦ tensor<E, [N]> via be|le"
 related = ["↦", "list<b8>", "tensor", "size"]
 locale = "en"
 
@@ -29,12 +29,12 @@ locale = "en"
 #     can read a value for it, so the conversion is declined by name. A `size`
 #     parameter witnessed by a tensor argument axis works, as does an
 #     expression extent over an in-scope binding (`size (n - 1)`).
-#   • Omitting Be/Le — the byte order is never implied, for any element width.
+#   • Omitting be/le — the byte order is never implied, for any element width.
 #
 # See also: ↦, list<b8>, tensor, size
 # =============================================================================
 
-# conversio — list<b8> ↦ tensor<E, [N]> via Be|Le
+# conversio — list<b8> ↦ tensor<E, [N]> via be|le
 #
 # GRAMMAR:
 #   convertExpr :← expr '↦' tensorType 'via' endian
@@ -55,7 +55,7 @@ fn runtime_extent(int value) → int {
 }
 
 fn decode<size N>(tensor<f32, [N]> proto, list<b8> raw) → tensor<f32, [N]> ⇥ string {
-    return raw ↦ tensor<f32, [N]> via Le
+    return raw ↦ tensor<f32, [N]> via le
 }
 
 main {

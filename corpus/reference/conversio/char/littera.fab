@@ -4,8 +4,8 @@ kind = "conversio"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "expression", "literal", "nota_stmt"]
 category = "conversion"
 canonical = false
-summary = "A char (littera) is a one-letter string: numbers convert to their digits, and code points use the Code hint."
-syntax = "<n> ↦ string | ascii | char, <char> ↦ int | string, <string> ↦ char, <char> ↦ u32 via Code, <n> ↦ char via Code"
+summary = "A char (littera) is a one-letter string: numbers convert to their digits, and code points use the code hint."
+syntax = "<n> ↦ string | ascii | char, <char> ↦ int | string, <string> ↦ char, <char> ↦ u32 via code, <n> ↦ char via code"
 related = ["↦", "char", "string", "ascii", "list<b8>", "Code"]
 locale = "en"
 
@@ -24,13 +24,13 @@ locale = "en"
 #   • `s ↦ char` is the only letter of s and fails unless s has exactly one.
 #   • `list<b8> ↦ string` decodes UTF-8 and can fail; `list<b8> ↦ ascii` checks every
 #     byte is below 128; one byte converts through a window `b[i‥i+1] ↦ ascii`.
-#   • Code points use the `Code` hint: `'A' ↦ u32 via Code` is 65 and
-#     `65 ↦ char via Code` is 'A' (fails above U+10FFFF and on surrogates).
+#   • code points use the `code` hint: `'A' ↦ u32 via code` is 65 and
+#     `65 ↦ char via code` is 'A' (fails above U+10FFFF and on surrogates).
 #   • Every failable row takes a `⊥` default (or propagates through `⇥`).
 #     A one-letter literal is ascii<size 1>, so a bare ascii default needs two.
 #
 # Common mistakes:
-#   • Expecting `65 ↦ char` to be 'A' — without `Code` it is the digits rule
+#   • Expecting `65 ↦ char` to be 'A' — without `code` it is the digits rule
 #     and fails (two letters). A byte is a number, so `b ↦ char` is digits too.
 #
 # See also: ↦, char, string, ascii, list<b8>
@@ -80,13 +80,13 @@ main {
 
     # Code points use the Code hint.
     let char big ← 'A'
-    let u32 code ← big ↦ u32 via Code
+    let u32 code ← big ↦ u32 via code
     print code
-    let char back ← 65 ↦ char via Code ⊥ '?'
+    let char back ← 65 ↦ char via code ⊥ '?'
     print back
-    let char surrogate ← 55296 ↦ char via Code ⊥ '?'
+    let char surrogate ← 55296 ↦ char via code ⊥ '?'
     print surrogate
-    let char beyond ← 1114112 ↦ char via Code ⊥ '?'
+    let char beyond ← 1114112 ↦ char via code ⊥ '?'
     print beyond
 }
 

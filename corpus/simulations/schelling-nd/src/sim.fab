@@ -59,7 +59,7 @@ fn permuted_ranks(mut Rng r, int n) → list<i32> {
     mut list<i32> ranks ← []
 
     for from by_cell let q {
-        ranks.append(q.rank ↦ i32 via Floor ⊥ 0)
+        ranks.append(q.rank ↦ i32 via floor ⊥ 0)
     }
 
     return ranks
@@ -478,7 +478,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
             # Per-agent mix drawn from the same stream, right after placement.
             for exclusive A let i {
                 let i64 key ← draw_key(mut rng)
-                let i64 scaled ← q_mix * 10000.0 ↦ i64 via Floor ⊥ 0
+                let i64 scaled ← q_mix * 10000.0 ↦ i64 via floor ⊥ 0
 
                 if key % 10000 ≺ scaled {
                     {
@@ -653,7 +653,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
 
         for exclusive C let i {
             if fmr[i] ≢ fzero_fm {
-                let int cnt ← fmr[i] ↦ i32 via Floor ⊥ 0
+                let int cnt ← fmr[i] ↦ i32 via floor ⊥ 0
                 flips_round ← flips_round + cnt
                 tip_dist_sum ← tip_dist_sum + (fds[i] ↦ f64)
                 tip_dist_cnt ← tip_dist_cnt + cnt
@@ -672,7 +672,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
 
         let list<f32> ctr_now ← ctr.flatten()
         let f64 moves_now ← ctr_now[0] ↦ f64
-        let int moved_this_round ← (moves_now - moves_before) ↦ i32 via Floor ⊥ 0
+        let int moved_this_round ← (moves_now - moves_before) ↦ i32 via floor ⊥ 0
         total_moves ← total_moves + moved_this_round
         print "round,§,§"(r, moved_this_round)
         rounds_run ← rounds_run + 1
@@ -829,7 +829,7 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
                     }
                 }
 
-                let int cid ← lcf[k] ↦ i32 via Floor ⊥ 0
+                let int cid ← lcf[k] ↦ i32 via floor ⊥ 0
 
                 if cid ≥ 0 {
                     {

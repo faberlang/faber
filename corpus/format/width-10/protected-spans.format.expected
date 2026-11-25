@@ -12,7 +12,7 @@ fn convert(string
         ←
         long_value_name
         ↦
-        u32 via Hex
+        u32 via hex
     return n
 }
 

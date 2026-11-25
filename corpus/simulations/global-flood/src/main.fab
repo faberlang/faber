@@ -230,12 +230,12 @@ main {
     let f64 mass_ppb ← (st[params.ST_MASS ↦ int] ÷ (sphere_area * depth) - 1.0) * 1000000000.0
     let f64 cfl_dt ← (params.CFL ↦ f64) ÷ ck[params.CLK_RATE ↦ int]
     print "global-flood,grid,C§,ghost,§,rows,§,cols,§"(n, params.GHOST, 6 * p, p)
-    print "global-flood,area-error-ppb,§"((area_ppb + 0.5) ↦ int via Floor)
-    print "global-flood,mass-error-ppb,§"((mass_ppb + 0.5) ↦ int via Floor)
-    print "global-flood,edge-ghosts-ok,§"((st[params.ST_GHOSTS_OK ↦ int] + 0.5) ↦ int via Floor)
-    print "global-flood,seam-faces-ok,§"((st[params.ST_MIRRORS_OK ↦ int] + 0.5) ↦ int via Floor)
-    print "global-flood,cfl-dt-seconds,§"(cfl_dt ↦ int via Floor)
-    print "global-flood,first-dt-seconds,§"(ck[params.CLK_DT ↦ int] ↦ int via Floor)
+    print "global-flood,area-error-ppb,§"((area_ppb + 0.5) ↦ int via floor)
+    print "global-flood,mass-error-ppb,§"((mass_ppb + 0.5) ↦ int via floor)
+    print "global-flood,edge-ghosts-ok,§"((st[params.ST_GHOSTS_OK ↦ int] + 0.5) ↦ int via floor)
+    print "global-flood,seam-faces-ok,§"((st[params.ST_MIRRORS_OK ↦ int] + 0.5) ↦ int via floor)
+    print "global-flood,cfl-dt-seconds,§"(cfl_dt ↦ int via floor)
+    print "global-flood,first-dt-seconds,§"(ck[params.CLK_DT ↦ int] ↦ int via floor)
 
     do device {
         kernels.plane_sum(area, params.ST_AREA, mut stats)
@@ -253,6 +253,6 @@ main {
     let list<f64> ck2 ← clock.flatten()
     let f64 final_mass_ppb ← (st2[params.ST_MASS ↦ int] ÷ (sphere_area * depth) - 1.0) * 1000000000.0
     print "global-flood,steps,§"(STEPS)
-    print "global-flood,final-time-seconds,§"(ck2[params.CLK_T ↦ int] ↦ int via Floor)
-    print "global-flood,final-mass-error-ppb,§"((final_mass_ppb + 0.5) ↦ int via Floor)
+    print "global-flood,final-time-seconds,§"(ck2[params.CLK_T ↦ int] ↦ int via floor)
+    print "global-flood,final-mass-error-ppb,§"((final_mass_ppb + 0.5) ↦ int via floor)
 }

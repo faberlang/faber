@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Bulk typed reinterpretation of list<b8> as a tensor whose extent is a run-time size read from a binding."
-syntax = "list<b8> ↦ tensor<E, [N, size n]> via Be|Le"
+syntax = "list<b8> ↦ tensor<E, [N, size n]> via be|le"
 related = ["↦", "list<b8>", "tensor", "float"]
 locale = "en"
 
@@ -27,12 +27,12 @@ locale = "en"
 #     extent — Rust cannot read a value for it and declines by name. A `size`
 #     parameter witnessed by a tensor argument axis works, as does an
 #     expression extent over an in-scope binding (`size (n - 1)`).
-#   • Omitting Be/Le — the byte order is never implied, for any element width.
+#   • Omitting be/le — the byte order is never implied, for any element width.
 #
 # See also: ↦, list<b8>, tensor, magnitudo
 # =============================================================================
 
-# conversio — list<b8> ↦ tensor<E, [N, size n]> via Be|Le
+# conversio — list<b8> ↦ tensor<E, [N, size n]> via be|le
 #
 # GRAMMAR:
 #   convertExpr :← expr '↦' tensorType 'via' endian
@@ -55,14 +55,14 @@ main {
     let int n ← runtime_extent(3)
     let list<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
     let list<b8> short_raw ← |00 00 80 3f 00 00 00 40|
-    let tensor<f32, [2, size n]> grid ← raw ↦ tensor<f32, [2, size n]> via Le
+    let tensor<f32, [2, size n]> grid ← raw ↦ tensor<f32, [2, size n]> via le
     let list<int, size 2> dims ← grid.shape()
     print grid[[0, 0]]
     print grid[[1, 2]]
     print dims
 
     do {
-        let tensor<f32, [2, size n]> bad ← short_raw ↦ tensor<f32, [2, size n]> via Le
+        let tensor<f32, [2, size n]> bad ← short_raw ↦ tensor<f32, [2, size n]> via le
         print bad[[0, 0]]
     }
     catch err {

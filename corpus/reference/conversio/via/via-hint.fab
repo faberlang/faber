@@ -3,8 +3,8 @@ term = "via"
 kind = "conversio"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "conversio_expr", "inline_default", "expression", "literal", "nota_stmt"]
 category = "conversion"
-summary = "A convert hint is a via clause on the conversion: `x ↦ u32 via Hex`. The clause binds tighter than the ⊥ default and chains."
-syntax = "<expr> ↦ <type> via Hex|Bin|Oct|Be|Le|Code [⊥ <default>]"
+summary = "A convert hint is a via clause on the conversion: `x ↦ u32 via hex`. The clause binds tighter than the ⊥ default and chains."
+syntax = "<expr> ↦ <type> via hex|bin|oct|be|le|code [⊥ <default>]"
 aliases = ["via clause", "convert hint"]
 related = ["↦", "⊥", "Bits", "Code", "list<b8>"]
 locale = "en"
@@ -16,23 +16,23 @@ locale = "en"
 #
 # What this teaches:
 #   • A hint is a modifier of the conversion, not part of the target type —
-#     `↦ u32 via Le` reads the window little-endian, `↦ i32 via Hex` parses
-#     hexadecimal text, `↦ char via Code` builds a character from a code
+#     `↦ u32 via le` reads the window little-endian, `↦ i32 via hex` parses
+#     hexadecimal text, `↦ char via code` builds a character from a code
 #     point.
-#   • The clause binds tighter than the `⊥` default — `x ↦ i32 via Hex ⊥ -1`
-#     is `(x ↦ i32 via Hex) ⊥ -1`, so the default catches a failed parse.
+#   • The clause binds tighter than the `⊥` default — `x ↦ i32 via hex ⊥ -1`
+#     is `(x ↦ i32 via hex) ⊥ -1`, so the default catches a failed parse.
 #   • Conversions chain, each hop with its own clause —
-#     `"ff" ↦ u32 via Hex ↦ f64` parses hexadecimal text as an unsigned
+#     `"ff" ↦ u32 via hex ↦ f64` parses hexadecimal text as an unsigned
 #     integer, then widens it to a float.
 #   • The hints are compile-time identifiers, spelled the same in every
-#     locale: Hex, Bin, Oct, Be, Le, Code. `via` itself is contextual;
+#     locale: hex, bin, oct, be, le, code. `via` itself is contextual;
 #     it stays an ordinary name everywhere a clause cannot start.
 #
 # Common mistakes:
 #   • writing the hint as a type argument — `int<u32, Be>` is the retired
-#     form; write `u32 via Be`
+#     form; write `u32 via be`
 #   • an unknown hint, or a hint on a target that takes none —
-#     `n ↦ string via Hex` is rejected
+#     `n ↦ string via hex` is rejected
 #
 # See also: ↦, ⊥, Bits, Code, list<b8>
 # =============================================================================
@@ -60,26 +60,26 @@ main {
     let list<b8> raw ← |3c 00|
 
     # Endian unpack of an exact-width window.
-    let u16 little ← raw[0 ‥ 2] ↦ u16 via Le
+    let u16 little ← raw[0 ‥ 2] ↦ u16 via le
     print little
-    let u16 big ← raw[0 ‥ 2] ↦ u16 via Be
+    let u16 big ← raw[0 ‥ 2] ↦ u16 via be
     print big
 
     # A chain: parse hex text as u32, then widen the number to f64.
-    let f64 widened ← ("ff" ↦ u32 via Hex) ↦ f64
+    let f64 widened ← ("ff" ↦ u32 via hex) ↦ f64
     print widened
 
     # Text parse at a radix; the clause is finished before the default.
-    let i32 parsed ← "ff" ↦ i32 via Hex
+    let i32 parsed ← "ff" ↦ i32 via hex
     print parsed
-    let i32 rescued ← "zz" ↦ i32 via Hex ⊥ (-1)
+    let i32 rescued ← "zz" ↦ i32 via hex ⊥ (-1)
     print rescued
 
     # Code points: read one from a char, build a char from one.
     let char letter ← 'A'
-    let u32 code ← letter ↦ u32 via Code
+    let u32 code ← letter ↦ u32 via code
     print code
-    let char built ← 65 ↦ char via Code ⊥ '?'
+    let char built ← 65 ↦ char via code ⊥ '?'
     print built
 
     # Bit reinterpretation goes through the bN marker, not a hint: the

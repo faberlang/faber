@@ -173,26 +173,26 @@ fn run_smoke() → void ⇥ string {
     let f32 final_dt ← result.accepted_dt[steps_accepted - 1]
     let f64 final_dt64 ← final_dt ↦ f64
     print "nozzle-smoke,time,reached-over-t0-x1e5,§,final-dt-over-t0-x1e3,§"(
-        result.reached_time * 100000.0 ↦ int via Floor,
-        final_dt64 * 1000.0 ↦ int via Floor
+        result.reached_time * 100000.0 ↦ int via floor,
+        final_dt64 * 1000.0 ↦ int via floor
     )
     print "nozzle-smoke,residual,initial-x1e3,§,final-x1e3,§,ratio-x1e3,§,status,§"(
-        result.residual_initial * 1000.0 ↦ int via Floor,
-        result.residual_final * 1000.0 ↦ int via Floor,
-        result.residual_ratio * 1000.0 ↦ int via Floor,
+        result.residual_initial * 1000.0 ↦ int via floor,
+        result.residual_final * 1000.0 ↦ int via floor,
+        result.residual_ratio * 1000.0 ↦ int via floor,
         result.residual_ratio_status
     )
     print "nozzle-smoke,terminal,residual-x1e3,§,exit-mass-flow-x1e8,§,thrust-x1e3,§"(
-        result.terminal_residual * 1000.0 ↦ int via Floor,
-        result.terminal_mass_flow * normalized.scales.mass_flow_kg_s * 100000000.0 ↦ int via Floor,
-        result.terminal_thrust * normalized.scales.thrust_N * 1000.0 ↦ int via Floor
+        result.terminal_residual * 1000.0 ↦ int via floor,
+        result.terminal_mass_flow * normalized.scales.mass_flow_kg_s * 100000000.0 ↦ int via floor,
+        result.terminal_thrust * normalized.scales.thrust_N * 1000.0 ↦ int via floor
     )
     print "nozzle-smoke,stock,start-mass-x1e7,§,end-mass-x1e7,§,end-momentum-x1e10,§,start-energy-x1e2,§,end-energy-x1e2,§"(
-        start_stock.mass_kg * 10000000.0 ↦ int via Floor,
-        end_stock.mass_kg * 10000000.0 ↦ int via Floor,
-        end_stock.axial_momentum_kg_m_s * 10000000000.0 ↦ int via Floor,
-        start_stock.total_energy_J * 100.0 ↦ int via Floor,
-        end_stock.total_energy_J * 100.0 ↦ int via Floor
+        start_stock.mass_kg * 10000000.0 ↦ int via floor,
+        end_stock.mass_kg * 10000000.0 ↦ int via floor,
+        end_stock.axial_momentum_kg_m_s * 10000000000.0 ↦ int via floor,
+        start_stock.total_energy_J * 100.0 ↦ int via floor,
+        end_stock.total_energy_J * 100.0 ↦ int via floor
     )
 
     for from [0, 16, 32, 63] let cell {
@@ -258,9 +258,9 @@ fn emit_profile_row(
     print "nozzle-smoke,profile,§,cell,§,ux-x1,§,pressure-x1,§,temperature-x1,§"(
         endpoint,
         cell,
-        primitive.velocity_x ↦ int via Floor,
-        primitive.pressure ↦ int via Floor,
-        temperature ↦ int via Floor
+        primitive.velocity_x ↦ int via floor,
+        primitive.pressure ↦ int via floor,
+        temperature ↦ int via floor
     )
     return
 }

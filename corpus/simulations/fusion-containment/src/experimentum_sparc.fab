@@ -7,7 +7,7 @@ importa ex "./paratio_sparc"
 importa ex "./campus_sparc"
 
 functio hex_f32(f32 valor) → ascii<magnitudo 8> {
-    redde ((valor ↦ b32) ↦ u32) ↦ ascii<magnitudo 8> via Hex
+    redde ((valor ↦ b32) ↦ u32) ↦ ascii<magnitudo 8> via hex
 }
 
 functio launch_bits(lista<f64> launches, numerus offset) → textus {
@@ -29,7 +29,7 @@ functio status_wall(f64 status) → textus {
 }
 
 functio integer_kernel(f64 valor) → numerus ⇥ textus {
-    redde valor ↦ numerus via Trunc
+    redde valor ↦ numerus via trunc
 }
 
 functio emitte_config(textus scenario, numerus source_count, f64 dtau, numerus steps) → vacuum {

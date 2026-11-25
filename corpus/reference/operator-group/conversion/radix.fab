@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Radix-parameterized integer parsing from textus."
-syntax = "<textus> ↦ W via Hex|Bin|Oct"
+syntax = "<textus> ↦ W via hex|bin|oct"
 related = ["↦", "numerus", "textus"]
 locale = "en"
 
@@ -15,18 +15,18 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Radix-aware parsing — `textus ↦ i32 via Hex|Bin|Oct` parses integers with an explicit radix hint on the conversion.
-#   • The `via` clause — the target type carries the width (`i32`) and the clause carries the radix (`Hex`), showing how a hint selects the conversion row.
+#   • Radix-aware parsing — `textus ↦ i32 via hex|bin|oct` parses integers with an explicit radix hint on the conversion.
+#   • The `via` clause — the target type carries the width (`i32`) and the clause carries the radix (`hex`), showing how a hint selects the conversion row.
 #
 # Common mistakes:
-#   • Omitting the radix hint when parsing non-decimal text — use `i32 via Hex` for hex, `i32 via Bin` for binary, or `i32 via Oct` for octal.
+#   • Omitting the radix hint when parsing non-decimal text — use `i32 via hex` for hex, `i32 via bin` for binary, or `i32 via oct` for octal.
 #
 # See also: ↦, numerus, textus
 # =============================================================================
 
 # conversio — radix-parameterized integer parsing
 #
-# <textus> ↦ i32 via Hex|Bin|Oct
+# <textus> ↦ i32 via hex|bin|oct
 #
 # GRAMMAR:
 #   convertExpr :← expr '↦' type ('via' radix)?
@@ -40,9 +40,9 @@ locale = "en"
 #   HIR-direct Rust and MIR-stepper routes must agree for radix parsing.
 
 main {
-    let i32 hex ← "ff" ↦ i32 via Hex
-    let i32 bin ← "1010" ↦ i32 via Bin
-    let i32 oct ← "755" ↦ i32 via Oct
+    let i32 hex ← "ff" ↦ i32 via hex
+    let i32 bin ← "1010" ↦ i32 via bin
+    let i32 oct ← "755" ↦ i32 via oct
     print hex
     print bin
     print oct

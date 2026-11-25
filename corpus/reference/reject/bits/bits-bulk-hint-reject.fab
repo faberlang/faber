@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "bits"
 canonical = false
 summary = "A via clause on an 8-bit element is refused."
-syntax = "list<b8> ↦ list<u8> via Le — rejected"
+syntax = "list<b8> ↦ list<u8> via le — rejected"
 related = ["bits", "↦"]
 locale = "en"
 no_expected = "rejects"
@@ -23,7 +23,7 @@ check_only = true
 #   • a same-width list conversion takes no via clause, at any width
 #
 # Common mistakes:
-#   • writing via Le on list<b8> ↦ list<u8> — an 8-bit element has no byte order
+#   • writing via le on list<b8> ↦ list<u8> — an 8-bit element has no byte order
 #
 # See also: bits-bulk
 # =============================================================================
@@ -34,6 +34,6 @@ check_only = true
 
 main {
     let list<b8> raw ← [0x01, 0x02]
-    let list<u8> plain ← raw ↦ list<u8> via Le
+    let list<u8> plain ← raw ↦ list<u8> via le
     print plain
 }

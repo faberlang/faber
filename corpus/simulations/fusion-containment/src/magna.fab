@@ -113,7 +113,7 @@ incipit argumenta args {
         varia i64 gradus ← 0
 
         itera ex gradus_ultimi apud [i] sit g {
-            gradus ← gradus + (g ↦ i64 via Floor ⊥ 0)
+            gradus ← gradus + (g ↦ i64 via floor ⊥ 0)
         }
 
         nota "summary,§,§,1000,§,§,§,§,§,§,§"(initium_gregis, args.particulae, m0, m1, m2, m3, m4, error, gradus)

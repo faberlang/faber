@@ -35,7 +35,7 @@ commit to `main`.
 
 Kernel bodies: scalar f64 only (no vector or class values built in a body);
 read `prm`/`clock` slots into locals before the lane loop; lane coordinates
-as `i ↦ f64`; integers stored with `↦ i32 via Floor ⊥ 0`; integer tables
+as `i ↦ f64`; integers stored with `↦ i32 via floor ⊥ 0`; integer tables
 never negative; a reduction body reads only its own binder (write a scratch
 plane first); no lane reads another coordinate of a tensor it writes. Run
 `faber run --device cpu` and check stderr for `ENGINE002`: every hot kernel
@@ -183,7 +183,7 @@ reference`, `faber check` clean (warnings allowed), and a commit.
    (bottleneck) path elevation between the two cells through fine samples
    inside the two cells' union; open = the fraction of the face's length
    whose fine samples along the face lie at or below the higher of the two
-   cells' beds. Then a loader in the solver (one `↦ tensor<f64, [...]> via Le`
+   cells' beds. Then a loader in the solver (one `↦ tensor<f64, [...]> via le`
    per file, scattered into the panel by a kernel). Done when, at today's sea
    level on C512 or finer, Gibraltar, the Bosphorus, Bab-el-Mandeb and the
    Bering Strait are open and Panama and Suez are closed (a corpus case).

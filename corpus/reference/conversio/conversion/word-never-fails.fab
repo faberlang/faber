@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Conversions into wrapping and saturating words are total: wrapping reduces modulo the width and saturating clamps."
-syntax = "<expr> ↦ wrapping<W>|saturating<W> [via Floor|Ceil|HalfEven|Trunc]"
+syntax = "<expr> ↦ wrapping<W>|saturating<W> [via floor|ceil|half_even|trunc]"
 related = ["↦", "wrapping", "saturating", "numerus"]
 locale = "en"
 
@@ -19,9 +19,9 @@ main {
     print -5 ↦ wrapping<u8>
     print -5 ↦ saturating<u8>
     let d64 half ← 2.5
-    print half ↦ wrapping<u8> via HalfEven
-    print half ↦ wrapping<u8> via Ceil
-    print half ↦ saturating<u8> via HalfEven
+    print half ↦ wrapping<u8> via half_even
+    print half ↦ wrapping<u8> via ceil
+    print half ↦ saturating<u8> via half_even
 
     # Converting one policy word to another needs no recovery either.
     let wrapping<u8> wrapped ← n ↦ wrapping<u8>

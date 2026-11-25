@@ -382,12 +382,12 @@ kernel neighbour_tables<size R, size C>(tensor<f64, [32]> prm, tensor<i32, [R, C
         let f64 sr ← src_row[[i, j]] ↦ f64
         # Clamped at the panel edge: a corner ghost's source is itself, and
         # its +/-1 would leave the panel; corner rhs values are never read.
-        fe_col[[i, j]] ← (sc + 1.0).minimum(cols) ↦ i32 via Floor ⊥ 0
-        fn_row[[i, j]] ← (sr + 1.0).minimum(rows) ↦ i32 via Floor ⊥ 0
-        nW_col[[i, j]] ← (sc - 1.0).maximum(0.0) ↦ i32 via Floor ⊥ 0
-        nE_col[[i, j]] ← (sc + 1.0).minimum(cols) ↦ i32 via Floor ⊥ 0
-        nS_row[[i, j]] ← (sr - 1.0).maximum(0.0) ↦ i32 via Floor ⊥ 0
-        nN_row[[i, j]] ← (sr + 1.0).minimum(rows) ↦ i32 via Floor ⊥ 0
+        fe_col[[i, j]] ← (sc + 1.0).minimum(cols) ↦ i32 via floor ⊥ 0
+        fn_row[[i, j]] ← (sr + 1.0).minimum(rows) ↦ i32 via floor ⊥ 0
+        nW_col[[i, j]] ← (sc - 1.0).maximum(0.0) ↦ i32 via floor ⊥ 0
+        nE_col[[i, j]] ← (sc + 1.0).minimum(cols) ↦ i32 via floor ⊥ 0
+        nS_row[[i, j]] ← (sr - 1.0).maximum(0.0) ↦ i32 via floor ⊥ 0
+        nN_row[[i, j]] ← (sr + 1.0).minimum(rows) ↦ i32 via floor ⊥ 0
     }
 }
 
@@ -432,9 +432,9 @@ kernel ghost_sources<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, 
             sc ← prm[params.PRM_G] + ka
         }
 
-        src_row[[i, j]] ← sr ↦ i32 via Floor ⊥ 0
-        src_col[[i, j]] ← sc ↦ i32 via Floor ⊥ 0
-        kind[[i, j]] ← k ↦ i32 via Floor ⊥ 0
+        src_row[[i, j]] ← sr ↦ i32 via floor ⊥ 0
+        src_col[[i, j]] ← sc ↦ i32 via floor ⊥ 0
+        kind[[i, j]] ← k ↦ i32 via floor ⊥ 0
     }
 }
 
@@ -504,10 +504,10 @@ kernel ghost_interp_tables<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32
             c0 ← prm[params.PRM_G] + j0
         }
 
-        dr_r0[[i, j]] ← r0 ↦ i32 via Floor ⊥ 0
-        dr_c0[[i, j]] ← c0 ↦ i32 via Floor ⊥ 0
-        dr_r1[[i, j]] ← (r0 + 1.0) ↦ i32 via Floor ⊥ 0
-        dr_c1[[i, j]] ← (c0 + 1.0) ↦ i32 via Floor ⊥ 0
+        dr_r0[[i, j]] ← r0 ↦ i32 via floor ⊥ 0
+        dr_c0[[i, j]] ← c0 ↦ i32 via floor ⊥ 0
+        dr_r1[[i, j]] ← (r0 + 1.0) ↦ i32 via floor ⊥ 0
+        dr_c1[[i, j]] ← (c0 + 1.0) ↦ i32 via floor ⊥ 0
         wtx[[i, j]] ← wx
         wty[[i, j]] ← wy
     }
@@ -582,9 +582,9 @@ kernel seam_mirrors<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, C
             xk ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 2.0)
         }
 
-        mx_row[[i, j]] ← xr ↦ i32 via Floor ⊥ 0
-        mx_col[[i, j]] ← xc ↦ i32 via Floor ⊥ 0
-        mx_code[[i, j]] ← xk ↦ i32 via Floor ⊥ 0
+        mx_row[[i, j]] ← xr ↦ i32 via floor ⊥ 0
+        mx_col[[i, j]] ← xc ↦ i32 via floor ⊥ 0
+        mx_code[[i, j]] ← xk ↦ i32 via floor ⊥ 0
         mut f64 yr ← 0.0
         mut f64 yc ← 0.0
         mut f64 yk ← 0.0
@@ -605,8 +605,8 @@ kernel seam_mirrors<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, C
             yk ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 2.0)
         }
 
-        my_row[[i, j]] ← yr ↦ i32 via Floor ⊥ 0
-        my_col[[i, j]] ← yc ↦ i32 via Floor ⊥ 0
-        my_code[[i, j]] ← yk ↦ i32 via Floor ⊥ 0
+        my_row[[i, j]] ← yr ↦ i32 via floor ⊥ 0
+        my_col[[i, j]] ← yc ↦ i32 via floor ⊥ 0
+        my_code[[i, j]] ← yk ↦ i32 via floor ⊥ 0
     }
 }

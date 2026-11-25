@@ -99,10 +99,10 @@ main {
 
     for exclusive flat.length() let k {
         let float depth_m ← flat[k] ↦ float
-        print depth_m ↦ int via Floor
+        print depth_m ↦ int via floor
     }
 
     let float dt ← clock[params.CLK_DT] ↦ float
     let float dt_centis ← dt * 100.0
-    print "a2-flood,final-dt-centiseconds,§"(dt_centis ↦ int via Floor)
+    print "a2-flood,final-dt-centiseconds,§"(dt_centis ↦ int via floor)
 }

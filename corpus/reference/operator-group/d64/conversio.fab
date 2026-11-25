@@ -15,7 +15,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • decimal → integer — `a ↦ i64 via HalfEven` rounds half-even (ties to
+#   • decimal → integer — `a ↦ i64 via half_even` rounds half-even (ties to
 #     the even neighbour); a bare `a ↦ i64` is a compile error. 4.2 → 4,
 #     2.5 → 2, 3.5 → 4.
 #   • integer → decimal — `n ↦ d64` scales the integer to the
@@ -43,7 +43,7 @@ locale = "en"
 
 main {
     let d64 a ← 4.2
-    let i64 i ← a ↦ i64 via HalfEven
+    let i64 i ← a ↦ i64 via half_even
     print i
     let i64 n ← 5
     let d64 d ← n ↦ d64
@@ -54,9 +54,9 @@ main {
     let d64 h ← g ↦ d64
     print h
     let d64 p ← 2.5
-    print p ↦ i64 via HalfEven
+    print p ↦ i64 via half_even
     let d64 r ← 3.5
-    print r ↦ i64 via HalfEven
+    print r ↦ i64 via half_even
 }
 
 +++ text stdout

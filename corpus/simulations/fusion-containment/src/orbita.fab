@@ -4,7 +4,7 @@
 # clamped to [0, 32], so floor(q) ≤ 32 and the clamp keeps the old
 # cella(q) = min(floor(q), 31) result exactly; the fallback is unreachable.
 nucleum cella(f32 q) → i32 {
-    redde (q ↦ i32 via Floor ⊥ 0).maximus(0).minimus(31)
+    redde (q ↦ i32 via floor ⊥ 0).maximus(0).minimus(31)
 }
 
 nucleum interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32 u, f32 w) → f32 {
@@ -68,8 +68,8 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             sit f32 r ← (x * x + y * y).radix()
             sit f32 qr ← ((r - 2.0) * 16.0).maximus(0.0).minimus(32.0)
             sit f32 qz ← ((z + 1.0) * 16.0).maximus(0.0).minimus(32.0)
-            sit i32 i ← (qr ↦ i32 via Floor ⊥ 0).maximus(0).minimus(31)
-            sit i32 j ← (qz ↦ i32 via Floor ⊥ 0).maximus(0).minimus(31)
+            sit i32 i ← (qr ↦ i32 via floor ⊥ 0).maximus(0).minimus(31)
+            sit i32 j ← (qz ↦ i32 via floor ⊥ 0).maximus(0).minimus(31)
             sit f32 u ← qr - (i ↦ f32)
             sit f32 w ← qz - (j ↦ f32)
             sit f32 br ← interpola(tabula, i, j, 0, u, w)

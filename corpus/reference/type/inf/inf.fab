@@ -36,9 +36,9 @@ locale = "en"
 #     value does not fit. `↦ float` rounds, and a value beyond the float
 #     range is `inf` or `-inf` (the printed spelling of float infinity; the
 #     integer type `inf` is unrelated to it). A float or `d64` enters `inf`
-#     only with a rounding choice (`via Trunc`, `via HalfEven`); NaN and ∞ fail.
+#     only with a rounding choice (`via trunc`, `via half_even`); NaN and ∞ fail.
 #   • `↦` and `¶` work on `inf` like any integer: parse and render at a
-#     radix with `via Hex`, pad with a format spec, print a field.
+#     radix with `via hex`, pad with a format spec, print a field.
 #
 # Common mistakes:
 #   • Writing a big literal into a bounded or unannotated slot — the value
@@ -135,7 +135,7 @@ main {
     print below ↦ float
 
     # 9. Into inf: a float or d64 converts only with a rounding choice
-    #    (`via Trunc` toward zero, `via HalfEven` ties to even); a NaN or
+    #    (`via trunc` toward zero, `via half_even` ties to even); a NaN or
     #    infinite float fails.
     let float frac ← 12.75
     let float negfrac ← -12.75
@@ -143,19 +143,19 @@ main {
     let d64 threequarters ← 12.75
     let float not_a_number ← 0.0 ÷ 0.0
     let float float_infinity ← ∞
-    print frac ↦ inf via Trunc
-    print negfrac ↦ inf via Trunc
-    print half ↦ inf via HalfEven
-    print threequarters ↦ inf via HalfEven
-    print not_a_number ↦ inf via Trunc ⊥ 5
-    print float_infinity ↦ inf via Trunc ⊥ 6
+    print frac ↦ inf via trunc
+    print negfrac ↦ inf via trunc
+    print half ↦ inf via half_even
+    print threequarters ↦ inf via half_even
+    print not_a_number ↦ inf via trunc ⊥ 5
+    print float_infinity ↦ inf via trunc ⊥ 6
     let inf trillions ← 100000000000000000000
     print trillions ↦ d64 ⊥ 0.5
 
     # 10. Text: parse and render at a radix.
-    print "ff" ↦ inf via Hex
+    print "ff" ↦ inf via hex
     print big ↦ string
-    print big ↦ ascii<size 17> via Hex
+    print big ↦ ascii<size 17> via hex
 
     # 11. `¶` formats like any integer.
     print big ¶ "x"

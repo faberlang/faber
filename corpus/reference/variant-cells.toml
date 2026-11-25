@@ -818,7 +818,7 @@ expected = true
 [[cells]]
 id = "cast.radix-forms"
 family = "casts"
-cell = "Hex/Bin/Oct radix ascription"
+cell = "hex/bin/oct radix ascription"
 status = "direct"
 exemplum = "reference/operator-group/conversion/radix.fab"
 expected = true
@@ -826,7 +826,7 @@ expected = true
 [[cells]]
 id = "cast.endian-windows"
 family = "casts"
-cell = "Be/Le window ascription (u32/i32/f32/f64)"
+cell = "be/le window ascription (u32/i32/f32/f64)"
 status = "direct"
 exemplum = "reference/operator-group/conversion/octeti-endian.fab"
 expected = true
@@ -852,7 +852,7 @@ expected = true
 [[cells]]
 id = "cast.via-hint"
 family = "casts"
-cell = "via convert-hint clause (Le/Be/Bits/Hex/Code, chain, ⊥ default)"
+cell = "via convert-hint clause (le/be/Bits/hex/code, chain, ⊥ default)"
 status = "direct"
 exemplum = "reference/conversio/via/via-hint.fab"
 expected = true

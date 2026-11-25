@@ -930,7 +930,7 @@ fn cmp3(d64 ax, d64 ay, d64 az, d64 bx, d64 by, d64 bz) → int {
 # ---- grid ----
 
 fn axis_cell(d64 p, int n) → int {
-    let int c ← (p ↦ int via Floor) / 10
+    let int c ← (p ↦ int via floor) / 10
     return c ≻ n - 1 ✓ n - 1 ✗ c
 }
 
@@ -1490,7 +1490,7 @@ fn put_u32(mut list<int> buf, int v) → void {
 
 # The d64 as its raw i64 (value * 10^8, exact), little endian two's complement.
 fn put_d64(mut list<int> buf, d64 x) → void {
-    let i64 raw ← x * 100000000.0 ↦ i64 via HalfEven
+    let i64 raw ← x * 100000000.0 ↦ i64 via half_even
     mut wrapping<u64> r ← raw ↦ wrapping<u64>
 
     for exclusive 8 let k {

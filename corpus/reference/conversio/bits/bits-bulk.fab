@@ -4,8 +4,8 @@ kind = "conversio"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
 category = "bits"
 canonical = true
-summary = "A bits list converts to a wider list with a via Le or via Be clause, and a same-width list takes none."
-syntax = "list<b8> ↦ list<u16> via Le | list<b8> ↦ list<u8>"
+summary = "A bits list converts to a wider list with a via le or via be clause, and a same-width list takes none."
+syntax = "list<b8> ↦ list<u16> via le | list<b8> ↦ list<u8>"
 related = ["bits", "↦"]
 locale = "en"
 
@@ -16,9 +16,9 @@ locale = "en"
 #
 # What this teaches:
 #   • list<b8> ↦ list<u8> keeps the width, so it takes no via clause
-#   • a width change names its byte order: ↦ list<u16> via Le or via Be
-#   • the clause also encodes back: list<u16> ↦ list<b8> via Le
-#   • list<b8> ↦ list<b16> via Be reads byte pairs without reading them as numbers
+#   • a width change names its byte order: ↦ list<u16> via le or via be
+#   • the clause also encodes back: list<u16> ↦ list<b8> via le
+#   • list<b8> ↦ list<b16> via be reads byte pairs without reading them as numbers
 #
 # Common mistakes:
 #   • writing via on a same-width list — one spelling, no clause
@@ -27,7 +27,7 @@ locale = "en"
 # See also: bits-literals, bits-operations
 # =============================================================================
 
-# bits — width-preserving round trip, Le and Be decode, encode, b8 to b16
+# bits — width-preserving round trip, le and be decode, encode, b8 to b16
 #
 # EXPECTED stdout: see bits-bulk.expected
 
@@ -37,13 +37,13 @@ main {
     let list<b8> back ← plain ↦ list<b8>
     print plain
     print back
-    let list<u16> le ← raw ↦ list<u16> via Le
-    let list<u16> be ← raw ↦ list<u16> via Be
+    let list<u16> le ← raw ↦ list<u16> via le
+    let list<u16> be ← raw ↦ list<u16> via be
     print le
     print be
-    let list<b8> encoded ← le ↦ list<b8> via Le
+    let list<b8> encoded ← le ↦ list<b8> via le
     print encoded
-    let list<b16> wide ← raw ↦ list<b16> via Be
+    let list<b16> wide ← raw ↦ list<b16> via be
     print wide
 }
 

@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "The d64 carrier edges against int and float: checked widening at ±92233720368 and explicit rounded decimal-to-integer conversion."
-syntax = "n ↦ d64; d ↦ i64 via Trunc"
+syntax = "n ↦ d64; d ↦ i64 via trunc"
 related = ["↦", "via", "int", "float", "d64"]
 locale = "en"
 
@@ -18,8 +18,8 @@ locale = "en"
 #   • d64 stores an i64 scaled by 10^-8. Integer ↦ d64 therefore fits through
 #     ±92233720368, while 92233720369 is outside the carrier and takes the
 #     explicit recovery value rather than wrapping or clamping.
-#   • Decimal ↦ integer needs a rounding choice. Trunc moves toward zero,
-#     Floor toward −∞, Ceil toward +∞, and HalfEven rounds to the nearest
+#   • Decimal ↦ integer needs a rounding choice. trunc moves toward zero,
+#     floor toward −∞, ceil toward +∞, and half_even rounds to the nearest
 #     integer with ties to even.
 #   • Decimal ↔ float is explicit at the family boundary. The decimal edge
 #     converts to float, and a float at that edge converts back to d64.
@@ -33,15 +33,15 @@ main {
     let d64 over ← 92233720369 ↦ d64 ⊥ (-1.0)
     print over
     let d64 top ← 92233720368.54775807
-    print top ↦ i64 via Trunc
-    print top ↦ i64 via Floor
-    print top ↦ i64 via Ceil
-    print top ↦ i64 via HalfEven
+    print top ↦ i64 via trunc
+    print top ↦ i64 via floor
+    print top ↦ i64 via ceil
+    print top ↦ i64 via half_even
     let d64 low ← -92233720368.54775807
-    print low ↦ i64 via Trunc
-    print low ↦ i64 via Floor
-    print low ↦ i64 via Ceil
-    print low ↦ i64 via HalfEven
+    print low ↦ i64 via trunc
+    print low ↦ i64 via floor
+    print low ↦ i64 via ceil
+    print low ↦ i64 via half_even
     print top ↦ float
     let d64 back ← 92233720368.0 ↦ d64
     print back

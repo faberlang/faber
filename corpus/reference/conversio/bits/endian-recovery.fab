@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "A short byte list takes the endian conversion's ⊥ fallback or propagates failure to a handler."
-syntax = "raw ↦ u16 via Le [⊥ fallback]"
+syntax = "raw ↦ u16 via le [⊥ fallback]"
 related = ["bits", "↦", "via", "⊥", "⇥"]
 locale = "en"
 
@@ -13,12 +13,12 @@ locale = "en"
 # A runtime endian-width mismatch preserves recovery semantics.
 
 fn decode(list<b8> raw) → u16 ⇥ string {
-    return raw ↦ u16 via Le
+    return raw ↦ u16 via le
 }
 
 main {
     let list<b8> short ← [52]
-    print short ↦ u16 via Le ⊥ 7
+    print short ↦ u16 via le ⊥ 7
 
     do {
         print decode(short)

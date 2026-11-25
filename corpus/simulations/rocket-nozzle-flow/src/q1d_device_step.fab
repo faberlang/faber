@@ -874,7 +874,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
             let f64 next_event ← minimum_f64(options.horizon, minimum_f64(next_diagnostic_time, next_snapshot_time))
             let f64 remaining ← next_event - time
             let f64 last_dt ← result.accepted_dt[result.accepted_dt.length() - 1] ↦ f64
-            let int event_steps ← remaining / last_dt ↦ int via Floor ⊥ 0
+            let int event_steps ← remaining / last_dt ↦ int via floor ⊥ 0
             let int step_allowance ← minimum_int(options.max_steps - accepted_steps, options.segment_steps - segment_steps)
             let int stride_steps ← minimum_int(minimum_int(event_steps, step_allowance), 512)
 

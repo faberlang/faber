@@ -96,7 +96,7 @@ functio finitus(f64 valor) → bivalens {
 }
 
 functio hex_f32(f32 valor) → ascii<magnitudo 8> {
-    redde ((valor ↦ b32) ↦ u32) ↦ ascii<magnitudo 8> via Hex
+    redde ((valor ↦ b32) ↦ u32) ↦ ascii<magnitudo 8> via hex
 }
 
 functio valida_nodorum_emissionem(bivalens petiti, numerus nr, numerus nz) → vacuum ⇥ textus {

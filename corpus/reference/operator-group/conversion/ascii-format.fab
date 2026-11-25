@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Fixed-width hex/bin/oct pack from numerus into ascii<size N>."
-syntax = "<numerus> ↦ ascii<size N> via Hex|Bin|Oct"
+syntax = "<numerus> ↦ ascii<size N> via hex|bin|oct"
 related = ["↦", "ascii", "numerus"]
 locale = "en"
 
@@ -15,20 +15,20 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • The type argument is capacity — `ascii<size N> via Hex` zero-pads to N digits.
-#   • The `via` clause is the format hint — Hex/Bin/Oct; lowercase emission.
+#   • The type argument is capacity — `ascii<size N> via hex` zero-pads to N digits.
+#   • The `via` clause is the format hint — hex/bin/oct; lowercase emission.
 #   • Overflow, negatives, and floats fail closed (not shown here).
 #
 # Common mistakes:
-#   • `n ↦ ascii<Hex>` — a type argument is never a hint; write `ascii<size N> via Hex`.
+#   • `n ↦ ascii<Hex>` — a type argument is never a hint; write `ascii<size N> via hex`.
 #   • Expecting `-ff` or two's-complement blowout from a negative source.
 #
 # See also: ↦, ascii, numerus
 # =============================================================================
 
-# conversio — n ↦ ascii<size N> via Hex|Bin|Oct
+# conversio — n ↦ ascii<size N> via hex|bin|oct
 #
-# <numerus> ↦ ascii<size N> via Hex|Bin|Oct
+# <numerus> ↦ ascii<size N> via hex|bin|oct
 #
 # GRAMMAR:
 #   convertExpr :← expr '↦' 'ascii' '<' N '>' 'via' radix
@@ -43,13 +43,13 @@ locale = "en"
 #   HIR-direct Rust and MIR-stepper routes must agree for ascii format pack.
 
 main {
-    let ascii<size 2> hex ← 255 ↦ ascii<size 2> via Hex
-    let ascii<size 8> padded ← 37 ↦ ascii<size 8> via Hex
-    let ascii<size 8> bin ← 255 ↦ ascii<size 8> via Bin
-    let ascii<size 3> oct ← 255 ↦ ascii<size 3> via Oct
-    let ascii<size 2> inferred_hex ← 255 ↦ ascii<_> via Hex
-    let ascii<size 8> inferred_bin ← 255 ↦ ascii<_> via Bin
-    let ascii<size 3> inferred_oct ← 255 ↦ ascii<_> via Oct
+    let ascii<size 2> hex ← 255 ↦ ascii<size 2> via hex
+    let ascii<size 8> padded ← 37 ↦ ascii<size 8> via hex
+    let ascii<size 8> bin ← 255 ↦ ascii<size 8> via bin
+    let ascii<size 3> oct ← 255 ↦ ascii<size 3> via oct
+    let ascii<size 2> inferred_hex ← 255 ↦ ascii<_> via hex
+    let ascii<size 8> inferred_bin ← 255 ↦ ascii<_> via bin
+    let ascii<size 3> inferred_oct ← 255 ↦ ascii<_> via oct
     print hex
     print padded
     print bin

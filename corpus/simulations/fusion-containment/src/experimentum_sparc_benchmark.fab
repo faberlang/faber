@@ -11,13 +11,13 @@ incipit argumenta args {
     sit magnitudo NZ ← args[3] ↦ numerus
     sit magnitudo L ← args[4] ↦ numerus
     sit magnitudo W ← args[5] ↦ numerus
-    sit tensor<f32, [magnitudo NR, magnitudo NZ, 8]> coefficients ← charta.read_bytes(directory + "/coefficients.bin") ↦ tensor<f32, [magnitudo NR, magnitudo NZ, 8]> via Le
-    sit tensor<f32, [magnitudo N, 6]> launches ← charta.read_bytes(directory + "/launches.bin") ↦ tensor<f32, [magnitudo N, 6]> via Le
-    sit tensor<f32, [magnitudo L]> lcfs ← charta.read_bytes(directory + "/lcfs.bin") ↦ tensor<f32, [magnitudo L]> via Le
-    sit tensor<f32, [magnitudo W]> wall ← charta.read_bytes(directory + "/wall.bin") ↦ tensor<f32, [magnitudo W]> via Le
-    sit tensor<i64, [magnitudo N]> ordines ← charta.read_bytes(directory + "/ordines.bin") ↦ tensor<i64, [magnitudo N]> via Le
-    sit tensor<f32, [8]> settings ← charta.read_bytes(directory + "/settings.bin") ↦ tensor<f32, [8]> via Le
-    sit tensor<i64, [4]> integers ← charta.read_bytes(directory + "/integers.bin") ↦ tensor<i64, [4]> via Le
+    sit tensor<f32, [magnitudo NR, magnitudo NZ, 8]> coefficients ← charta.read_bytes(directory + "/coefficients.bin") ↦ tensor<f32, [magnitudo NR, magnitudo NZ, 8]> via le
+    sit tensor<f32, [magnitudo N, 6]> launches ← charta.read_bytes(directory + "/launches.bin") ↦ tensor<f32, [magnitudo N, 6]> via le
+    sit tensor<f32, [magnitudo L]> lcfs ← charta.read_bytes(directory + "/lcfs.bin") ↦ tensor<f32, [magnitudo L]> via le
+    sit tensor<f32, [magnitudo W]> wall ← charta.read_bytes(directory + "/wall.bin") ↦ tensor<f32, [magnitudo W]> via le
+    sit tensor<i64, [magnitudo N]> ordines ← charta.read_bytes(directory + "/ordines.bin") ↦ tensor<i64, [magnitudo N]> via le
+    sit tensor<f32, [8]> settings ← charta.read_bytes(directory + "/settings.bin") ↦ tensor<f32, [8]> via le
+    sit tensor<i64, [4]> integers ← charta.read_bytes(directory + "/integers.bin") ↦ tensor<i64, [4]> via le
     varia tensor<vector<f32, magnitudo 4>, [magnitudo N]> positions ← tensor<vector<f32, magnitudo 4>, [magnitudo N]> {}
     varia tensor<vector<f32, magnitudo 4>, [magnitudo N]> momenta ← tensor<vector<f32, magnitudo 4>, [magnitudo N]> {}
     varia tensor<vector<f32, magnitudo 4>, [magnitudo N]> energies ← tensor<vector<f32, magnitudo 4>, [magnitudo N]> {}
@@ -51,7 +51,7 @@ incipit argumenta args {
             invalid ← invalid + 1
         }
 
-        completed ← completed + (position[1] ↦ numerus via Trunc)
+        completed ← completed + (position[1] ↦ numerus via trunc)
 
         si energy[1] ≅ 1.0 {
             crossings ← crossings + 1

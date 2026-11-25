@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Text converts by a checked parse: decimal integer, float and decimal spellings are accepted only when the whole text is valid and in range."
-syntax = "<text> ↦ <integer|float|d64> [via Hex|Bin|Oct] [⊥ <default>]"
+syntax = "<text> ↦ <integer|float|d64> [via hex|bin|oct] [⊥ <default>]"
 related = ["↦", "⊥", "numerus", "fractus"]
 locale = "en"
 
@@ -36,7 +36,7 @@ main {
     print "0.1" ↦ d64 ⊥ 0.0
     print "1e3" ↦ float ⊥ (-1.0)
     print "1e3" ↦ int ⊥ (-1)
-    print "ff" ↦ i32 via Hex ⊥ (-1)
+    print "ff" ↦ i32 via hex ⊥ (-1)
 }
 
 +++ text stdout
