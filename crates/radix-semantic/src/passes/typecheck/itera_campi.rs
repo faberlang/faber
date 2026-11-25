@@ -34,12 +34,16 @@ pub(super) const ISSUE_ITERA_CAMPI_REQUIRES_RECORD_OR_GENUS: &str =
 /// Checked field-walk pieces handed back to expression dispatch.
 ///
 /// Expression dispatch owns the authored body's move into the new node; this
-/// carries only the binders and the checked step clones.
+/// carries the binder identities and spellings with the checked step clones.
 pub(super) struct FieldWalk {
     /// `apud` binder receiving each field's spelling as text.
     pub(super) name_binding: DefId,
+    /// Source spelling of the `apud` binder.
+    pub(super) name_binding_name: Symbol,
     /// Element binder receiving each field's value at its own type.
     pub(super) value_binding: DefId,
+    /// Source spelling of the value binder.
+    pub(super) value_binding_name: Symbol,
     /// One checked clone per immediate instance field.
     pub(super) steps: Vec<HirFieldStep>,
 }
@@ -80,6 +84,7 @@ pub(super) fn check_field_walk(
     dispatch_ty: TypeId,
     coordinate_bindings: &[(DefId, Symbol)],
     binding: DefId,
+    binding_name: Symbol,
     mutable: bool,
     source: &HirExpression,
     body: &HirBlock,
@@ -138,7 +143,9 @@ pub(super) fn check_field_walk(
     }
     Some(FieldWalk {
         name_binding: coordinate_bindings[0].0,
+        name_binding_name: coordinate_bindings[0].1,
         value_binding: binding,
+        value_binding_name: binding_name,
         steps,
     })
 }

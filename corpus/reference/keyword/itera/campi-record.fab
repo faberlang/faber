@@ -15,8 +15,8 @@ main {
     mut int total ← 0
     mut int count ← 0
 
-    for from harvest at [def_1000004] def_1000003 {
-        total ← total + def_1000003
+    for from harvest at [name] let value {
+        total ← total + value
         count ← count + 1
     }
 

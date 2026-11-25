@@ -541,12 +541,16 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
         }
         HirExpressionKind::IteraCampi {
             source,
+            name_binding,
+            name_binding_name,
+            value_binding,
+            value_binding_name,
             authored_body,
             steps,
-            ..
         } => {
-            // Binder spellings are not recorded on the node; steps own their bodies.
             visitor.visit_expr(source);
+            visitor.visit_def(*name_binding, *name_binding_name);
+            visitor.visit_def(*value_binding, *value_binding_name);
             visitor.visit_block(authored_body);
             for step in steps {
                 visitor.visit_block(&step.body);
@@ -1298,12 +1302,16 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
         }
         HirExpressionKind::IteraCampi {
             source,
+            name_binding,
+            name_binding_name,
+            value_binding,
+            value_binding_name,
             authored_body,
             steps,
-            ..
         } => {
-            // Binder spellings are not recorded on the node; steps own their bodies.
             visitor.visit_expr_mut(source);
+            visitor.visit_def(*name_binding, *name_binding_name);
+            visitor.visit_def(*value_binding, *value_binding_name);
             visitor.visit_block_mut(authored_body);
             for step in steps {
                 visitor.visit_block_mut(&mut step.body);

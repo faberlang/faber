@@ -1531,7 +1531,9 @@ impl TypeChecker<'_> {
                 HirExpressionKind::Itera { iter, body, .. } => HirExpressionKind::IteraCampi {
                     source: iter,
                     name_binding: field_walk.name_binding,
+                    name_binding_name: field_walk.name_binding_name,
                     value_binding: field_walk.value_binding,
+                    value_binding_name: field_walk.value_binding_name,
                     authored_body: Box::new(body),
                     steps: field_walk.steps,
                 },
@@ -1778,6 +1780,7 @@ impl TypeChecker<'_> {
                 dispatch_ty,
                 coordinate_bindings,
                 binding,
+                binding_name,
                 mutable,
                 iter,
                 block,

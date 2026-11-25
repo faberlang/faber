@@ -91,6 +91,7 @@ pub(crate) struct MeaningDifference {
 pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegment> {
     let mut hir = analysis.hir.clone();
     HandledBodyFlattener.visit_program_mut(&mut hir);
+    FieldWalkAuthoredBodyCanonicalizer.visit_program_mut(&mut hir);
     BinaryFloatLiteralSpelling { types: &analysis.types }.visit_program_mut(&mut hir);
     normalize_empty_annotation_braces(&mut hir);
     normalize_nonselective_import_bindings(&mut hir);
@@ -189,6 +190,25 @@ impl HirVisitorMut for HandledBodyFlattener {
                 HirExpressionKind::Block(inner) => *body = inner,
                 kind => body.expr = Some(Box::new(HirExpression { kind, ..*tail })),
             }
+        }
+    }
+}
+
+/// A nonempty field walk's authored body duplicates the source represented by its checked steps.
+///
+/// Faber emits the first checked step because the authored body is untyped. On a cross-locale
+/// re-emission, an intrinsic method in that checked body may use a different surface spelling
+/// than the untyped source copy. Compare the checked body in both slots; the steps remain in the
+/// fingerprint and continue to distinguish every field-specific checked result.
+struct FieldWalkAuthoredBodyCanonicalizer;
+
+impl HirVisitorMut for FieldWalkAuthoredBodyCanonicalizer {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        walk_expr_mut(self, expr);
+        if let HirExpressionKind::IteraCampi { authored_body, steps, .. } = &mut expr.kind
+            && let Some(first_step_body) = steps.first().map(|step| (*step.body).clone())
+        {
+            **authored_body = first_step_body;
         }
     }
 }

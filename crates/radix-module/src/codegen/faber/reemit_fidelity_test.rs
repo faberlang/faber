@@ -659,6 +659,88 @@ fn corpus_roundtrip_leg_stabilizes_the_union_and_optional_chain_repros() {
 }
 
 #[test]
+fn field_walk_reemits_typed_body_and_authored_binders() {
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("installed en pack loads");
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    let source = "class Exhibit { let string title }\nmain {\n    let Exhibit p ← Exhibit { title = \"field walk\" }\n    mut list<string> rows ← empty\n    for from p at [field] let item {\n        rows.append(\"§=§\"(field, item))\n    }\n}\n";
+    let emit = |input: &str| {
+        let result = reemit_faber(&session, &pack, "field-walk.fab", input);
+        assert!(
+            result.success(),
+            "field-walk re-emission failed: {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+                .collect::<Vec<_>>()
+        );
+        result.output.expect("field-walk output").code
+    };
+    let first = emit(source);
+    assert!(first.contains("at [field] let item"), "binders must be preserved:\n{first}");
+    assert!(
+        first.contains("rows.append("),
+        "the en intrinsic spelling must be preserved:\n{first}"
+    );
+    assert!(!first.contains("def_"), "synthetic binder names must not leak:\n{first}");
+    assert_eq!(emit(&first), first, "field-walk output must be idempotent");
+
+    let latin = crate::locale::latin_locale_pack();
+    let latin_result = reemit_faber(&session, &latin, "field-walk.fab", source);
+    assert!(
+        latin_result.success(),
+        "cross-locale field-walk re-emission failed: {:?}",
+        latin_result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .collect::<Vec<_>>()
+    );
+    let latin_code = latin_result.output.expect("Latin field-walk output").code;
+    assert!(
+        latin_code.contains("rows.appende("),
+        "Latin intrinsic spelling must be projected:\n{latin_code}"
+    );
+}
+
+#[test]
+fn zero_field_walk_reemits_authored_body() {
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("installed en pack loads");
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    let source = "class Empty { const int COUNT = 0 }\nmain {\n    let Empty p ← Empty {}\n    for from p at [field] let item {\n        print \"unreachable\"\n    }\n}\n";
+    let result = reemit_faber(&session, &pack, "empty-field-walk.fab", source);
+    assert!(
+        result.success(),
+        "zero-field re-emission failed: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .collect::<Vec<_>>()
+    );
+    let code = result.output.expect("zero-field output").code;
+    assert!(
+        code.contains("print \"unreachable\""),
+        "authored body must be retained:\n{code}"
+    );
+    assert!(
+        code.contains("at [field] let item"),
+        "authored binders must be retained:\n{code}"
+    );
+    assert!(!code.contains("def_"), "synthetic binder names must not leak:\n{code}");
+}
+
+#[test]
 fn canonical_revalidation_rejects_analysis_errors() {
     let latin = crate::locale::latin_locale_pack();
     let session = Session::new(

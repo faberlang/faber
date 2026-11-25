@@ -22,8 +22,8 @@ main {
     mut list<string> rows ← empty
     mut int count ← 0
 
-    for from display at [def_1000008] def_1000007 {
-        rows.append("§=§"(def_1000008, def_1000007))
+    for from display at [name] let value {
+        rows.append("§=§"(name, value))
         count ← count + 1
     }
 

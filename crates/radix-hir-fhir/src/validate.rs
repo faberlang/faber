@@ -709,14 +709,15 @@ fn collect_expr_defs(
             }
             collect_block_defs(body, registry);
         }
-        // Field-walk binders are definition sites reached from the body; the
-        // node records them without their spelling.
+        // Field-walk binders are definition sites recorded on the node with
+        // their source spellings.
         HirExpressionKind::IteraCampi {
             source,
             name_binding,
             value_binding,
             authored_body,
             steps,
+            ..
         } => {
             registry.insert(*name_binding);
             registry.insert(*value_binding);

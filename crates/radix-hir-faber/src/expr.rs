@@ -914,12 +914,16 @@ impl super::FaberCodegen<'_> {
             }
             HirExpressionKind::IteraCampi {
                 source,
-                name_binding,
-                value_binding,
+                name_binding_name,
+                value_binding_name,
                 authored_body,
+                steps,
                 ..
             } => {
-                // Print the authored walk, not its unrolled steps.
+                // A checked step is the typed clone of the authored text; using
+                // the first one preserves intrinsic method projection on reanalysis.
+                // A zero-field walk has no checked clone, so retain its authored body.
+                let body = steps.first().map_or(&**authored_body, |step| &*step.body);
                 writer.write(surface.keyword(TokenKind::Itera));
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Ex));
@@ -928,13 +932,15 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Apud));
                 writer.write(" [");
-                writer.write(&self.name_for_def_imported(*name_binding, names));
+                writer.write(&self.symbol_to_string(*name_binding_name));
                 writer.write("] ");
-                writer.write(&self.name_for_def_imported(*value_binding, names));
+                write_loop_binder_marker(writer, false, surface);
+                writer.write(" ");
+                writer.write(&self.symbol_to_string(*value_binding_name));
                 writer.writeln(" {");
                 writer.indented(|writer| {
-                    self.write_block(authored_body, names, surface, writer);
-                    self.write_block_end_trivia(authored_body, writer);
+                    self.write_block(body, names, surface, writer);
+                    self.write_block_end_trivia(body, writer);
                 });
                 writer.write("}");
             }

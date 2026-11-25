@@ -2006,16 +2006,23 @@ pub enum HirExpressionKind {
     /// introduced. `authored_body` is the source body before unrolling;
     /// `steps` holds the checked per-field clones.
     ///
-    /// Which step runs first is decided by the producer for determinism only:
-    /// no field order is promised, so a program may not depend on it.
+    /// When at least one field exists, the first checked step supplies the
+    /// emitted body; zero-field walks retain the authored body. Which step runs
+    /// first is decided by the producer for determinism only: no field order is
+    /// promised, so a program may not depend on it.
     IteraCampi {
         /// Subject expression whose record or genus fields are walked.
         source: Box<HirExpression>,
         /// `apud` binder receiving each field's spelling as text.
         name_binding: DefId,
+        /// Source spelling of the `apud` binder.
+        name_binding_name: Symbol,
         /// Element binder receiving each field's value at its own type.
         value_binding: DefId,
-        /// Authored body, before per-field unrolling.
+        /// Source spelling of the value binder.
+        value_binding_name: Symbol,
+        /// Authored body, before per-field unrolling. It remains the source for
+        /// zero-field walks, whose body has no checked step clone.
         authored_body: Box<HirBlock>,
         /// One checked body clone per immediate instance field.
         steps: Vec<HirFieldStep>,
