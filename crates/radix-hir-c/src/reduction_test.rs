@@ -437,3 +437,57 @@ fn lane_launch_requests_its_runtime_header_once() {
     );
     assert!(!support.uses_arena());
 }
+
+#[test]
+fn ordered_grid_reduction_compiles_under_strict_c11_pedantic() {
+    let source = r#"
+@ public
+kernel top_index(tensor<f32, [4]> xs, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from xs at [i] thread lane let x { return x }
+}
+main {
+    mut tensor<f32, [4]> xs ← tf32[4] {}
+    mut tensor<i32, [1]> out ← ti32[1] {}
+    xs[[0]] ← 1.0
+    xs[[1]] ← 3.0
+    xs[[2]] ← 3.0
+    xs[[3]] ← 2.0
+    top_index(xs, mut out)
+    print out[0]
+}
+"#;
+    let code = crate::test_support::program("ordered_grid_c11.fab", source);
+    assert!(code.contains("FABER_GRID_REDUCE(ordered_"), "{code}");
+    let directory =
+        std::env::temp_dir().join(format!("radix-hir-c-ordered-strict-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create strict-compile directory");
+    let c_source = directory.join("main.c");
+    let artifact = directory.join("main");
+    std::fs::write(&c_source, code).expect("write strict-compile source");
+    let runtime = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/c");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let build = std::process::Command::new(compiler)
+        .args([
+            "-std=c11",
+            "-pedantic",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-variable",
+            "-pthread",
+        ])
+        .arg("-I")
+        .arg(&runtime)
+        .arg(&c_source)
+        .arg("-lm")
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .expect("run C compiler for strict compile");
+    let stderr = String::from_utf8_lossy(&build.stderr).into_owned();
+    let _ = std::fs::remove_dir_all(&directory);
+    assert!(
+        build.status.success(),
+        "strict C11 pedantic compilation of ordered grid reduction failed:\n{stderr}"
+    );
+}

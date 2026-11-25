@@ -56,7 +56,7 @@
         }                                                                                            \
         if (length == 0) {                                                                           \
             if (EMPTY_TRAPS) faber_trap("grid reduction over no elements");                          \
-            return (TYPE)(IDENTITY);                                                                 \
+            return IDENTITY;                                                                         \
         }                                                                                            \
         count = (size_t)length;                                                                      \
         blocks = count / 1024 + (count % 1024 != 0);                                                 \
@@ -102,7 +102,7 @@
             }                                                                                        \
         }                                                                                            \
         free(threads);                                                                               \
-        result = (TYPE)(IDENTITY);                                                                   \
+        result = IDENTITY;                                                                           \
         for (index = 0; index < blocks; index++) {                                                   \
             result = first ? partials[index] : COMBINE(result, partials[index]);                     \
             first = false;                                                                           \
