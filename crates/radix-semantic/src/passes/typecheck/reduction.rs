@@ -404,11 +404,13 @@ impl TypeChecker<'_> {
         let reduction = HirExpressionKind::Reduction {
             op,
             source: Box::new(reduction_source),
+            lockstep: Vec::new(),
             coordinates: coordinate_ids
                 .iter()
                 .zip(&coordinate_names)
                 .map(|(id, name)| (*id, *name))
                 .collect(),
+            walk_coordinates: Vec::new(),
             group: Some(Box::new(group)),
             filum: None,
             binding: None,
@@ -519,11 +521,13 @@ impl TypeChecker<'_> {
                 HirExpressionKind::Reduction {
                     op: HirReductionOp::Sum,
                     source: Box::new(count_source),
+                    lockstep: Vec::new(),
                     coordinates: coordinate_ids
                         .iter()
                         .zip(&coordinate_names)
                         .map(|(id, name)| (*id, *name))
                         .collect(),
+                    walk_coordinates: Vec::new(),
                     group: Some(Box::new(count_group)),
                     filum: None,
                     binding: Some((binding_id, coordinate_names[0])),

@@ -68,7 +68,17 @@ fn reduction_node_round_trips_through_fhir_validation() {
                 ty: Some(number_type),
                 span: Span::default(),
             }),
+            lockstep: vec![radix_hir::HirReductionLockstep {
+                source: HirExpression {
+                    id: HirId(4),
+                    kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
+                    ty: Some(number_type),
+                    span: Span::default(),
+                },
+                binding: (radix_types::DefId(44), radix_lexer::Symbol(1)),
+            }],
             coordinates: Vec::new(),
+            walk_coordinates: vec![(radix_types::DefId(45), radix_lexer::Symbol(1))],
             group: None,
             filum: None,
             binding: None,
@@ -103,11 +113,17 @@ fn reduction_node_round_trips_through_fhir_validation() {
         panic!("decoded body must contain an expression");
     };
     assert!(matches!(
-        expression.kind,
+        &expression.kind,
         HirExpressionKind::Reduction {
             op: HirReductionOp::Sum,
+            lockstep,
+            walk_coordinates,
             ..
-        }
+        } if lockstep.len() == 1
+            && lockstep[0].source.id == HirId(4)
+            && lockstep[0].binding.0 == radix_types::DefId(44)
+            && walk_coordinates.as_slice()
+                == [(radix_types::DefId(45), radix_lexer::Symbol(1))]
     ));
 }
 

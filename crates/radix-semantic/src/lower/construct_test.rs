@@ -1,6 +1,7 @@
 use crate::PassConfig;
 use crate::locale::LocalePack;
 use crate::test_support::analyze_source_with_config;
+use radix_hir::{HirExpression, HirExpressionKind, HirReductionLockstep, visit::HirVisitor};
 use radix_target::Target;
 
 fn config() -> PassConfig {
@@ -69,6 +70,74 @@ fn construct_negative_spelled_lift_rejects() {
     assert!(
         found.iter().any(|issue| issue == "size_lift_negative"),
         "expected size_lift_negative, got: {found:?}"
+    );
+}
+
+#[test]
+fn lockstep_reduction_lowers_extra_binder_for_its_body() {
+    let source = "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a et b sit x et y { redde x * y } }";
+    let pack = crate::locale::latin_locale_pack();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "parse errors: {:?}", parsed.errors);
+    let program = parsed.program.take().expect("parsed program");
+    let mut resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    crate::passes::collect::collect(&program, &mut resolver, &mut types).expect("collect");
+    crate::passes::resolve::resolve(&program, &mut resolver, &parsed.interner, &mut types)
+        .expect("resolve");
+    let (lowered, errors) = crate::lower::lower(crate::lower::LowerRequest {
+        program: &program,
+        resolver: &mut resolver,
+        types: &mut types,
+        interner: &mut parsed.interner,
+        cli_program: None,
+        locale_pack: Some(&pack),
+        annotation_contracts: None,
+    });
+    assert!(errors.is_empty(), "lowering errors: {errors:?}");
+    let radix_hir::HirItemKind::Function(function) = &lowered.hir.items[0].kind else {
+        panic!("source function must lower to a function item");
+    };
+    let body = function.body.as_ref().expect("function body");
+
+    #[derive(Default)]
+    struct Reductions(Vec<(Vec<HirReductionLockstep>, radix_hir::HirBlock)>);
+    impl HirVisitor for Reductions {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Reduction {
+                lockstep,
+                body: Some(body),
+                ..
+            } = &expr.kind
+            {
+                self.0.push((lockstep.clone(), body.clone()));
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut reductions = Reductions::default();
+    reductions.visit_block(body);
+    assert_eq!(reductions.0.len(), 1);
+    let (lockstep, reduction_body) = &reductions.0[0];
+    assert_eq!(lockstep.len(), 1);
+    let (binder, name) = lockstep[0].binding;
+    assert_eq!(parsed.interner.resolve(name), "y");
+
+    #[derive(Default)]
+    struct Paths(Vec<radix_types::DefId>);
+    impl HirVisitor for Paths {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Path(def_id) = &expr.kind {
+                self.0.push(*def_id);
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut paths = Paths::default();
+    paths.visit_block(reduction_body);
+    assert!(
+        paths.0.contains(&binder),
+        "`y` must resolve to its lockstep binder"
     );
 }
 

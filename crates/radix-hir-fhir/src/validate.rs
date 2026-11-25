@@ -509,7 +509,9 @@ fn collect_expr_defs(
         HirExpressionKind::Marked { expr, .. } => collect_expr_defs(expr, registry),
         HirExpressionKind::Reduction {
             source,
+            lockstep,
             coordinates,
+            walk_coordinates,
             group,
             filum,
             binding,
@@ -518,7 +520,11 @@ fn collect_expr_defs(
             ..
         } => {
             collect_expr_defs(source, registry);
-            for (id, _) in coordinates {
+            for extra in lockstep {
+                collect_expr_defs(&extra.source, registry);
+                registry.insert(extra.binding.0);
+            }
+            for (id, _) in coordinates.iter().chain(walk_coordinates) {
                 registry.insert(*id);
             }
             if let Some((id, _)) = filum {
@@ -969,12 +975,16 @@ fn collect_hir_registry_for_hir<'a>(
         match &expr.kind {
             HirExpressionKind::Reduction {
                 source,
+                lockstep,
                 group,
                 body,
                 identity,
                 ..
             } => {
                 collect_expr(source, registry);
+                for extra in lockstep {
+                    collect_expr(&extra.source, registry);
+                }
                 if let Some(group) = group {
                     collect_expr(group, registry);
                 }
@@ -2221,7 +2231,9 @@ pub(crate) fn validate_referential_integrity(
         match &expr.kind {
             HirExpressionKind::Reduction {
                 source,
+                lockstep,
                 coordinates,
+                walk_coordinates,
                 group,
                 filum,
                 binding,
@@ -2230,7 +2242,12 @@ pub(crate) fn validate_referential_integrity(
                 ..
             } => {
                 validate_expr(source, checks)?;
-                for (id, name) in coordinates {
+                for extra in lockstep {
+                    validate_expr(&extra.source, checks)?;
+                    checks.check_def(extra.binding.0)?;
+                    checks.check_symbol(extra.binding.1)?;
+                }
+                for (id, name) in coordinates.iter().chain(walk_coordinates) {
                     checks.check_def(*id)?;
                     checks.check_symbol(*name)?;
                 }

@@ -385,7 +385,8 @@ pub fn walk_local<V: HirVisitor>(visitor: &mut V, local: &HirLocal) {
 ///
 /// Ordinary and lockstep loops report bindings before their sources, while
 /// range loops visit bounds before bindings. Reductions/scans report bindings
-/// before source/group/body payloads; sorts visit the source before bindings.
+/// before source/group/body payloads; reductions visit the primary source and
+/// then lockstep sources in authored order. Sorts visit the source before bindings.
 /// See the explicit arms for the interleaving required by a particular analysis.
 ///
 /// Paths, literals, recovery `Error` nodes, and other childless forms produce
@@ -574,7 +575,9 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
         }
         HirExpressionKind::Reduction {
             source,
+            lockstep,
             coordinates,
+            walk_coordinates,
             group,
             filum,
             binding,
@@ -582,7 +585,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             identity,
             ..
         } => {
-            for (id, name) in coordinates {
+            for (id, name) in coordinates.iter().chain(walk_coordinates) {
                 visitor.visit_def(*id, *name);
             }
             if let Some((id, name)) = filum {
@@ -591,7 +594,13 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             if let Some((id, name)) = binding {
                 visitor.visit_def(*id, *name);
             }
+            for extra in lockstep {
+                visitor.visit_def(extra.binding.0, extra.binding.1);
+            }
             visitor.visit_expr(source);
+            for extra in lockstep {
+                visitor.visit_expr(&extra.source);
+            }
             if let Some(group) = group {
                 visitor.visit_expr(group);
             }
@@ -1335,7 +1344,9 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
         }
         HirExpressionKind::Reduction {
             source,
+            lockstep,
             coordinates,
+            walk_coordinates,
             group,
             filum,
             binding,
@@ -1343,7 +1354,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             identity,
             ..
         } => {
-            for (id, name) in coordinates {
+            for (id, name) in coordinates.iter().chain(walk_coordinates.iter()) {
                 visitor.visit_def(*id, *name);
             }
             if let Some((id, name)) = filum {
@@ -1352,7 +1363,13 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             if let Some((id, name)) = binding {
                 visitor.visit_def(*id, *name);
             }
+            for extra in lockstep.iter() {
+                visitor.visit_def(extra.binding.0, extra.binding.1);
+            }
             visitor.visit_expr_mut(source);
+            for extra in lockstep.iter_mut() {
+                visitor.visit_expr_mut(&mut extra.source);
+            }
             if let Some(group) = group {
                 visitor.visit_expr_mut(group);
             }

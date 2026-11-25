@@ -426,6 +426,17 @@ impl HirVisitor for EventCollector {
     }
 }
 
+impl HirVisitorMut for EventCollector {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        self.0.push(WalkEvent::Expr(expr.id.0));
+        walk_expr_mut(self, expr);
+    }
+
+    fn visit_def(&mut self, def_id: DefId, _name: Symbol) {
+        self.0.push(WalkEvent::Def(def_id.0));
+    }
+}
+
 fn expr(id: u32, kind: HirExpressionKind) -> HirExpression {
     HirExpression {
         id: HirId(id),
@@ -441,6 +452,56 @@ fn tail(id: u32) -> HirBlock {
         Some(Box::new(expr(id, HirExpressionKind::Vacua))),
         Span::default(),
     )
+}
+
+#[test]
+fn reduction_lockstep_terms_and_definitions_keep_authored_order() {
+    let mut tree = expr(
+        0,
+        HirExpressionKind::Reduction {
+            op: crate::nodes::HirReductionOp::Sum,
+            source: Box::new(expr(1, HirExpressionKind::Vacua)),
+            lockstep: vec![
+                crate::nodes::HirReductionLockstep {
+                    source: expr(2, HirExpressionKind::Vacua),
+                    binding: (DefId(14), Symbol(14)),
+                },
+                crate::nodes::HirReductionLockstep {
+                    source: expr(3, HirExpressionKind::Vacua),
+                    binding: (DefId(15), Symbol(15)),
+                },
+            ],
+            coordinates: vec![(DefId(10), Symbol(10))],
+            walk_coordinates: vec![(DefId(11), Symbol(11))],
+            group: None,
+            filum: Some((DefId(12), Symbol(12))),
+            binding: Some((DefId(13), Symbol(13))),
+            body: Some(tail(4)),
+            identity: None,
+            mutable: false,
+        },
+    );
+    let expected = vec![
+        WalkEvent::Expr(0),
+        WalkEvent::Def(10),
+        WalkEvent::Def(11),
+        WalkEvent::Def(12),
+        WalkEvent::Def(13),
+        WalkEvent::Def(14),
+        WalkEvent::Def(15),
+        WalkEvent::Expr(1),
+        WalkEvent::Expr(2),
+        WalkEvent::Expr(3),
+        WalkEvent::Expr(4),
+    ];
+
+    let mut immutable = EventCollector::default();
+    immutable.visit_expr(&tree);
+    assert_eq!(immutable.0, expected);
+
+    let mut mutable = EventCollector::default();
+    mutable.visit_expr_mut(&mut tree);
+    assert_eq!(mutable.0, expected);
 }
 
 #[test]
@@ -468,7 +529,9 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                     HirExpressionKind::Reduction {
                         op: HirReductionOp::Sum,
                         source: Box::new(expr(6, HirExpressionKind::Vacua)),
+                        lockstep: Vec::new(),
                         coordinates: vec![(DefId(12), Symbol(12))],
+                        walk_coordinates: Vec::new(),
                         group: Some(Box::new(expr(7, HirExpressionKind::Vacua))),
                         filum: Some((DefId(13), Symbol(13))),
                         binding: Some((DefId(14), Symbol(14))),

@@ -1508,6 +1508,7 @@ impl super::FaberCodegen<'_> {
                 body,
                 identity,
                 mutable,
+                ..
             } => {
                 writer.write(surface.contextual_keyword("reducta"));
                 writer.write(" ");

@@ -48,7 +48,9 @@ fn reduction(id: u32, op: HirReductionOp, group: bool, span: Span) -> HirExpress
         HirExpressionKind::Reduction {
             op,
             source: Box::new(expression(92, HirExpressionKind::Vacua, span)),
+            lockstep: Vec::new(),
             coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
             group: group.then(|| Box::new(expression(93, HirExpressionKind::Vacua, span))),
             filum: Some((DefId(7), Symbol(8))),
             binding: None,

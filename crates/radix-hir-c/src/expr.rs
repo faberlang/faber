@@ -2210,7 +2210,7 @@ impl Emitter<'_> {
                     Omission::Required => {
                         return Err(unsupported("call with omitted or extra arguments"));
                     }
-                    Omission::Default(default) => (Some(default), None),
+                    Omission::Default(default) => (Some(default.as_ref()), None),
                     Omission::Omitted => (None, None),
                 },
             };
@@ -4561,6 +4561,7 @@ impl Emitter<'_> {
             body,
             identity,
             mutable,
+            ..
         } = &expression.kind
         else {
             return Err(not_yet("reduction outside the C range-sum subset"));

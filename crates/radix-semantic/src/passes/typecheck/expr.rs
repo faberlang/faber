@@ -1173,6 +1173,7 @@ impl TypeChecker<'_> {
             HirExpressionKind::Reduction {
                 op,
                 source,
+                lockstep,
                 coordinates,
                 group,
                 filum: thread,
@@ -1181,6 +1182,14 @@ impl TypeChecker<'_> {
                 identity,
                 ..
             } => {
+                if !lockstep.is_empty() {
+                    self.error_issue(
+                        SemanticErrorKind::LoweringError,
+                        "reducta_lockstep_unsupported",
+                        expr.span,
+                    );
+                    return self.error_type;
+                }
                 // An axis expansion supplies its own bucket shape.
                 let expected = self.axis_reduction_results.remove(&expr.id).or(expected);
                 let expected_rank = self.axis_reduction_ranks.remove(&expr.id);

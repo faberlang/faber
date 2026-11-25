@@ -1270,7 +1270,7 @@ impl Emitter<'_> {
             binding,
             body,
             identity,
-            mutable: _,
+            ..
         } = &expression.kind
         else {
             return Err(not_yet("tensor axis reduction outside its reduction"));

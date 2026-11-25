@@ -747,7 +747,9 @@ fn bodyless_range_reduction_folds_the_counter_without_a_source_binder() {
         kind: HirExpressionKind::Reduction {
             op: radix_hir::HirReductionOp::Sum,
             source: Box::new(source),
+            lockstep: Vec::new(),
             coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
             group: None,
             filum: None,
             binding: None,

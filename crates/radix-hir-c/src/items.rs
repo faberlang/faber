@@ -87,7 +87,7 @@ pub(crate) enum Omission {
     /// A bare optional slot receives the none representation of its optional storage class.
     Omitted,
     /// The analyzed default expression evaluated at each omitted call site, not in the callee.
-    Default(HirExpression),
+    Default(Box<HirExpression>),
 }
 
 /// What a `return` in the body being written means.
@@ -1321,7 +1321,7 @@ impl Emitter<'_> {
             _ => class,
         };
         let omission = match (param.optional, &param.default) {
-            (true, Some(default)) => Omission::Default(default.clone()),
+            (true, Some(default)) => Omission::Default(Box::new(default.clone())),
             (true, None) => Omission::Omitted,
             (false, _) => Omission::Required,
         };

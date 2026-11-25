@@ -300,9 +300,9 @@ fn carried_reduction_is_refused_at_lowering_by_name() {
 }
 
 #[test]
-fn lockstep_reduction_is_refused_at_lowering_by_name() {
-    // The parser admits a lockstep head; lowering must never drop the joined
-    // sources and lower a single-source reduction.
+fn lockstep_reduction_is_refused_at_typecheck_by_name() {
+    // Lowering retains every joined source and binder; typecheck refuses the
+    // still-unsupported execution form instead of accepting a single source.
     let issues = lowering_issues(
         "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a et b sit x et y { redde x * y } }",
     );

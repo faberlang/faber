@@ -417,7 +417,9 @@ fn row_body_carrying_folds_count() {
         score(vec![expr(HirExpressionKind::Reduction {
             op: HirReductionOp::Sum,
             source: boxed(HirExpressionKind::Literal(HirLiteral::Nil)),
+            lockstep: Vec::new(),
             coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
             group: None,
             filum: None,
             binding: Some(binding.clone()),
@@ -436,7 +438,9 @@ fn row_reduction_without_body_counts_zero() {
         score(vec![expr(HirExpressionKind::Reduction {
             op: HirReductionOp::Max,
             source: boxed(HirExpressionKind::Literal(HirLiteral::Nil)),
+            lockstep: Vec::new(),
             coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
             group: None,
             filum: None,
             binding: None,
@@ -455,7 +459,9 @@ fn row_reduction_identity_tail_counts_when_present() {
         score(vec![expr(HirExpressionKind::Reduction {
             op: HirReductionOp::Max,
             source: boxed(HirExpressionKind::Literal(HirLiteral::Nil)),
+            lockstep: Vec::new(),
             coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
             group: None,
             filum: None,
             binding: None,

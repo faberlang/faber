@@ -67,7 +67,8 @@ use handroll::FxHashSet;
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
     HirArrayElement, HirBinOp, HirCallArg, HirConversioTarget, HirExpression, HirExpressionKind,
-    HirId, HirLiteral, HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirUnOp,
+    HirId, HirLiteral, HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind,
+    HirReductionLockstep, HirUnOp,
 };
 use radix_syntax::{
     BinaryExpr, Expr, ExprKind, GenericArgExpr, Literal, TypeExpr, TypeExprKind, UnaryExpr,
@@ -260,24 +261,24 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
 /// typecheck's business; this function only builds the node.
 ///
 /// Synthetic `DefId`s distinguish the coordinates, optional `filum`, and
-/// optional element binding from resolver-owned definitions. The source and
-/// optional identity lower in the enclosing scope. Coordinates are then bound
-/// for the group expression; `filum` and the element binding are added only
-/// afterward for the optional body. The temporary scope is popped before
-/// returning. Absent identity, grouping, or body stays `None`, and no
-/// coordinates yields an empty list; typecheck determines which combinations
-/// are valid for the chosen operator.
+/// optional element bindings from resolver-owned definitions. The primary and
+/// lockstep sources and optional identity lower in the enclosing scope. Extra
+/// binders are paired with their sources and added after the primary binding,
+/// inside the body scope. Coordinates are then bound for the group expression;
+/// `filum` and all element bindings are added only afterward for the optional
+/// body. The temporary scope is popped before returning. Absent identity,
+/// grouping, or body stays `None`, and no coordinates yields an empty list;
+/// typecheck determines which combinations are valid for the chosen operator.
 fn lower_reducta(
     lowerer: &mut Lowerer,
     reduction: &radix_syntax::ReductaExpr,
 ) -> HirExpressionKind {
-    // Lockstep heads have no lowering yet. Refuse by name rather than dropping
-    // the joined sources and lowering a single-source reduction.
-    if !reduction.lockstep.is_empty() {
-        lowerer.error("reducta_lockstep_unsupported");
-        return HirExpressionKind::Error;
-    }
     let source = Box::new(lower_expr(lowerer, &reduction.source));
+    let lockstep_sources = reduction
+        .lockstep
+        .iter()
+        .map(|source| lower_expr(lowerer, source))
+        .collect::<Vec<_>>();
     let identity = reduction
         .identity
         .as_ref()
@@ -306,6 +307,19 @@ fn lower_reducta(
         lowerer.bind_local(ident.name, id);
         (id, ident.name)
     });
+    let lockstep = reduction
+        .lockstep_bindings
+        .iter()
+        .zip(lockstep_sources)
+        .map(|(ident, source)| {
+            let id = lowerer.next_def_id();
+            lowerer.bind_local(ident.name, id);
+            HirReductionLockstep {
+                source,
+                binding: (id, ident.name),
+            }
+        })
+        .collect();
     let body = reduction
         .body
         .as_ref()
@@ -326,7 +340,9 @@ fn lower_reducta(
     HirExpressionKind::Reduction {
         op,
         source,
+        lockstep,
         coordinates,
+        walk_coordinates: Vec::new(),
         group,
         filum: thread,
         binding,

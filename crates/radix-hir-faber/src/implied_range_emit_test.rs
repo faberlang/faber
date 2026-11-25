@@ -245,7 +245,9 @@ fn implied_range_reduction_keeps_its_word() {
         kind: HirExpressionKind::Reduction {
             op: HirReductionOp::Sum,
             source: Box::new(source),
+            lockstep: Vec::new(),
             coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
             group: None,
             filum: None,
             binding: Some((DefId(2), k)),
@@ -279,7 +281,9 @@ fn bodyless_implied_range_reduction_keeps_its_word() {
         kind: HirExpressionKind::Reduction {
             op: HirReductionOp::Sum,
             source: Box::new(source),
+            lockstep: Vec::new(),
             coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
             group: None,
             filum: None,
             binding: None,

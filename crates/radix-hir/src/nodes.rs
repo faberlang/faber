@@ -1834,6 +1834,16 @@ pub struct HirCape {
 // Expressions
 // ---------------------------------------------------------------------------
 
+/// One additional source in an authored lockstep reduction.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirReductionLockstep {
+    /// The additional collection, lowered in the enclosing scope.
+    pub source: HirExpression,
+
+    /// The element binder paired with this source and visible in the reduction body.
+    pub binding: (DefId, Symbol),
+}
+
 /// Expression taxonomy after AST-to-HIR normalization.
 ///
 /// Variants preserve language intent rather than backend strategy. For example,
@@ -2374,8 +2384,14 @@ pub enum HirExpressionKind {
         /// The reduced collection.
         source: Box<HirExpression>,
 
+        /// Additional lockstep sources from authored `et` clauses, in source order.
+        lockstep: Vec<HirReductionLockstep>,
+
         /// Named coordinates of the source, from the `apud` clause.
         coordinates: Vec<(DefId, Symbol)>,
+
+        /// Synthetic walk coordinates filled by typecheck when no `apud` was authored.
+        walk_coordinates: Vec<(DefId, Symbol)>,
 
         /// Grouping key, when the reduction is grouped.
         group: Option<Box<HirExpression>>,
