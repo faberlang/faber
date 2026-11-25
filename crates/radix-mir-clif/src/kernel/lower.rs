@@ -694,6 +694,7 @@ struct KernelLowerer<'a, 'f> {
     recoverable_exit: Block,
     fatal_bounds: Block,
     fatal_arithmetic: Block,
+    fatal_gather_bounds: Block,
 }
 
 impl<'a, 'f> KernelLowerer<'a, 'f> {
@@ -758,6 +759,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let recoverable_exit = builder.create_block();
         let fatal_bounds = builder.create_block();
         let fatal_arithmetic = builder.create_block();
+        let fatal_gather_bounds = builder.create_block();
         let lane = builder.declare_var(types::I64);
         let fault_detail = builder.declare_var(types::I64);
         let grouped_state = builder.declare_var(pointer);
@@ -887,6 +889,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             recoverable_exit,
             fatal_bounds,
             fatal_arithmetic,
+            fatal_gather_bounds,
         })
     }
 
@@ -1125,6 +1128,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         for (block, reason) in [
             (self.fatal_bounds, abi::FATAL_BOUNDS),
             (self.fatal_arithmetic, abi::FATAL_ARITHMETIC),
+            (self.fatal_gather_bounds, abi::FATAL_GATHER_BOUNDS),
         ] {
             self.builder.switch_to_block(block);
             self.release_grouped_state();

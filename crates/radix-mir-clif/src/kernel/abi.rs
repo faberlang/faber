@@ -46,6 +46,9 @@ pub const LANE_NONE: u32 = u32::MAX;
 pub const FATAL_BOUNDS: u32 = 1;
 /// A fatal checked-arithmetic failure (narrowing, zero divisor).
 pub const FATAL_ARITHMETIC: u32 = 2;
+/// A fatal gather id at or past the table's leading-axis extent. The host
+/// names the same fault `tensor gather id N is out of range for table rows V`.
+pub const FATAL_GATHER_BOUNDS: u32 = 4;
 
 /// The compiled chunk entry's C signature. `args` points at `args_len`
 /// `PackedArgRepr` rows in launch binding order; `status_out` points at three

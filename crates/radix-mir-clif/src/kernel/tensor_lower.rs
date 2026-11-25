@@ -25,7 +25,7 @@ pub(super) enum TensorExpression {
         cols: Value,
     },
     /// Rows of a rank-2 table picked by a rank-1 id vector. An id at or past the table's row
-    /// count reads an all-zero row, as on the Metal device.
+    /// count stops the chunk with the named gather-bounds fault, never clamped or wrapped.
     Gather {
         table: TensorBinding,
         ids: TensorBinding,
@@ -422,30 +422,19 @@ impl KernelLowerer<'_, '_> {
                 let col = self.builder.ins().urem(index, cols);
                 let (id, _) = self.load_tensor_cell(ids, token);
                 // A negative id reads as a huge unsigned one: out of range like any other.
+                // The host stops the program with the named gather error rather than
+                // reading a substitute row.
                 let in_range = self.builder.ins().icmp(IntCC::UnsignedLessThan, id, rows);
                 let present = self.builder.create_block();
-                let absent = self.builder.create_block();
-                let merge = self.builder.create_block();
-                self.builder.ins().brif(in_range, present, &[], absent, &[]);
+                self.faults_possible = true;
+                self.builder
+                    .ins()
+                    .brif(in_range, present, &[], self.fatal_gather_bounds, &[]);
                 self.builder.switch_to_block(present);
                 self.builder.seal_block(present);
                 let offset = self.builder.ins().imul(id, cols);
                 let at = self.builder.ins().iadd(offset, col);
-                let (value, carrier) = self.load_tensor_cell(table, at);
-                let value_type = self.builder.func.dfg.value_type(value);
-                self.builder.append_block_param(merge, value_type);
-                self.builder.ins().jump(merge, &[value.into()]);
-                self.builder.switch_to_block(absent);
-                self.builder.seal_block(absent);
-                let zero = match carrier {
-                    super::Carrier::F32 => self.builder.ins().f32const(0.0),
-                    super::Carrier::Float => self.builder.ins().f64const(0.0),
-                    _ => self.builder.ins().iconst(value_type, 0),
-                };
-                self.builder.ins().jump(merge, &[zero.into()]);
-                self.builder.switch_to_block(merge);
-                self.builder.seal_block(merge);
-                Ok((self.builder.block_params(merge)[0], carrier))
+                Ok(self.load_tensor_cell(table, at))
             }
             TensorExpression::Exp(input) => {
                 let (value, carrier) = self.tensor_element(input, index)?;
