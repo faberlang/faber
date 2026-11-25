@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 # d64: exact decimal arithmetic at the scaled carrier, the shortest display,
-# and the conversio rows (decimal -> i64 via HalfEven, integer -> d64,
+# and the conversio rows (decimal -> i64 via half_even, integer -> d64,
 # fractus -> d64, decimal -> fractus).
 
 main {
@@ -27,7 +27,7 @@ main {
     print a ≅ 4.2
     let d64 e ← 5
     print e
-    let i64 rounded ← a ↦ i64 via HalfEven
+    let i64 rounded ← a ↦ i64 via half_even
     print rounded
     let float g ← 1.5
     let d64 h ← g ↦ d64

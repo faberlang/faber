@@ -4,9 +4,9 @@ locale = "en"
 +++ faber
 main {
     let list<b8> raw ← [1, 2, 3, 4]
-    print raw ↦ list<u16> via Le
-    print raw ↦ list<u16> via Be
-    let list<b8> encoded ← (raw ↦ list<u16> via Le) ↦ list<b8> via Le
+    print raw ↦ list<u16> via le
+    print raw ↦ list<u16> via be
+    let list<b8> encoded ← (raw ↦ list<u16> via le) ↦ list<b8> via le
     print encoded
-    print raw ↦ list<b16> via Be
+    print raw ↦ list<b16> via be
 }

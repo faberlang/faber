@@ -95,7 +95,7 @@ fn a_bounded_byte_list_decodes_to_a_tensor() {
     let code = crate::test_support::program(
         "bounded_byte_list_to_tensor.fab",
         &crate::test_support::inline(
-            "main {\n    let list<b8, size 8> raw ← |00 00 80 3f 00 00 00 40| ↦ list<b8, size 8>\n    let tensor<f32, [2]> values ← raw ↦ tensor<f32, [2]> via Le\n    print values[[0]], values[[1]]\n}",
+            "main {\n    let list<b8, size 8> raw ← |00 00 80 3f 00 00 00 40| ↦ list<b8, size 8>\n    let tensor<f32, [2]> values ← raw ↦ tensor<f32, [2]> via le\n    print values[[0]], values[[1]]\n}",
         ),
     );
     assert_eq!(run_c_code(&code), "1.0 2.0\n");
@@ -114,7 +114,7 @@ fn byte_list_le_decode_and_one_byte_copy_run() {
     let code = crate::test_support::program(
         "byte_list_decode.fab",
         &crate::test_support::inline(
-            "main {\n    let list<b8> raw ← [0, 0, 128, 63, 0, 0, 0, 64]\n    let tensor<f32, [2]> v ← raw ↦ tensor<f32, [2]> via Le\n    print v[[0]]\n    print v[[1]]\n    let tensor<u8, [8]> b ← raw ↦ tensor<u8, [8]>\n    print b[[3]]\n}",
+            "main {\n    let list<b8> raw ← [0, 0, 128, 63, 0, 0, 0, 64]\n    let tensor<f32, [2]> v ← raw ↦ tensor<f32, [2]> via le\n    print v[[0]]\n    print v[[1]]\n    let tensor<u8, [8]> b ← raw ↦ tensor<u8, [8]>\n    print b[[3]]\n}",
         ),
     );
     assert_eq!(run_c_code(&code), "1.0\n2.0\n63\n");
@@ -125,7 +125,7 @@ fn byte_list_be_decode_and_recovery_branch_run() {
     let code = crate::test_support::program(
         "byte_list_decode_be.fab",
         &crate::test_support::inline(
-            "main {\n    let list<b8> raw ← [63, 128, 0, 0]\n    let tensor<f32, [1]> v ← raw ↦ tensor<f32, [1]> via Be\n    print v[[0]]\n    let list<b8> short ← [0, 0]\n    let tensor<f32, [2]> zero ← tf32[2] {}\n    let tensor<f32, [2]> w ← short ↦ tensor<f32, [2]> via Le ⊥ zero\n    print w[[0]]\n    print w[[1]]\n}",
+            "main {\n    let list<b8> raw ← [63, 128, 0, 0]\n    let tensor<f32, [1]> v ← raw ↦ tensor<f32, [1]> via be\n    print v[[0]]\n    let list<b8> short ← [0, 0]\n    let tensor<f32, [2]> zero ← tf32[2] {}\n    let tensor<f32, [2]> w ← short ↦ tensor<f32, [2]> via le ⊥ zero\n    print w[[0]]\n    print w[[1]]\n}",
         ),
     );
     assert_eq!(run_c_code(&code), "1.0\n0.0\n0.0\n");
@@ -136,7 +136,7 @@ fn byte_list_length_mismatch_inside_do_catch_prints_caught() {
     let code = crate::test_support::program(
         "byte_list_decode_catch.fab",
         &crate::test_support::inline(
-            "main {\n    let list<b8> raw ← [0, 0, 128, 63]\n    do {\n        let tensor<f32, [2]> bad ← raw ↦ tensor<f32, [2]> via Le\n        print bad[[0]]\n    }\n    catch err {\n        print \"caught\"\n    }\n}",
+            "main {\n    let list<b8> raw ← [0, 0, 128, 63]\n    do {\n        let tensor<f32, [2]> bad ← raw ↦ tensor<f32, [2]> via le\n        print bad[[0]]\n    }\n    catch err {\n        print \"caught\"\n    }\n}",
         ),
     );
     assert_eq!(run_c_code(&code), "caught\n");
@@ -145,7 +145,7 @@ fn byte_list_length_mismatch_inside_do_catch_prints_caught() {
 #[test]
 fn an_uncaught_byte_list_length_mismatch_exits_as_a_conversion_failure() {
     let (status, stderr) = run_c_failure_status(
-        "main {\n    let list<b8> raw ← [0, 0, 128, 63]\n    let tensor<f32, [2]> bad ← raw ↦ tensor<f32, [2]> via Le\n    print bad[[0]]\n}",
+        "main {\n    let list<b8> raw ← [0, 0, 128, 63]\n    let tensor<f32, [2]> bad ← raw ↦ tensor<f32, [2]> via le\n    print bad[[0]]\n}",
     );
     assert_eq!(stderr, "error: list<b8> tensor length mismatch\n");
     assert_eq!(status, 65, "an uncaught conversion failure is EX_DATAERR");
@@ -785,19 +785,19 @@ fn a_mut_tensor_parameter_forwarded_to_another_mut_parameter_keeps_its_pointer()
 
 #[test]
 fn byte_decoded_genus_tensor_field_stores_write_back() {
-    let body = "class Cell {\n    mut i16 n\n    let list<i8, size 4> values\n}\n\nfn bump(mut tensor<Cell, [2]> cs) → void {\n    for exclusive 2 let i {\n        cs[[i]].n ← 9 + i\n    }\n}\n\nmain {\n    let list<b8> raw ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7, 8]\n    mut tensor<Cell, [2]> cells ← raw ↦ tensor<Cell, [2]> via Le\n    print cells[[0]].n\n    bump(mut cells)\n    print cells[[0]].n\n    print cells[[1]].n\n    cells[[1]].n ↑\n    print cells[[1]].n\n    print cells[[1]].values[2]\n}";
+    let body = "class Cell {\n    mut i16 n\n    let list<i8, size 4> values\n}\n\nfn bump(mut tensor<Cell, [2]> cs) → void {\n    for exclusive 2 let i {\n        cs[[i]].n ← 9 + i\n    }\n}\n\nmain {\n    let list<b8> raw ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7, 8]\n    mut tensor<Cell, [2]> cells ← raw ↦ tensor<Cell, [2]> via le\n    print cells[[0]].n\n    bump(mut cells)\n    print cells[[0]].n\n    print cells[[1]].n\n    cells[[1]].n ↑\n    print cells[[1]].n\n    print cells[[1]].values[2]\n}";
     assert_eq!(crate::test_support::run_c(body), "1\n9\n10\n11\n7\n");
 }
 
 #[test]
 fn a_genus_tensor_byte_length_mismatch_is_catchable() {
-    let body = "class Cell {\n    mut i16 n\n    let list<i8, size 4> values\n}\nmain {\n    let list<b8> raw ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7]\n    do {\n        let tensor<Cell, [2]> cells ← raw ↦ tensor<Cell, [2]> via Le\n        print cells[[0]].n\n    } catch err {\n        print \"caught\"\n    }\n}";
+    let body = "class Cell {\n    mut i16 n\n    let list<i8, size 4> values\n}\nmain {\n    let list<b8> raw ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7]\n    do {\n        let tensor<Cell, [2]> cells ← raw ↦ tensor<Cell, [2]> via le\n        print cells[[0]].n\n    } catch err {\n        print \"caught\"\n    }\n}";
     assert_eq!(crate::test_support::run_c(body), "caught\n");
 }
 
 #[test]
 fn a_genus_tensor_decode_recovery_is_a_value_expression() {
-    let body = "class Cell {\n    mut i16 n\n}\nfn fallback(tensor<Cell, [1]> value) → tensor<Cell, [1]> {\n    print \"fallback\"\n    return value\n}\nmain {\n    let list<b8> valid ← [1, 0]\n    let list<b8> backup_bytes ← [7, 0]\n    let tensor<Cell, [1]> backup ← backup_bytes ↦ tensor<Cell, [1]> via Le\n    let tensor<Cell, [1]> preferred ← valid ↦ tensor<Cell, [1]> via Le ⊥ fallback(backup)\n    print preferred[[0]].n\n    let list<b8> short ← [9]\n    let tensor<Cell, [1]> recovered ← short ↦ tensor<Cell, [1]> via Le ⊥ fallback(backup)\n    print recovered[[0]].n\n}";
+    let body = "class Cell {\n    mut i16 n\n}\nfn fallback(tensor<Cell, [1]> value) → tensor<Cell, [1]> {\n    print \"fallback\"\n    return value\n}\nmain {\n    let list<b8> valid ← [1, 0]\n    let list<b8> backup_bytes ← [7, 0]\n    let tensor<Cell, [1]> backup ← backup_bytes ↦ tensor<Cell, [1]> via le\n    let tensor<Cell, [1]> preferred ← valid ↦ tensor<Cell, [1]> via le ⊥ fallback(backup)\n    print preferred[[0]].n\n    let list<b8> short ← [9]\n    let tensor<Cell, [1]> recovered ← short ↦ tensor<Cell, [1]> via le ⊥ fallback(backup)\n    print recovered[[0]].n\n}";
     assert_eq!(crate::test_support::run_c(body), "1\nfallback\n7\n");
 }
 
@@ -806,7 +806,7 @@ fn a_genus_tensor_with_non_fixed_fields_remains_refused() {
     let issue = rejected_construct(
         "genus_tensor_dynamic_field.fab",
         &crate::test_support::inline(
-            "class Open {\n    let string label\n}\nmain {\n    let list<b8> raw ← [1]\n    let tensor<Open, [1]> cells ← raw ↦ tensor<Open, [1]> via Le\n    print cells.length()\n}",
+            "class Open {\n    let string label\n}\nmain {\n    let list<b8> raw ← [1]\n    let tensor<Open, [1]> cells ← raw ↦ tensor<Open, [1]> via le\n    print cells.length()\n}",
         ),
     );
     assert!(

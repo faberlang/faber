@@ -30,7 +30,7 @@ main {
     print 1 ↦ f32
     print "2.5" ↦ f32
     print 2.5 ↦ f32
-    print a ↦ int via Floor
+    print a ↦ int via floor
     print a ↦ bool
     print true ↦ f32
     print a.abs()

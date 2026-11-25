@@ -5,5 +5,5 @@ locale = "en"
 # A float too large for any integer ends the program.
 main {
     let float f ← 1e30
-    print f ↦ int via Trunc
+    print f ↦ int via trunc
 }

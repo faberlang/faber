@@ -1005,7 +1005,7 @@ fn ascii_pack_negative_source_selects_recovery_by_the_sources_sign() {
     use std::sync::atomic::Ordering;
 
     let mut interner = Interner::new();
-    let hex = interner.intern("Hex");
+    let hex = interner.intern("hex");
     let recovered = interner.intern("rec");
     for (name, width, value, inf_negative, recovers) in [
         (
@@ -1251,10 +1251,10 @@ fn inf_stores_round_floats_and_decimals_by_their_clause_on_jit() {
     let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
     let mut interner = Interner::new();
     let clauses = [
-        interner.intern("Floor"),
-        interner.intern("Ceil"),
-        interner.intern("HalfEven"),
-        interner.intern("Trunc"),
+        interner.intern("floor"),
+        interner.intern("ceil"),
+        interner.intern("half_even"),
+        interner.intern("trunc"),
     ];
     let store_inf = |clause, operand, destination, source| MirStatement {
         kind: MirStatementKind::RuntimeCall {

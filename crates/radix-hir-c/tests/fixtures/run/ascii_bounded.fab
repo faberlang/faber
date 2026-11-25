@@ -30,15 +30,15 @@ main {
     let string<size 4> emoji ← "😀" ↦ string<size 4>
     print acute, emoji
     # `ascii<size N> ↦ ascii<size M>` is the D7 resize; `numerus ↦ ascii<size N> via
-    # Hex|Bin|Oct` is the fixed-width radix pack (a constant source infers
+    # hex|bin|oct` is the fixed-width radix pack (a constant source infers
     # `_`).
     let ascii<size 8> wide ← 'abcd'
     let ascii<size 4> shrunk ← wide ↦ ascii<size 4>
     print shrunk
-    let ascii<size 2> hex ← 255 ↦ ascii<size 2> via Hex
-    let ascii<size 8> padded ← 37 ↦ ascii<size 8> via Hex
-    let ascii<size 8> bits ← 255 ↦ ascii<size 8> via Bin
-    let ascii<size 3> oct ← 255 ↦ ascii<size 3> via Oct
-    let ascii<size 2> inferred ← 255 ↦ ascii<size _> via Hex
+    let ascii<size 2> hex ← 255 ↦ ascii<size 2> via hex
+    let ascii<size 8> padded ← 37 ↦ ascii<size 8> via hex
+    let ascii<size 8> bits ← 255 ↦ ascii<size 8> via bin
+    let ascii<size 3> oct ← 255 ↦ ascii<size 3> via oct
+    let ascii<size 2> inferred ← 255 ↦ ascii<size _> via hex
     print hex, padded, bits, oct, inferred
 }

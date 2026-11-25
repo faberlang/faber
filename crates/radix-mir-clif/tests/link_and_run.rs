@@ -1919,7 +1919,7 @@ fn division_by_zero_exits_one_with_a_named_trap() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn ascii_pack_failures_keep_their_own_identities() {
     let mut interner = Interner::new();
-    let hex = interner.intern("Hex");
+    let hex = interner.intern("hex");
     for (name, width, positive, failing, fragment) in [
         (
             "int-negative",

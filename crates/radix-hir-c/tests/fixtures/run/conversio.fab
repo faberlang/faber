@@ -30,15 +30,15 @@ main {
     let int small ← 200
     print small ↦ u8
     let float g ← 2.5
-    print g ↦ int via HalfEven, 3.5 ↦ int via HalfEven, -2.5 ↦ int via Floor, -2.5 ↦ int via Trunc
-    print f ↦ int via Floor, f ↦ int via Ceil, f ↦ int via Trunc, f ↦ int via HalfEven
+    print g ↦ int via half_even, 3.5 ↦ int via half_even, -2.5 ↦ int via floor, -2.5 ↦ int via trunc
+    print f ↦ int via floor, f ↦ int via ceil, f ↦ int via trunc, f ↦ int via half_even
     let int huge ← 9007199254740993
     print huge ↦ float
     print "  42 " ↦ int ⊥ 5
-    print "ff" ↦ i32 via Hex, "101" ↦ u8 via Bin, "777" ↦ i32 via Oct
-    print "ffffffffffffffff" ↦ u64 via Hex ⊥ 7
-    print "10000000000000000" ↦ u64 via Hex ⊥ 7
-    print "-ff" ↦ i32 via Hex, "zz" ↦ i32 via Hex ⊥ 5
+    print "ff" ↦ i32 via hex, "101" ↦ u8 via bin, "777" ↦ i32 via oct
+    print "ffffffffffffffff" ↦ u64 via hex ⊥ 7
+    print "10000000000000000" ↦ u64 via hex ⊥ 7
+    print "-ff" ↦ i32 via hex, "zz" ↦ i32 via hex ⊥ 5
     # `text ↦ bool` parses the code locale's `true` / `false` words only (any
     # other text fails, its own trap fixture); `fractus ↦ bool` is non-zero
     # (`-0.0` is false); `bool ↦ fractus` is 1.0 / 0.0.

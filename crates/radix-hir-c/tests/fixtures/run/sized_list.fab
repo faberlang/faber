@@ -30,8 +30,8 @@ main {
     let list<u8> plain ← raw ↦ list<u8>
     let list<b8> back ← plain ↦ list<b8>
     print plain, back
-    let list<u16> le ← raw ↦ list<u16> via Le
-    let list<u16> be ← raw ↦ list<u16> via Be
+    let list<u16> le ← raw ↦ list<u16> via le
+    let list<u16> be ← raw ↦ list<u16> via be
     print le, be
 
     print ys.sorted()

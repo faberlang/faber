@@ -1,4 +1,4 @@
-//! Runner pins for bytes window ↦ sized int via Be/Le.
+//! Runner pins for bytes window ↦ sized int via be/le.
 
 use super::*;
 use radix_lexer::{Interner, Span};
@@ -46,7 +46,7 @@ fn eval_float_bytes(bytes: Vec<u8>, hint: &str, width: NumericWidth) -> Result<V
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 fn bytes_endian_le_f32_preserves_noncanonical_bits() {
     let result =
-        eval_float_bytes(vec![0xde, 0xad, 0xbe, 0xef], "Le", NumericWidth::F32).expect("le f32");
+        eval_float_bytes(vec![0xde, 0xad, 0xbe, 0xef], "le", NumericWidth::F32).expect("le f32");
     let Value::Float(value) = result else {
         panic!("expected float result");
     };
@@ -176,7 +176,7 @@ fn scalar_bytes_roundtrip_f32_bit_patterns() {
         (0x7fc0_0001, "quiet NaN payload"),
         (0xffc0_1234, "negative quiet NaN"),
     ];
-    for hint in ["Le", "Be"] {
+    for hint in ["le", "be"] {
         for (bits, name) in cases {
             assert_eq!(
                 round_trip_float(bits, NumericWidth::F32, hint),
@@ -199,7 +199,7 @@ fn scalar_bytes_roundtrip_f64_bit_patterns() {
         (0x7ff8_0000_0000_0001, "quiet NaN payload"),
         (0xfff8_0000_dead_beef, "negative quiet NaN"),
     ];
-    for hint in ["Le", "Be"] {
+    for hint in ["le", "be"] {
         for (bits, name) in cases {
             assert_eq!(
                 round_trip_float(bits, NumericWidth::F64, hint),

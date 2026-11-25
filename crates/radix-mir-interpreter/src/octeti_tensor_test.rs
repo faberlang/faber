@@ -1,4 +1,4 @@
-//! Runner pins for `octeti ↦ tensor<E, [shape]> via Le|Be`.
+//! Runner pins for `octeti ↦ tensor<E, [shape]> via le|be`.
 //!
 //! Identity is asserted by `code` and `issue`, never by message text.
 
@@ -102,7 +102,7 @@ fn tensor_u8_bytes_without_hint() {
         (NumericWidth::U8, vec![0x00, 0x7f, 0xff]),
         (NumericWidth::I8, vec![0x01, 0xff, 0x80]),
     ] {
-        let back = round_trip(bytes.clone(), (Primitive::Numerus, width), &[3], "Le", None);
+        let back = round_trip(bytes.clone(), (Primitive::Numerus, width), &[3], "le", None);
         assert_eq!(back, bytes, "{width:?}");
     }
 }
@@ -267,7 +267,7 @@ mod record {
     #[test]
     fn record_tensor_keeps_the_input_bytes_as_typed_rows() {
         let bytes = rows(5);
-        let t = tensor(load(5, bytes.clone(), "Le", None).expect("record tensor"));
+        let t = tensor(load(5, bytes.clone(), "le", None).expect("record tensor"));
         let t = t.borrow();
         assert_eq!(t.shape, vec![5]);
         assert_eq!(t.data.len(), 5);
@@ -291,7 +291,7 @@ mod record {
 
     #[test]
     fn record_rows_read_back_as_struct_values() {
-        let t = tensor(load(5, rows(5), "Le", None).expect("record tensor"));
+        let t = tensor(load(5, rows(5), "le", None).expect("record tensor"));
         let t = t.borrow();
         for i in 0..5 {
             let row = t.data.get(i).expect("row");
@@ -308,7 +308,7 @@ mod record {
 
     #[test]
     fn record_rows_store_back_through_the_layout() {
-        let t = tensor(load(3, rows(3), "Le", None).expect("record tensor"));
+        let t = tensor(load(3, rows(3), "le", None).expect("record tensor"));
         let t = t.borrow();
         let from = t.data.get(2).expect("row 2");
         assert!(t.data.set(0, &from));
@@ -334,7 +334,7 @@ mod record {
             rows(6),
             runtime_extents(),
             Some(vec![2, 3]),
-            "Le",
+            "le",
             None,
         )
         .expect("run-time extent record decode");
@@ -355,11 +355,11 @@ mod record {
             ("trailing", rows(4), ISSUE_TRAILING),
         ];
         for (name, bytes, issue) in cases {
-            let err = load(3, bytes, "Le", None).expect_err(name);
+            let err = load(3, bytes, "le", None).expect_err(name);
             assert_eq!(err.code, "runner_conversion", "{name}");
             assert_eq!(err.issue, issue, "{name}");
         }
-        let err = load(3, Vec::new(), "Le", None).expect_err("empty input");
+        let err = load(3, Vec::new(), "le", None).expect_err("empty input");
         assert_eq!(err.issue, ISSUE_TRUNCATED);
         assert_eq!(err.arg("record_bytes"), Some("34"));
         assert_eq!(err.arg("expected"), Some("102"));
@@ -378,7 +378,7 @@ mod record {
                 rows(1),
                 extents,
                 Some(dims.clone()),
-                "Le",
+                "le",
                 None,
             )
             .expect_err("overflow");
@@ -395,16 +395,16 @@ mod record {
             rows(2)[..ROW + 1].to_vec(),
             rows(3),
         ] {
-            let value = load(2, bytes, "Le", Some(&recovery)).expect("recovered");
+            let value = load(2, bytes, "le", Some(&recovery)).expect("recovered");
             assert_eq!(value, Value::Int(42));
         }
-        let ok = load(2, rows(2), "Le", Some(&recovery)).expect("ok");
+        let ok = load(2, rows(2), "le", Some(&recovery)).expect("ok");
         assert!(matches!(ok, Value::Tensor(_)));
     }
 
     #[test]
     fn record_tensor_is_little_endian_only() {
-        let err = load(1, rows(1), "Be", None).expect_err("Be");
+        let err = load(1, rows(1), "be", None).expect_err("be");
         assert_eq!(err.issue, "list_b8_to_tensor_record_big_endian");
     }
 
@@ -420,7 +420,7 @@ mod record {
             vec![0; 8],
             vec![IndexExpr::Literal(1)],
             None,
-            "Le",
+            "le",
             None,
         )
         .expect_err("f64 field has no device layout");

@@ -150,11 +150,11 @@ fn bytes_list_round_trip_keeps_float_nan_payloads_and_signed_zero() {
         0x0000_0000_0000_0001,
         0xfff0_0000_0000_0000,
     ];
-    for hint in ["Le", "Be"] {
+    for hint in ["le", "be"] {
         let f32_bytes: Vec<u8> = f32_bits
             .iter()
             .flat_map(|bits| {
-                if hint == "Le" {
+                if hint == "le" {
                     bits.to_le_bytes()
                 } else {
                     bits.to_be_bytes()
@@ -168,7 +168,7 @@ fn bytes_list_round_trip_keeps_float_nan_payloads_and_signed_zero() {
         let f64_bytes: Vec<u8> = f64_bits
             .iter()
             .flat_map(|bits| {
-                if hint == "Le" {
+                if hint == "le" {
                     bits.to_le_bytes()
                 } else {
                     bits.to_be_bytes()
