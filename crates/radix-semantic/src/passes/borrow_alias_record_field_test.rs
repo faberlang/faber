@@ -109,14 +109,15 @@ fn literal_holds_the_same_indexed_element_twice() {
 #[test]
 fn two_field_writes_share_a_parameter() {
     let functions = r"
-fn write(ref Pair p, tf32[2, 2] a, tf32[2, 2] b) → void {
+fn write(ref Pair p, tf32[2, 2] a) → void {
+    let tf32[2, 2] x ← a
     p.a ← a
-    p.b ← b
+    p.b ← x
 }
 ";
     assert_rejects(
         functions,
-        "    mut Pair p ← Pair { a = t, b = w }\n    write(p, t, w)",
+        "    mut Pair p ← Pair { a = t, b = w }\n    write(p, t)",
     );
 }
 
@@ -170,28 +171,79 @@ fn write(ref Pair p) → void {
 }
 
 #[test]
-fn constructor_returns_two_shared_parameters() {
+fn constructor_returns_one_parameter_in_both_fields() {
+    let functions = r"
+fn mk(tf32[2, 2] a) → Pair {
+    return Pair { a = a, b = a }
+}
+";
+    assert_rejects(functions, "    mk(t)");
+}
+
+#[test]
+fn call_result_record_borrowing_both_fields_mutably_is_rejected() {
     let functions = r"
 fn mk(tf32[2, 2] a, tf32[2, 2] b) → Pair {
     return Pair { a = a, b = b }
 }
-";
-    assert_rejects(functions, "    mk(t, w)");
-}
 
-#[test]
-fn constructor_returns_two_shared_de_parameters() {
-    let functions = r"
-fn mk(ref tf32[2, 2] a, ref tf32[2, 2] b) → Pair {
-    return Pair { a = a, b = b }
+fn f(mut tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    a ⇇ b
 }
 ";
-    assert_rejects(functions, "    mk(t, w)");
+    let found: Vec<(crate::SemanticErrorKind, String)> = analyze_en(&program(
+        functions,
+        "    mut Pair q ← mk(t, t)\n    f(mut q.a, mut q.b)",
+    ))
+    .result
+    .diagnostics
+    .iter()
+    .filter(|diagnostic| diagnostic.is_error())
+    .map(|diagnostic| {
+        (
+            diagnostic.kind.clone(),
+            issue(diagnostic).unwrap_or_default().to_string(),
+        )
+    })
+    .collect();
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == crate::SemanticErrorKind::MutableBorrowConflict
+                && issue == "mutable_borrow_conflict"
+        }),
+        "expected SEM052 mutable_borrow_conflict, got: {found:?}"
+    );
+    assert!(
+        !found
+            .iter()
+            .any(|(_, issue)| issue == "record_field_overlap"),
+        "mk itself should not trigger record_field_overlap, got: {found:?}"
+    );
 }
 
 // =============================================================================
 // Accepted
 // =============================================================================
+
+#[test]
+fn constructor_returns_two_distinct_shared_parameters() {
+    let functions = r"
+fn mk(tf32[2, 2] a, tf32[2, 2] b) → Pair {
+    return Pair { a = a, b = b }
+}
+";
+    assert_accepts(functions, "    mk(t, w)");
+}
+
+#[test]
+fn constructor_returns_two_distinct_de_parameters() {
+    let functions = r"
+fn mk(ref tf32[2, 2] a, ref tf32[2, 2] b) → Pair {
+    return Pair { a = a, b = b }
+}
+";
+    assert_accepts(functions, "    mk(t, w)");
+}
 
 #[test]
 fn independent_locals_are_disjoint() {

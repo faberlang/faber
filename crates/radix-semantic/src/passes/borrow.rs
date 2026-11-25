@@ -456,11 +456,6 @@ struct BorrowChecker<'a> {
     /// optional carriers preserve them. Roots are expanded when recorded, and
     /// `storage_names` also follows reverse edges to recover the alias group.
     /// Exclusive destinations and value types do not add source edges.
-    ///
-    /// Parameter trust: two distinct parameters count as disjoint only when at
-    /// least one is exclusive (`mut`/`in`, a mut view, or `ex` = Move). A local
-    /// whose storage resolves to a shared parameter inherits that parameter's
-    /// status, because the caller cannot prove the two storages apart.
     bind_alias_roots: FxHashMap<DefId, FxHashSet<DefId>>,
     /// Declared record fields keyed by struct `DefId`: `(name, ty, tensor,
     /// mutable)` in declaration order. Generic records are referenced by
@@ -479,6 +474,11 @@ struct BorrowChecker<'a> {
     /// by the destination record whose field check caused the comparison.
     /// Cleared by `reset` alongside field provenance.
     record_root_types: FxHashMap<DefId, DefId>,
+    /// Record bindings initialized or rebound from a non-literal expression
+    /// (such as a function call) whose field provenance is unknown. Divergent
+    /// field paths on these roots conservatively overlap under `SEM052`/`SEM057`.
+    /// Cleared by `reset` and by a must-rebind to a record literal.
+    unknown_field_provenance: FxHashSet<DefId>,
     /// Containers initialized from list or tuple literals, mapped to storage
     /// shared by their elements. Reads conservatively union all listed roots;
     /// this table does not distinguish element positions. Spread literals can
@@ -745,6 +745,7 @@ impl<'a> BorrowChecker<'a> {
             record_fields: FxHashMap::default(),
             field_storage: FxHashMap::default(),
             record_root_types: FxHashMap::default(),
+            unknown_field_provenance: FxHashSet::default(),
             element_alias_roots: FxHashMap::default(),
             flow_depth: 0,
             mut_params: FxHashSet::default(),
@@ -968,6 +969,7 @@ impl<'a> BorrowChecker<'a> {
         self.bind_alias_roots.clear();
         self.field_storage.clear();
         self.record_root_types.clear();
+        self.unknown_field_provenance.clear();
         self.element_alias_roots.clear();
         self.flow_depth = 0;
         self.mut_params.clear();
@@ -1907,6 +1909,7 @@ impl<'a> BorrowChecker<'a> {
             self.bind_alias_roots.remove(&local);
             self.element_alias_roots.remove(&local);
             self.field_storage.remove(&local);
+            self.unknown_field_provenance.remove(&local);
             if rebind == Rebind::Must {
                 self.detach_storage_name(local);
             }
@@ -1926,6 +1929,11 @@ impl<'a> BorrowChecker<'a> {
                     entry.push((path, places));
                 }
             }
+        } else if ty
+            .or(init.ty)
+            .is_some_and(|bound_ty| self.record_def_id(bound_ty).is_some())
+        {
+            self.unknown_field_provenance.insert(local);
         }
         let elements = self.element_sources(init);
         if !elements.is_empty() {
@@ -2577,46 +2585,10 @@ impl<'a> BorrowChecker<'a> {
         Some(current)
     }
 
-    /// The parameter whose storage `def_id` names, directly or through an
-    /// ordinary alias. Locals inherit their source parameter's shared status.
-    fn named_parameter(&self, def_id: DefId) -> Option<DefId> {
-        if self.param_usage.contains_key(&def_id) {
-            return Some(def_id);
-        }
-        let mut params: Vec<DefId> = self
-            .storage_names(def_id)
-            .into_iter()
-            .filter(|name| self.param_usage.contains_key(name))
-            .collect();
-        params.sort_by_key(|name| name.0);
-        params.first().copied()
-    }
-
-    /// Whether a parameter is exclusive: `mut`/`in` (a mut view) or `ex`.
-    /// Two distinct parameters are disjoint only when at least one is.
-    fn parameter_is_exclusive(&self, def_id: DefId) -> bool {
-        self.mut_params.contains(&def_id)
-            || self
-                .param_usage
-                .get(&def_id)
-                .is_some_and(|usage| matches!(usage.mode, HirParamMode::Ex))
-    }
-
-    /// Parameter-trust overlap for two roots: two distinct parameters overlap
-    /// unless at least one is exclusive, and a local alias takes on the status
-    /// of the parameter it resolves to.
-    fn shared_parameter_overlap(&self, a: DefId, b: DefId) -> bool {
-        let (Some(pa), Some(pb)) = (self.named_parameter(a), self.named_parameter(b)) else {
-            return false;
-        };
-        pa == pb || !(self.parameter_is_exclusive(pa) || self.parameter_is_exclusive(pb))
-    }
-
     /// Whether two storage places can name overlapping storage.
     ///
-    /// Different roots overlap when their storage aliases intersect, or when
-    /// both resolve to parameters with no exclusivity proof between them. On
-    /// one root, a path prefix of the other overlaps as in
+    /// Different roots overlap when their storage aliases intersect. On one
+    /// root, a path prefix of the other overlaps as in
     /// [`Self::copy_into_overlaps`]. Paths that diverge at sibling fields are
     /// classified by the root's own indexed record type, not the destination
     /// record being checked; unresolved root types stay conservative. A
@@ -2624,16 +2596,15 @@ impl<'a> BorrowChecker<'a> {
     /// stays conservative.
     fn places_overlap(&self, a: &PlaceKey, b: &PlaceKey) -> bool {
         if a.0 != b.0 {
-            if !self
+            return !self
                 .storage_names(a.0)
-                .is_disjoint(&self.storage_names(b.0))
-            {
-                return true;
-            }
-            return self.shared_parameter_overlap(a.0, b.0);
+                .is_disjoint(&self.storage_names(b.0));
         }
         let shared = a.1.len().min(b.1.len());
         if a.1[..shared] == b.1[..shared] {
+            return true;
+        }
+        if self.unknown_field_provenance.contains(&a.0) {
             return true;
         }
         let Some(record) = self.record_root_types.get(&a.0).copied() else {
