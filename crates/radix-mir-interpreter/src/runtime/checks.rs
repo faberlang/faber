@@ -275,6 +275,11 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             )?;
         }
         for relation in &check.relations {
+            if radix_mir_values::shape_expr_uses_nil_carrier(&relation.left, &arguments)
+                || radix_mir_values::shape_expr_uses_nil_carrier(&relation.right, &arguments)
+            {
+                continue;
+            }
             let left = recoverable_shape_expression_value(&relation.left, &arguments, span)?;
             let right = recoverable_shape_expression_value(&relation.right, &arguments, span)?;
             if left != right {

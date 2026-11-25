@@ -211,6 +211,7 @@ pub(super) fn shape_argument_value(
         abi::TAG_FLOAT32,
         abi::TAG_BOOL,
         abi::TAG_TENSOR,
+        abi::TAG_OPT,
     ]
     .iter()
     .any(|known| *known == i64::from(tag));

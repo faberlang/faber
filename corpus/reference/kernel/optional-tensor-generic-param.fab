@@ -1,0 +1,38 @@
++++ toml
+term = "optional-tensor-generic-param"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "annotation_sugar", "kernel_decl", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "type_arguments", "type_argument", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "typed_constructor", "si_stmt", "literal", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "Size-generic function with an optional tensor parameter lowers and validates when called both with the optional argument omitted and provided."
+related = ["optional", "tensor", "kernel"]
+locale = "en"
+
++++ faber
+@ public
+kernel fill<size N>(tensor<f32, [N]> fdom, mut tensor<f32, [N]> fout, f32 fval) → void {
+    for from fdom at [i] thread lane let ? {
+        fout[[i]] ← fval
+    }
+}
+
+@ public
+fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> gx optional) → void {
+    if gx not is none {
+        fill(gx, mut gout, 20.0)
+    } else {
+        fill(gdom, mut gout, 10.0)
+    }
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    u4(dom, mut out)
+    print out[[0]]
+    u4(dom, mut out, dom)
+    print out[[0]]
+}
+
++++ text stdout
+10.0
+20.0

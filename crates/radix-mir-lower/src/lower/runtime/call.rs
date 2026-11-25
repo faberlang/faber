@@ -48,7 +48,8 @@ impl FunctionBuilder<'_> {
                 } else if let Some(default) = param.default {
                     lowered.push(self.lower_call_arg_value(default)?);
                 } else if param.optional {
-                    lowered.push(self.omitted_optional_operand(param.ty, span));
+                    let instantiated = self.instantiate_omitted_optional_param_ty(param.ty, &params, args, span);
+                    lowered.push(self.omitted_optional_operand(instantiated, span));
                 } else {
                     self.errors.push(MirError::unsupported(
                         span,
@@ -90,6 +91,53 @@ impl FunctionBuilder<'_> {
             lowered.push(self.lower_call_arg_value(&arg.expr)?);
         }
         Some(lowered)
+    }
+
+    /// Instantiate a generic or size-parameterized omitted optional parameter type against the
+    /// call's provided arguments so the caller's nil placeholder does not retain callee-local
+    /// `Type::Param` or `IndexExpr::Param` nodes.
+    fn instantiate_omitted_optional_param_ty(
+        &mut self,
+        param_ty: Option<TypeId>,
+        params: &[CallableParamLowerMeta<'_>],
+        args: &[HirCallArg],
+        span: Span,
+    ) -> Option<TypeId> {
+        let ty = param_ty?;
+        if !radix_mir::type_contains_param(self.types, ty) {
+            return Some(ty);
+        }
+        let mut generic_bindings = radix_mir::MirGenericBindings::default();
+        let mut shape_bindings = radix_mir::generic::MirShapeBindings::default();
+        for (index, arg) in args.iter().enumerate() {
+            let Some(expected_ty) = params.get(index).and_then(|param| param.ty) else {
+                continue;
+            };
+            let Some(actual_ty) = self.expr_ty(&arg.expr) else {
+                continue;
+            };
+            let (_, expected_inner) = self.types.peel_access_marker(expected_ty);
+            let (_, actual_inner) = self.types.peel_access_marker(actual_ty.semantic_id());
+            radix_mir::generic::bind_generic_type_witness_with_shapes(
+                self.types,
+                MirType::semantic(expected_inner),
+                MirType::semantic(actual_inner),
+                &mut generic_bindings,
+                &mut shape_bindings,
+            );
+        }
+        let index = radix_mir::generic::ExistingTypeIndex::default();
+        match radix_mir::generic::instantiate_existing_generic_type_with_index(
+            self.types,
+            MirType::semantic(ty),
+            &generic_bindings,
+            &shape_bindings,
+            span,
+            &index,
+        ) {
+            Ok(instantiated) => Some(instantiated.semantic_id()),
+            Err(_) => Some(ty),
+        }
     }
 
     /// Evaluate a spread once into storage, then project the fixed number of positional arguments.

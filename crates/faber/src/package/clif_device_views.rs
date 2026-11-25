@@ -507,6 +507,11 @@ pub(super) unsafe extern "C" fn tensor_shape_check(
             }
         }
         for relation in &check.relations {
+            if radix_mir_values::shape_expr_uses_nil_carrier(&relation.left, &arguments)
+                || radix_mir_values::shape_expr_uses_nil_carrier(&relation.right, &arguments)
+            {
+                continue;
+            }
             let left = match recoverable_shape_expression_value(
                 &relation.left,
                 &arguments,

@@ -1,0 +1,56 @@
++++ toml
+term = "optional-tensor-generic-class"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "annotation_sugar", "genus_decl", "genus_member", "field_decl", "kernel_decl", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "type_arguments", "type_argument", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "typed_constructor", "si_stmt", "literal", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "Size-generic class carrying an optional tensor field passes device launch shape checks whether the optional field is omitted or present, and whether read or unread."
+related = ["class", "optional", "tensor", "kernel"]
+locale = "en"
+
++++ faber
+class OptTensor<size N> {
+    let tensor<f32, [N]> buf
+    let tensor<f32, [N]> extra optional
+}
+
+@ public
+kernel fill<size N>(tensor<f32, [N]> fdom, mut tensor<f32, [N]> fout, f32 fval) → void {
+    for from fdom at [i] thread lane let ? {
+        fout[[i]] ← fval
+    }
+}
+
+@ public
+fn go_unread<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, OptTensor<N> ge) → void {
+    fill(gdom, mut gout, 5.0)
+}
+
+@ public
+fn go_read<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, OptTensor<N> ge) → void {
+    if ge.extra not is none {
+        fill(ge.buf, mut gout, 7.0)
+    } else {
+        fill(ge.buf, mut gout, 6.0)
+    }
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    let OptTensor<4> omitted ← OptTensor<4> { buf = dom }
+    let OptTensor<4> present ← OptTensor<4> { buf = dom, extra = dom }
+    go_unread(dom, mut out, omitted)
+    print out[[0]]
+    go_unread(dom, mut out, present)
+    print out[[0]]
+    go_read(dom, mut out, omitted)
+    print out[[0]]
+    go_read(dom, mut out, present)
+    print out[[0]]
+}
+
++++ text stdout
+5.0
+5.0
+6.0
+7.0

@@ -1781,3 +1781,47 @@ test "member imported generic class inferred return" {
     let test = outcome(faber().arg("test").arg(&app));
     assert_eq!(test.status, Some(0), "{}", test.stderr);
 }
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn clif_jit_runs_optional_tensor_generic_class_and_param_on_cpu() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    for (case, expected_stdout) in [
+        ("optional-tensor-generic-class.fab", "5.0\n5.0\n6.0\n7.0\n"),
+        ("optional-tensor-generic-param.fab", "10.0\n20.0\n"),
+    ] {
+        let source = root.join("corpus/reference/kernel").join(case);
+        let jit = outcome(
+            faber()
+                .args(["run", "--target", "clif-jit", "--device", "cpu"])
+                .arg(&source),
+        );
+        assert_eq!(jit.status, Some(0), "{case} (cpu): {jit:?}");
+        assert_eq!(jit.stdout, expected_stdout, "{case} (cpu) stdout");
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "mir-metal"))]
+#[test]
+fn clif_jit_runs_optional_tensor_generic_class_and_param_on_metal() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    for (case, expected_stdout) in [
+        ("optional-tensor-generic-class.fab", "5.0\n5.0\n6.0\n7.0\n"),
+        ("optional-tensor-generic-param.fab", "10.0\n20.0\n"),
+    ] {
+        let source = root.join("corpus/reference/kernel").join(case);
+        let jit = outcome(
+            faber()
+                .args(["run", "--target", "clif-jit", "--device", "metal"])
+                .arg(&source),
+        );
+        assert_eq!(jit.status, Some(0), "{case} (metal): {jit:?}");
+        assert_eq!(jit.stdout, expected_stdout, "{case} (metal) stdout");
+    }
+}

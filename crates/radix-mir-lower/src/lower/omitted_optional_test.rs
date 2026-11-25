@@ -70,3 +70,70 @@ fn omitted_optional_argument_keeps_the_parameter_type() {
         "the omitted argument validates as the parameter's declared type",
     );
 }
+
+#[test]
+fn omitted_generic_optional_tensor_argument_instantiates_to_call_site_shape() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let interner = Interner::new();
+    let size_sym = Symbol(2);
+    let param_n = types.intern_index(radix_types::IndexExpr::Param(size_sym));
+    let param_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![param_n]));
+    let formal_tensor = types.intern(Type::Tensor(f32_ty, param_shape));
+
+    let lit_four = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let concrete_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![lit_four]));
+    let concrete_tensor = types.intern(Type::Tensor(f32_ty, concrete_shape));
+
+    let mut function_params = FxHashMap::default();
+    function_params.insert(
+        BARE_OPTIONAL,
+        vec![
+            context::CallableParamMeta {
+                name: Some(Symbol(3)),
+                ty: Some(formal_tensor),
+                optional: false,
+                default: None,
+            },
+            context::CallableParamMeta {
+                name: Some(Symbol(4)),
+                ty: Some(formal_tensor),
+                optional: true,
+                default: None,
+            },
+        ],
+    );
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context = FunctionBuilderContext {
+        interner: Some(&interner),
+        function_params: Arc::new(function_params),
+        ..FunctionBuilderContext::empty()
+    };
+
+    let arg_expr = HirExpression {
+        id: radix_hir::HirId(1),
+        kind: HirExpressionKind::Literal(HirLiteral::Nil),
+        span: Span::default(),
+        ty: Some(concrete_tensor),
+    };
+    let args = [HirCallArg { name: None, spread: false, marker: None, expr: arg_expr, span: Span::default() }];
+
+    let lowered = builder
+        .lower_direct_call_args(BARE_OPTIONAL, &args, Span::default())
+        .expect("an omitted generic optional tensor argument lowers");
+
+    assert_eq!(lowered.len(), 2);
+    let MirOperand::Temp(temp) = lowered[1] else {
+        panic!("expected materialized temp for omitted optional tensor, got {:?}", lowered[1]);
+    };
+    let slot = builder
+        .temps
+        .iter()
+        .find(|candidate| candidate.id == temp)
+        .unwrap_or_else(|| panic!("the omitted argument temp {temp:?} is declared"));
+    assert_eq!(
+        slot.ty.semantic_id(),
+        concrete_tensor,
+        "omitted optional tensor must instantiate to the caller's concrete tensor<f32, [4]>",
+    );
+}
