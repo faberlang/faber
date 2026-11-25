@@ -365,6 +365,8 @@ pub enum WarningKind {
     /// the same block wrote, forcing a host synchronization the author did not
     /// spell out.
     BatchHostSync,
+    /// An untyped integer literal with no typed slot in a kernel defaults to `i32`.
+    NucleumUntypedIntLiteral,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

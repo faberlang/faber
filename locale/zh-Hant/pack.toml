@@ -5121,3 +5121,15 @@ help = '請使用與歸約結果型別相符的 `{vel}` 值。'
 [diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
 message = "超過一個字元的有界 ASCII 值必須明確轉換為文字"
 help = "傳給文字參數前，請使用 `↦ string` 明確轉換該值"
+
+[diagnostics.SEM008.issues.nucleum_int_not_allowed]
+message = "核心無法使用 '{numerus}' ({site})；核心中的整數需要明確位寬"
+help = "請寫 i32 或 i64"
+
+[diagnostics.WARN040]
+message = "請在核心中明確標註此型別"
+help = "請寫 `i32`（或其他明確整數位寬）"
+
+[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
+message = "請在核心中明確標註此型別"
+help = "請寫 `i32`（或其他明確整數位寬）"

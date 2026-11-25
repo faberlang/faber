@@ -145,8 +145,8 @@ fn unknown_write_address_is_pinned_for_defensive_hir() {
 #[test]
 fn multidimensional_lane_permutations_need_an_exact_physical_bijection() {
     let source = r"@ nucleum
-functio transpose_store<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
-        varia tensor<numerus, [P, N]> o) → vacuum {
+functio transpose_store<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
+        varia tensor<i32, [P, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v {
         o[[p, i]] ← v
     }
@@ -158,32 +158,32 @@ functio transpose_store<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
     }
     rejected_lane(
         r"@ nucleum
-functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
-        varia tensor<numerus, [P, N]> o) → vacuum {
+functio bad<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
+        varia tensor<i32, [P, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v { o[[p, p]] ← v }
 }",
         "write_not_own_coordinate",
     );
     rejected_lane(
         r"@ nucleum
-functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
-        varia tensor<numerus, [P, N]> o) → vacuum {
+functio bad<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
+        varia tensor<i32, [P, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v { o[[p + 1, i]] ← v }
 }",
         "write_not_own_coordinate",
     );
     rejected_lane(
         r"@ nucleum
-functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
-        varia tensor<numerus, [N, N]> o) → vacuum {
+functio bad<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
+        varia tensor<i32, [N, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v { o[[p, i]] ← v }
 }",
         "write_not_own_coordinate",
     );
     rejected_lane(
         r"@ nucleum
-functio bad<magnitudo N>(tensor<numerus, [N, N]> src,
-        varia tensor<numerus, [N, N]> o) → vacuum {
+functio bad<magnitudo N>(tensor<i32, [N, N]> src,
+        varia tensor<i32, [N, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v {
         o[[p, i]] ← v
         o[[i, p]] ← v
@@ -193,8 +193,8 @@ functio bad<magnitudo N>(tensor<numerus, [N, N]> src,
     );
     rejected_lane(
         r"@ nucleum
-functio bad<magnitudo N>(tensor<numerus, [N, N, N]> src,
-        varia tensor<numerus, [N, N, N]> o) → vacuum {
+functio bad<magnitudo N>(tensor<i32, [N, N, N]> src,
+        varia tensor<i32, [N, N, N]> o) → vacuum {
     itera ex src apud [i, p, q] filum lane sit v {
         o[[p, q, i]] ← v
         o[[q, i, p]] ← v
@@ -204,26 +204,26 @@ functio bad<magnitudo N>(tensor<numerus, [N, N, N]> src,
     );
     rejected_lane(
         r"@ nucleum
-functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
-        varia tensor<numerus, [P, N]> o) → vacuum {
+functio bad<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
+        varia tensor<i32, [P, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v {
         o[[p, i]] ← v
-        sit numerus neighbor ← o[[i, p]]
+        sit i32 neighbor ← o[[i, p]]
     }
 }",
         "written_storage_neighbor_read",
     );
     rejected_lane(
         r"@ nucleum
-functio bad<magnitudo N>(varia tensor<numerus, [N, N]> src) → vacuum {
+functio bad<magnitudo N>(varia tensor<i32, [N, N]> src) → vacuum {
     itera ex src apud [i, p] filum lane sit v { src[[p, i]] ← v }
 }",
         "write_not_own_coordinate",
     );
     rejected_lane(
         r"@ nucleum
-functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
-        varia tensor<numerus, [P, N, 1]> o) → vacuum {
+functio bad<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
+        varia tensor<i32, [P, N, 1]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v { o[[p, i, 0]] ← v }
 }",
         "write_not_own_coordinate",
@@ -233,8 +233,8 @@ functio bad<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
 #[test]
 fn lane_permutations_map_views_to_physical_coordinates() {
     let view_store = r"@ nucleum
-functio view_store<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
-        varia tensor<numerus, [P, N]> o) → vacuum {
+functio view_store<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
+        varia tensor<i32, [P, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v { o.transpone()[[i, p]] ← v }
 }";
     let view_result = analyze_source_la(view_store);
@@ -256,27 +256,27 @@ functio view_store<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
     );
     accepted_lane(
         r"@ nucleum
-functio direct_store<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
-        varia tensor<numerus, [P, N]> o) → vacuum {
+functio direct_store<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
+        varia tensor<i32, [P, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v { o[[p, i]] ← v }
 }",
     );
     rejected_issue(
         r"@ nucleum
-functio slice_store<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
-        varia tensor<numerus, [P + 1, N]> o) → vacuum {
+functio slice_store<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
+        varia tensor<i32, [P + 1, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v { o.sectio(1, P + 1)[[p, i]] ← v }
 }",
         "tensor_view_read_only",
     );
     rejected_any_with_reason(
         r"@ nucleum
-functio view_read<magnitudo N>(tensor<numerus, [N, N]> src,
-        varia tensor<numerus, [N, N]> o) → vacuum {
-    sit tensor<numerus, [N, N]> view ← o.transpone()
+functio view_read<magnitudo N>(tensor<i32, [N, N]> src,
+        varia tensor<i32, [N, N]> o) → vacuum {
+    sit tensor<i32, [N, N]> view ← o.transpone()
     itera ex src apud [i, p] filum lane sit v {
         o[[p, i]] ← v
-        sit numerus neighbor ← view[[p, i]]
+        sit i32 neighbor ← view[[p, i]]
     }
 }",
         "written_storage_neighbor_read",

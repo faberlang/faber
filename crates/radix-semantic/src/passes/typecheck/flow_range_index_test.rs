@@ -82,7 +82,7 @@ functio matmul<magnitudo M, magnitudo K, magnitudo N>(tensor<f32, [M, K]> left, 
 fn a_kernel_keeps_mismatched_or_mutated_generic_range_indexes_checked() {
     let different_extent = r"
 @ nucleum
-functio k<magnitudo N, magnitudo K>(tensor<f32, [N]> src, tensor<f32, [K]> other) → vacuum {
+functio k<magnitudo N, magnitudo K>(tensor<f32, [N]> src) → vacuum {
     itera ab 0‥K sit i {
         sit f32 value ← src[i]
     }
@@ -150,7 +150,7 @@ fn tensor_index_proof_uses_a_runtime_let_point_but_not_an_unknown_copy() {
     let fixed_point = r"
 @ nucleum
 functio k(tensor<f32, [8]> src) → vacuum {
-    sit numerus i ← 2
+    sit i32 i ← 2
     sit f32 value ← src[i]
 }
 ";
@@ -482,7 +482,7 @@ fn flattened_three_component_index_is_proven() {
     let source = flattened_kernel(
         "0‥4",
         "0‥3",
-        "            sit f32 direct ← src[3 * node + component]\n            sit numerus index ← 3 * node + component\n            sit f32 indirect ← src[index]\n            sit f32 commuted ← src[component + node * 3]",
+        "            sit f32 direct ← src[3 * node + component]\n            sit i32 index ← 3 * node + component\n            sit f32 indirect ← src[index]\n            sit f32 commuted ← src[component + node * 3]",
     );
     assert_eq!(proofs(&source), vec![true, true, true]);
 }
@@ -508,7 +508,7 @@ fn unsafe_flattened_ranges_keep_their_checks() {
         let source = flattened_kernel(
             nodes,
             components,
-            "            sit numerus index ← 3 * node + component\n            sit f32 value ← src[index]",
+            "            sit i32 index ← 3 * node + component\n            sit f32 value ← src[index]",
         );
         assert_eq!(proofs(&source), vec![false], "{nodes}, {components}");
     }
@@ -529,7 +529,7 @@ fn flattened_index_mutation_does_not_reuse_initializer_facts() {
     let source = flattened_kernel(
         "0‥4",
         "0‥3",
-        "            varia numerus index ← 3 * node + component\n            index ← 12\n            sit f32 value ← src[index]",
+        "            varia i32 index ← 3 * node + component\n            index ← 12\n            sit f32 value ← src[index]",
     );
     assert_eq!(proofs(&source), vec![false]);
 
@@ -554,7 +554,7 @@ fn a_flattened_proof_cannot_be_borrowed_by_another_axis() {
 functio k(tensor<f32, [12, 3]> src) → vacuum {
     itera ab 0‥4 sit node {
         itera ab 0‥3 sit component {
-            sit numerus index ← 3 * node + component
+            sit i32 index ← 3 * node + component
             sit f32 matching ← src[[index, component]]
             sit f32 swapped ← src[[component, index]]
         }

@@ -97,10 +97,10 @@ fn kernel_i32_plus_i64_types_as_i64() {
 }
 
 #[test]
-fn kernel_coordinate_plus_u32_types_as_int() {
+fn kernel_coordinate_plus_u16_types_as_i32() {
     let source = "@ nucleum
 functio k<magnitudo N>(tensor<u8, [N]> bytes, varia tensor<i32, [N]> out) → vacuum {
-    sit u32 w ← 4
+    sit u16 w ← 4
     itera ex bytes apud [i] filum f sit v {
         out[[i]] ← i + w
     }
@@ -109,8 +109,8 @@ functio k<magnitudo N>(tensor<u8, [N]> bytes, varia tensor<i32, [N]> out) → va
     let types = add_types(source);
     assert_eq!(
         types,
-        &[Type::Primitive(Primitive::Numerus)][..],
-        "a coordinate plus u32 keeps the program's int type"
+        &[Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32)][..],
+        "an i32 coordinate plus u16 widens to i32"
     );
 }
 

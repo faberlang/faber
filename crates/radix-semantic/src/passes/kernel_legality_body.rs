@@ -28,14 +28,14 @@
 
 use super::fragment_definition::struct_def_from_type;
 use super::kernel_legality::{
-    Env, ISSUE_ASYNC, ISSUE_HOST_CALL, ISSUE_HOST_EFFECT, ISSUE_HOST_TYPE,
+    Env, ISSUE_ASYNC, ISSUE_HOST_CALL, ISSUE_HOST_EFFECT, ISSUE_HOST_TYPE, ISSUE_KERNEL_INT,
     ISSUE_POSITIONAL_LANE_PARAM, ISSUE_PRIVATE_HOST_CALL, ISSUE_RANGED_INT_NOT_BUILT,
     ISSUE_RAW_LANE_ID, ISSUE_RAW_LANE_ID_PARAM, ISSUE_RECOVERY, ISSUE_SATURATING_FLOAT_NOT_BUILT,
     ISSUE_TYPED_ERROR_CHANNEL, ISSUE_UNBOUNDED_LIST_SIZE, ISSUE_WORKGROUP, Sink,
 };
 use super::kernel_legality_types::{
-    FAMILY_ATOMIC, FAMILY_RANGED_INT, FAMILY_SATURATING_FLOAT, FAMILY_UNBOUNDED_LIST_SIZE,
-    host_only_family,
+    FAMILY_ATOMIC, FAMILY_INT, FAMILY_RANGED_INT, FAMILY_SATURATING_FLOAT,
+    FAMILY_UNBOUNDED_LIST_SIZE, host_only_family,
 };
 use crate::file_interface::{InterfaceDeviceRole, InterfaceDeviceVisibility};
 use crate::{
@@ -318,6 +318,10 @@ impl KernelWalk<'_, '_> {
         } else if family == FAMILY_RANGED_INT {
             self.sink
                 .report(ISSUE_RANGED_INT_NOT_BUILT, span, &[("site", site)]);
+        } else if family == FAMILY_INT {
+            if !self.region {
+                self.sink.report(ISSUE_KERNEL_INT, span, &[("site", site)]);
+            }
         } else {
             self.sink
                 .report(ISSUE_HOST_TYPE, span, &[("family", family), ("site", site)]);
@@ -618,7 +622,9 @@ impl HirVisitor for KernelWalk<'_, '_> {
             // This branch explicitly checks array value types, including inferred unbounded
             // arrays. Other expression kinds are not given a blanket `check_value` call here;
             // parameter, return, and local types are checked at their own sites.
-            HirExpressionKind::Array(_) => {
+            HirExpressionKind::Array(_)
+            | HirExpressionKind::Verte { .. }
+            | HirExpressionKind::Conversio { .. } => {
                 self.check_value(expr);
                 walk_expr(self, expr);
             }

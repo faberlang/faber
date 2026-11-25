@@ -448,9 +448,8 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         }
-        // The grid uses u32 for its own arithmetic, while the binders are `int`
-        // because the HIR coordinate type says so; the u32 word is an internal temp,
-        // never the binder.
+        // The grid uses u32, while named binders retain the program's int
+        // carrier. Checked i32 uses are materialized at the coordinate seam.
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
         let word = MirType::semantic(lane_word(self.types)?);
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));

@@ -119,7 +119,7 @@ functio k(tensor<f32, [12]> src) → vacuum {
     itera ab 0‥4 sit node {
         itera ab 0‥3 sit component {
             sit f32 direct ← src[3 * node + component]
-            sit numerus index ← 3 * node + component
+            sit i32 index ← 3 * node + component
             sit f32 indirect ← src[index]
             sit f32 one_past ← src[index + 1]
         }

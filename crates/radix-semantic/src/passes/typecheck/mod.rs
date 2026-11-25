@@ -283,11 +283,11 @@ mod family_pattern_test;
 #[path = "kernel_arithmetic_widen_test.rs"]
 mod kernel_arithmetic_widen_test;
 #[cfg(test)]
-#[path = "kernel_coordinate_int_test.rs"]
-mod kernel_coordinate_int_test;
-#[cfg(test)]
 #[path = "kernel_index_warning_test.rs"]
 mod kernel_index_warning_test;
+#[cfg(test)]
+#[path = "kernel_int_literal_test.rs"]
+mod kernel_int_literal_test;
 #[cfg(test)]
 #[path = "keyed_literal_test.rs"]
 mod keyed_literal_test;

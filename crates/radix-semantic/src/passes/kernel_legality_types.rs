@@ -29,6 +29,10 @@ pub(super) const FAMILY_ATOMIC: &str = "atomic";
 /// are legal here; which widths a target can lower is a different question.
 pub(super) const FAMILY_INF: &str = "inf";
 
+/// Family label of the unsized `int` (`numerus`) type: kernels require an
+/// explicit integer width (`i32`, `i64`, etc.).
+pub(super) const FAMILY_INT: &str = "int";
+
 /// Family label of a `trapping<float>` cell: host-only by language rule — a
 /// device has no trap to deliver — and reported under the generic host-type
 /// issue, unlike the not-built families below.
@@ -205,8 +209,8 @@ fn primitive_family(primitive: Primitive) -> Option<&'static str> {
         Primitive::Ignotum => Some("ignotum"),
         Primitive::Instans => Some("instans"),
         Primitive::Littera => Some("littera"),
-        Primitive::Numerus
-        | Primitive::Fractus
+        Primitive::Numerus => Some(FAMILY_INT),
+        Primitive::Fractus
         | Primitive::Bivalens
         | Primitive::Nihil
         | Primitive::Vacuum

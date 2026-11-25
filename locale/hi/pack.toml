@@ -5139,3 +5139,15 @@ help = 'Reduction के परिणाम प्रकार वाला `{ve
 [diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
 message = "एक वर्ण से बड़ी सीमित ASCII मानों को पाठ में स्पष्ट रूप से बदलना आवश्यक है"
 help = "पाठ पैरामीटर में देने से पहले मान को `↦ string` से स्पष्ट रूप से बदलें"
+
+[diagnostics.SEM008.issues.nucleum_int_not_allowed]
+message = "कर्नेल '{numerus}' ({site}) का उपयोग नहीं कर सकता; कर्नेल पूर्णांकों को स्पष्ट चौड़ाई की आवश्यकता होती है"
+help = "i32 या i64 लिखें"
+
+[diagnostics.WARN040]
+message = "कर्नेल में इसे स्पष्ट रूप से टाइप करें"
+help = "`i32` (या कोई अन्य स्पष्ट पूर्णांक चौड़ाई) लिखें"
+
+[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
+message = "कर्नेल में इसे स्पष्ट रूप से टाइप करें"
+help = "`i32` (या कोई अन्य स्पष्ट पूर्णांक चौड़ाई) लिखें"

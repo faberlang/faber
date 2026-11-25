@@ -325,7 +325,11 @@ fn function_lines(dump: &str, name: &str) -> Vec<String> {
 
 #[test]
 fn a_term_with_a_helper_call_and_a_branch_lowers_to_its_own_function() {
-    let (dump, _) = lower(HELPER_TERM_SOURCE, KernelLowering::Device).expect("device lowering validates");
+    let unit = analyze(HELPER_TERM_SOURCE);
+    let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
+    let lowered = lower_analyzed_unit(unit.application_view(), options).expect("device lowering validates");
+    let program = lowered.validated.program();
+    let dump = dump_program(program);
     // f0 `clampabs` was inlined into the term and pruned; f1 is the kernel,
     // f2 the term function.
     let kernel = function_lines(&dump, "f1");
@@ -345,7 +349,22 @@ fn a_term_with_a_helper_call_and_a_branch_lowers_to_its_own_function() {
     // parameters; composition inlined `clampabs` into it, so it holds the
     // branch and the early-return join itself, and returns the term value.
     let term = function_lines(&dump, "f2");
-    assert!(term[0].starts_with("function f2 -> ty#29"), "{}", term[0]);
+    let f2 = program
+        .functions
+        .iter()
+        .find(|function| function.id == radix_mir::MirFunctionId(2))
+        .expect("f2 in program");
+    assert_eq!(
+        unit.types.get(f2.return_ty.semantic_id()),
+        &crate::semantic::Type::SizedNumeric(crate::semantic::Primitive::Fractus, crate::semantic::NumericWidth::F32),
+        "{}",
+        term[0]
+    );
+    assert!(
+        term[0].starts_with(&format!("function f2 -> ty#{} {{", f2.return_ty.semantic_id().0)),
+        "{}",
+        term[0]
+    );
     assert!(
         term.iter().any(|line| line.contains("branch")),
         "the helper's branch is in the term:\n{dump}"
@@ -366,8 +385,8 @@ fn a_returned_reduction_with_an_explicit_annotation_lowers_to_the_grid_node() {
     let source = r"
 @ kernel
 @ public
-fn k(tensor<f32, [_]> state) → int {
-    return (reduce via argmax from state at [i] thread lane let s { return s } coalesce (-1)) ↦ int
+fn k(tensor<f32, [_]> state) → i32 {
+    return (reduce via argmax from state at [i] thread lane let s { return s } coalesce (-1)) ↦ i32
 }
 main {}
 ";

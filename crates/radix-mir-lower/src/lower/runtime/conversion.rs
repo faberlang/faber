@@ -731,16 +731,50 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Preserve JSON literal target typing at conversion sites.
+    /// Present an admitted lane coordinate using the semantic `i32` carrier when an intrinsic's
+    /// contract is expressed in the HIR numeric type rather than the device's `Numerus` storage.
     ///
-    /// Ordinary source operands pass through unchanged.
+    /// The lane-region identity and exact HIR type guards preserve the admission proof: arbitrary
+    /// integer locals are not retyped, and the checked coordinate range fits the signed carrier.
+    pub(super) fn adapt_lane_coordinate_operand(&mut self, operand: MirOperand, source: &HirExpression) -> MirOperand {
+        let Some(source_ty) = source.ty else {
+            return operand;
+        };
+        let is_coordinate = if let MirOperand::Place(place) = &operand
+            && place.projections.is_empty()
+            && let MirPlaceBase::Local(local) = place.base
+            && self
+                .lane_region
+                .and_then(|region| region.coordinate_locals)
+                .is_some_and(|(start, end)| local.0 >= start.0 && local.0 < end.0)
+        {
+            matches!(
+                self.types.get(source_ty),
+                Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::I32)
+            )
+        } else {
+            false
+        };
+        if is_coordinate {
+            self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(source_ty), source.span)
+        } else {
+            operand
+        }
+    }
+
+    /// Preserve JSON literal target typing and admitted i32 lane-coordinate views at conversion
+    /// sites.
+    ///
+    /// Ordinary source operands pass through; the typed coordinate temp makes the conversion's
+    /// source contract agree with an otherwise integer-valued coordinate binder.
     pub(super) fn lower_conversio_source(&mut self, source: &HirExpression, target: TypeId) -> Option<MirOperand> {
         if let HirExpressionKind::Literal(HirLiteral::JsonValor(value)) = &source.kind
             && matches!(self.normalized_type(target), Type::Primitive(Primitive::Valor))
         {
             return self.lower_json_value_literal(value, Some(target), source.span);
         }
-        self.lower_expr_value(source)
+        let operand = self.lower_expr_value(source)?;
+        Some(self.adapt_lane_coordinate_operand(operand, source))
     }
 
     /// Lower call-free fallbacks eagerly; isolate call-containing fallbacks from normal control

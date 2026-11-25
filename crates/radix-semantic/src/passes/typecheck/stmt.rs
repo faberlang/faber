@@ -54,6 +54,21 @@ const ISSUE_RETURN_TYPE_MISMATCH: &str = "return_type_mismatch";
 /// A writable local would share state rooted in a constant or read-only parameter.
 const ISSUE_CONST_SHARED_INTO_VAR: &str = "const_shared_into_var";
 
+/// Whether `expr` is a bare integer literal (optionally unary-negated) that
+/// has no surrounding typed operand to fix its width.
+fn is_untyped_int_literal_expr(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Literal(radix_hir::HirLiteral::Int(_)) => true,
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
+            matches!(
+                inner.kind,
+                HirExpressionKind::Literal(radix_hir::HirLiteral::Int(_))
+            )
+        }
+        _ => false,
+    }
+}
+
 impl TypeChecker<'_> {
     /// Validate a `redde` statement against the current normal return contract.
     ///
@@ -296,6 +311,17 @@ impl TypeChecker<'_> {
                 }
                 if inferred_slot {
                     self.inferred_slot_sources.insert(local.def_id, init.span);
+                    if self.current_device_function && is_untyped_int_literal_expr(init) {
+                        self.errors.push(
+                            crate::SemanticError::structured(
+                                crate::SemanticErrorKind::Warning(
+                                    crate::WarningKind::NucleumUntypedIntLiteral,
+                                ),
+                                init.span,
+                            )
+                            .with_arg("issue", "nucleum_untyped_int_literal"),
+                        );
+                    }
                 }
                 let refused_axis_reduction = self.resolve_inferred_type(init_ty) == self.error_type
                     && self.errors[errors_before_init..].iter().any(|error| {
@@ -334,6 +360,17 @@ impl TypeChecker<'_> {
             }
             (None, Some(init)) => {
                 let inferred = self.check_expr(init);
+                if self.current_device_function && is_untyped_int_literal_expr(init) {
+                    self.errors.push(
+                        crate::SemanticError::structured(
+                            crate::SemanticErrorKind::Warning(
+                                crate::WarningKind::NucleumUntypedIntLiteral,
+                            ),
+                            init.span,
+                        )
+                        .with_arg("issue", "nucleum_untyped_int_literal"),
+                    );
+                }
                 let site = StoreSite::new(HirStoreKind::Declaration).named(local.name);
                 let inferred = self.word_inferred_slot(init, inferred, site);
                 self.inferred_slot_sources.insert(local.def_id, init.span);

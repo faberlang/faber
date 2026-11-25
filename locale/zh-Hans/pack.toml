@@ -5128,3 +5128,15 @@ help = '请使用与归约结果类型匹配的 `{vel}` 值。'
 [diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
 message = "超过一个字符的有界 ASCII 值必须显式转换为文本"
 help = "传给文本参数前，请使用 `↦ string` 显式转换该值"
+
+[diagnostics.SEM008.issues.nucleum_int_not_allowed]
+message = "内核不能使用 '{numerus}' ({site})；内核中的整数需要显式位宽"
+help = "请写 i32 或 i64"
+
+[diagnostics.WARN040]
+message = "请在内核中显式标注此类型"
+help = "请写 `i32`（或其他显式整数位宽）"
+
+[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
+message = "请在内核中显式标注此类型"
+help = "请写 `i32`（或其他显式整数位宽）"

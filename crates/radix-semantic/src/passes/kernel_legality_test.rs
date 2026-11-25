@@ -714,3 +714,77 @@ functio k(f32 x) → f32 {
         );
     }
 }
+
+#[test]
+fn written_int_in_kernel_is_refused() {
+    for (site, source) in [
+        (
+            "parameter",
+            r"
+@ nucleum
+@ publica
+functio k(numerus x) → vacuum {
+    tacet
+}
+",
+        ),
+        (
+            "return",
+            r"
+@ nucleum
+@ publica
+functio k() → numerus {
+    redde 1
+}
+",
+        ),
+        (
+            "local",
+            r"
+@ nucleum
+@ publica
+functio k() → vacuum {
+    sit numerus x ← 1
+}
+",
+        ),
+        (
+            "expression",
+            r"
+@ nucleum
+@ publica
+functio k(i32 x) → bivalens {
+    redde (x ↦ numerus) ≻ 0
+}
+",
+        ),
+    ] {
+        let err = expect_kernel_error(source, "nucleum_int_not_allowed", &[("site", site)]);
+        assert_eq!(err.kind, SemanticErrorKind::LoweringError);
+    }
+}
+
+#[test]
+fn written_int_in_host_device_region_is_legal() {
+    let source = r"
+functio host_fn() → vacuum {
+    fac machina {
+        sit numerus x ← 1
+        sit numerus y ← x + 2
+    }
+}
+";
+    assert_accepts_la(source);
+}
+
+#[test]
+fn host_int_remains_legal() {
+    assert_accepts_la(
+        r"
+functio h(numerus x) → numerus {
+    sit numerus y ← x + 1
+    redde y
+}
+",
+    );
+}

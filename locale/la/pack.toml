@@ -6352,3 +6352,15 @@ help = "clavem integram e sententia gregationis redde"
 [diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
 message = "valores ASCII finiti uno caractere latiores ad textum convertendi sunt"
 help = "valorem per `↦ textus` converte antequam parametris textus tradatur"
+
+[diagnostics.SEM008.issues.nucleum_int_not_allowed]
+message = "nucleum '{numerus}' ({site}) adhibere non potest; numeri integri in nucleo latitudinem expressam requirunt"
+help = "scribe i32 aut i64"
+
+[diagnostics.WARN040]
+message = "hoc expresse in nucleo signa"
+help = "scribe `i32` (vel aliam latitudinem integram expressam)"
+
+[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
+message = "hoc expresse in nucleo signa"
+help = "scribe `i32` (vel aliam latitudinem integram expressam)"

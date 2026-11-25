@@ -44,6 +44,9 @@ pub const ISSUE_ASYNC: &str = "nucleum_async";
 /// A kernel names a value type that needs the host (heap text, unbounded
 /// collections, dynamic values, host handles).
 pub const ISSUE_HOST_TYPE: &str = "nucleum_host_type";
+/// A kernel names the unsized `int` (`numerus`) type; kernels require an
+/// explicit integer width (`i32`, `i64`, etc.).
+pub const ISSUE_KERNEL_INT: &str = "nucleum_int_not_allowed";
 /// A kernel names a `saturating<float>` cell: the language admits it, but
 /// its device lowering is not built. The issue retires when that lowering
 /// lands.

@@ -5139,3 +5139,15 @@ help = 'ใช้ค่า `{vel}` ที่มีชนิดตรงกับ
 [diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
 message = "ค่า ASCII แบบจำกัดที่ยาวกว่าหนึ่งอักขระต้องแปลงเป็นข้อความอย่างชัดเจน"
 help = "แปลงค่าด้วย `↦ string` ก่อนส่งให้พารามิเตอร์ข้อความ"
+
+[diagnostics.SEM008.issues.nucleum_int_not_allowed]
+message = "เคอร์เนลไม่สามารถใช้ '{numerus}' ({site}) ได้ จำนวนเต็มในเคอร์เนลต้องระบุความกว้างอย่างชัดเจน"
+help = "เขียน i32 หรือ i64"
+
+[diagnostics.WARN040]
+message = "ระบุชนิดอย่างชัดเจนในเคอร์เนล"
+help = "เขียน `i32` (หรือความกว้างจำนวนเต็มอื่นอย่างชัดเจน)"
+
+[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
+message = "ระบุชนิดอย่างชัดเจนในเคอร์เนล"
+help = "เขียน `i32` (หรือความกว้างจำนวนเต็มอื่นอย่างชัดเจน)"

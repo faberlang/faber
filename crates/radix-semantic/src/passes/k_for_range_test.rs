@@ -317,7 +317,7 @@ fn owned_row_inner_coordinates_may_be_anything() {
     // lane-local def names a cell as well as a loop binder does.
     accepted(&kernel(
         "itera ab 0‥n sit j {
-            sit numerus q ← j + 1
+            sit i32 q ← j + 1
             scratch[[i, q]] ← w[[i, j]]
         }",
     ));

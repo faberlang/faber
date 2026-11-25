@@ -3,9 +3,10 @@
 
 use super::{
     ArrayIteraLowering, BreakableContext, DefId, FunctionBuilder, HirVisitor, LocalBinding, MirAggregateFields,
-    MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirError, MirIntrinsic,
-    MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection, MirSwitchCase,
-    MirTerminatorKind, MirType, MirValueKind, NumericWidth, Primitive, Span, Type, TypeId, coordinate_type,
+    MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirDeviceRole, MirError,
+    MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection,
+    MirSwitchCase, MirTerminatorKind, MirType, MirValueKind, NumericWidth, Primitive, Span, Type, TypeId,
+    coordinate_type,
 };
 
 impl FunctionBuilder<'_> {
@@ -52,8 +53,8 @@ impl FunctionBuilder<'_> {
     }
 
     /// Build one nested shaped axis; the last axis owns the user body and loop exits.
-    /// Bounds/coordinates must agree in rank. The binder takes the HIR coordinate type
-    /// (int), kernel loops included. Exhaustion reaches the outer continuation.
+    /// Bounds/coordinates must agree in rank. Kernel non-AIR counters use declared i32,
+    /// not potentially widened body uses. Exhaustion reaches the outer continuation.
     pub(super) fn lower_shaped_level(
         &mut self,
         iter: &ArrayIteraLowering<'_>,
@@ -66,13 +67,25 @@ impl FunctionBuilder<'_> {
         continuation: MirBlockId,
     ) -> Option<()> {
         let (coordinate_def, coordinate_name) = iter.coordinates[level];
-        let coordinate_ty = coordinate_type(iter.body, coordinate_def)
-            .or_else(|| {
-                iter.coordinates
-                    .iter()
-                    .find_map(|(def, _)| coordinate_type(iter.body, *def))
-            })
-            .unwrap_or_else(|| self.types.primitive(Primitive::Numerus));
+        let coordinate_ty = if self.device_role == Some(MirDeviceRole::Kernel) && !self.air_coordinates {
+            let Some(coordinate) = self
+                .types
+                .find_sized_numeric(Primitive::Numerus, NumericWidth::I32)
+            else {
+                self.errors
+                    .push(MirError::missing_type(iter.span, "kernel coordinate carrier"));
+                return None;
+            };
+            coordinate
+        } else {
+            coordinate_type(iter.body, coordinate_def)
+                .or_else(|| {
+                    iter.coordinates
+                        .iter()
+                        .find_map(|(def, _)| coordinate_type(iter.body, *def))
+                })
+                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+        };
         let numerus = MirType::semantic(coordinate_ty);
         let coordinate = self.next_local_id();
         self.locals.push(MirLocalDecl {

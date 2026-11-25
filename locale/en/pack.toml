@@ -6922,3 +6922,15 @@ help = "return an integer key from the grouping expression"
 [diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
 message = "bounded ASCII values wider than one character need an explicit text conversion"
 help = "convert the value explicitly with `↦ string` before passing it to a text parameter"
+
+[diagnostics.SEM008.issues.nucleum_int_not_allowed]
+message = "a kernel cannot use '{numerus}' ({site}); kernel integers need an explicit width"
+help = "write i32 or i64"
+
+[diagnostics.WARN040]
+message = "type this explicitly in a kernel"
+help = "write `i32` (or another explicit integer width)"
+
+[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
+message = "type this explicitly in a kernel"
+help = "write `i32` (or another explicit integer width)"

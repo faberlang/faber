@@ -459,7 +459,7 @@ fn transitive_wide_width_refusal_closes_the_calling_kernel_on_narrow_targets() {
     let fixture = analyze_source_la(
         r"
 @ nucleum
-functio wide_helper(numerus value) → vacuum {
+functio wide_helper(i64 value) → vacuum {
     tacet
 }
 
@@ -602,8 +602,8 @@ fn limes_callback_gets_shift_and_symbolic_extent_range_facts() {
     let fixture = analyze_en(
         r"
 interface EdgePolicy<C> { fn remap(C coord) → C }
-class ZeroGhost implements EdgePolicy<vector<int, size 1>> {
-    fn remap(vector<int, size 1> coord) → vector<int, size 1> {
+class ZeroGhost implements EdgePolicy<vector<i32, size 1>> {
+    fn remap(vector<i32, size 1> coord) → vector<i32, size 1> {
         return coord
     }
 }
@@ -1180,12 +1180,6 @@ fn wide_integer_kernel_values_pass_check_and_report_per_target() {
         r"
 @ kernel
 @ public
-fn k_int(int x) → int {
-    return x
-}
-
-@ kernel
-@ public
 fn k_i64(i64 x) → i64 {
     return x
 }
@@ -1212,7 +1206,6 @@ fn k_tensor(tensor<u64, [4]> src, mut tensor<u64, [4]> dst) → void {
 main {}
 ",
     );
-    assert_wide_width_is_a_capability_fact(&fixture, "k_int", NumericWidth::I64);
     assert_wide_width_is_a_capability_fact(&fixture, "k_i64", NumericWidth::I64);
     assert_wide_width_is_a_capability_fact(&fixture, "k_u64", NumericWidth::U64);
     assert_wide_width_is_a_capability_fact(&fixture, "k_wrap", NumericWidth::U64);
@@ -1849,8 +1842,7 @@ fn lane_quotient_by_a_positive_size_class_parameter_is_provable() {
 fn base_of<size H>(tensor<f32, [H]> dom, mut tensor<i32, [H]> out, i32 group) → void {
     for from dom at [h] thread lane let e {
         let i32 g ← group
-        let i32 hi ← h
-        let i32 b ← hi / g
+        let i32 b ← h / g
         out[[h]] ← b
     }
 }
@@ -2262,11 +2254,10 @@ fn caller_dynamic(tensor<f32, [24]> clock, i32 base) → vector<f32, size 3> {
 }
 
 #[test]
-fn size_name_read_in_a_kernel_is_an_extent_bounded_int() {
-    // A size name read in a kernel body keeps the program's `int` type,
-    // bounded by the launch extent: it composes with the lane binders in a
-    // guard, in arithmetic stored to an `i32`, and as a float. The device
-    // carries the extent in 32 bits under the launch proof.
+fn size_name_read_in_a_kernel_is_an_i32_extent_not_a_wide_integer() {
+    // A size name read in a kernel body is in the lane-coordinate carrier
+    // (`i32`), bounded by the launch extent: it composes with the lane
+    // binders in a guard, in arithmetic stored to an `i32`, and as a float.
     let fixture = analyze_en(
         r"
 @ kernel
@@ -2290,186 +2281,6 @@ main {}
         "a size read is no 64-bit value, so even a 32-bit target admits it: {:?}",
         row.failures
     );
-}
-
-#[test]
-fn int_kernel_coordinates_and_size_reads_are_admitted_on_wgsl() {
-    // Kernel coordinates and size reads are `int`, so the 32-bit target has
-    // to prove each value from the launch contract rather than from a
-    // narrower source type. These are the shapes the widened type reaches.
-    let sequential = analyze_en(
-        r"
-@ kernel
-@ public
-fn seq<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [H, W]> dst) → void {
-    for from src at [i, j] let cell {
-        dst[[i, j]] ← i * W + j
-    }
-}
-main {}
-",
-    );
-    assert!(sequential.is_ok(), "{:?}", sequential.diagnostics);
-    let row = target_row(&sequential, "seq", Target::MirWgsl);
-    assert!(
-        row.admitted,
-        "a sequential kernel loop over `int` coordinates is launch-bounded: {:?}",
-        row.failures
-    );
-
-    let lane_helper = analyze_en(
-        r"
-@ kernel
-fn helper(i32 base) → i32 {
-    return base
-}
-
-@ kernel
-@ public
-fn lane_call<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [H, W]> dst) → void {
-    for from src at [i, j] thread lane let v {
-        dst[[i, j]] ← helper(i)
-    }
-}
-main {}
-",
-    );
-    assert!(lane_helper.is_ok(), "{:?}", lane_helper.diagnostics);
-    for kernel in ["helper", "lane_call"] {
-        let row = target_row(&lane_helper, kernel, Target::MirWgsl);
-        assert!(
-            row.admitted,
-            "{kernel}: an `int` coordinate into an `i32` parameter is a checked store: {:?}",
-            row.failures
-        );
-    }
-
-    let generic_helper = analyze_en(
-        r"
-@ kernel
-fn pick<T>(T value) → i32 {
-    return 7
-}
-
-@ kernel
-@ public
-fn lane_generic<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [H, W]> dst) → void {
-    for from src at [i, j] thread lane let v {
-        dst[[i, j]] ← pick(i)
-    }
-}
-main {}
-",
-    );
-    assert!(generic_helper.is_ok(), "{:?}", generic_helper.diagnostics);
-    for kernel in ["pick", "lane_generic"] {
-        let row = target_row(&generic_helper, kernel, Target::MirWgsl);
-        assert!(
-            row.admitted,
-            "{kernel}: a generic type parameter binds `int`, which the launch proof bounds: {:?}",
-            row.failures
-        );
-    }
-
-    let extrema = analyze_en(
-        r"
-@ kernel
-@ public
-fn clamped<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [H, W]> dst) → void {
-    for from src at [i, j] thread lane let v {
-        dst[[i, j]] ← i.minimum(W - 1)
-    }
-}
-main {}
-",
-    );
-    assert!(extrema.is_ok(), "{:?}", extrema.diagnostics);
-    let row = target_row(&extrema, "clamped", Target::MirWgsl);
-    assert!(
-        row.admitted,
-        "extrema of launch extents stay launch-bounded: {:?}",
-        row.failures
-    );
-
-    // A size parameter that no shape names has no launch extent to bound it:
-    // its `int` read is a 64-bit device value, so only a target with wide
-    // values carries it and the 32-bit rows refuse it by name.
-    let unnamed = analyze_en(
-        r"
-@ kernel
-@ public
-fn unnamed<size P>(mut tensor<i32, [4]> out) → void {
-    out[[0]] ← P
-}
-main {}
-",
-    );
-    assert!(unnamed.is_ok(), "{:?}", unnamed.diagnostics);
-    let metal = target_row(&unnamed, "unnamed", Target::MirMetal);
-    assert!(
-        metal.admitted,
-        "a wide-value target carries the read: {:?}",
-        metal.failures
-    );
-    let wgsl = target_row(&unnamed, "unnamed", Target::MirWgsl);
-    assert!(
-        wgsl.failures.iter().any(|failure| matches!(
-            failure,
-            KernelRequirementFailure::UnsupportedIntegerWidth {
-                width: NumericWidth::I64,
-                ..
-            }
-        )),
-        "without a launch extent the 32-bit row refuses the `int` read: {:?}",
-        wgsl.failures
-    );
-}
-
-#[test]
-fn reduction_coordinate_kernels_are_admitted_on_wgsl_without_wide_intermediates() {
-    // A reduction coordinate and a count result are `int`; a literal extent
-    // proves their range fits the 32-bit envelope, so the coordinate list
-    // needs no carried wide intermediate on a 32-bit target.
-    let fixture = analyze_en(
-        r"
-@ kernel
-@ public
-fn peak(tensor<f32, [32]> src, mut tensor<i32, [1]> out) → void {
-    out[0] ← reduce via argmax from src at [i] thread lane let v { return v }
-}
-
-@ kernel
-@ public
-fn tally(tensor<f32, [32]> src, mut tensor<i32, [1]> out) → void {
-    out[0] ← reduce via count from src at [i] thread lane let v { return v ≻ 0.0 }
-}
-main {}
-",
-    );
-    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
-    for kernel in ["peak", "tally"] {
-        let requirement = fixture
-            .kernel_requirements
-            .kernels
-            .iter()
-            .find(|requirement| requirement.name == kernel)
-            .unwrap_or_else(|| panic!("missing kernel requirement row for {kernel}"));
-        assert!(
-            requirement.carried_intermediates.is_empty(),
-            "{kernel}: the int coordinate list needs no carried wide intermediate: {:?}",
-            requirement.carried_intermediates
-        );
-        let row = target_row(&fixture, kernel, Target::MirWgsl);
-        assert!(row.admitted, "{kernel}: {:?}", row.failures);
-        assert!(
-            !row.failures.iter().any(|failure| matches!(
-                failure,
-                KernelRequirementFailure::UnsupportedIntegerWidth { .. }
-            )),
-            "{kernel}: no wide intermediate is refused: {:?}",
-            row.failures
-        );
-    }
 }
 
 #[test]
@@ -2599,7 +2410,7 @@ fn range_membership_refines_kernel_integer_parameter_bounds() {
         r"
 @ kernel
 @ public
-fn inclusive(int ji, int group_size) → i32 {
+fn inclusive(i32 ji, i32 group_size) → i32 {
     if group_size ∈ 1 … 4096 {
         let i32 g ← (ji / group_size) ∧ 4095
         return g
@@ -2609,7 +2420,7 @@ fn inclusive(int ji, int group_size) → i32 {
 
 @ kernel
 @ public
-fn half_open(int ji, int group_size) → i32 {
+fn half_open(i32 ji, i32 group_size) → i32 {
     if group_size ∈ 1 ‥ 4096 {
         let i32 g ← (ji / group_size) ∧ 4095
         return g
@@ -2619,7 +2430,7 @@ fn half_open(int ji, int group_size) → i32 {
 
 @ kernel
 @ public
-fn stepped(int ji, int group_size) → i32 {
+fn stepped(i32 ji, i32 group_size) → i32 {
     if group_size ∈ 1 … 4096 step 2 {
         let i32 g ← (ji / group_size) ∧ 4095
         return g
@@ -2629,7 +2440,7 @@ fn stepped(int ji, int group_size) → i32 {
 
 @ kernel
 @ public
-fn not_in_else(int ji, int group_size) → i32 {
+fn not_in_else(i32 ji, i32 group_size) → i32 {
     if group_size ∉ 1 … 4096 {
         return 0
     } else {
@@ -2641,7 +2452,7 @@ fn not_in_else(int ji, int group_size) → i32 {
 
 @ kernel
 @ public
-fn negated_else(int ji, int group_size) → i32 {
+fn negated_else(i32 ji, i32 group_size) → i32 {
     if not (group_size ∈ 1 … 4096) {
         return 0
     } else {
@@ -2667,7 +2478,7 @@ fn range_membership_does_not_refine_values_outside_the_range() {
         r"
 @ kernel
 @ public
-fn unguarded(int ji, int group_size) → i32 {
+fn unguarded(i32 ji, i32 group_size) → i32 {
     let i32 g ← (ji / group_size) ∧ 4095
     return g
 }
@@ -2676,7 +2487,7 @@ main {}
         r"
 @ kernel
 @ public
-fn else_branch(int ji, int group_size) → i32 {
+fn else_branch(i32 ji, i32 group_size) → i32 {
     if group_size ∈ 1 … 4096 {
         return 0
     } else {
@@ -2713,8 +2524,7 @@ fn bad_end<size K>(tensor<f32, [K]> input, i32 p) → void {
 @ kernel
 @ public
 fn bad_divisor<size H>(tensor<f32, [H]> input, i32 qd) → i32 {
-    let i32 extent ← H
-    let i32 result ← qd % extent
+    let i32 result ← qd % H
     return result
 }
 main {}

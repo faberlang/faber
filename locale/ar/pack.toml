@@ -5132,3 +5132,15 @@ help = 'استخدم قيمة `{vel}` من نوع نتيجة الاختزال.'
 [diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
 message = "تتطلب قيم ASCII المحدودة التي تتجاوز محرفًا واحدًا تحويلًا صريحًا إلى نص"
 help = "حوّل القيمة صراحةً باستخدام `↦ string` قبل تمريرها إلى وسيط نصي"
+
+[diagnostics.SEM008.issues.nucleum_int_not_allowed]
+message = "لا يمكن للنواة استخدام '{numerus}' ({site})؛ تتطلب الأعداد الصحيحة في النواة عرضًا صريحًا"
+help = "اكتب i32 أو i64"
+
+[diagnostics.WARN040]
+message = "اكتب النوع صراحةً في النواة"
+help = "اكتب `i32` (أو عرضًا صحيحًا صريحًا آخر)"
+
+[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
+message = "اكتب النوع صراحةً في النواة"
+help = "اكتب `i32` (أو عرضًا صحيحًا صريحًا آخر)"

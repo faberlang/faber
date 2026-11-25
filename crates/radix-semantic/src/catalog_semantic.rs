@@ -131,6 +131,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::TrapErrorChannelEmpty,
     WarningKind::ImportBindingRetired,
     WarningKind::BatchHostSync,
+    WarningKind::NucleumUntypedIntLiteral,
 ];
 
 /// Performance warnings whose noise is confined to device-intent code.
@@ -972,6 +973,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         ),
         "nucleum_fragment_cycle" => Some(nucleum_fragment_cycle_help(args)),
         "nucleum_fragment_expansion" => nucleum_fragment_expansion_help(args),
+        "nucleum_int_not_allowed" => Some("write i32 or i64".to_owned()),
         "integer_operands_required" => Some("use integer operands for this operator".to_owned()),
         "instans_ordering_operands_required" => Some("compare instans values with instans values".to_owned()),
         "json_duplicate_key" => Some("remove or rename the duplicate JSON object key".to_owned()),
@@ -1752,6 +1754,10 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
             help: Some(
                 "move the read after the block, or remove it; `do batch` already defers the launch, so reading inside synchronizes early",
             ),
+        },
+        WarningKind::NucleumUntypedIntLiteral => DiagnosticSpec {
+            code: "WARN040",
+            help: Some("write `i32` (or another explicit integer width)"),
         },
     }
 }

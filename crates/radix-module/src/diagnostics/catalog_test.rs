@@ -260,6 +260,7 @@ fn warning_codes_are_stable() {
         (WarningKind::TrapErrorChannelEmpty, "WARN036"),
         (WarningKind::BatchHostSync, "WARN038"),
         (WarningKind::NarrowingAnnotationGuard, "WARN039"),
+        (WarningKind::NucleumUntypedIntLiteral, "WARN040"),
     ];
     for (kind, expected_code) in &cases {
         let spec = semantic_spec(SemanticErrorKind::Warning(*kind));

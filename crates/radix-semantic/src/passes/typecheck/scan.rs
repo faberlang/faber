@@ -8,8 +8,8 @@
 //! and `radix-types`. Scan direction is retained in HIR and does not affect type selection here.
 //!
 //! The result is a tensor with the source tensor/matrix shape and the operator's output
-//! element type. Coordinates and the `filum` lane binder receive the program's `int`, not an
-//! accumulator-element type; `sit` receives the source element.
+//! element type. Coordinates and the `filum` lane binder receive the coordinate integer type
+//! (`i32` in a kernel), not an accumulator-element type; `sit` receives the source element.
 //! Grouped scans additionally write a source-ordered `HirScanGroupDomain` onto the node only
 //! when every key passes the integer/domain checks. Ungrouped scans leave that field `None`;
 //! for a grouped scan, `None` means the proof failed. Existing domain data is always cleared.
@@ -160,10 +160,14 @@ pub(super) fn check_scan_expr(
     }
 
     checker.push_scope();
-    // Coordinates keep the program's `int`; the scan is kernel-only, and the
-    // device launch proof carries them in 32 bits. The non-kernel arm only
-    // accompanies the kernel-placement diagnostic above.
-    let coordinate_ty = checker.number_type();
+    // Coordinates are `i32` inside a kernel (the device index width) and
+    // `numerus` elsewhere; the scan itself is kernel-only, so the `numerus`
+    // arm only accompanies the kernel-placement diagnostic above.
+    let coordinate_ty = if checker.current_nucleum_entry {
+        checker.width_type(NumericWidth::I32)
+    } else {
+        checker.number_type()
+    };
     // The coordinate list type is interned here because lowering reads it
     // from the read-only type table, not from the source form.
     checker.types.array(coordinate_ty);

@@ -767,9 +767,13 @@ impl TypeChecker<'_> {
                 if let Some(decimal_ty) = self.expected_decimal_slot_type(expected) {
                     return self.integer_constant_in_decimal_slot(*value, decimal_ty, span);
                 }
-                let literal_ty = self
-                    .expected_number_literal_type(expected)
-                    .unwrap_or_else(|| self.number_type());
+                let literal_ty = match self.expected_number_literal_type(expected) {
+                    Some(slot) => slot,
+                    None if self.current_device_function => self
+                        .types
+                        .sized_numeric(Primitive::Numerus, NumericWidth::I32),
+                    None => self.number_type(),
+                };
                 // A literal takes a ranged cell's type only when it lies in the
                 // range; otherwise it is the cell's width, and the receiving
                 // store applies its own range enforcement.

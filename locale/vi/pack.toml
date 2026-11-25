@@ -5128,3 +5128,15 @@ help = 'Dùng giá trị `{vel}` có kiểu kết quả của phép rút gọn.'
 [diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
 message = "giá trị ASCII có giới hạn dài hơn một ký tự cần được chuyển đổi tường minh sang văn bản"
 help = "chuyển đổi giá trị bằng `↦ string` trước khi truyền vào tham số văn bản"
+
+[diagnostics.SEM008.issues.nucleum_int_not_allowed]
+message = "kernel không thể dùng '{numerus}' ({site}); số nguyên trong kernel cần độ rộng tường minh"
+help = "hãy viết i32 hoặc i64"
+
+[diagnostics.WARN040]
+message = "hãy ghi kiểu tường minh trong kernel"
+help = "hãy viết `i32` (hoặc một độ rộng số nguyên tường minh khác)"
+
+[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
+message = "hãy ghi kiểu tường minh trong kernel"
+help = "hãy viết `i32` (hoặc một độ rộng số nguyên tường minh khác)"

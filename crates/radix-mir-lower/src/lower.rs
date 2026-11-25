@@ -1362,35 +1362,19 @@ fn ensure_itera_coordinate_array_types(hir: &radix_hir::HirModule, types: &mut T
     struct IteraCoordinateCollector<'a> {
         types: &'a TypeTable,
         elements: FxHashSet<TypeId>,
-        coordinates: FxHashSet<DefId>,
-        anchor_types: Vec<(DefId, TypeId)>,
     }
 
     impl HirVisitor for IteraCoordinateCollector<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
             match &expr.kind {
-                HirExpressionKind::Itera { iter, coordinates, .. } => {
+                HirExpressionKind::Itera { iter, .. } => {
                     self.collect_shaped_element(iter);
-                    self.coordinates
-                        .extend(coordinates.iter().map(|(coordinate, _)| *coordinate));
                 }
-                HirExpressionKind::Reduction { source, group, .. } | HirExpressionKind::Scan { source, group, .. } => {
+                HirExpressionKind::Reduction { source, .. } | HirExpressionKind::Scan { source, .. } => {
                     self.collect_shaped_element(source);
                     self.collect_shaped_element(expr);
-                    if let Some(group) = group {
-                        for key in radix_hir::reduction_group_keys(group) {
-                            if let Some(ty) = key.ty {
-                                self.elements.insert(ty);
-                            }
-                        }
-                    }
                 }
                 _ => {}
-            }
-            if let HirExpressionKind::Path(def) = expr.kind
-                && let Some(ty) = expr.ty
-            {
-                self.anchor_types.push((def, ty));
             }
             walk_expr(self, expr);
         }
@@ -1414,16 +1398,9 @@ fn ensure_itera_coordinate_array_types(hir: &radix_hir::HirModule, types: &mut T
         }
     }
 
-    let mut collector = IteraCoordinateCollector {
-        types,
-        elements: FxHashSet::default(),
-        coordinates: FxHashSet::default(),
-        anchor_types: Vec::new(),
-    };
+    let mut collector = IteraCoordinateCollector { types, elements: FxHashSet::default() };
     walk_program(&mut collector, hir);
     let elements = std::mem::take(&mut collector.elements);
-    let coordinates = std::mem::take(&mut collector.coordinates);
-    let anchor_types = std::mem::take(&mut collector.anchor_types);
     drop(collector);
     if !elements.is_empty() {
         let numerus = types.primitive(Primitive::Numerus);
@@ -1432,14 +1409,6 @@ fn ensure_itera_coordinate_array_types(hir: &radix_hir::HirModule, types: &mut T
         for element in elements {
             types.ensure_array(element);
             types.intern(Type::Option(element));
-        }
-        // Lowering takes each coordinate binder's HIR type, which a first use
-        // may widen; intern the list for every typed use so the read-only
-        // builder arena can find it.
-        for (coordinate, ty) in anchor_types {
-            if coordinates.contains(&coordinate) {
-                types.ensure_array(ty);
-            }
         }
     }
 }

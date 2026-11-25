@@ -49,7 +49,7 @@ fn k_two_own(own tf32[2, 2] a, own tf32[2, 2] b) → void {
 
 @ kernel
 @ public
-fn k_writable_scalar(mut tf32[2, 2] a, int n) → void {
+fn k_writable_scalar(mut tf32[2, 2] a, i32 n) → void {
     let f32 v ← (n ↦ f32) + a[[0, 0]]
 }
 
