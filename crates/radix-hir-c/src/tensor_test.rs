@@ -338,6 +338,18 @@ fn tensor_rank_and_shape_read_a_borrowed_parameter_tensor() {
 }
 
 #[test]
+fn tensor_rank_and_shape_read_the_sized_integer_carrier() {
+    let body = "main {\n    let tensor<i8, [2, 3]> value ← empty\n    print value.rank()\n    print value.shape()\n}";
+    assert_eq!(crate::test_support::run_c(body), "2\n[2, 3]\n");
+}
+
+#[test]
+fn tensor_rank_and_shape_read_a_fresh_transposed_tensor() {
+    let body = "main {\n    let tensor<f32, [2, 3]> value ← empty\n    print value.transpose().rank()\n    print value.transpose().shape()\n}";
+    assert_eq!(crate::test_support::run_c(body), "2\n[3, 2]\n");
+}
+
+#[test]
 fn tensor_methods_outside_the_carrier_subset_remain_named_refusals() {
     let issue = rejected_construct(
         "tensor_norm.corpus.fab",
