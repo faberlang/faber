@@ -26,7 +26,7 @@ fn run(int capacity) → void {
     mut list<tensor<f32, [size C, 4]>> ka ← empty
 
     for exclusive 3 let l {
-        let tensor<f32, [C, 4]> k ← tf32[C, 4] {}
+        let tensor<f32, [size C, 4]> k ← tf32[size C, 4] {}
         ka.append(k)
     }
 

@@ -34,7 +34,7 @@ exit = 0
 # See also: /, %, numerus
 # =============================================================================
 
-fn halves(i32 a, i32 b) {
+fn halves(i32 a, i32 b) → void {
     let int s ← a + b
     let i32 q ← s / 2
     let i32 r ← s % 2

@@ -44,7 +44,7 @@ main {
     print ctx.loss
     print ctx.steps
 
-    let record<loss: f32, steps: int> bare ← { loss = 2.0 } from ctx
+    let record<loss: f32, steps: int> bare ← _ { loss = 2.0 } from ctx
     print bare.loss
     print bare.steps
 }

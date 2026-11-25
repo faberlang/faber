@@ -32,7 +32,7 @@ stderr_contains = "does not fit in `i32` (declaration of `cell`)"
 # See also: /, numerus, floor-division-proven-carrier
 # =============================================================================
 
-fn halve(i32 a, i32 b) {
+fn halve(i32 a, i32 b) → void {
     let int s ← a + b
     let i32 cell ← s / 1
     print cell

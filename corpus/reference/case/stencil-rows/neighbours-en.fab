@@ -16,14 +16,14 @@ main {
     mut tensor<i32, [6, 9]> source ← ti32[6, 9] {}
     mut tensor<i32, [6, 9]> destination ← ti32[6, 9] {}
 
-    for range 1 ‥ (rows - 1) let r {
-        for range 1 ‥ (cols - 1) let c {
+    for range 1 ‥ rows - 1 let r {
+        for range 1 ‥ cols - 1 let c {
             source[[r, c]] ← (r * 7 + c * 11 + 5) % 97
         }
     }
 
-    for range 1 ‥ (rows - 1) let r {
-        for range 1 ‥ (cols - 1) let c {
+    for range 1 ‥ rows - 1 let r {
+        for range 1 ‥ cols - 1 let c {
             destination[[r, c]] ← (source[[r - 1, c]] + source[[r + 1, c]] + source[[r, c - 1]] + source[[r, c + 1]]) / 4
         }
     }
