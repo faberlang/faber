@@ -192,7 +192,7 @@ fn bytes_to_tensor_with_an_unbound_size_extent_is_declined_on_typescript() {
     // witnessing axis binds the size and the conversion emits; that case is
     // covered by the emission tests.)
     let source = r"functio decode<magnitudo N>(lista<b8> raw) → tensor<f32, [N]> ⇥ textus {
-    redde raw ↦ tensor<f32, [N]> via Le
+    redde raw ↦ tensor<f32, [N]> via le
 }
 
 incipit {
@@ -213,7 +213,7 @@ incipit {
 #[test]
 fn bytes_to_tensor_with_a_witnessed_size_extent_emits_on_typescript() {
     let source = r"functio decode<magnitudo N>(tensor<f32, [N]> proto, lista<b8> raw) → tensor<f32, [N]> ⇥ textus {
-    redde raw ↦ tensor<f32, [N]> via Le
+    redde raw ↦ tensor<f32, [N]> via le
 }
 
 incipit {

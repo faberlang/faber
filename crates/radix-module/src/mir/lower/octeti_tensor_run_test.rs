@@ -17,7 +17,7 @@ fn session() -> Session {
 }
 
 /// A bounded range of a real file becomes a tensor of fixed-layout records
-///: `octeti ↦ tensor<Block, [n]> via Le` keeps the range's
+///: `octeti ↦ tensor<Block, [n]> via le` keeps the range's
 /// bytes as the rows and a field read decodes in place. A range that is not a
 /// whole number of rows is a catchable, named failure. Nothing here names a
 /// file format; `Block` is any fixed-layout genus.
@@ -43,7 +43,7 @@ main {{
     let list<value> args ← ["{path}", {offset}, {length}]
     let list<b8> raw ← call 'solum:partem' (args) ↦ list<b8>
     do {{
-        let tensor<Block, [2]> blocks ← raw ↦ tensor<Block, [2]> via Le
+        let tensor<Block, [2]> blocks ← raw ↦ tensor<Block, [2]> via le
         mut tensor<f32, [2]> out ← tf32[2] {{}}
         read_blocks(blocks, mut out)
         print out[[0]]

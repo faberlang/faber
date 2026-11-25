@@ -269,7 +269,7 @@ fn tensor_element_conversion_rejects_cross_family_sized_pair() {
 
 #[test]
 fn ascii_format_hints_are_hex_bin_oct_only() {
-    for marker in ["Hex", "Bin", "Oct"] {
+    for marker in ["hex", "bin", "oct"] {
         assert!(
             is_ascii_format_hint(marker),
             "{marker} is an ascii pack hint"
@@ -279,7 +279,7 @@ fn ascii_format_hints_are_hex_bin_oct_only() {
             "{marker} stays in the shared conversio hint set"
         );
     }
-    for marker in ["Be", "Le"] {
+    for marker in ["be", "le"] {
         assert!(
             !is_ascii_format_hint(marker),
             "{marker} is endian, not an ascii digit base"

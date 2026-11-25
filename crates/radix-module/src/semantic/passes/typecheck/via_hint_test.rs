@@ -1,7 +1,7 @@
 //! D11.9 `via` convert-hint clause: routing and diagnostics.
 //!
 //! Contract: a convert hint is a `via` clause after the `↦` target
-//! (`x ↦ u32 via Hex`). Every hint routes to its conversion row, the pre-D11.9
+//! (`x ↦ u32 via hex`). Every hint routes to its conversion row, the pre-D11.9
 //! spellings (a further type argument, a bracketed tail) are parse errors that
 //! point at the clause, and misuse of the clause itself (unknown hint, a target
 //! that takes none) is a structured error.
@@ -106,82 +106,82 @@ struct Row {
 
 const ROWS: &[Row] = &[
     Row {
-        name: "Hex",
+        name: "hex",
         frame: "functio f(textus s) → i32 {{ redde s {} ⊥ 0 }}",
         legacy: "↦ numerus<i32, Hex>",
-        via: "↦ i32 via Hex",
+        via: "↦ i32 via hex",
     },
     Row {
-        name: "Bin",
+        name: "bin",
         frame: "functio f(textus s) → u8 {{ redde s {} ⊥ 0 }}",
         legacy: "↦ numerus<u8, Bin>",
-        via: "↦ u8 via Bin",
+        via: "↦ u8 via bin",
     },
     Row {
-        name: "Oct",
+        name: "oct",
         frame: "functio f(textus s) → i32 {{ redde s {} ⊥ 0 }}",
         legacy: "↦ numerus<i32, Oct>",
-        via: "↦ i32 via Oct",
+        via: "↦ i32 via oct",
     },
     Row {
-        name: "Be",
+        name: "be",
         frame: "incipit {{ sit _ v ← |de ad be ef|[0‥4] {} }}",
         legacy: "↦ numerus<u32, Be>",
-        via: "↦ u32 via Be",
+        via: "↦ u32 via be",
     },
     Row {
-        name: "Le",
+        name: "le",
         frame: "incipit {{ sit _ v ← |de ad be ef|[0‥4] {} }}",
         legacy: "↦ numerus<u32, Le>",
-        via: "↦ u32 via Le",
+        via: "↦ u32 via le",
     },
     Row {
-        name: "Be float",
+        name: "be float",
         frame: "incipit {{ sit _ v ← |3f 80 00 00|[0‥4] {} }}",
         legacy: "↦ fractus<f32, Be>",
-        via: "↦ f32 via Be",
+        via: "↦ f32 via be",
     },
     Row {
-        name: "Le float",
+        name: "le float",
         frame: "incipit {{ sit _ v ← |00 00 80 3f|[0‥4] {} }}",
         legacy: "↦ fractus<f32, Le>",
-        via: "↦ f32 via Le",
+        via: "↦ f32 via le",
     },
     Row {
-        name: "Code read",
+        name: "code read",
         frame: "functio f(littera c) → u32 {{ redde c {} }}",
         legacy: "↦ numerus<u32, Code>",
-        via: "↦ u32 via Code",
+        via: "↦ u32 via code",
     },
     Row {
-        name: "Code build",
+        name: "code build",
         frame: "functio f(numerus n) → littera {{ redde n {} ⊥ '?' }}",
         legacy: "↦ littera<Code>",
-        via: "↦ littera via Code",
+        via: "↦ littera via code",
     },
     Row {
-        name: "ascii Hex",
+        name: "ascii hex",
         frame: "functio f(u32 n) → ascii<magnitudo 8> {{ redde n {} ⊥ '--' }}",
         legacy: "↦ ascii<8, Hex>",
-        via: "↦ ascii<magnitudo 8> via Hex",
+        via: "↦ ascii<magnitudo 8> via hex",
     },
     Row {
-        name: "ascii Bin",
+        name: "ascii bin",
         frame: "functio f(u8 n) → ascii<magnitudo 8> {{ redde n {} ⊥ '--' }}",
         legacy: "↦ ascii<8, Bin>",
-        via: "↦ ascii<magnitudo 8> via Bin",
+        via: "↦ ascii<magnitudo 8> via bin",
     },
     Row {
-        name: "ascii Oct",
+        name: "ascii oct",
         frame: "functio f(u16 n) → ascii<magnitudo 8> {{ redde n {} ⊥ '--' }}",
         legacy: "↦ ascii<8, Oct>",
-        via: "↦ ascii<magnitudo 8> via Oct",
+        via: "↦ ascii<magnitudo 8> via oct",
     },
     Row {
         name: "ascii solved hole",
         frame: "incipit {{ sit _ v ← 255 {} }}",
         legacy: "↦ ascii<_, Hex>",
-        via: "↦ ascii<size _> via Hex",
+        via: "↦ ascii<size _> via hex",
     },
 ];
 
@@ -235,9 +235,9 @@ fn the_retired_type_argument_is_rejected_under_the_english_surface() {
 #[test]
 fn every_hint_routes_under_the_english_surface() {
     for source in [
-        "fn f(string s) → i32 { return s ↦ i32 via Hex ⊥ 0 }",
-        "fn f(char c) → u32 { return c ↦ u32 via Code }",
-        "main { let _ v ← |de ad be ef|[0‥4] ↦ u32 via Be }",
+        "fn f(string s) → i32 { return s ↦ i32 via hex ⊥ 0 }",
+        "fn f(char c) → u32 { return c ↦ u32 via code }",
+        "main { let _ v ← |de ad be ef|[0‥4] ↦ u32 via be }",
     ] {
         let _ = rust_code(english_config(), source);
     }
@@ -247,13 +247,13 @@ fn every_hint_routes_under_the_english_surface() {
 fn the_conversion_node_carries_the_via_hint() {
     let via = entry_conversions(
         r#"incipit {
-    sit _ a ← "ff" ↦ i32 via Hex
+    sit _ a ← "ff" ↦ i32 via hex
     sit littera big ← 'A'
-    sit _ b ← big ↦ u32 via Code
+    sit _ b ← big ↦ u32 via code
 }"#,
     );
     let hints: Vec<_> = via.iter().map(|(_, hints)| hints.clone()).collect();
-    assert_eq!(hints, vec![vec!["Hex".to_owned()], vec!["Code".to_owned()]]);
+    assert_eq!(hints, vec![vec!["hex".to_owned()], vec!["code".to_owned()]]);
 }
 
 #[test]
@@ -274,14 +274,14 @@ fn a_plain_conversion_carries_no_hint() {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn the_default_binds_after_the_via_clause() {
-    let code = rust_code(latin_config(), r"functio f(textus s) → i32 { redde s ↦ i32 via Hex ⊥ 7 }");
+    let code = rust_code(latin_config(), r"functio f(textus s) → i32 { redde s ↦ i32 via hex ⊥ 7 }");
     assert!(code.contains('7'), "{code}");
 }
 
 #[test]
 fn chained_conversions_carry_one_hint_per_hop() {
     let via =
-        entry_conversions("incipit { sit lista<b8> b ← |3c 00|\n sit _ x ← b[0‥2] ↦ u16 via Le ↦ b16 ↦ f16 ↦ f32 }");
+        entry_conversions("incipit { sit lista<b8> b ← |3c 00|\n sit _ x ← b[0‥2] ↦ u16 via le ↦ b16 ↦ f16 ↦ f32 }");
     let hints: Vec<_> = via.iter().map(|(_, hints)| hints.clone()).collect();
     assert_eq!(
         hints,
@@ -289,7 +289,7 @@ fn chained_conversions_carry_one_hint_per_hop() {
             Vec::<String>::new(),
             Vec::<String>::new(),
             Vec::<String>::new(),
-            vec!["Le".to_owned()]
+            vec!["le".to_owned()]
         ],
         "outermost hop first: the last hop has no hint"
     );
@@ -304,7 +304,7 @@ fn existing_pair_rules_still_reject_through_the_via_clause() {
         "conversio_via_bits_retired",
     );
     assert_issue(
-        &diagnostics_with(latin_config(), "functio f(textus s) → u32 { redde s ↦ u32 via Code }"),
+        &diagnostics_with(latin_config(), "functio f(textus s) → u32 { redde s ↦ u32 via code }"),
         "code_hint_pair_mismatch",
     );
 }
@@ -320,10 +320,10 @@ fn an_unknown_hint_after_via_is_a_structured_error() {
 #[test]
 fn via_on_a_target_that_takes_no_hint_is_a_structured_error() {
     for source in [
-        "functio f(numerus n) → textus { redde n ↦ textus via Hex }",
-        "functio f(numerus n) → bivalens { redde n ↦ bivalens via Le }",
-        "functio f(numerus n) → lista<numerus> { redde n ↦ lista<numerus> via Hex }",
-        "functio f(numerus n) → numerus { redde n ↦ 0‥10 via Hex }",
+        "functio f(numerus n) → textus { redde n ↦ textus via hex }",
+        "functio f(numerus n) → bivalens { redde n ↦ bivalens via le }",
+        "functio f(numerus n) → lista<numerus> { redde n ↦ lista<numerus> via hex }",
+        "functio f(numerus n) → numerus { redde n ↦ 0‥10 via hex }",
     ] {
         assert_issue(&diagnostics_with(latin_config(), source), "conversio_via_target_takes_no_hint");
     }
@@ -331,10 +331,10 @@ fn via_on_a_target_that_takes_no_hint_is_a_structured_error() {
 
 #[test]
 fn a_register_target_takes_a_via_hint() {
-    // The register windows carry `Be`/`Le` in the clause like any other target.
+    // The register windows carry `be`/`le` in the clause like any other target.
     for source in [
-        "functio w(lista<b8> c) → vector<u32, magnitudo 4> { redde c[0‥16] ↦ vector<u32, magnitudo 4> via Be }",
-        "functio o(vector<u32, magnitudo 4> v) → lista<b8, magnitudo 16> { redde v ↦ lista<b8, magnitudo 16> via Le }",
+        "functio w(lista<b8> c) → vector<u32, magnitudo 4> { redde c[0‥16] ↦ vector<u32, magnitudo 4> via be }",
+        "functio o(vector<u32, magnitudo 4> v) → lista<b8, magnitudo 16> { redde v ↦ lista<b8, magnitudo 16> via le }",
     ] {
         let diagnostics = diagnostics_with(latin_config(), source);
         assert!(
@@ -368,7 +368,7 @@ fn via_stays_an_ordinary_name_in_a_program_that_also_uses_the_clause() {
     let code = rust_code(
         latin_config(),
         r"functio f(textus via) → i32 {
-    sit _ n ← via ↦ i32 via Hex ⊥ 0
+    sit _ n ← via ↦ i32 via hex ⊥ 0
     redde n
 }",
     );

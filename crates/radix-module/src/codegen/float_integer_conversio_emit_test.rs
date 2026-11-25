@@ -11,9 +11,9 @@ const MESSAGE: &str = "float to integer conversion out of range";
 const SOURCE: &str = "
 incipit {
     sit fractus d ← 300.0
-    sit u8 r ← d ↦ u8 via Trunc ⊥ 7
+    sit u8 r ← d ↦ u8 via trunc ⊥ 7
     nota r
-    sit u8 t ← d ↦ u8 via Trunc
+    sit u8 t ← d ↦ u8 via trunc
     nota t
 }
 ";

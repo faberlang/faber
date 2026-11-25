@@ -26,7 +26,7 @@ const TARGETS: [(&str, i128, i128); 9] = [
 
 fn check(target: &str, literal: &str, fits: bool) {
     let source =
-        format!("functio g() → {target} {{\n    redde {literal} ↦ {target} via Trunc\n}}\n");
+        format!("functio g() → {target} {{\n    redde {literal} ↦ {target} via trunc\n}}\n");
     if fits {
         assert_accepts_la(&source);
     } else {

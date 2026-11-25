@@ -829,21 +829,21 @@ fn conversion_via_clause_round_trips() {
     //
     // D5.7 retired top-level `fixum`; this binding moves inside `incipit`
     // (the clause spelling under test is unrelated to item vs. local scope).
-    let code = assert_idempotent("incipit {\n    sit u32 le ← |de ad be ef|[0‥4] ↦ u32 via Be\n}\n");
+    let code = assert_idempotent("incipit {\n    sit u32 le ← |de ad be ef|[0‥4] ↦ u32 via be\n}\n");
     assert!(
-        code.contains("↦ u32 via Be"),
+        code.contains("↦ u32 via be"),
         "conversio hint must re-emit as a via clause:\n{code}"
     );
 }
 
 #[test]
 fn char_code_via_clause_round_trips() {
-    // D10.6 `n ↦ littera via Code`: the target stays the plain scalar head,
+    // D10.6 `n ↦ littera via code`: the target stays the plain scalar head,
     // never a float-family width wrap.
-    let code = assert_idempotent("incipit {\n    sit littera c ← 65 ↦ littera via Code ⊥ '?'\n    scribe c\n}\n");
+    let code = assert_idempotent("incipit {\n    sit littera c ← 65 ↦ littera via code ⊥ '?'\n    scribe c\n}\n");
     assert!(
-        code.contains("↦ littera via Code ⊥ '?'"),
-        "the Code hint must re-emit as a via clause on the littera head:\n{code}"
+        code.contains("↦ littera via code ⊥ '?'"),
+        "the code hint must re-emit as a via clause on the littera head:\n{code}"
     );
 }
 
@@ -851,10 +851,10 @@ fn char_code_via_clause_round_trips() {
 fn register_target_via_clause_round_trips() {
     // A register target keeps its hint in the clause, not as a bracketed tail.
     let code = assert_idempotent(
-        "functio out(vector<u32, magnitudo 4> v) → lista<b8, magnitudo 16> {\n    redde v ↦ lista<b8, magnitudo 16> via Le\n}\n",
+        "functio out(vector<u32, magnitudo 4> v) → lista<b8, magnitudo 16> {\n    redde v ↦ lista<b8, magnitudo 16> via le\n}\n",
     );
     assert!(
-        code.contains("↦ lista<b8, magnitudo 16> via Le"),
+        code.contains("↦ lista<b8, magnitudo 16> via le"),
         "register hint must re-emit as a via clause:\n{code}"
     );
 }

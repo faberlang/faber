@@ -10,7 +10,7 @@ fn bytes_bits_lists_require_endian_when_width_changes_both_directions() {
         let bytes_encode =
             format!("functio encode(lista<{ty}> o) → lista<b8> {{ redde o ↦ lista<b8> }}");
         test_support::assert_rejects_with_issue_la(&bytes_encode, "bits_via_clause_required");
-        for hint in ["Le", "Be"] {
+        for hint in ["le", "be"] {
             test_support::assert_accepts_la(&format!(
                 "incipit {{ sit _ b ← |de ad| ↦ lista<{ty}> via {hint} }}"
             ));
@@ -23,7 +23,7 @@ fn bytes_bits_lists_require_endian_when_width_changes_both_directions() {
         test_support::assert_rejects_with_issue_la(&decode, "bits_via_clause_required");
         let encode = format!("functio encode(lista<{ty}> o) → lista<b8> {{ redde o ↦ lista<b8> }}");
         test_support::assert_rejects_with_issue_la(&encode, "bits_via_clause_required");
-        for hint in ["Le", "Be"] {
+        for hint in ["le", "be"] {
             test_support::assert_accepts_la(&format!(
                 "functio decode(lista<b8> o) → lista<{ty}> {{ redde o ↦ lista<{ty}> via {hint} }}"
             ));
@@ -51,7 +51,7 @@ fn bytes_list_numeric_elements_accept_both_directions() {
         let hints: &[&str] = if width == 1 {
             &[""]
         } else {
-            &[" via Le", " via Be"]
+            &[" via le", " via be"]
         };
         for hint in hints {
             let decode = format!(
@@ -67,7 +67,7 @@ fn bytes_list_numeric_elements_accept_both_directions() {
     }
 }
 
-// --- write inverse: `W ↦ octeti<N> via Be|Le` -------------------------------
+// --- write inverse: `W ↦ octeti<N> via be|le` -------------------------------
 
 #[test]
 fn scalar_to_bytes_all_widths_and_endians_accept() {
@@ -81,7 +81,7 @@ fn scalar_to_bytes_all_widths_and_endians_accept() {
         ("i64", 8),
         ("f64", 8),
     ] {
-        for hint in ["Le", "Be"] {
+        for hint in ["le", "be"] {
             let source = format!(
                 "functio w({ty} n) → lista<b8, magnitudo {width}> {{ redde n ↦ lista<b8, magnitudo {width}> via {hint} }}"
             );
@@ -104,7 +104,7 @@ fn list_b8_n_write_row_all_widths_accept() {
         ("i64", 8),
         ("f64", 8),
     ] {
-        for hint in ["Le", "Be"] {
+        for hint in ["le", "be"] {
             let source = format!(
                 "functio w({ty} n) → lista<b8, magnitudo {width}> {{ redde n ↦ lista<b8, magnitudo {width}> via {hint} }}"
             );

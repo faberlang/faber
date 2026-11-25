@@ -401,21 +401,21 @@ fn inf_into_a_float_never_fails() {
 #[test]
 fn a_float_into_inf_fails_only_at_nan_and_infinity() {
     assert_rejects(
-        &conversion("fractus a", "inf", "a ↦ inf via Trunc"),
+        &conversion("fractus a", "inf", "a ↦ inf via trunc"),
         "failable_conversio_requires_handler",
     );
-    test_support::assert_accepts_la(&conversion("fractus a", "inf", "a ↦ inf via Trunc ⊥ 0"));
+    test_support::assert_accepts_la(&conversion("fractus a", "inf", "a ↦ inf via trunc ⊥ 0"));
     // A finite constant is proven.
-    test_support::assert_accepts_la(&conversion("numerus a", "inf", "3.5 ↦ inf via Trunc"));
+    test_support::assert_accepts_la(&conversion("numerus a", "inf", "3.5 ↦ inf via trunc"));
     assert_rejects(
-        &conversion("numerus a", "inf", "∞ ↦ inf via Trunc"),
+        &conversion("numerus a", "inf", "∞ ↦ inf via trunc"),
         "failable_conversio_requires_handler",
     );
 }
 
 #[test]
 fn d64_into_inf_never_fails_and_inf_into_d64_is_checked() {
-    test_support::assert_accepts_la(&conversion("d64 a", "inf", "a ↦ inf via HalfEven"));
+    test_support::assert_accepts_la(&conversion("d64 a", "inf", "a ↦ inf via half_even"));
     assert_rejects(
         &conversion("inf a", "d64", "a ↦ d64"),
         "failable_conversio_requires_handler",
@@ -439,15 +439,15 @@ fn inf_packs_into_ascii_digits_through_a_radix_hint() {
     test_support::assert_accepts_la(&conversion(
         "inf a",
         "ascii<magnitudo 40>",
-        "a ↦ ascii<magnitudo 40> via Hex ⊥ 'x'",
+        "a ↦ ascii<magnitudo 40> via hex ⊥ 'x'",
     ));
 }
 
 #[test]
 fn inf_converts_to_and_from_bytes_through_an_endian_hint() {
-    test_support::assert_accepts_la(&conversion("lista<b8> a", "inf", "a ↦ inf via Be"));
-    test_support::assert_accepts_la(&conversion("lista<b8> a", "inf", "a ↦ inf via Le"));
-    test_support::assert_accepts_la(&conversion("inf a", "lista<b8>", "a ↦ lista<b8> via Be"));
+    test_support::assert_accepts_la(&conversion("lista<b8> a", "inf", "a ↦ inf via be"));
+    test_support::assert_accepts_la(&conversion("lista<b8> a", "inf", "a ↦ inf via le"));
+    test_support::assert_accepts_la(&conversion("inf a", "lista<b8>", "a ↦ lista<b8> via be"));
     // Without an endian hint there is no meaning, exactly as for every width.
     assert_rejects(
         &conversion("inf a", "lista<b8>", "a ↦ lista<b8>"),
@@ -459,7 +459,7 @@ fn inf_converts_to_and_from_bytes_through_an_endian_hint() {
     );
     // A bounded width still has no byte encoding.
     assert_rejects(
-        &conversion("u32 a", "lista<b8>", "a ↦ lista<b8> via Be"),
+        &conversion("u32 a", "lista<b8>", "a ↦ lista<b8> via be"),
         "numeric_to_octeti_unspecified",
     );
 }

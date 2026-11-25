@@ -258,7 +258,7 @@ fn probe(op: Op, family: Family) -> String {
         };
         // Need: a decimal into an integer names its rounding.
         let via = if matches!(family, Family::P8DecimalInteger) {
-            " via HalfEven"
+            " via half_even"
         } else {
             ""
         };

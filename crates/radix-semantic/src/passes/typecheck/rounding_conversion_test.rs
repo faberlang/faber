@@ -1,5 +1,5 @@
 //! Need: a float or decimal does not convert to an integer bare.
-//! The rounding is named with `via Floor|Ceil|HalfEven|Trunc`; the hint is
+//! The rounding is named with `via floor|ceil|half_even|trunc`; the hint is
 //! refused on every other pairing.
 
 use crate::test_support;
@@ -65,7 +65,7 @@ fn named_error_help_names_the_glyphs_and_the_via_forms() {
 
 #[test]
 fn each_rounding_hint_is_accepted_on_float_to_integer() {
-    for hint in ["Floor", "Ceil", "HalfEven", "Trunc"] {
+    for hint in ["floor", "ceil", "half_even", "trunc"] {
         for source in ["f64", "f32", "d64"] {
             test_support::assert_accepts_la(&format!(
                 "functio r({source} x) → i64 ⇥ textus {{ redde x ↦ i64 via {hint} }}"
@@ -78,10 +78,10 @@ fn each_rounding_hint_is_accepted_on_float_to_integer() {
 fn rounding_hint_is_accepted_on_every_integer_target() {
     for target in INTEGER_TARGETS {
         test_support::assert_accepts_la(&format!(
-            "functio r(f64 x) → {target} ⇥ textus {{ redde x ↦ {target} via Floor }}"
+            "functio r(f64 x) → {target} ⇥ textus {{ redde x ↦ {target} via floor }}"
         ));
         test_support::assert_accepts_la(&format!(
-            "functio r(d64 x) → {target} ⇥ textus {{ redde x ↦ {target} via HalfEven }}"
+            "functio r(d64 x) → {target} ⇥ textus {{ redde x ↦ {target} via half_even }}"
         ));
     }
 }
@@ -100,7 +100,7 @@ fn rounding_hint_is_refused_off_the_float_to_integer_pairing() {
     ] {
         test_support::assert_rejects_with_issue_la(
             &format!(
-                "functio r({param}) → {target} ⇥ textus {{ redde {} ↦ {target} via Floor }}",
+                "functio r({param}) → {target} ⇥ textus {{ redde {} ↦ {target} via floor }}",
                 param.split(' ').nth(1).unwrap()
             ),
             UNKNOWN_HINT,
@@ -109,13 +109,13 @@ fn rounding_hint_is_refused_off_the_float_to_integer_pairing() {
 }
 
 /// Need: a literal float is rounded by the `via` mode before the
-/// static fit check, so `255.5 ↦ u8 via HalfEven` (256) is failable while
-/// `255.5 ↦ u8 via Floor` (255) is not. A literal that fits after rounding
+/// static fit check, so `255.5 ↦ u8 via half_even` (256) is failable while
+/// `255.5 ↦ u8 via floor` (255) is not. A literal that fits after rounding
 /// needs no handler; one that does not is the failable-conversion diagnostic.
 #[test]
 fn literal_float_failability_follows_the_rounding_mode() {
-    const MODES: [&str; 4] = ["Floor", "Ceil", "HalfEven", "Trunc"];
-    // Literal and its rounded value under Floor, Ceil, HalfEven, Trunc.
+    const MODES: [&str; 4] = ["floor", "ceil", "half_even", "trunc"];
+    // Literal and its rounded value under floor, ceil, half_even, trunc.
     let rows: [(&str, [i128; 4]); 6] = [
         ("2.5", [2, 3, 2, 2]),
         ("3.5", [3, 4, 4, 3]),
@@ -150,7 +150,7 @@ fn literal_float_failability_follows_the_rounding_mode() {
 #[test]
 fn convert_assign_takes_the_rounding_hint_of_the_explicit_form() {
     // Need: `a ↤ x via R ⊥ d` is `a ← x ↦ T via R ⊥ d`.
-    for hint in ["Floor", "Ceil", "HalfEven", "Trunc"] {
+    for hint in ["floor", "ceil", "half_even", "trunc"] {
         test_support::assert_accepts_la(&format!(
             "functio r(f64 x) → i32 {{ sit i32 a ↤ x via {hint} ⊥ 0 redde a }}"
         ));

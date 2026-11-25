@@ -1,4 +1,4 @@
-//! Typecheck pins for `octeti ↦ tensor<E, [shape]> via Be|Le`: a faithful
+//! Typecheck pins for `octeti ↦ tensor<E, [shape]> via be|le`: a faithful
 //! bit reinterpretation of the bytes. Assertions are on code, issue, and
 //! args; never on message text.
 
@@ -69,7 +69,7 @@ fn every_element_width_is_accepted_with_a_matching_literal() {
             ));
             continue;
         }
-        for hint in ["Le", "Be"] {
+        for hint in ["le", "be"] {
             assert_accepts_la(&format!(
                 "incipit {{ sit _ t ← |{eight}| ↦ tensor<{element}, [{count}]> via {hint} }}"
             ));
@@ -79,9 +79,9 @@ fn every_element_width_is_accepted_with_a_matching_literal() {
 
 #[test]
 fn runtime_length_source_is_accepted_without_a_static_check() {
-    assert_accepts_la("incipit { sit _ t ← |00 01 02 03|[0‥4] ↦ tensor<f32, [1]> via Le }");
+    assert_accepts_la("incipit { sit _ t ← |00 01 02 03|[0‥4] ↦ tensor<f32, [1]> via le }");
     assert_no_issue(
-        "functio w(lista<b8> b) → tensor<f32, [4]> ⇥ textus { redde b ↦ tensor<f32, [4]> via Le }",
+        "functio w(lista<b8> b) → tensor<f32, [4]> ⇥ textus { redde b ↦ tensor<f32, [4]> via le }",
         LENGTH,
     );
 }
@@ -89,11 +89,11 @@ fn runtime_length_source_is_accepted_without_a_static_check() {
 #[test]
 fn non_literal_extents_are_not_rejected_here() {
     assert_no_issue(
-        "functio w(lista<b8> b, magnitudo N) → tensor<f32, [N]> ⇥ textus { redde b ↦ tensor<f32, [N]> via Le }",
+        "functio w(lista<b8> b, magnitudo N) → tensor<f32, [N]> ⇥ textus { redde b ↦ tensor<f32, [N]> via le }",
         UNSPECIFIED,
     );
     assert_no_issue(
-        "functio w(lista<b8> b, magnitudo N) → tensor<f32, [N]> ⇥ textus { redde b ↦ tensor<f32, [N]> via Le }",
+        "functio w(lista<b8> b, magnitudo N) → tensor<f32, [N]> ⇥ textus { redde b ↦ tensor<f32, [N]> via le }",
         LENGTH,
     );
 }
@@ -102,15 +102,15 @@ fn non_literal_extents_are_not_rejected_here() {
 fn handlers_cover_the_failable_conversion() {
     assert_accepts_la(concat!(
         "functio w(lista<b8> b) → numerus {\n",
-        "    fac {\n        sit _ t ← b ↦ tensor<f32, [2]> via Le\n        redde 1\n",
+        "    fac {\n        sit _ t ← b ↦ tensor<f32, [2]> via le\n        redde 1\n",
         "    } cape err {\n        redde 0\n    }\n",
         "}\n",
     ));
     assert_accepts_la(
-        "functio w(lista<b8> b) → tensor<f32, [2]> ⇥ textus {\n    redde b ↦ tensor<f32, [2]> via Le\n}\n",
+        "functio w(lista<b8> b) → tensor<f32, [2]> ⇥ textus {\n    redde b ↦ tensor<f32, [2]> via le\n}\n",
     );
     assert_accepts_la(
-        "functio w(lista<b8> b, tensor<f32, [2]> d) → tensor<f32, [2]> {\n    redde b ↦ tensor<f32, [2]> via Le ⊥ d\n}\n",
+        "functio w(lista<b8> b, tensor<f32, [2]> d) → tensor<f32, [2]> {\n    redde b ↦ tensor<f32, [2]> via le ⊥ d\n}\n",
     );
 }
 
@@ -128,7 +128,7 @@ fn missing_hint_is_unspecified() {
 #[test]
 fn one_byte_elements_take_no_hint_and_refuse_one() {
     assert_accepts_la("incipit { sit _ t ← |00 01| ↦ tensor<u8, [2]> }");
-    for hint in ["Le", "Be"] {
+    for hint in ["le", "be"] {
         assert_rejects_with_issue_la(
             &format!("incipit {{ sit _ t ← |00 01| ↦ tensor<u8, [2]> via {hint} }}"),
             "bits_via_clause_not_allowed",
@@ -138,16 +138,16 @@ fn one_byte_elements_take_no_hint_and_refuse_one() {
 
 #[test]
 fn hex_hint_is_unspecified() {
-    for hint in ["Hex"] {
+    for hint in ["hex"] {
         assert_rejects_with_issue_la(&read("f32", "[1]", hint), UNSPECIFIED);
     }
 }
 
 #[test]
 fn code_hint_is_rejected_by_the_character_code_gate() {
-    // `Code` is claimed first by the littera row check, which names every
+    // `code` is claimed first by the littera row check, which names every
     // non-code-point pair `code_hint_pair_mismatch`.
-    assert_rejects_with_issue_la(&read("f32", "[1]", "Code"), "code_hint_pair_mismatch");
+    assert_rejects_with_issue_la(&read("f32", "[1]", "code"), "code_hint_pair_mismatch");
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn misspelled_endian_hint_is_rejected_as_an_unknown_hint() {
 #[test]
 fn half_float_elements_are_unsupported() {
     for element in ["f16", "bf16"] {
-        assert_rejects_with_issue_la(&read(element, "[2]", "Le"), ELEMENT);
+        assert_rejects_with_issue_la(&read(element, "[2]", "le"), ELEMENT);
     }
 }
 
@@ -170,7 +170,7 @@ fn half_float_elements_are_unsupported() {
 
 #[test]
 fn static_literal_length_mismatch_carries_expected_and_actual() {
-    let err = error_with_issue(&read("f32", "[2]", "Le"), LENGTH);
+    let err = error_with_issue(&read("f32", "[2]", "le"), LENGTH);
     assert_eq!(err.kind, SemanticErrorKind::ConversionInvalid);
     assert_eq!(arg(&err, "expected"), Some("8"));
     assert_eq!(arg(&err, "actual"), Some("4"));
@@ -178,7 +178,7 @@ fn static_literal_length_mismatch_carries_expected_and_actual() {
 
 #[test]
 fn static_length_mismatch_multiplies_every_extent() {
-    let err = error_with_issue(&read("i16", "[2, 3]", "Be"), LENGTH);
+    let err = error_with_issue(&read("i16", "[2, 3]", "be"), LENGTH);
     assert_eq!(arg(&err, "expected"), Some("12"));
     assert_eq!(arg(&err, "actual"), Some("4"));
 }
@@ -186,7 +186,7 @@ fn static_length_mismatch_multiplies_every_extent() {
 #[test]
 fn static_window_length_mismatch_is_rejected() {
     let err = error_with_issue(
-        "incipit { sit _ t ← |00 01 02 03 04 05 06 07|[0‥8] ↦ tensor<f32, [1]> via Le }",
+        "incipit { sit _ t ← |00 01 02 03 04 05 06 07|[0‥8] ↦ tensor<f32, [1]> via le }",
         LENGTH,
     );
     assert_eq!(arg(&err, "expected"), Some("4"));
@@ -200,12 +200,12 @@ fn static_window_length_mismatch_is_rejected() {
 #[test]
 fn tensor_target_takes_a_via_hint() {
     assert_no_issue(
-        "functio w(lista<b8> b) → tensor<f32, [2]> ⇥ textus { redde b ↦ tensor<f32, [2]> via Le }",
+        "functio w(lista<b8> b) → tensor<f32, [2]> ⇥ textus { redde b ↦ tensor<f32, [2]> via le }",
         "conversio_via_target_takes_no_hint",
     );
 }
 
-// --- inverse: tensor ↦ bytes via Be|Le -----------------------------------
+// --- inverse: tensor ↦ bytes via be|le -----------------------------------
 
 const TENSOR_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
 const TENSOR_ELEMENT: &str = "tensor_to_list_b8_element_unsupported";
@@ -222,7 +222,7 @@ fn tensor_to_bytes_is_accepted_for_every_element_and_order_and_is_infallible() {
             ));
             continue;
         }
-        for hint in ["Le", "Be"] {
+        for hint in ["le", "be"] {
             // No `⇥` and no handler: the row cannot fail.
             assert_accepts_la(&format!(
                 "functio w(tensor<{element}, [2, 2]> t) → lista<b8> {{ redde t ↦ lista<b8> via {hint} }}"
@@ -234,7 +234,7 @@ fn tensor_to_bytes_is_accepted_for_every_element_and_order_and_is_infallible() {
 #[test]
 fn tensor_to_bytes_refuses_a_clause_on_one_byte_elements() {
     for element in ["u8", "i8"] {
-        for hint in ["Le", "Be"] {
+        for hint in ["le", "be"] {
             assert_rejects_with_issue_la(
                 &format!(
                     "functio w(tensor<{element}, [2]> t) → lista<b8> {{ redde t ↦ lista<b8> via {hint} }}"
@@ -262,7 +262,7 @@ fn tensor_to_bytes_without_a_hint_is_unspecified_even_for_one_byte_elements() {
 #[test]
 fn tensor_to_bytes_with_an_unsupported_element_is_declined_by_name() {
     let err = error_with_issue(
-        "functio w(tensor<f16, [2]> t) → lista<b8> { redde t ↦ lista<b8> via Le }",
+        "functio w(tensor<f16, [2]> t) → lista<b8> { redde t ↦ lista<b8> via le }",
         TENSOR_ELEMENT,
     );
     assert_eq!(err.kind, SemanticErrorKind::ConversionInvalid);
@@ -285,7 +285,7 @@ fn record_element_is_accepted_with_literal_extents() {
     // A run-time extent rides the same row; the runner tests cover its shape
     // operand.
     for shape in ["[4]", "[2, 3]"] {
-        assert_accepts_la(&record_read(shape, "Le"));
+        assert_accepts_la(&record_read(shape, "le"));
     }
 }
 
@@ -294,7 +294,7 @@ fn record_element_gets_no_static_length_check() {
     // The record width lives in the layout law, not in the checker, so a
     // static byte window of any length reaches the run-time check.
     assert_accepts_la(&format!(
-        "{RECORD}incipit {{ sit _ t ← |00 01 02 03|[0‥4] ↦ tensor<Tabula, [4]> via Le }}"
+        "{RECORD}incipit {{ sit _ t ← |00 01 02 03|[0‥4] ↦ tensor<Tabula, [4]> via le }}"
     ));
 }
 
@@ -304,5 +304,5 @@ fn record_element_requires_the_little_endian_clause() {
         &format!("{RECORD}incipit {{ sit _ t ← |00 01 02 03| ↦ tensor<Tabula, [1]> }}"),
         UNSPECIFIED,
     );
-    assert_rejects_with_issue_la(&record_read("[4]", "Be"), RECORD_BIG_ENDIAN);
+    assert_rejects_with_issue_la(&record_read("[4]", "be"), RECORD_BIG_ENDIAN);
 }

@@ -1565,7 +1565,7 @@ fn any_container_annotation_no_longer_reports_unknown_type() {
 fn conversion_type_params_no_longer_report_unknown_type() {
     let session = test_session_la(Target::HirRust);
     let source = r#"incipit {
-  sit _ n ← "ff" ↦ i32 via Hex
+  sit _ n ← "ff" ↦ i32 via hex
   nota n
 }"#;
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());

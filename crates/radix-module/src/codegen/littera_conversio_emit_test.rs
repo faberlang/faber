@@ -1,5 +1,5 @@
 //! D10.6 emission pins: every HIR backend lowers the `littera` text rows
-//! (digits, digit parse, the only letter) and the `Code` hint as checked
+//! (digits, digit parse, the only letter) and the `code` hint as checked
 //! conversions — never an unchecked cast or a type assertion.
 
 use crate::codegen::Target;
@@ -12,8 +12,8 @@ incipit {
     sit numerus n ← d ↦ numerus ⊥ 0
     sit textus t ← \"x\"
     sit littera u ← t ↦ littera ⊥ '?'
-    sit u32 c ← d ↦ u32 via Code
-    sit littera b ← 65 ↦ littera via Code ⊥ '?'
+    sit u32 c ← d ↦ u32 via code
+    sit littera b ← 65 ↦ littera via code ⊥ '?'
     sit lista<b8> raw ← |68 69|
     sit ascii h ← raw[0‥1] ↦ ascii ⊥ 'nn'
     nota a

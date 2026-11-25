@@ -136,7 +136,7 @@ locale = "en"
 +++
 fn conv<size N, size K>(list<b8> raw) → tensor<f32, [N, K]> ⇥ string {
     do {
-        return raw ↦ tensor<f32, [size N, size K]> via Le
+        return raw ↦ tensor<f32, [size N, size K]> via le
     }
     catch err {
         throw "bad: §"(err)

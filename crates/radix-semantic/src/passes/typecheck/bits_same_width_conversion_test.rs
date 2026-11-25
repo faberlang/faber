@@ -49,12 +49,12 @@ fn list_width_change_without_a_clause_is_a_named_refusal() {
 #[test]
 fn list_width_change_with_a_byte_order_clause_is_accepted() {
     for source in [
-        "functio f(lista<b8> a) → lista<u16> { redde a ↦ lista<u16> via Le }",
-        "functio f(lista<b8> a) → lista<i32> { redde a ↦ lista<i32> via Be }",
-        "functio f(lista<b8> a) → lista<f32> { redde a ↦ lista<f32> via Le }",
-        "functio f(lista<b8> a) → lista<b16> { redde a ↦ lista<b16> via Be }",
-        "functio f(lista<b16> a) → lista<b8> { redde a ↦ lista<b8> via Le }",
-        "functio f(lista<u16> a) → lista<b8> { redde a ↦ lista<b8> via Le }",
+        "functio f(lista<b8> a) → lista<u16> { redde a ↦ lista<u16> via le }",
+        "functio f(lista<b8> a) → lista<i32> { redde a ↦ lista<i32> via be }",
+        "functio f(lista<b8> a) → lista<f32> { redde a ↦ lista<f32> via le }",
+        "functio f(lista<b8> a) → lista<b16> { redde a ↦ lista<b16> via be }",
+        "functio f(lista<b16> a) → lista<b8> { redde a ↦ lista<b8> via le }",
+        "functio f(lista<u16> a) → lista<b8> { redde a ↦ lista<b8> via le }",
     ] {
         test_support::assert_accepts_la(source);
     }
@@ -63,10 +63,10 @@ fn list_width_change_with_a_byte_order_clause_is_accepted() {
 #[test]
 fn list_clause_on_an_eight_bit_element_is_refused() {
     for source in [
-        "functio f(lista<b8> a) → lista<u8> { redde a ↦ lista<u8> via Le }",
-        "functio f(lista<b8> a) → lista<i8> { redde a ↦ lista<i8> via Be }",
-        "functio f(lista<u8> a) → lista<b8> { redde a ↦ lista<b8> via Be }",
-        "functio f(lista<b16> a) → lista<u16> { redde a ↦ lista<u16> via Le }",
+        "functio f(lista<b8> a) → lista<u8> { redde a ↦ lista<u8> via le }",
+        "functio f(lista<b8> a) → lista<i8> { redde a ↦ lista<i8> via be }",
+        "functio f(lista<u8> a) → lista<b8> { redde a ↦ lista<b8> via be }",
+        "functio f(lista<b16> a) → lista<u16> { redde a ↦ lista<u16> via le }",
     ] {
         test_support::assert_rejects_with_issue_la(source, "bits_via_clause_not_allowed");
     }

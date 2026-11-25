@@ -67,7 +67,7 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "fractus_to_numerus",
-            source: "incipit { sit _ n ← 1.5 ↦ numerus via Trunc }",
+            source: "incipit { sit _ n ← 1.5 ↦ numerus via trunc }",
             expect: MatrixExpect::Accepts,
         },
         ConversionMatrixCase {
@@ -1241,7 +1241,7 @@ fn policy_word_conversion_rejects_float_and_text_sources() {
 fn policy_word_conversion_accepts_a_rounded_float_source() {
     for target in ["modulus<u8>", "saturatus<u8>"] {
         test_support::assert_accepts_la(&format!(
-            "incipit {{ sit _ b ← 1.5 ↦ {target} via Floor }}"
+            "incipit {{ sit _ b ← 1.5 ↦ {target} via floor }}"
         ));
     }
 }

@@ -54,7 +54,7 @@ fn every_failable_conversion_kind_is_rejected_without_a_handler() {
     ] {
         // Need: a float or decimal source names its rounding.
         let via = if matches!(param, "fractus" | "d64") {
-            " via Trunc"
+            " via trunc"
         } else {
             ""
         };
@@ -191,7 +191,7 @@ fn float_into_policy_word_types_the_catch_binding_as_text() {
     for word in ["modulus<u8>", "saturatus<u8>"] {
         let program = |binding: &str| {
             format!(
-                "functio g(fractus x) → vacuum {{\n    fac {{\n        sit {word} w ← x ↦ {word} via Trunc\n        nota w\n    }} cape err {{\n        {binding}\n    }}\n}}\n"
+                "functio g(fractus x) → vacuum {{\n    fac {{\n        sit {word} w ← x ↦ {word} via trunc\n        nota w\n    }} cape err {{\n        {binding}\n    }}\n}}\n"
             )
         };
         assert_accepts_la(&program("sit textus s ← err\n        nota s"));

@@ -43,7 +43,7 @@ fn conversion_with_up_tack_default_parses() {
 #[test]
 fn conversion_to_list_bits_sugar_parses_as_explicit_type() {
     for marker in ["b8", "b16", "b32", "b64"] {
-        let result = parse_ok_la(&format!("sit _ bytes ← source ↦ l{marker} via Le"));
+        let result = parse_ok_la(&format!("sit _ bytes ← source ↦ l{marker} via le"));
         let program = result.program.as_ref().expect("program");
         let StmtKind::Var(var) = &program.statements[0].kind else {
             panic!("expected variable declaration");
@@ -1493,9 +1493,9 @@ fn conversion_assign_typed_varia_initializer_parses_as_assignment() {
 
 #[test]
 fn conversion_assign_via_hint_precedes_default_in_declaration() {
-    // Need: `a ↤ x via Trunc ⊥ 0` carries the hint on the assign
-    // node, before the default, exactly as `x ↦ T via Trunc ⊥ 0` does.
-    let result = parse_ok_la("sit numerus a ↤ x via Trunc ⊥ 0");
+    // Need: `a ↤ x via trunc ⊥ 0` carries the hint on the assign
+    // node, before the default, exactly as `x ↦ T via trunc ⊥ 0` does.
+    let result = parse_ok_la("sit numerus a ↤ x via trunc ⊥ 0");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -1508,7 +1508,7 @@ fn conversion_assign_via_hint_precedes_default_in_declaration() {
 
 #[test]
 fn conversion_assign_via_hint_without_default_in_statement() {
-    let result = parse_ok_la("a ↤ x via Floor");
+    let result = parse_ok_la("a ↤ x via floor");
     let program = result.program.as_ref().expect("program");
     let assign = assign_expr(&expr_stmt(program).expr);
     assert!(matches!(assign.op, AssignOp::ConversioAssign));

@@ -171,10 +171,10 @@ fn ascii_bytes_conversion_emits_correct_lowering() {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn float_to_integer_conversion_emits_checked_truncation() {
-    // D1.11: float → integer `↦ via Trunc` truncates toward zero and fails when the value is
+    // D1.11: float → integer `↦ via trunc` truncates toward zero and fails when the value is
     // NaN, ±Inf, or out of the target range — never a saturating `as` cast.
     let session = test_session_la(Target::HirRust);
-    let source = "incipit { sit _ n ← 3.7 ↦ numerus via Trunc }";
+    let source = "incipit { sit _ n ← 3.7 ↦ numerus via trunc }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
     let code = super::rust_output(result).code;

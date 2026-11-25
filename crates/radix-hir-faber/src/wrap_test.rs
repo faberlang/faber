@@ -214,11 +214,11 @@ fn wrap_faber_source_keeps_statement_lists_on_one_line() {
 
 #[test]
 fn wrap_faber_source_keeps_the_conversion_hint_on_its_line() {
-    let source = "functio f() {\n    varia numerus n ← valor_longus_nomine ↦ u32 via Hex\n}\n";
+    let source = "functio f() {\n    varia numerus n ← valor_longus_nomine ↦ u32 via hex\n}\n";
     let wrapped = wrap(source, 10);
     assert_same_tokens(source, &wrapped);
     assert!(
-        wrapped.contains("↦ u32 via Hex") || wrapped.contains("via Hex"),
+        wrapped.contains("↦ u32 via hex") || wrapped.contains("via hex"),
         "{wrapped}"
     );
     assert!(

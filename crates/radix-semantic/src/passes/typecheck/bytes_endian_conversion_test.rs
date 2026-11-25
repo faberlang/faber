@@ -1,8 +1,8 @@
-//! Typecheck pins for `octeti` window ↦ `W via Be|Le`.
+//! Typecheck pins for `octeti` window ↦ `W via be|le`.
 
 use crate::test_support;
 
-// --- bounded `octeti<N> ↦ W via Be|Le` read -----------------
+// --- bounded `octeti<N> ↦ W via be|le` read -----------------
 
 #[test]
 fn bounded_bytes_endian_read_accepts_all_widths() {
@@ -16,7 +16,7 @@ fn bounded_bytes_endian_read_accepts_all_widths() {
         ("i64", 8),
         ("f64", 8),
     ] {
-        for hint in ["Le", "Be"] {
+        for hint in ["le", "be"] {
             let source = format!(
                 "functio r(lista<b8, magnitudo {width}> b) → {ty} {{ redde b ↦ {ty} via {hint} }}"
             );

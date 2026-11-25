@@ -2276,9 +2276,9 @@ fn lowers_ascii_format_hole_with_materialized_conversion_target() {
 locale = "en"
 +++
 main {
-    let _ inferred_hex ← 255 ↦ ascii<size _> via Hex
-    let _ inferred_bin ← 255 ↦ ascii<size _> via Bin
-    let _ inferred_oct ← 255 ↦ ascii<size _> via Oct
+    let _ inferred_hex ← 255 ↦ ascii<size _> via hex
+    let _ inferred_bin ← 255 ↦ ascii<size _> via bin
+    let _ inferred_oct ← 255 ↦ ascii<size _> via oct
 }
 "#,
     );
@@ -2295,7 +2295,7 @@ fn lowers_format_conversion_collection_and_provider_runtime_intrinsics() {
     assert!(format_dump.contains("runtime format_string template sym#"));
     assert!(!format_dump.contains("format!"));
 
-    let conversion_dump = dump_source(r"functio parse(textus raw) → i32 { redde raw ↦ i32 via Hex ⊥ 0 ∷ i32 }");
+    let conversion_dump = dump_source(r"functio parse(textus raw) → i32 { redde raw ↦ i32 via hex ⊥ 0 ∷ i32 }");
     assert!(conversion_dump.contains("runtime convert runtime ty#"));
     assert!(conversion_dump.contains(" -> ty#"));
     assert!(conversion_dump.contains("hints [sym#"));
@@ -2474,15 +2474,15 @@ functio legebatur(demo.Sample value) → numerus {
 fn lowers_cross_family_scalar_conversion_to_a_runtime_convert() {
     // Cross-family scalar changes (float -> integer, narrowing) are `↦`
     // conversions; `∷` no longer admits them (SEM016). The MIR has to carry
-    // the conversion (`1.9 ↦ numerus via Trunc`, `300.0 ↦ i8 via Trunc`); a pass-through
+    // the conversion (`1.9 ↦ numerus via trunc`, `300.0 ↦ i8 via trunc`); a pass-through
     // operand left the runner storing the raw float carrier in a number slot
     //. Same-family provable ascriptions stay pass-through and
     // keep no conversion.
     let dump = dump_source(
         r"
 functio ascriptiones() → numerus ⇥ textus {
-  sit numerus truncatum ← 1.9 ↦ numerus via Trunc
-  sit i8 saturatum ← 300.0 ↦ i8 via Trunc
+  sit numerus truncatum ← 1.9 ↦ numerus via trunc
+  sit i8 saturatum ← 300.0 ↦ i8 via trunc
   sit i32 idem ← 7 ∷ i32
   redde truncatum
 }",
