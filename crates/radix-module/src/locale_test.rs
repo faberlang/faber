@@ -4,9 +4,9 @@
 //! template render error propagation.
 
 use super::{
-    DiagnosticTemplateRenderError, LOCALE_PACK_SCHEMA_VERSION, LocalePack, LocalePackIssue, TemplateField,
-    format_locale_pack_load_error, latin_locale_pack, load_library_locale_pack, merge_library_locale_packs,
-    validate_locale_pack,
+    DiagnosticTemplate, DiagnosticTemplateRenderError, LOCALE_PACK_SCHEMA_VERSION, LocalePack, LocalePackIssue,
+    TemplateField, format_locale_pack_load_error, latin_locale_pack, load_library_locale_pack,
+    merge_library_locale_packs, validate_locale_pack,
 };
 use crate::codegen::Target;
 use crate::diagnostics::DiagnosticConvert;
@@ -2345,11 +2345,56 @@ fn census_diagnostic_rows_render_from_their_raising_families() {
                 .and_then(|fam| fam.issues.get(*key))
                 .expect("row exists under the raising family");
             assert_eq!(
-                rendered.message, row.message,
+                rendered.message,
+                pack_row_message(&pack, &diag.args, row),
                 "{locale} {family}.{key} must render the localized pack row, not the fallback"
             );
         }
     }
+}
+
+/// A pack row's message with its placeholders resolved the way the renderer
+/// resolves them: explicit diagnostic arguments first, then the pack's
+/// keyword and type rows. En rows spell keyword names with pack placeholders
+/// (`{implet}` renders the pack's own surface), so raw equality with the
+/// template text no longer holds; an unresolvable placeholder is a defect,
+/// not a pass.
+fn pack_row_message(pack: &LocalePack, args: &[DiagnosticArg], row: &DiagnosticTemplate) -> String {
+    let mut out = String::with_capacity(row.message.len());
+    let mut rest = row.message.as_str();
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let after_open = &rest[start + 1..];
+        // `{{` is the literal-brace escape, matching the renderer.
+        if let Some(literal) = after_open.strip_prefix('{') {
+            out.push('{');
+            rest = literal;
+            continue;
+        }
+        let Some(end) = after_open.find('}') else {
+            panic!("row message has an unclosed placeholder: {:?}", row.message);
+        };
+        let name = &after_open[..end];
+        let value = args
+            .iter()
+            .find(|arg| arg.name == name)
+            .map(|arg| arg.value.clone())
+            .or_else(|| {
+                pack.keywords
+                    .get(name)
+                    .map(|binding| binding.canonical.clone())
+            })
+            .or_else(|| {
+                pack.types
+                    .get(name)
+                    .map(|binding| binding.canonical.clone())
+            })
+            .unwrap_or_else(|| panic!("placeholder {name} resolves from no argument, keyword, or type row"));
+        out.push_str(&value);
+        rest = &after_open[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 const DEMO_LA_FRAGMENT: &str = r#"

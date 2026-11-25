@@ -38,8 +38,12 @@ class Box<size D, size Q> {
 
 @ public
 fn make<size D, size Q>(tensor<f32, [D]> ln1, tensor<f32, [D, Q]> wq) → Box<D, Q> {
-    let Box<D, Q> b ← Box { ln1 = ln1, wq = wq }
-    return b
+    # A constructor may not hold two shared parameters in writable fields
+    # (SEM057 record_field_overlap); bind independent copies first.
+    let tensor<f32, [D]> a ← copy ln1
+    let tensor<f32, [D, Q]> b ← copy wq
+    let Box<D, Q> made ← Box { ln1 = a, wq = b }
+    return made
 }
 
 # `layer.ln1` projects an applied nominal inside the instantiated body and

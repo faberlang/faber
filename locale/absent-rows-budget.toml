@@ -48,10 +48,12 @@
 # (message + help); en/la carried the row.
 # 2026-11-25: +2 each for SEM011.issues.float_param_cross_module_unspecialized
 # (message + help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-25: +26 each, measured on main after recent en/la row additions
+# (reconciles the absent-rows ledger with the live packs).
 [budget]
-ar = 839
-hi = 840
-"th-TH" = 840
-vi = 841
-"zh-Hans" = 846
-"zh-Hant" = 848
+ar = 865
+hi = 866
+"th-TH" = 866
+vi = 867
+"zh-Hans" = 872
+"zh-Hant" = 874
