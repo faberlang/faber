@@ -2644,6 +2644,11 @@ impl TypeFormLevel {
     /// the bare form defaults to a record shaped by its fields, while an
     /// explicit hole has no default and fails closed without an expected type.
     pub const BARE_LITERAL: Self = Self(5);
+    /// Ranged policy type whose width was authored as `int` / `numerus` rather
+    /// than `i64` (`trapping<int, lo ‥ hi>`, `wrapping<int, lo ‥ hi>`,
+    /// `saturating<int, lo ‥ hi>`). Semantically identical to `i64`; presentation
+    /// alone keeps the `int` / `numerus` spelling.
+    pub const RANGED_INT_WIDTH: Self = Self(6);
 }
 
 /// Written type syntax with access intent and local authored-form metadata.

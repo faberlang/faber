@@ -1,0 +1,45 @@
++++ toml
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "generic_params", "size_param_list", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "assignment", "place", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "itera_stmt", "apud_clause", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt", "incipit_stmt", "redde_stmt", "varia_decl", "fixum_decl", "conversio_expr"]
+category = "loop"
+canonical = false
+summary = "Host `apud` coordinate binders over tensor and matrix axes with definite extents are typed as `trapping<int, 0 ‥ E>`, proving matching-axis indexing by type."
+syntax = "for from tensor at [i] let cell { }"
+related = ["apud", "itera", "trapping<W, lo ‥ hi>"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# apud proven index — host `at [i]` binders carry `trapping<int, 0 ‥ E>`.
+# =============================================================================
+#
+# What this teaches:
+#   • host `at [i]` over a tensor or matrix with definite axis extents types
+#     each coordinate binder as `trapping<int, 0 ‥ E>`
+#   • the binder's range type proves `other[i]` and `mat[[r, c]]` in bounds
+#   • `int` is admitted as a range width for ranged policy types (`trapping<int, 0 ‥ E>`)
+#
+# See also: apud, itera, trapping<W, lo ‥ hi>
+# =============================================================================
+
+fn sum_pair<size N>(tf32[N] a, tf32[N] b) → f32 {
+    mut f32 total ← 0.0
+
+    for from a at [i] let x {
+        total ← total + x + b[i]
+    }
+
+    return total
+}
+
+main {
+    let list<f32> xs ← [1.0, 2.0, 3.0]
+    let tf32[3] a ← xs ↦ tensor<f32, [3]>
+    let tf32[3] b ← [10.0, 20.0, 30.0] ↦ tensor<f32, [3]>
+    let trapping<int, 0 ‥ 3> k ← 2
+    print sum_pair(a, b) + b[k]
+}
+
++++ text stdout
+96.0

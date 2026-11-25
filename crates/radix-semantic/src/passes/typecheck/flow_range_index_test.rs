@@ -816,3 +816,59 @@ functio fetch<magnitudo B, magnitudo A>(exactus<i32, 0 ‥ B> row, tensor<f32, [
 ";
     assert_eq!(proofs(source), vec![false]);
 }
+
+#[test]
+fn host_apud_tensor_and_matrix_binders_are_ranged_and_prove_index_by_type() {
+    let literal_tensor = r"
+functio copy_sum(tensor<f32, [8]> src, tensor<f32, [8]> dst) → f32 {
+    varia f32 total ← 0.0
+    itera ex src apud [i] sit v {
+        total ← total + v + dst[i]
+    }
+    redde total
+}
+";
+    assert_eq!(proofs(literal_tensor), vec![true]);
+
+    let witness_tensor = r"
+functio copy_witness<magnitudo N>(tensor<f32, [N]> src, tensor<f32, [N]> dst) → f32 {
+    varia f32 total ← 0.0
+    itera ex src apud [i] sit v {
+        total ← total + v + dst[i]
+    }
+    redde total
+}
+";
+    assert_eq!(proofs(witness_tensor), vec![true]);
+
+    let reduction_tensor = r"
+functio dot<magnitudo N>(tensor<f32, [N]> a, tensor<f32, [N]> b) → f32 {
+    redde reducta via summa ex a apud [i] sit v {
+        redde v * b[i]
+    }
+}
+";
+    assert_eq!(proofs(reduction_tensor), vec![true]);
+
+    // List `apud` binders stay `int` (not `trapping<int, 0 ‥ E>`).
+    let list_source = r"
+functio walk_list(lista<numerus> xs) → numerus {
+    varia numerus total ← 0
+    itera ex xs apud [i] sit v {
+        total ← total + i + v
+    }
+    redde total
+}
+";
+    let unit = crate::test_support::analyze_source_la(list_source);
+    assert!(unit.result.is_ok(), "{:?}", unit.result.diagnostics);
+    for ty in unit.result.types.types() {
+        assert!(
+            !matches!(
+                ty,
+                radix_types::Type::RangedInt { .. } | radix_types::Type::WitnessRangedInt { .. }
+            ),
+            "list apud must not intern a ranged int type: {ty:?}"
+        );
+    }
+}

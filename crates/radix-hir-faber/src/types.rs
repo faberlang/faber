@@ -619,6 +619,7 @@ impl super::FaberCodegen<'_> {
             4 => {
                 self.semantic_inf_word_form_to_faber(form, TypeBindingKind::SaturatingWord, surface)
             }
+            6 => self.semantic_ranged_int_width_form_to_faber(form, surface),
             _ => Err(malformed_type_form(format!(
                 "authored type form carries unsupported level {}",
                 level.0
@@ -702,6 +703,78 @@ impl super::FaberCodegen<'_> {
             },
             _ => Err(malformed_type_form(
                 "authored POLICY level is illegal for this constructor".to_owned(),
+            )),
+        }
+    }
+
+    /// Retain `wrapping<int, lo ‥ hi>`, `saturating<int, lo ‥ hi>`, and `trapping<int, lo ‥ hi>`
+    /// where the author spelled `int` / `numerus` as the range width rather than `i64`.
+    fn semantic_ranged_int_width_form_to_faber(
+        &self,
+        form: &HirTypeForm,
+        surface: &impl KeywordSurface,
+    ) -> Result<String, CodegenError> {
+        let marker = surface.type_surface(TypeBindingKind::Primitive(Primitive::Numerus));
+        match self.types.get(form.ty) {
+            Type::Error => Ok("<error>".to_owned()),
+            Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::I64) => {
+                let range = self.authored_range(form)?;
+                Ok(Self::policy_type_to_faber_marker(
+                    radix_types::IntPolicy::Trapping,
+                    marker,
+                    range.as_deref(),
+                    surface,
+                ))
+            }
+            Type::ModularWord(radix_types::NumericWidth::I64) => {
+                let range = self.authored_range(form)?;
+                Ok(Self::policy_type_to_faber_marker(
+                    radix_types::IntPolicy::Wrapping,
+                    marker,
+                    range.as_deref(),
+                    surface,
+                ))
+            }
+            Type::SaturatingWord(radix_types::NumericWidth::I64) => {
+                let range = self.authored_range(form)?;
+                Ok(Self::policy_type_to_faber_marker(
+                    radix_types::IntPolicy::Saturating,
+                    marker,
+                    range.as_deref(),
+                    surface,
+                ))
+            }
+            Type::RangedInt {
+                policy,
+                width: radix_types::NumericWidth::I64,
+                lo,
+                hi,
+            } => {
+                let range = self
+                    .authored_range(form)?
+                    .unwrap_or_else(|| Self::ranged_int_range_to_faber(*lo, *hi));
+                Ok(Self::policy_type_to_faber_marker(
+                    *policy,
+                    marker,
+                    Some(&range),
+                    surface,
+                ))
+            }
+            Type::WitnessRangedInt {
+                policy,
+                width: radix_types::NumericWidth::I64,
+                ..
+            } => {
+                let range = self.authored_range(form)?;
+                Ok(Self::policy_type_to_faber_marker(
+                    *policy,
+                    marker,
+                    range.as_deref(),
+                    surface,
+                ))
+            }
+            _ => Err(malformed_type_form(
+                "authored ranged-int-width level is illegal for this constructor".to_owned(),
             )),
         }
     }
@@ -1586,6 +1659,16 @@ impl super::FaberCodegen<'_> {
         range: Option<&str>,
         surface: &impl KeywordSurface,
     ) -> String {
+        Self::policy_type_to_faber_marker(policy, width.faber_marker(), range, surface)
+    }
+
+    /// Assemble a localized integer policy head with an explicit width marker spelling.
+    fn policy_type_to_faber_marker(
+        policy: radix_types::IntPolicy,
+        marker: &str,
+        range: Option<&str>,
+        surface: &impl KeywordSurface,
+    ) -> String {
         let head = match policy {
             radix_types::IntPolicy::Trapping => surface.type_surface(TypeBindingKind::TrappingWord),
             radix_types::IntPolicy::Wrapping => surface.contextual_keyword("modulus"),
@@ -1594,8 +1677,16 @@ impl super::FaberCodegen<'_> {
             }
         };
         match range {
-            Some(range) => format!("{head}<{}, {range}>", width.faber_marker()),
-            None => format!("{head}<{}>", width.faber_marker()),
+            Some(range) => format!("{head}<{marker}, {range}>"),
+            None => format!("{head}<{marker}>"),
+        }
+    }
+
+    fn ranged_int_range_to_faber(lo: i128, hi: i128) -> String {
+        if hi < i128::from(u64::MAX) {
+            format!("{lo} ‥ {}", hi + 1)
+        } else {
+            format!("{lo} … {hi}")
         }
     }
 
@@ -1611,11 +1702,7 @@ impl super::FaberCodegen<'_> {
         hi: i128,
         surface: &impl KeywordSurface,
     ) -> String {
-        let range = if hi < i128::from(u64::MAX) {
-            format!("{lo} ‥ {}", hi + 1)
-        } else {
-            format!("{lo} … {hi}")
-        };
+        let range = Self::ranged_int_range_to_faber(lo, hi);
         Self::policy_type_to_faber(policy, width, Some(&range), surface)
     }
 

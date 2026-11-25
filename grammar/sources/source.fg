@@ -1327,8 +1327,10 @@ type_argument   := labeled_type_argument | range_argument | sized_range_argument
 # the named `capacity_hole_requires_size` diagnostic.
 labeled_type_argument := IDENTIFIER ':' type_annotation
 # A range argument is the second argument of a store policy: the range refines
-# the explicit width inside which a store applies the policy
-# (`saturatus<u32, 0 ‥ 8>`, `exactus<i32, -2 ‥ 3>`, `modulus<u32, 0 ‥ 8>`). It is its
+# the explicit width (including `numerus`, en `int`, for ranged policy types
+# only) inside which a store applies the policy
+# (`saturatus<u32, 0 ‥ 8>`, `exactus<i32, -2 ‥ 3>`, `exactus<numerus, 0 ‥ E>`,
+# `modulus<u32, 0 ‥ 8>`). It is its
 # own slot, told apart from a type or a size by the range glyph after its first
 # bound. Both ends are always written: `0 …` alone is a parse error
 # (`range_bound_required`). The half-open `‥` holds the low end up to, not

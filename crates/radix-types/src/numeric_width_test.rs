@@ -1430,3 +1430,64 @@ fn a_decimal_width_range_stays_unsupported() {
     assert_eq!(reported, vec![WidthLowerIssue::RangedWidthUnsupported]);
     assert_eq!(reported[0].issue(), "ranged_policy_width_unsupported");
 }
+
+#[test]
+fn bare_integer_type_is_admitted_for_ranged_policies_only() {
+    for marker in ["int", "numerus"] {
+        for policy in [
+            crate::IntPolicy::Trapping,
+            crate::IntPolicy::Wrapping,
+            crate::IntPolicy::Saturating,
+        ] {
+            let mut interner = Interner::new();
+            let mut types = TypeTable::new();
+            let mut reported = Vec::new();
+            let lo = radix_syntax::RangeBoundExpr::Literal {
+                value: 0,
+                span: radix_lexer::Span::new(0, 1),
+            };
+            let hi = radix_syntax::RangeBoundExpr::Literal {
+                value: 10,
+                span: radix_lexer::Span::new(3, 5),
+            };
+            let range = GenericArgExpr::Range(radix_syntax::RangeArgExpr {
+                lo,
+                hi,
+                kind: radix_syntax::RangeKind::Exclusive,
+                sized: false,
+                span: radix_lexer::Span::new(0, 5),
+            });
+            let params = [
+                GenericArgExpr::Type(marker_expr(marker, &mut interner)),
+                range,
+            ];
+            let result = crate::numeric_width::lower_ranged_word_with_sizes(
+                policy,
+                &params,
+                &interner,
+                &mut types,
+                &mut |_| None,
+                &mut |_| None,
+                &mut |issue| reported.push(issue),
+            );
+            assert!(reported.is_empty(), "{marker} {policy:?}: {reported:?}");
+            let ty = result.expect("ranged path handled");
+            assert_eq!(
+                types.ranged_int_parts(ty),
+                Some((policy, NumericWidth::I64, 0, 9))
+            );
+        }
+
+        // Unranged policy forms and standalone markers continue to reject `int` / `numerus`.
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let params = [marker_expr(marker, &mut interner)];
+        let mut issues = Vec::new();
+        let _ =
+            crate::numeric_width::lower_trapping_word(&params, &interner, &mut types, &mut |i| {
+                issues.push(i);
+            });
+        assert_eq!(issues, vec![WidthLowerIssue::TrappingWordUnsupported]);
+        assert!(crate::numeric_width::standalone_width_type(marker).is_none());
+    }
+}

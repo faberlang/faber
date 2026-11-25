@@ -251,6 +251,20 @@ impl Parser {
                 _ => {}
             }
         }
+        if let TypeExprKind::Named(head, args) = &kind
+            && matches!(
+                self.interner.resolve(head.name),
+                "exactus" | "modulus" | "saturatus"
+            )
+            && args
+                .iter()
+                .any(|arg| matches!(arg, GenericArgExpr::Range(_)))
+            && args
+                .first()
+                .is_some_and(|arg| self.generic_arg_is_int_marker(arg))
+        {
+            form = TypeFormLevel::RANGED_INT_WIDTH;
+        }
 
         let span = start.merge(self.previous_span());
         let core = TypeExpr {
@@ -617,6 +631,19 @@ impl Parser {
             _ => return false,
         };
         self.interner.resolve(ident.name) == radix_types::NumericWidth::Inf.faber_marker()
+    }
+
+    /// Whether an argument names `numerus` (or `int`) with no nested arguments.
+    fn generic_arg_is_int_marker(&self, arg: &GenericArgExpr) -> bool {
+        let ident = match arg {
+            GenericArgExpr::Name(ident) => ident,
+            GenericArgExpr::Type(TypeExpr {
+                kind: TypeExprKind::Named(ident, nested),
+                ..
+            }) if nested.is_empty() => ident,
+            _ => return false,
+        };
+        matches!(self.interner.resolve(ident.name), "numerus" | "int")
     }
 
     /// Consume a trailing union chain after a core type.

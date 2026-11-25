@@ -323,3 +323,78 @@ fn canonical_list_length_range_prints_space_padded() {
         "lista<numerus, magnitudo 1 … ∞>"
     );
 }
+
+#[test]
+fn ranged_int_width_round_trips_across_surfaces() {
+    let mut fx = Fixture::new();
+    let sym_w = fx.symbol("W");
+    let lit_range_ty = fx
+        .types
+        .ranged_int(IntPolicy::Trapping, NumericWidth::I64, 0, 9);
+    let lit_form = semantic_form(
+        TypeFormLevel::RANGED_INT_WIDTH,
+        lit_range_ty,
+        vec![literal_range("0", "10", false)],
+    );
+    let zero = fx.types.intern_index(radix_types::IndexExpr::Literal(0));
+    let param_w = fx.types.intern_index(radix_types::IndexExpr::Param(sym_w));
+    let witness_hi = fx.types.intern_index(radix_types::IndexExpr::Affine {
+        base: param_w,
+        offset: -1,
+    });
+    let witness_ty =
+        fx.types
+            .witness_ranged_int(IntPolicy::Trapping, NumericWidth::I64, zero, witness_hi);
+    let witness_form = semantic_form(
+        TypeFormLevel::RANGED_INT_WIDTH,
+        witness_ty,
+        vec![HirTypeFormArg::Range(HirRangeArgument {
+            lo: HirRangeBound::Literal("0".to_owned()),
+            hi: HirRangeBound::Name {
+                name: sym_w,
+                lifted: false,
+            },
+            inclusive: false,
+        })],
+    );
+    let mut codegen = fx.codegen();
+    codegen
+        .authored_type_forms
+        .insert(declared_site(1), lit_form);
+    codegen
+        .authored_type_forms
+        .insert(declared_site(2), witness_form);
+    assert_eq!(
+        codegen
+            .type_to_faber_at(
+                &declared_site(1),
+                lit_range_ty,
+                &FxHashMap::default(),
+                &EnSurface
+            )
+            .expect("renders"),
+        "trapping<int, 0 ‥ 10>"
+    );
+    assert_eq!(
+        codegen
+            .type_to_faber_at(
+                &declared_site(1),
+                lit_range_ty,
+                &FxHashMap::default(),
+                &LaSurface
+            )
+            .expect("renders"),
+        "exactus<numerus, 0 ‥ 10>"
+    );
+    assert_eq!(
+        codegen
+            .type_to_faber_at(
+                &declared_site(2),
+                witness_ty,
+                &FxHashMap::default(),
+                &EnSurface
+            )
+            .expect("renders"),
+        "trapping<int, 0 ‥ W>"
+    );
+}

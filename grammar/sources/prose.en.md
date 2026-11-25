@@ -995,7 +995,11 @@ parser continues to accept the earlier tight spelling.
   ends are always written (`0 …` alone is `PARSE040 range_bound_required`).
   `‥` is half-open (`0 ‥ 8` holds `0` through `7`) and `…` is inclusive (`0 … 7`).
   `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
-  illegal as an integer value. Unsigned widths need a low end of at least 0;
+  illegal as an integer value. `int` (la `numerus`) is admitted as a range width
+  for ranged policy types only (`trapping<int, 0 ‥ E>`, `wrapping<int, 0 ‥ E>`,
+  `saturating<int, 0 ‥ E>`), and host `apud` coordinate binders over tensor and
+  matrix axes with definite extents are typed as `trapping<int, 0 ‥ E>`. Unsigned
+  widths need a low end of at least 0;
   signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
   empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
   range end may take one `+ NATURAL` or `- NATURAL` offset, optionally following

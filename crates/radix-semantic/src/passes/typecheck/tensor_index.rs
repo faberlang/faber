@@ -2003,20 +2003,86 @@ fn is_definite_extent(extent: &IndexExpr) -> bool {
     !matches!(extent, IndexExpr::Infer(_) | IndexExpr::Unspecified)
 }
 
-/// Record the extent each `apud` coordinate binder of a tensor iteration
+/// Type host `apud` coordinate binders over tensor/matrix axes with definite extents
+/// as `trapping<int, 0 ‥ E>` (`RangedInt` for static positive extents, `WitnessRangedInt`
+/// for symbolic extents). Non-tensor/matrix iterables, rank mismatches, unspecified/inferred
+/// axes, and zero-length axes retain `fallback` (`int`).
+pub(super) fn host_coordinate_types(
+    checker: &mut TypeChecker<'_>,
+    dispatch_ty: TypeId,
+    fallback: TypeId,
+    count: usize,
+) -> Option<Vec<TypeId>> {
+    let resolved = checker.resolve_inferred_type(dispatch_ty);
+    let (_, payload) = checker.types.peel_access_marker(resolved);
+    let (Type::Tensor(_, shape) | Type::Matrix(_, shape)) = checker.types.get(payload).clone()
+    else {
+        return None;
+    };
+    let shape = checker.resolve_index(shape);
+    let dims = match checker.types.get_index(shape).clone() {
+        IndexExpr::Tuple(dims) => dims,
+        IndexExpr::Literal(_) => vec![shape],
+        _ => return None,
+    };
+    if dims.len() != count {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for dim_id in dims {
+        let dim_id = checker.resolve_index(dim_id);
+        let dim = checker.types.get_index(dim_id).clone();
+        if !is_definite_extent(&dim) || matches!(dim, IndexExpr::LengthRange { .. }) {
+            out.push(fallback);
+            continue;
+        }
+        let coord_ty = match radix_types::evaluate_index_dimension(dim_id, checker.types) {
+            Ok(Some(0)) | Err(_) => fallback,
+            Ok(Some(n)) => {
+                let hi = i128::from(n) - 1;
+                if hi <= i128::from(i64::MAX) {
+                    checker.types.ranged_int(
+                        radix_types::IntPolicy::Trapping,
+                        radix_types::NumericWidth::I64,
+                        0,
+                        hi,
+                    )
+                } else {
+                    fallback
+                }
+            }
+            Ok(None) => {
+                let zero = checker.types.intern_index(IndexExpr::Literal(0));
+                let hi = checker.types.intern_index(IndexExpr::Affine {
+                    base: dim_id,
+                    offset: -1,
+                });
+                checker.types.witness_ranged_int(
+                    radix_types::IntPolicy::Trapping,
+                    radix_types::NumericWidth::I64,
+                    zero,
+                    hi,
+                )
+            }
+        };
+        out.push(coord_ty);
+    }
+    Some(out)
+}
+
+/// Record the extent each `apud` coordinate binder of a kernel tensor iteration
 /// walks, so indexing by that binder can use same-position extent equality.
 ///
-/// Coordinate definitions belong to this checker's loop/reduction bindings. Only
-/// tensor/matrix shapes with matching coordinate counts are recorded; inference
-/// holes and unspecified dimensions provide no evidence. Entries are keyed by the
-/// unique binder definition, not its spelling, and are not removed on scope pop;
-/// lexical visibility and interval-fact teardown belong to the loop/reduction caller.
-/// This helper neither checks the body nor emits diagnostics.
+/// Only needed inside `nucleum` entries where coordinate binders still use `i32`
+/// rather than a ranged type; host binders carry their range in their type.
 pub(super) fn record_coordinate_binder_extents(
     checker: &mut TypeChecker<'_>,
     iterable_ty: TypeId,
     coordinates: &[(DefId, radix_lexer::Symbol)],
 ) {
+    if !checker.current_nucleum_entry {
+        return;
+    }
     let Some(extents) = tensor_axis_extents(checker, iterable_ty) else {
         return;
     };

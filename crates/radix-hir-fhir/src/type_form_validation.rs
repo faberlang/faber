@@ -1655,17 +1655,22 @@ fn validate_type_form(
                 radix_types::Type::SizedNumeric(prim, width) => {
                     // Level 2 is the explicit policy word (`trapping<u8>`);
                     // a retained full-width range is the sole permitted arg.
+                    // Level 6 is `trapping<int, -∞ … ∞>` canonicalized to `i64`.
                     let policy_ok = level.0 != 2 || *prim == radix_types::Primitive::Numerus;
                     let inf_word_ok = !matches!(level.0, 3 | 4)
                         || (*prim == radix_types::Primitive::Numerus && width.is_unbounded());
+                    let int_width_ok = level.0 != 6
+                        || (*prim == radix_types::Primitive::Numerus
+                            && *width == radix_types::NumericWidth::I64);
                     let range_arg =
                         matches!(form.args.as_slice(), [radix_hir::HirTypeFormArg::Range(_)]);
-                    if level.0 > 4
+                    if (level.0 > 4 && level.0 != 6)
                         || !policy_ok
                         || !inf_word_ok
+                        || !int_width_ok
                         || !(form.args.is_empty()
                             || (range_arg
-                                && matches!(level.0, 2..=4)
+                                && matches!(level.0, 2..=4 | 6)
                                 && *prim == radix_types::Primitive::Numerus))
                     {
                         return Err(type_presentation_issue("numeric_level_or_arity", site));
@@ -1683,9 +1688,11 @@ fn validate_type_form(
                 radix_types::Type::RangedFloat { .. } => {
                     return Err(type_presentation_issue("semantic_level_or_arity", site));
                 }
-                radix_types::Type::RangedInt { .. }
-                | radix_types::Type::WitnessRangedInt { .. } => {
-                    if !matches!(level.0, 0 | 2)
+                radix_types::Type::RangedInt { width, .. }
+                | radix_types::Type::WitnessRangedInt { width, .. } => {
+                    let level_ok = matches!(level.0, 0 | 2)
+                        || (level.0 == 6 && *width == radix_types::NumericWidth::I64);
+                    if !level_ok
                         || (!form.args.is_empty()
                             && !matches!(
                                 form.args.as_slice(),
@@ -1716,7 +1723,11 @@ fn validate_type_form(
                 }
                 radix_types::Type::ModularWord(width)
                 | radix_types::Type::SaturatingWord(width) => {
-                    if level.0 != 0
+                    let level_ok = level.0 == 0
+                        || (level.0 == 6
+                            && *width == radix_types::NumericWidth::I64
+                            && !form.args.is_empty());
+                    if !level_ok
                         || (!form.args.is_empty()
                             && !matches!(
                                 form.args.as_slice(),

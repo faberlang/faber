@@ -1137,12 +1137,18 @@ pub fn lower_ranged_word_with_sizes(
     if marker == "tf32" {
         return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
     }
-    let width = match NumericWidth::from_marker(marker, Primitive::Numerus) {
-        Ok(width) => width,
-        Err(WidthError::FloatOnNumerus) => {
-            return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
+    let width = if matches!(marker, "numerus" | "int") {
+        // `int` / `numerus` is admitted as a range width for ranged policy types only
+        // (mapping to its `i64` carrier); bare `trapping<int>` and standalone sugar stay rejected.
+        NumericWidth::I64
+    } else {
+        match NumericWidth::from_marker(marker, Primitive::Numerus) {
+            Ok(width) => width,
+            Err(WidthError::FloatOnNumerus) => {
+                return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
+            }
+            Err(_) => return Some(fail(shape_issue, types)),
         }
-        Err(_) => return Some(fail(shape_issue, types)),
     };
     let mut end = |bound: &RangeBoundExpr| -> Result<End, WidthLowerIssue> {
         match bound {

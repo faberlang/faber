@@ -1853,6 +1853,19 @@ impl TypeChecker<'_> {
             let coordinate = self.width_type(radix_types::NumericWidth::I32);
             self.types.array(coordinate);
             coordinate_types.fill(coordinate);
+        } else if matches!(mode, radix_hir::HirIteraMode::Ex)
+            && has_coordinates
+            && let Some(types) = super::tensor_index::host_coordinate_types(
+                self,
+                dispatch_ty,
+                number,
+                coordinate_bindings.len(),
+            )
+        {
+            for &coord_ty in &types {
+                self.types.array(coord_ty);
+            }
+            coordinate_types = types;
         }
 
         let elem_ty = if matches!(mode, radix_hir::HirIteraMode::Ab) {
@@ -1873,7 +1886,7 @@ impl TypeChecker<'_> {
         for ((def_id, _name), ty) in coordinate_bindings.iter().zip(coordinate_types) {
             self.insert_binding(*def_id, ty);
         }
-        if matches!(mode, radix_hir::HirIteraMode::Ex) {
+        if matches!(mode, radix_hir::HirIteraMode::Ex) && self.current_nucleum_entry {
             super::tensor_index::record_coordinate_binder_extents(
                 self,
                 dispatch_ty,

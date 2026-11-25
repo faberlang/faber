@@ -973,19 +973,30 @@ pub(super) fn check_reduction_expr(
     }
     checker.push_scope();
     // Coordinates are `i32` inside a kernel (the device index width) and
-    // `numerus` on the host; the list type is interned here because lowering
-    // reads it from the read-only type table.
+    // `trapping<int, 0 ‥ E>` on the host over tensor/matrix axes with definite
+    // extents (falling back to `numerus` otherwise); the list type is interned
+    // here because lowering reads it from the read-only type table.
+    let number = checker.number_type();
     let integer = if checker.current_nucleum_entry {
         checker.width_type(radix_types::NumericWidth::I32)
     } else {
-        checker.number_type()
+        number
     };
     checker.types.array(integer);
-    for (id, _) in coordinates {
-        checker.insert_binding(*id, integer);
+    let coordinate_types = if checker.current_nucleum_entry {
+        vec![integer; coordinates.len()]
+    } else {
+        super::tensor_index::host_coordinate_types(checker, dispatch, number, coordinates.len())
+            .unwrap_or_else(|| vec![number; coordinates.len()])
+    };
+    for ((id, _), coord_ty) in coordinates.iter().zip(coordinate_types) {
+        checker.types.array(coord_ty);
+        checker.insert_binding(*id, coord_ty);
     }
     checker.seed_coordinates(dispatch, None, coordinates);
-    super::tensor_index::record_coordinate_binder_extents(checker, dispatch, coordinates);
+    if checker.current_nucleum_entry {
+        super::tensor_index::record_coordinate_binder_extents(checker, dispatch, coordinates);
+    }
     if let Some((id, _)) = thread {
         checker.insert_binding(id, integer);
     }
@@ -1401,10 +1412,7 @@ fn check_group_keys(
     let keys = radix_hir::reduction_group_keys(group);
     for key in &keys {
         let key_ty = checker.resolve_inferred_type(key.ty.unwrap_or(checker.error_type));
-        if !matches!(
-            checker.types.get(key_ty),
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
-        ) {
+        if crate::numeric_width::numerus_integer_width(checker.types, key_ty).is_none() {
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 "reducta_group_key_not_integer",
