@@ -65,7 +65,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | redundant-ascription | non-preferred | no `∷` cast when the receiver is already typed and auto-conversion applies |
 | dimensional-types-when-fixed | non-preferred | fixed-size data uses dimensional types (`vf32[3]`, `tf32[4]`) or the bounded `list<T, size N>` family |
 | numeric-type-sugar-by-context | non-preferred | bare widths everywhere (wrapped forms are rejected); collection sugar only in numeric modules per the sugar guide |
-| endian-conversion-not-manual-packing | non-preferred | `list<b8>` + `↦ u32 via Be|Le` instead of hand-rolled shift packing |
+| endian-conversion-not-manual-packing | non-preferred | `list<b8>` + `↦ u32 via be|le` instead of hand-rolled shift packing |
 | range-loop-over-open-while | non-preferred | `for range a ‥ b` over open-ended index `while` — ranges are unrollable |
 | generics-when-shape-allows | non-preferred | parameterize with `fn<T>` / `class<A, B>` / `union<T>` instead of duplicating per type |
 | locale-pin-at-manifest | non-preferred | locale pinned once in `faber.toml [locale]`; frontmatter only to deviate |
@@ -689,9 +689,9 @@ main {
 
 ## endian-conversion-not-manual-packing
 
-**Byte payloads are `list<b8>` (la `lista<b8>`) with typed endian conversion (`↦ u32 via Be|Le`), never hand-rolled shift-and-append packing. The reverse direction is native too: `x ↦ list<b8, size N> via Le|Be` for one number, `list<f32> ↦ list<b8> via Le|Be` or `tensor<E, shape> ↦ list<b8> via Le|Be` for a whole list or tensor (`corpus/reference/conversio/bits/bits-tensor-bytes.fab`), and `out.extend(part)` (la `extende`) joins byte lists (`corpus/reference/concept/extende/methodi-extende-octeti.fab`). The hint is a `via` clause; the type-argument spelling (`↦ ascii<4, Hex>`) is rejected.**
+**Byte payloads are `list<b8>` (la `lista<b8>`) with typed endian conversion (`↦ u32 via be|le`), never hand-rolled shift-and-append packing. The reverse direction is native too: `x ↦ list<b8, size N> via le|be` for one number, `list<f32> ↦ list<b8> via le|be` or `tensor<E, shape> ↦ list<b8> via le|be` for a whole list or tensor (`corpus/reference/conversio/bits/bits-tensor-bytes.fab`), and `out.extend(part)` (la `extende`) joins byte lists (`corpus/reference/concept/extende/methodi-extende-octeti.fab`). The hint is a `via` clause; the type-argument spelling (`↦ ascii<4, hex>`) is rejected.**
 
-non-preferred · Evidence: `corpus/reference/operator-group/conversion/octeti-endian.fab` (`|de ad be ef|[0 ‥ 4] ↦ u32 via Be`; endian-omitted conversion is rejected, `SEM016 octeti_to_numerus_unspecified`); `grammar/EBNF.md` (The `via` clause: hints are `Hex` `Bin` `Oct` `Be` `Le` `Bits` `Code`; `PARSE030 conversio_hint_type_argument` for the retired form); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
+non-preferred · Evidence: `corpus/reference/operator-group/conversion/octeti-endian.fab` (`|de ad be ef|[0 ‥ 4] ↦ u32 via be`; endian-omitted conversion is rejected, `SEM016 octeti_to_numerus_unspecified`); `grammar/EBNF.md` (The `via` clause: hints are `hex` `bin` `oct` `be` `le` `Bits` `code`; `PARSE030 conversio_hint_type_argument` for the retired form); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
 
 ```text
 # ✗ manual little-endian assembly
@@ -703,27 +703,27 @@ fn header8(int n) → list<u8> {
 }
 
 # ✗ rejected (PARSE030): retired type-argument hint
-let text ← 255 ↦ ascii<4, Hex>
+let text ← 255 ↦ ascii<4, hex>
 
 # ✓ typed endian conversion over a byte window; hint is a `via` clause
-let u32 word ← window[0 ‥ 4] ↦ u32 via Le
-let ascii<size 4> hex ← 255 ↦ ascii<size 4> via Hex
+let u32 word ← window[0 ‥ 4] ↦ u32 via le
+let ascii<size 4> hex ← 255 ↦ ascii<size 4> via hex
 
-# ✓ a whole buffer or weight file at once: `via Le|Be` for elements wider than
+# ✓ a whole buffer or weight file at once: `via le|be` for elements wider than
 #   one byte, byte length exactly product(shape) x width (a run-time extent such
 #   as `tensor<f32, [2, size n]>` is supported; a wrong length is caught on the
 #   error channel); never a per-element list round trip
-let tf32[2, 3] weights ← raw ↦ tf32[2, 3] via Le
+let tf32[2, 3] weights ← raw ↦ tf32[2, 3] via le
 ```
 
 ```fab
 main {
     let list<b8> window ← |de ad be ef|
-    let u32 word ← window[0 ‥ 4] ↦ u32 via Le
-    let ascii<size 4> hex ← 255 ↦ ascii<size 4> via Hex
+    let u32 word ← window[0 ‥ 4] ↦ u32 via le
+    let ascii<size 4> hex ← 255 ↦ ascii<size 4> via hex
     let tensor<f32, [2]> floats ← [1.0, -2.0] ↦ tensor<f32, [2]>
-    let list<b8> raw ← floats ↦ list<b8> via Le
-    let tensor<f32, [2]> back ← raw ↦ tensor<f32, [2]> via Le
+    let list<b8> raw ← floats ↦ list<b8> via le
+    let tensor<f32, [2]> back ← raw ↦ tensor<f32, [2]> via le
     print word
     print hex
     print back

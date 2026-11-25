@@ -203,7 +203,7 @@ accept `↤` (`fixum_decl` in the EBNF). `↤` never appears on `mut _`, inferre
 or untyped destructuring: they have no concrete destination and reject
 `PARSE002 conversio_assign_requires_concrete_type`. Outside `main` an
 unhandled failable `↤` / `↦` needs `⊥`, a catch, or an enclosing `⇥ E`.
-A convert hint is a `via` clause, never a type argument: `"ff" ↦ i32 via Hex`.
+A convert hint is a `via` clause, never a type argument: `"ff" ↦ i32 via hex`.
 
 ## Exact Big Integers: Opt In With `inf`
 
@@ -231,7 +231,7 @@ main {
 ```
 
 Teaching exemplars: `corpus/reference/type/inf/inf.fab` (the whole surface), `inf-conversio.fab`
-(`list<b8> via Be`/`Le`, `value`), `approx-integers.fab` (the exact integer `≈` rule). `inf` is host-only
+(`list<b8> via be`/`le`, `value`), `approx-integers.fab` (the exact integer `≈` rule). `inf` is host-only
 (not a tensor element, not in a kernel or an AIR lane). Haskell carries it as native `Integer`; Swift
 carries it through `FaberRuntime.Magnus` and refuses the forms it does not lower with
 `inf_target_unsupported`; LLVM and Wasm fail closed by name (`llvm_target_inf_unsupported`,

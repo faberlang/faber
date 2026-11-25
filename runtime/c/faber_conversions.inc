@@ -51,7 +51,7 @@ static inline _Noreturn void faber_conv_fail(int kind, int why) {
     faber_trap_class(faber_conv_reason(kind, why), EX_DATAERR);
 }
 
-/* `numerus ↦ ascii<N> via Hex|Bin|Oct`: the zero-padded fixed-width digits
+/* `numerus ↦ ascii<N> via hex|bin|oct`: the zero-padded fixed-width digits
  * in `arena`. Returns NULL when the value is negative or its digits do not
  * fit `width`, with `*why` set to the runner's code; the caller traps or
  * takes the `⊥` fallback. */
@@ -101,7 +101,7 @@ static inline int faber_try_int(faber_i128 value, faber_i128 low, faber_i128 hig
     return value >= low && value <= high ? FABER_CONV_OK : FABER_CONV_RANGE;
 }
 
-/* `textus ↦ numerus [via Hex|Bin|Oct]`: an optional sign, then digits of the
+/* `textus ↦ numerus [via hex|bin|oct]`: an optional sign, then digits of the
  * radix and nothing else. A run of digits past the exact range is a number
  * outside every width. */
 static inline int faber_try_text_int(faber_text text, int radix, faber_i128 low, faber_i128 high,

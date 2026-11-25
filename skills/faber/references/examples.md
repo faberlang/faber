@@ -131,7 +131,7 @@ Paths are under `corpus/` unless noted.
 | sized numerics (bare `i32`, `u8`, `f32`) | `keyword/numerus/sized-numerus.fab`; retired wrapper hole `numerus<_>` in `reject/numerus/numerus-hole-error.fab` and `inf` rejects in `reject/inf/` |
 | unbounded integer `inf` | `existing-home/lista/literal-reuse.fab`, `reject/inf/inf-literal-range-error.fab` |
 | conversions (`↦`, `↤`, `via` hint) | `operator-group/conversion/conversio.fab`, `conversio/via/via-hint.fab`, `operator-group/conversion-assign/conversio-assign.fab` |
-| float to integer rounding (`via Floor\|Ceil\|HalfEven\|Trunc`) | `operator-group/conversion/float-to-int-via.fab` (reject: `reject/conversion/float-to-int-reject.fab`) |
+| float to integer rounding (`via floor\|ceil\|half_even\|trunc`) | `operator-group/conversion/float-to-int-via.fab` (reject: `reject/conversion/float-to-int-reject.fab`) |
 | sort expression (`sort via asc\|desc from xs`) | `concept/sort-list/`, `existing-home/ordina/ordina-clavis.fab`; rejects `reject/sorted-key-retired/sorted-key-retired.fab`, `reject/itera-sort-source-reject-en/sort-source-reject-en.fab` |
 | three collection reads (`xs[i]`, `get`, `at`) | `existing-home/lista/reads-three-ways.fab` |
 | copy / own / deep const | `concept/mutabilitas/copy-bind-deep.fab`, `alias-on-bind.fab`, reject `reject/mutabilitas/const-share-into-var-reject.fab` |

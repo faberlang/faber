@@ -41,7 +41,7 @@ Differences that matter when writing source:
   `inf` are bare and locale-invariant in every pack; they are not pack rows.
   The wrapped forms `int<i32>`, `int<32>` and the hole `int<_>` (la
   `numerus<i32>`, `numerus<_>`) are retired: `PARSE040 numeric_wrapper_retired`.
-- The convert-hint word `via` (`x ↦ u32 via Hex`) is an ordinary keyword row in
+- The convert-hint word `via` (`x ↦ u32 via hex`) is an ordinary keyword row in
   each pack; the type-argument hint form is retired.
 
 ## Mental Model
