@@ -148,8 +148,8 @@ impl FunctionBuilder<'_> {
         } else if local.runtime_provided && matches!(self.types.get(ty), Type::Record(_)) {
             self.lower_cli_record_initializer(id, ty, mir_ty, span);
         } else if local.runtime_provided {
-            // Runtime-provided vertex shader locals (position, out_position) are bound by the
-            // runtime, not by an initializer or zero-init.
+            // Runtime-provided locals come from runtime setup, not an initializer or
+            // zero-init.
         } else if local.mutable {
             let zero = self.type_zero_operand(ty, span)?;
             self.assign(MirPlace::local(id), zero, mir_ty, span);
