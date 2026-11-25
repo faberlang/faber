@@ -1556,7 +1556,7 @@ fn check_long_help_discloses_library_resolution() {
         "check --help must name --library-home:\n{help}"
     );
     assert!(
-        help.contains("embedded in the binary"),
+        help.contains("the embedded Norma is used"),
         "check --help must name the embedded library home:\n{help}"
     );
     assert!(
