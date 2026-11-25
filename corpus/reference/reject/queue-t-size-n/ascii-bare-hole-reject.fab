@@ -1,0 +1,29 @@
++++ toml
+term = "ascii<size N>"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "functio_decl", "param_list", "parameter", "func_modifier", "expression", "literal"]
+category = "list"
+canonical = false
+summary = "An inferred ascii count needs the size marker: bare ascii<_> is retired by name."
+syntax = "ascii<_> — rejected; write ascii<size _>"
+related = ["ascii<size _>", "size"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM008:capacity_hole_requires_size"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ascii<size _> — the bare count hole is retired
+# =============================================================================
+# This exemplum intentionally fails to compile.
+
+fn f(ascii<_> xs) → int {
+    return 0
+}
+
+main {
+    print 1
+}
