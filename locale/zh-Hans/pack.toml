@@ -231,7 +231,7 @@ intervallum = "区间"
 filtrum = "过滤器"
 series = "序列"
 census = "普查"
-ratio = "ratio"
+ratio = "记录"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "通道"
@@ -2153,7 +2153,7 @@ message = "JSON map key 必须是 textus"
 help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.json_nested_value_requires_valor]
-message = "nested JSON value 需要 tabula value type valor"
+message = "nested JSON value 需要 tabula value type {valor}"
 help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.json_value_type_mismatch]
@@ -2337,15 +2337,15 @@ message = "需要 scalar text operands"
 help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.stream_ad_opener_type_mismatch]
-message = "stream ad opener 必须降级为 valor"
+message = "stream ad opener 必须降级为 {valor}"
 help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.tensor_formata_element_type_mismatch]
-message = "formata target element type 必须与 receiver element type 匹配"
+message = "{formata} target element type 必须与 receiver element type 匹配"
 help = "使表达式类型与期望类型一致"
 
 [diagnostics.SEM010.issues.tensor_formata_element_count_mismatch]
-message = "formata target shape 必须与 receiver 保持相同的元素数量"
+message = "{formata} target shape 必须与 receiver 保持相同的元素数量"
 help = "重塑后的类型必须保持 receiver 的元素数量"
 
 [diagnostics.SEM010.issues.tensor_incomplete]
@@ -2789,12 +2789,12 @@ message = "tensor.creata 需要完整的 tensor type argument；请使用 tensor
 help = "提供完整的 tensor type argument"
 
 [diagnostics.SEM011.issues.tensor_formata_complete_type_arg_required]
-message = "formata 需要完整的 tensor type argument；请使用 grid.formata<CompleteTensorType>()"
+message = "{formata} 需要完整的 tensor type argument；请使用 grid.{formata}<CompleteTensorType>()"
 help = "提供完整的 tensor type argument"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
-message = "formata 不接受 value arguments；runtime reshape 请使用 grid.forma(shape)"
-help = "runtime reshape 使用 grid.forma(shape)"
+message = "{formata} 不接受 value arguments；runtime reshape 请使用 grid.{forma}(shape)"
+help = "runtime reshape 使用 grid.{forma}(shape)"
 
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument 必须是完整的 tensor type，例如 tf32[2, 2] 或 tensor<numerus, [4]>"
@@ -2941,23 +2941,23 @@ message = "尚不支持 matrix materialization"
 help = "在 matrix construction lowering 实现前，把 matrix values 保留为 typed parameters"
 
 [diagnostics.SEM016.issues.valor_to_regex_unsupported]
-message = "valor 到 regex conversion 没有 default pattern"
-help = "先把 valor convert 到 textus，再 convert 到 regex"
+message = "{valor} 到 regex conversion 没有 default pattern"
+help = "先把 {valor} convert 到 textus，再 convert 到 regex"
 
 [diagnostics.SEM016.issues.valor_to_cursor_boundary]
-message = "valor 到 cursor conversion 跨越 eager/lazy boundary"
+message = "{valor} 到 cursor conversion 跨越 eager/lazy boundary"
 help = "跨越 boundary 前先通过 lista materialize cursor"
 
 [diagnostics.SEM016.issues.valor_to_promissum_boundary]
-message = "valor 到 promissum conversion 跨越 async/sync boundary"
+message = "{valor} 到 promissum conversion 跨越 async/sync boundary"
 help = "显式 resolve 或 wrap async value"
 
 [diagnostics.SEM016.issues.promissum_to_valor_boundary]
-message = "promissum 到 valor conversion 跨越 async/sync boundary"
+message = "promissum 到 {valor} conversion 跨越 async/sync boundary"
 help = "显式 resolve 或 wrap async value"
 
 [diagnostics.SEM016.issues.cursor_to_valor_boundary]
-message = "cursor 到 valor conversion 跨越 eager/lazy boundary"
+message = "cursor 到 {valor} conversion 跨越 eager/lazy boundary"
 help = "跨越 boundary 前先通过 lista materialize cursor"
 
 [diagnostics.SEM016.issues.numeric_to_octeti_unspecified]
@@ -3009,7 +3009,7 @@ message = "`via Bits` 已弃用：位模式保存在 bN 标记中，不由提示
 help = "写 `x ↦ b32` 把浮点读作其位模式（按宽度为 b16、b32 或 b64），写 `b32 ↦ f32` 构造一个；数字中保存的模式先经过其标记，如 `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.SEM016.issues.conversio_map_key_not_textus]
-message = "与 valor 互相转换的 map 键必须是 textus"
+message = "与 {valor} 互相转换的 map 键必须是 textus"
 help = "用 textus 键写 map；转换从不解析键，类上的 `@ json` 定义 wire 映射"
 
 [diagnostics.SEM016.issues.octeti_to_bivalens_unsupported]
@@ -3081,12 +3081,12 @@ message = "regex conversion 不支持 a `⊥` default"
 help = "从这个 regex conversion 中移除 recovery arm"
 
 [diagnostics.SEM016.issues.valor_verte_unsupported]
-message = "不支持 valor ∷ T；dynamic shape 不能在 compile time 断言"
+message = "不支持 {valor} ∷ T；dynamic shape 不能在 compile time 断言"
 help = "改用 runtime `↦ T` conversion，并用 a `⊥` default"
 
 [diagnostics.SEM016.issues.json_genus_conversion_requires_json_annotation]
 message = "json/genus conversion 要求该 genus 标记为 `@ json`"
-help = "为 genus 添加 `@ json`，或通过 `valor` 显式 convert"
+help = "为 genus 添加 `@ json`，或通过 `{valor}` 显式 convert"
 
 [diagnostics.SEM016.issues.lista_to_tabula_unsupported]
 message = "lista 到 tabula conversion 没有 default key/value derivation"
@@ -4141,7 +4141,7 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
 # only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
-# formata, swizzle).
+# swizzle).
 [intrinsics]
 compare_exchange = "比较并交换"
 exchange = "交换"
@@ -4284,7 +4284,10 @@ disloco = "平移"
 limes = "边界"
 laminatio = "层归一化"
 materialize = "物化"
-formata = "formata"
+# `formata` is the static type-directed reshape that keeps the element count;
+# the run-time form is `forma`.
+# MACHINE-CHOSEN, NEEDS NATIVE REVIEW.
+formata = "类型视图"
 applica = "应用"
 productum = "点积"
 transversum = "叉积"

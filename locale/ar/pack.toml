@@ -231,7 +231,7 @@ intervallum = "فترة"
 filtrum = "مرشح"
 series = "سلسلة"
 census = "تعداد"
-ratio = "ratio"
+ratio = "سجل"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "قناة"
@@ -2293,11 +2293,11 @@ message = "stream {ad} opener يجب أن يخفض إلى {valor}"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
 [diagnostics.SEM010.issues.tensor_formata_element_type_mismatch]
-message = "formata target element type يجب أن يطابق receiver element type"
+message = "{formata} target element type يجب أن يطابق receiver element type"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 
 [diagnostics.SEM010.issues.tensor_formata_element_count_mismatch]
-message = "formata target shape يجب أن يحمل نفس عدد عناصر receiver"
+message = "{formata} target shape يجب أن يحمل نفس عدد عناصر receiver"
 help = "يجب أن يحتفظ النوع المعاد تشكيله بعدد عناصر receiver"
 
 [diagnostics.SEM010.issues.tensor_incomplete]
@@ -2741,12 +2741,12 @@ message = "tensor.creata يتطلب complete tensor type argument؛ استخدم
 help = "قدم complete tensor type argument"
 
 [diagnostics.SEM011.issues.tensor_formata_complete_type_arg_required]
-message = "formata يتطلب complete tensor type argument؛ استخدم grid.formata<CompleteTensorType>()"
+message = "{formata} يتطلب complete tensor type argument؛ استخدم grid.{formata}<CompleteTensorType>()"
 help = "قدم complete tensor type argument"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
-message = "formata لا يقبل value arguments؛ استخدم grid.forma(shape) لـ runtime reshape"
-help = "استخدم grid.forma(shape) لـ runtime reshape"
+message = "{formata} لا يقبل value arguments؛ استخدم grid.{forma}(shape) لـ runtime reshape"
+help = "استخدم grid.{forma}(shape) لـ runtime reshape"
 
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument يجب أن يكون complete tensor type مثل tf32[2, 2] أو tensor<{numerus}, [4]>"
@@ -2961,7 +2961,7 @@ message = "`via Bits` ملغى: نمط البتات يُحمل في علامة b
 help = "اكتب `x ↦ b32` لقراءة عائم كنمط بتاته (b16 أو b32 أو b64 حسب العرض) و`b32 ↦ f32` لبناء واحد؛ والنمط المحمول في رقم يمر بعلامته أولا، كما في `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.SEM016.issues.conversio_map_key_not_textus]
-message = "مفتاح map عند التحويل من valor أو إليه يجب أن يكون textus"
+message = "مفتاح map عند التحويل من {valor} أو إليه يجب أن يكون textus"
 help = "اكتب map بمفاتيح textus؛ التحويل لا يحلل المفاتيح أبدا، و`@ json` على genus يحدد تخطيط wire"
 
 [diagnostics.SEM016.issues.octeti_to_bivalens_unsupported]
@@ -4132,7 +4132,7 @@ exemplars = ["./exemplars/salve-munde.ar.fab"]
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
 # only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
-# formata, swizzle).
+# swizzle).
 [intrinsics]
 compare_exchange = "قارن_وبدل"
 exchange = "بدل"
@@ -4275,7 +4275,10 @@ disloco = "أزح"
 limes = "حافة"
 laminatio = "تطبيع_الطبقة"
 materialize = "جسد"
-formata = "formata"
+# `formata` is the static type-directed reshape that keeps the element count;
+# the run-time form is `forma`.
+# MACHINE-CHOSEN, NEEDS NATIVE REVIEW.
+formata = "عرض_نوعي"
 applica = "طبق"
 productum = "الجداء_النقطي"
 transversum = "الجداء_الاتجاهي"

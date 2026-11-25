@@ -231,7 +231,7 @@ intervallum = "miền"
 filtrum = "bộ_lọc"
 series = "chuỗi"
 census = "điều_tra"
-ratio = "ratio"
+ratio = "bản_ghi"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "kênh"
@@ -2141,7 +2141,7 @@ message = "key map JSON phải là textus"
 help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
 
 [diagnostics.SEM010.issues.json_nested_value_requires_valor]
-message = "giá trị JSON lồng nhau yêu cầu kiểu giá trị valor của tabula"
+message = "giá trị JSON lồng nhau yêu cầu kiểu giá trị {valor} của tabula"
 help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
 
 [diagnostics.SEM010.issues.json_value_type_mismatch]
@@ -2325,15 +2325,15 @@ message = "cần các toán hạng text vô hướng"
 help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
 
 [diagnostics.SEM010.issues.stream_ad_opener_type_mismatch]
-message = "opener stream ad phải được hạ xuống valor"
+message = "opener stream ad phải được hạ xuống {valor}"
 help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
 
 [diagnostics.SEM010.issues.tensor_formata_element_type_mismatch]
-message = "kiểu phần tử đích của formata phải khớp với kiểu phần tử receiver"
+message = "kiểu phần tử đích của {formata} phải khớp với kiểu phần tử receiver"
 help = "đảm bảo kiểu biểu thức khớp với kiểu được yêu cầu"
 
 [diagnostics.SEM010.issues.tensor_formata_element_count_mismatch]
-message = "hình dạng đích của formata phải giữ cùng số phần tử với receiver"
+message = "hình dạng đích của {formata} phải giữ cùng số phần tử với receiver"
 help = "kiểu được định hình lại phải giữ số phần tử của receiver"
 
 [diagnostics.SEM010.issues.tensor_incomplete]
@@ -2777,12 +2777,12 @@ message = "tensor.creata cần đối số kiểu tensor đầy đủ; dùng ten
 help = "cung cấp một đối số kiểu tensor đầy đủ"
 
 [diagnostics.SEM011.issues.tensor_formata_complete_type_arg_required]
-message = "formata cần đối số kiểu tensor đầy đủ; dùng grid.formata<CompleteTensorType>()"
+message = "{formata} cần đối số kiểu tensor đầy đủ; dùng grid.{formata}<CompleteTensorType>()"
 help = "cung cấp một đối số kiểu tensor đầy đủ"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
-message = "formata không nhận đối số giá trị; dùng grid.forma(shape) để reshape runtime"
-help = "dùng grid.forma(shape) để reshape runtime"
+message = "{formata} không nhận đối số giá trị; dùng grid.{forma}(shape) để reshape runtime"
+help = "dùng grid.{forma}(shape) để reshape runtime"
 
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "đối số kiểu tensor phải là kiểu tensor đầy đủ như tf32[2, 2] hoặc tensor<numerus, [4]>"
@@ -2901,7 +2901,7 @@ message = "clamp intervallum yêu cầu các kiểu cận phải khớp nhau"
 help = "làm cho các kiểu phần tử cận nguồn và đích khớp nhau"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
-message = "đích vật chất hóa sermo không được hỗ trợ; cần vacuum, valor, scalar (numerus, fractus, bivalens, textus, ascii, {lista}<b8>, instans), hoặc lista<T>"
+message = "đích vật chất hóa sermo không được hỗ trợ; cần vacuum, {valor}, scalar (numerus, fractus, bivalens, textus, ascii, {lista}<b8>, instans), hoặc lista<T>"
 help = "chọn một đích vật chất hóa sermo được hỗ trợ"
 
 [diagnostics.SEM016.issues.intervallum_materialize_lista_element_mismatch]
@@ -2929,23 +2929,23 @@ message = "vật chất hóa matrix chưa được hỗ trợ"
 help = "giữ các giá trị matrix dưới dạng tham số có kiểu cho đến khi hạ cấp việc tạo matrix được triển khai"
 
 [diagnostics.SEM016.issues.valor_to_regex_unsupported]
-message = "chuyển đổi valor sang regex không có mẫu mặc định; sử dụng `valor ↦ textus ↦ regex`"
-help = "chuyển đổi valor sang textus trước khi chuyển đổi sang regex"
+message = "chuyển đổi {valor} sang regex không có mẫu mặc định; sử dụng `{valor} ↦ textus ↦ regex`"
+help = "chuyển đổi {valor} sang textus trước khi chuyển đổi sang regex"
 
 [diagnostics.SEM016.issues.valor_to_cursor_boundary]
-message = "chuyển đổi valor sang cursor vượt qua ranh giới eager/lazy; vật chất hóa bằng `valor ↦ lista` rồi `lista ↦ cursor`"
+message = "chuyển đổi {valor} sang cursor vượt qua ranh giới eager/lazy; vật chất hóa bằng `{valor} ↦ lista` rồi `lista ↦ cursor`"
 help = "vật chất hóa cursor qua lista trước khi vượt qua ranh giới"
 
 [diagnostics.SEM016.issues.valor_to_promissum_boundary]
-message = "chuyển đổi valor sang promissum vượt qua ranh giới bất đồng bộ/đồng bộ; valor là đồng bộ — bọc producer trong `@ futura`"
+message = "chuyển đổi {valor} sang promissum vượt qua ranh giới bất đồng bộ/đồng bộ; {valor} là đồng bộ — bọc producer trong `@ futura`"
 help = "giải quyết hoặc bọc giá trị bất đồng bộ một cách rõ ràng"
 
 [diagnostics.SEM016.issues.promissum_to_valor_boundary]
-message = "chuyển đổi promissum sang valor vượt qua ranh giới bất đồng bộ/đồng bộ; gán giá trị đã phân giải bằng `↢` trước khi đóng gói"
+message = "chuyển đổi promissum sang {valor} vượt qua ranh giới bất đồng bộ/đồng bộ; gán giá trị đã phân giải bằng `↢` trước khi đóng gói"
 help = "giải quyết hoặc bọc giá trị bất đồng bộ một cách rõ ràng"
 
 [diagnostics.SEM016.issues.cursor_to_valor_boundary]
-message = "chuyển đổi cursor sang valor vượt qua ranh giới eager/lazy; vật chất hóa bằng `cursor ↦ lista` rồi `lista ↦ valor`"
+message = "chuyển đổi cursor sang {valor} vượt qua ranh giới eager/lazy; vật chất hóa bằng `cursor ↦ lista` rồi `lista ↦ {valor}`"
 help = "vật chất hóa cursor qua lista trước khi vượt qua ranh giới"
 
 [diagnostics.SEM016.issues.numeric_to_octeti_unspecified]
@@ -2997,7 +2997,7 @@ message = "`via Bits` đã bị loại bỏ: mẫu bit được giữ trong dấ
 help = "viết `x ↦ b32` để đọc một fractus dưới dạng mẫu bit của nó (b16, b32 hoặc b64 theo độ rộng) và `b32 ↦ f32` để dựng lại một mẫu; mẫu nằm trong một số phải đi qua dấu của nó trước, như trong `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.SEM016.issues.conversio_map_key_not_textus]
-message = "khóa map được chuyển đổi từ hoặc sang valor phải là textus"
+message = "khóa map được chuyển đổi từ hoặc sang {valor} phải là textus"
 help = "viết map với khóa textus; chuyển đổi không bao giờ parse khóa, và `@ json` trên class định nghĩa ánh xạ wire"
 
 [diagnostics.SEM016.issues.octeti_to_bivalens_unsupported]
@@ -3069,12 +3069,12 @@ message = "chuyển đổi regex không hỗ trợ khôi phục bằng `⊥`; re
 help = "xóa nhánh khôi phục khỏi chuyển đổi regex này"
 
 [diagnostics.SEM016.issues.valor_verte_unsupported]
-message = "valor ∷ T không được hỗ trợ — không thể khẳng định hình dạng của giá trị động tại thời điểm biên dịch. Sử dụng `↦ T` để trích xuất lúc chạy (với `⊥` để khôi phục)."
+message = "{valor} ∷ T không được hỗ trợ — không thể khẳng định hình dạng của giá trị động tại thời điểm biên dịch. Sử dụng `↦ T` để trích xuất lúc chạy (với `⊥` để khôi phục)."
 help = "thay vào đó sử dụng chuyển đổi lúc chạy `↦ T` với khôi phục `⊥`"
 
 [diagnostics.SEM016.issues.json_genus_conversion_requires_json_annotation]
 message = "chuyển đổi json/genus yêu cầu genus được đánh dấu `@ json`"
-help = "thêm `@ json` vào genus hoặc chuyển đổi rõ ràng qua `valor`"
+help = "thêm `@ json` vào genus hoặc chuyển đổi rõ ràng qua `{valor}`"
 
 [diagnostics.SEM016.issues.lista_to_tabula_unsupported]
 message = "chuyển đổi lista sang tabula không có suy diễn key/value mặc định; sử dụng động từ tạo tabula hoặc `.in.tabula(k, v)`; mặc định phân rã cặp được hoãn lại"
@@ -4128,7 +4128,7 @@ exemplars = ["./exemplars/salve-munde.vi.fab"]
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
 # only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
-# formata, swizzle).
+# swizzle).
 [intrinsics]
 compare_exchange = "so_sánh_và_đổi"
 exchange = "đổi"
@@ -4271,7 +4271,10 @@ disloco = "dịch"
 limes = "biên"
 laminatio = "chuẩn_hóa_lớp"
 materialize = "hiện_thực_hóa"
-formata = "formata"
+# `formata` is the static type-directed reshape that keeps the element count;
+# the run-time form is `forma`.
+# MACHINE-CHOSEN, NEEDS NATIVE REVIEW.
+formata = "khung_nhìn_kiểu"
 applica = "áp_dụng"
 productum = "tích_vô_hướng"
 transversum = "tích_có_hướng"

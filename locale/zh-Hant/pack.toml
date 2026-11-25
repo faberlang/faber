@@ -231,7 +231,7 @@ intervallum = "區間"
 filtrum = "篩選器"
 series = "序列"
 census = "普查"
-ratio = "ratio"
+ratio = "記錄"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "通道"
@@ -2145,7 +2145,7 @@ message = "JSON map 索引鍵必須是 textus"
 help = "使運算式型別符合預期型別"
 
 [diagnostics.SEM010.issues.json_nested_value_requires_valor]
-message = "巢狀 JSON 值需要 tabula 值型別 valor"
+message = "巢狀 JSON 值需要 tabula 值型別 {valor}"
 help = "使運算式型別符合預期型別"
 
 [diagnostics.SEM010.issues.json_value_type_mismatch]
@@ -2329,15 +2329,15 @@ message = "需要純量文字運算元"
 help = "使運算式型別符合預期型別"
 
 [diagnostics.SEM010.issues.stream_ad_opener_type_mismatch]
-message = "stream ad 開啟器必須降階為 valor"
+message = "stream ad 開啟器必須降階為 {valor}"
 help = "使運算式型別符合預期型別"
 
 [diagnostics.SEM010.issues.tensor_formata_element_type_mismatch]
-message = "formata 目標元素型別必須符合接收者元素型別"
+message = "{formata} 目標元素型別必須符合接收者元素型別"
 help = "使運算式型別符合預期型別"
 
 [diagnostics.SEM010.issues.tensor_formata_element_count_mismatch]
-message = "formata 目標形狀必須與接收者保持相同的元素數量"
+message = "{formata} 目標形狀必須與接收者保持相同的元素數量"
 help = "重塑後的型別必須保持接收者的元素數量"
 
 [diagnostics.SEM010.issues.tensor_incomplete]
@@ -2781,12 +2781,12 @@ message = "tensor.creata 需要完整的張量型別引數；請使用 tensor.cr
 help = "提供完整的張量型別引數"
 
 [diagnostics.SEM011.issues.tensor_formata_complete_type_arg_required]
-message = "formata 需要完整的張量型別引數；請使用 grid.formata<CompleteTensorType>()"
+message = "{formata} 需要完整的張量型別引數；請使用 grid.{formata}<CompleteTensorType>()"
 help = "提供完整的張量型別引數"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
-message = "formata 不接受值引數；執行期重塑請使用 grid.forma(shape)"
-help = "執行期重塑請使用 grid.forma(shape)"
+message = "{formata} 不接受值引數；執行期重塑請使用 grid.{forma}(shape)"
+help = "執行期重塑請使用 grid.{forma}(shape)"
 
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "張量型別引數必須是完整的張量型別，例如 tf32[2, 2] 或 tensor<numerus, [4]>"
@@ -2905,7 +2905,7 @@ message = "intervallum clamp 需要相符的界限型別"
 help = "使來源與目標的界限元素型別相符"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
-message = "不支援 sermo 具現化目標；預期為 vacuum、valor、scalar（numerus、fractus、bivalens、textus、ascii、{lista}<b8>、instans）或 lista<T>"
+message = "不支援 sermo 具現化目標；預期為 vacuum、{valor}、scalar（numerus、fractus、bivalens、textus、ascii、{lista}<b8>、instans）或 lista<T>"
 help = "選擇受支援的 sermo 具現化目標"
 
 [diagnostics.SEM016.issues.intervallum_materialize_lista_element_mismatch]
@@ -2933,23 +2933,23 @@ message = "目前尚不支援 matrix 具現化"
 help = "在實作 matrix 建構降低之前，將 matrix 值保留為具型別參數"
 
 [diagnostics.SEM016.issues.valor_to_regex_unsupported]
-message = "valor 至 regex 轉換沒有預設模式；請使用 `valor ↦ textus ↦ regex`"
-help = "先將 valor 轉換為 textus，再轉換為 regex"
+message = "{valor} 至 regex 轉換沒有預設模式；請使用 `{valor} ↦ textus ↦ regex`"
+help = "先將 {valor} 轉換為 textus，再轉換為 regex"
 
 [diagnostics.SEM016.issues.valor_to_cursor_boundary]
-message = "valor 至 cursor 轉換跨越 eager/lazy 邊界；透過 `valor ↦ lista` 再 `lista ↦ cursor` 具現化"
+message = "{valor} 至 cursor 轉換跨越 eager/lazy 邊界；透過 `{valor} ↦ lista` 再 `lista ↦ cursor` 具現化"
 help = "在跨越邊界前，透過 lista 具現化 cursor"
 
 [diagnostics.SEM016.issues.valor_to_promissum_boundary]
-message = "valor 至 promissum 轉換跨越 async/sync 邊界；valor 是同步的，請將 producer 包裝在 `@ futura` 中"
+message = "{valor} 至 promissum 轉換跨越 async/sync 邊界；{valor} 是同步的，請將 producer 包裝在 `@ futura` 中"
 help = "明確解析或包裝 async 值"
 
 [diagnostics.SEM016.issues.promissum_to_valor_boundary]
-message = "promissum 至 valor 轉換跨越 async/sync 邊界；裝箱前使用 `↢` 綁定已解析的值"
+message = "promissum 至 {valor} 轉換跨越 async/sync 邊界；裝箱前使用 `↢` 綁定已解析的值"
 help = "明確解析或包裝 async 值"
 
 [diagnostics.SEM016.issues.cursor_to_valor_boundary]
-message = "cursor 至 valor 轉換跨越 eager/lazy 邊界；透過 `cursor ↦ lista` 再 `lista ↦ valor` 具現化"
+message = "cursor 至 {valor} 轉換跨越 eager/lazy 邊界；透過 `cursor ↦ lista` 再 `lista ↦ {valor}` 具現化"
 help = "在跨越邊界前，透過 lista 具現化 cursor"
 
 [diagnostics.SEM016.issues.numeric_to_octeti_unspecified]
@@ -3001,7 +3001,7 @@ message = "`via Bits` 已停用：位元模式由 bN 標記保存，而非由提
 help = "寫 `x ↦ b32` 以將浮點數讀成其位元模式（依寬度為 b16、b32 或 b64），寫 `b32 ↦ f32` 以建構浮點數；保存在數字中的模式會先經過其標記，例如 `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.SEM016.issues.conversio_map_key_not_textus]
-message = "與 valor 互相轉換的 map 索引鍵必須是 textus"
+message = "與 {valor} 互相轉換的 map 索引鍵必須是 textus"
 help = "以 textus 索引鍵撰寫 map；轉換從不解析索引鍵，類別上的 `@ json` 定義 wire 對應"
 
 [diagnostics.SEM016.issues.octeti_to_bivalens_unsupported]
@@ -3073,12 +3073,12 @@ message = "regex 轉換不支援 `⊥` 復原；regex 沒有字面形式，因�
 help = "從此 regex 轉換移除復原 arm"
 
 [diagnostics.SEM016.issues.valor_verte_unsupported]
-message = "不支援 valor ∷ T — 動態值的形狀無法在編譯時期斷言。請使用 `↦ T` 進行執行時期擷取（使用 `⊥` 復原）。"
+message = "不支援 {valor} ∷ T — 動態值的形狀無法在編譯時期斷言。請使用 `↦ T` 進行執行時期擷取（使用 `⊥` 復原）。"
 help = "改用執行時期 `↦ T` 轉換與 `⊥` 復原"
 
 [diagnostics.SEM016.issues.json_genus_conversion_requires_json_annotation]
 message = "json/genus 轉換需要將 genus 標記為 `@ json`"
-help = "將 `@ json` 加到 genus，或明確透過 valor 轉換"
+help = "將 `@ json` 加到 genus，或明確透過 {valor} 轉換"
 
 [diagnostics.SEM016.issues.lista_to_tabula_unsupported]
 message = "lista 至 tabula 轉換沒有預設的鍵/值推導；使用 tabula 建構子動詞或 `.in.tabula(k, v)`；配對解構預設延後"
@@ -4133,7 +4133,7 @@ exemplars = ["./exemplars/salve-munde.zh-Hant.fab"]
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
 # only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
-# formata, swizzle).
+# swizzle).
 [intrinsics]
 compare_exchange = "比較並交換"
 exchange = "交換"
@@ -4276,7 +4276,10 @@ disloco = "平移"
 limes = "邊界"
 laminatio = "層正規化"
 materialize = "物化"
-formata = "formata"
+# `formata` is the static type-directed reshape that keeps the element count;
+# the run-time form is `forma`.
+# MACHINE-CHOSEN, NEEDS NATIVE REVIEW.
+formata = "型別檢視"
 applica = "套用"
 productum = "點積"
 transversum = "叉積"

@@ -231,7 +231,7 @@ intervallum = "อันตรภาค"
 filtrum = "ตัวกรอง"
 series = "ซีรีส์"
 census = "สำมะโน"
-ratio = "ratio"
+ratio = "บันทึก"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "ช่องทาง"
@@ -2120,7 +2120,7 @@ message = "คีย์แมป JSON ต้องเป็น textus"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
 
 [diagnostics.SEM010.issues.json_nested_value_requires_valor]
-message = "ค่า JSON ซ้อนต้องใช้ชนิดค่า valor ของ tabula"
+message = "ค่า JSON ซ้อนต้องใช้ชนิดค่า {valor} ของ tabula"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
 
 [diagnostics.SEM010.issues.json_value_type_mismatch]
@@ -2304,15 +2304,15 @@ message = "ต้องมีตัวถูกดำเนินการข้
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
 
 [diagnostics.SEM010.issues.stream_ad_opener_type_mismatch]
-message = "ตัวเปิด stream ad ต้องลดรูปเป็น valor"
+message = "ตัวเปิด stream ad ต้องลดรูปเป็น {valor}"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
 
 [diagnostics.SEM010.issues.tensor_formata_element_type_mismatch]
-message = "ชนิดสมาชิกเป้าหมายของ formata ต้องตรงกับชนิดสมาชิกของตัวรับ"
+message = "ชนิดสมาชิกเป้าหมายของ {formata} ต้องตรงกับชนิดสมาชิกของตัวรับ"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"
 
 [diagnostics.SEM010.issues.tensor_formata_element_count_mismatch]
-message = "รูปร่างเป้าหมายของ formata ต้องมีจำนวนสมาชิกเท่ากับตัวรับ"
+message = "รูปร่างเป้าหมายของ {formata} ต้องมีจำนวนสมาชิกเท่ากับตัวรับ"
 help = "ชนิดที่จัดรูปใหม่ต้องคงจำนวนสมาชิกของตัวรับ"
 
 [diagnostics.SEM010.issues.tensor_incomplete]
@@ -2756,12 +2756,12 @@ message = "tensor.creata ต้องมีอาร์กิวเมนต์�
 help = "ระบุอาร์กิวเมนต์ชนิด tensor ที่สมบูรณ์"
 
 [diagnostics.SEM011.issues.tensor_formata_complete_type_arg_required]
-message = "formata ต้องมีอาร์กิวเมนต์ชนิด tensor ที่สมบูรณ์; ใช้ grid.formata<CompleteTensorType>()"
+message = "{formata} ต้องมีอาร์กิวเมนต์ชนิด tensor ที่สมบูรณ์; ใช้ grid.{formata}<CompleteTensorType>()"
 help = "ระบุอาร์กิวเมนต์ชนิด tensor ที่สมบูรณ์"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
-message = "formata ไม่รับอาร์กิวเมนต์ค่า; ใช้ grid.forma(shape) เพื่อปรับรูปร่างระหว่างรันไทม์"
-help = "ใช้ grid.forma(shape) เพื่อปรับรูปร่างระหว่างรันไทม์"
+message = "{formata} ไม่รับอาร์กิวเมนต์ค่า; ใช้ grid.{forma}(shape) เพื่อปรับรูปร่างระหว่างรันไทม์"
+help = "ใช้ grid.{forma}(shape) เพื่อปรับรูปร่างระหว่างรันไทม์"
 
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "อาร์กิวเมนต์ชนิด tensor ต้องเป็นชนิด tensor ที่สมบูรณ์ เช่น tf32[2, 2] หรือ tensor<numerus, [4]>"
@@ -2880,7 +2880,7 @@ message = "intervallum clamp ต้องการชนิด bound ที่�
 help = "ทำให้ชนิดองค์ประกอบ bound ของต้นทางและเป้าหมายตรงกัน"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
-message = "ไม่รองรับเป้าหมายการ materialize ของ sermo; ต้องเป็น vacuum, valor, scalar (numerus, fractus, bivalens, textus, ascii, {lista}<b8>, instans) หรือ lista<T>"
+message = "ไม่รองรับเป้าหมายการ materialize ของ sermo; ต้องเป็น vacuum, {valor}, scalar (numerus, fractus, bivalens, textus, ascii, {lista}<b8>, instans) หรือ lista<T>"
 help = "เลือกเป้าหมายการ materialize ของ sermo ที่รองรับ"
 
 [diagnostics.SEM016.issues.intervallum_materialize_lista_element_mismatch]
@@ -2908,23 +2908,23 @@ message = "ยังไม่รองรับการ materialize matrix"
 help = "คงค่า matrix เป็นพารามิเตอร์ที่มีชนิดจนกว่าจะนำการลดรูปการสร้าง matrix มาใช้"
 
 [diagnostics.SEM016.issues.valor_to_regex_unsupported]
-message = "การแปลง valor เป็น regex ไม่มีแพตเทิร์นเริ่มต้น; ใช้ `valor ↦ textus ↦ regex`"
-help = "แปลง valor เป็น textus ก่อนแปลงเป็น regex"
+message = "การแปลง {valor} เป็น regex ไม่มีแพตเทิร์นเริ่มต้น; ใช้ `{valor} ↦ textus ↦ regex`"
+help = "แปลง {valor} เป็น textus ก่อนแปลงเป็น regex"
 
 [diagnostics.SEM016.issues.valor_to_cursor_boundary]
-message = "การแปลง valor เป็น cursor ข้ามขอบเขต eager/lazy; materialize ผ่าน `valor ↦ lista` แล้ว `lista ↦ cursor`"
+message = "การแปลง {valor} เป็น cursor ข้ามขอบเขต eager/lazy; materialize ผ่าน `{valor} ↦ lista` แล้ว `lista ↦ cursor`"
 help = "materialize cursor ผ่าน lista ก่อนข้ามขอบเขต"
 
 [diagnostics.SEM016.issues.valor_to_promissum_boundary]
-message = "การแปลง valor เป็น promissum ข้ามขอบเขต async/sync; valor เป็นแบบ synchronous — ห่อ producer ด้วย `@ futura`"
+message = "การแปลง {valor} เป็น promissum ข้ามขอบเขต async/sync; {valor} เป็นแบบ synchronous — ห่อ producer ด้วย `@ futura`"
 help = "resolve หรือห่อค่า async อย่างชัดเจน"
 
 [diagnostics.SEM016.issues.promissum_to_valor_boundary]
-message = "การแปลง promissum เป็น valor ข้ามขอบเขต async/sync; bind ค่าที่ resolve แล้วด้วย `↢` ก่อนทำ boxing"
+message = "การแปลง promissum เป็น {valor} ข้ามขอบเขต async/sync; bind ค่าที่ resolve แล้วด้วย `↢` ก่อนทำ boxing"
 help = "resolve หรือห่อค่า async อย่างชัดเจน"
 
 [diagnostics.SEM016.issues.cursor_to_valor_boundary]
-message = "การแปลง cursor เป็น valor ข้ามขอบเขต eager/lazy; materialize ผ่าน `cursor ↦ lista` แล้ว `lista ↦ valor`"
+message = "การแปลง cursor เป็น {valor} ข้ามขอบเขต eager/lazy; materialize ผ่าน `cursor ↦ lista` แล้ว `lista ↦ {valor}`"
 help = "materialize cursor ผ่าน lista ก่อนข้ามขอบเขต"
 
 [diagnostics.SEM016.issues.numeric_to_octeti_unspecified]
@@ -2976,7 +2976,7 @@ message = "`via Bits` ถูกยกเลิกแล้ว: รูปแบ�
 help = "เขียน `x ↦ b32` เพื่ออ่าน float เป็นรูปแบบบิตของมัน (b16, b32 หรือ b64 ตามความกว้าง) และ `b32 ↦ f32` เพื่อสร้างขึ้นมา; รูปแบบที่เก็บในตัวเลขจะผ่านเครื่องหมายของมันก่อน ดังใน `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.SEM016.issues.conversio_map_key_not_textus]
-message = "คีย์ map ที่แปลงจากหรือเป็น valor ต้องเป็น textus"
+message = "คีย์ map ที่แปลงจากหรือเป็น {valor} ต้องเป็น textus"
 help = "เขียน map ด้วยคีย์ textus; การแปลงไม่ parse คีย์ และ `@ json` บน class กำหนด wire mapping"
 
 [diagnostics.SEM016.issues.octeti_to_bivalens_unsupported]
@@ -3048,12 +3048,12 @@ message = "การแปลง regex ไม่รองรับการก�
 help = "นำ arm การกู้คืนออกจากการแปลง regex นี้"
 
 [diagnostics.SEM016.issues.valor_verte_unsupported]
-message = "ไม่รองรับ valor ∷ T — ไม่สามารถยืนยัน shape ของค่า dynamic ณ เวลาคอมไพล์ได้ ใช้ `↦ T` สำหรับการดึงค่า ณ runtime (พร้อม `⊥` สำหรับการกู้คืน)"
+message = "ไม่รองรับ {valor} ∷ T — ไม่สามารถยืนยัน shape ของค่า dynamic ณ เวลาคอมไพล์ได้ ใช้ `↦ T` สำหรับการดึงค่า ณ runtime (พร้อม `⊥` สำหรับการกู้คืน)"
 help = "ใช้การแปลง runtime `↦ T` พร้อมการกู้คืนด้วย `⊥` แทน"
 
 [diagnostics.SEM016.issues.json_genus_conversion_requires_json_annotation]
 message = "การแปลง json/genus ต้องทำเครื่องหมาย genus ด้วย `@ json`"
-help = "เพิ่ม `@ json` ให้ genus หรือแปลงผ่าน `valor` อย่างชัดเจน"
+help = "เพิ่ม `@ json` ให้ genus หรือแปลงผ่าน `{valor}` อย่างชัดเจน"
 
 [diagnostics.SEM016.issues.lista_to_tabula_unsupported]
 message = "การแปลง lista เป็น tabula ไม่มีการอนุมาน key/value เริ่มต้น; ใช้กริยาตัวสร้าง tabula หรือ `.in.tabula(k, v)`; การแยกโครงสร้างคู่ถูกเลื่อนไว้ก่อน"
@@ -4108,7 +4108,7 @@ exemplars = ["./exemplars/salve-munde.th-TH.fab"]
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
 # only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
-# formata, swizzle).
+# swizzle).
 [intrinsics]
 compare_exchange = "เทียบแล้วสลับ"
 exchange = "สลับ"
@@ -4251,7 +4251,10 @@ disloco = "เลื่อน"
 limes = "ขอบ"
 laminatio = "เลเยอร์นอร์ม"
 materialize = "ทําให้เป็นรูปธรรม"
-formata = "formata"
+# `formata` is the static type-directed reshape that keeps the element count;
+# the run-time form is `forma`.
+# MACHINE-CHOSEN, NEEDS NATIVE REVIEW.
+formata = "มุมมองชนิด"
 applica = "ประยุกต์"
 productum = "ดอตโปรดักต์"
 transversum = "ครอสโปรดักต์"

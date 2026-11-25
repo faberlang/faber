@@ -231,7 +231,7 @@ intervallum = "अंतराल"
 filtrum = "फ़िल्टर"
 series = "शृंखला"
 census = "गणना"
-ratio = "ratio"
+ratio = "अभिलेख"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "चैनल"
@@ -2120,7 +2120,7 @@ message = "JSON map कुंजी textus होनी चाहिए"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
 
 [diagnostics.SEM010.issues.json_nested_value_requires_valor]
-message = "नेस्टेड JSON मान के लिए tabula मान प्रकार valor आवश्यक है"
+message = "नेस्टेड JSON मान के लिए tabula मान प्रकार {valor} आवश्यक है"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
 
 [diagnostics.SEM010.issues.json_value_type_mismatch]
@@ -2304,15 +2304,15 @@ message = "स्केलर टेक्स्ट ऑपरेंड आवश
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
 
 [diagnostics.SEM010.issues.stream_ad_opener_type_mismatch]
-message = "stream ad ओपनर को valor में लोअर होना चाहिए"
+message = "stream ad ओपनर को {valor} में लोअर होना चाहिए"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
 
 [diagnostics.SEM010.issues.tensor_formata_element_type_mismatch]
-message = "formata लक्ष्य तत्व प्रकार रिसीवर तत्व प्रकार से मेल खाना चाहिए"
+message = "{formata} लक्ष्य तत्व प्रकार रिसीवर तत्व प्रकार से मेल खाना चाहिए"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"
 
 [diagnostics.SEM010.issues.tensor_formata_element_count_mismatch]
-message = "formata लक्ष्य आकार में रिसीवर के समान तत्व संख्या होनी चाहिए"
+message = "{formata} लक्ष्य आकार में रिसीवर के समान तत्व संख्या होनी चाहिए"
 help = "पुनर्निर्मित प्रकार को रिसीवर की तत्व संख्या बनाए रखनी चाहिए"
 
 [diagnostics.SEM010.issues.tensor_incomplete]
@@ -2756,12 +2756,12 @@ message = "tensor.creata के लिए complete tensor type argument आव�
 help = "complete tensor type argument दें"
 
 [diagnostics.SEM011.issues.tensor_formata_complete_type_arg_required]
-message = "formata के लिए complete tensor type argument आवश्यक है; grid.formata<CompleteTensorType>() का उपयोग करें"
+message = "{formata} के लिए complete tensor type argument आवश्यक है; grid.{formata}<CompleteTensorType>() का उपयोग करें"
 help = "complete tensor type argument दें"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
-message = "formata value arguments स्वीकार नहीं करती; runtime reshape के लिए grid.forma(shape) का उपयोग करें"
-help = "runtime reshape के लिए grid.forma(shape) का उपयोग करें"
+message = "{formata} value arguments स्वीकार नहीं करती; runtime reshape के लिए grid.{forma}(shape) का उपयोग करें"
+help = "runtime reshape के लिए grid.{forma}(shape) का उपयोग करें"
 
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument complete tensor type होना चाहिए, जैसे tf32[2, 2] या tensor<numerus, [4]>"
@@ -2880,7 +2880,7 @@ message = "intervallum clamp के लिए समान bound प्रका
 help = "source और target bound element प्रकारों को समान करें"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
-message = "sermo materialization लक्ष्य समर्थित नहीं है; vacuum, valor, scalar (numerus, fractus, bivalens, textus, ascii, {lista}<b8>, instans), या lista<T> अपेक्षित है"
+message = "sermo materialization लक्ष्य समर्थित नहीं है; vacuum, {valor}, scalar (numerus, fractus, bivalens, textus, ascii, {lista}<b8>, instans), या lista<T> अपेक्षित है"
 help = "समर्थित sermo materialization लक्ष्य चुनें"
 
 [diagnostics.SEM016.issues.intervallum_materialize_lista_element_mismatch]
@@ -2908,23 +2908,23 @@ message = "matrix materialization अभी समर्थित नहीं �
 help = "matrix construction lowering लागू होने तक matrix मानों को typed parameters के रूप में रखें"
 
 [diagnostics.SEM016.issues.valor_to_regex_unsupported]
-message = "valor से regex रूपांतरण के लिए कोई default pattern नहीं है; `valor ↦ textus ↦ regex` का उपयोग करें"
-help = "regex में रूपांतरित करने से पहले valor को textus में रूपांतरित करें"
+message = "{valor} से regex रूपांतरण के लिए कोई default pattern नहीं है; `{valor} ↦ textus ↦ regex` का उपयोग करें"
+help = "regex में रूपांतरित करने से पहले {valor} को textus में रूपांतरित करें"
 
 [diagnostics.SEM016.issues.valor_to_cursor_boundary]
-message = "valor से cursor रूपांतरण eager/lazy boundary पार करता है; `valor ↦ lista` फिर `lista ↦ cursor` के माध्यम से materialize करें"
+message = "{valor} से cursor रूपांतरण eager/lazy boundary पार करता है; `{valor} ↦ lista` फिर `lista ↦ cursor` के माध्यम से materialize करें"
 help = "boundary पार करने से पहले cursor को lista के माध्यम से materialize करें"
 
 [diagnostics.SEM016.issues.valor_to_promissum_boundary]
-message = "valor से promissum रूपांतरण async/sync boundary पार करता है; valor synchronous है — producer को `@ futura` में wrap करें"
+message = "{valor} से promissum रूपांतरण async/sync boundary पार करता है; {valor} synchronous है — producer को `@ futura` में wrap करें"
 help = "async value को स्पष्ट रूप से resolve या wrap करें"
 
 [diagnostics.SEM016.issues.promissum_to_valor_boundary]
-message = "promissum से valor रूपांतरण async/sync boundary पार करता है; boxing से पहले resolved value को `↢` से bind करें"
+message = "promissum से {valor} रूपांतरण async/sync boundary पार करता है; boxing से पहले resolved value को `↢` से bind करें"
 help = "async value को स्पष्ट रूप से resolve या wrap करें"
 
 [diagnostics.SEM016.issues.cursor_to_valor_boundary]
-message = "cursor से valor रूपांतरण eager/lazy boundary पार करता है; `cursor ↦ lista` फिर `lista ↦ valor` के माध्यम से materialize करें"
+message = "cursor से {valor} रूपांतरण eager/lazy boundary पार करता है; `cursor ↦ lista` फिर `lista ↦ {valor}` के माध्यम से materialize करें"
 help = "boundary पार करने से पहले cursor को lista के माध्यम से materialize करें"
 
 [diagnostics.SEM016.issues.numeric_to_octeti_unspecified]
@@ -2976,7 +2976,7 @@ message = "`via Bits` हटा दिया गया है: bit pattern bN ma
 help = "किसी float को उसके bit pattern के रूप में पढ़ने के लिए `x ↦ b32` लिखें (width के अनुसार b16, b32 या b64) और बनाने के लिए `b32 ↦ f32`; number में रखा pattern पहले अपने marker से जाता है, जैसे `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.SEM016.issues.conversio_map_key_not_textus]
-message = "valor से या valor में बदली गई map कुंजी textus होनी चाहिए"
+message = "{valor} से या {valor} में बदली गई map कुंजी textus होनी चाहिए"
 help = "map को textus कुंजियों के साथ लिखें; रूपांतरण कुंजियों को कभी parse नहीं करता, और class पर `@ json` wire mapping परिभाषित करता है"
 
 [diagnostics.SEM016.issues.octeti_to_bivalens_unsupported]
@@ -3048,12 +3048,12 @@ message = "regex रूपांतरण a `⊥` default का समर्थ
 help = "इस regex रूपांतरण से recovery arm हटाएँ"
 
 [diagnostics.SEM016.issues.valor_verte_unsupported]
-message = "valor ∷ T समर्थित नहीं है — dynamic value के shape को compile time पर assert नहीं किया जा सकता। runtime extraction के लिए `↦ T` का उपयोग करें (`⊥` से recovery के साथ)।"
+message = "{valor} ∷ T समर्थित नहीं है — dynamic value के shape को compile time पर assert नहीं किया जा सकता। runtime extraction के लिए `↦ T` का उपयोग करें (`⊥` से recovery के साथ)।"
 help = "इसके बजाय recovery के साथ runtime `↦ T` रूपांतरण का उपयोग करें"
 
 [diagnostics.SEM016.issues.json_genus_conversion_requires_json_annotation]
 message = "json/genus रूपांतरण के लिए genus को `@ json` से चिह्नित करना आवश्यक है"
-help = "genus में `@ json` जोड़ें या स्पष्ट रूप से `valor` के माध्यम से रूपांतरित करें"
+help = "genus में `@ json` जोड़ें या स्पष्ट रूप से `{valor}` के माध्यम से रूपांतरित करें"
 
 [diagnostics.SEM016.issues.lista_to_tabula_unsupported]
 message = "lista से tabula रूपांतरण में default key/value derivation नहीं है; tabula constructor verb या `.in.tabula(k, v)` का उपयोग करें; pair-destructuring default बाद के लिए स्थगित है"
@@ -4108,7 +4108,7 @@ exemplars = ["./exemplars/salve-munde.hi.fab"]
 # intrinsic_pack_completeness_test.rs fails on any missing row. Surfaces are
 # NFKC-normalized. MACHINE-CHOSEN, NEEDS NATIVE REVIEW. Identity rows remain
 # only for the technical names en also keeps (rms_norm, rope_norm, gelu, silu,
-# formata, swizzle).
+# swizzle).
 [intrinsics]
 compare_exchange = "तुलना_और_बदलो"
 exchange = "अदलाबदली"
@@ -4251,7 +4251,10 @@ disloco = "खिसकाओ"
 limes = "किनारा"
 laminatio = "परत_सामान्यीकरण"
 materialize = "मूर्त_करो"
-formata = "formata"
+# `formata` is the static type-directed reshape that keeps the element count;
+# the run-time form is `forma`.
+# MACHINE-CHOSEN, NEEDS NATIVE REVIEW.
+formata = "प्रकार_दृश्य"
 applica = "लगाओ"
 productum = "बिंदु_गुणनफल"
 transversum = "सदिश_गुणनफल"

@@ -15,6 +15,16 @@ use std::collections::BTreeSet;
 const INSTALLED_LOCALES: &[&str] = &["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"];
 const CONTEXTUAL_SUMMA_KEYWORDS: &[&str] = &["summa", "filum"];
 
+/// The `[keywords]` and `[types]` rows the translated packs may keep as
+/// identities: English words and settled programming terms of art (operator
+/// ruling 2026-10-27) plus the project's own name. Every other identity row
+/// leaks a Latin spelling into a native-language source.
+const TRANSLATED_KEPT_IDENTITY: &[&str] = &[
+    "cli", "cursor", "scan",  // English keywords.
+    "radix", // The project's own name, kept by default.
+    "ascii", "regex", "json", // Settled programming terms of art.
+];
+
 // The registry retains `conversion` as an identity alias row
 // (`KeywordScope::Alias`). The sealed English and Latin packs omit it, the six
 // other packs localize it; `nihil` is the permanent `[types]` null-type word,
@@ -55,6 +65,36 @@ fn every_installed_pack_covers_grammar_keyword_rows() {
     }
 
     assert!(missing.is_empty(), "installed packs are missing [keywords] rows: {missing:?}");
+}
+
+/// Every identity row in a translated pack's `[keywords]` and `[types]` is one
+/// of the enumerated English words or terms of art. A row whose surface equals
+/// its canonical key (or re-lists it as an alias) still spells Latin in a
+/// native-language source, so a translation that regresses is caught here.
+#[test]
+fn translated_pack_keyword_and_type_identity_rows_are_english_terms() {
+    for &locale in &["ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let pack = owned_installed_pack(locale);
+        let mut leaked = BTreeSet::new();
+        let mut note = |key: &str, canonical: &str, aliases: &[String]| {
+            if (canonical == key || aliases.iter().any(|alias| alias == key))
+                && !TRANSLATED_KEPT_IDENTITY.contains(&key)
+            {
+                leaked.insert(key.to_owned());
+            }
+        };
+        for (key, binding) in &pack.keywords {
+            note(key, &binding.canonical, &binding.aliases);
+        }
+        for (key, binding) in &pack.types {
+            note(key, &binding.canonical, &binding.aliases);
+        }
+        assert!(
+            leaked.is_empty(),
+            "{locale} keeps the Latin spelling for {} keyword/type canonicals: {leaked:?}",
+            leaked.len()
+        );
+    }
 }
 
 #[test]
