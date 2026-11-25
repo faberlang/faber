@@ -968,6 +968,18 @@ functio shadow(numerus m, numerus n) → vacuum {
 }
 
 #[test]
+fn nested_multi_binder_range_still_refuses_filum() {
+    test_support::assert_rejects_with_issue_la(
+        r"
+functio bad() → vacuum {
+    itera ab 0‥4, ab 0‥4 filum lane sit i, j et k { }
+}
+",
+        "itera_filum_requires_single_source",
+    );
+}
+
+#[test]
 fn range_clause_refuses_sources_joined_with_et() {
     test_support::assert_rejects_with_issue_la(
         r"
@@ -1055,15 +1067,12 @@ functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
 }
 
 #[test]
-fn declines_filum_clause_on_range_clauses() {
-    test_support::assert_rejects_with_issue_la(
+fn accepts_filum_clause_on_range_clauses() {
+    let _ = test_support::analyze_ok_la(
         r"
 functio grid_walk(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, ab 0‥n filum f sit r, c {
-        nota r, c
-    }
+    itera ab 0‥m, ab 0‥n filum f sit r, c { }
 }
 ",
-        "itera_filum_requires_single_source",
     );
 }

@@ -1451,6 +1451,20 @@ fn coordinates_of(defs: &[(DefId, Symbol)]) -> Vec<Coordinate> {
         .collect()
 }
 
+/// Range-lane binders are their own coordinate when no explicit `apud` axes exist.
+fn lane_axes(
+    coordinates: &[(DefId, Symbol)],
+    binding: DefId,
+    iter: &HirExpression,
+) -> Vec<Coordinate> {
+    let coordinates = coordinates_of(coordinates);
+    if coordinates.is_empty() && matches!(&iter.kind, HirExpressionKind::Intervallum { .. }) {
+        vec![Coordinate::variable(binding)]
+    } else {
+        coordinates
+    }
+}
+
 impl BodyProof<'_> {
     /// Index of the innermost `filum` loop around the cursor; the proof only
     /// records accesses with the loop being proved on the stack.
@@ -1551,6 +1565,39 @@ impl BodyProof<'_> {
             } else {
                 self.visit_block(body);
             }
+            return;
+        }
+        if thread
+            && let HirExpressionKind::Intervallum {
+                start,
+                end,
+                step,
+                kind,
+            } = &source.kind
+        {
+            self.bounds(
+                std::iter::once(&**start)
+                    .chain(std::iter::once(&**end))
+                    .chain(step.as_deref()),
+            );
+            let axes = lane_axes(coordinates, binding, source);
+            self.enter_loop(axes, binding, source, body);
+            if let Some(range) = counted_range(
+                self.current(),
+                binding,
+                mutable,
+                start,
+                end,
+                step.as_deref(),
+                *kind,
+            ) {
+                self.range_stack.push(range);
+                self.visit_block(body);
+                self.range_stack.pop();
+            } else {
+                self.visit_block(body);
+            }
+            self.stack.pop();
             return;
         }
         self.fetch(source, coords.clone());
@@ -2009,16 +2056,48 @@ fn prove(
     source: &HirExpression,
     coords: &[(DefId, Symbol)],
     binding: DefId,
+    mutable: bool,
     aliases: &Aliases,
     module: &Module,
     types: &TypeTable,
     interner: &Interner,
 ) -> Vec<SemanticError> {
     let mut proof = BodyProof::new(aliases, module, types, interner, ISSUE);
-    let own = coordinates_of(coords);
-    proof.enter_loop(own.clone(), binding, source, body);
-    proof.fetch(source, own);
-    proof.visit_block(body);
+    if let HirExpressionKind::Intervallum {
+        start,
+        end,
+        step,
+        kind,
+    } = &source.kind
+    {
+        proof.bounds(
+            std::iter::once(&**start)
+                .chain(std::iter::once(&**end))
+                .chain(step.as_deref()),
+        );
+        let axes = lane_axes(coords, binding, source);
+        proof.enter_loop(axes, binding, source, body);
+        if let Some(range) = counted_range(
+            proof.current(),
+            binding,
+            mutable,
+            start,
+            end,
+            step.as_deref(),
+            *kind,
+        ) {
+            proof.range_stack.push(range);
+            proof.visit_block(body);
+            proof.range_stack.pop();
+        } else {
+            proof.visit_block(body);
+        }
+    } else {
+        let own = coordinates_of(coords);
+        proof.enter_loop(own.clone(), binding, source, body);
+        proof.fetch(source, own);
+        proof.visit_block(body);
+    }
     // Discover every shared write before checking reads: a read can precede a conflicting store,
     // or sit in a different branch, and still interfere with another concurrently running lane.
     let mut writes: FxHashMap<DefId, WrittenAccesses> = FxHashMap::default();
@@ -2256,6 +2335,7 @@ impl HirVisitor for Loops<'_> {
             binding,
             iter,
             body,
+            mutable,
             ..
         } = &expr.kind
         {
@@ -2264,6 +2344,7 @@ impl HirVisitor for Loops<'_> {
                 iter,
                 coordinates,
                 *binding,
+                *mutable,
                 self.aliases,
                 self.module,
                 self.types,

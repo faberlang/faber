@@ -770,81 +770,92 @@ impl super::FaberCodegen<'_> {
                 mutable,
                 ..
             } => {
-                writer.write(surface.keyword(TokenKind::Itera));
-                writer.write(" ");
-                let implied_range = if *mode == radix_hir::HirIteraMode::Ab
-                    && self.implied_range_starts.contains(&iter.id)
-                {
-                    match &iter.kind {
-                        HirExpressionKind::Intervallum {
-                            kind, end, step, ..
-                        } => Some((*kind, end.as_ref(), step.as_deref())),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-                if let Some((kind, end, step)) = implied_range {
-                    writer.write(surface.contextual_keyword(match kind {
-                        radix_hir::HirRangeKind::Exclusive => "ante",
-                        radix_hir::HirRangeKind::Inclusive => "usque",
-                    }));
+                if let Some((chain, final_body)) = self.filum_comma_chain(expr) {
+                    writer.write(surface.keyword(TokenKind::Itera));
                     writer.write(" ");
-                    self.write_expr(end, names, surface, writer);
-                    if let Some(step) = step {
-                        writer.write(" ");
-                        writer.write(surface.contextual_keyword("per"));
-                        writer.write(" ");
-                        self.write_expr(step, names, surface, writer);
+                    for (index, nested) in chain.iter().enumerate() {
+                        if index > 0 {
+                            writer.write(", ");
+                        }
+                        let HirExpressionKind::Itera { mode, iter, .. } = &nested.kind else {
+                            continue;
+                        };
+                        self.write_itera_clause_source(*mode, iter, names, surface, writer);
                     }
-                } else {
-                    writer.write(match mode {
-                        radix_hir::HirIteraMode::Ex => surface.keyword(TokenKind::Ex),
-                        radix_hir::HirIteraMode::De => surface.keyword(TokenKind::De),
-                        // `ab` is a contextual keyword (tokenless); localize it
-                        // through the reader pack like `iuncta`, with Latin
-                        // fallback when a pack has no row.
-                        radix_hir::HirIteraMode::Ab => surface.contextual_keyword("ab"),
+                    let Some(first) = chain.first() else {
+                        return;
+                    };
+                    let coordinates: Vec<_> = chain
+                        .iter()
+                        .filter_map(|nested| match &nested.kind {
+                            HirExpressionKind::Itera { coordinates, .. } => {
+                                Some(coordinates.as_slice())
+                            }
+                            _ => None,
+                        })
+                        .flatten()
+                        .copied()
+                        .collect();
+                    self.write_apud_coordinates(&coordinates, surface, writer);
+                    let (thread_clause, mutable) = match &first.kind {
+                        HirExpressionKind::Itera {
+                            filum: thread_clause,
+                            mutable,
+                            ..
+                        } => (*thread_clause, *mutable),
+                        _ => return,
+                    };
+                    self.write_thread_clause(thread_clause, surface, writer);
+                    writer.write(" ");
+                    write_loop_binder_marker(writer, mutable, surface);
+                    writer.write(" ");
+                    for (index, nested) in chain.iter().enumerate() {
+                        if index > 0 {
+                            writer.write(", ");
+                        }
+                        if let HirExpressionKind::Itera { binding_name, .. } = &nested.kind {
+                            writer.write(&self.symbol_to_string(*binding_name));
+                        }
+                    }
+                    writer.writeln(" {");
+                    let pattern = self.destructure_run(&final_body.statements);
+                    let start = pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
+                    writer.indented(|writer| {
+                        self.write_block_from(final_body, start, names, surface, writer);
+                        self.write_block_end_trivia(final_body, writer);
                     });
+                    writer.write("}");
+                } else {
+                    writer.write(surface.keyword(TokenKind::Itera));
                     writer.write(" ");
-                    // An ordo enumeration iterable lowers to a bare type `Path`,
-                    // but in value position that arm prints `ego` (the def is a
-                    // self def). Print the type name here instead: the iteratee is
-                    // a type, not a value, and `ego` is illegal outside a method.
-                    if let HirExpressionKind::Path(def_id) = &iter.kind
-                        && self.ordo_enums.contains_key(def_id)
-                    {
-                        writer.write(&self.name_for_def_imported(*def_id, names));
-                    } else {
-                        self.write_expr(iter, names, surface, writer);
+                    self.write_itera_clause_source(*mode, iter, names, surface, writer);
+                    self.write_apud_coordinates(coordinates, surface, writer);
+                    self.write_thread_clause(*thread_clause, surface, writer);
+                    // A destructuring binder lowers to a synthetic element local
+                    // plus a leading run of pattern locals; re-sugar that run.
+                    let pattern = self.destructure_run(&block.statements);
+                    let start = pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
+                    // The header separator is written only when a binder follows:
+                    // a synthetic binder prints nothing and the `{` closes the head
+                    // with its own leading space (`for range 0 ‥ 3 {`).
+                    if let Some((binding, _)) = pattern {
+                        writer.write(" ");
+                        write_loop_binder_marker(writer, *mutable, surface);
+                        writer.write(" ");
+                        self.write_destructure_pattern(&binding.pattern, surface, writer);
+                    } else if !self.is_synthetic_itera_binder(*binding_name) {
+                        writer.write(" ");
+                        write_loop_binder_marker(writer, *mutable, surface);
+                        writer.write(" ");
+                        writer.write(&self.symbol_to_string(*binding_name));
                     }
+                    writer.writeln(" {");
+                    writer.indented(|writer| {
+                        self.write_block_from(block, start, names, surface, writer);
+                        self.write_block_end_trivia(block, writer);
+                    });
+                    writer.write("}");
                 }
-                self.write_apud_coordinates(coordinates, surface, writer);
-                self.write_thread_clause(*thread_clause, surface, writer);
-                // A destructuring binder lowers to a synthetic element local
-                // plus a leading run of pattern locals; re-sugar that run.
-                let pattern = self.destructure_run(&block.statements);
-                let start = pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
-                // The header separator is written only when a binder follows:
-                // a synthetic binder prints nothing and the `{` closes the head
-                // with its own leading space (`for range 0 ‥ 3 {`).
-                if let Some((binding, _)) = pattern {
-                    writer.write(" ");
-                    write_loop_binder_marker(writer, *mutable, surface);
-                    writer.write(" ");
-                    self.write_destructure_pattern(&binding.pattern, surface, writer);
-                } else if !self.is_synthetic_itera_binder(*binding_name) {
-                    writer.write(" ");
-                    write_loop_binder_marker(writer, *mutable, surface);
-                    writer.write(" ");
-                    writer.write(&self.symbol_to_string(*binding_name));
-                }
-                writer.writeln(" {");
-                writer.indented(|writer| {
-                    self.write_block_from(block, start, names, surface, writer);
-                    self.write_block_end_trivia(block, writer);
-                });
-                writer.write("}");
             }
             HirExpressionKind::IteraLockstep {
                 sources,
@@ -1709,6 +1720,136 @@ impl super::FaberCodegen<'_> {
         name.strip_prefix("__itera_element_").is_some_and(|suffix| {
             !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
         })
+    }
+
+    /// Collect a comma-head chain only when every nested node represents the
+    /// same lane and its containing block consists solely of that next loop.
+    fn filum_comma_chain<'a>(
+        &self,
+        expression: &'a HirExpression,
+    ) -> Option<(Vec<&'a HirExpression>, &'a HirBlock)> {
+        let HirExpressionKind::Itera {
+            filum: Some((lane, _)),
+            mutable,
+            binding_name,
+            ..
+        } = &expression.kind
+        else {
+            return None;
+        };
+        if self.is_synthetic_itera_binder(*binding_name) {
+            return None;
+        }
+        let lane = *lane;
+        let mutable = *mutable;
+        let mut current = expression;
+        let mut chain = Vec::new();
+        let mut final_body = None;
+        loop {
+            let HirExpressionKind::Itera {
+                filum: Some((current_lane, _)),
+                mutable: current_mutable,
+                binding_name,
+                body,
+                ..
+            } = &current.kind
+            else {
+                break;
+            };
+            if *current_lane != lane
+                || *current_mutable != mutable
+                || self.is_synthetic_itera_binder(*binding_name)
+            {
+                break;
+            }
+            chain.push(current);
+            final_body = Some(body);
+            if body.expr.is_some() || body.breakable.is_some() {
+                break;
+            }
+            let [statement] = body.statements.as_slice() else {
+                break;
+            };
+            let HirStatementKind::Expr(nested) = &statement.kind else {
+                break;
+            };
+            let HirExpressionKind::Itera {
+                filum: Some((nested_lane, _)),
+                mutable: nested_mutable,
+                binding_name: nested_binding,
+                ..
+            } = &nested.kind
+            else {
+                break;
+            };
+            if *nested_lane != lane
+                || *nested_mutable != mutable
+                || self.is_synthetic_itera_binder(*nested_binding)
+            {
+                break;
+            }
+            current = nested;
+        }
+        if chain.len() > 1
+            && let Some(first) = chain.first()
+            && let HirExpressionKind::Itera { coordinates, .. } = &first.kind
+            && coordinates.len() != chain.len()
+        {
+            final_body.map(|body| (chain, body))
+        } else {
+            None
+        }
+    }
+
+    /// Emit one source clause of an `itera` head, preserving authored implied ranges.
+    fn write_itera_clause_source(
+        &self,
+        mode: radix_hir::HirIteraMode,
+        iter: &HirExpression,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        let implied_range = if mode == radix_hir::HirIteraMode::Ab
+            && self.implied_range_starts.contains(&iter.id)
+        {
+            match &iter.kind {
+                HirExpressionKind::Intervallum {
+                    kind, end, step, ..
+                } => Some((*kind, end.as_ref(), step.as_deref())),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some((kind, end, step)) = implied_range {
+            writer.write(surface.contextual_keyword(match kind {
+                radix_hir::HirRangeKind::Exclusive => "ante",
+                radix_hir::HirRangeKind::Inclusive => "usque",
+            }));
+            writer.write(" ");
+            self.write_expr(end, names, surface, writer);
+            if let Some(step) = step {
+                writer.write(" ");
+                writer.write(surface.contextual_keyword("per"));
+                writer.write(" ");
+                self.write_expr(step, names, surface, writer);
+            }
+        } else {
+            writer.write(match mode {
+                radix_hir::HirIteraMode::Ex => surface.keyword(TokenKind::Ex),
+                radix_hir::HirIteraMode::De => surface.keyword(TokenKind::De),
+                radix_hir::HirIteraMode::Ab => surface.contextual_keyword("ab"),
+            });
+            writer.write(" ");
+            if let HirExpressionKind::Path(def_id) = &iter.kind
+                && self.ordo_enums.contains_key(def_id)
+            {
+                writer.write(&self.name_for_def_imported(*def_id, names));
+            } else {
+                self.write_expr(iter, names, surface, writer);
+            }
+        }
     }
 
     /// Emit the optional lane-binder clause; `None` omits the clause entirely.

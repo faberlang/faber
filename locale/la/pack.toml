@@ -6200,7 +6200,11 @@ help = "Unum nomen simplex pro quolibet fonte scribe; destructio in iteratione u
 
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
 message = "Iteratio filum unum fontem requirit"
-help = "Utere {filum} cum iteratione unius fontis"
+help = "Series lockstep et clausulae intervalli multi-ligaminis tantum cum {filum} recusantur"
+
+[diagnostics.SEM008.issues.itera_filum_range_requires_zero_origin]
+message = "Intervallum {filum} zerum litterale initium requirit nec gradum admittit"
+help = "Intervallum a zerum litterali incipe et gradum omitte"
 
 [diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
 message = "Forma ligaminis iterationis simultaneae non sustinetur"

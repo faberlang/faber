@@ -459,3 +459,73 @@ fn a_kernel_the_native_abi_cannot_bind_launches_through_kir() {
     );
     assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
 }
+
+#[test]
+fn comma_head_matches_plain_nested_loops_in_cpu_device_package() {
+    let directory = tempfile::tempdir().expect("create comma-head package");
+    let source = directory.path().join("src");
+    fs::create_dir_all(&source).expect("create source directory");
+    fs::write(
+        source.join("main.fab"),
+        r#"@ public
+kernel fill_device(mut ti32[2] device) → void {
+    for from device at [i] thread lane let old {
+        device[[i]] ← i
+    }
+}
+
+main {
+    let ti32[2] rows ← [10, 20] ↦ tensor<i32, [2]>
+    let ti32[3] cols ← [1, 2, 3] ↦ tensor<i32, [3]>
+    mut ti32[2] device ← ti32[2] {}
+    fill_device(mut device)
+    mut ti32[2, 3] comma ← ti32[2, 3] {}
+    mut ti32[2, 3] nested ← ti32[2, 3] {}
+    for from rows, from cols at [i, j] thread lane let row, col {
+        comma[[i, j]] ← row * 10 + col
+    }
+    for from rows at [i] let row {
+        for from cols at [j] let col {
+            nested[[i, j]] ← row * 10 + col
+        }
+    }
+    print device
+    print comma
+    print nested
+}
+"#,
+    )
+    .expect("write source");
+    fs::write(
+        directory.path().join("faber.toml"),
+        r#"[package]
+name = "range-comma-head"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write manifest");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu"])
+        .arg(directory.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert_eq!(
+        stdout,
+        "[0, 1]\n[101, 102, 103, 201, 202, 203]\n[101, 102, 103, 201, 202, 203]\n"
+    );
+}

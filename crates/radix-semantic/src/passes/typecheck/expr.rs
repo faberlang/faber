@@ -1737,6 +1737,18 @@ impl TypeChecker<'_> {
         };
         if matches!(mode, radix_hir::HirIteraMode::Ab) {
             super::range::check_range_extent_binder_shadowing(self, iter, binding_name);
+            if lane_domain
+                && let HirExpressionKind::Intervallum { start, step, .. } = &iter.kind
+                && (!matches!(
+                    &start.kind,
+                    HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0))
+                ) || step.is_some())
+            {
+                self.errors.push(
+                    SemanticError::structured(SemanticErrorKind::LoweringError, iter.span)
+                        .with_arg("issue", "itera_filum_range_requires_zero_origin"),
+                );
+            }
         }
         // A collection field read through an immutable `ref` root
         // is a read-only view of the carrier collection. Use that

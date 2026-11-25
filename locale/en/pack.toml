@@ -2651,7 +2651,11 @@ help = "write one comma-separated binder group for each loop clause"
 
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
 message = "{filum} iteration requires a single source"
-help = "Use {filum} with a single-source loop"
+help = "Only lockstep series and multi-binder range clauses are refused with {filum}"
+
+[diagnostics.SEM008.issues.itera_filum_range_requires_zero_origin]
+message = "a {filum} range requires literal zero as its origin and no step"
+help = "Start the range at literal 0 and omit its step"
 
 [diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
 message = "lockstep binder pattern is not supported"

@@ -593,6 +593,9 @@ fn semantic_removed_width_help(args: &[DiagnosticArg]) -> Option<String> {
         WidthLowerIssue::REMOVED_DECIMAL_WIDTH => {
             Some("d32 was removed; use d64, the only decimal width".to_owned())
         }
+        "itera_filum_range_requires_zero_origin" => {
+            Some("start the thread range at literal zero and omit its step".to_owned())
+        }
         _ => None,
     }
 }

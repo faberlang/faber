@@ -35,6 +35,19 @@ fn rejected(source: &str, reason: &str) {
     );
 }
 
+fn refused_with_issue(source: &str, issue: &str, code: &str) {
+    let result = analyze_source_la(source);
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.is_error()
+                && diagnostic.issue() == Some(issue)
+                && crate::semantic_spec(diagnostic.kind).code == code
+        }),
+        "missing {code}:{issue}: {:?}",
+        result.diagnostics
+    );
+}
+
 /// A generic row kernel: lane `i` owns `out[i]`, `w` and `x` are read-only,
 /// `n` is a lane-invariant scalar, `tmp` is a second written tensor and
 /// `lens` is a written integer tensor a bound may not read.
@@ -78,6 +91,79 @@ functio gemv<magnitudo N, magnitudo K>(
 }}
 "
     )
+}
+
+#[test]
+fn single_range_lane_writes_its_binder_coordinate() {
+    accepted(
+        r"@ nucleum
+@ publica
+functio range_lane(varia tensor<f32, [3]> out) → vacuum {
+    itera ab 0‥3 filum lane sit i { out[[i]] ← 1.0 }
+}
+",
+    );
+}
+
+#[test]
+fn range_product_lane_writes_every_coordinate() {
+    accepted(
+        r"@ nucleum
+@ publica
+functio grid_lane<magnitudo N, magnitudo M>(varia tensor<f32, [N, M]> grid) → vacuum {
+    itera ab 0‥N, ab 0‥M filum lane sit i, j { grid[[i, j]] ← 1.0 }
+}
+",
+    );
+}
+
+#[test]
+fn range_product_lane_rejects_a_missing_coordinate() {
+    rejected(
+        r"@ nucleum
+@ publica
+functio grid_lane<magnitudo N, magnitudo M>(varia tensor<f32, [N, M]> grid) → vacuum {
+    itera ab 0‥N, ab 0‥M filum lane sit i, j { grid[[i, 0]] ← 1.0 }
+}
+",
+        "write_not_own_coordinate",
+    );
+}
+
+#[test]
+fn thread_range_requires_literal_zero_origin_and_no_step() {
+    refused_with_issue(
+        r"@ nucleum
+@ publica
+functio bad_origin(varia tensor<f32, [4]> out) → vacuum {
+    itera ab 1‥4 filum lane sit i { out[[i]] ← 1.0 }
+}
+",
+        "itera_filum_range_requires_zero_origin",
+        "SEM008",
+    );
+    refused_with_issue(
+        r"@ nucleum
+@ publica
+functio bad_step(varia tensor<f32, [8]> out) → vacuum {
+    itera ab 0‥8 per 2 filum lane sit i { out[[i]] ← 1.0 }
+}
+",
+        "itera_filum_range_requires_zero_origin",
+        "SEM008",
+    );
+}
+
+#[test]
+fn implied_range_thread_lane_has_zero_origin() {
+    accepted(
+        r"@ nucleum
+@ publica
+functio implied(varia tensor<f32, [16]> out) → vacuum {
+    itera ante 16 filum lane sit i { out[[i]] ← 1.0 }
+}
+",
+    );
 }
 
 #[test]

@@ -1250,7 +1250,9 @@ impl Lowerer<'_> {
     ///
     /// A single clause lowers on the established paths: `ex` source series use
     /// the lockstep node, while a unary `ab` keeps the ordinary range node.
-    /// `ab` source joins are refused by name. A malformed multi-binder range
+    /// Comma-separated single-source clauses lower outermost-first as nested
+    /// `Itera` nodes; one optional lane identity is shared across that nest.
+    /// Lockstep joins remain refused by name. A malformed multi-binder range
     /// still reaches its existing arity checker, and an authored `cape` wraps
     /// the completed loop rather than its body on each iteration.
     ///
@@ -1274,18 +1276,12 @@ impl Lowerer<'_> {
             // A head with commas is a nest, not a product: recursively lower its
             // clauses from outermost to innermost while keeping each outer
             // binder scope open for inner sources and the final body.
-            if let Some(lane) = iter_stmt.filum.as_ref() {
-                self.error_with_args_at(
-                    vec![radix_diagnostics::DiagnosticArg::new(
-                        "issue",
-                        "itera_filum_requires_single_source",
-                    )],
-                    lane.span,
-                );
-                return HirStatementKind::Expr(error_expr(self, self.current_span));
-            }
+            let lane = iter_stmt
+                .filum
+                .as_ref()
+                .map(|ident| (self.next_def_id(), ident.name));
             let span = self.current_span;
-            let expr = self.lower_nested_itera_clause(iter_stmt, 0, span);
+            let expr = self.lower_nested_itera_clause(iter_stmt, 0, span, lane);
             let expr = self.with_optional_catch(iter_stmt.catch.as_ref(), expr);
             return HirStatementKind::Expr(expr);
         }
@@ -1404,14 +1400,17 @@ impl Lowerer<'_> {
     }
 
     /// Lower one clause of a comma-separated head, retaining its scope while
-    /// lowering the next clause. The leaf is the authored body; every preceding
-    /// clause receives the next loop as its body, so commas are ordinary nested
-    /// loops with the leftmost clause outermost.
+    /// lowering the next clause and threading the one shared lane identity.
+    /// The leaf is the authored body; every preceding clause receives the next
+    /// loop as its body, so the leftmost clause is outermost. The shared lane
+    /// binds only in the first clause's scope; lockstep and `IteraRange` nodes
+    /// still refuse it because they cannot carry per-loop lane metadata.
     fn lower_nested_itera_clause(
         &mut self,
         iter_stmt: &radix_syntax::IteraStmt,
         index: usize,
         span: Span,
+        lane: Option<(radix_hir::DefId, radix_lexer::Symbol)>,
     ) -> HirExpression {
         let clause = &iter_stmt.clauses[index];
         let Some(bindings) = iter_stmt.bindings.get(index) else {
@@ -1482,7 +1481,7 @@ impl Lowerer<'_> {
             if index + 1 == iter_stmt.clauses.len() {
                 lowerer.lower_ergo_body(&iter_stmt.body)
             } else {
-                let nested = lowerer.lower_nested_itera_clause(iter_stmt, index + 1, span);
+                let nested = lowerer.lower_nested_itera_clause(iter_stmt, index + 1, span, lane);
                 HirBlock::simple(
                     vec![HirStatement {
                         id: lowerer.next_hir_id(),
@@ -1532,6 +1531,11 @@ impl Lowerer<'_> {
                 span: binding_span,
             };
             self.push_scope();
+            if index == 0
+                && let Some((lane_def, lane_name)) = lane
+            {
+                self.bind_local(lane_name, lane_def);
+            }
             let coordinate_bindings = coordinates
                 .iter()
                 .map(|ident| {
@@ -1577,7 +1581,7 @@ impl Lowerer<'_> {
                 kind: HirExpressionKind::Itera {
                     mode,
                     coordinates: coordinate_bindings,
-                    filum: None,
+                    filum: lane,
                     binding,
                     binding_name,
                     binding_ty: None,
@@ -1591,6 +1595,16 @@ impl Lowerer<'_> {
         }
 
         if matches!(clause.mode, radix_syntax::IteraMode::Ab) {
+            if let Some(lane_ident) = iter_stmt.filum.as_ref().filter(|_| lane.is_some()) {
+                self.error_with_args_at(
+                    vec![radix_diagnostics::DiagnosticArg::new(
+                        "issue",
+                        "itera_filum_requires_single_source",
+                    )],
+                    lane_ident.span,
+                );
+                return error_expr(self, self.current_span);
+            }
             let Some(bindings) =
                 self.lower_itera_name_bindings(bindings, "itera_binder_pattern_unsupported")
             else {
@@ -1602,6 +1616,11 @@ impl Lowerer<'_> {
                 .map(|source| self.lower_expr(source))
                 .collect();
             self.push_scope();
+            if index == 0
+                && let Some((lane_def, lane_name)) = lane
+            {
+                self.bind_local(lane_name, lane_def);
+            }
             for (def_id, name) in &bindings {
                 self.bind_local(*name, *def_id);
             }

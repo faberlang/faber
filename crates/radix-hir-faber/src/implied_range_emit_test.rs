@@ -5,7 +5,7 @@ use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLiteral,
-    HirRangeKind, HirReductionOp,
+    HirRangeKind, HirReductionOp, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Span, Symbol, TokenKind};
 use radix_types::TypeTable;
@@ -16,6 +16,7 @@ impl KeywordSurface for EnglishSurface {
     fn keyword(&self, kind: TokenKind) -> &str {
         match kind {
             TokenKind::Itera => "for",
+            TokenKind::Apud => "at",
             TokenKind::Sit => "let",
             TokenKind::Varia => "mut",
             _ => "keyword",
@@ -30,6 +31,7 @@ impl KeywordSurface for EnglishSurface {
             "per" => "step",
             "sit" => "let",
             "varia" => "mut",
+            "filum" => "thread",
             other => other,
         }
     }
@@ -102,6 +104,133 @@ fn emit(inclusive: bool, implied: bool) -> String {
     let mut writer = CodeWriter::new();
     codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
     writer.finish()
+}
+
+fn threaded_loop_expr(
+    id: u32,
+    source: HirExpression,
+    coordinates: Vec<(DefId, Symbol)>,
+    binding_name: Symbol,
+    lane: DefId,
+    lane_name: Symbol,
+    body: HirBlock,
+) -> HirExpression {
+    HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Itera {
+            mode: HirIteraMode::Ab,
+            coordinates,
+            filum: Some((lane, lane_name)),
+            binding: DefId(id + 1),
+            binding_name,
+            binding_ty: None,
+            iter: Box::new(source),
+            body,
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    }
+}
+
+fn nested_threaded_loops(
+    inner_lane: DefId,
+    interner: &mut Interner,
+    with_coordinates: bool,
+) -> HirExpression {
+    let i = interner.intern("i");
+    let j = interner.intern("j");
+    let outer_lane_name = interner.intern("outer");
+    let inner_lane_name = interner.intern("inner");
+    let inner = threaded_loop_expr(
+        30,
+        range(40, false, DefId(1)),
+        if with_coordinates {
+            vec![(DefId(5), j)]
+        } else {
+            Vec::new()
+        },
+        j,
+        inner_lane,
+        inner_lane_name,
+        HirBlock::simple(Vec::new(), None, Span::default()),
+    );
+    let outer_body = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(31),
+            kind: HirStatementKind::Expr(inner),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    );
+    let outer = threaded_loop_expr(
+        20,
+        range(10, false, DefId(1)),
+        if with_coordinates {
+            vec![(DefId(4), i)]
+        } else {
+            Vec::new()
+        },
+        i,
+        DefId(3),
+        outer_lane_name,
+        outer_body,
+    );
+    outer
+}
+
+fn emit_nested_threaded_loops(inner_lane: DefId) -> String {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("n");
+    let expr = nested_threaded_loops(inner_lane, &mut interner, false);
+    let mut names = FxHashMap::default();
+    names.insert(DefId(1), n);
+    let codegen = FaberCodegen::new(&types, &interner);
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
+    writer.finish()
+}
+
+#[test]
+fn same_lane_range_nest_emits_one_comma_head() {
+    let emitted = emit_nested_threaded_loops(DefId(3));
+    assert!(
+        emitted.starts_with("for range 0 ‥ n, range 0 ‥ n thread outer let i, j {"),
+        "{emitted:?}"
+    );
+    assert_eq!(emitted.matches("for ").count(), 1, "{emitted:?}");
+    assert_eq!(emitted.matches("thread ").count(), 1, "{emitted:?}");
+}
+
+#[test]
+fn same_lane_coordinate_groups_emit_one_apud_list() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("n");
+    let expr = nested_threaded_loops(DefId(3), &mut interner, true);
+    let names = FxHashMap::from_iter([(DefId(1), n)]);
+    let codegen = FaberCodegen::new(&types, &interner);
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
+    let emitted = writer.finish();
+
+    assert!(
+        emitted.starts_with("for range 0 ‥ n, range 0 ‥ n at [i, j] thread outer let i, j {"),
+        "{emitted:?}"
+    );
+    assert_eq!(emitted.matches("for ").count(), 1, "{emitted:?}");
+    assert_eq!(emitted.matches("thread ").count(), 1, "{emitted:?}");
+}
+
+#[test]
+fn distinct_lane_ids_keep_hand_written_thread_loops_nested() {
+    let emitted = emit_nested_threaded_loops(DefId(4));
+    assert_eq!(emitted.matches("for ").count(), 2, "{emitted:?}");
+    assert!(emitted.contains("thread outer"), "{emitted:?}");
+    assert!(emitted.contains("thread inner"), "{emitted:?}");
+    assert!(!emitted.contains(", range"), "{emitted:?}");
 }
 
 #[test]

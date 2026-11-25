@@ -26,9 +26,8 @@ locale = "en"
 # Common mistakes:
 #   • using the lane name inside the body — it is not a runtime binding; the
 #     coordinates from `at` are the loop-visible values
-#   • combining `thread` with a lockstep clause (`from a and b`) or a
-#     comma-nested head (`range a‥b, range c‥d`) — the clause admits on the
-#     single-source loop only and declines on both multi-source forms
+#   • combining `thread` with a lockstep clause (`from a and b`) — lockstep
+#     series still refuse a lane clause
 #
 # See also: apud, itera, ex, filum, thread
 # =============================================================================
