@@ -161,6 +161,8 @@ versio = "เวอร์ชัน"
 imperia = "ชุดคำสั่ง"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "ลดรูป"
+cum = "พร้อม"
+siste = "ยุติ"
 pro = "ตาม"
 factum = "ผลคูณ"
 numeratio = "นับ"

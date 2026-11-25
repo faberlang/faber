@@ -177,6 +177,8 @@ maxima = "maxima"
 minima = "minima"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "reducta"
+cum = "cum"
+siste = "siste"
 pro = "pro"
 factum = "factum"
 numeratio = "numeratio"

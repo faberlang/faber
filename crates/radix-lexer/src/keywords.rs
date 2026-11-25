@@ -234,6 +234,12 @@ pub enum KeywordOwner {
     /// Direction word after `ordinata via` (`ascendens` / `descendens`).
     SortDirection,
 
+    /// `cum` clause introducer in a carried reduction expression.
+    CarriedReductionWith,
+
+    /// Statement-initial `siste` inside a carried reduction body.
+    CarriedReductionStop,
+
     /// Head of the ordered `scan` expression.
     ScanHead,
 
@@ -439,6 +445,8 @@ const REDUCTION_SCAN_GROUP: &[KeywordOwner] =
     &[KeywordOwner::ReductionGroup, KeywordOwner::ScanGroup];
 const SORT_HEAD: &[KeywordOwner] = &[KeywordOwner::SortHead];
 const SORT_DIRECTION: &[KeywordOwner] = &[KeywordOwner::SortDirection];
+const CARRIED_REDUCTION_WITH: &[KeywordOwner] = &[KeywordOwner::CarriedReductionWith];
+const CARRIED_REDUCTION_STOP: &[KeywordOwner] = &[KeywordOwner::CarriedReductionStop];
 const SCAN_HEAD: &[KeywordOwner] = &[KeywordOwner::ScanHead];
 const SCAN_TOTAL: &[KeywordOwner] = &[KeywordOwner::ScanTotal];
 const SCAN_TOTAL_MODE: &[KeywordOwner] = &[KeywordOwner::ScanTotalMode];
@@ -999,6 +1007,18 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "reducta",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_HEAD),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "cum",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CARRIED_REDUCTION_WITH),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "siste",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CARRIED_REDUCTION_STOP),
         category: KeywordKind::Misc,
     },
     KeywordSpec {
@@ -1864,6 +1884,8 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::ScanGroup
         | KeywordOwner::SortHead
         | KeywordOwner::SortDirection
+        | KeywordOwner::CarriedReductionWith
+        | KeywordOwner::CarriedReductionStop
         | KeywordOwner::ScanHead
         | KeywordOwner::ScanTotal
         | KeywordOwner::ScanTotalMode

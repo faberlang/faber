@@ -180,6 +180,8 @@ maxima = "max"
 minima = "min"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "reduce"
+cum = "with"
+siste = "stop"
 pro = "per"
 factum = "product"
 numeratio = "count"

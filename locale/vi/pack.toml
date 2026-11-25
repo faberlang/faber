@@ -161,6 +161,8 @@ versio = "phiên_bản"
 imperia = "các_lệnh"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "rút_gọn"
+cum = "cùng"
+siste = "ngừng"
 pro = "theo"
 factum = "tích"
 numeratio = "đếm"

@@ -196,6 +196,65 @@ impl Parser {
     pub(super) fn parse_itera_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Itera)?;
 
+        let (clauses, apud, de_mode) = self.parse_loop_clauses()?;
+        // Lane identity remains locale-aware; semantic lowering owns its meaning.
+        let thread = if matches!(
+            self.peek().kind,
+            TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("filum")
+        ) {
+            self.advance();
+            Some(self.parse_ident()?)
+        } else {
+            None
+        };
+
+        let (mutability, bindings) = self.parse_loop_binders(&clauses, de_mode)?;
+
+        for clause in &clauses {
+            for source in &clause.sources {
+                if matches!(source.kind, ExprKind::Sort(_) | ExprKind::Reducta(_)) {
+                    self.errors.push(
+                        ParseError::structured(ParseErrorKind::ExpressionInvalid, source.span)
+                            .with_arg("issue", "itera_source_sort_reduce_unbound"),
+                    );
+                }
+            }
+        }
+        // A written type followed by another name (`let f32 j`) parses the type
+        // as the binder and leaves the name where a body must start. Report the
+        // conversion form rather than the generic missing-block diagnostic.
+        if let Some(BindingPattern::Ident(type_ident)) =
+            bindings.last().and_then(|group| group.last())
+            && let TokenKind::Ident(name_sym) = self.peek().kind
+            && !self.check_keyword_ident(TokenKind::Ergo)
+        {
+            return Err(
+                ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
+                    .with_arg("block", "{ ... }")
+                    .with_arg("ergo", self.keyword_surface("ergo"))
+                    .with_arg("issue", "itera_binder_type_before_name")
+                    .with_arg("type", self.interner.resolve(type_ident.name).to_owned())
+                    .with_arg("binder", self.interner.resolve(name_sym).to_owned()),
+            );
+        }
+
+        let body = self.parse_ergo_body()?;
+        let catch = self.try_parse_cape_stmt()?;
+        Ok(StmtKind::Itera(IteraStmt {
+            clauses,
+            bindings,
+            apud,
+            filum: thread,
+            mutability,
+            body,
+            catch,
+        }))
+    }
+
+    /// Parse the loop's comma-separated source clauses and optional coordinate clause.
+    fn parse_loop_clauses(
+        &mut self,
+    ) -> Result<(Vec<IteraClause>, Vec<Vec<Ident>>, bool), ParseError> {
         let mut clauses = Vec::new();
         let de_mode = self.check_keyword_ident(TokenKind::De);
         if de_mode {
@@ -284,17 +343,15 @@ impl Parser {
             groups[0] = apud_flat;
             groups
         };
-        // Lane identity remains locale-aware; semantic lowering owns its meaning.
-        let thread = if matches!(
-            self.peek().kind,
-            TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("filum")
-        ) {
-            self.advance();
-            Some(self.parse_ident()?)
-        } else {
-            None
-        };
+        Ok((clauses, apud, de_mode))
+    }
 
+    /// Parse the binder series after the optional `filum` marker.
+    fn parse_loop_binders(
+        &mut self,
+        clauses: &[IteraClause],
+        de_mode: bool,
+    ) -> Result<(AstMutability, Vec<Vec<BindingPattern>>), ParseError> {
         let mutability_span = self.current_span();
         let has_mutability_word = matches!(
             self.peek().kind,
@@ -305,9 +362,6 @@ impl Parser {
             || self.check_keyword_ident(TokenKind::De));
         let no_binder = self.check(&TokenKind::LBrace) || self.check_keyword_ident(TokenKind::Ergo);
         let (mutability, bindings) = if no_binder {
-            // A binderless head is a discard for each source. Reusing the name-hole
-            // representation keeps all existing lowering paths and preserves clause
-            // and lockstep arity without introducing visible bindings.
             let bindings = clauses
                 .iter()
                 .map(|clause| {
@@ -325,9 +379,6 @@ impl Parser {
             } else {
                 AstMutability::Immutable
             };
-            // English spells the mutable form as `let mut`; consume the second
-            // particle only on this itera head so other binder constructs retain
-            // their established grammar.
             let mutability = if matches!(mutability, AstMutability::Immutable)
                 && self.keyword_surface("sit") != "sit"
                 && self.eat_keyword_ident(TokenKind::Varia)
@@ -369,46 +420,7 @@ impl Parser {
                 &self.keyword_surface("varia"),
             ));
         }
-
-        for clause in &clauses {
-            for source in &clause.sources {
-                if matches!(source.kind, ExprKind::Sort(_) | ExprKind::Reducta(_)) {
-                    self.errors.push(
-                        ParseError::structured(ParseErrorKind::ExpressionInvalid, source.span)
-                            .with_arg("issue", "itera_source_sort_reduce_unbound"),
-                    );
-                }
-            }
-        }
-        // A written type followed by another name (`let f32 j`) parses the type
-        // as the binder and leaves the name where a body must start. Report the
-        // conversion form rather than the generic missing-block diagnostic.
-        if let Some(BindingPattern::Ident(type_ident)) =
-            bindings.last().and_then(|group| group.last())
-            && let TokenKind::Ident(name_sym) = self.peek().kind
-            && !self.check_keyword_ident(TokenKind::Ergo)
-        {
-            return Err(
-                ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
-                    .with_arg("block", "{ ... }")
-                    .with_arg("ergo", self.keyword_surface("ergo"))
-                    .with_arg("issue", "itera_binder_type_before_name")
-                    .with_arg("type", self.interner.resolve(type_ident.name).to_owned())
-                    .with_arg("binder", self.interner.resolve(name_sym).to_owned()),
-            );
-        }
-
-        let body = self.parse_ergo_body()?;
-        let catch = self.try_parse_cape_stmt()?;
-        Ok(StmtKind::Itera(IteraStmt {
-            clauses,
-            bindings,
-            apud,
-            filum: thread,
-            mutability,
-            body,
-            catch,
-        }))
+        Ok((mutability, bindings))
     }
 
     /// In itera heads a top-level `_` is not a binder: the head may omit the

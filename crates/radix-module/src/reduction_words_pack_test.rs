@@ -84,8 +84,30 @@ fn locale_pack_completeness_reduction_op_words_are_pairwise_distinct() {
 #[test]
 fn locale_pack_completeness_reduction_words_are_identity_in_la() {
     let pack = owned_installed_pack("la");
-    for &key in OP_KEYS.iter().chain(["reducta", "pro"].iter()) {
+    for &key in OP_KEYS
+        .iter()
+        .chain(["reducta", "pro", "cum", "siste"].iter())
+    {
         assert_eq!(keyword(&pack, "la", key), key, "la `{key}` must be its own spelling");
+    }
+}
+
+#[test]
+fn locale_pack_completeness_carried_reduction_words_match_the_reviewed_surfaces() {
+    let surfaces = [
+        ("ar", "مع", "توقف"),
+        ("en", "with", "stop"),
+        ("hi", "साथ", "रुकें"),
+        ("la", "cum", "siste"),
+        ("th-TH", "พร้อม", "ยุติ"),
+        ("vi", "cùng", "ngừng"),
+        ("zh-Hans", "携带", "停止"),
+        ("zh-Hant", "攜帶", "停止"),
+    ];
+    for (locale, with_word, stop_word) in surfaces {
+        let pack = owned_installed_pack(locale);
+        assert_eq!(keyword(&pack, locale, "cum"), with_word, "{locale} cum");
+        assert_eq!(keyword(&pack, locale, "siste"), stop_word, "{locale} siste");
     }
 }
 
@@ -93,7 +115,7 @@ fn locale_pack_completeness_reduction_words_are_identity_in_la() {
 fn locale_pack_completeness_reduction_head_and_group_rows_exist_in_every_pack() {
     for &locale in INSTALLED_LOCALES {
         let pack = owned_installed_pack(locale);
-        for key in ["reducta", "pro"] {
+        for key in ["reducta", "pro", "cum", "siste"] {
             keyword(&pack, locale, key);
         }
     }

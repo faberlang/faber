@@ -161,6 +161,8 @@ versio = "版本"
 imperia = "命令集"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "归约"
+cum = "携带"
+siste = "停止"
 pro = "按"
 factum = "求积"
 numeratio = "计数"

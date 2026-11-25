@@ -459,7 +459,6 @@ Names use stable Latin registry keys when describing a language identity (for
 example `functio`, which en spells `fn`); render spellings through the active
 locale pack.
 
-- Never invent keywords, modifiers, or annotations because they sound Latin enough. `cum` is not a keyword in any pack (it checks as an identifier); it is a repo convention never to introduce it as a Latin particle.
 - Never blend locale surfaces in one file; never classify a spelling as old/new syntax before resolving locale.
 - Type-first syntax `T name`; never `name: T`.
 - Glyph law: arrows mean runtime effects — `←` runtime assign, `↢` await-directed binding (awaits a `promise` then assigns: `let T x ↢ future`; a declaration initializer only, never an expression operator), `↤` convert-assign, `↦` conversion, `→` return type / function type only, `⇥` error channel. `=` and `:` mean compile-time facts: `=` sets a compile-time-known value (field defaults, `type` aliases, enum members, annotations, module constants); `:` labels (e.g. `ratio` type arguments). `=` is legal but never a runtime assignment.

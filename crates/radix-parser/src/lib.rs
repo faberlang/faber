@@ -2263,6 +2263,10 @@ mod sum_disambiguation_test;
 mod reducta_test;
 
 #[cfg(test)]
+#[path = "carried_reducta_test.rs"]
+mod carried_reducta_test;
+
+#[cfg(test)]
 #[path = "return_thread_test.rs"]
 mod return_thread_test;
 #[cfg(test)]

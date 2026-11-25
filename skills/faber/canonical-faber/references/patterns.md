@@ -36,7 +36,6 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | ---- | ---- | ---- |
 | type-first-decl | canon-violation | declarations are type-first `T name`, never `name: T` |
 | nullable-union | canon-violation | nullability is `T ∪ none`, never an invented suffix |
-| banned-cum | canon-violation | `cum` is a banned keyword |
 | flat-norma-imports | canon-violation | `norma:*` imports are flat; `norma:hal/*` is retired |
 | legacy-annotations | canon-violation | posture annotations `@ future` / `@ cursor` (la `@ futura` / `@ cursor`) are rejected with `PARSE010 future_annotation_retired` / `cursor_annotation_retired`; write `async` / `generator` after the parameters |
 | externa-subsidia-library-source | canon-violation | `@ externa` / `@ subsidia` are rejected (SEM018); library source uses native Faber, `ad` templates, or explicit `panic` deferral |
@@ -141,11 +140,6 @@ fn divide(int a, int b) → int ∪ none {
 }
 ```
 
-## banned-cum
-
-**Any use of the `cum` keyword is a violation.**
-
-canon-violation · Evidence: `cum` is never introduced as a keyword. No pair — the rule is absence. `cum` is in no live locale pack, so the compiler reads it as an ordinary identifier (`SEM001 unknown_identifier` at a `cum x { }` use); any hit is stale grammar.
 
 ## flat-norma-imports
 

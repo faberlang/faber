@@ -161,6 +161,8 @@ versio = "إصدار"
 imperia = "أوامر"
 # Reduction expression surface (`reducta via Op ex source`).
 reducta = "اختزل"
+cum = "مع"
+siste = "توقف"
 pro = "حسب"
 factum = "حاصل_الضرب"
 numeratio = "العدّ"
