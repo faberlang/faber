@@ -2224,6 +2224,10 @@ impl FunctionLower<'_, '_> {
                         MirMathFunction::Asinh => 13,
                         MirMathFunction::Acosh => 14,
                         MirMathFunction::Atanh => 15,
+                        MirMathFunction::Exp2 => 16,
+                        MirMathFunction::Log2 => 17,
+                        MirMathFunction::Expm1 => 18,
+                        MirMathFunction::Log1p => 19,
                         _ => 5,
                     };
                     let code = self.builder.ins().iconst(types::I32, code);
@@ -3471,6 +3475,10 @@ impl FunctionLower<'_, '_> {
                 MirMathFunction::Asinh => 15,
                 MirMathFunction::Acosh => 16,
                 MirMathFunction::Atanh => 17,
+                MirMathFunction::Exp2 => 18,
+                MirMathFunction::Log2 => 19,
+                MirMathFunction::Expm1 => 20,
+                MirMathFunction::Log1p => 21,
             },
             MirCollectionOp::TensorRelu => 100,
             MirCollectionOp::TensorGelu => 101,

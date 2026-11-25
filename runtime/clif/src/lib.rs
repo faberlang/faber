@@ -3336,7 +3336,8 @@ pub unsafe extern "C" fn __faber_clif_v1_set_subset(
 
 /// Scalar math the instruction set lacks: 0 exp, 1 ln, 2 log10, 3 sin,
 /// 4 cos, 5 tan, 6 cbrt, 7 asin, 8 acos, 9 atan, 10 sinh, 11 cosh, 12 tanh,
-/// 13 asinh, 14 acosh, 15 atanh (the same libm calls the runner makes).
+/// 13 asinh, 14 acosh, 15 atanh, 16 exp2, 17 log2, 18 expm1, 19 log1p
+/// (the same libm calls the runner makes).
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_math_f64(_arena: *const Arena, op: i32, value: f64) -> f64 {
     match op {
@@ -3355,6 +3356,10 @@ pub extern "C" fn __faber_clif_v1_math_f64(_arena: *const Arena, op: i32, value:
         13 => value.asinh(),
         14 => value.acosh(),
         15 => value.atanh(),
+        16 => value.exp2(),
+        17 => value.log2(),
+        18 => value.exp_m1(),
+        19 => value.ln_1p(),
         _ => value.tan(),
     }
 }

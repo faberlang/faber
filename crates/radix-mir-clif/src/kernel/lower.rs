@@ -170,6 +170,10 @@ struct LibmRefs {
     asinh: cranelift_codegen::ir::FuncRef,
     acosh: cranelift_codegen::ir::FuncRef,
     atanh: cranelift_codegen::ir::FuncRef,
+    exp2: cranelift_codegen::ir::FuncRef,
+    log2: cranelift_codegen::ir::FuncRef,
+    expm1: cranelift_codegen::ir::FuncRef,
+    log1p: cranelift_codegen::ir::FuncRef,
     fmod: cranelift_codegen::ir::FuncRef,
     atan2: cranelift_codegen::ir::FuncRef,
 }
@@ -237,6 +241,10 @@ fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         fn asinh(value: f64) -> f64;
         fn acosh(value: f64) -> f64;
         fn atanh(value: f64) -> f64;
+        fn exp2(value: f64) -> f64;
+        fn log2(value: f64) -> f64;
+        fn expm1(value: f64) -> f64;
+        fn log1p(value: f64) -> f64;
         fn fmod(left: f64, right: f64) -> f64;
         fn atan2(y: f64, x: f64) -> f64;
     }
@@ -257,6 +265,10 @@ fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         ("asinh", asinh as *const u8),
         ("acosh", acosh as *const u8),
         ("atanh", atanh as *const u8),
+        ("exp2", exp2 as *const u8),
+        ("log2", log2 as *const u8),
+        ("expm1", expm1 as *const u8),
+        ("log1p", log1p as *const u8),
         ("fmod", fmod as *const u8),
         ("atan2", atan2 as *const u8),
     ]
@@ -297,6 +309,10 @@ fn declare_libm(
         asinh: import("asinh", &unary)?,
         acosh: import("acosh", &unary)?,
         atanh: import("atanh", &unary)?,
+        exp2: import("exp2", &unary)?,
+        log2: import("log2", &unary)?,
+        expm1: import("expm1", &unary)?,
+        log1p: import("log1p", &unary)?,
         fmod: import("fmod", &binary)?,
         atan2: import("atan2", &binary)?,
     })
@@ -2557,6 +2573,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                             MirMathFunction::Asinh => self.libm_unary(self.libm.asinh, wide),
                             MirMathFunction::Acosh => self.libm_unary(self.libm.acosh, wide),
                             MirMathFunction::Atanh => self.libm_unary(self.libm.atanh, wide),
+                            MirMathFunction::Exp2 => self.libm_unary(self.libm.exp2, wide),
+                            MirMathFunction::Log2 => self.libm_unary(self.libm.log2, wide),
+                            MirMathFunction::Expm1 => self.libm_unary(self.libm.expm1, wide),
+                            MirMathFunction::Log1p => self.libm_unary(self.libm.log1p, wide),
                         };
                         self.round_to_place(computed, destination)?
                     }

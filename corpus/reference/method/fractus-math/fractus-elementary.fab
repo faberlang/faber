@@ -1,0 +1,95 @@
++++ toml
+term = "fractus-elementary"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "Elementary exponential and logarithm methods on a scalar float: exp2, log2, expm1, log1p."
+syntax = "x.exp2() | x.log2() | x.expm1() | x.log1p()"
+related = ["fractus-math", "fractus-trig", "fractus-atan2", "tensor", "fractus"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# fractus-elementary — exp2, log2, expm1, log1p on a scalar float
+# =============================================================================
+#
+# What this teaches:
+#   • The elementary exponential/logarithm pair beside exp and ln:
+#     `exp2` is 2^x, `log2` its inverse, and `expm1`/`log1p` are the
+#     small-operand accurate forms of `e^x - 1` and `ln(1 + x)`
+#   • IEEE results: `log2(0)` is -infinity, `log2(x < 0)` is NaN,
+#     `log1p(-1)` is -infinity, `log1p(x < -1)` is NaN, overflow is infinity
+#   • `expm1(1.0e-20)` and `log1p(1.0e-20)` keep their tiny results, which
+#     the naive compositions `exp(x) - 1` and `ln(1 + x)` round to zero
+#
+# Common mistakes:
+#   • hand-writing `2.0.pow(x)` or `ln(1 + x)` — the methods exist and are
+#     computed by the host libm on every target
+#   • expecting `log1p(-1)` to fail — it is -infinity, as in IEEE
+#
+# See also: fractus-math, fractus-trig, fractus-atan2, tensor, fractus
+# =============================================================================
+
+# WHY: each target computes these with its host math library, and those agree
+# to the last bit or so, not always exactly. The checks compare against
+# reference values at a relative 1e-12, tight enough to catch a wrong function
+# or a weak composition, and print the verdict; the IEEE edge cases print raw.
+
+fn close(string name, f64 actual, f64 expected) → string {
+    let f64 scale ← expected.abs().maximum(1.0e-300)
+
+    if (actual - expected).abs() / scale ≤ 1.0e-12 then return "§ ok"(name)
+
+    return name + " off"
+}
+
+main {
+    let f64 half ← 0.5
+    let f64 three ← 3.0
+    let f64 quarter ← -0.25
+    let f64 tiny ← 1.0e-20
+    print close("exp2", half.exp2(), 1.4142135623730951)
+    print close("exp2", three.exp2(), 8.0)
+    print close("exp2", quarter.exp2(), 0.8408964152537145)
+    print close("log2", half.log2(), -1.0)
+    print close("log2", three.log2(), 1.584962500721156)
+    print close("log2", 1024.0.log2(), 10.0)
+    print close("expm1", tiny.expm1(), 1.0e-20)
+    print close("expm1", half.expm1(), 0.6487212707001282)
+    print close("expm1", quarter.expm1(), -0.22119921692859512)
+    print close("log1p", tiny.log1p(), 1.0e-20)
+    print close("log1p", half.log1p(), 0.4054651081081644)
+    print close("log1p", quarter.log1p(), -0.2876820724517809)
+
+    let f64 zero ← 0.0
+    let f64 below ← -1.0
+    let f64 past ← -2.0
+    let f64 big ← 100000.0
+    print zero.log2()
+    print past.log2()
+    print big.exp2()
+    print below.log1p()
+    print past.log1p()
+    print big.expm1()
+}
+
++++ text stdout
+exp2 ok
+exp2 ok
+exp2 ok
+log2 ok
+log2 ok
+log2 ok
+expm1 ok
+expm1 ok
+expm1 ok
+log1p ok
+log1p ok
+log1p ok
+-inf
+NaN
+inf
+-inf
+NaN
+inf

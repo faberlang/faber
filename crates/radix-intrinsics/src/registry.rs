@@ -1008,6 +1008,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Fractus, "asinh", 0, &[], SameAsReceiver, scalar_math Asinh),
     intrinsic!(Fractus, "acosh", 0, &[], SameAsReceiver, scalar_math Acosh),
     intrinsic!(Fractus, "atanh", 0, &[], SameAsReceiver, scalar_math Atanh),
+    intrinsic!(Fractus, "exp2", 0, &[], SameAsReceiver, scalar_math Exp2),
+    intrinsic!(Fractus, "log2", 0, &[], SameAsReceiver, scalar_math Log2),
+    intrinsic!(Fractus, "expm1", 0, &[], SameAsReceiver, scalar_math Expm1),
+    intrinsic!(Fractus, "log1p", 0, &[], SameAsReceiver, scalar_math Log1p),
     // The logistic activation composes existing scalar ops, like SiLU on tensors: its
     // special MIR expansion is why CodegenOnly is not a support verdict.
     intrinsic!(Fractus, "sigmoid", 0, &[], SameAsReceiver, CodegenOnly),
@@ -1251,6 +1255,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "asinh", 0, &[], SameAsReceiver, math Asinh),
     intrinsic!(Tensor, "acosh", 0, &[], SameAsReceiver, math Acosh),
     intrinsic!(Tensor, "atanh", 0, &[], SameAsReceiver, math Atanh),
+    intrinsic!(Tensor, "exp2", 0, &[], SameAsReceiver, math Exp2),
+    intrinsic!(Tensor, "log2", 0, &[], SameAsReceiver, math Log2),
+    intrinsic!(Tensor, "expm1", 0, &[], SameAsReceiver, math Expm1),
+    intrinsic!(Tensor, "log1p", 0, &[], SameAsReceiver, math Log1p),
     intrinsic!(
         Tensor,
         "activatio_relu",
@@ -1532,6 +1540,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Matrix, "asinh", 0, &[], SameAsReceiver, register_math Asinh),
     intrinsic!(Matrix, "acosh", 0, &[], SameAsReceiver, register_math Acosh),
     intrinsic!(Matrix, "atanh", 0, &[], SameAsReceiver, register_math Atanh),
+    intrinsic!(Matrix, "exp2", 0, &[], SameAsReceiver, register_math Exp2),
+    intrinsic!(Matrix, "log2", 0, &[], SameAsReceiver, register_math Log2),
+    intrinsic!(Matrix, "expm1", 0, &[], SameAsReceiver, register_math Expm1),
+    intrinsic!(Matrix, "log1p", 0, &[], SameAsReceiver, register_math Log1p),
     // vector
     intrinsic!(
         Vector,
@@ -1633,6 +1645,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Vector, "asinh", 0, &[], SameAsReceiver, register_math Asinh),
     intrinsic!(Vector, "acosh", 0, &[], SameAsReceiver, register_math Acosh),
     intrinsic!(Vector, "atanh", 0, &[], SameAsReceiver, register_math Atanh),
+    intrinsic!(Vector, "exp2", 0, &[], SameAsReceiver, register_math Exp2),
+    intrinsic!(Vector, "log2", 0, &[], SameAsReceiver, register_math Log2),
+    intrinsic!(Vector, "expm1", 0, &[], SameAsReceiver, register_math Expm1),
+    intrinsic!(Vector, "log1p", 0, &[], SameAsReceiver, register_math Log1p),
     // intervallum
     intrinsic!(Intervallum, "coercere", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, collection IntervalClamp),
     intrinsic!(Intervallum, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection IntervalContains),

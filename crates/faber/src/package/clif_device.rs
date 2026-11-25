@@ -3520,7 +3520,7 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
                     (102, Value::Float(value)) => Value::Float(value),
                     (102, Value::Int(value)) => Value::Float(value as f64),
                     (102, Value::UInt(value)) => Value::Float(value as f64),
-                    (op @ 1..=17, Value::Float(value)) => {
+                    (op @ 1..=21, Value::Float(value)) => {
                         let result = match op {
                             1 => value.sqrt(),
                             2 => value.cbrt(),
@@ -3538,7 +3538,11 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
                             14 => value.tanh(),
                             15 => value.asinh(),
                             16 => value.acosh(),
-                            _ => value.atanh(),
+                            17 => value.atanh(),
+                            18 => value.exp2(),
+                            19 => value.log2(),
+                            20 => value.exp_m1(),
+                            _ => value.ln_1p(),
                         };
                         Value::Float(result)
                     }

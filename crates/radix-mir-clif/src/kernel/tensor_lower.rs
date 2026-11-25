@@ -393,6 +393,10 @@ impl KernelLowerer<'_, '_> {
             MirMathFunction::Asinh => libm.asinh,
             MirMathFunction::Acosh => libm.acosh,
             MirMathFunction::Atanh => libm.atanh,
+            MirMathFunction::Exp2 => libm.exp2,
+            MirMathFunction::Log2 => libm.log2,
+            MirMathFunction::Expm1 => libm.expm1,
+            MirMathFunction::Log1p => libm.log1p,
         };
         self.libm_unary(routine, value)
     }

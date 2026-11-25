@@ -292,6 +292,10 @@ abi_string_family! {
         SYMBOL_SCALAR_MATH_ASINH = "__faber_rt_v1_scalar_math_asinh",
         SYMBOL_SCALAR_MATH_ACOSH = "__faber_rt_v1_scalar_math_acosh",
         SYMBOL_SCALAR_MATH_ATANH = "__faber_rt_v1_scalar_math_atanh",
+        SYMBOL_SCALAR_MATH_EXP2 = "__faber_rt_v1_scalar_math_exp2",
+        SYMBOL_SCALAR_MATH_EXPM1 = "__faber_rt_v1_scalar_math_expm1",
+        SYMBOL_SCALAR_MATH_LOG1P = "__faber_rt_v1_scalar_math_log1p",
+        SYMBOL_SCALAR_MATH_LOG2 = "__faber_rt_v1_scalar_math_log2",
         SYMBOL_SCALAR_ATAN2 = "__faber_rt_v1_scalar_atan2",
         SYMBOL_ASCII_TRUTHY = "__faber_rt_v1_ascii_truthy",
         // Opaque `inf` handles own unbounded Magnus values. Arithmetic rows never narrow to an

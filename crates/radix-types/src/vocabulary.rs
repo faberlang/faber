@@ -811,6 +811,18 @@ pub enum MirMathFunction {
     Acosh,
     /// `atanh`: inverse hyperbolic tangent. `|x| = 1` is ±infinity and `|x| > 1` is NaN.
     Atanh,
+    /// `exp2`: `2^x`. Overflow is infinity; `exp2(-inf)` is `0`.
+    /// Appended to preserve the postcard discriminants of preceding
+    /// `MirMathFunction` variants in FMIR artifacts.
+    Exp2,
+    /// `log2`: base-2 logarithm. `log2(0)` is `-inf` and `log2(x < 0)` is NaN.
+    Log2,
+    /// `expm1`: `e^x - 1` computed as the libm `expm1`, exact near zero;
+    /// `expm1(-inf)` is `-1` and overflow is infinity.
+    Expm1,
+    /// `log1p`: `ln(1 + x)` computed as the libm `log1p`, exact near zero;
+    /// `log1p(-1)` is `-inf` and `log1p(x < -1)` is NaN.
+    Log1p,
 }
 
 impl MirMathFunction {
@@ -819,7 +831,7 @@ impl MirMathFunction {
     /// [`Self::from_latin_name`] searches this list. Keep it exhaustive with the enum;
     /// `radix-intrinsics/src/tensor_math_test.rs` checks it against the separately declared
     /// catalog rows, rather than generating those rows here.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 22] = [
         Self::Abs,
         Self::Sqrt,
         Self::Cbrt,
@@ -838,6 +850,10 @@ impl MirMathFunction {
         Self::Asinh,
         Self::Acosh,
         Self::Atanh,
+        Self::Exp2,
+        Self::Log2,
+        Self::Expm1,
+        Self::Log1p,
     ];
 
     /// Lowercase diagnostic/runtime label, not the canonical catalog key.
@@ -865,6 +881,10 @@ impl MirMathFunction {
             Self::Asinh => "asinh",
             Self::Acosh => "acosh",
             Self::Atanh => "atanh",
+            Self::Exp2 => "exp2",
+            Self::Log2 => "log2",
+            Self::Expm1 => "expm1",
+            Self::Log1p => "log1p",
         }
     }
 
@@ -892,6 +912,10 @@ impl MirMathFunction {
             Self::Asinh => "asinh",
             Self::Acosh => "acosh",
             Self::Atanh => "atanh",
+            Self::Exp2 => "exp2",
+            Self::Log2 => "log2",
+            Self::Expm1 => "expm1",
+            Self::Log1p => "log1p",
         }
     }
 
@@ -911,7 +935,7 @@ impl MirMathFunction {
     /// This is deliberately [`Self::ALL`] minus `Abs`: scalar absolute value uses the
     /// shared numeric [`MirCollectionOp::Absolute`] operation. The list describes admitted
     /// catalog rows, not a restriction enforced by constructing an enum payload.
-    pub const SCALAR: [Self; 17] = [
+    pub const SCALAR: [Self; 21] = [
         Self::Sqrt,
         Self::Cbrt,
         Self::Exp,
@@ -929,6 +953,10 @@ impl MirMathFunction {
         Self::Asinh,
         Self::Acosh,
         Self::Atanh,
+        Self::Exp2,
+        Self::Log2,
+        Self::Expm1,
+        Self::Log1p,
     ];
 
     /// Whether this function requires floating-point elements rather than also accepting
