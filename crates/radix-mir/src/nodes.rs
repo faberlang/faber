@@ -604,9 +604,9 @@ pub struct MirTemp {
 /// Explicit shader-I/O role for a MIR local.
 ///
 /// Carried on stage-entry locals so emitters do not infer input/output from
-/// mutability or name spelling.  Stage-input locals are read-only (vertex
-/// attributes, fragment varyings); stage-output locals are writable (vertex
-/// varying outputs, `out_position`, fragment `out_color`).
+/// mutability or name spelling. Stage-input locals are read-only (vertex
+/// attributes or fragment varyings); stage-output locals are writable (vertex
+/// varying/builtin outputs or fragment color).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MirShaderIoRole {
     /// Read-only stage input: vertex attribute or fragment varying.
