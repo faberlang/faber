@@ -1123,8 +1123,20 @@ pub(crate) struct DeviceEntryMetadata {
 pub(crate) struct FaberMetadata {
     /// Cargo package version of the binary constructing the artifact.
     pub(crate) version: String,
-    /// Optional source revision; current constructors leave this `None` (serialized as null).
+    /// Optional source revision; populated from `FABER_BUILD_COMMIT` when available.
     pub(crate) commit: Option<String>,
+}
+
+/// Normalize an optional build-commit string, mapping empty/whitespace values to `None`.
+pub(crate) fn build_commit_from(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+/// Return the source commit embedded at build time via `FABER_BUILD_COMMIT`, if non-empty.
+pub(crate) fn build_commit() -> Option<String> {
+    build_commit_from(option_env!("FABER_BUILD_COMMIT"))
 }
 
 /// Human-readable package identity; paths are labels, not portable persistent IDs.
@@ -1276,7 +1288,7 @@ impl RunStatsArtifact {
             generated_at,
             faber: FaberMetadata {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
-                commit: None,
+                commit: build_commit(),
             },
             package,
             route: ROUTE.to_owned(),

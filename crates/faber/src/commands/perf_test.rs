@@ -1230,3 +1230,18 @@ fn not_attempted_row_names_the_declared_host_and_cause() {
     assert_eq!(row["cause"], "git tree is dirty");
     assert_eq!(row["scenario"], "01-elementwise");
 }
+
+#[test]
+fn resolve_commit_falls_back_to_embedded_commit_outside_git_checkout() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    assert_eq!(
+        super::resolve_commit_with(temp.path(), Some("abc1234")),
+        "abc1234"
+    );
+    assert_eq!(
+        super::resolve_commit_with(temp.path(), Some("  abc1234 \n")),
+        "abc1234"
+    );
+    assert_eq!(super::resolve_commit_with(temp.path(), Some("")), "unknown");
+    assert_eq!(super::resolve_commit_with(temp.path(), None), "unknown");
+}

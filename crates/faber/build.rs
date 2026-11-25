@@ -47,6 +47,54 @@ fn main() {
     embed_reference(&manifest_dir.join("../../corpus/reference"), &out_dir);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
+    emit_build_commit(&manifest_dir.join("../.."));
+}
+
+/// Embed the source commit in `FABER_BUILD_COMMIT` for binaries run outside a git checkout.
+fn emit_build_commit(repo_root: &Path) {
+    println!("cargo:rerun-if-env-changed=FABER_BUILD_COMMIT");
+    let from_env = env::var("FABER_BUILD_COMMIT")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let commit = from_env.unwrap_or_else(|| resolve_git_commit(repo_root));
+    println!("cargo:rustc-env=FABER_BUILD_COMMIT={commit}");
+}
+
+fn resolve_git_commit(repo_root: &Path) -> String {
+    if let Ok(head_out) = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["rev-parse", "--git-path", "HEAD"])
+        .output()
+        && head_out.status.success()
+    {
+        let raw_head = String::from_utf8_lossy(&head_out.stdout).trim().to_owned();
+        if !raw_head.is_empty() {
+            let head_path = Path::new(&raw_head);
+            let resolved = if head_path.is_absolute() {
+                head_path.to_path_buf()
+            } else {
+                repo_root.join(head_path)
+            };
+            if resolved.exists() {
+                println!("cargo:rerun-if-changed={}", resolved.display());
+            }
+        }
+    }
+
+    let Ok(output) = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+    else {
+        return String::new();
+    };
+    if !output.status.success() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
 fn ambient_env() -> build_env::AmbientEnv {

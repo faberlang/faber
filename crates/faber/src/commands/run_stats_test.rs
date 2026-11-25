@@ -627,6 +627,36 @@ fn success_stats_frames_output_and_writes_equivalent_dual_sink_artifact() {
 }
 
 #[test]
+fn build_commit_maps_empty_to_none_and_populates_artifact_metadata() {
+    assert_eq!(run_stats::build_commit_from(None), None);
+    assert_eq!(run_stats::build_commit_from(Some("")), None);
+    assert_eq!(run_stats::build_commit_from(Some("   \n")), None);
+    assert_eq!(
+        run_stats::build_commit_from(Some("deadbeef")),
+        Some("deadbeef".to_owned())
+    );
+    assert_eq!(
+        run_stats::build_commit_from(Some("  deadbeef \n")),
+        Some("deadbeef".to_owned())
+    );
+
+    let artifact = RunStatsArtifact::with_generated_at(
+        PackageMetadata {
+            name: "fixture".to_owned(),
+            entry: "src/main.fab".to_owned(),
+        },
+        RunnerStats::default(),
+        1,
+        0,
+        "2026-08-28T23:00:00Z".to_owned(),
+    );
+    assert_eq!(artifact.faber.commit, run_stats::build_commit());
+    if let Some(embedded) = option_env!("FABER_BUILD_COMMIT").filter(|v| !v.trim().is_empty()) {
+        assert_eq!(artifact.faber.commit.as_deref(), Some(embedded.trim()));
+    }
+}
+
+#[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn runtime_error_emits_stats_before_cli_failure_for_both_sinks() {
     let (_dir, package) = write_package(

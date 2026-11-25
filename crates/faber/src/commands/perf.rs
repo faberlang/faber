@@ -474,7 +474,7 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
             directory.display()
         ));
     }
-    let commit = git_value(&root, &["rev-parse", "HEAD"]).unwrap_or_else(|_| "unknown".to_owned());
+    let commit = resolve_commit(&root);
     let git_dirty = git_value(&root, &["status", "--porcelain"])
         .map(|status| !status.is_empty())
         .unwrap_or(false);
@@ -1751,6 +1751,24 @@ fn json_row<'a>(result: &'a ScenarioResult, device: &'a str) -> JsonRow<'a> {
     }
 }
 
+fn resolve_commit(root: &Path) -> String {
+    resolve_commit_with(root, super::run_stats::build_commit().as_deref())
+}
+
+pub(super) fn resolve_commit_with(root: &Path, embedded: Option<&str>) -> String {
+    git_value(root, &["rev-parse", "HEAD"])
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            embedded
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
 fn git_value(root: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .args(args)
@@ -1911,7 +1929,7 @@ fn run_corpus_perf(args: &PerfArgs, input: &Path, root: &Path) -> Result<(), Str
             ));
         }
     }
-    let commit = git_value(root, &["rev-parse", "HEAD"]).unwrap_or_else(|_| "unknown".to_owned());
+    let commit = resolve_commit(root);
     let dirty = git_value(root, &["status", "--porcelain"])
         .map(|s| !s.is_empty())
         .unwrap_or(false);
