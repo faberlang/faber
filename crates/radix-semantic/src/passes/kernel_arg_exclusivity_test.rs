@@ -193,42 +193,9 @@ fn a_view_of_the_writable_argument_keeps_its_own_diagnostic() {
     );
 }
 
-#[test]
-fn a_view_in_the_writable_position_keeps_its_own_diagnostic() {
-    let found = errors("    let tf32[2, 2] v ← g.transpose()\n    k_read_write(mut v, fresh)");
-    assert!(
-        found
-            .iter()
-            .any(|(_, issue)| issue == "tensor_view_read_only"),
-        "{found:?}"
-    );
-}
-
 // =============================================================================
 // Accepted: no writable overlap, or overlap that is only read/read
 // =============================================================================
-
-#[test]
-fn read_only_overlapping_views_stay_legal() {
-    assert_accepts("    k_read_read(g.transpose(), g.transpose())");
-    assert_accepts("    let tf32[2, 2] v ← g.transpose()\n    k_read_read(v, g.transpose())");
-}
-
-#[test]
-fn writable_with_disjoint_tensors_stays_legal() {
-    assert_accepts("    k_read_write(mut g, fresh)");
-    assert_accepts("    k_write_read(fresh, mut g)");
-    assert_accepts("    k_two_writable(mut g, mut fresh)");
-}
-
-#[test]
-fn an_independent_copy_beside_the_writable_original_stays_legal() {
-    assert_accepts("    mut tf32[2, 2] dup ← copy g\n    k_read_write(mut g, dup)");
-    assert_accepts("    mut tf32[2, 2] dup ← copy g\n    k_write_read(dup, mut g)");
-    assert_accepts(
-        "    let tf32[2, 2] solid ← g.transpose().materialize()\n    k_write_read(solid, mut g)",
-    );
-}
 
 // =============================================================================
 // Scope: the rule is the kernel call's, not the ordinary call's

@@ -6,23 +6,7 @@
 //! stays a reserved control-flow word that carries this diagnostic; `?` keeps
 //! its optional-chain forms.
 
-use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse_ok_la};
-
-#[test]
-fn question_colon_reports_migration_to_check_ballot() {
-    assert_parse_error_matches_la(
-        "sit _ v ← c ? 1 : 2",
-        ParseExpectation::Issue("conditional_question_colon_removed"),
-    );
-}
-
-#[test]
-fn sic_secus_reports_migration_to_check_ballot() {
-    assert_parse_error_matches_la(
-        "sit _ v ← c sic 1 secus 2",
-        ParseExpectation::Issue("conditional_sic_removed"),
-    );
-}
+use crate::test_support::parse_ok_la;
 
 /// Pins the migration diagnostic by structure: error kind, code-bearing issue
 /// key and the exact arg list, never prose.

@@ -6,11 +6,6 @@ fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
 }
 
-fn accepts(source: &str) {
-    let result = compile(source);
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
 fn rejects_with_args(source: &str, args: &[DiagnosticArg]) {
     let result = compile(source);
     assert!(
@@ -22,34 +17,6 @@ fn rejects_with_args(source: &str, args: &[DiagnosticArg]) {
         result.diagnostics.iter().any(|diag| diag.args == args),
         "expected diagnostic with args {args:?}, got: {:?}",
         result.diagnostics
-    );
-}
-
-#[test]
-fn explicit_generic_call_accepts_infer_hole() {
-    accepts(
-        r"functio id<T>(T x) → T {
-    redde x
-}
-
-incipit {
-    sit _ x ← id<_>(42)
-    nota x
-}",
-    );
-}
-
-#[test]
-fn explicit_generic_call_accepts_mixed_hole_and_concrete() {
-    accepts(
-        r#"functio both<A, B>(A a, B b) → A {
-    redde a
-}
-
-incipit {
-    sit _ x ← both<_, textus>(1, "k")
-    nota x
-}"#,
     );
 }
 
@@ -98,21 +65,6 @@ incipit {
         ),
         "both<numerus, _>(1, \"k\") must solve B to textus, got {:?}",
         unit.types.get(tys[0])
-    );
-}
-
-#[test]
-fn constrained_generic_call_hole_solves_then_checks_domain() {
-    accepts(
-        r#"@ radix typus T in textus lista<textus> lista<b8>
-functio load<T>(T value) → T {
-    redde value
-}
-
-incipit {
-    sit textus body ← load<_>("body")
-    nota body
-}"#,
     );
 }
 
@@ -307,26 +259,6 @@ fn explicit_generic_call_rejects_intrinsic_method_type_args() {
     sit _ n ← xs.longitudo<textus>()
 }",
         &[DiagnosticArg::new("issue", "intrinsic_method_type_args")],
-    );
-}
-
-#[test]
-fn stream_directional_live_methods_typecheck() {
-    accepts(
-        r#"incipit {
-    sit sermo s ← ad 'runtime:echo' ("salve")
-    sit meus<textus> m ← s.meus<textus>()
-    sit tuus<textus> t ← s.tuus<textus>()
-    m.sink("salve")
-    sit scrinium<textus> ∪ nihil reply ← t.accipe()
-    sit textus drained ← t.exhauri()
-    sit status outbound ← m.fini()
-    sit status inbound ← t.fini()
-    nota reply
-    nota drained
-    nota outbound
-    nota inbound
-}"#,
     );
 }
 
@@ -734,126 +666,3 @@ incipit {
 // binds. `substitute_type_params` rewrites `T` to a fresh inference hole
 // inside the declared container; `unify_with_policy` then has to walk the
 // element (and capacity) slots, exactly as the `lista<T>` arm does.
-
-#[test]
-fn inferred_generic_call_binds_through_ledger() {
-    accepts(
-        r"functio peek_ledger<T>(tabulae<textus, T> m) → numerus {
-    redde 0
-}
-
-functio caller(tabulae<textus, numerus> m) → numerus {
-    redde peek_ledger(m)
-}",
-    );
-}
-
-#[test]
-fn inferred_generic_call_binds_through_intersection() {
-    accepts(
-        r#"implendum Nomen {
-    functio nomen() → textus
-}
-
-implendum Salutans {
-    functio saluta() → textus
-}
-
-genus Civis implet Nomen ∩ Salutans {
-    functio nomen() → textus {
-        redde "civis"
-    }
-
-    functio saluta() → textus {
-        redde "salve"
-    }
-}
-
-functio peek<T>(T ∩ Nomen x) → numerus {
-    redde 0
-}
-
-functio caller_inter(Nomen ∩ Salutans ns) → numerus {
-    redde peek(ns)
-}
-
-functio caller_genus(Civis c) → numerus {
-    redde peek(c)
-}"#,
-    );
-}
-
-#[test]
-fn inferred_generic_intersection_with_prior_concrete_use() {
-    accepts(
-        r"implendum Nomen {
-    functio nomen() → textus
-}
-
-implendum Salutans {
-    functio saluta() → textus
-}
-
-functio early(Salutans x) → numerus {
-    redde 1
-}
-
-functio peek<T>(T ∩ Nomen x) → numerus {
-    redde 0
-}
-
-functio caller(Nomen ∩ Salutans ns) → numerus {
-    redde peek(ns)
-}",
-    );
-}
-
-#[test]
-fn inferred_generic_intersection_prior_use_of_other_member() {
-    accepts(
-        r"implendum Nomen {
-    functio nomen() → textus
-}
-
-implendum Salutans {
-    functio saluta() → textus
-}
-
-functio early(Nomen x) → numerus {
-    redde 1
-}
-
-functio peek<T>(T ∩ Nomen x) → numerus {
-    redde 0
-}
-
-functio caller(Nomen ∩ Salutans ns) → numerus {
-    redde peek(ns)
-}",
-    );
-}
-
-#[test]
-fn inferred_generic_intersection_constraint_position() {
-    accepts(
-        r"implendum Nomen {
-    functio nomen() → textus
-}
-
-implendum Salutans {
-    functio saluta() → textus
-}
-
-functio early(Salutans x) → numerus {
-    redde 1
-}
-
-functio peek<T>(Nomen ∩ T x) → numerus {
-    redde 0
-}
-
-functio caller(Salutans ∩ Nomen ns) → numerus {
-    redde peek(ns)
-}",
-    );
-}

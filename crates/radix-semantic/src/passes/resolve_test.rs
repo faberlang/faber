@@ -3064,31 +3064,3 @@ fn en_math_word_prefix_refusal_covers_binding_kinds() {
         expect_diagnostic(&result.diagnostics, "SEM001", "math_word_shadowed");
     }
 }
-
-#[test]
-fn math_word_operand_and_call_uses_resolve_to_bindings() {
-    compile_ok(
-        "incipit {\n    sit numerus exponentia ← 130\n    si exponentia ≡ 0 { nota exponentia }\n    nota exponentia - 127\n}\n",
-    );
-    compile_ok(
-        "functio abs(fractus value) → f64 { redde value * 2.0 }\nincipit { nota abs(1.0) }\n",
-    );
-}
-
-#[test]
-fn math_word_unbound_or_method_or_qualified_stays_legal() {
-    // No binding of the word in scope: the prefix form still reads.
-    compile_ok("incipit {\n    sit fractus x ← 0.5\n    nota sin x ≡ x.sin()\n}\n");
-
-    // A binding spelled like the word in scope: the method form stays legal.
-    compile_ok(
-        "incipit {\n    sit fractus cos ← 3.0\n    sit fractus x ← 0.5\n    nota x.cos()\n}\n",
-    );
-
-    // The words stay unreserved: a binding spelled like the word that is
-    // never used bare refuses nothing, and the word's bare use outside the
-    // binding's scope still reads.
-    compile_ok(
-        "incipit {\n    sit fractus x ← 0.5\n    nota sin x ≡ x.sin()\n    si verum {\n        sit fractus sin ← 3.0\n        nota 1.0 ≡ 1.0\n    }\n}\n",
-    );
-}

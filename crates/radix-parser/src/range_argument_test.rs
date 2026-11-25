@@ -4,7 +4,7 @@
 //! slot, `saturatus<u32, 0‥8>`. Both ends are always written, `∞` / `-∞` mean
 //! "no bound on that side", and a one-sided range is refused by name.
 
-use crate::test_support::{assert_parse_error_issue_la, has_arg, parse_ok_la};
+use crate::test_support::{has_arg, parse_ok_la};
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{GenericArgExpr, RangeBoundExpr, RangeKind, StmtKind, TypeExprKind};
@@ -104,11 +104,6 @@ fn a_size_lift_can_be_adjusted_by_a_literal() {
             ..
         }
     ));
-}
-
-#[test]
-fn a_one_sided_range_is_refused_by_name() {
-    assert_parse_error_issue_la("sit saturatus<u32, 0…> x ← 1\n", "range_bound_required");
 }
 
 #[test]

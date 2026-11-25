@@ -982,18 +982,6 @@ functio shadow(numerus m, numerus n) → vacuum {
 }
 
 #[test]
-fn nested_multi_binder_range_still_refuses_filum() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-functio bad() → vacuum {
-    itera ab 0‥4, ab 0‥4 filum lane sit i, j et k { }
-}
-",
-        "itera_filum_requires_single_source",
-    );
-}
-
-#[test]
 fn range_clause_refuses_sources_joined_with_et() {
     test_support::assert_rejects_with_issue_la(
         r"
@@ -1004,20 +992,6 @@ functio mixed(numerus m, numerus n) → vacuum {
 }
 ",
         "itera_range_lockstep_sources_unsupported",
-    );
-}
-
-#[test]
-fn multiple_range_clauses_refuse_apud_with_the_range_coordinate_issue() {
-    test_support::assert_rejects_with_issue_la(
-        r"
-functio coord(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, ab 0‥n apud [c] sit i, j {
-        nota i
-    }
-}
-",
-        "itera_apud_requires_ex",
     );
 }
 

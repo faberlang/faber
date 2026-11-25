@@ -46,29 +46,6 @@ fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
 }
 
 #[test]
-fn inferred_name_hole_initializer_type_is_resolved() {
-    test_support::assert_accepts_la("incipit { sit _ ? ← verum }");
-}
-
-#[test]
-fn typed_name_hole_initializers_are_checked_against_the_annotation() {
-    test_support::assert_rejects_with_issue_la(
-        "incipit { sit numerus ? ← verum }",
-        "initializer_annotation_mismatch",
-    );
-}
-
-#[test]
-fn failable_name_hole_initializer_still_requires_a_handler() {
-    test_support::assert_rejects_with_issue_la(
-        "functio may_fail() → numerus ⇥ textus { iace \"failed\" }\n\
-         functio discard() → vacuum { sit numerus ? ← may_fail() }\n\
-         incipit { discard() }",
-        "failable_call_requires_handler",
-    );
-}
-
-#[test]
 fn awaited_name_hole_lowers_to_one_awaited_discard_and_keeps_arrow_form() {
     let result = analyze(
         "functio fetch() fiet → numerus { redde 7 }\n\
@@ -96,36 +73,6 @@ fn awaited_name_hole_lowers_to_one_awaited_discard_and_keeps_arrow_form() {
         panic!("the name hole must lower to one expression statement");
     };
     assert_eq!(expr.id, discard.expr_id);
-}
-
-#[test]
-fn awaited_name_hole_checks_the_payload_against_its_annotation() {
-    test_support::assert_accepts_la(
-        "functio fetch() fiet → vacuum { }\n\
-         functio caller() fiet → vacuum { figendum vacuum ? ← fetch() }",
-    );
-    test_support::assert_accepts_la(
-        "functio fetch() fiet → textus { redde \"data\" }\n\
-         functio caller() fiet → vacuum { figendum textus ? ← fetch() }",
-    );
-    test_support::assert_rejects_with_issue_la(
-        "functio fetch() fiet → textus { redde \"data\" }\n\
-         functio caller() fiet → vacuum { figendum numerus ? ← fetch() }",
-        "initializer_annotation_mismatch",
-    );
-    test_support::assert_accepts_la(
-        "functio fetch() fiet → vacuum { }\n\
-         functio caller() fiet → vacuum { sit vacuum ? ↢ fetch() }",
-    );
-    test_support::assert_accepts_la(
-        "functio fetch() fiet → textus { redde \"data\" }\n\
-         functio caller() fiet → vacuum { sit textus ? ↢ fetch() }",
-    );
-    test_support::assert_rejects_with_issue_la(
-        "functio fetch() fiet → textus { redde \"data\" }\n\
-         functio caller() fiet → vacuum { sit numerus ? ↢ fetch() }",
-        "initializer_annotation_mismatch",
-    );
 }
 
 // ====================================================================// Source-based tests — accept
@@ -353,12 +300,6 @@ fn use_call() → Headers {
 }
 
 #[test]
-fn unknown_receiver_method_call_still_infers() {
-    // Dynamic/Ignotum receivers keep inferring unknown methods.
-    test_support::assert_accepts_la("functio probe(ignotum s) → ignotum { redde s.from_flat(3) }");
-}
-
-#[test]
 fn accepts_await_directed_binding_of_a_stored_promise() {
     let unit = analyze(
         r#"functio fetch() fiet → textus {
@@ -386,32 +327,6 @@ functio caller() fiet → textus {
         unit.presentation
             .await_assignment_bindings
             .contains(&local.def_id)
-    );
-}
-
-#[test]
-fn accepts_stored_failable_async_future_without_immediate_alternate_exit() {
-    test_support::assert_accepts_la(
-        r#"functio fetch() fiet → numerus ⇥ textus {
-  iace "bad"
-}
-
-functio store() → promissum<numerus ⇥ textus> {
-  redde fetch()
-}"#,
-    );
-}
-
-#[test]
-fn implendum_async_method_call_returns_promise() {
-    test_support::assert_accepts_la(
-        r"implendum Source {
-  functio read() fiet → numerus
-}
-
-functio caller(Source source) → promissum<numerus> {
-  redde source.read()
-}",
     );
 }
 

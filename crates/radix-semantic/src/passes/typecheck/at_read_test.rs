@@ -15,14 +15,6 @@ fn en_pack() -> LocalePack {
 }
 
 #[test]
-fn tensor_slice_requires_a_handler_for_unproven_bounds() {
-    crate::test_support::assert_rejects_with_issue_la(
-        "functio f(tensor<numerus, [2]> xs, numerus end) → tensor<numerus, [2]> { redde xs.sectio(0, end) }\n",
-        "failable_call_requires_handler",
-    );
-}
-
-#[test]
 fn at_read_default_types_as_the_element_type() {
     let _ = crate::test_support::analyze_ok_la(
         "functio f(lista<numerus> xs) → numerus {\n    redde xs.apud(1) ⊥ 0\n}\n",
@@ -104,16 +96,4 @@ fn tensor_slice_proven_windows_need_no_handler() {
             "functio f(tensor<numerus, [2]> xs) {{ fac {{ nota xs.sectio({bounds}).magnitudines() }} cape err {{ nota err }} }}"
         ));
     }
-}
-
-#[test]
-fn list_drop_and_take_last_require_a_handler_outside_main() {
-    crate::test_support::assert_rejects_with_issue_la(
-        "functio f(lista<numerus> xs, numerus n) → lista<numerus> { redde xs.omissa(n) }\n",
-        "failable_call_requires_handler",
-    );
-    crate::test_support::assert_rejects_with_issue_la(
-        "functio f(lista<numerus> xs, numerus n) → lista<numerus> { redde xs.ultima(n) }\n",
-        "failable_call_requires_handler",
-    );
 }

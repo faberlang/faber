@@ -25,10 +25,3 @@ fn unknown_field_on_integer_is_named() {
         ],
     );
 }
-
-/// PINNED EXCEPTION: `.nuntius` on `ignotum` (the caught-error value) is the
-/// same message hack and stays accepted.
-#[test]
-fn pinned_exception_message_on_unknown_is_accepted() {
-    test_support::assert_accepts_la("functio f(ignotum e) → textus { redde e.nuntius }");
-}

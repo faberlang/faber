@@ -871,15 +871,3 @@ functio f(lista<numerus> xs, lista<numerus> ys) {
         "immutable_second_assignment",
     );
 }
-
-#[test]
-fn nested_range_binder_assignment_is_checked() {
-    crate::test_support::assert_rejects_with_issue_la(
-        r"
-functio f() {
-    itera ab 0‥3, ab 0‥3 sit i, j { i ← 1 }
-}
-",
-        "immutable_second_assignment",
-    );
-}

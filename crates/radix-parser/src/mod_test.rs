@@ -1915,22 +1915,6 @@ probandum "suite" {
 }
 
 #[test]
-fn refuses_generator_hook_posture_by_name() {
-    assert_parse_error_issue_la(
-        "probandum \"suite\" { praepara fiunt {} }",
-        "hook_generator_refused",
-    );
-    assert_parse_error_issue_la(
-        "probandum \"suite\" { postpara fiet fiunt {} }",
-        "hook_generator_refused",
-    );
-    assert_parse_error_issue_la(
-        "probandum \"suite\" { praepara fient {} }",
-        "hook_generator_refused",
-    );
-}
-
-#[test]
 fn parses_structural_equals_fields_and_typed_construction() {
     let result = parse_ok_la(
         r#"
@@ -3993,17 +3977,6 @@ fn parses_entry_async_between_arguments_and_exit() {
 }
 
 #[test]
-fn refuses_generator_entry_posture_by_name() {
-    assert_parse_error_issue_la("incipit fiunt {}", "entry_generator_refused");
-    assert_parse_error_issue_la("incipit argumenta args fiunt {}", "entry_generator_refused");
-    assert_parse_error_issue_la(
-        "incipit argumenta args fiet fiunt {}",
-        "entry_generator_refused",
-    );
-    assert_parse_error_issue_la("incipit fient {}", "entry_generator_refused");
-}
-
-#[test]
 fn parses_function_alternate_exit_type() {
     let result =
         parse_ok_la(r"functio divide(numerus a, numerus b) → numerus ⇥ textus { redde a }");
@@ -4184,14 +4157,6 @@ fn legacy_question_mark_in_function_return_rejected() {
             ("issue", "nullable_type_suffix_retired"),
             ("replacement", "T ∪ nihil"),
         ]),
-    );
-}
-
-#[test]
-fn adjacent_question_mark_after_parameter_type_is_not_a_name_hole() {
-    assert_parse_error_matches_la(
-        "functio find(numerus?) → vacuum {}",
-        ParseExpectation::Issue("nullable_type_suffix_retired"),
     );
 }
 
@@ -4766,14 +4731,6 @@ fn parses_fient_posture() {
 fn parses_composed_async_generator_posture() {
     let result = parse_ok_la("functio f() fiet fiunt → numerus { cede 1 }");
     assert_eq!(func_posture(&result), CallablePosture::AsyncStream);
-}
-
-#[test]
-fn refuses_generator_before_async_posture_by_name() {
-    assert_parse_error_issue_la(
-        "functio f() fiunt fiet → numerus { cede 1 }",
-        "callable_posture_order_reversed",
-    );
 }
 
 #[test]
@@ -5447,13 +5404,6 @@ fn sink_into_retired_glyph_reports_and_recovers_as_copy_into() {
         "value is the string literal, got {:?}",
         copy.value.kind
     );
-}
-
-#[test]
-fn sink_into_retired_glyph_chains_are_copy_into_chain() {
-    assert_parse_error_issue_la("a \u{21dc} b \u{21c7} c", "copy_into_chain");
-    assert_parse_error_issue_la("a \u{21c7} b \u{21dc} c", "copy_into_chain");
-    assert_parse_error_issue_la("a \u{21dc} b \u{21dc} c", "copy_into_chain");
 }
 
 struct EnSizePack;

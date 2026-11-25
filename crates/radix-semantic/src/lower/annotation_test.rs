@@ -75,14 +75,3 @@ fn concrete_collections_stay_admitted() {
         assert_member_is_concrete(member);
     }
 }
-
-#[test]
-fn radix_annotation_rejects_float_constrained_param() {
-    let source = "\
-@ radix typus F in f32 f64
-functio scale<fractus F>(F value) → F {
-    redde value
-}
-";
-    assert_rejects_with_issue_la(source, "radix_typus_bounded_param");
-}

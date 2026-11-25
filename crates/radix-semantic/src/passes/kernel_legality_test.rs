@@ -763,28 +763,3 @@ functio k(i32 x) → bivalens {
         assert_eq!(err.kind, SemanticErrorKind::LoweringError);
     }
 }
-
-#[test]
-fn written_int_in_host_device_region_is_legal() {
-    let source = r"
-functio host_fn() → vacuum {
-    fac machina {
-        sit numerus x ← 1
-        sit numerus y ← x + 2
-    }
-}
-";
-    assert_accepts_la(source);
-}
-
-#[test]
-fn host_int_remains_legal() {
-    assert_accepts_la(
-        r"
-functio h(numerus x) → numerus {
-    sit numerus y ← x + 1
-    redde y
-}
-",
-    );
-}

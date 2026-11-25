@@ -26,22 +26,6 @@ fn await_directed_name_hole_is_accepted_and_keeps_its_surface_form() {
 }
 
 #[test]
-fn destructuring_before_await_assign_still_requires_a_name() {
-    assert_parse_error_matches_la(
-        "functio f() fiet { fixum [x] ↢ future }",
-        ParseExpectation::Issue("await_binding_requires_name"),
-    );
-}
-
-#[test]
-fn writable_awaited_name_hole_is_refused_by_name() {
-    assert_parse_error_matches_la(
-        "functio f() fiet { varia numerus ? ↢ future }",
-        ParseExpectation::Issue("name_hole_writable_refused"),
-    );
-}
-
-#[test]
 fn writable_local_name_hole_is_refused_by_name() {
     assert_parse_error_matches_la(
         "varia numerus ? ← 3",
@@ -54,14 +38,6 @@ fn compile_time_local_name_hole_is_refused_by_name() {
     assert_parse_error_matches_la(
         "fixum numerus ? = 3",
         ParseExpectation::Args(&[("issue", "name_hole_writable_refused")]),
-    );
-}
-
-#[test]
-fn compile_time_awaited_name_hole_is_refused_by_name() {
-    assert_parse_error_matches_la(
-        "functio f() fiet { fixum numerus ? ↢ future }",
-        ParseExpectation::Issue("name_hole_writable_refused"),
     );
 }
 

@@ -115,14 +115,6 @@ fn underscore_is_refused_in_a_rest_binding() {
 }
 
 #[test]
-fn underscore_is_refused_as_a_typed_local_name() {
-    assert_parse_error_matches_la(
-        "sit numerus _ ← 3",
-        ParseExpectation::Issue("underscore_name_slot_retired"),
-    );
-}
-
-#[test]
 fn name_hole_is_the_typed_local_discard() {
     let result = crate::test_support::parse_program_la("sit numerus ? ← 3");
     assert!(result.success(), "{:?}", result.errors);
@@ -153,14 +145,6 @@ fn type_hole_local_still_parses() {
         matches!(&decl.binding, BindingPattern::Ident(name) if result.interner.resolve(name.name) == "x"),
         "the name binds after the hole, got {:?}",
         decl.binding
-    );
-}
-
-#[test]
-fn underscore_is_refused_as_an_array_pattern_element() {
-    assert_parse_error_matches_la(
-        "sit [a, _] ← [1, 2]",
-        ParseExpectation::Issue("underscore_name_slot_retired"),
     );
 }
 

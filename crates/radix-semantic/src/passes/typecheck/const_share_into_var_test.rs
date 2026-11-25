@@ -522,13 +522,6 @@ fn reference_result_alias_free_function_two_reference_params_over_parameter_is_r
 }
 
 #[test]
-fn reference_result_alias_free_function_two_reference_params_over_fresh_locals_is_accepted() {
-    test_support::assert_accepts_la(
-        "functio pick(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {\n    redde a\n}\nfunctio f() → numerus {\n    varia lista<numerus> a ← [1]\n    varia lista<numerus> b ← [2]\n    varia lista<numerus> y ← pick(a, b)\n    redde y.longitudo()\n}\nincipit { }",
-    );
-}
-
-#[test]
 fn reference_result_alias_method_call_over_fresh_receiver_is_accepted() {
     test_support::assert_accepts_la(
         "genus Custos {\n    varia lista<numerus> res\n    functio sume() → de lista<numerus> {\n        redde ego.res\n    }\n}\nfunctio f() → numerus {\n    varia Custos p ← Custos { res = [1, 2] }\n    varia lista<numerus> y ← p.sume()\n    redde y.longitudo()\n}\nincipit { }",

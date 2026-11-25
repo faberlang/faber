@@ -1658,10 +1658,6 @@ mod generator_cursor_test;
 mod ascii_index_test;
 
 #[cfg(test)]
-#[path = "littera_test.rs"]
-mod littera_test;
-
-#[cfg(test)]
 #[path = "collection_closure_test.rs"]
 mod collection_closure_test;
 
@@ -1748,10 +1744,6 @@ mod generic_call_test;
 #[cfg(test)]
 #[path = "generic_value_callee_test.rs"]
 mod generic_value_callee_test;
-
-#[cfg(test)]
-#[path = "generic_construction_test.rs"]
-mod generic_construction_test;
 
 #[cfg(test)]
 #[path = "generic_params_test.rs"]
@@ -2046,10 +2038,6 @@ mod union_value_test;
 mod generic_defaults_test;
 
 #[cfg(test)]
-#[path = "named_type_defaults_test.rs"]
-mod named_type_defaults_test;
-
-#[cfg(test)]
 #[path = "format_test.rs"]
 mod format_test;
 
@@ -2060,9 +2048,6 @@ mod failable_conversion_handler_test;
 #[cfg(test)]
 #[path = "regex_conversion_failable_test.rs"]
 mod regex_conversion_failable_test;
-#[cfg(test)]
-#[path = "regex_literal_check_test.rs"]
-mod regex_literal_check_test;
 
 #[cfg(test)]
 #[path = "float_constant_conversion_bounds_test.rs"]

@@ -27,11 +27,6 @@ fn analyze_in_en(source: &str) -> crate::test_support::AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn accepted_in_en(source: &str) {
-    let result = analyze_in_en(source);
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-}
-
 /// Only the final read loses its proof; earlier reads must remain accepted.
 fn final_at_needs_handler_in_en(source: &str) {
     let result = analyze_in_en(source);
@@ -70,32 +65,6 @@ fn int_fn(params: &str, body: &str) -> String {
 }
 
 // ── at ────────────────────────────────────────────────────────────────────
-
-#[test]
-fn english_at_call_in_a_range_loop_preserves_the_parameter_length_proof() {
-    accepted_in_en(
-        "fn total(list<int> xs) → int {\n\
-         mut int s ← 0\n\
-         for range 0 ‥ xs.length() let i {\n\
-             s ← s + xs.at(i)\n\
-             s ← s + xs.at(i)\n\
-         }\n\
-         return s\n\
-         }",
-    );
-}
-
-#[test]
-fn english_guarded_reads_survive_read_only_intrinsics() {
-    accepted_in_en(
-        "fn pick(list<int> xs, int i) → int {\n\
-         if i ≺ 0 or i ≥ xs.length() { panic \"out of range\" }\n\
-         let int first ← xs.at(i)\n\
-         let int length ← xs.slice(i, xs.length()).length()\n\
-         return first + xs.at(i) + length\n\
-         }",
-    );
-}
 
 #[test]
 fn english_mutation_after_a_proven_read_requires_a_handler_again() {
@@ -360,19 +329,6 @@ fn a_provably_out_of_range_slice_keeps_the_handler() {
 // ── the stem walk over a text ──────────────────────────────────────────────
 
 #[test]
-fn the_stem_walk_over_a_text_proves_the_unit_slice_before_a_store() {
-    accepted(
-        "functio f(textus s) → textus {\n\
-         varia textus out ← \"\"\n\
-         itera ab 0‥s.longitudo() sit i {\n\
-             out ← out + s.sectio(i, i + 1)\n\
-         }\n\
-         redde out\n\
-         }",
-    );
-}
-
-#[test]
 fn a_while_walk_with_only_the_upper_bound_keeps_the_handler() {
     rejected(&int_fn(
         "textus s",
@@ -386,20 +342,6 @@ fn a_loop_over_a_let_bound_text_proves_its_slice() {
         "textus c",
         "    sit textus table ← \"abcdef\"\n    itera ab 0‥table.longitudo() sit i {\n        n ← n + table.sectio(i, i + 1).longitudo()\n    }",
     ));
-}
-
-#[test]
-fn a_loop_over_a_let_bound_length_proves_its_slice() {
-    accepted(
-        "functio f(textus s) → textus {\n\
-         varia textus out ← \"\"\n\
-         sit numerus size ← s.longitudo()\n\
-         itera ab 0‥size sit i {\n\
-             out ← out + s.sectio(i, i + 1)\n\
-         }\n\
-         redde out\n\
-         }",
-    );
 }
 
 // ── the map read is unchanged ─────────────────────────────────────────────

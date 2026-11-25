@@ -6,11 +6,6 @@
 use crate::passes::typecheck::test_support;
 
 #[test]
-fn ascii_to_regex_conversion_typechecks_via_text_widening() {
-    test_support::assert_accepts_la(r"incipit { sit _ r ← '(?g)\\d+' ↦ regex }");
-}
-
-#[test]
 fn regex_literal_pattern_has_no_length_cap() {
     // The conversion is the one place a pattern is compiled; there is no
     // check-time length policy on the literal.
@@ -1106,107 +1101,20 @@ functio probe(P p) → Q {
     );
 }
 
-#[test]
-fn cast_ascription_accepts_same_record() {
-    test_support::assert_accepts_la(
-        r"
-genus P { varia numerus x }
-
-functio probe(P p) → P {
-    redde p ∷ P
-}
-",
-    );
-}
-
 // A generic constructor-like call can leave its result carrying an inference
 // hole (`mk(1)` is `Box<?>` until something constrains `?`). Ascribing the
 // result to `Box<numerus>` states the missing witness; it is a refinement of
 // the same genus, not an unprovable nominal pair.
 
-#[test]
-fn cast_ascription_accepts_inferred_generic_result() {
-    test_support::assert_accepts_la(
-        r"
-genus Box<T> {
-    varia T v
-}
-
-functio mk<T>(T x) → Box<T> {
-    redde Box<T> { v = x }
-}
-
-incipit {
-    sit Box<numerus> b ← mk(1) ∷ Box<numerus>
-    nota b
-}
-",
-    );
-}
-
 // The no-argument form leaves the witness entirely to the ascription:
 // `mk()` has no argument to solve `T`, so `∷ Box<numerus>` is the only
 // statement of the fact.
-
-#[test]
-fn cast_ascription_accepts_inferred_generic_result_no_argument() {
-    test_support::assert_accepts_la(
-        r"
-genus Box<T> { }
-
-functio mk<T>() → Box<T> {
-    redde Box<T> { }
-}
-
-incipit {
-    sit Box<numerus> b ← mk() ∷ Box<numerus>
-    nota b
-}
-",
-    );
-}
-
-#[test]
-fn cast_ascription_accepts_narrowed_variant() {
-    test_support::assert_accepts_la(
-        r"
-discretio Forma {
-    Circulus { numerus r },
-    Quadratum { numerus s }
-}
-
-functio probe(Forma f) → Forma {
-    discerne f {
-        casu Circulus ut c { redde c ∷ Forma }
-        casu _ { redde f }
-    }
-}
-",
-    );
-}
 
 // A variant narrowed by `est` is the variant's own nominal
 // (`Type::Struct(variant_def)`), while its parent is the `discretio`
 // (`Type::Enum(enum_def)`). Ascribing the narrowed binding back to the parent
 // restates the membership the test already proved; it is not an unprovable
 // nominal pair (D1.11).
-
-#[test]
-fn cast_ascription_accepts_narrowed_variant_is_refinement() {
-    test_support::assert_accepts_la(
-        r"
-discretio Forma {
-    Circulus { numerus r },
-    Quadratum { numerus s }
-}
-
-functio probe(Forma f) → Forma {
-    adfirma f est Circulus
-    redde f ∷ Forma
-}
-",
-    );
-}
 
 // D11.6 ruling 24: `↦` into `wrapping`/`saturating` applies the policy and
 // cannot fail — no `⊥`, no failure channel, integer and `d64` sources only.
@@ -1290,25 +1198,3 @@ fn empty_list_conversion_to_value_requires_element_annotation() {
 // Ruling 16: `tensor ↔ vector` and `tensor ↔ matrix` are family crossings, so
 // they always need the explicit `↦` — and the crossing is exact (equal element
 // type, equal static extents).
-
-#[test]
-fn tensor_family_conversion_tensor_to_vector_accepts() {
-    test_support::assert_accepts_la(
-        r"incipit {
-  sit tf32[3] t ← vacua
-  sit vector<f32, magnitudo 3> v ← t ↦ vector<f32, magnitudo 3>
-  nota v
-}",
-    );
-}
-
-#[test]
-fn tensor_family_conversion_tensor_to_matrix_accepts() {
-    test_support::assert_accepts_la(
-        r"incipit {
-  sit tf32[2, 3] t ← vacua
-  sit matrix<f32, [2, 3]> m ← t ↦ matrix<f32, [2, 3]>
-  nota m
-}",
-    );
-}

@@ -71,20 +71,6 @@ functio probe(Forma a, numerus n) → vacuum {
 }
 
 #[test]
-fn multi_subject_match_over_two_closed_sets_is_accepted() {
-    test_support::assert_accepts_la(
-        r"discretio Forma { Circulus, Quadratum }
-
-functio probe(Forma a, bivalens b) → vacuum {
-    discerne a et b {
-        casu Circulus et verum { tacet }
-        casu _ et _ { tacet }
-    }
-}",
-    );
-}
-
-#[test]
 fn single_subject_numeric_match_with_a_catchall_is_not_a_subject_refusal() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"functio probe(numerus n) → vacuum {

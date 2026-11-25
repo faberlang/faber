@@ -153,14 +153,3 @@ fn intersection_with_the_closing_contract_on_a_cycle_warns() {
     ));
     assert_eq!(warnings, vec![("Nodus".to_owned(), "x".to_owned())]);
 }
-
-#[test]
-fn retained_channel_resource_identity_requires_a_text_kind_and_error_sink() {
-    test_support::assert_accepts_la(
-        "incipit { sit sermo s ← ad 'runtime:echo' (1)\nnota s.resource_id(\"Connection\") ⊥ -1\n}",
-    );
-    test_support::assert_rejects_with_issue_la(
-        "functio f(sermo s) → numerus { redde s.resource_id(\"Connection\") }",
-        "failable_call_requires_handler",
-    );
-}

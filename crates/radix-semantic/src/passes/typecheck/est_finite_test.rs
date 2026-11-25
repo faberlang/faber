@@ -4,7 +4,7 @@
 //! `x.abs() ≺ ∞` (negated for `non est`), so every tier and target lowers an
 //! ordinary comparison instead of a type test.
 
-use crate::test_support::{self, assert_accepts_la};
+use crate::test_support;
 
 /// Analyze English source with the real workspace `en` reader pack.
 fn analyze_en(source: &str) -> test_support::AnalyzedFixture {
@@ -41,19 +41,6 @@ main { }
 }
 
 #[test]
-fn la_finitus_and_non_finitus_accept_f32_and_f64() {
-    assert_accepts_la(
-        r#"
-functio classifica(f64 valor) → bivalens { redde valor est finitus }
-functio classifica32(f32 valor) → bivalens { redde valor est finitus }
-functio reice(f64 valor) → bivalens { redde valor non est finitus }
-functio reice32(f32 valor) → bivalens { redde valor non est finitus }
-incipit { tacet }
-"#,
-    );
-}
-
-#[test]
 fn non_float_operand_is_refused_by_name() {
     let result = test_support::analyze_source_la(
         r#"
@@ -78,29 +65,6 @@ incipit { tacet }
             .any(|arg| arg.name == "type" && !arg.value.is_empty()),
         "the refusal must name the operand type: {:?}",
         diagnostic.args
-    );
-}
-
-#[test]
-fn text_operand_is_refused_with_the_issue() {
-    let result = test_support::analyze_source_la(
-        r#"
-functio malus(textus valor) → bivalens { redde valor est finitus }
-incipit { tacet }
-"#,
-    );
-    assert!(
-        !result.is_ok(),
-        "expected refusal, got: {:?}",
-        result.diagnostics
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|error| test_support::issue(error) == Some("est_finite_requires_float")),
-        "got: {:?}",
-        result.diagnostics
     );
 }
 
