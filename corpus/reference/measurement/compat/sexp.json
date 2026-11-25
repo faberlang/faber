@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 562,
-    "analyzable": 605
+    "capable": 573,
+    "analyzable": 618
   },
   "terms": [
     {
@@ -48,8 +48,8 @@
     {
       "term": "?[",
       "rule": "operator-group",
-      "capable": 1,
-      "analyzable": 1
+      "capable": 2,
+      "analyzable": 2
     },
     {
       "term": "@",
@@ -90,8 +90,8 @@
     {
       "term": "ante",
       "rule": "keyword",
-      "capable": 1,
-      "analyzable": 1
+      "capable": 3,
+      "analyzable": 3
     },
     {
       "term": "argumenta",
@@ -432,8 +432,8 @@
     {
       "term": "importa",
       "rule": "keyword",
-      "capable": 11,
-      "analyzable": 16
+      "capable": 15,
+      "analyzable": 22
     },
     {
       "term": "in",
@@ -600,8 +600,8 @@
     {
       "term": "numerus",
       "rule": "keyword",
-      "capable": 14,
-      "analyzable": 14
+      "capable": 17,
+      "analyzable": 17
     },
     {
       "term": "numquam",
@@ -810,8 +810,8 @@
     {
       "term": "scriptum",
       "rule": "keyword",
-      "capable": 3,
-      "analyzable": 3
+      "capable": 4,
+      "analyzable": 4
     },
     {
       "term": "secus",

@@ -6,7 +6,7 @@
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
     "capable": 10,
-    "analyzable": 605
+    "analyzable": 618
   },
   "terms": [
     {
@@ -49,7 +49,7 @@
       "term": "?[",
       "rule": "operator-group",
       "capable": 0,
-      "analyzable": 1
+      "analyzable": 2
     },
     {
       "term": "@",
@@ -91,7 +91,7 @@
       "term": "ante",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 1
+      "analyzable": 3
     },
     {
       "term": "argumenta",
@@ -433,7 +433,7 @@
       "term": "importa",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 16
+      "analyzable": 22
     },
     {
       "term": "in",
@@ -601,7 +601,7 @@
       "term": "numerus",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 14
+      "analyzable": 17
     },
     {
       "term": "numquam",
@@ -811,7 +811,7 @@
       "term": "scriptum",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 3
+      "analyzable": 4
     },
     {
       "term": "secus",
