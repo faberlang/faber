@@ -5,7 +5,7 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 510,
+    "capable": 511,
     "analyzable": 618
   },
   "terms": [
@@ -42,7 +42,7 @@
     {
       "term": "?.",
       "rule": "operator-group",
-      "capable": 2,
+      "capable": 3,
       "analyzable": 3
     },
     {

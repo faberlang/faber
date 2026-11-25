@@ -43,8 +43,8 @@ pages of the documentation site.
 | target | capable | analyzable | % |
 |---|---|---|---|
 | llvm-text | 575 | 618 | 93% |
-| wasm-text | 510 | 618 | 83% |
-| wasm | 510 | 618 | 83% |
+| wasm-text | 511 | 618 | 83% |
+| wasm | 511 | 618 | 83% |
 | metal-text | 10 | 618 | 2% |
 | wgsl-text | 5 | 618 | 1% |
 | sexp-struct | 580 | 618 | 94% |
@@ -372,7 +372,7 @@ pages of the documentation site.
 | <a id=""></a>`![` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`=` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`?(` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ◐ | ✓ |
-| <a id=""></a>`?.` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id=""></a>`?.` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`?[` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="aut"></a>`aut` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="ergo"></a>`ergo` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
