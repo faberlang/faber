@@ -711,6 +711,7 @@ fn the_go_carrier_rows_spell_as_the_flat_rt_names() {
         (&TUPLE_PARTS, "rt.TupleParts"),
         (&INSTANS_PARSE, "rt.InstansParse"),
         (&VALOR_STRUCT, "rt.ValorStruct"),
+        (&VALOR_NUMERUS, "rt.ValorNumerus"),
     ] {
         assert_eq!(spell_any(Target::HirGo, row), spelled);
         // Go carries these rows only; none is a store row.

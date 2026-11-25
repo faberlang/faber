@@ -962,6 +962,8 @@ pub const INSTANS_PARSE: RuntimeItem = carrier_row(Namespace::Instans, "parse", 
 /// `valor.struct`: Go dynamic-value-to-struct decoding entry; field extraction is not described by
 /// this row.
 pub const VALOR_STRUCT: RuntimeItem = carrier_row(Namespace::Valor, "struct", RuntimeKind::Fn);
+/// `valor.numerus`: Go dynamic-value-to-integer extraction entry; text and non-integer values fail.
+pub const VALOR_NUMERUS: RuntimeItem = carrier_row(Namespace::Valor, "numerus", RuntimeKind::Fn);
 
 const SERMO_GO_TS: &[Target] = &[Target::HirGo, Target::HirTypeScript];
 
@@ -1607,6 +1609,7 @@ pub const TABLE: &[RuntimeItem] = &[
     TUPLE_PARTS,
     INSTANS_PARSE,
     VALOR_STRUCT,
+    VALOR_NUMERUS,
     SERMO_SERMO,
     SERMO_MEUS,
     SERMO_TUUS,
