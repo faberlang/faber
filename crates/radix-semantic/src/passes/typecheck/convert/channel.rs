@@ -1,0 +1,505 @@
+//! Conversion and call failure-channel propagation for explicit `↥` rows.
+//!
+//! `convert.rs` and the specialized conversion modules call these checks after
+//! row admission. This module owns text, stream, and registered-row failure
+//! sinks plus the family predicates that decide whether a conversion can fail.
+
+#[allow(clippy::wildcard_imports)]
+// parent module provides shared imports for typechecking
+use super::*;
+
+impl TypeChecker<'_> {
+    /// Check text-channel propagation for a bare conversion in a known
+    /// failable family.
+    ///
+    /// Call only after row admission and without an inline default. The family
+    /// predicate does not account for numeric narrowing, stream payload policy,
+    /// or a registered row's declared payload; callers check those separately.
+    /// A non-failable or unrecognized pair does nothing.
+    ///
+    /// # Errors
+    ///
+    /// For a recognized failable pair, delegates to `check_text_failure_channel`
+    /// to infer a sink or report an absent/incompatible one. This returns no
+    /// success token: diagnostics and inference changes stay on the checker.
+    pub(crate) fn check_conversion_propagation_channel(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        span: radix_lexer::Span,
+    ) {
+        if !self.conversion_can_propagate_failure(source_ty, target_resolved) {
+            return;
+        }
+        self.check_text_failure_channel(source_ty, target_resolved, span);
+    }
+
+    /// A failable `↦` with no `⊥` default and no enclosing handler
+    /// (`fac`/`cape`, `capta`, or a function declaring `⇥ E`) is a compile
+    /// error, the same rule failable calls meet. The `main {}` body is
+    /// exempt: an unhandled failure there panics. Returns `true` when the
+    /// conversion was rejected.
+    pub(super) fn reject_unhandled_conversion(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        span: radix_lexer::Span,
+    ) -> bool {
+        if self.in_main_frame {
+            return false;
+        }
+        let source = self.format_union_constituent_type(self.resolve_inferred_type(source_ty));
+        let target = self.format_union_constituent_type(target_resolved);
+        self.invalid_operand_types_with_args(
+            ISSUE_FAILABLE_CONVERSION_REQUIRES_HANDLER,
+            span,
+            &[("source", source), ("target", target)],
+        );
+        true
+    }
+
+    /// Check or infer the active sink for a text-valued conversion failure.
+    ///
+    /// Call only for a bare, potentially failable row whose payload is text.
+    /// Trap sinks accumulate a text member; an inference sink binds to text.
+    /// Concrete sinks must be exactly `textus` or the `ignotum` escape after
+    /// outer resolution, rather than merely broadly assignable from text.
+    ///
+    /// # Errors
+    ///
+    /// Without a sink, reports the handler requirement unless in the entry
+    /// frame. An incompatible sink appends a structured channel diagnostic.
+    /// Inference/trap unification can also diagnose; no rollback is performed.
+    pub(crate) fn check_text_failure_channel(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        span: radix_lexer::Span,
+    ) {
+        let Some(error_ty) = self.current_error.map(|sink| match sink {
+            ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
+            ErrorSink::Trap(var) => self.trap_sink_type(var),
+        }) else {
+            self.reject_unhandled_conversion(source_ty, target_resolved, span);
+            return;
+        };
+        // A bare failable `↦` inside a `capta` accumulates its text
+        // failure payload into the trap hole, exactly as a failable call's
+        // error type does (`reject_failable_call`).
+        if matches!(self.current_error, Some(ErrorSink::Trap(_))) {
+            let text = self.text_type();
+            self.unify_assign_issue(
+                text,
+                error_ty,
+                span,
+                super::super::control::ISSUE_TRAP_MEMBER_TYPE_MISMATCH,
+            );
+            return;
+        }
+        let error_ty = self.resolve_inferred_type(error_ty);
+        if self.is_infer(error_ty) {
+            let text = self.text_type();
+            self.unify_assign_issue(
+                text,
+                error_ty,
+                span,
+                ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH,
+            );
+            return;
+        }
+        if matches!(
+            self.types.get(error_ty),
+            Type::Primitive(Primitive::Textus | Primitive::Ignotum)
+        ) {
+            return;
+        }
+        self.invalid_conversion(ISSUE_CONVERSION_FAILURE_CHANNEL_TEXT_REQUIRED, span);
+    }
+
+    /// Check the failure payload of a bare stream materialization.
+    ///
+    /// `faber_served` selects text for a direct source served by a visible Faber
+    /// handler. Otherwise the payload is `valor`: trap sinks accumulate that
+    /// member, inference sinks bind to it, and concrete `valor`/`ignotum` sinks
+    /// accept it directly. Another concrete sink needs a direct registered
+    /// `valor`-to-sink function; its own declared failure channel must compose
+    /// through the same sink before its ID is placed in `pending_conversion`.
+    ///
+    /// That ID is expression-scoped checker scratch, not a field on `Conversion`.
+    /// The expression walker saves/restores the slot, while MIR's runtime
+    /// conversion lowering selects a stream failure row from analyzed metadata.
+    /// This helper does not create a persistent adaptation witness in HIR.
+    ///
+    /// # Errors
+    ///
+    /// Missing/incompatible adaptation or channel composition appends a
+    /// diagnostic and leaves no new pending ID. An absent active sink is allowed
+    /// without a diagnostic; downstream lowering owns unhandled failure.
+    pub(super) fn check_sermo_failure_channel(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        faber_served: bool,
+        span: radix_lexer::Span,
+    ) {
+        let Some(error_ty) = self.current_error.map(|sink| match sink {
+            ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
+            ErrorSink::Trap(var) => self.trap_sink_type(var),
+        }) else {
+            return;
+        };
+        if faber_served {
+            self.check_text_failure_channel(source_ty, target_resolved, span);
+            return;
+        }
+        let value_ty = self.types.primitive(Primitive::Valor);
+        // A bare failable `↦` inside a `capta` accumulates its failure
+        // payload into the trap hole, exactly as a failable call's error type
+        // does (`reject_failable_call`).
+        if matches!(self.current_error, Some(ErrorSink::Trap(_))) {
+            self.unify_assign_issue(
+                value_ty,
+                error_ty,
+                span,
+                super::super::control::ISSUE_TRAP_MEMBER_TYPE_MISMATCH,
+            );
+            return;
+        }
+        let error_ty = self.resolve_inferred_type(error_ty);
+        if self.is_infer(error_ty) {
+            self.unify_assign_issue(
+                value_ty,
+                error_ty,
+                span,
+                ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH,
+            );
+            return;
+        }
+        if matches!(
+            self.types.get(error_ty),
+            Type::Primitive(Primitive::Valor | Primitive::Ignotum)
+        ) {
+            return;
+        }
+        if let Some(row) = self.resolver.conversion_row_for(value_ty, error_ty)
+            && let Some(fn_id) = row.fn_def_id
+        {
+            if let Some(channel) = self.functions.get(&fn_id).and_then(|sig| sig.err)
+                && !self.check_registered_row_channel(channel, span)
+            {
+                return;
+            }
+            self.pending_conversion = Some(fn_id);
+            return;
+        }
+        self.invalid_conversion(ISSUE_CONVERSION_FAILURE_CHANNEL_VALUE_REQUIRED, span);
+    }
+
+    /// Check a registered function's declared failure payload against the sink.
+    ///
+    /// `channel` is the row function's declared `⇥ E` type in this checker's
+    /// arena, not its normal result type. Inference sinks are assignment-unified
+    /// with `E`; concrete sinks accept it through `ignotum` or assignability.
+    /// There is no search for another adaptation row. Trap sinks use their
+    /// current sink type through the same path as other sinks.
+    ///
+    /// Returns `true` when no concrete mismatch was reported, including when
+    /// there is no active sink or inference unification was attempted. Callers
+    /// must enforce handler presence separately and still inspect diagnostics;
+    /// this boolean is not proof that unification produced none.
+    ///
+    /// # Errors
+    ///
+    /// A concrete mismatch appends `failable_call_conversion_absent` with the
+    /// declared `source` and sink `destination` types, then returns `false`.
+    /// Inference unification can append a channel-type diagnostic but retains
+    /// `true`, so all errors must be read from the checker.
+    pub(crate) fn check_registered_row_channel(
+        &mut self,
+        channel: TypeId,
+        span: radix_lexer::Span,
+    ) -> bool {
+        let Some(error_ty) = self.current_error.map(|sink| match sink {
+            ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
+            ErrorSink::Trap(var) => self.trap_sink_type(var),
+        }) else {
+            return true;
+        };
+        let error_ty = self.resolve_inferred_type(error_ty);
+        if self.is_infer(error_ty) {
+            self.unify_assign_issue(
+                channel,
+                error_ty,
+                span,
+                ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH,
+            );
+            return true;
+        }
+        if matches!(
+            self.types.get(error_ty),
+            Type::Primitive(Primitive::Ignotum)
+        ) {
+            return true;
+        }
+        if self
+            .types
+            .is_assignable(self.resolve_inferred_type(channel), error_ty)
+        {
+            return true;
+        }
+        self.invalid_operand_types_with_args(
+            super::super::call::ISSUE_FAILABLE_CALL_CONVERSION_ABSENT,
+            span,
+            &[
+                ("source", self.format_union_constituent_type(channel)),
+                ("destination", self.format_union_constituent_type(error_ty)),
+            ],
+        );
+        false
+    }
+
+    /// Classify numeric range failures left for a bare admitted conversion.
+    ///
+    /// Bounded trapping targets can fail on narrowing, signedness changes,
+    /// rounded floats, or decimal values unless a literal/range proof suffices.
+    /// `inf` targets only fail for non-finite floats; `inf`-to-decimal has its
+    /// own carrier bound. Returns `false` when either type has no `NumericFact`,
+    /// so this predicate is not a total proof of numeric infallibility. Policy
+    /// targets are handled before this query, and hint admission is separate.
+    /// A tensor pair has no `NumericFact` itself; `tensor_conversion_can_fail`
+    /// applies this predicate to its element pair.
+    pub(super) fn numeric_conversion_can_fail(
+        &self,
+        source: &HirExpression,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+    ) -> bool {
+        let source_ty = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
+        let target_ty = self.peel_alias_chain(target_resolved);
+        let (Some(from), Some(to)) = (
+            numeric_fact(self.types.get(source_ty)),
+            numeric_fact(self.types.get(target_ty)),
+        ) else {
+            return false;
+        };
+        // Into `inf`: an integer of any family converts exactly; a float
+        // fails only at NaN and ±∞ (a finite constant is proven); a decimal
+        // truncates into it.
+        if to.family == NumericFactFamily::Unbounded {
+            return match from.family {
+                NumericFactFamily::Float { .. } => {
+                    static_float_magnitude(source).is_none_or(|value| !value.is_finite())
+                }
+                _ => false,
+            };
+        }
+        // Out of `inf` into `d64`: checked into the carrier range (integer
+        // part at most 92,233,720,368), so failable unless a constant proves
+        // it fits. Every other decimal target keeps the row below.
+        if from.family == NumericFactFamily::Unbounded && to.family == NumericFactFamily::Decimal {
+            // `d64` carries 2^63 units of 10^-8, so the integer part fits at
+            // most floor(2^63 / 10^8) before the decimal point.
+            const D64_INTEGER_PART_MAX: i128 = 92_233_720_368;
+            return static_integer_magnitude(source)
+                .is_none_or(|value| value.abs() > D64_INTEGER_PART_MAX);
+        }
+        // A trapping ranged target checks the range, not just the width: only
+        // a literal inside it, or a ranged cell it contains, cannot fail.
+        let ranged_target = match self.types.ranged_int_parts(target_ty) {
+            Some((radix_types::IntPolicy::Trapping, width, lo, hi)) => Some((width, (lo, hi))),
+            _ => None,
+        };
+        let Some(target_width) = ranged_target
+            .map(|(width, _)| width)
+            .or_else(|| self.trapping_integer_width(target_ty, &to))
+        else {
+            return false;
+        };
+        let target_range = ranged_target
+            .map(|(_, range)| range)
+            .or_else(|| integer_width_range(target_width));
+        if ranged_target.is_some() && self.types.is_assignable(source_ty, target_ty) {
+            return false;
+        }
+        match from.family {
+            NumericFactFamily::Float { .. } => {
+                let Some(value) = static_float_magnitude(source) else {
+                    return true;
+                };
+                let mode = self.interner.and_then(|interner| {
+                    params
+                        .iter()
+                        .find_map(|param| match interner.resolve(*param) {
+                            "floor" | "Floor" => Some("floor"),
+                            "ceil" | "Ceil" => Some("ceil"),
+                            "half_even" | "HalfEven" => Some("half_even"),
+                            "trunc" | "Trunc" => Some("trunc"),
+                            _ => None,
+                        })
+                });
+                !target_range.is_some_and(|range| float_rounding_fits(value, mode, range))
+            }
+            NumericFactFamily::Decimal => {
+                // d64 integer parts fit i64.
+                ranged_target.is_some()
+                    || !matches!(to.family, NumericFactFamily::SignedInt { rank: t } if t >= 3)
+            }
+            // `inf` into a bounded trapping integer is the magnitude-checked
+            // narrowing: failable unless a constant proves it fits.
+            NumericFactFamily::Unbounded
+            | NumericFactFamily::SignedInt { .. }
+            | NumericFactFamily::UnsignedInt { .. }
+            | NumericFactFamily::Modular { .. }
+            | NumericFactFamily::ModularSigned { .. }
+            | NumericFactFamily::SaturatingSigned { .. }
+            | NumericFactFamily::SaturatingUnsigned { .. } => {
+                if ranged_target.is_none() && from.family.integer_flows_into(to.family) {
+                    return false;
+                }
+                let fits = static_integer_magnitude(source)
+                    .zip(target_range)
+                    .is_some_and(|(value, (lo, hi))| (lo..=hi).contains(&value));
+                !fits
+            }
+        }
+    }
+
+    /// Whether a tensor-to-tensor `↦` can fail on its element conversion.
+    ///
+    /// A tensor source has no static magnitude, so the element pair alone
+    /// decides: the pair delegates to `numeric_conversion_can_fail`, which
+    /// applies the same width, signedness and range rules a scalar pair does.
+    /// Any other pair, including a non-tensor one, is not failable here.
+    pub(super) fn tensor_conversion_can_fail(
+        &self,
+        source: &HirExpression,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+    ) -> bool {
+        let source_ty = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
+        let target_ty = self.peel_alias_chain(target_resolved);
+        match (self.types.get(source_ty), self.types.get(target_ty)) {
+            (Type::Tensor(from_elem, _), Type::Tensor(to_elem, _)) => {
+                self.numeric_conversion_can_fail(source, *from_elem, *to_elem, params)
+            }
+            _ => false,
+        }
+    }
+
+    /// Carrier width of a trapping (non-policy, non-decimal) integer target.
+    fn trapping_integer_width(
+        &self,
+        target_ty: TypeId,
+        fact: &NumericFact,
+    ) -> Option<NumericWidth> {
+        match (self.types.get(target_ty), fact.family) {
+            (Type::Primitive(Primitive::Numerus), NumericFactFamily::SignedInt { .. }) => {
+                Some(NumericWidth::I64)
+            }
+            (
+                Type::SizedNumeric(Primitive::Numerus, width),
+                NumericFactFamily::SignedInt { .. } | NumericFactFamily::UnsignedInt { .. },
+            ) => Some(*width),
+            _ => None,
+        }
+    }
+
+    /// Whether a bare (recovery-less) `↦` of this pair can fail at run time
+    /// and therefore needs a failure channel: `ordo` and `valor` extractions,
+    /// JSON genus rows, instans parses, text/ascii into numeric or regex,
+    /// bytes into text or ascii, list into tensor or a length-ranged list,
+    /// and bytes into a tensor. Infallible pairs never look for a channel.
+    fn conversion_can_propagate_failure(&self, source_ty: TypeId, target_resolved: TypeId) -> bool {
+        let source = self.resolve_inferred_type(source_ty);
+        let target = self.resolve_inferred_type(target_resolved);
+        if self.is_ordo_from_number(source, target) {
+            return true;
+        }
+        if matches!(self.types.get(source), Type::Primitive(Primitive::Valor))
+            && !matches!(self.types.get(target), Type::Primitive(Primitive::Valor))
+        {
+            return true;
+        }
+        if matches!(self.types.get(target), Type::Primitive(Primitive::Json)) {
+            return matches!(
+                self.types.get(source),
+                Type::Primitive(Primitive::Textus | Primitive::Valor) | Type::Struct(_)
+            );
+        }
+        if matches!(self.types.get(source), Type::Primitive(Primitive::Json))
+            && matches!(self.types.get(target), Type::Struct(_))
+        {
+            return true;
+        }
+        if self.is_instans_type(target) {
+            return matches!(
+                self.types.get(source),
+                Type::Primitive(Primitive::Textus | Primitive::Valor)
+            );
+        }
+        match (
+            self.primitive_conversion_family(source),
+            self.primitive_conversion_family(target),
+        ) {
+            (
+                PrimitiveConversionFamily::Text | PrimitiveConversionFamily::Ascii,
+                PrimitiveConversionFamily::Number
+                | PrimitiveConversionFamily::Float
+                | PrimitiveConversionFamily::Regex,
+            )
+            | (
+                PrimitiveConversionFamily::Text | PrimitiveConversionFamily::Bytes,
+                PrimitiveConversionFamily::Ascii,
+            )
+            | (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Text) => true,
+            _ => matches!(
+                (self.types.get(source), self.types.get(target)),
+                (
+                    Type::Array(_),
+                    Type::Tensor(_, _) | Type::BoundedArray { .. }
+                ) | (
+                    // Into a length range any list can fail: the source
+                    // length may fall outside `[min, max]`.
+                    Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. },
+                    Type::RangedArray { .. }
+                ) | (
+                    Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. },
+                    Type::Tensor(_, _)
+                )
+            ),
+        }
+    }
+
+    /// Whether the pair is a numeric→`bivalens` truthiness conversion that
+    /// cannot fail — the one shape where a `⊥` default is meaningless and
+    /// gets its own refusal.
+    pub(super) fn is_infallible_numeric_truthiness_conversion(
+        &self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+    ) -> bool {
+        let source = self.resolve_inferred_type(source_ty);
+        let target = self.resolve_inferred_type(target_resolved);
+        matches!(
+            (
+                self.primitive_conversion_family(source),
+                self.primitive_conversion_family(target)
+            ),
+            (
+                PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float,
+                PrimitiveConversionFamily::Bivalens
+            )
+        )
+    }
+
+    /// Whether the type is an instant (`instans`, bare or sized) — the parse
+    /// target for text and `valor` time strings.
+    fn is_instans_type(&self, ty: TypeId) -> bool {
+        matches!(
+            self.types.get(self.resolve_inferred_type(ty)),
+            Type::Primitive(Primitive::Instans) | Type::SizedInstans(_)
+        )
+    }
+}
