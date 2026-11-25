@@ -1,0 +1,40 @@
++++ toml
+term = "generic size class inferred return"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "genus_field_decl", "generic_params", "size_param_list", "size_param", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "binding_decl", "varia_decl", "sit_decl", "typed_constructor", "field_list", "field_init", "field_key", "assignment", "place", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "primary", "nota_stmt"]
+category = "generic"
+canonical = false
+summary = "A size-generic class returned through an inferred binding preserves its concrete size arguments when passed to another generic callee."
+related = ["generic", "size", "class"]
+locale = "en"
+
++++ faber
+class SessionState<size C, size W, size KVD> {
+    mut int step_count
+}
+
+class SessionBranch<size C, size W, size KVD> {
+    let int snap
+}
+
+fn from_schedule<size C, size W, size KVD>() → SessionState<size C, size W, size KVD> {
+    return SessionState { step_count = C + W + KVD }
+}
+
+fn branch<size C, size W, size KVD>(SessionState<size C, size W, size KVD> base) → SessionBranch<size C, size W, size KVD> {
+    return SessionBranch { snap = base.step_count }
+}
+
+fn commit_prefix<size C, size W, size KVD>(mut SessionState<size C, size W, size KVD> base, SessionBranch<size C, size W, size KVD> br) → int {
+    base.step_count ← br.snap + 1
+    return base.step_count
+}
+
+main {
+    mut _ sess ← from_schedule<size 4, size 8, size 4>()
+    let _ br ← branch(sess)
+    print commit_prefix(mut sess, br)
+}
+
++++ text stdout
+17

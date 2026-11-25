@@ -288,7 +288,9 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             radix_types::AppliedArg::Type(self.canonicalize_type(id))
                         }
-                        radix_types::AppliedArg::Size(size) => radix_types::AppliedArg::Size(size),
+                        radix_types::AppliedArg::Size(size) => {
+                            radix_types::AppliedArg::Size(self.canonicalize_index(size))
+                        }
                     })
                     .collect::<Vec<_>>();
                 self.types.intern(Type::Applied(base, args))

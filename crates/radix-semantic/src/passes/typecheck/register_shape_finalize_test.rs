@@ -43,3 +43,42 @@ fn canonicalize_replaces_solved_hole_in_register_families() {
     }
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
 }
+
+#[test]
+fn canonicalize_replaces_solved_hole_in_applied_size_args() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let interner = Interner::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    let base = checker.types.intern(Type::Struct(crate::DefId(4117)));
+    let hole_c = solved_hole(&mut checker, 4);
+    let hole_w = solved_hole(&mut checker, 8);
+    let hole_kvd = solved_hole(&mut checker, 4);
+    let lit_4 = checker.types.intern_index(IndexExpr::Literal(4));
+    let lit_8 = checker.types.intern_index(IndexExpr::Literal(8));
+
+    let applied_with_holes = checker.types.intern(Type::Applied(
+        base,
+        vec![
+            radix_types::AppliedArg::Size(hole_c),
+            radix_types::AppliedArg::Size(hole_w),
+            radix_types::AppliedArg::Size(hole_kvd),
+        ],
+    ));
+    let expected = checker.types.intern(Type::Applied(
+        base,
+        vec![
+            radix_types::AppliedArg::Size(lit_4),
+            radix_types::AppliedArg::Size(lit_8),
+            radix_types::AppliedArg::Size(lit_4),
+        ],
+    ));
+
+    let canonical = checker.canonicalize_type(applied_with_holes);
+    assert!(
+        checker.types.equals(canonical, expected),
+        "solved size holes in Type::Applied must canonicalize to literals, got {:?}",
+        checker.types.get(canonical)
+    );
+    assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+}

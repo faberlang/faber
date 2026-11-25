@@ -1686,3 +1686,98 @@ main {
     assert_eq!(jit.status, Some(0), "{}", jit.stderr);
     assert_eq!(jit.stdout, "30\n12\n");
 }
+
+#[test]
+fn clif_jit_run_and_test_agree_on_member_imported_generic_class_inferred_return() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    fs::create_dir_all(app.join("src")).expect("create app src");
+    fs::write(
+        app.join("faber.toml"),
+        r#"
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write app manifest");
+    fs::write(
+        app.join("src/state.fab"),
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+class SessionState<size C, size W, size KVD> {
+    mut int step_count
+}
+
+@ public
+class SessionBranch<size C, size W, size KVD> {
+    let int snap
+}
+
+@ public
+fn from_schedule<size C, size W, size KVD>() → SessionState<size C, size W, size KVD> {
+    return SessionState { step_count = C + W + KVD }
+}
+
+@ public
+fn branch<size C, size W, size KVD>(SessionState<size C, size W, size KVD> base) → SessionBranch<size C, size W, size KVD> {
+    return SessionBranch { snap = base.step_count }
+}
+
+@ public
+fn commit_prefix<size C, size W, size KVD>(mut SessionState<size C, size W, size KVD> base, SessionBranch<size C, size W, size KVD> br) → int {
+    base.step_count ← br.snap + 1
+    return base.step_count
+}
+"#,
+    )
+    .expect("write state.fab");
+    fs::write(
+        app.join("src/main.fab"),
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "./state" let { SessionBranch, SessionState, branch, commit_prefix, from_schedule }
+
+main {
+    mut _ sess ← from_schedule<size 4, size 8, size 4>()
+    let _ br ← branch(sess)
+    print commit_prefix(mut sess, br)
+}
+
++++ faber test
+
+import from "./state" let { SessionBranch, SessionState, branch, commit_prefix, from_schedule }
+
+test "member imported generic class inferred return" {
+    mut _ sess ← from_schedule<size 4, size 8, size 4>()
+    let _ br ← branch(sess)
+    let int got ← commit_prefix(mut sess, br)
+    assert got ≡ 17
+}
+"#,
+    )
+    .expect("write main.fab");
+
+    let run = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&app));
+    assert_eq!(run.status, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout, "17\n");
+
+    let test = outcome(faber().arg("test").arg(&app));
+    assert_eq!(test.status, Some(0), "{}", test.stderr);
+}
