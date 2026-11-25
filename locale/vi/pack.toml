@@ -765,7 +765,7 @@ help = "use `@ nucleum lane \"position\"` or braced `lane = \"position\"`"
 message = "annotation `@ {annotation}` chưa được khai báo trên bề mặt reader này"
 help = "dùng `@ {expected}` cho locale reader của tệp này"
 
-[diagnostics.PARSE018.issues.ad_pattern_route_deferred]
+[diagnostics.PARSE018.issues.answer_pattern_route_deferred]
 message = "route dạng mẫu sau `@ {ad}` chưa được hỗ trợ"
 help = "chỉ phục vụ một route chính xác: `@ {ad} 'prefix:name'`"
 

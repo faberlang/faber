@@ -163,7 +163,10 @@ fn check_stmt(
 /// Report each route annotation at a location that cannot declare a top-level handler.
 fn reject_misplaced(annotations: &[Annotation], errors: &mut Vec<SemanticError>) {
     for (annotation, _) in ad_annotations(annotations) {
-        errors.push(invalid(annotation.span, "ad_handler_not_top_level_functio"));
+        errors.push(invalid(
+            annotation.span,
+            "answer_handler_not_top_level_functio",
+        ));
     }
 }
 
@@ -189,22 +192,22 @@ fn check_handler(
     };
     let span = first.span;
     for (extra, _) in ads.iter().skip(1) {
-        errors.push(invalid(extra.span, "ad_handler_multiple_routes"));
+        errors.push(invalid(extra.span, "answer_handler_multiple_routes"));
     }
     if !func.type_params.is_empty() {
-        errors.push(invalid(span, "ad_handler_generic"));
+        errors.push(invalid(span, "answer_handler_generic"));
     }
     if all().any(|a| matches!(a.kind, AnnotationKind::Nucleum(_))) {
-        errors.push(invalid(span, "ad_handler_kernel"));
+        errors.push(invalid(span, "answer_handler_kernel"));
     }
     if all().any(|a| annotation_named(a, interner, "externa")) {
-        errors.push(invalid(span, "ad_handler_externa"));
+        errors.push(invalid(span, "answer_handler_externa"));
     } else if func.body.is_none() {
-        errors.push(invalid(span, "ad_handler_bodyless"));
+        errors.push(invalid(span, "answer_handler_bodyless"));
     }
     if func.params.len() > 1 {
         errors.push(
-            invalid(span, "ad_handler_arity").with_arg("count", func.params.len().to_string()),
+            invalid(span, "answer_handler_arity").with_arg("count", func.params.len().to_string()),
         );
     }
 
@@ -212,11 +215,11 @@ fn check_handler(
     // handler-shape errors above still allow this first route to reserve its in-file name.
     let route = interner.resolve(route_sym);
     if !ad_route_shape_is_valid(route) {
-        errors.push(invalid(span, "ad_route_shape").with_arg("route", route));
+        errors.push(invalid(span, "answer_route_shape").with_arg("route", route));
         return;
     }
     if ad_route_is_reserved(route) {
-        errors.push(invalid(span, "ad_route_reserved").with_arg("route", route));
+        errors.push(invalid(span, "answer_route_reserved").with_arg("route", route));
         return;
     }
     let handler = interner.resolve(func.name.name).to_owned();

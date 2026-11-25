@@ -1,5 +1,5 @@
 //! Reader-locale round trip for the compiler-owned `@ ad '<route>'` handler
-//! annotation (en `@ call '<route>'`).
+//! annotation (en `@ answer '<route>'`).
 
 use crate::codegen::Target;
 use crate::driver::reemit_faber;
@@ -36,13 +36,13 @@ fn reemit(source: &str, to: &str) -> String {
 
 #[test]
 fn ad_annotation_round_trips_between_en_and_la() {
-    let en = "+++\nlocale = \"en\"\n+++\n@ call 'orders:list'\nfn orders(int n) → int {\n    return n\n}\n";
+    let en = "+++\nlocale = \"en\"\n+++\n@ answer 'orders:list'\nfn orders(int n) → int {\n    return n\n}\n";
     let la = reemit(en, "la");
     assert!(la.contains("@ ad 'orders:list'\nfunctio orders"), "la must spell @ ad:\n{la}");
     let back = reemit(&la, "en");
     assert!(
-        back.contains("@ call 'orders:list'\nfn orders"),
-        "en must spell @ call:\n{back}"
+        back.contains("@ answer 'orders:list'\nfn orders"),
+        "en must spell @ answer:\n{back}"
     );
     assert_eq!(back, reemit(en, "en"), "en→la→en must agree with en format");
     assert_eq!(la, reemit(&la, "la"), "la format must be a fixed point");

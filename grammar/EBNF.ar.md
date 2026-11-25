@@ -171,7 +171,7 @@ radix_annotation ::= '@' 'radix' radix_directive NEWLINE
 # [080] radix_directive
 radix_directive ::= 'مسار' STRING | 'backward' STRING | 'contract' STRING | 'نمط' IDENTIFIER 'في' concrete_type+
 # [081] ad_annotation
-ad_annotation ::= '@' 'اتصل' ASCII_STRING NEWLINE
+ad_annotation ::= '@' ('اتصل' | 'أجب') ASCII_STRING NEWLINE
 # [082] nondum_annotation
 nondum_annotation ::= '@' 'غير_مستقر' NON_NEWLINE_TOKEN* NEWLINE | '@' 'غير_مستقر' '{' annotation_field_list? '}'
 # [083] implendum_decl
@@ -1121,6 +1121,7 @@ productions. It is not a second keyword authority.
 | Error | `ارفض` | reject |
 | Testing | `معاد` | repeat |
 | Error | `يتطلب` | require |
+| Endpoints | `أجب` | handler-annotation end of the same call (own identity, en `answer`) |
 | Control | `اكسر` | break |
 | Expression | `scan` | ordered prefix-scan head (shared source spelling; contextual) |
 | Expression | `exclusive` | exclusive prefix-scan mode (shared source spelling; contextual) |
@@ -3531,9 +3532,10 @@ ordinary postfix `conversio` materializes the resulting conversation handle.
 - **Removed (parse error):** legacy typed `اتصل "route"` and block `meus`/`tuus` arms.
 - Types: compiler-owned `scrinium`, `status`; opaque `sermo` conversation handle.
 - English reader spellings: `sermo` is `channel`, `scrinium` is `frame`, and
-  the views `meus<T>` / `tuus<T>` are `send<T>` / `recv<T>` (`s.send<T>()`,
-  `s.recv<T>()`), and the view methods `fini` / `accipe` / `exhauri` are
-  `finish` / `get` / `drain` (`cursor` and `da` keep their spelling). An en file
+  the views `meus<T>` / `tuus<T>` are `send<T>` / `receive<T>` (`s.send<T>()`,
+  `s.receive<T>()`), and the view methods `fini` / `accipe` / `cursor` /
+  `exhauri` are `finish` / `get` / `iterator` / `drain` (`da` keeps its
+  spelling). An en file
   uses the English spellings only; the Latin ones are `unknown_method` there, and
   a `la` file uses the Latin ones only.
 - `sermo ↦ T` materializes inbound frames into one value of type `T` using
@@ -3567,11 +3569,12 @@ parameter.
 conversations, which stay portable across backends.
 
 `@ اتصل` on a function is the compiler-owned serving half of `اتصل`: it lets
-Faber code answer a route. `@ اتصل 'prefix:name'` (en `@ call`) on a top-level,
+Faber code answer a route. `@ اتصل 'prefix:name'` (en `@ answer`; the route
+expression itself stays en `call`) on a top-level,
 non-generic, bodied `دالة` serves that route.
 
 - Routes are exact: `prefix:name` or `prefix/name`. Pattern routes are deferred.
-- The annotation must be followed — directly, or after further stacked annotations — by a `دالة`; before any other declaration it is a parse error (`ad_annotation_requires_functio`), and it is never a `صنف` member, `تمايز` field or `عقد` method annotation.
+- The annotation must be followed — directly, or after further stacked annotations — by a `دالة`; before any other declaration it is a parse error (`answer_annotation_requires_functio`), and it is never a `صنف` member, `تمايز` field or `عقد` method annotation.
 - The handler takes zero or one parameter; the one parameter is the opener
   value of the calling `اتصل`.
 - A handler serves one route. Reserved prefixes (such as `runtime:`) and

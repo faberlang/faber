@@ -18,6 +18,7 @@ impl KeywordPack for EnPack {
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
             "call" => Some("ad"),
+            "answer" => Some("responsum"),
             "fn" => Some("functio"),
             "public" => Some("publica"),
             _ => None,
@@ -27,6 +28,7 @@ impl KeywordPack for EnPack {
     fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
         match latin_key {
             "ad" => Some("call"),
+            "responsum" => Some("answer"),
             "functio" => Some("fn"),
             "publica" => Some("public"),
             _ => None,
@@ -51,7 +53,11 @@ impl KeywordPack for LaPack {
 
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
-            "ad" => Some("ad"),
+            // la spells the opener and the annotation with one word; the
+            // annotation's registry row is declared first, so it owns the
+            // surface→key reverse cache, and the opener claims through the
+            // shared token identity.
+            "ad" => Some("responsum"),
             "functio" => Some("functio"),
             "publica" => Some("publica"),
             _ => None,
@@ -61,6 +67,7 @@ impl KeywordPack for LaPack {
     fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
         match latin_key {
             "ad" => Some("ad"),
+            "responsum" => Some("ad"),
             "functio" => Some("functio"),
             "publica" => Some("publica"),
             _ => None,
@@ -121,9 +128,33 @@ fn latin_ad_annotation_parses_to_structured_route() {
 }
 
 #[test]
-fn english_call_annotation_parses_to_structured_route() {
-    let result = parse_en("@ call 'clock/now'\nfn nunc() { }");
+fn english_answer_annotation_parses_to_structured_route() {
+    let result = parse_en("@ answer 'clock/now'\nfn nunc() { }");
     assert_eq!(route_of(&result), "clock/now");
+}
+
+#[test]
+fn retired_english_call_annotation_is_not_a_handler() {
+    // `call` stays the opener word; the retired annotation spelling never
+    // dispatches to the structured route handler and is refused as a generic
+    // annotation with a payload.
+    let result = parse_en("@ call 'clock/now'\nfn nunc() { }");
+    assert!(result.errors.iter().any(|error| {
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "unexpected_annotation_token")
+    }));
+    if let Some(program) = result.program.as_ref() {
+        let stmt = &program.statements[0];
+        assert!(
+            !stmt
+                .annotations
+                .iter()
+                .any(|annotation| matches!(annotation.kind, AnnotationKind::Ad(_))),
+            "@ call must not dispatch to the handler annotation"
+        );
+    }
 }
 
 #[test]
@@ -138,16 +169,19 @@ fn ad_annotation_stacks_with_visibility() {
 fn pattern_route_is_deferred() {
     assert_issue(
         &parse_la("@ ad sed \"orders:.*\"\nfunctio f() { }"),
-        "ad_pattern_route_deferred",
+        "answer_pattern_route_deferred",
     );
 }
 
 #[test]
 fn missing_route_is_pointed() {
-    assert_issue(&parse_la("@ ad\nfunctio f() { }"), "ad_annotation_route");
+    assert_issue(
+        &parse_la("@ ad\nfunctio f() { }"),
+        "answer_annotation_route",
+    );
     assert_issue(
         &parse_la("@ ad \"x:y\"\nfunctio f() { }"),
-        "ad_annotation_route",
+        "answer_annotation_route",
     );
 }
 
@@ -163,7 +197,7 @@ fn trailing_token_after_route_is_rejected() {
 fn ad_annotation_requires_a_functio() {
     assert_issue(
         &parse_la("@ ad 'x:y'\nsit numerus n ← 1"),
-        "ad_annotation_requires_functio",
+        "answer_annotation_requires_functio",
     );
 }
 

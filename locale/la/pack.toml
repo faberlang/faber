@@ -938,15 +938,15 @@ help = "remove the trailing annotation token"
 message = "ligatio @ {nucleum} lane '{name}' remota est; nucleum lane suam numquam nominat"
 help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i] {filum} f {fixum} v`"
 
-[diagnostics.PARSE018.issues.ad_annotation_route]
+[diagnostics.PARSE018.issues.answer_annotation_route]
 message = "`@ {ad}` viam ASCII inter apostrophos requirit"
 help = "scribe `@ {ad} 'praefixum:nomen'` ante {functio} tractatricem"
 
-[diagnostics.PARSE018.issues.ad_pattern_route_deferred]
+[diagnostics.PARSE018.issues.answer_pattern_route_deferred]
 message = "viae per exemplar post `@ {ad}` differuntur"
 help = "unam viam exactam servi: `@ {ad} 'praefixum:nomen'`"
 
-[diagnostics.PARSE018.issues.ad_annotation_requires_functio]
+[diagnostics.PARSE018.issues.answer_annotation_requires_functio]
 message = "`@ {ad}` declarationem {functio} notare debet"
 help = "pone `@ {ad} 'praefixum:nomen'` directe ante {functio} summi gradus"
 
@@ -2998,7 +2998,7 @@ help = "converte in genus rei tractatricis, aut prius {sermo} nudo assigna"
 message = "genus aspectus sermoni congruere debet: {tuus} genus responsi R accipit, {meus} genus aperientis O"
 help = "genus sermonis scribe aut argumentum generis omitte ut inferatur"
 
-[diagnostics.SEM010.issues.ad_handler_send_closed]
+[diagnostics.SEM010.issues.answer_handler_send_closed]
 message = "tractatrix viae Faber scrinia posteriora legere non potest, itaque ad eam mittere non licet"
 help = "omnia in aperiente transmitte; fini() claudere licet"
 
@@ -4195,39 +4195,39 @@ help = "build this program for `{target}`, or remove the target import"
 message = "invalid annotation"
 help = "fix the annotation contract before semantic lowering"
 
-[diagnostics.SEM018.issues.ad_handler_not_top_level_functio]
+[diagnostics.SEM018.issues.answer_handler_not_top_level_functio]
 message = "`@ {ad}` licet tantum in {functio} summi gradus"
 help = "move tractatricem in {functio} summi gradus; methodi et aliae declarationes vias non serviunt"
 
-[diagnostics.SEM018.issues.ad_handler_multiple_routes]
+[diagnostics.SEM018.issues.answer_handler_multiple_routes]
 message = "tractatrix unam tantum viam servit"
 help = "remove `@ {ad}` superfluum; scribe unam {functio} pro quaque via"
 
-[diagnostics.SEM018.issues.ad_handler_generic]
+[diagnostics.SEM018.issues.answer_handler_generic]
 message = "tractatrix viae generica esse non potest"
 help = "da tractatrici typos parametri et reditus concretos"
 
-[diagnostics.SEM018.issues.ad_handler_kernel]
+[diagnostics.SEM018.issues.answer_handler_kernel]
 message = "nucleus machinae viam servire non potest"
 help = "servi viam ex {functio} ordinaria quae nucleum mittit"
 
-[diagnostics.SEM018.issues.ad_handler_externa]
+[diagnostics.SEM018.issues.answer_handler_externa]
 message = "declaratio externa viam servire non potest"
 help = "servi viam ex {functio} cum corpore"
 
-[diagnostics.SEM018.issues.ad_handler_bodyless]
+[diagnostics.SEM018.issues.answer_handler_bodyless]
 message = "tractatrix viae corpus requirit"
 help = "da corpus {functio} tractatrici"
 
-[diagnostics.SEM018.issues.ad_handler_arity]
+[diagnostics.SEM018.issues.answer_handler_arity]
 message = "tractatrix viae nullum aut unum parametrum accipit, inventi {count}"
 help = "transmitte {genus} aut {iuncta} ut unicum parametrum aperiens"
 
-[diagnostics.SEM018.issues.ad_route_shape]
+[diagnostics.SEM018.issues.answer_route_shape]
 message = "via '{route}' non est via exacta `praefixum:nomen` aut `praefixum/nomen`"
 help = "scribe viam ASCII non vacuam, ut `@ {ad} 'ordines:index'`"
 
-[diagnostics.SEM018.issues.ad_route_reserved]
+[diagnostics.SEM018.issues.answer_route_reserved]
 message = "via '{route}' linguae tempori cursus reservata est"
 help = "elige viam extra praefixum `runtime:` et vias internas"
 

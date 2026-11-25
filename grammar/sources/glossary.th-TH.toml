@@ -127,6 +127,7 @@ siste = "ยุติ"
 repete = "ทำซ้ำ"
 requirit = "ต้องการ"
 reice = "ปฏิเสธ"
+responsum = "ตอบ"
 rumpe = "หยุด"
 # These scan clause words are shared source spellings, not Thai translations.
 scan = "scan"

@@ -672,11 +672,11 @@ A word is a prefix only in a unary slot, after whitespace, when the next token o
 
 `call 'route'` (la `ad`) is an expression that yields a `channel` (la `sermo`) conversation handle. The route is an `ascii` string. Optional opener `(expr)` is request data.
 
-Legacy typed `call "route" (args) → T { }` and statement-level `send`/`recv` (la `meus`/`tuus`) blocks are parse errors. Use postfix `↦ T` or `s.send<T>()` / `s.recv<T>()` on the handle. View methods in en: `finish` (la `fini`), `get` (la `accipe`), `drain` (la `exhauri`), `cursor`; `da` is unchanged. Latin spellings are refused in en files.
+Legacy typed `call "route" (args) → T { }` and statement-level `send`/`receive` (la `meus`/`tuus`) blocks are parse errors. Use postfix `↦ T` or `s.send<T>()` / `s.receive<T>()` on the handle. View methods in en: `finish` (la `fini`), `get` (la `accipe`), `drain` (la `exhauri`), `iterator` (la `cursor`); `da` is unchanged. Latin spellings are refused in en files.
 
 `channel<O, R>` carries its types: `O` each item sent, `R` each item framed back; bare
 `channel` means `channel<value, value>`. Types `frame` (la `scrinium`; opaque frame) and
-`status`/`send`/`recv` cover the conversation surface. `@ call 'prefix:name'` (la `@ ad`) on a
+`status`/`send`/`receive` cover the conversation surface. `@ answer 'prefix:name'` (la `@ ad`) on a
 top-level function marks it as the Faber-served answerer for that route — a static table, built at
 link time; duplicate routes across packages are a compile error. Served on Rust, Go, TypeScript and the
 MIR runner (`faber run corpus/reference/annotation/ad/serve-plain.fab` prints its answer).

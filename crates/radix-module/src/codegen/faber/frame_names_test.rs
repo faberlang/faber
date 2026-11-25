@@ -55,7 +55,7 @@ locale = "en"
 +++
 fn drain(channel s) → int {
     mut int n ← 0
-    for from s.recv<string>().cursor() let f {
+    for from s.receive<string>().iterator() let f {
         n ← n + 1
     }
     return n
@@ -65,7 +65,7 @@ main {
     let channel s ← call 'runtime:echo' ("salve")
     let send<value> outbound ← s.send<value>()
     let status closed ← outbound.finish()
-    let recv<string> t ← s.recv<string>()
+    let receive<string> t ← s.receive<string>()
     let frame<string> ∪ none received ← t.get()
     print closed
     print received
@@ -144,9 +144,9 @@ fn convert_la_to_en_spells_family_in_en() {
         "fn drain(channel s)",
         "let channel s ←",
         "let send<value> outbound ← s.send<value>()",
-        "let recv<string> t ← s.recv<string>()",
+        "let receive<string> t ← s.receive<string>()",
         "let frame<string> ∪ none received",
-        "s.recv<string>().cursor()",
+        "s.receive<string>().iterator()",
         "outbound.finish()",
         "t.get()",
     ] {
@@ -174,7 +174,7 @@ fn convert_en_to_la_round_trips_family() {
     ] {
         assert!(la.contains(needle), "la convert must contain `{needle}`:\n{la}");
     }
-    for en_word in ["channel", "frame<", "send<", "recv<", ".finish(", ".get("] {
+    for en_word in ["channel", "frame<", "send<", "receive<", ".finish(", ".get("] {
         assert!(!la.contains(en_word), "la convert must not keep `{en_word}`:\n{la}");
     }
     assert_checks("converted-la.fab", "la", &la);
@@ -191,14 +191,14 @@ fn convert_en_family_source_to_la() {
 
 #[test]
 fn en_view_method_alone_registers_frame_types() {
-    // A module that never opens `ad` but calls `s.recv<T>()` must still see
+    // A module that never opens `ad` but calls `s.receive<T>()` must still see
     // the builtin conversation family, as the Latin `s.tuus<T>()` does.
     let source = r#"+++
 locale = "en"
 +++
 fn drain(channel s) → int {
     mut int n ← 0
-    for from s.recv<string>().cursor() let f {
+    for from s.receive<string>().iterator() let f {
         n ← n + 1
     }
     return n

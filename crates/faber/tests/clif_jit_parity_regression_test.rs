@@ -359,7 +359,7 @@ fn a_local_call_handler_conversation_runs_natively() {
     let path = dir.path().join("handler.fab");
     fs::write(
         &path,
-        "@ call 'm:fail'\nfn fail(int n) → int ⇥ string {\n    throw \"bad §\"(n)\n}\nmain {\n    print \"before\"\n    do {\n        let int n ← call 'm:fail' (4) ↦ int\n        print n\n    } catch e {\n        print e\n    }\n}\n",
+        "@ answer 'm:fail'\nfn fail(int n) → int ⇥ string {\n    throw \"bad §\"(n)\n}\nmain {\n    print \"before\"\n    do {\n        let int n ← call 'm:fail' (4) ↦ int\n        print n\n    } catch e {\n        print e\n    }\n}\n",
     )
     .expect("fixture");
     let jit = run(&path, "clif-jit");

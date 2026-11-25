@@ -40,7 +40,7 @@ pub(super) const ISSUE_SERMO_REPLY_TYPE_MISMATCH: &str = "sermo_reply_type_misma
 /// conversation's `R` / `O`.
 pub(super) const ISSUE_SERMO_VIEW_TYPE_MISMATCH: &str = "sermo_view_type_mismatch";
 /// `meus.sink` toward a Faber handler: handlers cannot read later frames.
-pub(super) const ISSUE_AD_HANDLER_SEND_CLOSED: &str = "ad_handler_send_closed";
+pub(super) const ISSUE_AD_HANDLER_SEND_CLOSED: &str = "answer_handler_send_closed";
 /// A bare `sermo` flowing into a `sermo<O, R>` slot.
 pub(super) const ISSUE_SERMO_TYPED_FROM_UNTYPED: &str = "sermo_typed_from_untyped";
 /// Two typed conversations whose `O`/`R` arguments disagree.

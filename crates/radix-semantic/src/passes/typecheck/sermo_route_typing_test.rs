@@ -198,12 +198,12 @@ fn output_send_toward_a_faber_handler_is_rejected() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\ns.meus<textus>().sink(\"b\")",
-        "ad_handler_send_closed",
+        "answer_handler_send_closed",
     );
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nsit _ m ← s.meus<textus>()\nm.sink(\"b\")",
-        "ad_handler_send_closed",
+        "answer_handler_send_closed",
     );
 }
 

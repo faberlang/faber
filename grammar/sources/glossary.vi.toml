@@ -127,6 +127,7 @@ siste = "ngừng"
 repete = "lặp_lại"
 requirit = "yêu_cầu"
 reice = "từ_chối"
+responsum = "trả_lời"
 rumpe = "dừng"
 # These scan clause words are shared source spellings, not Vietnamese translations.
 scan = "scan"

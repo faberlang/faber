@@ -9,7 +9,7 @@ use radix_module::driver::Config;
 use crate::analyze::{AnalyzedProgram, analyze_package};
 use crate::test_support::{test_analysis_seams, test_temp_dir};
 
-const SERVE_ORDERS: &str = "+++\nlocale = \"en\"\n+++\n\n@ call 'orders:list'\nfn list_orders(int limit) → int {\n    return limit\n}\n\n@ public\nfn marker() → int {\n    return 1\n}\n";
+const SERVE_ORDERS: &str = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn list_orders(int limit) → int {\n    return limit\n}\n\n@ public\nfn marker() → int {\n    return 1\n}\n";
 
 /// Library package `shop` (provider `shop`) with `modules`, and consumer
 /// package `app` whose `main.fab` is `main_source`, lock-pinned to `shop`.
@@ -89,7 +89,7 @@ fn local_handler_is_in_file_interface_and_table() {
     write_two_packages(
         &dir,
         &[],
-        "+++\nlocale = \"en\"\n+++\n\n@ call 'clock:now'\nfn now() → int {\n    return 1\n}\n\nmain {\n    let int n ← call 'clock:now' ↦ int\n    print n\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ answer 'clock:now'\nfn now() → int {\n    return 1\n}\n\nmain {\n    let int n ← call 'clock:now' ↦ int\n    print n\n}\n",
     );
     let program = analyze(&dir).unwrap_or_else(|diagnostics| panic!("{diagnostics:?}"));
     let entry = program.entry_node().expect("entry node");
@@ -105,7 +105,7 @@ fn local_handler_is_in_file_interface_and_table() {
 fn duplicate_route_across_packages_names_both_definitions() {
     let dir = test_temp_dir("route-table-duplicate-packages");
     let main = format!(
-        "{CALLER}\n@ call 'orders:list'\nfn mine(int limit) → int {{\n    return limit\n}}\n",
+        "{CALLER}\n@ answer 'orders:list'\nfn mine(int limit) → int {{\n    return limit\n}}\n",
     );
     write_two_packages(&dir, &[("serve", SERVE_ORDERS)], &main);
     let Err(diagnostics) = analyze(&dir) else {
@@ -131,11 +131,11 @@ fn duplicate_route_across_local_modules_is_rejected() {
     write_two_packages(
         &dir,
         &[],
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"./other\" other\n\n@ call 'x:y'\nfn first() {\n}\n\nmain {\n    print other.marker()\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./other\" other\n\n@ answer 'x:y'\nfn first() {\n}\n\nmain {\n    print other.marker()\n}\n",
     );
     fs::write(
         dir.join("app").join("src").join("other.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ call 'x:y'\nfn second() {\n}\n\n@ public\nfn marker() → int {\n    return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ answer 'x:y'\nfn second() {\n}\n\n@ public\nfn marker() → int {\n    return 1\n}\n",
     )
     .expect("write sibling");
     let Err(diagnostics) = analyze(&dir) else {

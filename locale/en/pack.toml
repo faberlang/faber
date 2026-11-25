@@ -86,7 +86,11 @@ vide = "debug"
 # Entry and async
 argumenta = "args"
 incipit = "main"
+# The route opener and the handler annotation are two registry identities so
+# the two ends spell apart (operator ruling 2026-11-01): `call` asks,
+# `answer` receives. Latin keeps `ad` for both.
 ad = "call"
+responsum = "answer"
 # Morphology-driven async/stream surface
 fiet = "async"
 fiunt = "generator"
@@ -248,14 +252,15 @@ filtrum = "filter"
 series = "series"
 census = "census"
 ratio = "record"
-# Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
+# Conversation family (DECISIONS D6.16, amended 2026-11-01: the inbound view
+# pairs `receive` with `send`). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "channel"
 scrinium = "frame"
 trapped = "trapped"
 erratum = "error"
 meus = "send"
-tuus = "recv"
+tuus = "receive"
 
 [llm]
 system_prompt_snippet = "Write Faber code using LLM-optimized English keywords (fn, let, const, if, else, match, return, etc.) with invariant structural glyphs (←, →, ∴). Type-first declarations: fn greet(string msg) → string { return msg } When a string contains a quote character (\" or '), write it with «…»: guillemets need no escapes."
@@ -350,7 +355,9 @@ symmetrica = "difference_symmetric"
 unio = "union"
 
 # ascii (1) — method surface; do not retarget [types] cursor = "iterator".
-cursor = "cursor"
+# Amended 2026-11-01: the method matches the en type name `iterator` and is
+# shared by the sermo directional views (both receivers rename).
+cursor = "iterator"
 
 # textus (12) — accipe / continet / longitudo / sectio / vacua shared above.
 divide = "split"
@@ -1251,17 +1258,17 @@ help = "finish the annotation before the declaration; move the declaration to a 
 message = "the @ {nucleum} lane binding '{name}' was removed; a kernel never names its lane"
 help = "bind the iteration coordinate with `{apud}` on a `{filum}` loop: `{itera} {ex} t {apud} [i] {filum} f {sit} v`"
 
-[diagnostics.PARSE018.issues.ad_annotation_route]
-message = "`@ {ad}` requires a single-quoted ASCII route"
-help = "write `@ {ad} 'prefix:name'` before the handler {functio}"
+[diagnostics.PARSE018.issues.answer_annotation_route]
+message = "`@ {responsum}` requires a single-quoted ASCII route"
+help = "write `@ {responsum} 'prefix:name'` before the handler {functio}"
 
-[diagnostics.PARSE018.issues.ad_pattern_route_deferred]
-message = "pattern routes after `@ {ad}` are deferred"
-help = "serve one exact route: `@ {ad} 'prefix:name'`"
+[diagnostics.PARSE018.issues.answer_pattern_route_deferred]
+message = "pattern routes after `@ {responsum}` are deferred"
+help = "serve one exact route: `@ {responsum} 'prefix:name'`"
 
-[diagnostics.PARSE018.issues.ad_annotation_requires_functio]
-message = "`@ {ad}` must annotate a {functio} declaration"
-help = "place `@ {ad} 'prefix:name'` directly before a top-level {functio}"
+[diagnostics.PARSE018.issues.answer_annotation_requires_functio]
+message = "`@ {responsum}` must annotate a {functio} declaration"
+help = "place `@ {responsum} 'prefix:name'` directly before a top-level {functio}"
 
 [diagnostics.PARSE018.issues.wrong_locale_annotation]
 message = "annotation `@ {annotation}` is not declared on this reader surface"
@@ -3225,8 +3232,8 @@ message = "live {tuus} cursor values cannot be converted through aggregate {conv
 help = "Iterate the cursor locally and convert or store its yielded items, not the cursor itself"
 
 [diagnostics.SEM010.issues.live_tuus_cursor_direct_initializer]
-message = "tuus.cursor() is only supported as a direct local initializer"
-help = "Use `cursor()` only as a local initializer, then consume that local with {itera} {ex}"
+message = "tuus.iterator() is only supported as a direct local initializer"
+help = "Use `iterator()` only as a local initializer, then consume that local with {itera} {ex}"
 
 [diagnostics.SEM010.issues.live_tuus_cursor_value]
 message = "live {tuus} cursor values cannot be used as expressions yet"
@@ -3426,9 +3433,9 @@ help = "materialize as the reply type or a `{lista}` of replies, or assign to ba
 
 [diagnostics.SEM010.issues.sermo_view_type_mismatch]
 message = "the view type must match the conversation: {tuus} takes the reply type R, {meus} takes the opener type O"
-help = "use the reply type with `.recv<T>()` and the opener type with `.send<T>()`; omit `<T>` to infer it"
+help = "use the reply type with `.receive<T>()` and the opener type with `.send<T>()`; omit `<T>` to infer it"
 
-[diagnostics.SEM010.issues.ad_handler_send_closed]
+[diagnostics.SEM010.issues.answer_handler_send_closed]
 message = "a Faber route handler cannot read later frames, so sending toward it is not allowed"
 help = "Put all request data in the opener; call `send<T>().finish()` to close the outbound side."
 
@@ -4685,39 +4692,39 @@ help = "build this program for `{target}`, or remove the target import"
 message = "invalid annotation"
 help = "fix the annotation contract before semantic lowering"
 
-[diagnostics.SEM018.issues.ad_handler_not_top_level_functio]
-message = "`@ {ad}` is legal only on a top-level {functio}"
+[diagnostics.SEM018.issues.answer_handler_not_top_level_functio]
+message = "`@ {responsum}` is legal only on a top-level {functio}"
 help = "move the handler to a top-level {functio}; methods and other declarations cannot serve routes"
 
-[diagnostics.SEM018.issues.ad_handler_multiple_routes]
+[diagnostics.SEM018.issues.answer_handler_multiple_routes]
 message = "a handler serves exactly one route"
-help = "remove the extra `@ {ad}`; write one {functio} per route"
+help = "remove the extra `@ {responsum}`; write one {functio} per route"
 
-[diagnostics.SEM018.issues.ad_handler_generic]
+[diagnostics.SEM018.issues.answer_handler_generic]
 message = "a route handler cannot be generic"
 help = "give the handler concrete parameter and return types"
 
-[diagnostics.SEM018.issues.ad_handler_kernel]
+[diagnostics.SEM018.issues.answer_handler_kernel]
 message = "a device kernel cannot serve a route"
 help = "serve the route from an ordinary {functio} that launches the kernel"
 
-[diagnostics.SEM018.issues.ad_handler_externa]
+[diagnostics.SEM018.issues.answer_handler_externa]
 message = "an external declaration cannot serve a route"
 help = "serve the route from a {functio} with a body"
 
-[diagnostics.SEM018.issues.ad_handler_bodyless]
+[diagnostics.SEM018.issues.answer_handler_bodyless]
 message = "a route handler needs a body"
 help = "give the handler {functio} a body"
 
-[diagnostics.SEM018.issues.ad_handler_arity]
+[diagnostics.SEM018.issues.answer_handler_arity]
 message = "a route handler takes zero or one parameter, found {count}"
 help = "use zero parameters or one opener parameter; group multiple input values in an `@ json` {genus}"
 
-[diagnostics.SEM018.issues.ad_route_shape]
+[diagnostics.SEM018.issues.answer_route_shape]
 message = "route '{route}' is not an exact `prefix:name` or `prefix/name` route"
-help = "write a non-empty ASCII route such as `@ {ad} 'orders:list'`"
+help = "write a non-empty ASCII route such as `@ {responsum} 'orders:list'`"
 
-[diagnostics.SEM018.issues.ad_route_reserved]
+[diagnostics.SEM018.issues.answer_route_reserved]
 message = "route '{route}' is reserved for the language runtime"
 help = "choose a route outside the `runtime:` prefix and the builtin routes"
 

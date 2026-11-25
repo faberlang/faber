@@ -127,6 +127,7 @@ siste = "توقف"
 repete = "معاد"
 requirit = "يتطلب"
 reice = "ارفض"
+responsum = "أجب"
 rumpe = "اكسر"
 # These scan clause words are shared source spellings, not Arabic translations.
 scan = "scan"

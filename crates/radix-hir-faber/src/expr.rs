@@ -3042,7 +3042,7 @@ impl super::FaberCodegen<'_> {
             self.method_name_to_surface(name, surface)
         } else if let Some(view) = self.sermo_view_method(receiver, name, names) {
             // `s.meus<T>()` / `s.tuus<T>()` use the view type's pack row;
-            // English therefore emits `s.send<T>()` / `s.recv<T>()`.
+            // English therefore emits `s.send<T>()` / `s.receive<T>()`.
             surface
                 .type_surface(TypeBindingKind::Frame(view))
                 .to_owned()

@@ -49,12 +49,12 @@ fn en_accepts_every_projected_channel_view_spelling() {
         "    let send<string> m ← s.send<string>()\n\
          \x20   m.sink(\"ping\")\n\
          \x20   let status out ← m.finish()\n\
-         \x20   let recv<string> t ← s.recv<string>()\n\
-         \x20   for from t.cursor() let frame {\n    }\n\
+         \x20   let receive<string> t ← s.receive<string>()\n\
+         \x20   for from t.iterator() let frame {\n    }\n\
          \x20   let status done ← t.finish()\n\
-         \x20   let recv<string> t2 ← s.recv<string>()\n\
+         \x20   let receive<string> t2 ← s.receive<string>()\n\
          \x20   let frame<string> ∪ none got ← t2.get()\n\
-         \x20   let recv<string> t3 ← s.recv<string>()\n\
+         \x20   let receive<string> t3 ← s.receive<string>()\n\
          \x20   let string drained ← t3.drain()",
     );
     let result = analyze("en", &source);
@@ -67,11 +67,11 @@ fn en_refuses_each_latin_channel_view_spelling() {
     // and each projected method on its view.
     let cases = [
         "    let send<string> m ← s.meus<string>()",
-        "    let recv<string> t ← s.tuus<string>()",
+        "    let receive<string> t ← s.tuus<string>()",
         "    let send<string> m ← s.send<string>()\n    let status x ← m.fini()",
-        "    let recv<string> t ← s.recv<string>()\n    let status x ← t.fini()",
-        "    let recv<string> t ← s.recv<string>()\n    let frame<string> ∪ none g ← t.accipe()",
-        "    let recv<string> t ← s.recv<string>()\n    let string d ← t.exhauri()",
+        "    let receive<string> t ← s.receive<string>()\n    let status x ← t.fini()",
+        "    let receive<string> t ← s.receive<string>()\n    let frame<string> ∪ none g ← t.accipe()",
+        "    let receive<string> t ← s.receive<string>()\n    let string d ← t.exhauri()",
     ];
     for body in cases {
         let result = analyze("en", &en_program(body));
@@ -99,7 +99,7 @@ fn la_keeps_the_latin_channel_view_spellings_and_refuses_the_en_ones() {
 
     for body in [
         "    sit meus<textus> m ← s.send<textus>()",
-        "    sit tuus<textus> t ← s.recv<textus>()",
+        "    sit tuus<textus> t ← s.receive<textus>()",
     ] {
         let result = analyze("la", &la_program(body));
         assert!(

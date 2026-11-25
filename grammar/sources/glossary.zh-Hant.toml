@@ -127,6 +127,7 @@ siste = "停止"
 repete = "重複"
 requirit = "需要"
 reice = "拒絕"
+responsum = "應答"
 rumpe = "中斷"
 # These scan clause words are shared source spellings, not Chinese translations.
 scan = "scan"

@@ -47,7 +47,7 @@ fn en_pack() -> LocalePack {
 #[test]
 fn en_string_cursor_accepts_as_iterator_character() {
     let source = r"fn walk(string s) → iterator<char> {
-    return s.cursor()
+    return s.iterator()
 }";
     let mut config = crate::PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(en_pack());

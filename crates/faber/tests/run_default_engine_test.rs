@@ -118,7 +118,7 @@ fn with_empty_entry(source: &Path) -> (tempfile::TempDir, PathBuf) {
 const DECLINED_PROGRAM: &str = r#"
 fn count_items(channel s) → int {
     mut int n ← 0
-    for from s.recv<string>().cursor() let item {
+    for from s.receive<string>().iterator() let item {
         print item.data
         n ← n + 1
     }
@@ -132,7 +132,7 @@ main {
     outbound.finish()
     print count_items(s)
     let channel second ← call 'runtime:echo' ("vale")
-    let frame<string> ∪ none first ← second.recv<string>().get()
+    let frame<string> ∪ none first ← second.receive<string>().get()
     print first?.data
 }
 "#;
@@ -1625,7 +1625,7 @@ fn a_declined_host_half_is_refused_unless_reference_was_requested() {
 
 fn count_items(channel s) → int {{
     mut int n ← 0
-    for from s.recv<string>().cursor() let item {{
+    for from s.receive<string>().iterator() let item {{
         print item.data
         n ← n + 1
     }}
@@ -1654,7 +1654,7 @@ main {{
     outbound.finish()
     print count_items(s)
     let channel second ← call 'runtime:echo' ("vale")
-    let frame<string> ∪ none first ← second.recv<string>().get()
+    let frame<string> ∪ none first ← second.receive<string>().get()
     print first?.data
     do {{
         fsys.write_file("{}", "written")

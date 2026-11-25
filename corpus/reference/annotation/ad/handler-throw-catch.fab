@@ -15,7 +15,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • A failure raised by a `@ call` handler crosses the call boundary as the
+#   • A failure raised by a `@ answer` handler crosses the call boundary as the
 #     thrown text, rather than becoming a successful return value.
 #   • The enclosing `do/catch` receives that text; statements after the call
 #     are skipped when the handler fails.
@@ -23,7 +23,7 @@ locale = "en"
 # See also: ad, call, iace, cape
 # =============================================================================
 
-@ call 'm:fail'
+@ answer 'm:fail'
 fn fail(int n) → int ⇥ string {
     throw "bad §"(n)
 }

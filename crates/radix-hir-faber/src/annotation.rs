@@ -146,17 +146,26 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        writer.write("@ ");
-        writer.write(&self.annotation_surface_spelling(annotation.family, surface));
-
-        // `@ ad '<route>'` re-emits its single-quoted ASCII route literal —
-        // the parser production has no braced record form.
+        // `@ ad '<route>'` (en `@ answer '<route>'`) re-emits its single-quoted
+        // ASCII route literal — the parser production has no braced record form.
+        // Project through `responsum` when the pack spells it apart from `ad`
+        // (en `answer`); packs without a `responsum` row (such as Latin) keep `ad`.
         if let Some(route) = annotation.ad_route(self.interner) {
+            writer.write("@ ");
+            let spelling = surface.contextual_keyword("responsum");
+            if spelling == "responsum" {
+                writer.write(surface.contextual_keyword("ad"));
+            } else {
+                writer.write(spelling);
+            }
             writer.write(" '");
             writer.write(self.interner.resolve(route));
             writer.write("'");
             return;
         }
+
+        writer.write("@ ");
+        writer.write(&self.annotation_surface_spelling(annotation.family, surface));
 
         // `@ kernel relaxed` / `@ kernel unsafe`: the tier is a sugar word
         // after the family, spelled in the source locale. The parser admits

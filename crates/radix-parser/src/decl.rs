@@ -31,8 +31,8 @@
 
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::{
-    KeywordKind, KeywordOwner, KeywordScope, Span, TokenKind, keyword_allowed_as_ident,
-    keyword_spelling_for_token, lookup_keyword_spec,
+    KeywordKind, KeywordOwner, KeywordScope, KeywordSurfaceMode, Span, TokenKind,
+    keyword_allowed_as_ident, keyword_spelling_for_token, lookup_keyword_spec,
 };
 #[allow(clippy::wildcard_imports)]
 use radix_syntax::*;
@@ -3627,15 +3627,27 @@ impl Parser {
                 spec.scope,
                 KeywordScope::Contextual(owners)
                     if owners.contains(&KeywordOwner::AnnotationName)
-            );
+            )
+            // The handler annotation shares its token identity with the route
+            // opener row: an undeclared Latin spelling of either registry row
+            // is the annotation family's Latin form in annotation-name
+            // position, and the expected spelling is the annotation row's own.
+            || spec.token_kind.as_ref() == Some(&TokenKind::Ad);
         if !annotation_owned {
             return None;
         }
 
+        // The handler annotation's expected spelling is its own registry
+        // row's, not the route opener row the shared token identity points at.
+        let expected_key = if spec.token_kind.as_ref() == Some(&TokenKind::Ad) {
+            "responsum"
+        } else {
+            spec.text
+        };
         self.reader_keyword_surfaces
-            .get(spec.text)
+            .get(expected_key)
             .cloned()
-            .or_else(|| Some(spec.text.to_owned()))
+            .or_else(|| Some(expected_key.to_owned()))
     }
 
     /// Parse one annotation after `@`, selecting structured forms before generic fallbacks.
@@ -3672,11 +3684,12 @@ impl Parser {
         // declared (registry-direct surfaces resolve every spelling). Token-
         // shaped keyword tokens (hand-built streams) are declared by
         // construction.
-        let annotation_identity = match raw_annotation_name.as_deref() {
+        let annotation_claim_key = match raw_annotation_name.as_deref() {
             Some(raw) => self.keyword_claim_key_for_text(raw),
             None => Some(self.interner.resolve(name.name)),
-        }
-        .and_then(|latin| lookup_keyword_spec(latin).and_then(|spec| spec.token_kind.clone()));
+        };
+        let annotation_identity = annotation_claim_key
+            .and_then(|latin| lookup_keyword_spec(latin).and_then(|spec| spec.token_kind.clone()));
 
         if matches!(
             annotation_identity.as_ref(),
@@ -3719,7 +3732,21 @@ impl Parser {
 
         // Route registration needs a typed route/span payload for semantic checks, so it must
         // not fall through to a generic statement annotation with unvalidated raw arguments.
-        if matches!(annotation_identity, Some(TokenKind::Ad)) {
+        // The handler annotation owns the `responsum` registry identity; a
+        // pack that spells it (en: `answer`) dispatches only through that row,
+        // so the opener spelling (`call`) cannot pose as a handler. A surface
+        // without an annotation row (Latin, which spells the opener and the
+        // annotation with one word) keeps dispatching through the shared `ad`
+        // identity, and registry-direct surfaces resolve every spelling.
+        let annotation_dispatchable = annotation_claim_key == Some("responsum")
+            || (annotation_claim_key == Some("ad")
+                && match self.keyword_surface {
+                    KeywordSurfaceMode::RegistryDirect => true,
+                    KeywordSurfaceMode::PackAuthoritative => {
+                        !self.reader_keyword_surfaces.contains_key("responsum")
+                    }
+                });
+        if annotation_dispatchable {
             return self.parse_ad_annotation();
         }
 
@@ -3788,16 +3815,16 @@ impl Parser {
     /// Top-level placement, handler shape, and reserved-route checks belong to semantic analysis.
     fn parse_ad_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         if self.next_word_is("sed") {
-            return Err(self.invalid_annotation_error("ad_pattern_route_deferred"));
+            return Err(self.invalid_annotation_error("answer_pattern_route_deferred"));
         }
         let TokenKind::AsciiString(route) = self.peek().kind else {
-            return Err(self.invalid_annotation_error("ad_annotation_route"));
+            return Err(self.invalid_annotation_error("answer_annotation_route"));
         };
         let route_span = self.current_span();
         self.advance();
         self.expect_annotation_end("unexpected token after @ ad")?;
         if !self.check(&TokenKind::At) && self.current_keyword_ident() != Some(TokenKind::Functio) {
-            return Err(self.invalid_annotation_error("ad_annotation_requires_functio"));
+            return Err(self.invalid_annotation_error("answer_annotation_requires_functio"));
         }
         Ok(AnnotationKind::Ad(AdAnnotation { route, route_span }))
     }

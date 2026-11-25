@@ -1,8 +1,8 @@
 +++ faber
-# Imports encode.fab (which contains the @ call 'h264:encode-block'
+# Imports encode.fab (which contains the @ answer 'h264:encode-block'
 # conversation function) but never calls it. On the MIR runner this package
 # fails at module load if the runner refuses to instantiate the unresolved
-# generic `recv<list<int>>` in the never-executed function.
+# generic `receive<list<int>>` in the never-executed function.
 import from "§h264/encode"
 
 main {

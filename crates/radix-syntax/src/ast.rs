@@ -2843,7 +2843,7 @@ pub enum AnnotationKind {
     /// signature during semantic enrollment; the marker carries no payload.
     Conversio,
     /// `@ ad '<route>'` — compiler-owned route handler registration on a
-    /// top-level `functio` (en `@ call '<route>'`). Legality (placement,
+    /// top-level `functio` (en `@ answer '<route>'`). Legality (placement,
     /// handler shape, reserved routes) is semantic policy, not syntax.
     Ad(AdAnnotation),
     /// CLI program metadata.

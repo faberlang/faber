@@ -466,11 +466,10 @@ const CONVERSION_HINT_REDUCTION_SCAN_HEAD: &[KeywordOwner] = &[
     KeywordOwner::ReductionHead,
     KeywordOwner::ScanHead,
 ];
-// WHY: `ad` opens the route expression and names the compiler-owned
-// `@ ad '<route>'` handler annotation; claiming the annotation slot seals the
-// locale surface (`@ ad` under an en reader is `wrong_locale_annotation`).
-const ROUTE_EXPRESSION_OR_ANNOTATION: &[KeywordOwner] =
-    &[KeywordOwner::RouteExpression, KeywordOwner::AnnotationName];
+// WHY: `ad` opens the route expression; the `@ '<route>'` handler annotation
+// moved to its own registry identity (`responsum`) so reader packs can spell
+// the two ends apart (en: `call` opens, `answer` receives).
+const ROUTE_EXPRESSION: &[KeywordOwner] = &[KeywordOwner::RouteExpression];
 const ANNOTATION_MODIFIER: &[KeywordOwner] = &[KeywordOwner::AnnotationModifier];
 // Test annotation spellings can be claimed after `@` as well as in the named
 // contextual slots below. General name-slot exemptions are handled separately
@@ -1222,10 +1221,22 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         category: KeywordKind::EntryPoint,
     },
     // === Keywords: Endpoint ===
+    // WHY: the `@ '<route>'` handler annotation owns a registry identity apart
+    // from the route-expression word so a reader pack can spell the two ends
+    // differently (en spells the annotation `answer` and keeps `call` for the
+    // opener). Declared before `ad` so a pack spelling both with one word (la
+    // keeps `ad` for both) wins the surface→key reverse cache for this row,
+    // and so the token-identity reverse lookup still reports `ad`.
+    KeywordSpec {
+        text: "responsum",
+        token_kind: Some(TokenKind::Ad),
+        scope: KeywordScope::Contextual(ANNOTATION_NAME),
+        category: KeywordKind::Endpoint,
+    },
     KeywordSpec {
         text: "ad",
         token_kind: Some(TokenKind::Ad),
-        scope: KeywordScope::Contextual(ROUTE_EXPRESSION_OR_ANNOTATION),
+        scope: KeywordScope::Contextual(ROUTE_EXPRESSION),
         category: KeywordKind::Endpoint,
     },
     // === Keywords: Misc ===

@@ -395,7 +395,7 @@ fn stream_authored_head_is_named() {
     // erases only the applied semantic witness to the bare carrier `sermo`,
     // canonicalizing the children instead of dropping them.
     let source = concat!(
-        "@ call 'salutatio:greeting'\n",
+        "@ answer 'salutatio:greeting'\n",
         "fn greeting() → string {\n",
         "    return \"salve\"\n",
         "}\n",

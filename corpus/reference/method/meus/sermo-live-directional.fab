@@ -15,8 +15,8 @@ locale = "en"
 #
 # What this teaches:
 #   • Directional sermo views — `send<T>` (explain term `meus`) for outbound
-#     frames, `recv<T>` (`tuus`) for inbound frames on a sermo connection
-#   • Cursor iteration — `itera ex t.cursor()` consumes inbound frames
+#     frames, `receive<T>` (`tuus`) for inbound frames on a sermo connection
+#   • Iteration — `itera ex t.iterator()` consumes inbound frames
 #   • Single reception — `get()` (explain term `accipe`) pulls a single
 #     scrinium from the inbound queue
 #
@@ -26,10 +26,10 @@ locale = "en"
 # See also: ad, sermo, tuus, scrinium, cursor, accipe
 # =============================================================================
 
-# Live `send<T>` / `recv<T>` directional views
+# Live `send<T>` / `receive<T>` directional views
 #
 # runtime:echo returns one inbound textus frame per conversation.
-# get, cursor, and drain may share one recv queue; mix them only when
+# get, iterator, and drain may share one receive queue; mix them only when
 # ordered consumption is intentional.
 
 main {
@@ -37,15 +37,15 @@ main {
     let send<string> m ← s.send<string>()
     m.sink("ping")
     let status outbound ← m.finish()
-    let recv<string> t ← s.recv<string>()
+    let receive<string> t ← s.receive<string>()
 
-    for from t.cursor() let frame {
+    for from t.iterator() let frame {
         assert frame.data ≡ "salve"
     }
 
     let status inbound ← t.finish()
     let channel s2 ← call 'runtime:echo' ("salve")
-    let recv<string> t2 ← s2.recv<string>()
+    let receive<string> t2 ← s2.receive<string>()
     let frame<string> ∪ none got ← t2.get()
     let status accipe_done ← t2.finish()
     print outbound

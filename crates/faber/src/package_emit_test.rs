@@ -382,7 +382,7 @@ entry = "main.fab"
     .expect("manifest");
     fs::write(
         pkg.join("src/main.fab"),
-        "@ call 'solum:lege'\nfn lege(string via) → string {\n    return via\n}\n\nmain { let string body ← call 'solum:lege' (\"data.txt\") ↦ string print body }\n",
+        "@ answer 'solum:lege'\nfn lege(string via) → string {\n    return via\n}\n\nmain { let string body ← call 'solum:lege' (\"data.txt\") ↦ string print body }\n",
     )
     .expect("entry");
 

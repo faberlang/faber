@@ -686,6 +686,7 @@ tree_sitter_missing = []
 # | Async | `tacebit` | await-discard |
 # | Async | `variandum` | await-bind mutable |
 # | Endpoints | `ad` | capability call |
+# | Endpoints | `responsum` | handler-annotation end of the same call (own identity, en `answer`) |
 # | Boolean | `aut` | or |
 # | Boolean | `est` | is / type test |
 # | Boolean | `et` | and |
@@ -952,7 +953,7 @@ program       := regio_decl? statement*
 regio_decl    := 'regio' IDENTIFIER
 statement     := annotation* statement_core | kernel_decl | ad_handler_decl | nondum_functio_decl
 # An `@ ad '<route>'` annotation must be followed — directly, or after further
-# stacked annotations — by a `functio` (`ad_annotation_requires_functio`); it
+# stacked annotations — by a `functio` (`answer_annotation_requires_functio`); it
 # attaches to no other declaration and to no `genus` member, `discretio` field
 # or `implendum` method, so `annotation` below leaves it out. Top-level
 # placement, handler shape and reserved routes are semantic.
@@ -1202,9 +1203,12 @@ nucleum_field          := 'fragment' '=' ('verum' | 'falsum')
 # name. `"ordering"` is the only recognized role today.
 radix_annotation       := '@' 'radix' radix_directive NEWLINE
 radix_directive        := 'lane' STRING | 'backward' STRING | 'contract' STRING | 'typus' IDENTIFIER 'in' concrete_type+
-# `@ ad '<route>'` (en `@ call`) registers a top-level `functio` as the handler
-# for one exact route. Pattern routes (`@ ad sed "…"`) are deferred.
-ad_annotation          := '@' 'ad' ASCII_STRING NEWLINE
+# `@ ad '<route>'` (en `@ answer`) registers a top-level `functio` as the
+# handler for one exact route. Pattern routes (`@ ad sed "…"`) are deferred.
+# The annotation keyword is its own registry identity (`responsum`): a pack
+# may spell both ends alike (la keeps `ad`) or apart (en spells the annotation
+# `answer` and keeps `call` for the route expression).
+ad_annotation          := '@' ('ad' | 'responsum') ASCII_STRING NEWLINE
 # `@ nondum [TARGET] ["REASON"]` (en `@ unstable`): the availability marker.
 # Without a target the declaration is unavailable on every target. It is an
 # `annotation_sugar` or `braced_annotation` with the claimed name `nondum`

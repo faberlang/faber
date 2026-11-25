@@ -42,7 +42,7 @@ fn job_byte(int value) → b8 {
 
 # One immutable job crosses the native conversation boundary. The reply has
 # NAL length, motion vector, NAL bytes, then 384 reconstructed block samples.
-@ call 'h264:encode-block'
+@ answer 'h264:encode-block'
 fn encode_job(list<int> job) → list<int> {
     let int frame ← job[2]
     let int mb ← job[3]
@@ -246,7 +246,7 @@ fn encode_frames(list<b8> input, int width, int height, int count, int qp, int w
                     phase_started ← time.monotonic()
                 }
 
-                let frame<list<int>> ∪ none result ← item.recv<list<int>>().get()
+                let frame<list<int>> ∪ none result ← item.receive<list<int>>().get()
 
                 if profile {
                     receive_wait_ns ← receive_wait_ns + time.monotonic() - phase_started

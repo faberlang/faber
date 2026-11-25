@@ -540,7 +540,7 @@ pub fn directional_view_payload_type_id(
 #[must_use]
 ///
 /// `locale_pack` supplies reader spellings of the sermo view methods
-/// (`s.recv<T>()` under en is `s.tuus<T>()`) and of the type names; member
+/// (`s.receive<T>()` under en is `s.tuus<T>()`) and of the type names; member
 /// names are not canonicalized before semantic analysis, so both spellings
 /// must be recognized here.
 ///

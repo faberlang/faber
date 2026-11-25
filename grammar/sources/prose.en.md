@@ -2361,9 +2361,10 @@ ordinary postfix `conversio` materializes the resulting conversation handle.
 - **Removed (parse error):** legacy typed `ad "route"` and block `meus`/`tuus` arms.
 - Types: compiler-owned `scrinium`, `status`; opaque `sermo` conversation handle.
 - English reader spellings: `sermo` is `channel`, `scrinium` is `frame`, and
-  the views `meus<T>` / `tuus<T>` are `send<T>` / `recv<T>` (`s.send<T>()`,
-  `s.recv<T>()`), and the view methods `fini` / `accipe` / `exhauri` are
-  `finish` / `get` / `drain` (`cursor` and `da` keep their spelling). An en file
+  the views `meus<T>` / `tuus<T>` are `send<T>` / `receive<T>` (`s.send<T>()`,
+  `s.receive<T>()`), and the view methods `fini` / `accipe` / `cursor` /
+  `exhauri` are `finish` / `get` / `iterator` / `drain` (`da` keeps its
+  spelling). An en file
   uses the English spellings only; the Latin ones are `unknown_method` there, and
   a `la` file uses the Latin ones only.
 - `sermo ↦ T` materializes inbound frames into one value of type `T` using
@@ -2397,11 +2398,12 @@ parameter.
 conversations, which stay portable across backends.
 
 `@ ad` on a function is the compiler-owned serving half of `ad`: it lets
-Faber code answer a route. `@ ad 'prefix:name'` (en `@ call`) on a top-level,
+Faber code answer a route. `@ ad 'prefix:name'` (en `@ answer`; the route
+expression itself stays en `call`) on a top-level,
 non-generic, bodied `functio` serves that route.
 
 - Routes are exact: `prefix:name` or `prefix/name`. Pattern routes are deferred.
-- The annotation must be followed — directly, or after further stacked annotations — by a `functio`; before any other declaration it is a parse error (`ad_annotation_requires_functio`), and it is never a `genus` member, `discretio` field or `implendum` method annotation.
+- The annotation must be followed — directly, or after further stacked annotations — by a `functio`; before any other declaration it is a parse error (`answer_annotation_requires_functio`), and it is never a `genus` member, `discretio` field or `implendum` method annotation.
 - The handler takes zero or one parameter; the one parameter is the opener
   value of the calling `ad`.
 - A handler serves one route. Reserved prefixes (such as `runtime:`) and
