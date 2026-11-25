@@ -208,7 +208,7 @@ fn generic_size_arguments_keep_extent_aware_marker_spelling() {
 
     let cases = [
         (affine, "Session<magnitudo (C + 1)>", 10),
-        (hole, "Session<_>", 11),
+        (hole, "Session<magnitudo _>", 11),
         (shape, "Session<[2, 3]>", 12),
         (runtime, "Session<magnitudo n>", 13),
         (runtime_affine, "Session<magnitudo (n - 1)>", 14),

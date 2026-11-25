@@ -1,7 +1,7 @@
 //! Queue, stack, string and ascii capacities survive Faber re-emission with the
 //! `size` marker: `queue<int, size 4>`, `stack<int, size N>`,
-//! `string<size 8>`, `ascii<size 1>`. The `_` hole stays bare. The marker is
-//! translated with the locale, and re-emitting the output is byte-identical.
+//! `string<size 8>`, `ascii<size 1>`. The count hole is `size _`; bare `_` stays a
+//! type hole. The marker is translated with the locale, and re-emitting is byte-identical.
 
 use crate::codegen::Target;
 use crate::driver::reemit_faber;
@@ -88,5 +88,5 @@ fn en_to_a_non_latin_locale_translates_the_marker() {
     assert!(zh.contains("栈<整数, 维度 2> s"), "{zh}");
     assert!(zh.contains("文本<维度 8> t"), "{zh}");
     assert!(zh.contains("窄字串<维度 1> c"), "{zh}");
-    assert!(zh.contains("队列<整数, _> h"), "{zh}");
+    assert!(zh.contains("队列<整数, 维度 _> h"), "{zh}");
 }
