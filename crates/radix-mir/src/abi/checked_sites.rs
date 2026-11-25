@@ -141,9 +141,9 @@ pub fn checked_site_text(
         }
         (MirIntrinsic::Convert(conversion), CheckedSiteKind::Conversion) => {
             if float_type(conversion.source_ty, types) {
-                "fractus to numerus conversion out of range".to_owned()
+                "float to integer conversion out of range".to_owned()
             } else {
-                "numerus to numerus conversion out of range".to_owned()
+                "integer conversion out of range".to_owned()
             }
         }
         (MirIntrinsic::Panic | MirIntrinsic::Abort, CheckedSiteKind::Panic) => {

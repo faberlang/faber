@@ -120,7 +120,7 @@ fn bytes_to_text_conversion_emits_from_utf8_with_expect() {
     assert!(code.contains("std::str::from_utf8("), "expected from_utf8, got:\n{code}");
     assert!(
         code.contains("faber::trap::ok(std::str::from_utf8(")
-            && code.contains("faber::Trap::Other(\"list<b8> to textus conversion failed: invalid UTF-8\")"),
+            && code.contains("faber::Trap::Other(\"list<b8> to text conversion failed: invalid UTF-8\")"),
         "expected expect, got:\n{code}"
     );
 }
@@ -185,7 +185,7 @@ fn float_to_integer_conversion_emits_checked_truncation() {
         "expected checked range conversion, got:\n{code}"
     );
     assert!(
-        code.contains("faber::Trap::OutOfRange(\"fractus\", \"numerus\")"),
+        code.contains("faber::Trap::OutOfRange(\"float\", \"integer\")"),
         "expected the runner's failure text, got:\n{code}"
     );
 }
@@ -358,7 +358,7 @@ fn value_to_integer_conversion_emits_from_value() {
     let code = super::rust_output(result).code;
     assert!(
         code.contains("<i64 as faber::FromValor>::from_valor")
-            && code.contains("faber::Trap::Conversion(\"valor\", \"numerus\")"),
+            && code.contains("faber::Trap::Conversion(\"valor\", \"integer\")"),
         "expected valor numerus extraction, got:\n{code}"
     );
 }

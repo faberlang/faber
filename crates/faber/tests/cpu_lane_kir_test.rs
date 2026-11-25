@@ -113,7 +113,7 @@ locale = "en"
     );
     // The stats receipt lines come first; the program's own lines are the rest.
     assert!(
-        stdout.ends_with("2\nfractus to numerus conversion out of range\n"),
+        stdout.ends_with("2\nfloat to integer conversion out of range\n"),
         "stdout={stdout:?}"
     );
 

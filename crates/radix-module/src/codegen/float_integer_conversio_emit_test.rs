@@ -6,7 +6,7 @@
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
 
-const MESSAGE: &str = "fractus to numerus conversion out of range";
+const MESSAGE: &str = "float to integer conversion out of range";
 
 const SOURCE: &str = "
 incipit {
@@ -44,7 +44,7 @@ fn rust_checks_float_truncation_and_honors_recovery() {
     assert!(code.contains("<u8 as TryFrom<i128>>::try_from(x0.trunc() as i128)"), "{code}");
     assert!(code.contains(".unwrap_or(7"), "{code}");
     assert!(
-        code.contains("faber::trap::some(") && code.contains("faber::Trap::OutOfRange(\"fractus\", \"numerus\")"),
+        code.contains("faber::trap::some(") && code.contains("faber::Trap::OutOfRange(\"float\", \"integer\")"),
         "{code}"
     );
     assert!(!code.contains("l_d as u8"), "no saturating `as` cast: {code}");

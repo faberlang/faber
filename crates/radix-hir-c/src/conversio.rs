@@ -51,7 +51,7 @@ use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId};
 ///
 /// Kept as one string so local handlers, a function's alternate exit, and the terminal trap
 /// report the same failure regardless of which control-flow path receives it.
-const DECIMAL_STORE_OUT_OF_RANGE: &str = "textus to numerus conversion out of range";
+const DECIMAL_STORE_OUT_OF_RANGE: &str = "text to integer conversion out of range";
 
 /// Runtime failure-message family, separate from the status returned by a conversion attempt.
 #[derive(Clone, Copy)]
@@ -700,7 +700,7 @@ impl Emitter<'_> {
                 }
                 format!("{temp} = {};", fallback.text)
             } else {
-                self.fault_route("\"valor to instans conversion failed\"")
+                self.fault_route("\"valor to instant conversion failed\"")
             };
             return Ok(Operand::new(
                 format!(

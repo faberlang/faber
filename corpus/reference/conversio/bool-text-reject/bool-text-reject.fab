@@ -23,7 +23,7 @@ exit_nonzero = true
 # What this teaches:
 #   • `textus ↦ bool` parses exactly the code locale's `true`/`false` words.
 #   • With no `⊥` default, any other word is a run-time failure: the run
-#     aborts with `text to bivalens conversion failed` and nothing prints
+#     aborts with `text to bool conversion failed` and nothing prints
 #     (operator ruling 2026-10-15, need).
 #
 # Common mistakes:

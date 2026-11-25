@@ -25,25 +25,25 @@ enum {
 static inline const char *faber_conv_reason(int kind, int why) {
     switch (kind) {
     case FABER_CONV_TEXT_INT:
-        return why == FABER_CONV_SYNTAX ? "textus to numerus conversion failed"
-                                        : "textus to numerus conversion out of range";
+        return why == FABER_CONV_SYNTAX ? "text to integer conversion failed"
+                                        : "text to integer conversion out of range";
     case FABER_CONV_TEXT_FLOAT:
-        return "textus to fractus conversion failed";
+        return "text to float conversion failed";
     case FABER_CONV_TEXT_BOOL:
-        return "text to bivalens conversion failed";
+        return "text to bool conversion failed";
     case FABER_CONV_ASCII_PACK:
         return why == FABER_CONV_NEGATIVE ? "ascii_pack_negative_source"
                                           : "ascii_pack_width_overflow";
     case FABER_CONV_BYTES_TEXT:
-        return "list<b8> to textus conversion failed";
+        return "list<b8> to text conversion failed";
     case FABER_CONV_BYTES_ASCII:
         return "list<b8> to ascii conversion failed";
     case FABER_CONV_CHAR_INT:
-        return "littera to numerus conversion failed";
+        return "character to integer conversion failed";
     case FABER_CONV_INT_INT:
-        return "numerus to numerus conversion out of range";
+        return "integer conversion out of range";
     default:
-        return "fractus to numerus conversion out of range";
+        return "float to integer conversion out of range";
     }
 }
 

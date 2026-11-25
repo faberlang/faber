@@ -92,39 +92,89 @@ pub fn trap_line_with_code(code: &str, text: &str) -> String {
 /// byte-identical across routes. The strings are the whole visible surface —
 /// no route may reword, re-case, or append to one.
 pub mod text {
+    /// Translate Faber scalar type labels into the English words used in traps.
+    /// Unknown labels are already caller-owned English and pass through unchanged.
+    #[must_use]
+    pub fn type_word(label: &str) -> &str {
+        match label {
+            "numerus" => "integer",
+            "fractus" => "float",
+            "textus" => "text",
+            "bivalens" => "bool",
+            "instans" => "instant",
+            "littera" => "character",
+            "decimal" => "decimal",
+            other => other,
+        }
+    }
+
+    /// Literal labels passed to conversion message constructors by runtime routes.
+    pub const CALLER_LABELS: &[&str] = &[
+        "ascii",
+        "bits",
+        "bits list",
+        "bivalens",
+        "bounded ascii",
+        "decimal",
+        "fractus",
+        "instans",
+        "json",
+        "list<b8>",
+        "lista",
+        "littera",
+        "map",
+        "matrix",
+        "nihil",
+        "numerus",
+        "ranged lista",
+        "sermo",
+        "tabula",
+        "tensor",
+        "text",
+        "textus",
+        "valor",
+        "vector",
+    ];
+
     /// A value that cannot be converted `from` one type `to` another.
     #[must_use]
     pub fn conversion_failed(from: &str, to: &str) -> String {
-        format!("{from} to {to} conversion failed")
+        format!("{} to {} conversion failed", type_word(from), type_word(to))
     }
 
     /// A converted value that does not fit the `to` type.
     #[must_use]
     pub fn conversion_out_of_range(from: &str, to: &str) -> String {
-        format!("{from} to {to} conversion out of range")
+        let from = type_word(from);
+        let to = type_word(to);
+        if from == to {
+            format!("{to} conversion out of range")
+        } else {
+            format!("{from} to {to} conversion out of range")
+        }
     }
 
     /// A text value that cannot be parsed as a numeric value.
-    pub const TEXTUS_TO_NUMERUS_CONVERSION_FAILED: &str = "textus to numerus conversion failed";
+    pub const TEXTUS_TO_NUMERUS_CONVERSION_FAILED: &str = "text to integer conversion failed";
 
     /// A parsed text numeric value does not fit the requested numeric cell.
     pub const TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE: &str =
-        "textus to numerus conversion out of range";
+        "text to integer conversion out of range";
 
     /// A text value cannot be converted to an instant.
-    pub const TEXTUS_TO_INSTANS_CONVERSION_FAILED: &str = "textus to instans conversion failed";
+    pub const TEXTUS_TO_INSTANS_CONVERSION_FAILED: &str = "text to instant conversion failed";
 
     /// An optional numeric value cannot be converted to its target.
     pub const OPTIONAL_NUMERIC_CONVERSION_FAILED: &str = "optional numeric conversion failed";
 
     /// A Valor value cannot be converted to an instant.
-    pub const VALOR_TO_INSTANS_CONVERSION_FAILED: &str = "valor to instans conversion failed";
+    pub const VALOR_TO_INSTANS_CONVERSION_FAILED: &str = "valor to instant conversion failed";
 
     /// A Valor or JSON value cannot provide the required genus fields.
     pub const VALOR_TO_GENUS_CONVERSION_FAILED: &str = "valor to genus conversion failed";
 
     /// A value cannot be converted to a single `littera` character or digit.
-    pub const LITTERA_CONVERSION_FAILED: &str = "littera conversion failed";
+    pub const LITTERA_CONVERSION_FAILED: &str = "character conversion failed";
 
     /// A sermo conversation reply ended in an error or a cancellation.
     pub const SERMO_REPLY_CONVERSION_FAILED: &str = "sermo reply conversion failed";
@@ -198,7 +248,7 @@ pub mod text {
     pub const BYTES_ENDIAN_WIDTH_UNSUPPORTED: &str = "list<b8> endian width unsupported";
 
     /// A byte list that is not valid UTF-8 converted to text.
-    pub const BYTES_TO_TEXT_FAILED: &str = "list<b8> to textus conversion failed";
+    pub const BYTES_TO_TEXT_FAILED: &str = "list<b8> to text conversion failed";
 
     /// A byte list that is not ASCII converted to ascii text.
     pub const BYTES_TO_ASCII_FAILED: &str = "list<b8> to ascii conversion failed";
@@ -210,7 +260,7 @@ pub mod text {
     pub const MODULUS_DIVISION_FAILED: &str = "modulus division failed";
 
     /// Conversion of textus to bounded textus exceeded the target capacity.
-    pub const TEXTUS_TO_BOUNDED_TEXTUS_FAILED: &str = "textus to bounded textus conversion failed";
+    pub const TEXTUS_TO_BOUNDED_TEXTUS_FAILED: &str = "text to bounded text conversion failed";
 
     /// A byte list longer than the capacity of the bounded byte list it is
     /// converted to.
@@ -300,7 +350,7 @@ pub mod text {
 
     /// A recoverable failure reached a function whose alternate-exit type cannot describe it.
     pub const RECOVERABLE_FAILURE_CHANNEL: &str =
-        "recoverable runtime failure requires textus-compatible alternate-exit type";
+        "recoverable runtime failure requires text-compatible alternate-exit type";
 
     /// A `sermo` value could not be materialized into its result cell.
     pub const SERMO_MATERIALIZATION_FAILED: &str = "sermo materialization failed";

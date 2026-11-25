@@ -36,7 +36,7 @@ fn a_device_out_of_memory_refusal_exits_69() {
 
 #[test]
 fn a_conversion_failure_exits_65() {
-    let error = RunnerError::conversion(Span::default(), "text to bivalens conversion failed");
+    let error = RunnerError::conversion(Span::default(), "text to bool conversion failed");
     assert_eq!(error.exit_status(), 65);
 }
 

@@ -2215,7 +2215,7 @@ main {
     // 0 + 3 + 6 plus lane 2's own 2; floor(5 * 0.75); lane 1's 1e10 does not fit `i32`.
     assert_eq!(
         String::from_utf8_lossy(&stdout),
-        "11.0\n3\nfractus to numerus conversion out of range\n"
+        "11.0\n3\nfloat to integer conversion out of range\n"
     );
 }
 

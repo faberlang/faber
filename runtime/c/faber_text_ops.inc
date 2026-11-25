@@ -60,7 +60,7 @@ static inline int64_t faber_text_count_cps(const char *from, size_t length) {
  * bounded-text store. */
 static inline faber_text faber_bounded_text(faber_text text, int64_t capacity) {
     if (faber_text_length(text) > capacity) {
-        faber_trap_class("textus to bounded textus conversion failed", EX_DATAERR);
+        faber_trap_class("text to bounded text conversion failed", EX_DATAERR);
     }
     return text;
 }

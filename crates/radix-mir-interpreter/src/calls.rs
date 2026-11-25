@@ -46,7 +46,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         if !accepts_payload {
             return Err(RunnerError::internal(
                 error.span,
-                "recoverable runtime failure requires textus-compatible alternate-exit type",
+                "recoverable runtime failure requires text-compatible alternate-exit type",
             ));
         }
 

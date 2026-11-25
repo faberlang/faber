@@ -13,7 +13,7 @@ no_expected = "traps-by-design"
 
 [case.expect]
 exit = 65
-stderr_contains = "textus to numerus conversion out of range"
+stderr_contains = "text to integer conversion out of range"
 
 +++ faber
 # =============================================================================
@@ -29,7 +29,7 @@ stderr_contains = "textus to numerus conversion out of range"
 #
 # EXPECTED FAILURE:
 #   stdout: before
-#   stderr: error: textus to numerus conversion out of range
+#   stderr: error: text to integer conversion out of range
 #   exit: 65 (the runner's conversion trap class)
 #
 # See also: ↦, ⇥, int, d64
@@ -45,4 +45,4 @@ main {
 before
 
 +++ text stderr
-error: textus to numerus conversion out of range
+error: text to integer conversion out of range

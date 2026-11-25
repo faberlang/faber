@@ -15,7 +15,7 @@ static inline _Noreturn void faber_trap(const char *reason) {
  * is encoded separately at each emitted comparison, so the carrier remains
  * independent of the source-level `instans` marker. */
 static inline _Noreturn void faber_instans_invalid(void) {
-    faber_trap_class("textus to instans conversion failed", EX_DATAERR);
+    faber_trap_class("text to instant conversion failed", EX_DATAERR);
 }
 
 static inline bool faber_instans_digits(const char *text, size_t start, size_t count, int *value) {

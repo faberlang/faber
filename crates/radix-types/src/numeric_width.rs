@@ -1581,7 +1581,7 @@ pub fn checked_integer_conversio(
 
 /// Shared failure text available to consumers implementing checked float-to-integer conversion.
 /// Declares wording only; this module neither performs the conversion nor reports a failure.
-pub const FLOAT_INTEGER_CONVERSIO_MESSAGE: &str = "fractus to numerus conversion out of range";
+pub const FLOAT_INTEGER_CONVERSIO_MESSAGE: &str = "float to integer conversion out of range";
 
 /// Classify an explicit float-to-trapping-integer conversion and return its target width.
 ///

@@ -439,7 +439,7 @@ static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) 
     faber_dec parsed = faber_dec_make(0, scale_digits);
     int why = faber_dec_try_parse(text, scale_digits, &parsed);
     if (why == 1) {
-        faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
+        faber_trap_class("text to integer conversion failed", EX_DATAERR);
     }
     if (why != 0) {
         faber_trap("decimal carrier is outside the declared width");

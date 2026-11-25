@@ -2704,7 +2704,7 @@ fn run_conversion_failure_exits_sixty_five_with_one_error_line() {
         "main {\n    print \"salve\" ↦ bool\n}\n",
     );
     assert_eq!(code, Some(65), "{line}");
-    assert_eq!(line, "error: text to bivalens conversion failed");
+    assert_eq!(line, "error: text to bool conversion failed");
 }
 
 #[test]

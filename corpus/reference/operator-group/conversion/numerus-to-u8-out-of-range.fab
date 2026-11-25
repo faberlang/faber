@@ -10,7 +10,7 @@ locale = "en"
 
 [case.expect]
 exit = 65
-stderr_contains = "numerus to numerus conversion out of range"
+stderr_contains = "integer conversion out of range"
 
 +++ faber
 # An explicit numeric cast beyond the target width is a conversion failure.

@@ -202,30 +202,30 @@ impl Emitter<'_> {
             Ty::Int => (
                 "faber_valor_numerus_i64",
                 "int64_t",
-                "valor to numerus conversion failed",
+                "valor to integer conversion failed",
             ),
             Ty::Inf => {
                 self.support.need(Helper::Magnus);
                 (
                     "faber_valor_inf",
                     "faber_magnus",
-                    "valor to numerus conversion failed",
+                    "valor to integer conversion failed",
                 )
             }
             Ty::Float => (
                 "faber_valor_numerus_f64",
                 "double",
-                "valor to fractus conversion failed",
+                "valor to float conversion failed",
             ),
             Ty::List(Elem::Int) => (
                 "faber_valor_lista_numerus",
                 "faber_list_i64 *",
-                "valor lista to numerus conversion failed",
+                "valor lista to integer conversion failed",
             ),
             Ty::Map(Elem::Text, Elem::Int) => (
                 "faber_valor_tabula_numerus",
                 "faber_map_text_i64 *",
-                "valor tabula to numerus conversion failed",
+                "valor tabula to integer conversion failed",
             ),
             _ => return Err(not_yet("conversion from valor to this type")),
         };

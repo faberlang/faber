@@ -106,19 +106,19 @@ fn the_trap_line_is_error_then_the_text() {
 fn conversion_failure_messages_match_the_runner_contract() {
     assert_eq!(
         super::text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED,
-        "textus to numerus conversion failed"
+        "text to integer conversion failed"
     );
     assert_eq!(
         super::text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE,
-        "textus to numerus conversion out of range"
+        "text to integer conversion out of range"
     );
     assert_eq!(
         super::text::VALOR_TO_INSTANS_CONVERSION_FAILED,
-        "valor to instans conversion failed"
+        "valor to instant conversion failed"
     );
     assert_eq!(
         super::text::TEXTUS_TO_INSTANS_CONVERSION_FAILED,
-        "textus to instans conversion failed"
+        "text to instant conversion failed"
     );
     assert_eq!(
         super::text::VALOR_TO_GENUS_CONVERSION_FAILED,
@@ -126,7 +126,7 @@ fn conversion_failure_messages_match_the_runner_contract() {
     );
     assert_eq!(
         super::text::LITTERA_CONVERSION_FAILED,
-        "littera conversion failed"
+        "character conversion failed"
     );
     assert_eq!(
         super::text::SERMO_REPLY_CONVERSION_FAILED,
@@ -142,6 +142,57 @@ fn conversion_failure_messages_match_the_runner_contract() {
     );
     assert_eq!(super::text::INVALID_REGEX_LITERAL, "invalid regex literal");
     assert_eq!(super::text::INTERVAL_STEP, "interval step must be positive");
+}
+
+#[test]
+fn scalar_type_words_and_conversion_messages_are_english() {
+    for (label, word) in [
+        ("numerus", "integer"),
+        ("fractus", "float"),
+        ("textus", "text"),
+        ("bivalens", "bool"),
+        ("instans", "instant"),
+        ("littera", "character"),
+        ("decimal", "decimal"),
+    ] {
+        assert_eq!(super::text::type_word(label), word);
+        assert_eq!(
+            super::text::conversion_failed(label, "target"),
+            format!("{word} to target conversion failed")
+        );
+    }
+    for label in [
+        "matrix",
+        "bounded ascii",
+        "bits",
+        "target",
+        "valor",
+        "lista",
+    ] {
+        assert_eq!(super::text::type_word(label), label);
+    }
+    assert_eq!(
+        super::text::conversion_out_of_range("numerus", "numerus"),
+        "integer conversion out of range"
+    );
+}
+
+#[test]
+fn conversion_caller_labels_render_without_latin_scalar_words() {
+    for label in super::text::CALLER_LABELS {
+        for rendered in [
+            super::text::conversion_failed(label, "probe"),
+            super::text::conversion_failed("probe", label),
+            super::text::conversion_out_of_range(label, "probe"),
+            super::text::conversion_out_of_range("probe", label),
+        ] {
+            for latin in [
+                "numerus", "fractus", "textus", "bivalens", "instans", "littera",
+            ] {
+                assert!(!rendered.contains(latin), "{label:?} rendered {rendered:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -250,7 +301,7 @@ fn bounded_list_conversion_trap_texts_are_pinned() {
     );
     assert_eq!(
         TEXTUS_TO_BOUNDED_TEXTUS_FAILED,
-        "textus to bounded textus conversion failed"
+        "text to bounded text conversion failed"
     );
     assert_eq!(INVALID_REGEX_LITERAL_PREFIX, "invalid regex literal: ");
 }
@@ -373,7 +424,7 @@ fn the_clif_route_uses_the_shared_trap_texts() {
     assert_eq!(MAIN_EXIT_OUT_OF_RANGE, "main exit code outside 0..255");
     assert_eq!(
         RECOVERABLE_FAILURE_CHANNEL,
-        "recoverable runtime failure requires textus-compatible alternate-exit type"
+        "recoverable runtime failure requires text-compatible alternate-exit type"
     );
     assert_eq!(
         trap_line(&text::list_lift_length_mismatch("add")),
@@ -609,7 +660,7 @@ fn the_trap_line_carries_a_registered_code_in_brackets() {
         trap_line_with_code("ERR001", "not found"),
         "error[ERR001]: not found",
     );
-    let text = "textus to numerus conversion failed";
+    let text = "text to integer conversion failed";
     assert_eq!(
         trap_line_with_code("ERR015", text),
         format!("error[ERR015]: {text}"),

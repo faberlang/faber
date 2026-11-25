@@ -10,7 +10,7 @@ locale = "en"
 
 [case.expect]
 exit = 65
-stderr_contains = "textus to numerus conversion failed"
+stderr_contains = "text to integer conversion failed"
 
 +++ faber
 # =============================================================================
