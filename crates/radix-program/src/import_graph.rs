@@ -302,7 +302,13 @@ fn collect_root_mounts(file: &PackageFile, diagnostics: &mut Vec<Diagnostic>) ->
         let is_cli_entry = stmt
             .annotations
             .iter()
-            .any(|annotation| matches!(annotation.kind, AnnotationKind::Cli(_)));
+            .any(|annotation| match &annotation.kind {
+                AnnotationKind::Cli(_) => true,
+                AnnotationKind::Braced(braced) => {
+                    radix_module::syntax::braced_cli_nomen(braced, &file.interner).is_some()
+                }
+                _ => false,
+            });
         for annotation in &stmt.annotations {
             let AnnotationKind::Statement(annotation_stmt) = &annotation.kind else {
                 continue;

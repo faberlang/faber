@@ -17,11 +17,29 @@ fn temp_root(label: &str) -> PathBuf {
     path
 }
 
+fn repository_temp_root(label: &str) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        ".radix-program-import-graph-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("time")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&path).expect("mkdir");
+    path
+}
+
 fn parse_file(path: PathBuf, source: &str) -> PackageFile {
-    let lex = radix_module::lexer::lex_with_locale_pack(
-        source,
-        &radix_module::locale::latin_locale_pack(),
-    );
+    parse_file_with_locale_pack(path, source, &radix_module::locale::latin_locale_pack())
+}
+
+fn parse_file_with_locale_pack(
+    path: PathBuf,
+    source: &str,
+    locale_pack: &radix_module::locale::LocalePack,
+) -> PackageFile {
+    let lex = radix_module::lexer::lex_with_locale_pack(source, locale_pack);
     assert!(lex.success(), "lex failed for {path:?}");
     let parse = radix_module::parser::parse_with_options(
         lex,
@@ -641,6 +659,76 @@ fn provider_specifier_invalid_diagnostic_carries_issue_and_reason() {
 }
 
 // ── import_aliases: which imports can back a mount target ──────────────────
+
+#[test]
+fn build_mount_plan_accepts_formatted_braced_cli_with_inferred_module_import() {
+    let root = repository_temp_root("mount-formatted-cli");
+    let entry_path = root.join("main.fab");
+    let module_path = root.join("jobs.fab");
+    let entry_source = r#"
+import from "./jobs"
+
+@ cli { name = "tool" }
+@ commands "jobs" ex jobs
+main args args {
+}
+"#;
+    let module_source = r#"
+@ command { name = "run" }
+fn run() args args → void {
+    print "running"
+}
+"#;
+    fs::write(&entry_path, entry_source).expect("write entry");
+    fs::write(&module_path, module_source).expect("write mounted module");
+    let english = radix_module::locale::LocalePack::from_toml_path(
+        radix_module::locale::workspace_locale_pack_path("en"),
+    )
+    .expect("load English locale");
+    let files = vec![
+        parse_file_with_locale_pack(entry_path.clone(), entry_source, &english),
+        parse_file_with_locale_pack(module_path.clone(), module_source, &english),
+    ];
+
+    let plan =
+        build_mount_plan(&spec(root.clone(), entry_path), &files).unwrap_or_else(|diagnostics| {
+            panic!("expected formatted mount to succeed: {diagnostics:?}")
+        });
+
+    let root_cli = plan.root_cli.expect("root CLI plan");
+    assert_eq!(root_cli.commands.len(), 1);
+    assert_eq!(
+        root_cli.commands[0].path,
+        vec!["jobs".to_owned(), "run".to_owned()]
+    );
+    assert_eq!(plan.module_cli.len(), 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn collect_root_mounts_still_rejects_mounts_off_the_cli_entry() {
+    let source = r#"
+@ cli { name = "tool" }
+main args args {
+}
+
+@ commands "jobs" ex jobs
+fn stray() {
+}
+"#;
+    let english = radix_module::locale::LocalePack::from_toml_path(
+        radix_module::locale::workspace_locale_pack_path("en"),
+    )
+    .expect("load English locale");
+    let file = parse_file_with_locale_pack(PathBuf::from("main.fab"), source, &english);
+    let mut diagnostics = Vec::new();
+
+    let mounts = collect_root_mounts(&file, &mut diagnostics);
+
+    assert!(mounts.is_empty());
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[0].is_error());
+}
 
 #[test]
 fn import_aliases_module_bindings_mount_aliased_values_do_not() {
