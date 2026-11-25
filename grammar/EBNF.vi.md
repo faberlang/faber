@@ -1403,7 +1403,15 @@ write `[?, medius, ?]` for discarded array elements.
   reads through to a place: the name may be bound to another place, a write
   through it is `SEM056` `assign_through_ref`, a scalar type takes no marker
   (`SEM008` `scalar_access_marker`), and `sao_chép`/`sở_hữu` do not belong on it
-  (`PARSE010` `ref_local_value_marker`).
+  (`PARSE010` `ref_local_value_marker`). Over a bounded buffer —
+  `lista<T, kích_thước N>` (en `list<T, size N>`), the byte buffer
+  `lista<b8, kích_thước N>`, `textus<kích_thước N>` (en `string<size N>`),
+  `ascii<kích_thước N>`, or a bounded `queue<T, kích_thước N>` /
+  `stack<T, kích_thước N>` — a `ra` view is read-only, and the buffer is
+  frozen while the view is live: a write to the source is `SEM052`
+  `write_while_borrowed` and an `sở_hữu` move of it is `SEM053`
+  `cannot_move_while_borrowed`. The source is released after the view's last
+  use.
 - `đợi_hằng` / `đợi_biến` await a `promissum<T>` or `promissum<T ⇥ E>`, bind
   the resolved `T`, and propagate a compatible alternate `E`.
 - `↢` is the await-directed initializer for an ordinary run-time declaration:

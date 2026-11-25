@@ -1403,7 +1403,15 @@ write `[?, medius, ?]` for discarded array elements.
   reads through to a place: the name may be bound to another place, a write
   through it is `SEM056` `assign_through_ref`, a scalar type takes no marker
   (`SEM008` `scalar_access_marker`), and `拷貝`/`擁有` do not belong on it
-  (`PARSE010` `ref_local_value_marker`).
+  (`PARSE010` `ref_local_value_marker`). Over a bounded buffer —
+  `lista<T, 尺寸 N>` (en `list<T, size N>`), the byte buffer
+  `lista<b8, 尺寸 N>`, `textus<尺寸 N>` (en `string<size N>`),
+  `ascii<尺寸 N>`, or a bounded `queue<T, 尺寸 N>` /
+  `stack<T, 尺寸 N>` — a `從` view is read-only, and the buffer is
+  frozen while the view is live: a write to the source is `SEM052`
+  `write_while_borrowed` and an `擁有` move of it is `SEM053`
+  `cannot_move_while_borrowed`. The source is released after the view's last
+  use.
 - `等定` / `等變` await a `promissum<T>` or `promissum<T ⇥ E>`, bind
   the resolved `T`, and propagate a compatible alternate `E`.
 - `↢` is the await-directed initializer for an ordinary run-time declaration:

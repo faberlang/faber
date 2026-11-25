@@ -36,7 +36,7 @@ The en forms writers most often need (all probed against the built binary):
 | `while` | `dum` | pre-test loop (`do … while` = post-test; la `fac … dum`) |
 | `if` / `elif` / `else` | `si` / `sin` / `secus` | conditionals |
 | `then` | `ergo` | one-statement body joint |
-| `let` / `mut` / `ref` / `const` | `sit` / `varia` / `de` / `fixum` | run-time bindings (write-once / writable / re-pointable read-only) and the compile-time constant (`const` / la `fixum` takes `=` only); a type-usable run-time size witness is `let size N ← n` (la `sit magnitudo N ← n`) |
+| `let` / `mut` / `ref` / `const` | `sit` / `varia` / `de` / `fixum` | run-time bindings (write-once / writable / re-pointable read-only) and the compile-time constant (`const` / la `fixum` takes `=` only); a type-usable run-time size witness is `let size N ← n` (la `sit magnitudo N ← n`); a `ref` view over a sized buffer freezes the source while the view is live (`SEM052 write_while_borrowed` on a write, `SEM053 cannot_move_while_borrowed` on an `own` move) and releases it after the view's last use |
 | `fn` / `main` / `print` | `functio` / `incipit` / `nota` | declaration, entry, output |
 | `class` / `interface` / `implements` | `genus` / `implendum` / `implet` | classes |
 | `union` / `enum` / `variant` | `discretio` / `ordo` / `finge` | tagged unions, enums |
