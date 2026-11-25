@@ -2104,6 +2104,7 @@ impl Lowerer<'_> {
         // Resolve already checks negative literal lifts. Keep a defensive refusal here and
         // admit explicit scalar crossings without also issuing the bare-value suggestion.
         let figura = match extent {
+            radix_syntax::LiftExtent::Infer => FiguraExpr::Infer,
             radix_syntax::LiftExtent::Literal(value) => FiguraExpr::Literal(*value),
             radix_syntax::LiftExtent::Name(ident) => FiguraExpr::Var(ident.clone()),
             radix_syntax::LiftExtent::Paren(term) => (**term).clone(),

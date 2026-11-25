@@ -1179,7 +1179,7 @@ impl Lowerer<'_> {
                 radix_syntax::LiftExtent::Paren(term) => {
                     return self.construct_extent_expr(term, span);
                 }
-                radix_syntax::LiftExtent::Shape(_) => {
+                radix_syntax::LiftExtent::Infer | radix_syntax::LiftExtent::Shape(_) => {
                     self.error_with_args_at(
                         vec![DiagnosticArg::new(
                             "issue",

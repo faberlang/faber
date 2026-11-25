@@ -275,7 +275,7 @@ figura ::= spelled_lift | figura_product (('+' | '-') NATURAL)*
 # [132] spelled_lift
 spelled_lift ::= '尺寸' lift_extent
 # [133] lift_extent
-lift_extent ::= NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
+lift_extent ::= '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
 # [134] figura_product
 figura_product ::= figura_primary ('/' NATURAL)*
 # [135] figura_primary
@@ -1372,7 +1372,7 @@ use a top-level function.
 
 `_` fills a **type-level slot**; `?` fills a **name slot** (operator ruling
 2026-11-02). Neither is a substitute for the other. `_` remains the type hole
-in `let _ x ← e`, `_ { … }`, `tf32[_]`, `ascii<_>`, and `_ /regex/`; in a
+in `let _ x ← e`, `_ { … }`, `tf32[_]`, and `_ /regex/`; in a
 `case _` pattern it remains the match-anything wildcard. `?` is accepted in every positional name slot: a `let` binding, a function or
 closure parameter, an array-pattern element, a variant-payload binder, or a loop binder. A name hole binds nothing, cannot be read, may
 repeat in one scope, and raises no unused-binding warning. The explicit
@@ -1916,7 +1916,7 @@ into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not 
 
 - Declaration parameters (`genericParams`) and applied arguments (`typeArguments`) are distinct grammar categories. Applied arguments admit nested types and static `figura` values. `typeArguments` still admits `NATURAL`.
 - A call-site argument list (`callTypeArgs`) carries each explicit size argument behind the `size` marker (la `尺寸`), the way the call echoes `軸` and `mut`/`擁有`/`拷貝`: `take<size 2, size 2>(a)`, `construct<int, size [4]>(xs)`, `f<size n>(x)`. The grammar still parses the bare forms (a natural, a bracketed shape, a dimension term such as `n + 1`) so the checker can name the missing marker: a bare natural, shape, dimension term or caller `size` name in a call list is `SEM057 size_marker_required`, and a `size` argument on a callee that declares no `size` parameter is `SEM057 size_marker_unexpected` (one past the declared `size` parameters is an arity miss, `wrong_number_of_type_arguments`). The list binds by marker: a `size` argument binds the next `size` parameter of the callee and an unmarked argument the next type parameter, the two cursors advancing independently, so `mk<int, size 4>(xs)` binds `fn mk<T, size N>` and a list of only `size` arguments (`construct<size [4]>(xs)`) leaves every type to inference. The operand decides the binding time: `size 4` and `size [2, 3]` are compile-time witnesses and a shape travels as one argument (`tensor.construct<int, size [4]>(xs)`, checked against its store as a scalar size is: `tensor<int, [5]>` is `SEM010 incompatible_tensor_index`); `size n` of an in-scope integer stays the run-time extent described above, checked at its store; `size D` of a caller `size` parameter forwards it. A shape inside a call list holds natural literals only: a `_` hole, a name, a run-time lift or a nested term in it is `size_shape_dimension_unsupported`, and `size [..]` outside a call's list is `size_shape_outside_call_args`. An unmarked name or `_` stays a type there; the callee decides which type parameter it binds.
-- Applied `NATURAL` arguments are `尺寸` capacity facts, not width markers. Shipped bounded forms use that slot: `lista<T, 尺寸 N>`, `queue<T, 尺寸 N>`, `stack<T, 尺寸 N>`, `textus<尺寸 N>`, `ascii<尺寸 N>`. The `尺寸` marker is required on all five: a bare `queue<T, N>`, `stack<T, N>`, `textus<N>` or `ascii<N>` is retired by name (`SEM008 capacity_needs_size`; a bare list count is `SEM008 list_count_needs_size`). The `_` hole stays bare. Width markers such as `i32` and `f32` stay the separate `widthTypeSugar` production below.
+- Applied `NATURAL` arguments are `尺寸` capacities, not width markers. Bounded `lista`, `queue`, `stack`, `textus` and `ascii` require `尺寸`; bare `queue<T, N>`, `stack<T, N>`, `textus<N>` and `ascii<N>` are `SEM008 capacity_needs_size`, and bare list counts are `SEM008 list_count_needs_size`. The count hole is `尺寸 _` (en `size _`); bare `_` is `SEM008 capacity_hole_requires_size`, while `_` in a type slot remains a type hole. Width markers such as `i32` and `f32` stay the separate `widthTypeSugar` production below.
 - **Convert hints are not type arguments (D11.9).** A hint (`Hex` / `Bin` / `Oct` / `Be` / `Le` / `Code`) is a `經由` clause on the `↦` conversion, never a further argument of the target type (see Runtime conversion). The retired spellings are parse errors with a pointer at the clause: a hint as a further type argument of a scalar head (`ascii<N, Hex>`, `littera<Code>`; the wrapped numeric heads `numerus<W, Hex>` and `小數<f64, Be>` are rejected whole as `numeric_wrapper_retired`, see Sized primitives) is `conversio_hint_type_argument`, and a bracketed hint tail after the target (`lista<b8, 16><Le>`, `vector<u32, 尺寸 4><Be>`) is `conversio_hint_tail_argument`. Only scalar heads are checked, so a user type named like a hint stays a legal argument of a collection target (`↦ lista<Code>`).
 - Type arguments admit the hole forms: `lista<∪>` infers a heterogeneous element union and `tabula<K, ∪>` a heterogeneous value union; `lista<_>` keeps the monomorphic single-inhabitant hole.
 - Explicit generic call-site lists use the same `typeArguments` production: `id<_>(x)` is a type hole (equivalent to omitted `id(x)` for a one-param callee), and mixed lists such as `both<_, textus>(a, b)` are legal. Arity stays exact (`both<_>` is still one argument). `∪` in that list is rejected (`explicit_union_type_arg_unsupported`): a callee type param is a monomorphic witness slot.
@@ -1960,9 +1960,9 @@ functio apply((numerus) → numerus ⇥ textus op, numerus n) → numerus ⇥ te
 | Faber      | Meaning |
 | ---------- | ------- |
 | `textus`   | Unicode string |
-| `textus<尺寸 N>` | shipped; bounded Unicode string; `N` is a `尺寸` / `NATURAL` capacity, not a width marker. `textus<_>` is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped). |
+| `textus<尺寸 N>` | shipped; bounded Unicode string; `N` is a `尺寸` / `NATURAL` capacity, not a width marker. `textus<尺寸 _>` (en `string<size _>`) is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped); bare `textus<_>` is refused by `capacity_hole_requires_size`. |
 | `ascii`    | ASCII-only string |
-| `ascii<尺寸 N>` | shipped; bounded ASCII string; `N` is a `尺寸` / `NATURAL` capacity, not a width marker. `ascii<_>` is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped). |
+| `ascii<尺寸 N>` | shipped; bounded ASCII string; `N` is a `尺寸` / `NATURAL` capacity, not a width marker. `ascii<尺寸 _>` (en `ascii<size _>`) is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped); bare `ascii<_>` is refused by `capacity_hole_requires_size`. |
 | `littera`  | en `char`; one Unicode scalar value (D10.1–10.2): a 4-byte value that never allocates (Rust `char`, Go `rune`). Element of `textus` / `ascii` iteration and of `textus[i]` / `ascii[i]` indexing. Grapheme clusters are norma library work, not this type. |
 | `forma`    | captured template + params |
 | `numerus`  | integer (default `i64`) |
@@ -1977,13 +1977,7 @@ functio apply((numerus) → numerus ⇥ textus op, numerus n) → numerus ⇥ te
 | `numquam`  | never |
 | `ignotum`  | unknown |
 
-Bare `textus` / `ascii` remain the unbounded productions. The
-shipped forms `textus<尺寸 N>` and `ascii<尺寸 N>` take
-one `尺寸` / `NATURAL` applied argument. That `N` is capacity, not a
-width marker and not a language-wide default. `_` in that slot (`ascii<_>`,
-`textus<_>`, `lista<T, _>`) is a capacity hole: the form stays
-bounded, and `N` is inferred from a same-family bounded witness. Bare
-`ascii` is not a hole.
+Bare `textus` / `ascii` are unbounded; their bounded forms take one `尺寸` / `NATURAL` capacity, not a width marker or language-wide default. In bounded list and string counts, `尺寸 _` (en `size _`) infers capacity from a same-family witness. Bare `_` is refused by `capacity_hole_requires_size` and remains the type hole in type slots. Bare `ascii` is not a hole.
 
 Capacities and extents are buffer bounds, so their values may arrive at compile time or at run time (`尺寸` means one
 thing everywhere; gpu-reset rule 11). Binding-time support depends on the type and target; see the type descriptions here and the target capability matrix rather than treating run-time bounds as universally unavailable. For dense tensor shapes, an explicit `size` lift can bind an extent at run time, and the extent is checked at the store that observes it. Type parameters, element types, numeric widths, tensor rank and layout, `vector` and `matrix` register shapes, and `atomic<T>` stay compile-time; a whole-shape `_` must still resolve its rank at compile time.
@@ -2455,18 +2449,18 @@ matrix and the numeric model; this file states only the language.
 | Faber          | Meaning  |
 | -------------- | -------- |
 | `lista<T>`     | array    |
-| `lista<T, 尺寸 N>`  | shipped; bounded array; `N` is a `尺寸` / `NATURAL` capacity, not a width marker (a bare `lista<T, N>` is `SEM008 list_count_needs_size`). `lista<T, _>` is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped). |
+| `lista<T, 尺寸 N>`  | shipped bounded array; capacity uses `尺寸`; bare `lista<T, N>` is `SEM008 list_count_needs_size`. `lista<T, 尺寸 _>` infers capacity. |
 | `queue<T>`     | shipped; unbounded FIFO queue |
-| `queue<T, 尺寸 N>`  | shipped; bounded FIFO queue; `N` is a `尺寸` / `NATURAL` capacity, not a width marker. `queue<T, _>` is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped). |
+| `queue<T, 尺寸 N>`  | shipped bounded FIFO queue; capacity uses `尺寸`; `queue<T, 尺寸 _>` infers capacity. |
 | `stack<T>`     | shipped; unbounded LIFO stack |
-| `stack<T, 尺寸 N>`  | shipped; bounded LIFO stack; `N` is a `尺寸` / `NATURAL` capacity, not a width marker. `stack<T, _>` is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped). |
+| `stack<T, 尺寸 N>`  | shipped bounded LIFO stack; capacity uses `尺寸`; `stack<T, 尺寸 _>` infers capacity. |
 | `tabula<K,V>`  | map      |
 | `tabulae<K,V>` | ledger: a map that keeps its entries in insertion order (en `ledger`); `tabula` and `tabulae` sit one letter apart on purpose, "two shades of the same thing" (Roman account books were `tabulae`). Parses and type-checks in every type slot a map is accepted; every operation on a ledger value is refused (`ledger_operation_not_implemented`) until the operations land. |
 | `copia<T>`     | set      |
 | `promissum<T>` | promise  |
 | `cursor<T>`    | iterator |
 | `tensor<T, Figura>` | dense homogeneous buffer whose shape `Figura` is part of the type: element type and rank are static; each extent is a compile-time size or an explicitly lifted run-time size (`size n`), checked at its store; numeric methods require numeric element types |
-| `vector<T, 尺寸 N>` | register-class numeric vector with static width `N` (single dimension, not buffer-backed). The long form writes its lane count after the `尺寸` marker, as a list writes its count: a bare `vector<T, 4>` or `vector<T, N>` is retired by name (`SEM008 vector_width_needs_size`, a clean break with no alias). The `vf32[4]` shorthand, a bracketed `vector<T, [4]>` and the `_` hole are unchanged: the brackets already mark an extent |
+| `vector<T, 尺寸 N>` | register-class numeric vector with static width `N` (single dimension, not buffer-backed). The long form writes its lane count after the `尺寸` marker, as a list writes its count: a bare `vector<T, 4>` or `vector<T, N>` is retired by name (`SEM008 vector_width_needs_size`, a clean break with no alias). The `vf32[4]` shorthand and a bracketed `vector<T, [4]>` are unchanged; `vector<T, 尺寸 _>` (en `vector<T, size _>`) is the width hole, and bare `_` is refused by `SEM008 capacity_hole_requires_size` |
 | `matrix<T, [R, C]>` | register-class numeric matrix with exactly two static dimensions (not buffer-backed and not a tensor alias) |
 | `atomic<T>` | storage-sensitive atomic cell; v1 accepts `i32` / `u32` elements only and access must go through atomic methods |
 | `sparsa<T, Figura>` | sparse homogeneous buffer whose shape `Figura` is part of the type (element type, rank, and extents are compile-time); omitted coordinates equal zero; numeric methods require numeric element types |
@@ -2521,7 +2515,7 @@ alone also accepts the raw-bits widths `b8`, `b16`, `b32`, and `b64`:
 | `lb8`, `lb16`, `lb32`, `lb64` | `lista<b8>`, `lista<b16>`, `lista<b32>`, `lista<b64>` | none |
 | `tf32`, `tf32[2, 3]`, `ti64[N]` | `tensor<f32, _>`, `tensor<f32, [2, 3]>`, `tensor<i64, [N]>` | optional `Figura` |
 | `sf32`, `sf32[2, 3]`, `si64[N]` | `sparsa<f32, _>`, `sparsa<f32, [2, 3]>`, `sparsa<i64, [N]>` | optional `Figura` |
-| `vf32`, `vf32[4]`, `vu32[3]` | `vector<f32, _>`, `vector<f32, 尺寸 4>`, `vector<u32, 尺寸 3>` | optional single width |
+| `vf32`, `vf32[4]`, `vu32[3]` | `vector<f32, size _>`, `vector<f32, 尺寸 4>`, `vector<u32, 尺寸 3>` | optional single width |
 | `mf32[4, 4]`, `mf16[2, 2]`, `mu32[3, 3]` | `matrix<f32, [4, 4]>`, `matrix<f16, [2, 2]>`, `matrix<u32, [3, 3]>` | **required**, two dimensions |
 
 Bracket shapes: `[]` is rank-0, `[2, 3]` is a fixed shape, and no bracket infers
@@ -2960,7 +2954,7 @@ The `↦` glyph (U+21A6, "rightwards arrow from bar") is the runtime value conve
 - `"bad" ↦ numerus ⊥ 0` → Rust: `"bad".parse::<i64>().unwrap_or(0)`
 - `42 ↦ textus` → Rust: `42.to_string()`
 - `n ↦ ascii<尺寸 N> 經由 Hex|Bin|Oct` — shipped; fixed-width lowercase digits, zero-padded to `N`, with overflow and negative sources rejected.
-- `n ↦ ascii<_> 經由 Hex|Bin|Oct` — shipped for const-foldable numerus sources; the hole is solved to the source digit count. Runtime sources leave the hole unsolved and require explicit `N`.
+- `n ↦ ascii<size _> 經由 Hex|Bin|Oct` — shipped for const-foldable numerus sources; the hole is solved to the source digit count. Runtime sources leave the hole unsolved and require explicit `N`.
 
 **The `經由` clause (D11.9).** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 經由 Hex`, `65 ↦ littera 經由 Code`, `lista<b8>[0 ‥ 2] ↦ u16 經由 Le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := '經由' IDENTIFIER`.
 

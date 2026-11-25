@@ -1016,7 +1016,7 @@ fn alias_body_matches(
                 capacity: target_capacity,
             }),
         ) => {
-            // `ascii<_>` is a nongeneric alias with a fresh inference extent at each use.
+            // `ascii<size _>` is a nongeneric alias with a fresh inference extent at each use.
             // The alias identity proves the constructor while the inferred capacity deliberately
             // leaves the concrete use-site bound open.
             matches!(

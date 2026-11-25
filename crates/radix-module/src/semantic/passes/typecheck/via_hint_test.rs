@@ -181,7 +181,7 @@ const ROWS: &[Row] = &[
         name: "ascii solved hole",
         frame: "incipit {{ sit _ v ← 255 {} }}",
         legacy: "↦ ascii<_, Hex>",
-        via: "↦ ascii<_> via Hex",
+        via: "↦ ascii<size _> via Hex",
     },
 ];
 

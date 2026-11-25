@@ -2725,6 +2725,8 @@ pub enum FiguraExpr {
 /// Primary payload of a spelled size lift extent (`size <primary>`).
 #[derive(Debug, Clone)]
 pub enum LiftExtent {
+    /// Capacity inference hole: `size _`.
+    Infer,
     /// Natural literal: `size 3` folds statically.
     Literal(u64),
     /// Value or size name: `size n`.

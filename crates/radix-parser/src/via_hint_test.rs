@@ -99,7 +99,7 @@ fn a_bracketed_hint_tail_after_the_target_is_rejected() {
 #[test]
 fn a_hole_and_a_via_clause_stay_accepted() {
     for source in [
-        "sit _ n ← s ↦ ascii<_> via Hex",
+        "sit _ n ← s ↦ ascii<magnitudo _> via Hex",
         "sit _ n ← s ↦ ascii<8> via Hex",
         "sit _ n ← s ↦ lista<b8, magnitudo 16> via Le",
         "sit _ n ← s ↦ vector<u32, magnitudo 4> via Be",

@@ -20,7 +20,7 @@ fn forward<size T, size D>(tensor<f32, [T, D]> x) → tensor<f32, [T, D]> {
 main {
     let tensor<f32, [3, 5]> t ← empty
     let tensor<f32, [3, 5]> r ← forward<size 3, size 5>(t)
-    let list<int, _> s ← r.shape()
+    let list<int, size _> s ← r.shape()
     print s.length()
 }
 ";

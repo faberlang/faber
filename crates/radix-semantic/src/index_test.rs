@@ -219,13 +219,13 @@ fn freshen_keeps_carriers_without_holes() {
 #[test]
 fn queue_and_stack_alias_uses_solve_independently() {
     for source in [
-        r"typus Q = queue<numerus, _>
+        r"typus Q = queue<numerus, magnitudo _>
 
 functio f(queue<numerus, magnitudo 4> a, queue<numerus, magnitudo 2> b) → vacuum {
     sit Q x ← a
     sit Q y ← b
 }",
-        r"typus S = stack<numerus, _>
+        r"typus S = stack<numerus, magnitudo _>
 
 functio f(stack<numerus, magnitudo 4> a, stack<numerus, magnitudo 2> b) → vacuum {
     sit S x ← a
@@ -252,7 +252,7 @@ functio f(stack<numerus, magnitudo 4> a, stack<numerus, magnitudo 2> b) → vacu
 #[test]
 fn container_alias_element_holes_solve_independently() {
     let unit = analyze_ok_la(
-        r"typus W = lista<ascii<_>>
+        r"typus W = lista<ascii<magnitudo _>>
 
 functio f(ascii<magnitudo 1> a, ascii<magnitudo 2> b) → vacuum {
     sit W x ← [a]

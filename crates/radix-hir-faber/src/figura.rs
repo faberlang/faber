@@ -77,7 +77,7 @@ impl super::FaberCodegen<'_> {
 
     /// Spell a lane count in a long vector head such as `vector<T, size N>`.
     ///
-    /// The inference/unspecified `_` stays bare; tuple shapes and runtime terms
+    /// An inferred count keeps the `size` marker; tuple shapes and runtime terms
     /// delegate to `format_figura`, so an existing lift is not doubled. Other
     /// counts take a size marker, with compound terms parenthesized. This differs
     /// from a general Figura argument, where a literal or parameter stays bare.
@@ -95,7 +95,9 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
     ) -> String {
         match self.types.get_index(width) {
-            IndexExpr::Infer(_) | IndexExpr::Unspecified => "_".to_owned(),
+            IndexExpr::Infer(_) | IndexExpr::Unspecified => {
+                format!("{} _", surface.keyword(TokenKind::Magnitudo))
+            }
             IndexExpr::Tuple(_) => self.format_figura(width, surface),
             _ if self.index_has_runtime(width) => self.format_figura(width, surface),
             IndexExpr::Literal(_) | IndexExpr::Param(_) => format!(
@@ -114,7 +116,7 @@ impl super::FaberCodegen<'_> {
     /// Spell a bounded collection or text capacity with its localized size marker.
     ///
     /// The capacity is a scalar maximum length supplied by type emission, not a
-    /// current element count. Inference/unspecified terms print bare `_`; runtime
+    /// current element count. Inferred counts carry the `size` marker; runtime
     /// terms reuse `format_figura` to avoid a second lift. Other terms follow the
     /// marker without additional grouping, unlike the vector-width writer. This
     /// does not validate scalar shape or capacity bounds, and inherits
@@ -130,7 +132,9 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
     ) -> String {
         match self.types.get_index(capacity) {
-            IndexExpr::Infer(_) | IndexExpr::Unspecified => "_".to_owned(),
+            IndexExpr::Infer(_) | IndexExpr::Unspecified => {
+                format!("{} _", surface.keyword(TokenKind::Magnitudo))
+            }
             // A runtime count already carries its own `size` lift.
             _ if self.index_has_runtime(capacity) => self.format_figura(capacity, surface),
             _ => format!(

@@ -47,9 +47,9 @@ main {
     let ascii<size 8> padded ← 37 ↦ ascii<size 8> via hex
     let ascii<size 8> bin ← 255 ↦ ascii<size 8> via bin
     let ascii<size 3> oct ← 255 ↦ ascii<size 3> via oct
-    let ascii<size 2> inferred_hex ← 255 ↦ ascii<_> via hex
-    let ascii<size 8> inferred_bin ← 255 ↦ ascii<_> via bin
-    let ascii<size 3> inferred_oct ← 255 ↦ ascii<_> via oct
+    let ascii<size 2> inferred_hex ← 255 ↦ ascii<size _> via hex
+    let ascii<size 8> inferred_bin ← 255 ↦ ascii<size _> via bin
+    let ascii<size 3> inferred_oct ← 255 ↦ ascii<size _> via oct
     print hex
     print padded
     print bin

@@ -1370,6 +1370,10 @@ help = "viết `{lista}<int, {magnitudo} 4>` cho tối đa 4 phần tử, hoặc
 message = "sức chứa được viết sau `{magnitudo}`"
 help = "viết `{queue}<int, {magnitudo} 4>`, `{stack}<int, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` hoặc `{ascii}<{magnitudo} 8>` cho sức chứa tối đa chừng đó; một con số trần không phải là sức chứa"
 
+[diagnostics.SEM008.issues.capacity_hole_requires_size]
+message = "chỗ đếm hoặc sức chứa suy luận cần dấu `{magnitudo}`"
+help = "viết `{magnitudo} _` cho số đếm hoặc sức chứa được suy luận; `_` trần trong chỗ đếm không còn là chỗ trống sức chứa"
+
 [diagnostics.SEM008.issues.vector_width_needs_size]
 message = "số làn của vectơ được viết sau `{magnitudo}`"
 help = "viết `{vector}<f32, {magnitudo} 4>` cho bốn làn; dạng rút gọn `vf32[4]` không đổi"

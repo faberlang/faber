@@ -1349,6 +1349,10 @@ help = "เขียน `{lista}<int, {magnitudo} 4>` สำหรับไม�
 message = "ความจุเขียนหลัง `{magnitudo}`"
 help = "เขียน `{queue}<int, {magnitudo} 4>`, `{stack}<int, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` หรือ `{ascii}<{magnitudo} 8>` สำหรับความจุไม่เกินจำนวนนั้น; ตัวเลขเปล่า ๆ ไม่ใช่ความจุ"
 
+[diagnostics.SEM008.issues.capacity_hole_requires_size]
+message = "ช่องจำนวนหรือความจุที่อนุมานต้องมีเครื่องหมาย `{magnitudo}`"
+help = "เขียน `{magnitudo} _` สำหรับจำนวนหรือความจุที่อนุมาน; `_` เปล่าในช่องจำนวนไม่ใช่ช่องความจุอีกต่อไป"
+
 [diagnostics.SEM008.issues.vector_width_needs_size]
 message = "จำนวนเลนของเวกเตอร์เขียนหลัง `{magnitudo}`"
 help = "เขียน `{vector}<f32, {magnitudo} 4>` สำหรับสี่เลน; รูปย่อ `vf32[4]` ไม่เปลี่ยน"

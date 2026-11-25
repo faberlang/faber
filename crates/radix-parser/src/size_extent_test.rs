@@ -59,6 +59,24 @@ fn spelled_lift_extent_parses_as_lift_shape() {
 }
 
 #[test]
+fn spelled_lift_inference_hole_parses_distinctly() {
+    let result = parse_source("mut list<int, size _> xs ← empty");
+    assert!(result.success(), "{:?}", result.errors);
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Var(decl) = &program.statements[0].kind else {
+        panic!("expected var declaration");
+    };
+    let ty = decl.ty.as_ref().expect("annotated type");
+    let TypeExprKind::Named(_, args) = &ty.kind else {
+        panic!("expected named list type");
+    };
+    let radix_syntax::GenericArgExpr::Size(FiguraExpr::Lift(extent)) = &args[1] else {
+        panic!("expected a spelled size-hole argument");
+    };
+    assert!(matches!(&**extent, LiftExtent::Infer));
+}
+
+#[test]
 fn static_spelled_lift_literal_parses() {
     let result = parse_source("mut tf32[2, size 3] a ← tf32[2, size 3] {}");
     assert!(result.success(), "{:?}", result.errors);

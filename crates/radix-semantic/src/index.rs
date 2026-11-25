@@ -215,7 +215,7 @@ pub(crate) fn substitute_alias_params(
 ///
 /// Alias use sites share one interned body. A stored `IndexExpr::Infer` hole
 /// must be freshened before the body reaches a use, or solving one use of an
-/// alias such as `ascii<_>`, `queue<numerus, _>` or `tensor<numerus, _>`
+/// alias such as `ascii<size _>`, `queue<numerus, size _>` or `tensor<numerus, _>`
 /// constrains every other use. The walk rebuilds each type-valued carrier it
 /// meets and freshens holes in every index-valued position: capacities, shapes,
 /// widths, interval steps, tuple dimensions and applied size arguments,

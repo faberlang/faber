@@ -3381,6 +3381,7 @@ fn interface_index_snapshot(figura: &FiguraExpr, interner: &crate::lexer::Intern
             // A spelled size lift snapshots like its payload: a literal
             // folds and a name stays symbolic (same as `Var`).
             radix_syntax::LiftExtent::Literal(value) => Some(InterfaceIndexSnapshot::Literal(*value)),
+            radix_syntax::LiftExtent::Infer => None,
             radix_syntax::LiftExtent::Name(ident) => {
                 Some(InterfaceIndexSnapshot::Param(interner.resolve(ident.name).to_owned()))
             }

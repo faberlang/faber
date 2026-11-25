@@ -383,7 +383,7 @@ impl Emitter<'_> {
                 route: None,
                 implicit: None,
             } => {
-                // A bounded `ascii<_>` whose conversion target is still an
+                // A bounded `ascii<size _>` whose conversion target is still an
                 // inference hole carries its solved capacity on the whole
                 // expression's type.
                 let target =

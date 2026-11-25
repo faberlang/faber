@@ -37,7 +37,7 @@ fn reemit(source: &str, to: &str) -> String {
         .code
 }
 
-const BODY: &str = "fn f(vector<f32, size 4> a, vf32[4] b, vector<f32, _> c, vf32 d) → int {\n    return 1\n}\n\nfn k<size N>(vector<f32, size N> x, vector<f32, size (N + 1)> y, vf32[N] z) → int {\n    return 2\n}\n\nmain {\n    let vector<f32, size 3> v ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n    print v\n}\n";
+const BODY: &str = "fn f(vector<f32, size 4> a, vf32[4] b, vector<f32, size _> c, vf32 d) → int {\n    return 1\n}\n\nfn k<size N>(vector<f32, size N> x, vector<f32, size (N + 1)> y, vf32[N] z) → int {\n    return 2\n}\n\nmain {\n    let vector<f32, size 3> v ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n    print v\n}\n";
 
 fn en_source() -> String {
     format!("+++\nlocale = \"en\"\n+++\n{BODY}")
@@ -49,7 +49,7 @@ fn en_format_keeps_the_size_marker_and_the_shorthand() {
     for spelled in [
         "vector<f32, size 4> a",
         "vf32[4] b",
-        "vector<f32, _> c",
+        "vector<f32, size _> c",
         "vector<f32, size N> x",
         "vector<f32, size (N + 1)> y",
         "vf32[N] z",

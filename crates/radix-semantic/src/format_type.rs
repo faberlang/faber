@@ -154,7 +154,7 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
         Type::Vector(elem, width) => format!(
             "vector<{}, {}>",
             format_faber_type(*elem, types, interner, resolve_def),
-            format_figura(*width, types, interner)
+            format_capacity(*width, types, interner)
         ),
 
         Type::Matrix(elem, shape) => format!(
@@ -392,15 +392,10 @@ fn primitive_to_faber(prim: Primitive) -> String {
     .to_owned()
 }
 
-/// Prefix a bounded container's known/symbolic capacity with `size`, leaving `_` bare.
+/// Prefix every bounded container capacity, including an inferred capacity, with `size`.
 ///
-/// The index formatter uses `_` for both inference and the unspecified sentinel. Testing its output
-/// keeps either form a hole rather than producing the invalid-looking `size _` display.
+/// Capacity holes are spelled `size _`; bare `_` is reserved for a type hole.
 fn format_capacity(capacity: IndexId, types: &TypeTable, interner: &Interner) -> String {
     let figura = format_figura(capacity, types, interner);
-    if figura == "_" {
-        figura
-    } else {
-        format!("size {figura}")
-    }
+    format!("size {figura}")
 }

@@ -198,8 +198,7 @@ fn format_faber_type_renders_interval_step_one_stays_bare() {
 
 #[test]
 fn format_faber_type_spells_a_bounded_capacity_after_size() {
-    // Need: a printed type name carries the `size` marker the source
-    // must write (`ascii<size 1>` is the type of `'x'`); the `_` hole stays bare.
+    // Bounded capacities carry the `size` marker even when the capacity is an inference hole.
     let interner = Interner::new();
     let mut types = TypeTable::new();
     let four = types.intern_index(IndexExpr::Literal(4));
@@ -211,6 +210,10 @@ fn format_faber_type_spells_a_bounded_capacity_after_size() {
     let stack = types.bounded_stack(number, four);
     let text = types.bounded_textus(four);
     let ascii = types.bounded_ascii(one);
+    let hole_var = types.fresh_index_infer_var();
+    let hole = types.intern_index(IndexExpr::Infer(hole_var));
+    let inferred_list = types.bounded_array(number, hole);
+    let inferred_vector = types.intern(Type::Vector(number, hole));
     assert_eq!(
         format_faber_type(queue, &types, &interner, &name),
         "queue<numerus, size 4>"
@@ -226,6 +229,14 @@ fn format_faber_type_spells_a_bounded_capacity_after_size() {
     assert_eq!(
         format_faber_type(ascii, &types, &interner, &name),
         "ascii<size 1>"
+    );
+    assert_eq!(
+        format_faber_type(inferred_list, &types, &interner, &name),
+        "lista<numerus, size _>"
+    );
+    assert_eq!(
+        format_faber_type(inferred_vector, &types, &interner, &name),
+        "vector<numerus, size _>"
     );
 }
 

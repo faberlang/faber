@@ -1,9 +1,7 @@
-//! Capacity slots take `size`: `queue<T, size N>`,
-//! `stack<T, size N>`, `string<size N>` and `ascii<size N>`.
+//! Every count slot uses the explicit `size` marker, including its inference hole.
 //!
-//! The bare forms `queue<T, 4>`, `stack<T, 4>`, `string<4>` and `ascii<4>` are
-//! retired by name (`SEM008 capacity_needs_size`), like the list's bare count.
-//! The `_` hole stays bare.
+//! Bare numbers and names keep their existing `*_needs_size` diagnostics; a bare `_`
+//! in a count slot is retired by `capacity_hole_requires_size`. Type holes stay bare.
 
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Target};
@@ -32,11 +30,54 @@ fn has_issue(diagnostics: &[crate::Diagnostic], issue: &str) -> bool {
     })
 }
 
+fn accepted(source: &str) {
+    let diagnostics = english(source);
+    assert!(
+        !diagnostics.iter().any(crate::Diagnostic::is_error),
+        "expected accepted source, got: {diagnostics:?}",
+    );
+}
+
 fn refused(source: &str, issue: &str) {
     let diagnostics = english(source);
     assert!(
         has_issue(&diagnostics, issue),
         "expected error issue {issue:?}, got: {diagnostics:?}",
+    );
+}
+
+#[test]
+fn inferred_count_holes_require_the_size_marker() {
+    refused(
+        "fn f(list<int, _> xs) → int { return 0 }\nmain { print 1 }",
+        "capacity_hole_requires_size",
+    );
+    refused(
+        "fn f(queue<int, _> xs) → int { return 0 }\nmain { print 1 }",
+        "capacity_hole_requires_size",
+    );
+    refused(
+        "fn f(stack<int, _> xs) → int { return 0 }\nmain { print 1 }",
+        "capacity_hole_requires_size",
+    );
+    refused(
+        "fn f(string<_> xs) → int { return 0 }\nmain { print 1 }",
+        "capacity_hole_requires_size",
+    );
+    refused(
+        "fn f(ascii<_> xs) → int { return 0 }\nmain { print 1 }",
+        "capacity_hole_requires_size",
+    );
+    refused(
+        "fn f(vector<f32, _> xs) → int { return 0 }\nmain { print 1 }",
+        "capacity_hole_requires_size",
+    );
+}
+
+#[test]
+fn marked_holes_are_count_holes_and_type_holes_stay_bare() {
+    accepted(
+        "fn l(list<int, size _> xs) → int { return 0 }\nfn q(queue<int, size _> xs) → int { return 0 }\nfn s(stack<int, size _> xs) → int { return 0 }\nfn t(string<size _> xs) → int { return 0 }\nfn a(ascii<size _> xs) → int { return 0 }\nfn v(vector<f32, size _> xs) → int { return 0 }\nfn shape(tensor<f32, [_]> xs) → int { return 0 }\nfn id<T>(T x) → T { return x }\nfn accept(list<_> xs) → int { return 0 }\nmain { let _ x ← 1\n print id<_>(x) }",
     );
 }
 

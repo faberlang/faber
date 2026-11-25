@@ -94,7 +94,7 @@ fn parses_width_hole_and_tensor_figure_patterns() {
         r"
 incipit {
     discerne value {
-        casu lista<numerus, _> ergo tacet
+        casu lista<numerus, magnitudo _> ergo tacet
         casu tensor<f32, [2, 4]> ergo tacet
     }
 }

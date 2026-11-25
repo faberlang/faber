@@ -28,7 +28,7 @@ main {
     let list<int> ids ← [0, 1, 2]
     do {
         let tensor<f32, [3, 4]> r ← utilModule.gather<size 3, size 4, size 3>(t, ids)
-        let list<int, _> s ← r.shape()
+        let list<int, size _> s ← r.shape()
         print s.length()
         print s[0]
         print s[1]
@@ -46,7 +46,7 @@ main {
     let list<int> ids ← [0, 1]
     do {
         let tensor<f32, [2, 4]> r ← utilModule.gather<size 3, size 4, size 2>(t, ids)
-        let list<int, _> s ← r.shape()
+        let list<int, size _> s ← r.shape()
         print s.length()
     }
     catch err {

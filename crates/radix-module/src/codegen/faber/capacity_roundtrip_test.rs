@@ -36,7 +36,7 @@ fn reemit(source: &str, to: &str) -> String {
         .code
 }
 
-const BODY: &str = "fn f(queue<int, size 4> q, stack<int, size 2> s, string<size 8> t, ascii<size 1> c) → int {\n    return q.length() + s.length() + t.length()\n}\n\nfn k<size N>(queue<int, size N> q, stack<int, size N> s, string<size N> t, ascii<size N> a) → int {\n    return q.length()\n}\n\nmain {\n    mut queue<int, size 4> q ← empty\n    mut stack<int, size 2> s ← empty\n    let string<size 8> t ← \"ab\" ↦ string<size 8>\n    let ascii<size 1> c ← 'x'\n    mut queue<int, _> h ← empty\n    print q.length()\n    print s.length()\n    print t\n    print c\n    print h.length()\n}\n";
+const BODY: &str = "fn f(queue<int, size 4> q, stack<int, size 2> s, string<size 8> t, ascii<size 1> c) → int {\n    return q.length() + s.length() + t.length()\n}\n\nfn k<size N>(queue<int, size N> q, stack<int, size N> s, string<size N> t, ascii<size N> a) → int {\n    return q.length()\n}\n\nmain {\n    mut queue<int, size 4> q ← empty\n    mut stack<int, size 2> s ← empty\n    let string<size 8> t ← \"ab\" ↦ string<size 8>\n    let ascii<size 1> c ← 'x'\n    mut queue<int, size _> h ← empty\n    print q.length()\n    print s.length()\n    print t\n    print c\n    print h.length()\n}\n";
 
 fn en_source() -> String {
     format!("+++\nlocale = \"en\"\n+++\n{BODY}")
@@ -57,7 +57,7 @@ fn en_format_keeps_the_size_marker() {
         "mut queue<int, size 4> q ← empty",
         "let string<size 8> t ←",
         "let ascii<size 1> c ← 'x'",
-        "mut queue<int, _> h ← empty",
+        "mut queue<int, size _> h ← empty",
     ] {
         assert!(formatted.contains(spelled), "missing `{spelled}` in:\n{formatted}");
     }
@@ -77,7 +77,7 @@ fn en_to_la_round_trip_translates_the_marker() {
     assert!(la.contains("stack<numerus, magnitudo 2> s"), "{la}");
     assert!(la.contains("textus<magnitudo 8> t"), "{la}");
     assert!(la.contains("ascii<magnitudo 1> c"), "{la}");
-    assert!(la.contains("queue<numerus, _> h"), "{la}");
+    assert!(la.contains("queue<numerus, magnitudo _> h"), "{la}");
     assert_eq!(reemit(&la, "en"), reemit(&en_source(), "en"));
 }
 

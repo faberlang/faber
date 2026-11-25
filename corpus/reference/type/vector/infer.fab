@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "vector"
 canonical = false
 summary = "Vector width inference placeholder for generic vector return syntax."
-syntax = "vector<elem, _>"
+syntax = "vector<elem, size _>"
 related = ["vector", "generic", "magnitudo"]
 locale = "en"
 
@@ -18,18 +18,18 @@ check_only = true
 # =============================================================================
 #
 # What this teaches:
-#   • Width inference — `vector<elem, _>` for generic vector return type syntax
+#   • Width inference — `vector<elem, size _>` for generic vector return type syntax
 #   • Stub — placeholder for when full generic vector inference is implemented
 #
 # Common mistakes:
-#   • relying on vector width inference (vector<elem, _>) before it is fully implemented — use explicit widths
+#   • relying on vector width inference (vector<elem, size _>) before it is fully implemented — use explicit widths
 #
 # See also: vector, generic, magnitudo
 # =============================================================================
 
 # vector width inference
 
-fn make<elem, size N>() → vector<elem, _> {
+fn make<elem, size N>() → vector<elem, size _> {
     panic "infer width stub"
 }
 

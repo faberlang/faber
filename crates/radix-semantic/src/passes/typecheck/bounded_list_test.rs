@@ -88,7 +88,7 @@ fn unannotated_list_literal_carries_exact_bound() {
 fn bounded_list_hole_solves_from_literal_witness() {
     let unit = analyze_ok_la(
         r"incipit {
-    sit lista<numerus, _> xs ← [1, 2]
+    sit lista<numerus, magnitudo _> xs ← [1, 2]
     nota xs
 }",
     );
@@ -99,7 +99,7 @@ fn bounded_list_hole_solves_from_literal_witness() {
             Type::BoundedArray { capacity, .. }
                 if matches!(unit.types.get_index(*capacity), IndexExpr::Literal(2))
         ),
-        "lista<numerus, _> literal witness must solve to 2, got {:?}",
+        "lista<numerus, magnitudo _> literal witness must solve to 2, got {:?}",
         unit.types.get(ty)
     );
 }

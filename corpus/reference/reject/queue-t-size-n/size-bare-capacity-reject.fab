@@ -25,7 +25,7 @@ check_only = true
 #
 # Common mistakes:
 #   • Writing the capacity as a bare number, as these heads once allowed; every bounded head takes `size` first.
-#   • Putting `size` on the `_` hole: the hole stays bare (`queue<int, _>`).
+#   • Writing a count hole requires the marker (`queue<int, size _>`); bare `_` is a type hole.
 
 main {
     mut queue<int, 4> q ← empty

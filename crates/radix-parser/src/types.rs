@@ -1383,11 +1383,15 @@ impl Parser {
         Ok(value)
     }
 
-    /// Parse the primary payload of a spelled lift: an integer literal
-    /// (optionally negated), a name, a parenthesized figura term, or a
+    /// Parse the primary payload of a spelled lift: an inference hole, integer
+    /// literal (optionally negated), a name, a parenthesized figura term, or a
     /// bracketed shape. A negative payload retains its magnitude and the integer
     /// token's span for later diagnostics rather than computing a negative size here.
     fn parse_shape_lift_extent(&mut self) -> Result<LiftExtent, ParseError> {
+        if matches!(self.peek().kind, TokenKind::Underscore(_)) {
+            self.advance();
+            return Ok(LiftExtent::Infer);
+        }
         if self.check(&TokenKind::LBracket) {
             return Ok(LiftExtent::Shape(self.parse_shape_dimensions()?));
         }

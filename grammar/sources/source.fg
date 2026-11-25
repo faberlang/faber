@@ -1322,7 +1322,9 @@ type_arguments  := '<' type_argument (',' type_argument)* '>'
 type_argument   := labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
 # A lone spelled lift is a size argument: `list<int, size 3>`, `ascii<size 8>`,
 # `queue<T, size n>`, `tensor<f32, size 4>`; the `size` marker is mandatory for a
-# capacity or count (`capacity_needs_size`, `list_count_needs_size`).
+# capacity or count (`capacity_needs_size`, `list_count_needs_size`). In a count
+# slot, `size _` is the inference hole; bare `_` is a type hole and is refused by
+# the named `capacity_hole_requires_size` diagnostic.
 labeled_type_argument := IDENTIFIER ':' type_annotation
 # A range argument is the second argument of a store policy: the range refines
 # the explicit width inside which a store applies the policy
@@ -1354,7 +1356,7 @@ shape_suffix    := '[' figura_list? ']'
 # marker also admits a whole bracketed shape (`size [4]`, `size [2, 3]`).
 figura          := spelled_lift | figura_product (('+' | '-') NATURAL)*
 spelled_lift    := 'magnitudo' lift_extent
-lift_extent     := NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
+lift_extent     := '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
 figura_product  := figura_primary ('/' NATURAL)*
 figura_primary  := '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
 figura_list     := figura (',' (figura | range_argument))*

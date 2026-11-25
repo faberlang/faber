@@ -150,6 +150,7 @@ pub fn lower_figura_expr(
             }
         }
         FiguraExpr::Lift(extent) => match &**extent {
+            LiftExtent::Infer => lower_figura_expr(&FiguraExpr::Infer, resolver, types),
             LiftExtent::Literal(value) => Ok(types.intern_index(IndexExpr::Literal(*value))),
             LiftExtent::Name(ident) => {
                 // This resolver-only helper preserves index meaning, not the authored lift.

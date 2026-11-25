@@ -1378,6 +1378,10 @@ help = "寫 `{lista}<int, {magnitudo} 4>` 表示最多 4 個元素，或 `{lista
 message = "容量寫在 `{magnitudo}` 之後"
 help = "寫 `{queue}<int, {magnitudo} 4>`、`{stack}<int, {magnitudo} 4>`、`{textus}<{magnitudo} 8>` 或 `{ascii}<{magnitudo} 8>` 表示最多這麼多的容量；裸數字不是容量"
 
+[diagnostics.SEM008.issues.capacity_hole_requires_size]
+message = "推斷計數或容量的空位需要 `{magnitudo}` 標記"
+help = "推斷計數或容量請寫 `{magnitudo} _`；計數位置中的裸 `_` 不再表示容量空位"
+
 [diagnostics.SEM008.issues.vector_width_needs_size]
 message = "向量的通道數寫在 `{magnitudo}` 之後"
 help = "寫 `{vector}<f32, {magnitudo} 4>` 表示四個通道；簡寫 `vf32[4]` 不變"

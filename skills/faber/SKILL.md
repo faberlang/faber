@@ -52,7 +52,7 @@ Generated HIR source uses `p_` for every parameter and `l_` for every local, reg
 These holes occupy different slots and never substitute for each other.
 
 - `_` is the type/shape inference hole: `let _ value ← expr`, `_ { field = expr }`,
-  `tf32[_]`, and `ascii<_>`. It also remains the inline-regex type hole in
+  and `tf32[_]`. It also remains the inline-regex type hole in
   `_ /pattern/`, and `_` remains the catch-all match pattern in `case _`.
 - `?` is the name hole: it occupies a positional name slot and binds nothing.
   Examples are `let int ? ← expr`, `let int ? ↢ future`, a parameter `fn f(int ?) { … }`,
@@ -63,7 +63,7 @@ These holes occupy different slots and never substitute for each other.
   name. Conversely, `let int ? ← expr` discards the value but does not infer
   its type. `_` is retired as a loop binder, as a lone typed binding (`let int _ ← e`) and as an
   array-pattern element (`PARSE001 underscore_name_refused` / `PARSE010 underscore_name_slot_retired`);
-  use `?` in those name slots. `mut ?`, `const ?` and `ref ?` are refused by name
+  use `?` in those name slots. Bounded count slots use `size _` as their capacity hole (`list<T, size _>`, `queue<T, size _>`, `stack<T, size _>`, `string<size _>`, `ascii<size _>`, `vector<T, size _>`); bare `_` there is `SEM008 capacity_hole_requires_size`. A tensor, matrix or sparse shape bracket keeps its bare `_`. `mut ?`, `const ?` and `ref ?` are refused by name
   (`PARSE010 name_hole_writable_refused`): `?` binds nothing, so there is nothing to write. The
   retired type suffix `T?` is `nullable_type_suffix_retired` (write `T ∪ none`); `int ?` with a
   space in a name slot is the name hole, not that suffix. `let` may be omitted from every `for` head; the

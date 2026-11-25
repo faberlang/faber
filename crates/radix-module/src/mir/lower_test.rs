@@ -2276,9 +2276,9 @@ fn lowers_ascii_format_hole_with_materialized_conversion_target() {
 locale = "en"
 +++
 main {
-    let _ inferred_hex ← 255 ↦ ascii<_> via Hex
-    let _ inferred_bin ← 255 ↦ ascii<_> via Bin
-    let _ inferred_oct ← 255 ↦ ascii<_> via Oct
+    let _ inferred_hex ← 255 ↦ ascii<size _> via Hex
+    let _ inferred_bin ← 255 ↦ ascii<size _> via Bin
+    let _ inferred_oct ← 255 ↦ ascii<size _> via Oct
 }
 "#,
     );

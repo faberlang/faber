@@ -1,4 +1,4 @@
-//! CS-1..CS-3 pins: `ascii<_>` (and twins) as capacity holes.
+//! Capacity holes use an explicit `size`/`magnitudo` marker in every count slot.
 
 use super::*;
 use crate::passes::collect;
@@ -50,26 +50,35 @@ fn interned_capacity_is_infer(types: &TypeTable, ty: crate::TypeId) -> bool {
 
 #[test]
 fn resolve_interns_capacity_holes() {
-    let (types, ty) = resolve_alias("typus X = ascii<_>");
+    let (types, ty) = resolve_alias("typus X = ascii<magnitudo _>");
     assert!(
         interned_capacity_is_infer(&types, ty),
-        "ascii<_> must intern Infer capacity, got {:?}",
+        "ascii<magnitudo _> must intern Infer capacity, got {:?}",
         types.get(ty)
     );
 
-    let (types, ty) = resolve_alias("typus X = textus<_>");
-    assert!(interned_capacity_is_infer(&types, ty), "textus<_>");
+    let (types, ty) = resolve_alias("typus X = textus<magnitudo _>");
+    assert!(
+        interned_capacity_is_infer(&types, ty),
+        "textus<magnitudo _>"
+    );
 
-    let (types, ty) = resolve_alias("typus X = lista<b8, _>");
-    assert!(interned_capacity_is_infer(&types, ty), "octeti<_>");
+    let (types, ty) = resolve_alias("typus X = lista<b8, magnitudo _>");
+    assert!(
+        interned_capacity_is_infer(&types, ty),
+        "octeti<magnitudo _>"
+    );
 
-    let (types, ty) = resolve_alias("typus X = lista<numerus, _>");
-    assert!(interned_capacity_is_infer(&types, ty), "lista<numerus, _>");
+    let (types, ty) = resolve_alias("typus X = lista<numerus, magnitudo _>");
+    assert!(
+        interned_capacity_is_infer(&types, ty),
+        "lista<numerus, magnitudo _>"
+    );
 }
 
 #[test]
 fn list_element_and_capacity_holes() {
-    let (types, ty) = resolve_alias("typus X = lista<_, _>");
+    let (types, ty) = resolve_alias("typus X = lista<_, magnitudo _>");
     assert!(
         matches!(
             types.get(ty),
@@ -77,7 +86,7 @@ fn list_element_and_capacity_holes() {
                 if matches!(types.get(*element), Type::Infer(_))
                     && matches!(types.get_index(*capacity), IndexExpr::Infer(_))
         ),
-        "lista<_, _> is element Infer + capacity Infer, got {:?}",
+        "lista<_, magnitudo _> is element Infer + capacity Infer, got {:?}",
         types.get(ty)
     );
 }
@@ -99,7 +108,7 @@ fn harness_twins_unify_same_family() {
     let unified = checker.unify_assign_issue(src, dest, span, "expression_type_mismatch");
     assert!(
         checker.errors.is_empty(),
-        "textus<magnitudo 4> → textus<_> must unify: {:?}",
+        "textus<magnitudo 4> → textus<magnitudo _> must unify: {:?}",
         checker.errors
     );
     let cap = match checker.types.get(unified) {
@@ -122,7 +131,7 @@ fn harness_twins_unify_same_family() {
     let _ = checker.unify_assign_issue(bytes_src, bytes_dest, span, "expression_type_mismatch");
     assert!(
         checker.errors.is_empty(),
-        "octeti<4> → octeti<_> must unify: {:?}",
+        "octeti<4> → octeti<magnitudo _> must unify: {:?}",
         checker.errors
     );
 
@@ -136,7 +145,7 @@ fn harness_twins_unify_same_family() {
     let _ = checker.unify_assign_issue(list_src, list_dest, span, "expression_type_mismatch");
     assert!(
         checker.errors.is_empty(),
-        "lista<numerus, magnitudo 4> → lista<numerus, _> must unify: {:?}",
+        "lista<numerus, magnitudo 4> → lista<numerus, magnitudo _> must unify: {:?}",
         checker.errors
     );
 }

@@ -95,6 +95,7 @@ const ISSUE_PRECISION_MARKER_SHAPE: &str = "precision_marker_shape";
 const ISSUE_PRIMITIVE_PARAMS: &str = "primitive_params";
 const ISSUE_ASCII_FORMAT_HINT_NOT_CAPACITY: &str = "ascii_format_hint_not_capacity";
 const ISSUE_BOUNDED_CAPACITY_NOT_NATURAL: &str = "bounded_capacity_not_natural";
+const ISSUE_CAPACITY_HOLE_REQUIRES_SIZE: &str = "capacity_hole_requires_size";
 const ISSUE_QUALIFIED_TYPE_NOT_EXPORTED: &str = "qualified_type_not_exported";
 const ISSUE_QUALIFIED_TYPE_MIDDLE_NOT_NAMESPACE: &str = "qualified_type_middle_not_namespace";
 const ISSUE_QUALIFIED_TYPE_PREFIX_NOT_NAMESPACE: &str = "qualified_type_prefix_not_namespace";
@@ -2193,14 +2194,15 @@ fn resolve_est_type_target(
 
 /// Identify a vector lane count that lacks the explicit extent marker.
 ///
-/// Literals, names, and arithmetic terms in this shape require `size`. An
-/// inference hole, spelled lift, or bracketed tuple extent is not a bare count;
-/// its form is accepted here and any shape restrictions are checked separately.
+/// Literals, names, and bare holes in the long vector form require `size`. The
+/// width-prefixed `vf32`/`vf32[_]` forms and a spelled lift or tuple extent are not
+/// bare counts; their shape restrictions are checked separately.
 fn vector_width_is_bare_count(figura: &radix_syntax::FiguraExpr) -> bool {
     use radix_syntax::FiguraExpr;
     matches!(
         figura,
-        FiguraExpr::Literal(_)
+        FiguraExpr::Infer
+            | FiguraExpr::Literal(_)
             | FiguraExpr::Var(_)
             | FiguraExpr::Add(..)
             | FiguraExpr::Subtract(..)
@@ -2230,11 +2232,13 @@ fn resolve_type_expr(
         TypeExprKind::Infer | TypeExprKind::FieldListHole | TypeExprKind::UnionHole => {}
         TypeExprKind::Vector(elem, figura) => {
             resolve_type_expr(resolver, interner, elem, errors);
-            if vector_width_is_bare_count(figura) {
-                errors.push(lowering_error(
-                    crate::numeric_width::WidthLowerIssue::VECTOR_WIDTH_NEEDS_SIZE,
-                    ty.span,
-                ));
+            if ty.form == radix_syntax::TypeFormLevel::LONG && vector_width_is_bare_count(figura) {
+                let issue = if matches!(figura, radix_syntax::FiguraExpr::Infer) {
+                    ISSUE_CAPACITY_HOLE_REQUIRES_SIZE
+                } else {
+                    crate::numeric_width::WidthLowerIssue::VECTOR_WIDTH_NEEDS_SIZE
+                };
+                errors.push(lowering_error(issue, ty.span));
             }
             resolve_figura_expr(resolver, interner, figura, errors);
         }
@@ -2530,7 +2534,7 @@ fn resolve_lift_extent(
     errors: &mut Vec<SemanticError>,
 ) {
     match extent {
-        radix_syntax::LiftExtent::Literal(_) => {}
+        radix_syntax::LiftExtent::Infer | radix_syntax::LiftExtent::Literal(_) => {}
         radix_syntax::LiftExtent::Negative { span, .. } => {
             errors.push(
                 SemanticError::structured(SemanticErrorKind::ConversionInvalid, *span)
@@ -2604,9 +2608,11 @@ fn generic_figura_span(figura: &FiguraExpr) -> radix_lexer::Span {
 /// return `Span::default()` because their AST payload has no narrower location.
 fn lift_extent_span(extent: &radix_syntax::LiftExtent) -> radix_lexer::Span {
     match extent {
+        radix_syntax::LiftExtent::Infer | radix_syntax::LiftExtent::Literal(_) => {
+            radix_lexer::Span::default()
+        }
         radix_syntax::LiftExtent::Name(ident) => ident.span,
         radix_syntax::LiftExtent::Negative { span, .. } => *span,
-        radix_syntax::LiftExtent::Literal(_) => radix_lexer::Span::default(),
         radix_syntax::LiftExtent::Paren(term) => generic_figura_span(term),
         radix_syntax::LiftExtent::Shape(dims) => {
             dims.first().map(generic_figura_span).unwrap_or_default()
@@ -2676,7 +2682,7 @@ fn named_type_is_ascii_format_hint(param: &GenericArgExpr, interner: &Interner) 
 /// A bounded head's count slot (`list<T, size 4>`, `queue<T, size 4>`,
 /// `string<size 8>`): the capacity checks of every bounded head, plus the
 /// `size` marker each requires. A bare number or name (`queue<T, 4>`) is
-/// rejected with `needs_size`; the `_` hole remains a valid inference slot.
+/// rejected with `needs_size`; a hole requires the explicit `size _` spelling.
 /// Content errors take precedence over a missing marker, so a type parameter
 /// in an index position keeps its specific diagnostic.
 fn validate_count_param(
@@ -2728,15 +2734,16 @@ fn capacity_index_issue(
     interner: &Interner,
 ) -> Option<&'static str> {
     let (ident, nested) = match param {
-        GenericArgExpr::Size(FiguraExpr::Infer | FiguraExpr::Literal(_))
-        | GenericArgExpr::Type(TypeExpr {
+        GenericArgExpr::Size(FiguraExpr::Infer | FiguraExpr::Literal(_)) => return None,
+        GenericArgExpr::Type(TypeExpr {
             kind: TypeExprKind::Infer,
             ..
-        }) => return None,
+        }) => return Some(ISSUE_CAPACITY_HOLE_REQUIRES_SIZE),
         GenericArgExpr::Size(FiguraExpr::Var(ident)) | GenericArgExpr::Name(ident) => {
             (ident, false)
         }
         GenericArgExpr::Size(FiguraExpr::Lift(extent)) => match &**extent {
+            radix_syntax::LiftExtent::Infer => return None,
             // A spelled lift as a capacity behaves like its name payload.
             radix_syntax::LiftExtent::Name(ident) => (ident, false),
             _ => return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL),

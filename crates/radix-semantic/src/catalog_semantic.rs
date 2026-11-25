@@ -852,6 +852,9 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         WidthLowerIssue::CAPACITY_NEEDS_SIZE => Some(
             "write the capacity after size: queue<int, size 4>, stack<int, size 4>, string<size 8> or ascii<size 8>".to_owned(),
         ),
+        "capacity_hole_requires_size" => {
+            Some("write `size _` for an inferred count or capacity".to_owned())
+        },
         WidthLowerIssue::VECTOR_WIDTH_NEEDS_SIZE => Some(
             "write vector<f32, size 4> for four lanes; the shorthand vf32[4] is unchanged".to_owned(),
         ),

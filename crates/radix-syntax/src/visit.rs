@@ -855,7 +855,7 @@ fn walk_figura_expr<V: Visitor>(visitor: &mut V, figura: &FiguraExpr) {
         | FiguraExpr::Subtract(value, _)
         | FiguraExpr::Divide(value, _) => walk_figura_expr(visitor, value),
         FiguraExpr::Lift(extent) => match &**extent {
-            LiftExtent::Literal(_) | LiftExtent::Negative { .. } => {}
+            LiftExtent::Infer | LiftExtent::Literal(_) | LiftExtent::Negative { .. } => {}
             LiftExtent::Name(ident) => visitor.visit_ident(ident),
             LiftExtent::Paren(term) => walk_figura_expr(visitor, term),
             LiftExtent::Shape(dims) => {
