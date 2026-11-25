@@ -698,3 +698,77 @@ fn only_the_uncatchable_and_unfamilied_kinds_lack_a_fault_identity() {
         assert_eq!(trap.fault_code(), None, "{trap:?}");
     }
 }
+
+/// Source file extensions each runtime route keeps its hand-copied trap words in.
+fn runtime_sources(root: &std::path::Path, suffix: &str, is_test: fn(&str) -> bool) -> String {
+    let mut text = String::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(suffix) || is_test(name) {
+                continue;
+            }
+            if let Ok(source) = std::fs::read_to_string(&path) {
+                text.push_str(&source);
+                text.push('\n');
+            }
+        }
+    }
+    text
+}
+
+#[test]
+fn every_runtime_route_carries_the_english_arithmetic_and_index_texts() {
+    // The binary does not know the locale, so these four phrases are English in
+    // every locale. Each runtime route keeps its own copy of the words (the
+    // contract cannot be linked from C, Go or TypeScript), so a change to the
+    // shared constants must reach the routes too, and the retired Latin wording
+    // must not survive anywhere.
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let routes = [
+        runtime_sources(&root.join("runtime/c"), ".inc", |_| false),
+        runtime_sources(&root.join("runtime/go"), ".go", |name| {
+            name.ends_with("_test.go")
+        }),
+        runtime_sources(&root.join("runtime/typescript"), ".ts", |name| {
+            name.ends_with(".test.ts")
+        }),
+        runtime_sources(&root.join("runtime/rust/src"), ".rs", |name| {
+            name.ends_with("_test.rs")
+        }),
+    ];
+    let all: String = routes.concat();
+    if all.is_empty() {
+        return; // not a checkout that carries the runtime routes
+    }
+    for phrase in [
+        "integer overflow",
+        "integer division failed",
+        "integer power failed: negative exponent",
+        "expected non-negative integer index",
+    ] {
+        assert!(all.contains(phrase), "no runtime route carries {phrase:?}");
+    }
+    for retired in [
+        "numerus overflow",
+        "numerus division failed",
+        "numerus potentia failed",
+        "non-negative numerus index",
+    ] {
+        assert!(
+            !all.contains(retired),
+            "a runtime route still carries the retired phrase {retired:?}"
+        );
+    }
+}
