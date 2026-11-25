@@ -4027,7 +4027,7 @@ help = "index {lista} values with int"
 
 [diagnostics.SEM011.issues.indexing_requires_array_or_map]
 message = "indexing requires array or map"
-help = "index only {lista}, map, tensor, string, or ignotum values"
+help = "index only {lista}, map, tensor, string, or {ignotum} values"
 
 [diagnostics.SEM011.issues.tensor_index_vector_integer_elements]
 message = "tensor index vector requires {lista} of integer elements"
@@ -4198,7 +4198,7 @@ message = "wrong number of type arguments"
 help = "Match the explicit type arguments to the generic parameters declared by the function or type"
 
 [diagnostics.SEM013.issues.iuncta_construction_arity_mismatch]
-message = "iuncta construction has {actual} elements but type has {expected}"
+message = "{iuncta} construction has {actual} elements but type has {expected}"
 help = "Make the number of values in the `{iuncta}` match its declared type"
 
 [diagnostics.SEM014]
@@ -4242,11 +4242,11 @@ message = "directional view type not registered"
 help = "ensure built-in frame types are registered before typechecking"
 
 [diagnostics.SEM014.issues.scrinium_type_not_registered]
-message = "scrinium type not registered"
+message = "{scrinium} type not registered"
 help = "ensure built-in frame types are registered before typechecking"
 
 [diagnostics.SEM014.issues.sermo_type_not_registered]
-message = "sermo type not registered"
+message = "{sermo} type not registered"
 help = "ensure built-in frame types are registered before typechecking"
 
 [diagnostics.SEM014.issues.vacua_requires_declared_type]
@@ -4270,11 +4270,11 @@ message = "invalid conversion"
 help = "use a valid conversion or provide an inline default with `⊥`"
 
 [diagnostics.SEM016.issues.intervallum_clamp_recovery_unsupported]
-message = "range clamp conversio does not support a `⊥` default"
+message = "range clamp {conversio} does not support a `⊥` default"
 help = "remove the recovery arm from this range clamp"
 
 [diagnostics.SEM016.issues.intervallum_target_not_range]
-message = "range conversio target must be a range value"
+message = "range {conversio} target must be a range value"
 help = "Use a range expression as the target, such as `x ↦ 0 ‥ 10`"
 
 [diagnostics.SEM016.issues.intervallum_clamp_bound_mismatch]
@@ -4282,7 +4282,7 @@ message = "range clamp requires matching bound types"
 help = "make the source and target bound element types match"
 
 [diagnostics.SEM016.issues.sermo_materialize_target_unsupported]
-message = "sermo materialization target is not supported; expected {vacuum}, {valor}, scalar (int, float, bool, string, ascii, {lista}<b8>, instant), or {lista}<T>"
+message = "{sermo} materialization target is not supported; expected {vacuum}, {valor}, scalar (int, float, bool, string, ascii, {lista}<b8>, instant), or {lista}<T>"
 help = "Use a supported channel target, such as `{valor}`, `{lista}<T>`, or a scalar type"
 
 [diagnostics.SEM016.issues.intervallum_materialize_lista_element_mismatch]
@@ -4298,16 +4298,16 @@ message = "vector materialization requires a {lista} literal source"
 help = "Use a list literal or a bounded list whose capacity matches the vector width"
 
 [diagnostics.SEM016.issues.lista_to_vector_element_mismatch]
-message = "{lista} to vector conversio requires matching element types"
+message = "{lista} to vector {conversio} requires matching element types"
 help = "Make the list element type match the vector element type"
 
 [diagnostics.SEM016.issues.lista_to_vector_literal_width]
-message = "{lista} to vector conversio requires a literal vector width"
+message = "{lista} to vector {conversio} requires a literal vector width"
 help = "Use a literal vector width; a bounded list's capacity must match it"
 
 [diagnostics.SEM016.issues.matrix_materialize_unsupported]
-message = "matrix materialization requires a lista source with matching element type"
-help = "materialize a lista of matrix cells with `↦ matrix<T, [R, C]>`; a literal source needs a literal shape"
+message = "matrix materialization requires a {lista} source with matching element type"
+help = "materialize a {lista} of matrix cells with `↦ matrix<T, [R, C]>`; a literal source needs a literal shape"
 
 [diagnostics.SEM016.issues.valor_to_regex_unsupported]
 message = "{valor} to regex conversion has no default pattern; use `{valor} ↦ string ↦ regex`"
@@ -4318,11 +4318,11 @@ message = "{valor} to cursor conversion crosses the eager/lazy boundary; materia
 help = "Convert `{valor}` to `{lista}`, then convert the list to an iterator"
 
 [diagnostics.SEM016.issues.valor_to_promissum_boundary]
-message = "{valor} to promissum conversion crosses the async/sync boundary; {valor} is synchronous — declare the producer async or use `.tum()` for async wrapping"
+message = "{valor} to {promissum} conversion crosses the async/sync boundary; {valor} is synchronous — declare the producer async or use `.tum()` for async wrapping"
 help = "Make the producer an `{fiet}` function and use its returned promise"
 
 [diagnostics.SEM016.issues.promissum_to_valor_boundary]
-message = "promissum to {valor} conversion crosses the async/sync boundary; bind the resolved value with `↢` before boxing"
+message = "{promissum} to {valor} conversion crosses the async/sync boundary; bind the resolved value with `↢` before boxing"
 help = "Bind the result with `↢`, then convert the resolved value to `{valor}`"
 
 [diagnostics.SEM016.issues.cursor_to_valor_boundary]
@@ -4430,11 +4430,11 @@ message = "a string does not convert to a list; the element type does not say wh
 help = "encode with `↦ {lista}<b8>`, `↦ {lista}<b16>` or `↦ {lista}<b32>` to choose UTF-8, UTF-16 or UTF-32; build a list of characters if that is what you need"
 
 [diagnostics.SEM016.issues.promissum_target_boundary]
-message = "conversion to promissum crosses the async/sync boundary; declare the producer async or use `.tum()` for async wrapping"
+message = "conversion to {promissum} crosses the async/sync boundary; declare the producer async or use `.tum()` for async wrapping"
 help = "make the function `{fiet}` and return the value; its result is wrapped as `{promissum}<T>`"
 
 [diagnostics.SEM016.issues.promissum_source_boundary]
-message = "conversion from promissum crosses the async/sync boundary; bind the resolved value with `↢` in an async-capable body"
+message = "conversion from {promissum} crosses the async/sync boundary; bind the resolved value with `↢` in an async-capable body"
 help = "await it with `↢` inside a `{fiet}` body before using the resolved value"
 
 [diagnostics.SEM016.issues.sparsa_collection_unsupported]
@@ -4442,11 +4442,11 @@ message = "sparse conversion has no default {lista} meaning; use densata() befor
 help = "call `.{densata}()` before converting to `{lista}`, or use sparse access methods when you need selected entries"
 
 [diagnostics.SEM016.issues.sparsa_tensor_element_mismatch]
-message = "tensor and sparse conversio requires the same element type; convert element width explicitly before changing representation"
+message = "tensor and sparse {conversio} requires the same element type; convert element width explicitly before changing representation"
 help = "convert element widths explicitly before changing representation"
 
 [diagnostics.SEM016.issues.sparsa_tensor_shape_mismatch]
-message = "tensor and sparse conversio requires the same Figura shape; reshape explicitly before `↦`"
+message = "tensor and sparse {conversio} requires the same Figura shape; reshape explicitly before `↦`"
 help = "for sparse input, call `.{densata}()` first; reshape and materialize to the target shape with `.{forma}(newshape).{materialize}()` before converting"
 
 [diagnostics.SEM016.issues.tensor_to_scalar_unsupported]
@@ -4466,11 +4466,11 @@ message = "tensor element-type conversion is not supported for this pair"
 help = "convert element widths explicitly before changing representation"
 
 [diagnostics.SEM016.issues.conversio_failure_channel_textus_required]
-message = "propagating conversio failure requires a `string` alternate-exit channel"
+message = "propagating {conversio} failure requires a `string` alternate-exit channel"
 help = "use `⇥ {textus}` as the alternate-exit channel, or provide inline recovery with `⊥`"
 
 [diagnostics.SEM016.issues.conversio_failure_channel_value_required]
-message = "propagating a sermo materialization failure requires a `value` alternate-exit channel"
+message = "propagating a {sermo} materialization failure requires a `value` alternate-exit channel"
 help = "declare the channel as `{valor}` or `{ignotum}`, or register an `@ {conversio}` row from `{valor}` to the channel's error type"
 
 [diagnostics.SEM016.issues.regex_operand_unsupported]
@@ -4511,11 +4511,11 @@ help = "write the explicit `Type {{ … }` for the member you mean"
 
 [diagnostics.SEM016.issues.inferred_constructor_entries_need_map]
 message = "`_ {{ \"key\": value, … }` gives entries, but the expected type is not a map"
-help = "entries `\"key\": value` build a map; for a genus or class write fields `name = value`"
+help = "entries `\"key\": value` build a map; for a {genus} write fields `name = value`"
 
 [diagnostics.SEM016.issues.inferred_constructor_fields_for_map]
 message = "`_ {{ name = value, … }` gives fields, but the expected type is a map"
-help = "a map takes entries `\"key\": value`; fields `name = value` build a genus or class"
+help = "a map takes entries `\"key\": value`; fields `name = value` build a {genus}"
 
 [diagnostics.SEM016.issues.valor_verte_unsupported]
 message = "{valor} ∷ T is not supported — a dynamic value's shape cannot be asserted at compile time. Use `↦ T` for runtime extraction (with `⊥` for a default)."
@@ -4550,19 +4550,19 @@ message = "cross-collection conversion has no default `↦` meaning; use an expl
 help = "build the target collection explicitly; `↦` has no default conversion for this pair"
 
 [diagnostics.SEM016.issues.lista_to_tensor_nested]
-message = "{lista} to tensor conversio requires a flat {lista}; flatten nested {lista} values explicitly before `↦`"
+message = "{lista} to tensor {conversio} requires a flat {lista}; flatten nested {lista} values explicitly before `↦`"
 help = "use a flat `{lista}` for `↦ tensor`; a rectangular nested literal works for a rank-2 tensor"
 
 [diagnostics.SEM016.issues.lista_to_tensor_element_mismatch]
-message = "{lista} to tensor conversio requires matching element types; convert elements explicitly before `↦`"
+message = "{lista} to tensor {conversio} requires matching element types; convert elements explicitly before `↦`"
 help = "convert {lista} elements to the tensor element type first"
 
 [diagnostics.SEM016.issues.lista_to_tensor_non_numeric]
-message = "{lista} to tensor conversio requires numeric elements"
+message = "{lista} to tensor {conversio} requires numeric elements"
 help = "use numeric elements for a bounded list-to-tensor conversion; keep other element types in a list"
 
 [diagnostics.SEM016.issues.rectangular_lista_literal_target]
-message = "rectangular {lista} literal conversio requires a rank-2 literal tensor Figura target"
+message = "rectangular {lista} literal {conversio} requires a rank-2 literal tensor Figura target"
 help = "use a tensor target with a literal rank-2 shape for a nested list literal"
 
 [diagnostics.SEM016.issues.rectangular_lista_literal_ragged]
@@ -4574,15 +4574,15 @@ message = "rectangular {lista} literal row lengths disagree"
 help = "make every nested row the same length"
 
 [diagnostics.SEM016.issues.rectangular_lista_literal_shape]
-message = "rectangular {lista} literal shape does not match conversio target"
+message = "rectangular {lista} literal shape does not match {conversio} target"
 help = "make the nested literal dimensions match the target tensor shape"
 
 [diagnostics.SEM016.issues.rectangular_lista_literal_spread]
-message = "rectangular {lista} literal conversio does not allow spread elements"
+message = "rectangular {lista} literal {conversio} does not allow spread elements"
 help = "expand spread elements before tensor conversion"
 
 [diagnostics.SEM016.issues.rectangular_lista_literal_leaf]
-message = "rectangular {lista} literal conversio requires literal leaf elements"
+message = "rectangular {lista} literal {conversio} requires literal leaf elements"
 help = "use literal scalar leaves in the nested {lista}"
 
 [diagnostics.SEM016.issues.bivalens_recovery_unsupported]
@@ -4630,7 +4630,7 @@ message = "conversion is not supported"
 help = "use a supported conversion or add a conversion row"
 
 [diagnostics.SEM016.issues.valor_to_sized_numeric_unsupported]
-message = "valor extraction to a sized numeric type is not supported"
+message = "{valor} extraction to a sized numeric type is not supported"
 help = "extract numeric values as `{numerus}` or `{fractus}` first, then convert to a sized type"
 
 [diagnostics.SEM017]
@@ -4638,11 +4638,11 @@ message = "unavailable declaration"
 help = "use an available declaration or implement the marked surface"
 
 [diagnostics.SEM017.issues.nondum_method_for_target]
-message = "method `{method}` is marked nondum for this target{?reason|: |}"
+message = "method `{method}` is marked {nondum} for this target{?reason|: |}"
 help = "use an available declaration or change the target"
 
 [diagnostics.SEM017.issues.nondum_function_for_target]
-message = "function `{function}` is marked nondum for this target{?reason|: |}"
+message = "function `{function}` is marked {nondum} for this target{?reason|: |}"
 help = "use an available declaration or change the target"
 
 [diagnostics.SEM017.issues.import_target_bound]
@@ -4710,20 +4710,20 @@ message = "@ radix lane value must be a string literal"
 help = "use `@ radix lane \"air\"`, `@ radix lane \"mir\"`, or `@ radix lane \"hir-direct\"` on a top-level {functio}"
 
 [diagnostics.SEM018.issues.empty_radix_typus_domain]
-message = "@ radix typus domain requires at least one allowed type"
-help = "use `@ radix typus T in string {lista}<b8>` or braced `{radix_typus_braced}` with at least one allowed type"
+message = "@ radix {typus} domain requires at least one allowed type"
+help = "use `@ radix {typus} T in string {lista}<b8>` or braced `{radix_typus_braced}` with at least one allowed type"
 
 [diagnostics.SEM018.issues.missing_type_param]
-message = "@ radix typus requires a generic type parameter"
-help = "use `@ radix typus T in string {lista}<b8>` or braced `{radix_typus_braced}` with at least one allowed type"
+message = "@ radix {typus} requires a generic type parameter"
+help = "use `@ radix {typus} T in string {lista}<b8>` or braced `{radix_typus_braced}` with at least one allowed type"
 
 [diagnostics.SEM018.issues.non_identifier_type_param]
-message = "@ radix typus parameter must be an identifier"
-help = "use `@ radix typus T in string {lista}<b8>` or braced `{radix_typus_braced}` with at least one allowed type"
+message = "@ radix {typus} parameter must be an identifier"
+help = "use `@ radix {typus} T in string {lista}<b8>` or braced `{radix_typus_braced}` with at least one allowed type"
 
 [diagnostics.SEM018.issues.non_type_allowed]
-message = "@ radix typus allowed value must be a type"
-help = "use `@ radix typus T in string {lista}<b8>` or braced `{radix_typus_braced}` with at least one allowed type"
+message = "@ radix {typus} allowed value must be a type"
+help = "use `@ radix {typus} T in string {lista}<b8>` or braced `{radix_typus_braced}` with at least one allowed type"
 
 [diagnostics.SEM018.issues.unknown_directive]
 message = "unknown @ radix directive; expected `lane`"
@@ -4750,7 +4750,7 @@ message = "the closing contract must declare exactly `close() → {bivalens} ⇥
 help = "declare `{implendum} Closable` with the single method `{functio} close() → {bivalens} ⇥ {textus}`"
 
 [diagnostics.SEM018.issues.radix_contract_sinking_shape]
-message = "the sinking contract must declare exactly `sink(T) → vacuum ⇥ E` and `flush() → vacuum ⇥ E` over one type parameter"
+message = "the sinking contract must declare exactly `sink(T) → {vacuum} ⇥ E` and `flush() → {vacuum} ⇥ E` over one type parameter"
 help = "declare `{implendum} Sink<T>` with `{functio} sink(T res) → {vacuum} ⇥ E` and `{functio} flush() → {vacuum} ⇥ E`"
 
 [diagnostics.SEM018.issues.radix_contract_duplicate]
@@ -4766,7 +4766,7 @@ message = "@ radix lane is only supported on top-level {functio} declarations, n
 help = "Put `@ radix lane \"air\"` on a top-level {functio}; put `@ radix backward \"name\"` on a top-level AIR-lane {functio}."
 
 [diagnostics.SEM018.issues.commune_on_non_union]
-message = "`@ commune` is only valid on union shared fields"
+message = "`@ {commune}` is only valid on union fields"
 help = "Declare shared fields in a union's `@ shared` region."
 
 [diagnostics.SEM018.issues.annotatio_misplaced]
@@ -4846,7 +4846,7 @@ message = "json field annotation option is not recognised"
 help = "On a field, use only `@ json {{ name = \"wire_name\" }` to set its JSON name."
 
 [diagnostics.SEM018.issues.json_field_annotation_outside_json_genus]
-message = "json field annotation outside a json genus"
+message = "json field annotation outside a json {genus}"
 help = "Put `@ json` immediately before the enclosing {genus} declaration."
 
 [diagnostics.SEM018.issues.json_field_nomen_empty]
@@ -4854,11 +4854,11 @@ message = "json field name is empty"
 help = "give the json field a non-empty name"
 
 [diagnostics.SEM018.issues.json_genus_duplicate_field_name]
-message = "json genus has a duplicate field name"
+message = "json {genus} has a duplicate field name"
 help = "give each json field a distinct name"
 
 [diagnostics.SEM018.issues.json_genus_field_type_unsupported]
-message = "json genus field type is not supported"
+message = "json {genus} field type is not supported"
 help = "use a json-serialisable field type"
 
 [diagnostics.SEM018.issues.json_genus_map_key_not_textus]
@@ -4866,7 +4866,7 @@ message = "json map key is not text"
 help = "Use {textus} as the map key type."
 
 [diagnostics.SEM018.issues.json_genus_nested_requires_json]
-message = "nested genus is not marked json"
+message = "nested {genus} is not marked json"
 help = "add `@ {json}` to the nested `{genus}` declaration"
 
 [diagnostics.SEM018.issues.union_conversio_misplaced]
@@ -4890,7 +4890,7 @@ message = "assignment to constant"
 help = "use a `mut` binding to allow reassignment, or remove the extra assignment"
 
 [diagnostics.SEM020.issues.assignment_to_commune_field]
-message = "assignment to commune field"
+message = "assignment to {commune} field"
 help = "Shared fields are read-only through a union. Build a replacement value with the updated field and assign it to a mutable binding."
 
 [diagnostics.SEM020.issues.assignment_to_fixum_field]
@@ -4919,7 +4919,7 @@ help = "declare `{binding}` with `mut` so it can be changed in place, or call a 
 
 [diagnostics.SEM020.issues.copy_into_target_immutable]
 message = "'⇇' needs writable tensor storage on its left"
-help = "write into a mutable local or a mut parameter; a constant, a fixum binding, or a non-mut parameter cannot be written"
+help = "write into a mutable local or a mut parameter; a constant, a {fixum} binding, or a non-mut parameter cannot be written"
 
 [diagnostics.SEM020.issues.mut_argument_not_writable]
 message = "argument {position}{?binding| (`|`)} is passed to a `mut` parameter but is not a writable place"
