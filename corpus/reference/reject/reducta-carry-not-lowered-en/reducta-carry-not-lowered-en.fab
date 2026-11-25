@@ -1,7 +1,7 @@
 +++ toml
 term = "reducta-carry-not-lowered-en"
 kind = "reject"
-category = "reduce"
+category = "reduction"
 grammar = ["carried_reducta_expr", "siste_stmt"]
 canonical = false
 summary = "A carried reduction with a stop statement remains a named lowering refusal."

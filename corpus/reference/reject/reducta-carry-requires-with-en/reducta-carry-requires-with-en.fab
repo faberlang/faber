@@ -1,7 +1,7 @@
 +++ toml
 term = "reducta-carry-requires-with-en"
 kind = "reject"
-category = "reduce"
+category = "reduction"
 grammar = ["carried_reducta_expr", "itera_clause"]
 canonical = false
 summary = "A carried reduction head requires its with initializer clause."

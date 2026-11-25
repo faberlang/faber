@@ -2,7 +2,7 @@
 term = "carried reduction contextual words en"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "incipit_stmt", "binding_decl", "sit_decl", "expr_stmt"]
-category = "keyword"
+category = "identifier"
 canonical = false
 summary = "with and stop remain ordinary names outside carried-reduction slots."
 syntax = "let int with ← 1; let int stop ← with"
