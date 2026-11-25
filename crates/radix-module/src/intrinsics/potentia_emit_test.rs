@@ -81,8 +81,7 @@ fn sexp_integer_power_traps_through_the_panic_intrinsic() {
         panic!("expected sexp output");
     };
     assert!(
-        out.code
-            .contains("numerus potentia failed: negative exponent"),
+        out.code.contains("integer power failed: negative exponent"),
         "the negative-exponent trap carries its message:\n{}",
         out.code
     );
@@ -94,12 +93,7 @@ fn llvm_integer_power_carries_the_trap_message() {
     let crate::Output::LlvmText(out) = compile(Target::MirLlvm, INTEGER_POW) else {
         panic!("expected LLVM output");
     };
-    assert!(
-        out.code
-            .contains("numerus potentia failed: negative exponent"),
-        "{}",
-        out.code
-    );
+    assert!(out.code.contains("integer power failed: negative exponent"), "{}", out.code);
 }
 
 #[cfg(feature = "mir-wasm")]
@@ -108,12 +102,7 @@ fn wasm_integer_power_carries_the_trap_message() {
     let crate::Output::WasmText(out) = compile(Target::MirWasm, INTEGER_POW) else {
         panic!("expected wasm output");
     };
-    assert!(
-        out.code
-            .contains("numerus potentia failed: negative exponent"),
-        "{}",
-        out.code
-    );
+    assert!(out.code.contains("integer power failed: negative exponent"), "{}", out.code);
 }
 
 #[cfg(feature = "hir-ts")]

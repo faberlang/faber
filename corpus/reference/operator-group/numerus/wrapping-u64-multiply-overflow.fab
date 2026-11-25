@@ -11,7 +11,7 @@ no_expected = "traps-by-design"
 
 [case.expect]
 exit = 70
-stderr_contains = "numerus overflow"
+stderr_contains = "integer overflow"
 
 +++ faber
 fn triple(wrapping<u64> value) → int {

@@ -6,7 +6,7 @@
  * trap texts in the runner's order. */
 static inline int64_t faber_list_index(faber_i128 index, int64_t length) {
     if (index < 0) {
-        faber_trap("expected non-negative numerus index");
+        faber_trap("expected non-negative integer index");
     }
     if (index >= length) {
         faber_trap("array index out of bounds");

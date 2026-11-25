@@ -1760,13 +1760,13 @@ mod default_engine_fallback_tests {
             .filter(|line| !line.starts_with("engine:"))
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        assert_eq!(trap_lines, ["error: numerus overflow"]);
+        assert_eq!(trap_lines, ["error: integer overflow"]);
     }
 
     #[test]
     fn package_runner_traps_use_the_shared_one_line_text() {
         let diagnostics = [
-            Diagnostic::error("numerus overflow")
+            Diagnostic::error("integer overflow")
                 .with_code("PKG001")
                 .with_arg("exit_status", "70"),
             Diagnostic::error("list range 0‥9 outside 0‥3")
@@ -1776,7 +1776,7 @@ mod default_engine_fallback_tests {
         assert_eq!(
             runner_trap_lines(&diagnostics),
             Some(vec![
-                "error: numerus overflow".to_owned(),
+                "error: integer overflow".to_owned(),
                 "error: list range 0‥9 outside 0‥3".to_owned(),
             ])
         );

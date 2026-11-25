@@ -4,7 +4,7 @@
 use crate::test_support::{emitted, rejected};
 
 // `numerus-overflow.fab` is the oracle: `max * max` reaches the runner's
-// `numerus overflow` trap. A constant fold must emit the checked helper, not
+// `integer overflow` trap. A constant fold must emit the checked helper, not
 // refuse the program before it runs.
 // A constant zero divisor is a run-time fault, not an emission refusal: the
 // runner runs the division and reports it (corpus/behavior/numerus-faults).

@@ -6,7 +6,7 @@
  * runner's rule), and a zero divisor traps like integer division. */
 static inline double faber_true_div(faber_i128 a, faber_i128 b) {
     if (b == 0) {
-        faber_trap("numerus division failed");
+        faber_trap("integer division failed");
     }
     return (double)a / (double)b;
 }

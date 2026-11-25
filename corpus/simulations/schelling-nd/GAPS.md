@@ -17,7 +17,7 @@ values). This forced the RNG redesign: the host now uses a 31-bit LCG
 with xorshift-mixed output in plain `i64` (every product < 2^62), which
 is byte-exact on every route. A `mut wrapping<u64>` parameter also loses
 its wrapping policy across calls on the interpreter (advance traps with
-`numerus overflow` on the second call) — the state rides in a `mut i64`
+`integer overflow` on the second call) — the state rides in a `mut i64`
 class field instead.
 
 ## 2. `wrapping<u32>` lane arithmetic miscompiles on the CPU device route

@@ -10,7 +10,7 @@ use super::*;
 /// Unary minus over u8 lanes widens at the operation and traps at the finished-cell store
 /// with the store identity, the clif-jit wording of the corpus case
 /// `unary-minus-on-u8-lanes-traps-at-the-store` (`-a` over `[200, 1, 100]` traps
-/// `-200 does not fit in `u8`` at the u8 result store, not `numerus overflow`).
+/// `-200 does not fit in `u8`` at the u8 result store, not `integer overflow`).
 #[test]
 fn unary_minus_on_u8_lanes_traps_at_the_store() {
     const PROBE: &str = "FABER_U8_NEG_STORE_TRAP_PROBE";

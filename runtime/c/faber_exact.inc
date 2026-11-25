@@ -7,7 +7,7 @@
  * overflow `faber_i128`; a product can, hence the builtin. */
 static inline faber_i128 faber_cap(faber_i128 value) {
     if (value < INT64_MIN || value > (faber_i128)UINT64_MAX) {
-        faber_trap("numerus overflow");
+        faber_trap("integer overflow");
     }
     return value;
 }
@@ -57,7 +57,7 @@ static inline int64_t faber_range_advance_i64(int64_t current, int64_t end,
 static inline faber_i128 faber_mul(faber_i128 a, faber_i128 b) {
     faber_i128 product;
     if (__builtin_mul_overflow(a, b, &product)) {
-        faber_trap("numerus overflow");
+        faber_trap("integer overflow");
     }
     return faber_cap(product);
 }
@@ -67,7 +67,7 @@ static inline faber_i128 faber_mul(faber_i128 a, faber_i128 b) {
 static inline faber_i128 faber_div(faber_i128 a, faber_i128 b) {
     faber_i128 quotient;
     if (b == 0) {
-        faber_trap("numerus division failed");
+        faber_trap("integer division failed");
     }
     quotient = a / b;
     if (a % b != 0 && ((a < 0) != (b < 0))) {
@@ -193,10 +193,10 @@ static inline faber_i128 faber_shl(faber_i128 value, faber_i128 count) {
         return 0;
     }
     if (count > 64) {
-        faber_trap("numerus overflow");
+        faber_trap("integer overflow");
     }
     if (__builtin_mul_overflow(value, (faber_i128)1 << (int)count, &product)) {
-        faber_trap("numerus overflow");
+        faber_trap("integer overflow");
     }
     return faber_cap(product);
 }
@@ -277,7 +277,7 @@ static inline faber_i128 faber_max_i128(faber_i128 a, faber_i128 b) {
 static inline faber_i128 faber_pow(faber_i128 base, faber_i128 exponent) {
     faber_i128 accumulator = 1;
     if (exponent < 0) {
-        faber_abort("numerus potentia failed: negative exponent");
+        faber_abort("integer power failed: negative exponent");
     }
     while (exponent > 0) {
         if (exponent % 2 != 0) {
@@ -298,7 +298,7 @@ static inline faber_i128 faber_pow(faber_i128 base, faber_i128 exponent) {
  * the Rust runtime's `faber::exact::fit`. */
 static inline int64_t faber_fit_i64(faber_i128 value) {
     if (value < INT64_MIN || value > INT64_MAX) {
-        faber_trap("numerus overflow");
+        faber_trap("integer overflow");
     }
     return (int64_t)value;
 }
@@ -330,7 +330,7 @@ static inline int64_t faber_store_i64(faber_i128 value, const char *at) {
     }                                                                                \
     static inline TYPE faber_fit_##NAME(faber_i128 value) {                          \
         if (value < (faber_i128)(MIN) || value > (faber_i128)(MAX)) {                \
-            faber_trap("numerus overflow");                                          \
+            faber_trap("integer overflow");                                          \
         }                                                                            \
         return (TYPE)value;                                                          \
     }

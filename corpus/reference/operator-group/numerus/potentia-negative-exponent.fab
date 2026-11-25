@@ -11,7 +11,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "numerus potentia failed: negative exponent"
+stderr_contains = "integer power failed: negative exponent"
 
 +++ faber
 # =============================================================================
@@ -25,7 +25,7 @@ stderr_contains = "numerus potentia failed: negative exponent"
 #     integer value (it is 1/2), so the compiler rejects it with
 #     `potentia_exponent_negative`, the way it rejects a negative shift count.
 #   • A computed negative exponent traps — `2.power(minus())` aborts with
-#     "numerus potentia failed: negative exponent", in the class of a zero
+#     "integer power failed: negative exponent", in the class of a zero
 #     divisor. It is not an `⇥` failure: no handler is needed on any power.
 #   • fractus keeps IEEE pow — `half.power(-1.0)` is 0.5 with no error.
 #

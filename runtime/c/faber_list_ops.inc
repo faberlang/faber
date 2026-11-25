@@ -180,7 +180,7 @@ static inline void *faber_sort_keys(int64_t len, size_t width) {
         faber_arena *arena, const faber_list_##NAME *list, faber_i128 from,             \
         faber_i128 to) {                                                                \
         if (from < 0 || to < 0) {                                                       \
-            faber_trap("expected non-negative numerus index");                          \
+            faber_trap("expected non-negative integer index");                          \
         }                                                                               \
         if (to > list->len) {                                                           \
             to = list->len;                                                             \
@@ -194,7 +194,7 @@ static inline void *faber_sort_keys(int64_t len, size_t width) {
     static inline faber_list_##NAME *faber_list_##NAME##_take_last(                     \
         faber_arena *arena, const faber_list_##NAME *list, faber_i128 count) {          \
         if (count < 0) {                                                                \
-            faber_trap("expected non-negative numerus index");                          \
+            faber_trap("expected non-negative integer index");                          \
         }                                                                               \
         return faber_list_##NAME##_slice(arena, list,                                   \
                                          count > list->len ? 0 : list->len - count,     \

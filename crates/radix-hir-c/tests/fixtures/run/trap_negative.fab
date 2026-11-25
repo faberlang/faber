@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-# Below the representation cap the exact model traps `numerus overflow`
+# Below the representation cap the exact model traps `integer overflow`
 # before any store; the fast path's fallback must give the same trap.
 main {
     mut int big ← 9223372036854775807

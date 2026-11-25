@@ -1773,7 +1773,7 @@ fn division_by_zero_exits_one_with_a_named_trap() {
         "output before the trap is flushed"
     );
     assert!(
-        String::from_utf8_lossy(&run.stderr).contains("numerus division failed"),
+        String::from_utf8_lossy(&run.stderr).contains("integer division failed"),
         "stderr: {}",
         String::from_utf8_lossy(&run.stderr)
     );
@@ -2348,7 +2348,7 @@ fn exact_intermediates_pass_the_i64_carrier() {
     );
     assert_eq!(run.status.code(), Some(70));
     assert!(
-        String::from_utf8_lossy(&run.stderr).contains("numerus overflow"),
+        String::from_utf8_lossy(&run.stderr).contains("integer overflow"),
         "stderr: {}",
         String::from_utf8_lossy(&run.stderr)
     );

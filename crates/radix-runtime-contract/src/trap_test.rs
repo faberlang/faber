@@ -99,7 +99,7 @@ fn the_trap_line_is_error_then_the_text() {
     assert_eq!(ABORT_LINE_PREFIX, "abort: ");
     assert_eq!(text::UNWRAP_OF_NIHIL, "unwrap of nihil");
     assert_eq!(text::ASSERTION_FAILED, "assertion failed");
-    assert_eq!(trap_line("numerus overflow"), "error: numerus overflow");
+    assert_eq!(trap_line("integer overflow"), "error: integer overflow");
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn shared_arithmetic_and_collection_trap_texts_are_pinned() {
         INTERVAL_STEP, MODULUS_DIVISION_FAILED, NEGATIVE_SHIFT_COUNT, NUMERUS_DIVISION_FAILED,
     };
 
-    assert_eq!(NUMERUS_DIVISION_FAILED, "numerus division failed");
+    assert_eq!(NUMERUS_DIVISION_FAILED, "integer division failed");
     assert_eq!(MODULUS_DIVISION_FAILED, "modulus division failed");
     assert_eq!(INTERVAL_STEP, "interval step must be positive");
     assert_eq!(
@@ -303,22 +303,22 @@ fn language_traps_render_their_full_error_lines() {
     let cases = [
         (
             Trap::NumerusDivisionByZero,
-            "error: numerus division failed",
+            "error: integer division failed",
         ),
-        (Trap::NumerusOverflow, "error: numerus overflow"),
+        (Trap::NumerusOverflow, "error: integer overflow"),
         (
             Trap::ModulusDivisionByZero,
             "error: modulus division failed",
         ),
         (Trap::NegativeShiftCount, "error: negative shift count"),
-        (Trap::ShiftCountTooLarge, "error: numerus overflow"),
+        (Trap::ShiftCountTooLarge, "error: integer overflow"),
         (
             Trap::NegativeExponent,
-            "error: numerus potentia failed: negative exponent",
+            "error: integer power failed: negative exponent",
         ),
         (
             Trap::NegativeIndex,
-            "error: expected non-negative numerus index",
+            "error: expected non-negative integer index",
         ),
         (
             Trap::ListIndexOutOfBounds,

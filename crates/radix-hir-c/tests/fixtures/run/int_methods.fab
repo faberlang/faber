@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 # Integer methods: `abs`, `sign`, `minimum`, `maximum` and `power`. All are
 # exact: `abs` of `i64::MIN` reaches `2^63`, still in the representation cap,
-# and `power` is repeated squaring that traps `numerus overflow`.
+# and `power` is repeated squaring that traps `integer overflow`.
 main {
     let int value ← 0 - 7
     let int zero ← 0

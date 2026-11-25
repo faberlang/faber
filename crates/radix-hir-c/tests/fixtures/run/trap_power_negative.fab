@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-# A negative integer exponent aborts `numerus potentia failed: negative
+# A negative integer exponent aborts `integer power failed: negative
 # exponent`, as the runner's `faber::exact::pow` panics.
 fn ident(int x) → int {
     return x

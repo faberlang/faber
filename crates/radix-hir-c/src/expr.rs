@@ -3237,7 +3237,7 @@ impl Emitter<'_> {
     /// other raw-bits unary operations reject. Integer negation and complement fold when
     /// known, otherwise use capped or modular-wide helpers rather than signed C overflow.
     /// An out-of-cap constant complement reaches the helper too, so the runner's run-time
-    /// `numerus overflow` is not converted into an emission refusal. Decimal and float negation
+    /// `integer overflow` is not converted into an emission refusal. Decimal and float negation
     /// delegate to their carrier helpers. Logical negation requires a truth carrier. All
     /// successful runtime forms preserve the operand effect; bad carriers and unsupported bits
     /// operations reject.
@@ -3325,7 +3325,7 @@ impl Emitter<'_> {
                     if (CAP_MIN..=CAP_MAX).contains(&folded) {
                         return self.int(folded);
                     }
-                    // The runner faults with `numerus overflow` while evaluating
+                    // The runner faults with `integer overflow` while evaluating
                     // an out-of-cap complement; preserve that run-time failure.
                 }
                 self.support.need(Helper::Bitwise);
@@ -3799,7 +3799,7 @@ impl Emitter<'_> {
         match fold(a, b) {
             Some(value) if (CAP_MIN..=CAP_MAX).contains(&value) => self.int(value),
             // The runner evaluates an exact overflow and faults with
-            // `numerus overflow`; folding must not turn that run-time behavior
+            // `integer overflow`; folding must not turn that run-time behavior
             // into an emission refusal. This also preserves the modular-wide
             // path, where a later wrapping store may still produce a value.
             _ => self.runtime_arithmetic(op, helper, name, l, r, wide),

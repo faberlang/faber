@@ -165,17 +165,17 @@ pub mod text {
     pub const MAP_CHANGED_DURING_ITERATION: &str = "map changed size during iteration";
 
     /// An integer power was given a negative exponent.
-    pub const NEGATIVE_EXPONENT: &str = "numerus potentia failed: negative exponent";
+    pub const NEGATIVE_EXPONENT: &str = "integer power failed: negative exponent";
 
     /// An exact intermediate or a checked operation left its range.
-    pub const NUMERUS_OVERFLOW: &str = "numerus overflow";
+    pub const NUMERUS_OVERFLOW: &str = "integer overflow";
 
     /// A zero divisor in integer arithmetic, including division and remainder.
-    pub const NUMERUS_DIVISION_FAILED: &str = "numerus division failed";
+    pub const NUMERUS_DIVISION_FAILED: &str = "integer division failed";
 
     /// An index or window bound into a collection that is negative. It is its
     /// own failure, not the collection's out-of-bounds one, on every route.
-    pub const NEGATIVE_INDEX: &str = "expected non-negative numerus index";
+    pub const NEGATIVE_INDEX: &str = "expected non-negative integer index";
 
     /// A scalar index read of a text that is past the last character.
     pub const TEXT_INDEX_OUT_OF_BOUNDS: &str = "text index out of bounds";

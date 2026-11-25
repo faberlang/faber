@@ -12,7 +12,7 @@ no_expected = "traps-by-design"
 
 [case.expect]
 exit = 70
-stderr_contains = "numerus overflow"
+stderr_contains = "integer overflow"
 
 +++ faber
 main {
@@ -31,4 +31,4 @@ main {
 254
 
 +++ text stderr
-error: numerus overflow
+error: integer overflow

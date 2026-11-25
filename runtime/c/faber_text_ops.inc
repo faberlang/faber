@@ -114,7 +114,7 @@ static inline faber_text faber_text_at(faber_arena *arena, faber_text text, fabe
     const unsigned char *p = (const unsigned char *)text;
     faber_i128 at = 0;
     if (index < 0) {
-        faber_trap("expected non-negative numerus index");
+        faber_trap("expected non-negative integer index");
     }
     while (*p != 0 && at < index) {
         p += faber_utf8_step(p);

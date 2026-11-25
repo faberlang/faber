@@ -26,7 +26,7 @@ stderr_contains = "9223372036854775808 does not fit in `i64` (declaration of `st
 #     value does not fit `int`; the program aborts with
 #     "9223372036854775808 does not fit in `i64`" and never wraps.
 #   • The exact range — intermediates may reach [−2⁶³, 2⁶⁴ − 1]; past it
-#     (`max * max`) the arithmetic itself traps with "numerus overflow".
+#     (`max * max`) the arithmetic itself traps with "integer overflow".
 #
 # Common mistakes:
 #   • Expecting `max + 1` to wrap to the minimum, or to trap where it is computed.

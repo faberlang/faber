@@ -241,7 +241,7 @@ fn tensor_quotients_keep_integer_zero_faults_and_ieee_float_behavior() {
         if status == 70 {
             for output in [&jit, &reference] {
                 assert!(
-                    String::from_utf8_lossy(&output.stderr).contains("numerus division failed"),
+                    String::from_utf8_lossy(&output.stderr).contains("integer division failed"),
                     "{case}: {output:?}"
                 );
             }

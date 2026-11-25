@@ -2671,7 +2671,7 @@ fn run_negative_integer_exponent_trap_prints_reason_to_stderr() {
     assert_eq!(stdout, "before\n");
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: runtime abort reason is the stderr contract.
     assert!(
-        stderr.contains("abort: numerus potentia failed: negative exponent"),
+        stderr.contains("abort: integer power failed: negative exponent"),
         "expected trap reason on stderr:\n{stderr}"
     );
 }

@@ -11,7 +11,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "expected non-negative numerus index"
+stderr_contains = "expected non-negative integer index"
 
 +++ faber
 # =============================================================================
@@ -20,7 +20,7 @@ stderr_contains = "expected non-negative numerus index"
 #
 # What this teaches:
 #   • `s[i]` with a negative `i` is a run-time trap: the run prints its
-#     earlier output, then aborts with "expected non-negative numerus index"
+#     earlier output, then aborts with "expected non-negative integer index"
 #     and exits non-zero. A negative index never counts from the end.
 #
 # Common mistakes:

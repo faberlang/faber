@@ -606,7 +606,7 @@ impl Emitter<'_> {
             };
             format!(
                 "if ({from_cell} < 0 || {end_cell} < 0) {{ \
-                faber_trap(\"expected non-negative numerus index\"); }} \
+                faber_trap(\"expected non-negative integer index\"); }} \
                 if (!({from_cell} <= {guard_end} && {guard_end} <= {len_cell})) {{ \
                 char faber_reason[128]; (void)snprintf(faber_reason, sizeof faber_reason, \
                 \"list range %\" PRId64 \"‥%\" PRId64 \" outside 0‥%\" PRId64, \

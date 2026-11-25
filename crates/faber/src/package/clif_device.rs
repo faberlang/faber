@@ -3497,7 +3497,7 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
                     (0, Value::Int(value)) => Value::Int(
                         value
                             .checked_abs()
-                            .unwrap_or_else(|| trap(arena, "numerus overflow")),
+                            .unwrap_or_else(|| trap(arena, "integer overflow")),
                     ),
                     (0, Value::UInt(value)) => Value::UInt(value),
                     (100, Value::Float(value)) => Value::Float(value.max(0.0)),
@@ -3551,11 +3551,11 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
                     (Some(DenseKind::U32), Value::Int(value)) if value >= 0 => {
                         Value::UInt(u64::from(
                             u32::try_from(value)
-                                .unwrap_or_else(|_| trap(arena, "numerus overflow")),
+                                .unwrap_or_else(|_| trap(arena, "integer overflow")),
                         ))
                     }
                     (Some(DenseKind::U64), Value::Int(value)) if value >= 0 => Value::UInt(
-                        u64::try_from(value).unwrap_or_else(|_| trap(arena, "numerus overflow")),
+                        u64::try_from(value).unwrap_or_else(|_| trap(arena, "integer overflow")),
                     ),
                     (_, result) => result,
                 }
@@ -4281,7 +4281,7 @@ unsafe extern "C" fn tensor_arithmetic(
                         3 | 6 => {
                             // Integer true division traps on zero; float division stays IEEE.
                             if !float_domain && b == 0.0 {
-                                trap(arena, "numerus division failed");
+                                trap(arena, "integer division failed");
                             }
                             a / b
                         }
@@ -4312,7 +4312,7 @@ unsafe extern "C" fn tensor_arithmetic(
                 .map(|index| {
                     let (a, b) = (left[index], right[index]);
                     if matches!(op, 3 | 4) && b == 0 {
-                        trap(arena, "numerus division failed");
+                        trap(arena, "integer division failed");
                     }
                     let exact = match op {
                         3 | 4 => {

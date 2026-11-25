@@ -10,7 +10,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "numerus division failed"
+stderr_contains = "integer division failed"
 
 +++ faber
 # =============================================================================

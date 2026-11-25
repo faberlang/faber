@@ -128,7 +128,7 @@ impl Emitter<'_> {
     /// `effect` carries the receiver's flag; exponent effects are combined after sequencing.
     /// Bad arity or a noninteger exponent rejects during emission. Generated `faber_pow`
     /// returns one for exponent zero (including zero to the zero power), aborts for negative
-    /// exponents, and traps with `numerus overflow` if a checked multiplication leaves the
+    /// exponents, and traps with `integer overflow` if a checked multiplication leaves the
     /// representation window. Repeated squaring is implemented in the runtime rather than emitted
     /// here, and the final unused square is skipped so it cannot introduce an unnecessary trap.
     fn int_power(

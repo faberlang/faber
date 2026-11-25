@@ -98,7 +98,7 @@ static inline faber_i128 faber_dec_rhe(faber_i128 numerator, faber_i128 denomina
     faber_u128 twice_remainder;
     faber_i128 step;
     if (denominator == 0) {
-        faber_trap("numerus division failed");
+        faber_trap("integer division failed");
     }
     quotient = numerator / denominator;
     remainder = numerator % denominator;
@@ -119,46 +119,46 @@ static inline faber_i128 faber_dec_rhe(faber_i128 numerator, faber_i128 denomina
 static inline faber_dec faber_dec_add(faber_dec a, faber_dec b) {
     uint32_t scale = a.scale > b.scale ? a.scale : b.scale;
     return faber_dec_norm(faber_dec_make(
-        faber_dec_add_carrier(faber_dec_up(a, scale, "numerus overflow"),
-                              faber_dec_up(b, scale, "numerus overflow"), "numerus overflow"),
+        faber_dec_add_carrier(faber_dec_up(a, scale, "integer overflow"),
+                              faber_dec_up(b, scale, "integer overflow"), "integer overflow"),
         scale));
 }
 
 static inline faber_dec faber_dec_sub(faber_dec a, faber_dec b) {
     uint32_t scale = a.scale > b.scale ? a.scale : b.scale;
     return faber_dec_norm(faber_dec_make(
-        faber_dec_sub_carrier(faber_dec_up(a, scale, "numerus overflow"),
-                              faber_dec_up(b, scale, "numerus overflow"), "numerus overflow"),
+        faber_dec_sub_carrier(faber_dec_up(a, scale, "integer overflow"),
+                              faber_dec_up(b, scale, "integer overflow"), "integer overflow"),
         scale));
 }
 
 static inline faber_dec faber_dec_mul(faber_dec a, faber_dec b) {
     return faber_dec_norm(faber_dec_make(
-        faber_dec_mul_carrier(a.carrier, b.carrier, "numerus overflow"), a.scale + b.scale));
+        faber_dec_mul_carrier(a.carrier, b.carrier, "integer overflow"), a.scale + b.scale));
 }
 
 static inline faber_dec faber_dec_div(faber_dec a, faber_dec b) {
     uint32_t scale;
     if (b.carrier == 0) {
-        faber_trap("numerus division failed");
+        faber_trap("integer division failed");
     }
     scale = a.scale > b.scale ? a.scale : b.scale;
     return faber_dec_norm(faber_dec_make(
         faber_dec_rhe(faber_dec_mul_carrier(a.carrier,
                                             faber_dec_pow10(scale + b.scale - a.scale,
-                                                            "numerus division failed"),
-                                            "numerus division failed"),
+                                                            "integer division failed"),
+                                            "integer division failed"),
                       b.carrier),
         scale));
 }
 
 static inline faber_dec faber_dec_rem(faber_dec a, faber_dec b) {
     uint32_t scale = a.scale > b.scale ? a.scale : b.scale;
-    faber_i128 x = faber_dec_up(a, scale, "numerus overflow");
-    faber_i128 y = faber_dec_up(b, scale, "numerus overflow");
+    faber_i128 x = faber_dec_up(a, scale, "integer overflow");
+    faber_i128 y = faber_dec_up(b, scale, "integer overflow");
     faber_i128 r;
     if (y == 0) {
-        faber_trap("numerus division failed");
+        faber_trap("integer division failed");
     }
     /* `checked_rem` on the i128 extreme pair defaults to zero, as the runner. */
     if (x < 0 && y == -1 && (faber_u128)x == ((faber_u128)1 << 127)) {
@@ -175,7 +175,7 @@ static inline faber_dec faber_dec_rem(faber_dec a, faber_dec b) {
 static inline faber_dec faber_dec_neg(faber_dec a) {
     faber_i128 neg;
     if (__builtin_sub_overflow((faber_i128)0, a.carrier, &neg)) {
-        faber_trap("numerus overflow");
+        faber_trap("integer overflow");
     }
     return faber_dec_norm(faber_dec_make(neg, a.scale));
 }
@@ -306,11 +306,11 @@ static inline int64_t faber_dec_store(faber_dec value, const char *at, const cha
 
 /* Round to an integer; the four hints the conversio rows name. */
 static inline faber_i128 faber_dec_round(faber_dec value) {
-    return faber_dec_rhe(value.carrier, faber_dec_pow10(value.scale, "numerus overflow"));
+    return faber_dec_rhe(value.carrier, faber_dec_pow10(value.scale, "integer overflow"));
 }
 
 static inline faber_i128 faber_dec_round_floor(faber_dec value) {
-    faber_i128 factor = faber_dec_pow10(value.scale, "numerus overflow");
+    faber_i128 factor = faber_dec_pow10(value.scale, "integer overflow");
     faber_i128 quotient = value.carrier / factor;
     if (value.carrier % factor < 0) {
         quotient -= 1;
@@ -319,7 +319,7 @@ static inline faber_i128 faber_dec_round_floor(faber_dec value) {
 }
 
 static inline faber_i128 faber_dec_round_ceil(faber_dec value) {
-    faber_i128 factor = faber_dec_pow10(value.scale, "numerus overflow");
+    faber_i128 factor = faber_dec_pow10(value.scale, "integer overflow");
     faber_i128 quotient = value.carrier / factor;
     if (value.carrier % factor > 0) {
         quotient += 1;
@@ -328,7 +328,7 @@ static inline faber_i128 faber_dec_round_ceil(faber_dec value) {
 }
 
 static inline faber_i128 faber_dec_round_trunc(faber_dec value) {
-    return value.carrier / faber_dec_pow10(value.scale, "numerus overflow");
+    return value.carrier / faber_dec_pow10(value.scale, "integer overflow");
 }
 
 static inline double faber_dec_f64(faber_dec value) {

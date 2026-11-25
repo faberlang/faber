@@ -78,7 +78,7 @@ fn store_trap(body: &str, expected: &str) {
 fn range_trap(body: &str) {
     let (issue, message) = trap(body);
     assert_eq!(issue, "runner_numerus_overflow", "{body}");
-    assert_eq!(message, "numerus overflow", "{body}");
+    assert_eq!(message, "integer overflow", "{body}");
 }
 
 #[test]
