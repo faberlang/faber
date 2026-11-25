@@ -1,10 +1,10 @@
 +++ toml
 term = "⇇ runtime extent"
 kind = "type"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "generic_params", "generic_param", "incipit_stmt", "varia_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "array_literal", "fac_stmt", "cape_clause", "assignment", "transfer", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt", "expression", "literal"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "return_clause", "alternate_exit_clause", "incipit_stmt", "varia_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "array_literal", "fac_stmt", "cape_clause", "assignment", "transfer", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt", "expression", "literal"]
 category = "tensor"
 canonical = false
-summary = "A ⇇ between tensors whose extents are run-time values stops the program with the named shape-mismatch error; do/catch does not recover it."
+summary = "A run-time extent mismatch inside a ⇥ function stops the program with the named shape-mismatch error; do/catch does not recover it."
 related = ["⇇", "tensor", "magnitudo", "fac"]
 locale = "en"
 
@@ -20,37 +20,35 @@ stderr_contains = "tensor copy into shape mismatch"
 # What this teaches:
 #   • a static shape mismatch in `⇇` is a compile error, but extents that are
 #     run-time values cannot be decided at check time
-#   • the `⇇` in the `⇥ string` callee succeeds while the extents agree, so the
-#     failable call runs normally
-#   • once the extent variable changes, two tensors that share the same static
-#     extent type hold different run-time shapes, and `⇇` between them stops
-#     the program: the run ends at the copy and exits 70
-#   • the trap is not in the `⇥` error channel: `do … catch` cannot recover it,
-#     so only the lines printed before the trap appear
+#   • a ⇥ function that owns a run-time extent can copy matching tensors
+#   • after its extent variable changes, tensors with the same static extent
+#     type can hold different run-time shapes; their `⇇` stops the program
+#   • the trap is not in the function's `⇥` error channel: `do … catch` cannot
+#     recover it, so only the lines printed before the trap appear
 #
 # See also: ⇇, tensor, magnitudo, fac
 # =============================================================================
 
-fn assign<size N>(mut tf32[N] dst, tf32[N] src) → void ⇥ string {
-    dst ⇇ src
-}
-
-main {
+fn copy_with_runtime_extent() → void ⇥ string {
     mut int n ← 2
     let list<f32> l2 ← [1.0, 2.0]
     let list<f32> l3 ← [1.0, 2.0, 3.0]
     mut tf32[size n] d ← l2 ↦ tensor<f32, [size n]>
     let tf32[size n] same ← l2 ↦ tensor<f32, [size n]>
 
-    assign(mut d, same)
+    d ⇇ same
     print d.flatten()
 
     n ← 3
     let tf32[size n] s ← l3 ↦ tensor<f32, [size n]>
 
+    d ⇇ s
+    print "after"
+}
+
+main {
     do {
-        d ⇇ s
-        print "after"
+        copy_with_runtime_extent()
     }
     catch error {
         print "caught"
