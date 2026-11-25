@@ -1,0 +1,42 @@
++++ toml
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "genus_decl", "genus_member", "field_decl", "typed_constructor", "field_list", "field_init", "field_key", "itera_stmt", "itera_binding", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A genus field walk excludes its static constant and produces sorted name-value rows."
+syntax = "for from <genus> at [name] let value { }"
+related = ["apud", "genus", "itera"]
+locale = "en"
+
++++ faber
+class Exhibit {
+    let string title
+    let int rank
+    let bool active
+    const int CATALOG_SIZE = 99
+}
+
+main {
+    let Exhibit display ← Exhibit { title = "field walk", rank = 7, active = true }
+    mut list<string> rows ← empty
+    mut int count ← 0
+
+    for from display at [def_1000008] def_1000007 {
+        rows.append("§=§"(def_1000008, def_1000007))
+        count ← count + 1
+    }
+
+    rows.sort()
+    print count
+
+    for from rows let row {
+        print row
+    }
+}
+
++++ text stdout
+3
+active=true
+rank=7
+title=field walk

@@ -1454,3 +1454,75 @@ fn empty_field_walk_terminates_its_entry_into_the_exit() {
         "the empty walk jumps to the open exit block the continuation uses"
     );
 }
+
+/// A heterogeneous record walk binds each value slot at its own field type
+/// and chains every unrolled body through the shared continuation.
+#[test]
+fn field_walk_steps_bind_each_field_at_its_own_type() {
+    let mut types = TypeTable::new();
+    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let sym_a = Symbol(410);
+    let sym_b = Symbol(411);
+    let record = types.record(vec![(sym_a, textus), (sym_b, numerus)]);
+    let source_def = DefId(412);
+    let name_binding = DefId(413);
+    let value_binding = DefId(414);
+    let source = HirExpression {
+        id: HirId(410),
+        kind: HirExpressionKind::Path(source_def),
+        ty: Some(record),
+        span: Span::default(),
+    };
+    let result =
+        HirExpression { id: HirId(411), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let steps = [sym_a, sym_b].map(|name| radix_hir::HirFieldStep {
+        name,
+        body: Box::new(HirBlock::simple(Vec::new(), None, Span::default())),
+    });
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    builder.add_test_binding(source_def, MirType::semantic(record), false);
+
+    let lowered = builder.lower_itera_campi_expr(&source, name_binding, value_binding, &steps, &result);
+
+    assert!(lowered.is_some(), "the two-field walk lowers");
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    let entry_terminator = builder.blocks[entry.0 as usize]
+        .terminator
+        .as_ref()
+        .expect("entry terminator");
+    let MirTerminatorKind::Goto(mut step_block) = entry_terminator.kind else {
+        panic!("entry jumps to the first field step: {:?}", entry_terminator.kind);
+    };
+    for (index, (name, field_ty)) in [(sym_a, textus), (sym_b, numerus)].into_iter().enumerate() {
+        let step_locals = builder
+            .locals
+            .iter()
+            .filter(|local| local.name == Some(name))
+            .collect::<Vec<_>>();
+        assert_eq!(step_locals.len(), 1, "one value local for field {name:?}");
+        assert_eq!(step_locals[0].ty, MirType::semantic(field_ty));
+        let terminator = builder.blocks[step_block.0 as usize]
+            .terminator
+            .as_ref()
+            .expect("each field body ends in a terminator");
+        let MirTerminatorKind::Goto(next) = terminator.kind else {
+            panic!("field step jumps to the next block: {:?}", terminator.kind);
+        };
+        if index + 1 == steps.len() {
+            assert_eq!(Some(next), builder.current, "the final step jumps to the shared exit");
+        } else {
+            step_block = next;
+        }
+    }
+    assert!(
+        builder.locals.iter().all(|local| !matches!(
+            types.get(local.ty.semantic_id()),
+            Type::Union(_) | Type::Primitive(Primitive::Valor)
+        )),
+        "field-walk locals retain concrete semantic types"
+    );
+}

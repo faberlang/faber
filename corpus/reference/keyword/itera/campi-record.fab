@@ -1,0 +1,29 @@
++++ toml
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "ratio_type", "labeled_type_argument", "typed_constructor", "field_list", "field_init", "field_key", "itera_stmt", "itera_binding", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A record's integer fields are walked by name and value."
+syntax = "for from <record> at [name] let value { }"
+related = ["apud", "itera", "ratio"]
+locale = "en"
+
++++ faber
+main {
+    let record<apples: int, pears: int, plums: int> harvest ← record<apples: int, pears: int, plums: int> { apples = 12, pears = 19, plums = 29 }
+    mut int total ← 0
+    mut int count ← 0
+
+    for from harvest at [def_1000004] def_1000003 {
+        total ← total + def_1000003
+        count ← count + 1
+    }
+
+    print count
+    print total
+}
+
++++ text stdout
+3
+60

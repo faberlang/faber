@@ -131,6 +131,193 @@ functio mostra(ratio<aetas: numerus> r) → vacuum {
 }
 
 #[test]
+fn heterogeneous_genus_fields_keep_their_types_with_user_chosen_binders() {
+    use radix_hir::visit::walk_local;
+
+    struct Steps {
+        found: Vec<(radix_hir::DefId, Vec<radix_hir::HirFieldStep>)>,
+    }
+    impl HirVisitor for Steps {
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            if let HirExpressionKind::IteraCampi {
+                value_binding,
+                steps,
+                ..
+            } = &expr.kind
+            {
+                self.found.push((*value_binding, steps.clone()));
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    struct BodyFacts<'a> {
+        value_binding: radix_hir::DefId,
+        interner: &'a radix_lexer::Interner,
+        read_types: Vec<crate::TypeId>,
+        w_defs: Vec<radix_hir::DefId>,
+    }
+    impl HirVisitor for BodyFacts<'_> {
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            if matches!(&expr.kind, HirExpressionKind::Path(def) if *def == self.value_binding) {
+                if let Some(ty) = expr.ty {
+                    self.read_types.push(ty);
+                }
+            }
+            walk_expr(self, expr);
+        }
+
+        fn visit_local(&mut self, local: &radix_hir::HirLocal) {
+            if self.interner.resolve(local.name) == "w" {
+                self.w_defs.push(local.def_id);
+            }
+            walk_local(self, local);
+        }
+    }
+
+    let result = test_support::analyze_source_la(
+        r#"
+genus Mixtura {
+    sit textus nomen
+    sit numerus quantitas
+    sit bivalens activum
+}
+
+functio mostra(Mixtura p) → vacuum {
+    itera ex p apud [k] sit v {
+        sit numerus w ← 1
+        nota k, v, w
+    }
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+    let hir = result.result.hir.as_ref().expect("analyzed HIR");
+    let mut finder = Steps { found: Vec::new() };
+    finder.visit_program(hir);
+    assert_eq!(finder.found.len(), 1);
+    let (value_binding, steps) = &finder.found[0];
+    assert_eq!(steps.len(), 3);
+    let mut field_types = Vec::new();
+    let mut local_defs = Vec::new();
+    for step in steps {
+        let mut facts = BodyFacts {
+            value_binding: *value_binding,
+            interner: &result.interner,
+            read_types: Vec::new(),
+            w_defs: Vec::new(),
+        };
+        facts.visit_block(&step.body);
+        assert_eq!(
+            facts.read_types.len(),
+            1,
+            "each step reads its value binder once"
+        );
+        field_types.push(facts.read_types[0]);
+        assert_eq!(facts.w_defs.len(), 1, "each step has its freshened w local");
+        local_defs.push(facts.w_defs[0]);
+    }
+    assert_ne!(field_types[0], field_types[1]);
+    assert_ne!(field_types[0], field_types[2]);
+    assert_ne!(field_types[1], field_types[2]);
+    assert!(matches!(
+        result.result.types.get(field_types[0]),
+        radix_types::Type::Primitive(radix_types::Primitive::Textus)
+    ));
+    assert!(matches!(
+        result.result.types.get(field_types[1]),
+        radix_types::Type::Primitive(radix_types::Primitive::Numerus)
+    ));
+    assert!(matches!(
+        result.result.types.get(field_types[2]),
+        radix_types::Type::Primitive(radix_types::Primitive::Bivalens)
+    ));
+    assert_ne!(local_defs[0], local_defs[1]);
+    assert_ne!(local_defs[0], local_defs[2]);
+    assert_ne!(local_defs[1], local_defs[2]);
+}
+
+#[test]
+fn nested_explicit_field_walk_unrolls_each_inner_walk() {
+    let result = test_support::analyze_source_la(
+        r#"
+genus A {
+    sit numerus first
+    sit numerus second
+}
+genus B {
+    sit numerus one
+    sit numerus two
+    sit numerus three
+}
+functio f(A a, B b) → vacuum {
+    itera ex a apud [k] sit v {
+        itera ex b apud [j] sit w {
+            nota k, j
+        }
+    }
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+    let walks = field_walks(&result);
+    assert_eq!(
+        walks.len(),
+        3,
+        "one outer walk plus one inner walk per A field"
+    );
+    assert_eq!(walks[0].len(), 2, "the outer walk has |A| steps");
+    assert!(
+        walks[1..].iter().all(|steps| steps.len() == 3),
+        "each inner walk has |B| steps"
+    );
+}
+
+#[test]
+fn lockstep_field_walk_is_refused_by_name() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio f(ratio<left: numerus> a, ratio<right: numerus> b) → vacuum {
+    itera ex a et b sit x et y {
+        tacet
+    }
+}
+"#,
+    );
+    assert!(
+        find_issue(&result, "itera_campi_lockstep_unsupported"),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn non_indexed_non_record_field_walk_falls_back_to_indexed_refusal() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio f(copia<numerus> s) → vacuum {
+    itera ex s apud [k] sit x {
+        tacet
+    }
+}
+"#,
+    );
+    assert!(
+        find_issue(&result, "itera_apud_requires_indexed_iterable"),
+        "diagnostics: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
 fn private_genus_field_walk_is_read_checked() {
     let outside = test_support::analyze_source_la(
         r#"
