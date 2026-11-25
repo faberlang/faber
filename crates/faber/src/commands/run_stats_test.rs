@@ -445,6 +445,57 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     assert_eq!(old_device.runtime.buffer_pool_hits, 0);
 }
 
+/// Cold-start metadata newer fields round-trip, and an artifact written
+/// before they existed reads as no driver-load, no model upload, and no
+/// session reuse.
+#[test]
+fn cold_start_driver_load_model_upload_and_session_reuse_round_trip_and_default_to_zero() {
+    let mut artifact = fixture_artifact();
+    artifact.cold_start = Some(run_stats::ColdStartMetadata {
+        host_compile_ns: 1,
+        package_analysis_ns: 2,
+        mir_lowering_ns: 3,
+        image_kernel_construction_ns: std::collections::BTreeMap::new(),
+        image_build_ns: 5,
+        image_kernel_count: 2,
+        image_build_ns_per_kernel: 2,
+        emission_ns: 6,
+        ptx_compile_ns: 7,
+        metal_library_compile_ns: 8,
+        metal_pipeline_compile_ns: 9,
+        module_compile_ns: 10,
+        cuda_driver_module_load_ns: 11,
+        model_upload_ns: 12,
+        model_bytes_uploaded: 96,
+        session_reuse: false,
+        execution_ns: 13,
+    });
+    let encoded = run_stats::encode(&artifact).expect("encode cold-start artifact");
+    let decoded: RunStatsArtifact = serde_json::from_str(&encoded).expect("cold-start schema");
+    assert_eq!(decoded, artifact);
+
+    let mut value: Value = serde_json::from_str(&encoded).expect("cold-start JSON");
+    assert_eq!(value["cold_start"]["cuda_driver_module_load_ns"], 11);
+    assert_eq!(value["cold_start"]["model_upload_ns"], 12);
+    assert_eq!(value["cold_start"]["model_bytes_uploaded"], 96);
+    assert_eq!(value["cold_start"]["session_reuse"], false);
+    let cold_start = value
+        .get_mut("cold_start")
+        .and_then(|cold_start| cold_start.as_object_mut())
+        .expect("cold-start object");
+    cold_start.remove("cuda_driver_module_load_ns");
+    cold_start.remove("model_upload_ns");
+    cold_start.remove("model_bytes_uploaded");
+    cold_start.remove("session_reuse");
+    let old_decoded: RunStatsArtifact =
+        serde_json::from_value(value).expect("artifact without the driver-load fields");
+    let old_cold_start = old_decoded.cold_start.expect("old cold-start metadata");
+    assert_eq!(old_cold_start.cuda_driver_module_load_ns, 0);
+    assert_eq!(old_cold_start.model_upload_ns, 0);
+    assert_eq!(old_cold_start.model_bytes_uploaded, 0);
+    assert!(!old_cold_start.session_reuse);
+}
+
 #[test]
 fn schema_conversion_sorts_function_and_intrinsic_arrays_deterministically() {
     let artifact = RunStatsArtifact::with_generated_at(

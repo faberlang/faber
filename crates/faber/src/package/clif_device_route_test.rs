@@ -149,6 +149,7 @@ fn jit_device_stats_report_image_entry_sources() {
         launch_plan_ns: 0,
         launch_submit_ns: 0,
         host_blocked_ns: 0,
+        driver_module_load_ns: 0,
         span_avoidable: Vec::new(),
         kir_launches: Vec::new(),
         kir_not_yet: Vec::new(),

@@ -3487,6 +3487,15 @@ fn rocket_nozzle_cold_start_stats_cover_reference_cpu_and_metal() {
             serde_json::from_slice(&fs::read(stats_path).expect("cold-start stats file"))
                 .expect("cold-start stats JSON");
         let cold = &stats["cold_start"];
+        assert_eq!(
+            cold["session_reuse"], false,
+            "every route opens a fresh session"
+        );
+        // No leg here is CUDA, so the driver-load window is zero everywhere.
+        assert_eq!(
+            cold["cuda_driver_module_load_ns"], 0,
+            "no CUDA driver load on {device}"
+        );
         let ns = |field: &str| {
             cold[field]
                 .as_u64()
@@ -3504,6 +3513,9 @@ fn rocket_nozzle_cold_start_stats_cover_reference_cpu_and_metal() {
                 "metal_library_compile_ns",
                 "metal_pipeline_compile_ns",
                 "module_compile_ns",
+                "cuda_driver_module_load_ns",
+                "model_upload_ns",
+                "model_bytes_uploaded",
             ] {
                 assert_eq!(ns(field), 0, "reference has no device image: {field}");
             }

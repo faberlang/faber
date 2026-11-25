@@ -144,7 +144,9 @@ pub(crate) struct RunStatsArtifact {
 /// not GPU-only time. Package analysis and MIR lowering are separate source-preparation windows.
 /// `emission_ns` and `ptx_compile_ns` are image-build detail, not extra totals.
 /// Metal library compilation and pipeline creation are disjoint backend-observed sub-windows
-/// nested in `module_compile_ns`, not additional totals to sum with it.
+/// nested in `module_compile_ns`, not additional totals to sum with it. `model_upload_ns` and
+/// `model_bytes_uploaded` describe execution-adjacent device traffic and can overlap
+/// `execution_ns`.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ColdStartMetadata {
@@ -182,6 +184,25 @@ pub(crate) struct ColdStartMetadata {
     pub(crate) metal_pipeline_compile_ns: u64,
     /// Wall nanoseconds spent compiling image modules onto the session.
     pub(crate) module_compile_ns: u64,
+    /// Host wall nanoseconds the device runtime spent inside driver module
+    /// loads (CUDA `cuModuleLoadDataEx` JIT plus entry resolution). Cumulative
+    /// over the run; includes lazily compiled KIR class modules, so it can
+    /// overlap `execution_ns`. A module-cache hit adds nothing.
+    #[serde(default)]
+    pub(crate) cuda_driver_module_load_ns: u64,
+    /// Host wall nanoseconds inside the first-use device-upload calls. "Model"
+    /// means every buffer sent to the device for the first time in the run,
+    /// inputs included; stale re-uploads and relayout re-sends are excluded.
+    #[serde(default)]
+    pub(crate) model_upload_ns: u64,
+    /// Device bytes sent by first-use uploads (every buffer sent once,
+    /// inputs included); never counts stale re-uploads or relayout re-sends.
+    #[serde(default)]
+    pub(crate) model_bytes_uploaded: u64,
+    /// Whether the run reused an already-open device session. Always `false`:
+    /// every current route opens a fresh session per run.
+    #[serde(default)]
+    pub(crate) session_reuse: bool,
     /// Wall nanoseconds in the host/device execution window, not GPU-only time.
     pub(crate) execution_ns: u64,
 }

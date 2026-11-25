@@ -514,6 +514,10 @@ fn default_engine_route(
                                 metal_library_compile_ns: device.metal_library_compile_ns,
                                 metal_pipeline_compile_ns: device.metal_pipeline_compile_ns,
                                 module_compile_ns: device.module_compile_ns,
+                                cuda_driver_module_load_ns: device.cuda_driver_module_load_ns,
+                                model_upload_ns: device.model_upload_ns,
+                                model_bytes_uploaded: device.model_bytes_uploaded,
+                                session_reuse: false,
                                 execution_ns: device.execution_ns,
                             });
                         artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
@@ -786,6 +790,10 @@ fn interpret_path(
                         metal_library_compile_ns: 0,
                         metal_pipeline_compile_ns: 0,
                         module_compile_ns: 0,
+                        cuda_driver_module_load_ns: 0,
+                        model_upload_ns: 0,
+                        model_bytes_uploaded: 0,
+                        session_reuse: false,
                         execution_ns: 0,
                     });
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
@@ -914,6 +922,10 @@ fn interpret_path(
                         metal_library_compile_ns: 0,
                         metal_pipeline_compile_ns: 0,
                         module_compile_ns: 0,
+                        cuda_driver_module_load_ns: 0,
+                        model_upload_ns: 0,
+                        model_bytes_uploaded: 0,
+                        session_reuse: false,
                         execution_ns: 0,
                     });
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {

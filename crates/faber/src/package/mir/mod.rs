@@ -609,6 +609,18 @@ pub struct DeviceRunReceipt {
     /// Host wall nanoseconds inside tensor-upload `DeviceSession::write` calls.
     /// Excludes host encoding/staging outside the session call and does not include allocation.
     pub transfer_write_api_ns: u64,
+    /// Host wall nanoseconds the session's runtime spent inside driver module
+    /// loads (CUDA `cuModuleLoadDataEx` JIT plus entry resolution). Cumulative
+    /// over the run; includes lazily compiled KIR class modules, so it can
+    /// overlap `execution_ns`. A module-cache hit adds nothing.
+    pub cuda_driver_module_load_ns: u64,
+    /// Host wall nanoseconds inside the first-use device-upload calls (every
+    /// fresh buffer sent once, inputs included). A subset of
+    /// `transfer_write_api_ns`; stale re-uploads are excluded.
+    pub model_upload_ns: u64,
+    /// Device bytes sent by first-use uploads only, inputs included. A subset
+    /// of `uploaded_bytes`; stale re-uploads and relayout re-sends are excluded.
+    pub model_bytes_uploaded: u64,
     /// Host wall nanoseconds inside tensor-readback `DeviceSession::read` calls.
     /// Includes any synchronization performed by the read call; it overlaps runtime wait time.
     pub transfer_read_api_ns: u64,
@@ -1306,6 +1318,9 @@ impl DeviceRunPhases {
             host_blocked_ns: self.dispatcher.host_blocked_ns,
             transfer_write_api_ns: self.dispatcher.transfer_timing.write_api_ns,
             transfer_read_api_ns: self.dispatcher.transfer_timing.read_api_ns,
+            cuda_driver_module_load_ns: self.dispatcher.driver_module_load_ns,
+            model_upload_ns: self.dispatcher.transfer_timing.first_use_write_api_ns,
+            model_bytes_uploaded: self.dispatcher.transfers.first_use_bytes,
             host_fresh_output_bytes: self.dispatcher.host_fresh_output_bytes,
             gpu_timing,
             span_avoidable: self
