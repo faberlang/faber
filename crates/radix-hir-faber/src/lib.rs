@@ -99,3 +99,6 @@ pub use wrap::wrap_faber_source;
 
 #[cfg(test)]
 mod instance_spacing_test;
+
+#[cfg(test)]
+mod public_import_binding_test;

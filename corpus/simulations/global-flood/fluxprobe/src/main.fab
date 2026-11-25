@@ -14,12 +14,15 @@
 #
 #   faber run corpus/simulations/global-flood/fluxprobe [--device cpu|reference]
 
-import from "norma:process" let process
+import from "norma:process"
 
-import from "§gf/params" let params
-import from "§gf/sphere" let sphere
-import from "§gf/terrain" let terrain
-import from "§gf/kernels" let kernels
+import from "§gf/params"
+
+import from "§gf/sphere"
+
+import from "§gf/terrain"
+
+import from "§gf/kernels"
 
 # The wavy bed height at a unit-centre point (the ridge shape).
 kernel ridge_w(f64 x, f64 y, f64 z) → f64 {
@@ -101,67 +104,67 @@ main {
     let tensor<f64, [32]> prm ← params.parameter_block(n, params.flip_profile(params.FLIP_DURATION_HOURS)) ↦ tensor<f64, [32]>
 
     # --- Geometry and tables -------------------------------------------------
-    mut tensor<f64, [R, C]> nx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> ny ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> nz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> area ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> inv_ds ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xn_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xn_y ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xn_z ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> x_len ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yn_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yn_y ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yn_z ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> y_len ← tensor<f64, [R, C]> {}
-    mut tensor<i32, [R, C]> src_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> src_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> kind ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> fe_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> fn_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> nW_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> nE_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> nS_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> nN_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> mx_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> mx_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> mx_code ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> my_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> my_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> my_code ← tensor<i32, [R, C]> {}
+    mut tensor<f64, [size R, size C]> nx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> ny ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> nz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> area ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> inv_ds ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xn_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xn_y ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xn_z ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> x_len ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yn_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yn_y ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yn_z ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> y_len ← tensor<f64, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> src_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> src_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> kind ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> fe_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> fn_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> nW_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> nE_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> nS_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> nN_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> mx_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> mx_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> mx_code ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> my_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> my_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> my_code ← tensor<i32, [size R, size C]> {}
 
     # --- State and flux planes -------------------------------------------------
-    mut tensor<f64, [R, C]> h ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hg ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> qx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> qy ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> qz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> bed_raw ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> open_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> open_y ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xfm ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xfqx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xfqy ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xfqz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xpl ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xpr ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yfm ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yfqx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yfqy ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yfqz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> ypl ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> ypr ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> x_mass ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> x_rx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> x_ry ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> x_rz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> y_mass ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> y_rx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> y_ry ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> y_rz ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [size R, size C]> h ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hg ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> qx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> qy ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> qz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> bed_raw ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> bed ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> sill_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> open_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> sill_y ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> open_y ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xfm ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xfqx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xfqy ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xfqz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xpl ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xpr ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yfm ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yfqx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yfqy ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yfqz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> ypl ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> ypr ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> x_mass ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> x_rx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> x_ry ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> x_rz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> y_mass ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> y_rx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> y_ry ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> y_rz ← tensor<f64, [size R, size C]> {}
     mut tensor<f64, [32]> clock ← tensor<f64, [32]> {}
     mut list<f64> recipe_list ← []
     recipe_list.append(params.AQUA_DEPTH ↦ f64)

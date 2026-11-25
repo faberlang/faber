@@ -12,11 +12,13 @@
 # `reference/`: the f32 device computation and the reference agree far inside
 # half a quantum, so both print the same bytes on every route.
 
-import from "norma:process" let process
+import from "norma:process"
 
-import from "./params" let params
-import from "./grid" let grid
-import from "./kernels" let kernels
+import from "./params"
+
+import from "./grid"
+
+import from "./kernels"
 
 main {
     # --- Inputs (host): the synthetic corpus grid ---------------------------
@@ -48,18 +50,18 @@ main {
         }
     }
 
-    let tensor<f32, [H, W]> elev ← elev_list ↦ tensor<f32, [H, W]>
-    let tensor<u8, [H, W]> kinds ← kind_list ↦ tensor<u8, [H, W]>
-    let tensor<vector<f32, size 4>, [GH, GW, 3]> geo ← grid.geo_nodes() ↦ tensor<vector<f32, size 4>, [GH, GW, 3]>
+    let tensor<f32, [size H, size W]> elev ← elev_list ↦ tensor<f32, [size H, size W]>
+    let tensor<u8, [size H, size W]> kinds ← kind_list ↦ tensor<u8, [size H, size W]>
+    let tensor<vector<f32, size 4>, [size GH, size GW, 3]> geo ← grid.geo_nodes() ↦ tensor<vector<f32, size 4>, [size GH, size GW, 3]>
     let params.Params p ← params.make_params(meta, params.flip_profile())
 
     # --- Device-resident state -----------------------------------------------
     # a: the state; b: stage 1. Stage 2 updates a in place, so a and b never
     # swap.
-    mut tensor<vector<f32, size 4>, [H, W]> a ← tensor<vector<f32, size 4>, [H, W]> {}
-    mut tensor<vector<f32, size 4>, [H, W]> b ← tensor<vector<f32, size 4>, [H, W]> {}
+    mut tensor<vector<f32, size 4>, [size H, size W]> a ← tensor<vector<f32, size 4>, [size H, size W]> {}
+    mut tensor<vector<f32, size 4>, [size H, size W]> b ← tensor<vector<f32, size 4>, [size H, size W]> {}
     mut tensor<f32, [24]> clock ← tf32[24] {}
-    mut tensor<f32, [H, W]> depth ← tf32[H, W] {}
+    mut tensor<f32, [size H, size W]> depth ← tf32[size H, size W] {}
 
     # --- Launch graph ----------------------------------------------------------
     # The same graph as the acceptance program: the clock is seeded by
@@ -74,7 +76,9 @@ main {
         for exclusive params.STEPS let k {
             kernels.advance(p, mut clock)
 
-            if k % params.POTENTIAL_EVERY ≡ 0 then kernels.potential(p, elev, kinds, geo, clock, mut a)
+            if k % params.POTENTIAL_EVERY ≡ 0 {
+                kernels.potential(p, elev, kinds, geo, clock, mut a)
+            }
 
             kernels.stage1(p, elev, kinds, geo, clock, a, mut b)
             kernels.stage2(p, elev, kinds, geo, clock, b, mut a)

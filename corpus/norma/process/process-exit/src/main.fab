@@ -5,10 +5,9 @@ locale = "en"
 exit = 3
 
 +++ faber
-
 # norma:process.exit_process ends the program with the requested status. The
 # line printed before the call reaches stdout; nothing after it runs.
-import from "norma:process" let process
+import from "norma:process"
 
 main {
     print "before-exit"

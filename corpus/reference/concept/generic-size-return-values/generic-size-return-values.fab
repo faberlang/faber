@@ -33,7 +33,7 @@ fn open_session<size C>(tensor<f32, [2, C]> sc) → Session<size C> {
 
 main {
     let size C ← 16
-    let tensor<f32, [2, C]> sc ← tf32[2, C] {}
+    let tensor<f32, [2, size C]> sc ← tf32[2, size C] {}
     let Session<size C> session ← open_session(sc)
     print session.ka.length()
     print session.length

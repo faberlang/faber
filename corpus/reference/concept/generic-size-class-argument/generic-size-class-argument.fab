@@ -22,8 +22,8 @@ fn feed<size C>(mut Session<size C> s, int n) → int {
 
 fn run(int capacity) → void {
     let size C ← capacity
-    let tensor<f32, [2, C]> sc ← tf32[2, C] {}
-    mut list<tensor<f32, [C, 4]>> ka ← empty
+    let tensor<f32, [2, size C]> sc ← tf32[2, size C] {}
+    mut list<tensor<f32, [size C, 4]>> ka ← empty
 
     for exclusive 3 let l {
         let tensor<f32, [C, 4]> k ← tf32[C, 4] {}

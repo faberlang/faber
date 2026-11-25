@@ -10,10 +10,11 @@
 #
 #   faber run corpus/simulations/global-flood/probe [--device cpu|reference]
 
-import from "norma:process" let process
+import from "norma:process"
 
-import from "§gf/params" let params
-import from "§gf/kernels" let kernels
+import from "§gf/params"
+
+import from "§gf/kernels"
 
 main {
     let tensor<f64, [32]> prm ← params.parameter_block(params.CORPUS_N, params.flip_profile(params.FLIP_DURATION_HOURS)) ↦ tensor<f64, [32]>

@@ -1,14 +1,14 @@
-import from "norma:process" let process
+import from "norma:process"
 
 import from "./device_prepare" let prepare
 
 import from "./device_kernels" let kernels
 
-import from "./mesh" let mesh
+import from "./mesh"
 
 import from "./partial_kernels" let partial
 
-import from "./partial_prepare" let partial_prepare
+import from "./partial_prepare"
 
 # End-to-end f32 device solver: Jacobi-preconditioned conjugate gradients over
 # the factored operator (partial_samples then partial_action), with center and
@@ -26,7 +26,7 @@ kernel residual<size D>(tensor<f32, [D]> action, tensor<f32, [D]> force, tensor<
     let f32 zero ← 0.0 ↦ f32
 
     for from out at [i] thread lane let value {
-        out[i] ← free[i] ≢ zero ✓ (force[i] - action[i]) ✗ zero
+        out[i] ← free[i] ≢ zero ✓ force[i] - action[i] ✗ zero
     }
 }
 
@@ -64,7 +64,7 @@ kernel scaled_square_into<size D>(tensor<f32, [D]> a, f32 scale, mut tensor<f32,
     let f32 safe ← scale ≡ (0.0 ↦ f32) ✓ 1.0 ✗ scale
 
     for from out at [i] thread lane let value {
-        out[i] ← (a[i] / safe) * (a[i] / safe)
+        out[i] ← a[i] / safe * (a[i] / safe)
     }
 }
 

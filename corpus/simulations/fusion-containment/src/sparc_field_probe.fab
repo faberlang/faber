@@ -1,4 +1,4 @@
-importa ex "./campus_sparc" sit campus_sparc
+importa ex "./campus_sparc"
 
 incipit argumenta args {
     campus_sparc.proba(args)

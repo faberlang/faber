@@ -24,7 +24,7 @@ kernel fill<size N>(mut tensor<f32, [N]> output) → void {
     }
 }
 
-fn fill_scratch<size D, size Q>(mut Scratch<int, D, Q> scratch) → void {
+fn fill_scratch<size D, size Q>(mut Scratch<int, size D, size Q> scratch) → void {
     fill(mut scratch.hidden)
     fill(mut scratch.partial)
 }
@@ -36,11 +36,7 @@ fn identity<T>(T value) → T {
 main {
     mut tensor<f32, [4]> hidden ← tf32[4] {}
     mut tensor<f32, [2]> partial ← tf32[2] {}
-    mut Scratch<int, 4, 2> scratch ← Scratch<int, 4, 2> {
-        label = 7,
-        hidden = hidden,
-        partial = partial
-    }
+    mut Scratch<int, size 4, size 2> scratch ← Scratch<int, size 4, size 2> { label = 7, hidden = hidden, partial = partial }
     fill_scratch(mut scratch)
     print scratch.hidden.flatten()
     print scratch.partial.flatten()

@@ -1,8 +1,12 @@
-import from "norma:process" let process
-import from "./mesh" let mesh
-import from "./element" let element
-import from "./solve" let solve
-import from "./report" let report
+import from "norma:process"
+
+import from "./mesh"
+
+import from "./element"
+
+import from "./solve"
+
+import from "./report"
 
 main {
     do {

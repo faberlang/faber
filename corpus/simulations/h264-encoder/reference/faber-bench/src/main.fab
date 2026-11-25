@@ -5,11 +5,11 @@
 #
 #   faber run --device interpreter reference/faber-bench -- width height frames qp
 
-import from "norma:time" let time
+import from "norma:time"
 
-import from "§h264/clipgen" let clipgen
+import from "§h264/clipgen"
 
-import from "§h264/serial" let serial
+import from "§h264/serial"
 
 main args args {
     if args.length() ≢ 4 {

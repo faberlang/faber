@@ -18,12 +18,15 @@
 #
 #   faber run corpus/simulations/global-flood/restprobe [--device cpu|reference]
 
-import from "norma:process" let process
+import from "norma:process"
 
-import from "§gf/params" let params
-import from "§gf/sphere" let sphere
-import from "§gf/terrain" let terrain
-import from "§gf/kernels" let kernels
+import from "§gf/params"
+
+import from "§gf/sphere"
+
+import from "§gf/terrain"
+
+import from "§gf/kernels"
 
 const int STEPS = 1000
 
@@ -124,82 +127,82 @@ main {
     let size C ← p
 
     # --- Geometry and tables (shared by both phases) -------------------------
-    mut tensor<f64, [R, C]> nx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> ny ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> nz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> area ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> inv_ds ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xn_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xn_y ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xn_z ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> x_len ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yn_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yn_y ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yn_z ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> y_len ← tensor<f64, [R, C]> {}
-    mut tensor<i32, [R, C]> src_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> src_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> kind ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> mx_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> mx_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> mx_code ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> my_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> my_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> my_code ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> fe_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> fn_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> nW_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> nE_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> nS_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> nN_row ← tensor<i32, [R, C]> {}
+    mut tensor<f64, [size R, size C]> nx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> ny ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> nz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> area ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> inv_ds ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xn_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xn_y ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xn_z ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> x_len ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yn_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yn_y ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yn_z ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> y_len ← tensor<f64, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> src_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> src_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> kind ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> mx_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> mx_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> mx_code ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> my_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> my_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> my_code ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> fe_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> fn_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> nW_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> nE_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> nS_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> nN_row ← tensor<i32, [size R, size C]> {}
 
     # --- Terrain, state, flux planes ------------------------------------------
-    mut tensor<f64, [R, C]> bed_raw ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> bed_static ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> sill_static_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> sill_static_y ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> open_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> open_y ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> ha ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hax ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hay ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> haz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hb ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hbx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hby ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hbz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hc ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hcx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hcy ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> hcz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xfm ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xfqx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xfqy ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xfqz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xpl ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> xpr ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yfm ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yfqx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yfqy ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> yfqz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> ypl ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> ypr ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> x_mass ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> x_rx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> x_ry ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> x_rz ← tensor<f64, [R, C]> {}
-    mut tensor<i32, [R, C]> dr_r0 ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> dr_r1 ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> dr_c0 ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> dr_c1 ← tensor<i32, [R, C]> {}
-    mut tensor<f64, [R, C]> wtx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> wty ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> scratch ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> h_ref ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> h_ref2 ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [size R, size C]> bed_raw ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> bed ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> bed_static ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> sill_static_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> sill_static_y ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> sill_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> open_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> sill_y ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> open_y ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> ha ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hax ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hay ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> haz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hb ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hbx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hby ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hbz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hc ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hcx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hcy ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> hcz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xfm ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xfqx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xfqy ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xfqz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xpl ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> xpr ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yfm ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yfqx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yfqy ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> yfqz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> ypl ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> ypr ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> x_mass ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> x_rx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> x_ry ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> x_rz ← tensor<f64, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> dr_r0 ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> dr_r1 ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> dr_c0 ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> dr_c1 ← tensor<i32, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> wtx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> wty ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> scratch ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> h_ref ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> h_ref2 ← tensor<f64, [size R, size C]> {}
     let tensor<f64, [32]> setup_prm ← prm_block(1)
     mut tensor<f64, [32]> clock ← tensor<f64, [32]> {}
     mut tensor<f64, [32]> readout ← tensor<f64, [32]> {}
@@ -355,32 +358,32 @@ main {
         }
 
         for exclusive STEPS let step {
-        do device {
-            kernels.advance(prm, mut clock)
-            kernels.kinematics(prm, mut clock)
-            # Strang pre-half: hb = R(dt/2, Omega_start) ha.
-            kernels.combine(prm, clock, w_pre, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, ha, hax, hay, haz, hc, hcx, hcy, hcz, mut hb, mut hbx, mut hby, mut hbz)
-            # First stage on the rotated state (u0 = hb): u1 -> ha.
-            kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
-            kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
-            kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-            kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-            kernels.combine(prm, clock, w1, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, hc, hcx, hcy, hcz, hb, hbx, hby, hbz, mut ha, mut hax, mut hay, mut haz)
-            # Second stage on u1: u2 -> hc.
-            kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
-            kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
-            kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-            kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
-            kernels.combine(prm, clock, w2, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, hb, hbx, hby, hbz, ha, hax, hay, haz, mut hc, mut hcx, mut hcy, mut hcz)
-            # Strang post-half: ha = R(dt/2, Omega_end) hc.
-            kernels.combine(prm, clock, w_post, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, hc, hcx, hcy, hcz, hb, hbx, hby, hbz, mut ha, mut hax, mut hay, mut haz)
-            kernels.cell_rate(prm, ha, hax, hay, haz, inv_ds, mut scratch)
-            kernels.wave_speed(scratch, mut clock)
-        }
-        catch err {
-            print "restprobe,fail,step,§"(step)
-            process.exit_process(1)
-        }
+            do device {
+                kernels.advance(prm, mut clock)
+                kernels.kinematics(prm, mut clock)
+                # Strang pre-half: hb = R(dt/2, Omega_start) ha.
+                kernels.combine(prm, clock, w_pre, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, ha, hax, hay, haz, hc, hcx, hcy, hcz, mut hb, mut hbx, mut hby, mut hbz)
+                # First stage on the rotated state (u0 = hb): u1 -> ha.
+                kernels.flux_x(prm, clock, hb, hbx, hby, hbz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
+                kernels.flux_y(prm, clock, hb, hbx, hby, hbz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+                kernels.rhs_x(prm, hb, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+                kernels.rhs_y(prm, hb, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+                kernels.combine(prm, clock, w1, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, hc, hcx, hcy, hcz, hb, hbx, hby, hbz, mut ha, mut hax, mut hay, mut haz)
+                # Second stage on u1: u2 -> hc.
+                kernels.flux_x(prm, clock, ha, hax, hay, haz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
+                kernels.flux_y(prm, clock, ha, hax, hay, haz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+                kernels.rhs_x(prm, ha, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+                kernels.rhs_y(prm, ha, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
+                kernels.combine(prm, clock, w2, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, hb, hbx, hby, hbz, ha, hax, hay, haz, mut hc, mut hcx, mut hcy, mut hcz)
+                # Strang post-half: ha = R(dt/2, Omega_end) hc.
+                kernels.combine(prm, clock, w_post, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, area, nx, ny, nz, x_mass, x_rx, x_ry, x_rz, hc, hcx, hcy, hcz, hb, hbx, hby, hbz, mut ha, mut hax, mut hay, mut haz)
+                kernels.cell_rate(prm, ha, hax, hay, haz, inv_ds, mut scratch)
+                kernels.wave_speed(scratch, mut clock)
+            }
+            catch err {
+                print "restprobe,fail,step,§"(step)
+                process.exit_process(1)
+            }
         }
 
         if phase ≢ 1 {

@@ -241,8 +241,9 @@ impl super::FaberCodegen<'_> {
     /// Append a canonical import declaration without resolving or loading its path.
     ///
     /// Selective imports use the existing flat object-pattern shape; ordinary imports emit one
-    /// module binding per source binding, omitting an explicit `sit` when the binding equals the
-    /// parser's path-derived default. The caller handles annotations; each emitted declaration
+    /// module binding per source binding. Private imports omit an explicit `sit` when the binding
+    /// equals the parser's path-derived default, while public imports retain it as the named
+    /// re-export surface. The caller handles annotations; each emitted declaration
     /// ends with a newline. Target-native imports are rejected upstream by
     /// `radix-semantic::passes::import_target`.
     fn write_import_item(
@@ -298,7 +299,9 @@ impl super::FaberCodegen<'_> {
                     .iter()
                     .all(|item| item.alias.unwrap_or(item.name) == local)
             {
-                if default_name.as_deref() != Some(self.interner.resolve(local)) {
+                if import.visibility == radix_syntax::Visibility::Publica
+                    || default_name.as_deref() != Some(self.interner.resolve(local))
+                {
                     writer.write(" ");
                     writer.write(surface.keyword(TokenKind::Sit));
                     writer.write(" ");
@@ -314,7 +317,9 @@ impl super::FaberCodegen<'_> {
                 write_head(writer);
             }
             let local = item.alias.unwrap_or(item.name);
-            if default_name.as_deref() != Some(self.interner.resolve(local)) {
+            if import.visibility == radix_syntax::Visibility::Publica
+                || default_name.as_deref() != Some(self.interner.resolve(local))
+            {
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Sit));
                 writer.write(" ");
