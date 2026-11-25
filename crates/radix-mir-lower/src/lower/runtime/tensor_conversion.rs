@@ -22,13 +22,14 @@ impl FunctionBuilder<'_> {
         self.lower_tensor_from_flat_conversio(flat, target, return_ty, span)
     }
 
-    /// Whether a host conversion with literal target extents has an active handler or trap.
+    /// Whether a host conversion with literal target extents has an active handler, trap, or
+    /// declared error channel.
     ///
     /// Symbolic/runtime shapes stay in the caller so finalization can see their shape-size
     /// operands; device bodies likewise retain the bare operation.
     pub(super) fn tensor_from_flat_is_handled(&self, target: TypeId) -> bool {
         self.device_role.is_none()
-            && (!self.handlers.is_empty() || !self.traps.is_empty())
+            && (!self.handlers.is_empty() || !self.traps.is_empty() || self.error_ty.is_some())
             && matches!(
                 resolve_lista_to_tensor_shape(target, self.types),
                 Some(ListaToTensorShape::Literal(_))
@@ -548,3 +549,7 @@ impl FunctionBuilder<'_> {
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "tensor_conversion_test.rs"]
+mod tensor_conversion_test;
