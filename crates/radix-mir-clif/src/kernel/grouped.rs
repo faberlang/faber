@@ -14,6 +14,7 @@
 //! bucket (a lowering bug, relayed as a fatal arithmetic fault rather than undefined behavior).
 //! The JIT links these by address, so they carry no exported symbol names.
 
+use handroll::FxHashMap;
 use radix_mir::ExactF64Sum;
 
 /// The reduction operator a state folds with.
@@ -34,7 +35,7 @@ pub(super) enum GroupedState {
     FloatSum(Vec<ExactF64Sum>),
     SparseFloatSum {
         count: usize,
-        sums: std::collections::BTreeMap<usize, ExactF64Sum>,
+        sums: FxHashMap<usize, ExactF64Sum>,
     },
     IntSum(Vec<i64>),
     Count(Vec<i64>),
@@ -62,7 +63,7 @@ pub(super) extern "C" fn faber_grouped_new(op: i32, float: i32, buckets: i64) ->
         (OP_SUM, true) => GroupedState::FloatSum(vec![ExactF64Sum::default(); count]),
         (OP_SCAN_SUM, true) => GroupedState::SparseFloatSum {
             count,
-            sums: std::collections::BTreeMap::new(),
+            sums: FxHashMap::default(),
         },
         (OP_SUM, false) => GroupedState::IntSum(vec![0; count]),
         (OP_COUNT, false) => GroupedState::Count(vec![0; count]),

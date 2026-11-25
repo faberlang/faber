@@ -82,6 +82,14 @@ pub(super) unsafe extern "C" fn product(
     }
 }
 
+/// Per-thread widen scratch for [`product_bf16`]: cleared and refilled per call,
+/// keeping its grown capacity so a steady product allocates nothing. `product`
+/// never calls back into `product_bf16`, so the one borrow is never reentered.
+#[cfg(target_os = "macos")]
+thread_local! {
+    static WIDEN: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Mixed BF16 weights / f32 activations. Widen each weight exactly once before
 /// handing the complete product to the same SIMD/parallel BLAS implementation;
 /// there is no scalar dot-product fallback or extra kernel launch.
@@ -103,10 +111,17 @@ pub(super) unsafe extern "C" fn product_bf16(
     let count = rows.cast_unsigned() as usize * inner.cast_unsigned() as usize;
     // SAFETY: checked shape and byte length cover this whole BF16 snapshot.
     let weights = unsafe { std::slice::from_raw_parts(left, count) };
-    let widened: Vec<f32> = weights
-        .iter()
-        .map(|cell| f32::from_bits(u32::from(*cell) << 16))
-        .collect();
+    let widened = WIDEN.with(|buffer| {
+        let mut buffer = buffer.borrow_mut();
+        buffer.clear();
+        buffer.extend(
+            weights
+                .iter()
+                .map(|cell| f32::from_bits(u32::from(*cell) << 16)),
+        );
+        // The buffer outlives the borrow; `product` never refills it.
+        buffer.as_ptr()
+    });
     // SAFETY: widening preserves shape; the other buffers obey the product contract.
-    unsafe { product(widened.as_ptr(), right, out, rows, inner, cols) };
+    unsafe { product(widened, right, out, rows, inner, cols) };
 }

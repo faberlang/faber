@@ -410,3 +410,77 @@ fn mixed_bf16_products_use_two_byte_weights_and_checked_shapes() {
         }
     }
 }
+
+#[test]
+fn bf16_widening_reuses_one_scratch_across_shapes_and_matches_the_scalar_fold() {
+    fn bf16_cells(values: &[f32]) -> Vec<u16> {
+        values
+            .iter()
+            .map(|value| u16::try_from(value.to_bits() >> 16).expect("BF16 cell"))
+            .collect()
+    }
+
+    // Small dyadic values keep every partial sum exact in f32, so any
+    // summation order the BLAS picks folds to the same bits as this reference.
+    fn scalar_reference(
+        weights: &[u16],
+        right: &[f32],
+        rows: usize,
+        inner: usize,
+        cols: usize,
+    ) -> Vec<f32> {
+        let mut out = vec![0.0_f32; rows * cols];
+        for row in 0..rows {
+            for col in 0..cols {
+                let mut total = 0.0_f32;
+                for k in 0..inner {
+                    let weight = f32::from_bits(u32::from(weights[row * inner + k]) << 16);
+                    total += weight * right[k * cols + col];
+                }
+                out[row * cols + col] = total;
+            }
+        }
+        out
+    }
+
+    fn widen_product(
+        weights: &[u16],
+        right: &[f32],
+        rows: usize,
+        inner: usize,
+        cols: usize,
+    ) -> Vec<f32> {
+        let mut out = vec![f32::NAN; rows * cols];
+        let rows = i32::try_from(rows).expect("rows");
+        let inner = i32::try_from(inner).expect("inner");
+        let cols = i32::try_from(cols).expect("cols");
+        // SAFETY: dimensions and buffer lengths satisfy `product_bf16`'s contract;
+        // poisoned output cells prove every result cell was written.
+        unsafe {
+            super::matmul::product_bf16(
+                weights.as_ptr(),
+                right.as_ptr(),
+                out.as_mut_ptr(),
+                rows,
+                inner,
+                cols,
+            );
+        }
+        out
+    }
+
+    // Shape A first: the larger gemm primes the reusable widen scratch.
+    let weights = bf16_cells(&[
+        1.0, -2.0, 3.0, 4.0, -5.0, 6.0, 0.5, -1.5, 2.5, -3.5, 4.5, 5.5,
+    ]);
+    let right = [2.0, 3.0, -1.0, 4.0, 5.0, -6.0, 0.5, 7.0];
+    let out = widen_product(&weights, &right, 3, 4, 2);
+    assert_eq!(out, scalar_reference(&weights, &right, 3, 4, 2));
+
+    // Shape B second: smaller and gemv-shaped (cols == 1), reusing the same
+    // scratch after the larger shape grew it.
+    let weights = bf16_cells(&[2.0, -3.0, 4.0, 1.5, -0.5, 6.0]);
+    let right = [1.0, -2.0, 3.0];
+    let out = widen_product(&weights, &right, 2, 3, 1);
+    assert_eq!(out, scalar_reference(&weights, &right, 2, 3, 1));
+}
