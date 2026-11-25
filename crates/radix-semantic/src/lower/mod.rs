@@ -1709,6 +1709,9 @@ mod pattern_import_test;
 mod import_clause_retired_test;
 
 #[cfg(test)]
+#[path = "dotted_receiver_test.rs"]
+mod dotted_receiver_test;
+#[cfg(test)]
 #[path = "implied_range_test.rs"]
 mod implied_range_test;
 #[cfg(test)]

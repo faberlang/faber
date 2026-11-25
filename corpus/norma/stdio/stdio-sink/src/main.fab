@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+# stdio-sink — console.out and console.err as Sink<string> module constants.
+#
+# Routes:
+#   consolum:dic  — console.out.sink / console.out ⇇ (raw stdout, no newline)
+#   consolum:mone — console.err.sink / console.err ⇇ (raw stderr, no newline)
+
+import from "norma:console"
+
+main {
+    console.out.sink("part-")
+    console.out ⇇ "§ rows\n"(3)
+    console.out.flush()
+    console.err.sink("warn-")
+    console.err ⇇ "tail\n"
+    console.err.flush()
+}
+
++++ text stdout
+part-3 rows
+
++++ text stderr
+warn-tail

@@ -216,3 +216,78 @@ fn norma_sink_collector_collects_reads_and_copies() {
         "unexpected Collector probe stdout"
     );
 }
+
+const CONSOLE_SINK_PROBE: &str = r#"+++
+locale = "en"
++++
+
+import from "norma:console"
+
+main {
+    console.out ⇇ "§ rows\n"(3)
+    console.out.sink("part-")
+    console.out ⇇ "end\n"
+    console.err.sink("warn-")
+    console.err ⇇ "tail\n"
+}
+"#;
+
+const CONSOLE_SINK_TYPE_MISMATCH_PROBE: &str = r#"+++
+locale = "en"
++++
+
+import from "norma:console"
+
+main {
+    console.out ⇇ 3
+}
+"#;
+
+#[test]
+fn norma_console_sinks_write_raw_stdout_and_stderr_on_runner() {
+    let dir = tempfile::tempdir().expect("create the console sink probe directory");
+    let probe = dir.path().join("console-sink.fab");
+    fs::write(&probe, CONSOLE_SINK_PROBE).expect("write the console sink probe");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu"])
+        .arg(&probe)
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn faber run");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the norma:console sink probe should run:\n{stderr}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "3 rows\npart-end\n",
+        "console.out should write raw bytes without adding newlines"
+    );
+    let program_stderr = stderr
+        .strip_prefix("engine: ")
+        .and_then(|rest| rest.split_once('\n').map(|(_, tail)| tail))
+        .unwrap_or(stderr.as_ref());
+    assert_eq!(
+        program_stderr, "warn-tail\n",
+        "console.err should write raw bytes without adding newlines"
+    );
+}
+
+#[test]
+fn norma_console_sink_rejects_non_string_item() {
+    let dir = tempfile::tempdir().expect("create the console sink check directory");
+    let probe = dir.path().join("console-sink-mismatch.fab");
+    fs::write(&probe, CONSOLE_SINK_TYPE_MISMATCH_PROBE)
+        .expect("write the console sink mismatch probe");
+
+    let (stderr, status) = check_module(&probe);
+    assert_ne!(status, Some(0), "console.out ⇇ 3 should fail faber check");
+    assert_eq!(
+        first_error_code(&stderr),
+        Some("SEM010:sink_into_item_type_mismatch"),
+        "expected SEM010:sink_into_item_type_mismatch, got:\n{stderr}"
+    );
+}

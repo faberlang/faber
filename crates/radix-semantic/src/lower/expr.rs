@@ -1502,6 +1502,12 @@ impl Lowerer<'_> {
                     radix_diagnostics::DiagnosticArg::new("issue", "kernel_unknown_module"),
                     radix_diagnostics::DiagnosticArg::new("module", module_name),
                 ]);
+            } else if segment_names.len() > 1
+                && self
+                    .resolver
+                    .namespace_exports_member_canonical(base.name, module)
+            {
+                return (lower_expr(self, &member.object), member.member.name);
             }
         }
         let recv = lower_expr(self, object);

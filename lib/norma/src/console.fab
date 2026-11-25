@@ -15,6 +15,7 @@
 #   functions append "\n" and send one raw write.
 
 import from "norma:fault"
+import from "norma:sink" let { Sink }
 
 # Boundary row: the leaf's `{kind, path}` crossing record becomes the
 # declared IoFault; the reporting bodies stay canonical `call` one-liners.
@@ -172,6 +173,36 @@ fn debug_line(string msg) → void ⇥ fault.IoFault {
 fn debug_line_async(string msg) → void ⇥ fault.IoFault {
     return call 'consolum:monet' (msg + "\n") ↦ void
 }
+
+# =========================================================================
+# SINKS - Standard Output and Standard Error
+# =========================================================================
+
+@ public
+class ConsoleOut implements Sink<string> {
+    fn sink(string item) → void ⇥ fault.IoFault {
+        return call 'consolum:dic' (item) ↦ void
+    }
+
+    fn flush() → void ⇥ fault.IoFault {
+    }
+}
+
+@ public
+class ConsoleErr implements Sink<string> {
+    fn sink(string item) → void ⇥ fault.IoFault {
+        return call 'consolum:mone' (item) ↦ void
+    }
+
+    fn flush() → void ⇥ fault.IoFault {
+    }
+}
+
+@ public
+const ConsoleOut out = ConsoleOut {}
+
+@ public
+const ConsoleErr err = ConsoleErr {}
 
 # =========================================================================
 # TTY Detection (R2a present predicates)
