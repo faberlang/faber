@@ -284,8 +284,10 @@ main {
 The copy-into rules, each a named diagnostic:
 
 - The target and value have the same element type and shape (`copy_into_type_mismatch`;
-  a static shape mismatch is `incompatible_tensor_index`; runtime-extent shapes
-  give a recoverable runtime error value, never a kernel trap).
+  a static shape mismatch is `incompatible_tensor_index`). Extents that are
+  run-time values are decided when the copy runs: a mismatch stops the program
+  with `tensor copy into shape mismatch`. `⇇` has no error channel, so `⇥` and
+  `do … catch` do not carry or catch it.
 - The target is writable tensor storage: a `mut` parameter, a `mut` local, a field of a writable
   root; never a `let` or `const` (`copy_into_target_immutable`), a view
   (`copy_into_target_view`, future question), or a scalar/list/matrix/vector
