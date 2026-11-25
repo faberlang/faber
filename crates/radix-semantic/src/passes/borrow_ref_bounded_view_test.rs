@@ -1,0 +1,282 @@
+//! `ref` views over bounded buffers: the bind rules over the four bounded
+//! kinds (bounded list, bounded `string`, bounded `ascii`, bounded queue).
+//!
+//! A `ref` view accepts reads and `for from` iteration through it; a write or
+//! mutating receiver through it is refused, a write to the view's source is
+//! refused while the view is live (straight-line or inside a loop over the
+//! view) and accepted after the view's last use, and a whole-value transfer
+//! of the source — an `own` bind or an `own` call argument — is refused while
+//! the view is live and accepted after its last use. Register-class
+//! `vector`/`matrix` keep refusing the marker outright. Assertions are issue
+//! slugs only.
+
+use crate::test_support::{analyze_source_with_config, issue};
+
+fn issues(source: &str) -> Vec<String> {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let analyzed = analyze_source_with_config(source, config);
+    if std::env::var_os("FABER_TEST_DUMP").is_some() {
+        eprintln!(
+            "=== source ===\n{source}=== diagnostics ===\n{:?}\n",
+            analyzed.diagnostics
+        );
+    }
+    analyzed
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| issue(d).unwrap_or("<no issue slug>").to_owned())
+        .collect()
+}
+
+/// One bounded kind: the type spelling, a literal initializer, a read through
+/// a view of it, a write to a `mut` local of it, and the through-view write
+/// with the issue it must report. A kind with no index-assign uses its
+/// mutating method for both writes.
+struct Kind {
+    label: &'static str,
+    ty: &'static str,
+    init: &'static str,
+    read_b: &'static str,
+    write_a: &'static str,
+    write_b: &'static str,
+    write_b_issue: &'static str,
+}
+
+const KINDS: [Kind; 4] = [
+    Kind {
+        label: "bounded list",
+        ty: "list<int, size 4>",
+        init: "[1, 2]",
+        read_b: "print b[0]",
+        write_a: "a[0] ← 9",
+        write_b: "b[0] ← 9",
+        write_b_issue: "assign_through_ref",
+    },
+    Kind {
+        label: "bounded string",
+        ty: "string<size 8>",
+        init: "\"abc\" ↦ string<size 8>",
+        read_b: "print b.length()",
+        write_a: "a[0] ← 'x'",
+        write_b: "b[0] ← 'x'",
+        write_b_issue: "assign_through_ref",
+    },
+    Kind {
+        label: "bounded ascii",
+        ty: "ascii<size 8>",
+        init: "'abc'",
+        read_b: "print b.length()",
+        write_a: "a[0] ← 'x'",
+        write_b: "b[0] ← 'x'",
+        write_b_issue: "assign_through_ref",
+    },
+    Kind {
+        label: "bounded queue",
+        ty: "queue<int, size 2>",
+        init: "empty",
+        read_b: "print b.length()",
+        write_a: "a.append(1)",
+        write_b: "b.append(1)",
+        write_b_issue: "mutating_receiver_through_ref",
+    },
+];
+
+/// A program with a whole-value `own` sink for the kind plus a `main` that
+/// declares `mut <ty> a` and runs `body`.
+fn scenario(kind: &Kind, body: &[String]) -> String {
+    let mut s = format!(
+        "fn swallow(own {} xs) → void {{ print xs.length() }}\nmain {{\n    mut {} a ← {}\n",
+        kind.ty, kind.ty, kind.init
+    );
+    for line in body {
+        s += "    ";
+        s += line;
+        s += "\n";
+    }
+    s += "}\n";
+    s
+}
+
+fn view_bind(kind: &Kind) -> String {
+    format!("ref {} b ← a", kind.ty)
+}
+
+#[test]
+fn reads_through_the_ref_view_are_accepted() {
+    for kind in &KINDS {
+        let src = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                kind.read_b.to_owned(),
+                "print a.length()".to_owned(),
+            ],
+        );
+        let found = issues(&src);
+        assert!(found.is_empty(), "{}: {found:?}", kind.label);
+    }
+}
+
+#[test]
+fn writes_through_the_ref_view_are_refused() {
+    for kind in &KINDS {
+        let src = scenario(kind, &[view_bind(kind), kind.write_b.to_owned()]);
+        assert_eq!(issues(&src), [kind.write_b_issue], "{}", kind.label);
+    }
+    // The bounded list also has a mutating method: the mutator through the
+    // view is refused like on the other kinds.
+    let list = &KINDS[0];
+    let src = scenario(list, &[view_bind(list), "b.append(4)".to_owned()]);
+    assert_eq!(issues(&src), ["mutating_receiver_through_ref"]);
+}
+
+#[test]
+fn a_source_write_while_the_view_is_live_is_refused() {
+    for kind in &KINDS {
+        // The write sits before the view's later read, so the borrow is still
+        // live at the write.
+        let src = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                kind.write_a.to_owned(),
+                kind.read_b.to_owned(),
+            ],
+        );
+        assert_eq!(issues(&src), ["write_while_borrowed"], "{}", kind.label);
+    }
+}
+
+#[test]
+fn a_source_write_inside_a_loop_over_the_view_is_refused() {
+    for kind in &KINDS {
+        let src = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                format!("for from b let x {{ {} }}", kind.write_a),
+            ],
+        );
+        assert_eq!(issues(&src), ["write_while_borrowed"], "{}", kind.label);
+    }
+}
+
+#[test]
+fn a_source_write_after_the_view_last_use_is_accepted() {
+    for kind in &KINDS {
+        // The read is the view's last use, so the write after it is legal.
+        let src = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                kind.read_b.to_owned(),
+                kind.write_a.to_owned(),
+            ],
+        );
+        let found = issues(&src);
+        assert!(found.is_empty(), "{}: {found:?}", kind.label);
+    }
+}
+
+#[test]
+fn a_source_write_after_a_loop_over_the_view_is_accepted() {
+    for kind in &KINDS {
+        let src = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                "for from b let x { print x }".to_owned(),
+                kind.write_a.to_owned(),
+            ],
+        );
+        let found = issues(&src);
+        assert!(found.is_empty(), "{}: {found:?}", kind.label);
+    }
+}
+
+#[test]
+fn an_own_bind_of_the_source_while_the_view_is_live_is_refused() {
+    for kind in &KINDS {
+        // The view is read after the bind attempt, so it is live at the bind.
+        let src = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                format!("let {} c ← own a", kind.ty),
+                kind.read_b.to_owned(),
+            ],
+        );
+        assert_eq!(
+            issues(&src),
+            ["cannot_move_while_borrowed"],
+            "{}",
+            kind.label
+        );
+    }
+}
+
+#[test]
+fn an_own_argument_of_the_source_while_the_view_is_live_is_refused() {
+    for kind in &KINDS {
+        let src = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                "swallow(own a)".to_owned(),
+                kind.read_b.to_owned(),
+            ],
+        );
+        assert_eq!(
+            issues(&src),
+            ["cannot_move_while_borrowed"],
+            "{}",
+            kind.label
+        );
+    }
+}
+
+#[test]
+fn an_own_bind_after_the_view_last_use_is_accepted() {
+    for kind in &KINDS {
+        let src = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                kind.read_b.to_owned(),
+                format!("let {} c ← own a", kind.ty),
+                "print c.length()".to_owned(),
+            ],
+        );
+        let found = issues(&src);
+        assert!(found.is_empty(), "{}: {found:?}", kind.label);
+    }
+}
+
+#[test]
+fn an_own_argument_after_the_view_last_use_is_accepted() {
+    for kind in &KINDS {
+        let src = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                kind.read_b.to_owned(),
+                "swallow(own a)".to_owned(),
+            ],
+        );
+        let found = issues(&src);
+        assert!(found.is_empty(), "{}: {found:?}", kind.label);
+    }
+}
+
+#[test]
+fn ref_over_a_vector_or_matrix_is_still_refused() {
+    let vector = "main {\n    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n    ref vf32[3] v ← a\n    print v[0]\n}\n";
+    assert_eq!(issues(vector), ["scalar_access_marker"]);
+    let matrix = "main {\n    let mf32[2, 2] a ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n    ref mf32[2, 2] m ← a\n    print m[[0, 0]]\n}\n";
+    assert_eq!(issues(matrix), ["scalar_access_marker"]);
+}

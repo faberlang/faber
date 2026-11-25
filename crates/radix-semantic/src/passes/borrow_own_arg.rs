@@ -155,8 +155,16 @@ impl BorrowChecker<'_> {
                     // disproves that this was its final use. Check before inserting so a second
                     // transfer diagnoses the earlier one rather than erasing its blame site.
                     self.check_expr(expr);
-                    self.own.pending.insert(*def_id, expr.span);
-                    self.own.move_spans.insert(*def_id, expr.span);
+                    if self.live_borrow_blocks_move(*def_id) {
+                        self.error(
+                            SemanticErrorKind::CannotMoveOut,
+                            super::ISSUE_CANNOT_MOVE_WHILE_BORROWED,
+                            expr.span,
+                        );
+                    } else {
+                        self.own.pending.insert(*def_id, expr.span);
+                        self.own.move_spans.insert(*def_id, expr.span);
+                    }
                 }
             }
             HirExpressionKind::Field(..)

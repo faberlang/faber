@@ -2720,3 +2720,64 @@ fn bounded_length_index_is_unknown_but_structurally_distinct() {
         types.get_index(unknown_shape)
     );
 }
+
+#[test]
+fn bounded_buffer_variants_are_classified() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Numerus);
+    let cap = types.intern_index(IndexExpr::Literal(4));
+    let bounded_array = types.bounded_array(int, cap);
+    let ranged_array = types.ranged_array(int, 1, Some(9));
+    let bounded_octeti = types.bounded_octeti(cap);
+    let bounded_textus = types.bounded_textus(cap);
+    let bounded_ascii = types.bounded_ascii(cap);
+    let bounded_queue = types.bounded_queue(int, cap);
+    let bounded_stack = types.bounded_stack(int, cap);
+    assert!(types.is_bounded_buffer(bounded_array));
+    assert!(types.is_bounded_buffer(ranged_array));
+    assert!(types.is_bounded_buffer(bounded_octeti));
+    assert!(types.is_bounded_buffer(bounded_textus));
+    assert!(types.is_bounded_buffer(bounded_ascii));
+    assert!(types.is_bounded_buffer(bounded_queue));
+    assert!(types.is_bounded_buffer(bounded_stack));
+    // The length-range arguments must really intern a `RangedArray`, not
+    // sugar for one of the other heads.
+    let ranged_min = types.ranged_array(int, 2, None);
+    assert!(matches!(types.get(ranged_min), Type::RangedArray { .. }));
+}
+
+#[test]
+fn bounded_buffer_peels_an_alias_and_one_access_marker() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Numerus);
+    let cap = types.intern_index(IndexExpr::Literal(4));
+    let bounded_queue = types.bounded_queue(int, cap);
+    let alias = types.intern(Type::Alias(DefId(701), bounded_queue));
+    assert!(types.is_bounded_buffer(alias));
+    let ref_view = types.reference(SemanticMutability::Immutable, bounded_queue);
+    assert!(types.is_bounded_buffer(ref_view));
+    let marked = types.reference(SemanticMutability::Immutable, bounded_queue);
+    let alias_through_marker = types.intern(Type::Alias(DefId(702), marked));
+    assert!(types.is_bounded_buffer(alias_through_marker));
+}
+
+#[test]
+fn unbounded_and_scalar_types_are_not_bounded_buffers() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Numerus);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let dim4 = types.intern_index(IndexExpr::Literal(4));
+    let array = types.array(int);
+    let queue = types.queue(int);
+    let stack = types.stack(int);
+    let textus = types.primitive(Primitive::Textus);
+    let vector = types.vector_with_width(f32_ty, dim4);
+    let map = types.map(int, int);
+    assert!(!types.is_bounded_buffer(array));
+    assert!(!types.is_bounded_buffer(queue));
+    assert!(!types.is_bounded_buffer(stack));
+    assert!(!types.is_bounded_buffer(textus));
+    assert!(!types.is_bounded_buffer(int));
+    assert!(!types.is_bounded_buffer(vector));
+    assert!(!types.is_bounded_buffer(map));
+}

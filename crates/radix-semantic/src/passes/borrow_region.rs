@@ -1102,6 +1102,29 @@ impl HirVisitor for EventCollector<'_> {
             self.visit_separate_component(component, node);
             return;
         }
+        // A source loop re-enters its header every iteration to fetch the
+        // next element from each source, so a borrower named in a source
+        // stays live across the whole body: anchor a use of each source's
+        // root at the loop header (the loop expression's first graph node).
+        // Without it, a write to the borrowed source inside the body sees no
+        // later use and passes even though the iteration still reads through
+        // the view. The header is the first node carrying the loop's HIR id.
+        let header_uses: Vec<DefId> = match &expression.kind {
+            HirExpressionKind::Itera { iter, .. } => root_def_id(iter).into_iter().collect(),
+            HirExpressionKind::IteraLockstep { sources, .. }
+            | HirExpressionKind::IteraRange {
+                ranges: sources, ..
+            } => sources
+                .iter()
+                .filter_map(|source| root_def_id(source))
+                .collect(),
+            _ => Vec::new(),
+        };
+        if let Some(header) = self.cfg.node_for_hir_id(expression.id) {
+            for def_id in header_uses {
+                self.uses.entry(def_id).or_default().push(header);
+            }
+        }
         if let HirExpressionKind::Path(def_id) = &expression.kind
             && let Some(node) = node
         {

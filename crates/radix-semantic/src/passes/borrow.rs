@@ -3163,7 +3163,15 @@ impl<'a> BorrowChecker<'a> {
             }
             HirExpressionKind::Path(def_id) => {
                 self.check_expr(rhs);
-                self.unmarked_own_binds.insert(*def_id, rhs.span);
+                if self.live_borrow_blocks_move(*def_id) {
+                    self.error(
+                        SemanticErrorKind::CannotMoveOut,
+                        ISSUE_CANNOT_MOVE_WHILE_BORROWED,
+                        rhs.span,
+                    );
+                } else {
+                    self.unmarked_own_binds.insert(*def_id, rhs.span);
+                }
             }
             _ => self.check_expr(rhs),
         }
@@ -3562,13 +3570,13 @@ impl<'a> BorrowChecker<'a> {
         if let Some(usage) = self.param_usage.get_mut(&def_id) {
             usage.facts.record(ParamUsageFacts::MOVED);
         }
-        let (_, region_any_live) = self.region_liveness(def_id);
+        let blocked = self.live_borrow_blocks_move(def_id);
         let state = self.states.entry(def_id).or_default();
         if state.moved {
             self.error(SemanticErrorKind::UseAfterMove, ISSUE_USE_AFTER_MOVE, span);
             return;
         }
-        if state.any_mutable() || state.any_shared() || region_any_live {
+        if blocked {
             self.error(
                 SemanticErrorKind::CannotMoveOut,
                 ISSUE_CANNOT_MOVE_WHILE_BORROWED,
@@ -3790,6 +3798,20 @@ impl<'a> BorrowChecker<'a> {
             }
         }
         (mutable_live, any_live)
+    }
+
+    /// Whether any outstanding borrow on `def_id` blocks a whole-value
+    /// transfer: a live region-routed borrow, or a scope-retained shared or
+    /// exclusive borrow (whole-root or field). The transfer paths —
+    /// `move_use`, the unmarked own-bind destination and the `own`-argument
+    /// tentative transfer — share this predicate so they cannot disagree on
+    /// what blocks a move.
+    pub(super) fn live_borrow_blocks_move(&self, def_id: DefId) -> bool {
+        self.region_liveness(def_id).1
+            || self
+                .states
+                .get(&def_id)
+                .is_some_and(|s| s.any_mutable() || s.any_shared())
     }
 
     /// Query the first region matching both borrower and source. Any missing

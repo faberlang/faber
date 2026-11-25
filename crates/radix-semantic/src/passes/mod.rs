@@ -515,3 +515,7 @@ mod k8_thread_invariant_test;
 #[cfg(test)]
 #[path = "borrow_own_arg_test.rs"]
 mod borrow_own_arg_test;
+
+#[cfg(test)]
+#[path = "borrow_ref_bounded_view_test.rs"]
+mod borrow_ref_bounded_view_test;

@@ -1009,6 +1009,28 @@ impl TypeTable {
         }
     }
 
+    /// Whether `ty` is a fixed-capacity buffer or collection: a bounded list
+    /// or length-range list, a bounded byte buffer, a bounded
+    /// `textus`/`ascii` buffer, or a bounded `queue`/`stack`. Aliases and one
+    /// access marker peel ([`Self::peel_access_marker`]), so a `ref`-marked
+    /// bounded buffer is still one. Unbounded collections, scalars,
+    /// register-class `vector`/`matrix` values and maps are not.
+    #[must_use]
+    pub fn is_bounded_buffer(&self, ty: TypeId) -> bool {
+        let (_, carrier) = self.peel_access_marker(ty);
+        match self.get(carrier) {
+            Type::Alias(_, inner) => self.is_bounded_buffer(*inner),
+            Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::BoundedOcteti { .. }
+            | Type::BoundedTextus { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedQueue { .. }
+            | Type::BoundedStack { .. } => true,
+            _ => false,
+        }
+    }
+
     /// [`Self::is_aliasing_container`] peeled through `T ∪ nihil`: an
     /// unmarked bind of an optional container aliases the container place
     /// through the option.
