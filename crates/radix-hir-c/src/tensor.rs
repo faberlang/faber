@@ -96,8 +96,9 @@ impl Emitter<'_> {
     /// A `None` result leaves ordinary non-tensor conversions to the general dispatcher.
     /// Every tensor-related pair either selects a concrete route or returns its own named
     /// refusal; matrix targets remain dispatched by `matrix_conversion` before this router.
-    /// A byte-list source (unbounded or bounded octeti) is decoded, never copied element by
-    /// element, so it takes its own arm before the general list copy.
+    /// Tensor-to-vector checks the live rank and extent before copying its lanes. A byte-list
+    /// source (unbounded or bounded octeti) is decoded, never copied element by element, so it
+    /// takes its own arm before the general list copy.
     pub(crate) fn tensor_conversion(
         &mut self,
         source: &HirExpression,
@@ -132,6 +133,9 @@ impl Emitter<'_> {
             (Some(Ty::Tensor(_)), Some(Ty::List(list_element)), _) => {
                 self.tensor_to_list(source, list_element).map(Some)
             }
+            (Some(Ty::Tensor(source_element)), Some(Ty::Vector(target_element, width)), _) => self
+                .tensor_to_vector(source, source_element, target_element, width)
+                .map(Some),
             (Some(Ty::Vector(source_element, width)), Some(Ty::Tensor(target_element)), _) => self
                 .vector_to_tensor(source, target, source_element, width, target_element)
                 .map(Some),
@@ -265,11 +269,6 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(target_elem)).with_effect(effect))
     }
 
-    /// Render a tensor as the runner's display text. Rank one shows the flat
-    /// list the runner prints, for every non-boolean family and whatever shape
-    /// spelling, including run-time extents. Rank two and above keep the
-    /// statically shaped floating nested display; other static-rank cells and
-    /// run-time-shaped ranks above one stay named refusals.
     /// Copy a fixed vector's lanes into a rank-one tensor of the same element family.
     /// The crossing is exact: the semantic bridge admits equal elements and equal static
     /// extents only, and this route rechecks both facts against the target shape.
@@ -312,6 +311,44 @@ impl Emitter<'_> {
             vector.text
         );
         Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(target_element)).with_effect(effect))
+    }
+
+    /// Copy a rank-one tensor's cells into a fixed vector after checking its live extent.
+    fn tensor_to_vector(
+        &mut self,
+        source: &HirExpression,
+        source_element: TensorElem,
+        target_element: TensorElem,
+        width: u8,
+    ) -> Result<Operand, CodegenError> {
+        if source_element != target_element {
+            return Err(not_yet(
+                "tensor-to-vector conversion with element conversion",
+            ));
+        }
+        if source_element == TensorElem::Bool {
+            return Err(not_yet("boolean tensor-to-vector conversion"));
+        }
+        let mut tensor = self.expr(source)?;
+        if tensor.value != Value::Tensor(source_element) {
+            return Err(unsupported("tensor-to-vector source carrier mismatch"));
+        }
+        let effect = tensor.effect;
+        let prelude = self.bind(&mut tensor)?;
+        self.support.need(Helper::Tensor(source_element.family()));
+        self.need_class(Ty::Tensor(source_element));
+        let payload = self.text_literal("tensor to vector conversion failed")?;
+        let route = self.fault_route(&payload);
+        let carrier = crate::vector::carrier_name(target_element, width);
+        let checked = format!(
+            "(__extension__ ({{ if (({tensor}).storage == NULL || ({tensor}).storage->rank != 1 || ({tensor}).storage->shape[0] != INT64_C({width})) {{ {route} }} {carrier} result; memcpy(result.lanes, ({tensor}).storage->data, sizeof result.lanes); result; }}))",
+            tensor = tensor.text
+        );
+        Ok(Operand::new(
+            wrap(&prelude, &checked),
+            Value::Vector(target_element, width),
+        )
+        .with_effect(effect))
     }
 
     /// Allocate a list of the tensor's element class from its data and length.
