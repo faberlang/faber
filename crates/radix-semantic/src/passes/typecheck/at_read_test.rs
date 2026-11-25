@@ -105,3 +105,15 @@ fn tensor_slice_proven_windows_need_no_handler() {
         ));
     }
 }
+
+#[test]
+fn list_drop_and_take_last_require_a_handler_outside_main() {
+    crate::test_support::assert_rejects_with_issue_la(
+        "functio f(lista<numerus> xs, numerus n) → lista<numerus> { redde xs.omissa(n) }\n",
+        "failable_call_requires_handler",
+    );
+    crate::test_support::assert_rejects_with_issue_la(
+        "functio f(lista<numerus> xs, numerus n) → lista<numerus> { redde xs.ultima(n) }\n",
+        "failable_call_requires_handler",
+    );
+}
