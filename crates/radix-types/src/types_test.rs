@@ -1569,6 +1569,51 @@ fn gpd2_func_sig_equals_includes_sort_and_default() {
     );
 }
 
+/// A `Float` constraint admits only float arguments, so it is a different
+/// declaration identity from both `Any` and an explicit `OneOf` list.
+#[test]
+fn float_type_param_constraint_equals_only_itself() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let sig_of = |constraint: TypeParamConstraint| FuncSig {
+        type_params: vec![GenericParamDescriptor {
+            name: radix_lexer::Symbol(42),
+            sort: GenericParamSort::Typus,
+            constraint,
+            default: None,
+        }],
+        params: vec![ParamType {
+            ty: number,
+            mode: SemanticParamMode::Owned,
+            optional: false,
+            sponte: false,
+        }],
+        ret: vacuum,
+        err: None,
+        is_async: false,
+        is_generator: false,
+    };
+
+    let float_id = types.function(sig_of(TypeParamConstraint::Float));
+    let other_float_id = types.function(sig_of(TypeParamConstraint::Float));
+    let any_id = types.function(sig_of(TypeParamConstraint::Any));
+    let one_of_id = types.function(sig_of(TypeParamConstraint::OneOf(vec![number])));
+
+    assert!(
+        types.equals(float_id, other_float_id),
+        "two Float constraints are the same declaration identity"
+    );
+    assert!(
+        !types.equals(float_id, any_id),
+        "Float must not be equal to Any"
+    );
+    assert!(
+        !types.equals(float_id, one_of_id),
+        "Float must not be equal to a OneOf list"
+    );
+}
+
 // --- F-005: Index u64::MAX clamp ---
 
 #[test]

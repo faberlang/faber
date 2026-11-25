@@ -917,6 +917,8 @@ pub enum InterfaceTypeParamConstraint {
     /// Allowed type alternatives in stored order. Empty is preserved as an empty alternative set,
     /// not converted to `Any`; this transport does not check satisfiability.
     OneOf(Vec<InterfaceTypeSnapshot>),
+    /// A float type argument.
+    Float,
 }
 
 /// Parameter type and passing mode for a callable snapshot.
@@ -2247,6 +2249,7 @@ fn import_type_param_constraint(
             .map(|option| import_interface_type_inner(option, types, interner, resolver))
             .collect::<FileInterfaceResult<Vec<_>>>()
             .map(TypeParamConstraint::OneOf),
+        InterfaceTypeParamConstraint::Float => Ok(TypeParamConstraint::Float),
     }
 }
 
@@ -2267,6 +2270,7 @@ fn snapshot_type_param_constraint(
             })
             .collect::<FileInterfaceResult<Vec<_>>>()
             .map(InterfaceTypeParamConstraint::OneOf),
+        TypeParamConstraint::Float => Ok(InterfaceTypeParamConstraint::Float),
         // Without a portable contract-bound shape, rejection is safer than an unbounded export.
         TypeParamConstraint::Implet(_) => Err(FileInterfaceError::NominalTypeUnsupported {
             kind: InterfaceNominalKind::Interface,

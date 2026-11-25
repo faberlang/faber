@@ -649,6 +649,9 @@ pub enum HirTypeParamConstraint {
     /// Contract bounds written `T implet C<…> ∩ D<…>`: a type argument must
     /// implement every listed contract.
     Implet(Vec<ContractRef>),
+
+    /// Float parameters written `F fractus`: a type argument must be a float type.
+    Float,
 }
 
 impl HirTypeParam {
@@ -680,6 +683,7 @@ impl HirTypeParam {
                 HirTypeParamConstraint::Implet(bounds) => {
                     TypeParamConstraint::Implet(bounds.clone())
                 }
+                HirTypeParamConstraint::Float => TypeParamConstraint::Float,
             },
             default: self.default.clone(),
         }

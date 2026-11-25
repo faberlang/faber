@@ -25,7 +25,7 @@
 //! Annotation, type, expression, and block rendering live in `crate::annotation`, `crate::types`,
 //! `crate::expr`, and `crate::stmt`, respectively; `crate::module` owns the final output boundary.
 
-use crate::surface::KeywordSurface;
+use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
@@ -36,7 +36,7 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Symbol, TokenKind};
 use radix_syntax::{CallablePosture, GenericParamKind};
-use radix_types::{ContractRef, SemanticGenericParamDefault, TypeId};
+use radix_types::{ContractRef, Primitive, SemanticGenericParamDefault, TypeId};
 
 impl super::FaberCodegen<'_> {
     /// Append one item with its annotations, leaving a terminating newline.
@@ -1262,8 +1262,9 @@ impl super::FaberCodegen<'_> {
 
     /// Append a declaration's generic parameter list, or nothing for an empty list.
     ///
-    /// Parameters and `implet` intersection bounds retain their stored order. Only `Implet`
-    /// constraints are printed inline; other constraint metadata does not create a clause.
+    /// Parameters and `implet` intersection bounds retain their stored order. A `Float`
+    /// constraint prints the type surface's float spelling before the name; other constraint
+    /// metadata does not create a clause.
     /// Missing defaults omit `=`, while type defaults use canonical, not site-aware, rendering.
     /// Magnitude parameters print their `magnitudo` head but no inline constraint; their defaults
     /// print numeric values. Type-parameter `Implet` bounds must be nonempty to form a useful
@@ -1286,6 +1287,12 @@ impl super::FaberCodegen<'_> {
             }
             match param.kind {
                 GenericParamKind::Typus => {
+                    if param.constraint == HirTypeParamConstraint::Float {
+                        writer.write(
+                            surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus)),
+                        );
+                        writer.write(" ");
+                    }
                     writer.write(&self.symbol_to_string(param.name));
                     if let HirTypeParamConstraint::Implet(bounds) = &param.constraint {
                         writer.write(" ");

@@ -984,7 +984,7 @@ impl Lowerer<'_> {
             }
 
             let mut allowed = match &type_params[param_index].constraint {
-                HirTypeParamConstraint::Any => Vec::new(),
+                HirTypeParamConstraint::Any | HirTypeParamConstraint::Float => Vec::new(),
                 HirTypeParamConstraint::OneOf(existing) => existing.clone(),
                 // A closed type list and a contract bound use distinct constraint
                 // variants; reject the combination rather than overwrite the bound.

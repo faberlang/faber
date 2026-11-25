@@ -71,6 +71,31 @@ fn file_interface_identity_rejects_empty_provider_and_module_path() {
     }
 }
 
+/// A float generic constraint has no references to validate, but the wire
+/// round trip must preserve the variant rather than flattening it to `Any`.
+#[test]
+fn round_trip_preserves_float_generic_constraint() {
+    let mut artifact = stub_artifact();
+    stub_function(&mut artifact).type_params = vec![radix_hir::HirTypeParam {
+        def_id: DefId(USER_DEF_ID_BASE + 1),
+        kind: radix_syntax::GenericParamKind::Typus,
+        name: Symbol(1),
+        span: Span::default(),
+        constraint: radix_hir::HirTypeParamConstraint::Float,
+        default: None,
+    }];
+
+    let bytes = encode(&artifact).expect("encode float generic constraint");
+    let decoded = decode(&bytes).expect("decode float generic constraint");
+    let HirItemKind::Function(func) = &decoded.hir.items[0].kind else {
+        panic!("stub artifact item must be a function");
+    };
+    assert_eq!(
+        func.type_params[0].constraint,
+        radix_hir::HirTypeParamConstraint::Float
+    );
+}
+
 #[test]
 fn decode_accepts_intervallum_child_hir_ids() {
     let mut artifact = stub_artifact();

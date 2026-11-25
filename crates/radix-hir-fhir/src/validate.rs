@@ -1892,6 +1892,7 @@ pub(crate) fn validate_referential_integrity(
                     }
                 }
             }
+            radix_hir::HirTypeParamConstraint::Float => {}
         }
         validate_type_param_default(tp.default.as_ref(), checks)
     }
@@ -1919,6 +1920,7 @@ pub(crate) fn validate_referential_integrity(
                     }
                 }
             }
+            radix_types::TypeParamConstraint::Float => {}
         }
         Ok(())
     }

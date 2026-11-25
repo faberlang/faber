@@ -755,6 +755,46 @@ fn callable_import_resolves_nominal_type_param_constraint() {
     );
 }
 
+/// A float constraint carries no type references, but it must still survive
+/// snapshot and import; a lost constraint would export an unbounded parameter.
+#[test]
+fn callable_float_type_param_constraint_round_trips() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let resolver = Resolver::new();
+    let text = types.primitive(Primitive::Textus);
+    let t = interner.intern("F");
+    let sig = FuncSig {
+        type_params: vec![GenericParamDescriptor {
+            name: t,
+            sort: GenericParamSort::Typus,
+            constraint: crate::TypeParamConstraint::Float,
+            default: None,
+        }],
+        params: Vec::new(),
+        ret: text,
+        err: None,
+        is_async: false,
+        is_generator: false,
+    };
+
+    let callable = snapshot_interface_callable_with_resolver(&sig, &types, &interner, &resolver)
+        .expect("a float constraint must be representable");
+    assert_eq!(
+        callable.type_params[0].constraint,
+        InterfaceTypeParamConstraint::Float
+    );
+
+    let imported =
+        import_interface_callable_with_resolver(&callable, &mut types, &mut interner, &resolver)
+            .expect("a float constraint must import");
+
+    assert_eq!(
+        imported.type_params[0].constraint,
+        crate::TypeParamConstraint::Float
+    );
+}
+
 #[test]
 fn file_interface_extracts_and_reimports_class_with_channel_field() {
     use std::collections::BTreeMap;

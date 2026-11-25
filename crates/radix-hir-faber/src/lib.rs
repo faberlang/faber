@@ -70,6 +70,9 @@ mod fac_omnia_emit_test;
 #[cfg(test)]
 mod comma_law_test;
 
+#[cfg(test)]
+mod float_constraint_emit_test;
+
 // Test-only fixtures stay out of ordinary library builds so their support code
 // does not introduce unused or dead-code lint failures.
 #[cfg(test)]
