@@ -2244,20 +2244,27 @@ impl FunctionLower<'_, '_> {
             let computed = match function {
                 MirMathFunction::Abs => self.builder.ins().fabs(number),
                 MirMathFunction::Sqrt => self.builder.ins().sqrt(number),
+                // The direct libm imports drop the arena argument a host
+                // runtime call takes; the kernel imports the same names.
+                MirMathFunction::Exp => self.call_libm_unary("exp", number)?,
+                MirMathFunction::Ln => self.call_libm_unary("log", number)?,
+                MirMathFunction::Log10 => self.call_libm_unary("log10", number)?,
+                MirMathFunction::Sin => self.call_libm_unary("sin", number)?,
+                MirMathFunction::Cos => self.call_libm_unary("cos", number)?,
+                MirMathFunction::Tan => self.call_libm_unary("tan", number)?,
+                MirMathFunction::Cbrt => self.call_libm_unary("cbrt", number)?,
+                MirMathFunction::Asin => self.call_libm_unary("asin", number)?,
+                MirMathFunction::Acos => self.call_libm_unary("acos", number)?,
+                MirMathFunction::Atan => self.call_libm_unary("atan", number)?,
+                MirMathFunction::Sinh => self.call_libm_unary("sinh", number)?,
+                MirMathFunction::Cosh => self.call_libm_unary("cosh", number)?,
+                MirMathFunction::Tanh => self.call_libm_unary("tanh", number)?,
+                // asinh, acosh and atanh stay on the runtime: std computes
+                // them with Rust formulas, so a libm switch would change
+                // program results. exp2, log2, expm1 and log1p keep their
+                // runtime codes too.
                 other => {
                     let code = match other {
-                        MirMathFunction::Exp => 0,
-                        MirMathFunction::Ln => 1,
-                        MirMathFunction::Log10 => 2,
-                        MirMathFunction::Sin => 3,
-                        MirMathFunction::Cos => 4,
-                        MirMathFunction::Cbrt => 6,
-                        MirMathFunction::Asin => 7,
-                        MirMathFunction::Acos => 8,
-                        MirMathFunction::Atan => 9,
-                        MirMathFunction::Sinh => 10,
-                        MirMathFunction::Cosh => 11,
-                        MirMathFunction::Tanh => 12,
                         MirMathFunction::Asinh => 13,
                         MirMathFunction::Acosh => 14,
                         MirMathFunction::Atanh => 15,

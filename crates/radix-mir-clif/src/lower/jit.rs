@@ -255,7 +255,7 @@ pub(crate) fn jit_libcall_symbols() -> Vec<(&'static str, *const u8)> {
         fn fma(a: f64, b: f64, c: f64) -> f64;
         fn fmaf(a: f32, b: f32, c: f32) -> f32;
     }
-    vec![
+    let mut symbols = vec![
         ("memcpy", memcpy as *const u8),
         ("memmove", memmove as *const u8),
         ("memset", memset as *const u8),
@@ -270,7 +270,12 @@ pub(crate) fn jit_libcall_symbols() -> Vec<(&'static str, *const u8)> {
         ("nearbyintf", nearbyintf as *const u8),
         ("fma", fma as *const u8),
         ("fmaf", fmaf as *const u8),
-    ]
+    ];
+    // The kernel body's libm imports are the same plain C functions; sharing
+    // this extern block gives host program lowering the addresses and lets the
+    // import-name check accept the names host bodies declare.
+    symbols.extend(crate::kernel::libm_symbols());
+    symbols
 }
 
 /// Compile prepared MIR into a finalized image for the running host, without invoking its entry.

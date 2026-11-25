@@ -316,6 +316,43 @@ impl FunctionLower<'_, '_> {
         Ok(self.builder.inst_results(call).first().copied())
     }
 
+    /// Call a plain libm unary `f64 -> f64` function by its C name. Unlike
+    /// host runtime calls it takes no arena argument; the kernel lowering
+    /// imports the same names, and `jit_libcall_symbols` vouches for their
+    /// addresses (AOT links them through libm).
+    pub(super) fn call_libm_unary(&mut self, name: &'static str, arg: Value) -> Lowered<Value> {
+        let reference = self.libm_unary_ref(name)?;
+        let call = self.builder.ins().call(reference, &[arg]);
+        self.builder
+            .inst_results(call)
+            .first()
+            .copied()
+            .ok_or_else(|| Decline::new("libm result"))
+    }
+
+    /// Declare and cache an imported unary `f64 -> f64` function under its
+    /// plain libm name; host runtime declarations prepend the arena, this
+    /// does not.
+    pub(super) fn libm_unary_ref(&mut self, name: &'static str) -> Lowered<FuncRef> {
+        if let Some(found) = self.refs.get(name) {
+            return Ok(*found);
+        }
+        let mut signature = self.state.module.make_signature();
+        signature.params.push(AbiParam::new(types::F64));
+        signature.returns.push(AbiParam::new(types::F64));
+        let id = self
+            .state
+            .module
+            .declare_function(name, Linkage::Import, &signature)
+            .map_err(cranelift_error)?;
+        let reference = self
+            .state
+            .module
+            .declare_func_in_func(id, self.builder.func);
+        self.refs.insert(name, reference);
+        Ok(reference)
+    }
+
     /// Identify base storage independently of projections.
     pub(super) fn base_slot(place: &MirPlace) -> Slot {
         match place.base {

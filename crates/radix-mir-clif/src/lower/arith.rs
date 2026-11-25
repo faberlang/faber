@@ -881,10 +881,14 @@ impl FunctionLower<'_, '_> {
             let invalid = self.builder.ins().bxor(positive, one);
             self.trap_if(invalid, trap_text::LOG_REQUIRES_POSITIVE_INPUT)?;
         }
-        let code = self.builder.ins().iconst(types::I32, i64::from(logarithm));
-        let result = self
-            .call_runtime(&abi::MATH_F64, &[code, number])?
-            .ok_or_else(|| Decline::new("math result"))?;
+        // exp and log are the same libm calls the runtime's MATH_F64 arms
+        // make, so the direct imports keep the results bit-identical while
+        // dropping the arena argument.
+        let result = if logarithm {
+            self.call_libm_unary("log", number)?
+        } else {
+            self.call_libm_unary("exp", number)?
+        };
         let magnitude = self.builder.ins().fabs(result);
         let infinity = self.builder.ins().f64const(f64::INFINITY);
         let finite = self

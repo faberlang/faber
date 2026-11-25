@@ -33,7 +33,7 @@ use radix_mir::{MirFunctionId, MirLocalId, ValidatedMir};
 use radix_types::TypeTable;
 
 pub use abi::ChunkEntry;
-pub(crate) use lower::{define_error, descriptor_flags, host_isa};
+pub(crate) use lower::{define_error, descriptor_flags, host_isa, libm_symbols};
 
 /// Byte codec of one scalar tensor cell or inline scalar parameter, mirroring
 /// the CPU device's `ElementKind` scalar members. Register-vector lanes use

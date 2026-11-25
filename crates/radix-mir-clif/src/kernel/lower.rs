@@ -224,7 +224,7 @@ fn declare_grouped(
 }
 
 /// Addresses of the libm functions a kernel body imports.
-fn libm_symbols() -> Vec<(&'static str, *const u8)> {
+pub(crate) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
     unsafe extern "C" {
         fn exp(value: f64) -> f64;
         fn log(value: f64) -> f64;
