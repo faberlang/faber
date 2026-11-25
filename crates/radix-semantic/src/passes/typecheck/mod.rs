@@ -209,6 +209,9 @@ pub mod format;
 pub mod generic;
 /// Recursive eligibility checks for map keys and set elements.
 pub mod hashable;
+#[cfg(test)]
+#[path = "index_containment_test.rs"]
+mod index_containment_test;
 /// Integration of shape constraints with checker-local index inference.
 pub mod index_infer;
 /// Bounded-to-unbounded integer widening at expression and store boundaries.

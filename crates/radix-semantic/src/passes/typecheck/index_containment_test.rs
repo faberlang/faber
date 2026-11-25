@@ -1,0 +1,207 @@
+//! One containment reader for literal, window and ranged-cell index evidence
+//! (`index_containment`), and the failable `accipe` rule it feeds: a read whose
+//! index provably stays inside the receiver needs no error sink, an authored
+//! `⊥` handler on a declared-cell proof stays typed and its default is
+//! recorded dead, and every symbolic or contradicted case keeps the ordinary
+//! runtime contract.
+//!
+//! Fixtures use Latin spellings (bare source, no en lex pack). Assertions name
+//! diagnostic identity only: issue slugs, argument pairs, and the dead-default
+//! record. No rendered message text is matched.
+
+use super::test_support;
+use radix_diagnostics::DiagnosticArg;
+
+const UNPROVEN: &str = "unproven_kernel_index";
+const OUT_OF_BOUNDS: &str = "index_provably_out_of_bounds";
+const REQUIRES_HANDLER: &str = "failable_call_requires_handler";
+const DEFAULT_ON_INFALLIBLE: &str = "call_default_on_infallible_call";
+
+/// A function over a `[8]` tensor whose body reads `tabula.accipe([ordo])`.
+fn get_fn(cell: &str) -> String {
+    format!(
+        "functio lege(tensor<f32, [8]> tabula, {cell} ordo) → fractus {{\n    redde tabula.accipe([ordo])\n}}\n"
+    )
+}
+
+/// The same read with an authored `⊥` default at the spot.
+fn get_default_fn(cell: &str) -> String {
+    format!(
+        "functio lege(tensor<f32, [8]> tabula, {cell} ordo) → fractus {{\n    redde tabula.accipe([ordo]) ⊥ 0.0\n}}\n"
+    )
+}
+
+fn unproven_count(source: &str) -> usize {
+    let analysis = test_support::analyze_source_la(source);
+    analysis
+        .diagnostics
+        .iter()
+        .filter(|diag| diag.issue() == Some(UNPROVEN))
+        .count()
+}
+
+// --- a contained ranged cell proves its read -------------------------------
+
+#[test]
+fn a_contained_ranged_cell_get_needs_no_handler() {
+    let _ = test_support::analyze_ok_la(&get_fn("exactus<i32, 0 ‥ 8>"));
+}
+
+#[test]
+fn an_authored_handler_on_a_contained_ranged_get_stays_legal() {
+    let result = test_support::analyze_source_la(&get_default_fn("exactus<i32, 0 ‥ 8>"));
+    assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
+    // The declared-cell proof makes the whole failable body proven, so the
+    // authored default is unreachable: recorded, never diagnosed.
+    assert_eq!(result.dead_call_defaults.len(), 1);
+}
+
+#[test]
+fn a_literal_in_range_get_with_a_handler_is_still_infallible() {
+    let source = "functio lege(tensor<f32, [8]> tabula) → fractus {\n    redde tabula.accipe([3]) ⊥ 0.0\n}\n";
+    test_support::assert_rejects_with_issue_la(source, DEFAULT_ON_INFALLIBLE);
+}
+
+#[test]
+fn a_literal_out_of_range_get_is_still_reported_with_its_arguments() {
+    let source =
+        "functio lege(tensor<f32, [8]> tabula) → fractus {\n    redde tabula.accipe([8])\n}\n";
+    test_support::assert_rejects_with_args_la(
+        source,
+        &[
+            DiagnosticArg::new("issue", OUT_OF_BOUNDS),
+            DiagnosticArg::new("index", "8"),
+            DiagnosticArg::new("bound", "8"),
+            DiagnosticArg::new("axis", "0"),
+        ],
+    );
+}
+
+// --- symbolic and contradicted cells keep the runtime contract --------------
+
+#[test]
+fn a_wider_ranged_cell_get_still_needs_a_handler() {
+    test_support::assert_rejects_with_issue_la(&get_fn("exactus<i32, 0 ‥ 16>"), REQUIRES_HANDLER);
+}
+
+#[test]
+fn a_witness_cell_on_another_axis_get_needs_a_handler() {
+    let source = "functio lege<magnitudo B, magnitudo A>(tensor<f32, [A, 16]> tabula, exactus<i32, 0 ‥ B> ordo) → fractus {\n    redde tabula.accipe([[1, ordo]])\n}\n";
+    test_support::assert_rejects_with_issue_la(source, REQUIRES_HANDLER);
+}
+
+#[test]
+fn a_kernel_binder_on_its_own_axis_stays_proven() {
+    // Kernels refuse ranged cells by name (`nucleum_ranged_policy_not_built`),
+    // so the kernel-side witness cases ride the axis-ended range binder; the
+    // cell form itself is proven in flow_range_index_test, which stays
+    // unchanged.
+    let source = r"
+@ nucleum
+functio k<magnitudo A>(tensor<f32, [A, 16]> src) → vacuum {
+    itera ab 0‥A sit i {
+        sit f32 v ← src[[i, 0]]
+    }
+}
+";
+    let analysis = test_support::analyze_source_la(source);
+    assert!(
+        analysis.diagnostics.iter().all(|diag| !diag.is_error()),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(unproven_count(source), 0);
+}
+
+#[test]
+fn a_kernel_binder_on_another_axis_warns() {
+    let source = r"
+@ nucleum
+functio k<magnitudo B, magnitudo A>(tensor<f32, [A, 16]> src) → vacuum {
+    itera ab 0‥B sit i {
+        sit f32 v ← src[[i, 0]]
+    }
+}
+";
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
+fn an_affine_binder_high_end_warns_in_a_kernel() {
+    let source = r"
+@ nucleum
+functio k<magnitudo A>(tensor<f32, [A, 16]> src) → vacuum {
+    itera ab 0‥A - 1 sit i {
+        sit f32 v ← src[[i, 0]]
+    }
+}
+";
+    assert_eq!(unproven_count(source), 1);
+}
+
+// --- literal windows and coordinates are unchanged --------------------------
+
+#[test]
+fn a_window_beyond_the_extent_is_still_reported_with_its_arguments() {
+    let source =
+        "functio lege(tensor<f32, [4]> tabula) → vacuum {\n    sit _ fenestra ← tabula[2‥5]\n}\n";
+    test_support::assert_rejects_with_args_la(
+        source,
+        &[
+            DiagnosticArg::new("issue", OUT_OF_BOUNDS),
+            DiagnosticArg::new("index", "[2, 4]"),
+            DiagnosticArg::new("bound", "4"),
+            DiagnosticArg::new("axis", "0"),
+        ],
+    );
+}
+
+#[test]
+fn mixed_literal_and_ranged_cell_index_reports_literal_oob() {
+    let source = "functio lege(tensor<f32, [8, 8]> tabula, exactus<numerus, 0 ‥ 8> ordo) → fractus {\n    redde tabula[[ordo, 9]]\n}\n";
+    test_support::assert_rejects_with_args_la(
+        source,
+        &[
+            DiagnosticArg::new("issue", OUT_OF_BOUNDS),
+            DiagnosticArg::new("index", "9"),
+            DiagnosticArg::new("bound", "8"),
+            DiagnosticArg::new("axis", "1"),
+        ],
+    );
+}
+
+#[test]
+fn negative_lo_symbolic_range_is_not_contained_and_warns_in_kernel() {
+    use super::flow_range::{AxisIdentity, BoundKey, Endpoint, IntRange};
+    use super::tensor_index::{Containment, ContainmentSource, declared_range_containment};
+    use radix_lexer::Symbol;
+
+    let axis = AxisIdentity::Param(Symbol(42));
+    let range = IntRange {
+        lo: Some(Endpoint::new(BoundKey::Const(-1), false)),
+        hi: Some(Endpoint::new(BoundKey::Axis(axis.clone()), true)),
+    };
+    assert_eq!(
+        declared_range_containment(&range, &BoundKey::Axis(axis)),
+        Containment::NotContained {
+            lo: -1,
+            hi: None,
+            extent: None,
+            source: ContainmentSource::DeclaredCell,
+        }
+    );
+
+    let source = r"
+@ nucleum
+functio k<magnitudo A>(tensor<f32, [A]> src, exactus<i32, -1 ‥ A> idx) → vacuum {
+    sit f32 v ← src[[idx]]
+}
+";
+    assert_eq!(unproven_count(source), 1);
+}
+
+#[test]
+fn witness_cell_on_its_own_axis_proves_host_index_infallibly() {
+    let source = "functio lege<magnitudo A>(tensor<f32, [A, 16]> tabula, exactus<numerus, 0 ‥ A> ordo) → fractus {\n    redde tabula[[ordo, 0]]\n}\n";
+    let _ = test_support::analyze_ok_la(source);
+}

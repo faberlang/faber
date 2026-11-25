@@ -1,0 +1,37 @@
++++ toml
+term = "trapping<W, lo ‥ hi>"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "additive_expr", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "array_literal", "conversio_expr", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "A ranged cell whose range fits the tensor axis proves the read: indexing and get need no error handler."
+syntax = "let trapping<i32, 0 ‥ 8> row ← 3 — tensor[row] and tensor.get([row]) need no handler"
+related = ["trapping<W, lo ‥ hi>", "get", "⊥"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# trapping<W, lo ‥ hi> — a contained range proves its index
+# =============================================================================
+# A cell whose declared range lies inside the axis extent cannot name a slot
+# outside the tensor, so the read is proven at compile time: bracket indexing
+# and get through the cell need no `⊥` handler, and a handler written anyway
+# stays legal. `row` holds 0‥7 over the `[8]` axis, so `data[row]` cannot miss.
+
+fn read(tensor<f32, [8]> t, trapping<i32, 0 ‥ 8> row) → f32 {
+    return t.get([row])
+}
+
+main {
+    let list<f32, size 8> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    let tensor<f32, [8]> data ← values ↦ tensor<f32, [8]>
+    let trapping<i32, 0 ‥ 8> row ← 3
+    print data[row]
+    print data.get([row])
+    print read(data, row)
+}
+
++++ text stdout
+4.0
+4.0
+4.0

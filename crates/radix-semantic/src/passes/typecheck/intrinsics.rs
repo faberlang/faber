@@ -920,7 +920,7 @@ fn check_registered_intrinsic(
                 // reach an active handler rather than become a static index error.
                 if !matches!(
                     super::tensor_index::classify_static_tensor_slice(checker, receiver_ty, args),
-                    super::tensor_index::StaticIndexRange::InRange
+                    super::tensor_index::StaticIndexRange::InRange { .. }
                 ) || checker.has_local_error_sink()
                 {
                     let err = checker.text_type();
@@ -951,7 +951,38 @@ fn check_registered_intrinsic(
                         (index, range)
                     });
                 match range {
-                    Some((_, super::tensor_index::StaticIndexRange::InRange)) => {}
+                    Some((
+                        _,
+                        super::tensor_index::StaticIndexRange::InRange {
+                            evidence: super::tensor_index::InRangeEvidence::Literal,
+                        },
+                    )) => {}
+                    Some((
+                        _,
+                        super::tensor_index::StaticIndexRange::InRange {
+                            evidence: super::tensor_index::InRangeEvidence::DeclaredCell,
+                        },
+                    )) => {
+                        // The declared cell proves the read, but an explicitly
+                        // written local handler must still receive its error
+                        // type: like the list/text rule, the proven call is
+                        // counted and rejected so the sink stays typed and the
+                        // default is recorded as dead. Without a sink nothing
+                        // is needed.
+                        if checker.has_local_error_sink() {
+                            checker.proven_failable_calls += 1;
+                            let err = checker.text_type();
+                            let sig = FuncSig {
+                                type_params: Vec::new(),
+                                params: Vec::new(),
+                                ret: value_ty,
+                                err: Some(err),
+                                is_async: false,
+                                is_generator: false,
+                            };
+                            checker.reject_failable_call(&sig, span);
+                        }
+                    }
                     Some((
                         index,
                         range @ super::tensor_index::StaticIndexRange::OutOfRange { .. },

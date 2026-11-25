@@ -83,6 +83,15 @@ impl TypeChecker<'_> {
         if !self.is_integer_expr(component) {
             return false;
         }
+        // The shared containment reader owns literal, window-end and ranged-cell
+        // evidence; a contained verdict here is the interval search's answer
+        // before it runs. Anything else falls through unchanged.
+        if matches!(
+            super::tensor_index::index_containment(self, component, bound),
+            super::tensor_index::Containment::Contained(_)
+        ) {
+            return true;
+        }
         let range: IntRange = self.range_of_expr(component);
         range.proves_at_least(&BoundKey::Const(0), false)
             && self.range_proves_at_most(&range, bound, true, &mut FxHashSet::default())

@@ -444,7 +444,7 @@ impl TypeChecker<'_> {
     /// access marker. Literal ends are constant endpoints; witness ends are
     /// axis identities, with the inclusive high end normalized to its strict
     /// axis relation. Other carriers have no declared cell range.
-    fn declared_cell_bounds(&self, ty: TypeId) -> Option<IntRange> {
+    pub(super) fn declared_cell_bounds(&self, ty: TypeId) -> Option<IntRange> {
         let ty = self.resolve_inferred_type(ty);
         let ty = self.types.peel_access_marker(ty).1;
         match self.types.get(ty) {

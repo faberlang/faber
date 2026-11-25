@@ -33,7 +33,7 @@ use radix_hir::{
 };
 use radix_lexer::Span;
 
-use super::flow_range::BoundKey;
+use super::flow_range::{BoundKey, IntRange};
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -890,6 +890,166 @@ fn static_collection_length(checker: &TypeChecker<'_>, expr: &HirExpression) -> 
     }
 }
 
+/// The evidence source behind an `InRange` classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InRangeEvidence {
+    /// Every coordinate folded to a compile-time literal.
+    Literal,
+    /// At least one coordinate is a declared ranged cell proven in range by
+    /// `index_containment`.
+    DeclaredCell,
+}
+
+/// Whether one index component provably lies inside an exclusive extent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Containment {
+    /// The component provably stays in `[0, extent)`; the field records what
+    /// proved it, so a declared-cell proof can keep an authored handler typed.
+    Contained(ContainmentSource),
+    /// The component provably leaves `[0, extent)`. For a literal `hi` carries
+    /// the same value; for a symbolic range `hi` and `extent` may be `None`
+    /// when the low end alone proves out-of-range (`lo < 0`).
+    NotContained {
+        lo: i128,
+        hi: Option<i128>,
+        extent: Option<u64>,
+        source: ContainmentSource,
+    },
+    /// No static evidence; the ordinary runtime contract applies.
+    Unknown,
+}
+
+/// What proved a `Contained` or `NotContained` verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ContainmentSource {
+    /// A compile-time folded integer value.
+    Literal,
+    /// The declared range of a ranged integer cell.
+    DeclaredCell,
+}
+
+/// One folded literal against an exclusive extent: contained iff `0 ≤ value < extent`.
+fn literal_containment(value: i128, extent: u64) -> Containment {
+    if value >= 0 && u128::try_from(value).is_ok_and(|v| v < u128::from(extent)) {
+        Containment::Contained(ContainmentSource::Literal)
+    } else {
+        Containment::NotContained {
+            lo: value,
+            hi: Some(value),
+            extent: Some(extent),
+            source: ContainmentSource::Literal,
+        }
+    }
+}
+
+/// Compare a declared cell interval with an exclusive extent by endpoint kind.
+/// Inclusive literal ends against a literal extent decide numerically; a strict
+/// axis high end is contained only by the identical axis with a nonnegative
+/// literal low end. Any range with a negative literal low end (`lo < 0`) is
+/// `NotContained`, even against a symbolic extent. Every other symbolic shape
+/// is `Unknown`.
+pub(super) fn declared_range_containment(range: &IntRange, extent: &BoundKey) -> Containment {
+    let (Some(lo), Some(hi)) = (&range.lo, &range.hi) else {
+        return Containment::Unknown;
+    };
+    if lo.strict {
+        return Containment::Unknown;
+    }
+    match (&hi.key, hi.strict, extent) {
+        (BoundKey::Const(hi_value), false, BoundKey::Const(extent_value)) => {
+            let Ok(extent) = u64::try_from(*extent_value) else {
+                return Containment::Unknown;
+            };
+            let BoundKey::Const(lo_value) = lo.key else {
+                return Containment::Unknown;
+            };
+            if lo_value >= 0 && *hi_value < i128::from(extent) {
+                Containment::Contained(ContainmentSource::DeclaredCell)
+            } else {
+                Containment::NotContained {
+                    lo: lo_value,
+                    hi: Some(*hi_value),
+                    extent: Some(extent),
+                    source: ContainmentSource::DeclaredCell,
+                }
+            }
+        }
+        (BoundKey::Axis(axis), true, BoundKey::Axis(extent_axis)) if axis == extent_axis => {
+            let BoundKey::Const(lo_value) = lo.key else {
+                return Containment::Unknown;
+            };
+            if lo_value >= 0 {
+                Containment::Contained(ContainmentSource::DeclaredCell)
+            } else {
+                Containment::NotContained {
+                    lo: lo_value,
+                    hi: None,
+                    extent: None,
+                    source: ContainmentSource::DeclaredCell,
+                }
+            }
+        }
+        _ => {
+            if let BoundKey::Const(lo_value) = lo.key
+                && lo_value < 0
+            {
+                let hi_opt = match hi.key {
+                    BoundKey::Const(h) if !hi.strict => Some(h),
+                    _ => None,
+                };
+                return Containment::NotContained {
+                    lo: lo_value,
+                    hi: hi_opt,
+                    extent: None,
+                    source: ContainmentSource::DeclaredCell,
+                };
+            }
+            Containment::Unknown
+        }
+    }
+}
+
+/// Read the containment evidence for one index component against one exclusive
+/// extent, in a fixed order: a folded literal decides numerically (and a negative
+/// literal is `NotContained` even against a symbolic extent); otherwise a
+/// declared ranged cell decides by its endpoint kinds; anything else is
+/// `Unknown`. This is the single reader of literal, window-end and ranged-cell
+/// index evidence: `classify_static_index_range`, `component_proven` and
+/// `warn_unproven_kernel_index` route through it, and no caller re-derives a
+/// verdict this helper can give.
+pub(super) fn index_containment(
+    checker: &TypeChecker<'_>,
+    component: &HirExpression,
+    extent: &BoundKey,
+) -> Containment {
+    if let Some(value) = static_index_value(checker, component) {
+        if let BoundKey::Const(extent_value) = extent
+            && let Ok(extent) = u64::try_from(*extent_value)
+        {
+            return literal_containment(value, extent);
+        }
+        if value < 0 {
+            return Containment::NotContained {
+                lo: value,
+                hi: Some(value),
+                extent: None,
+                source: ContainmentSource::Literal,
+            };
+        }
+        return Containment::Unknown;
+    }
+    let HirExpressionKind::Path(def_id) = &component.kind else {
+        return Containment::Unknown;
+    };
+    let Some(binding) = checker.lookup_binding(*def_id) else {
+        return Containment::Unknown;
+    };
+    let Some(range) = checker.declared_cell_bounds(binding.ty) else {
+        return Containment::Unknown;
+    };
+    declared_range_containment(&range, extent)
+}
+
 /// What the static coordinate comparison establishes, without emitting diagnostics.
 ///
 /// This is not a general access-validity token: callers must establish index typing,
@@ -899,12 +1059,14 @@ fn static_collection_length(checker: &TypeChecker<'_>, expr: &HirExpression) -> 
 pub(super) enum StaticIndexRange {
     /// No comparison result (for example a runtime index, symbolic extent, or rank mismatch).
     Unknown,
-    /// All compared coordinates lie within their literal extents.
+    /// All compared coordinates lie within their extents.
     ///
     /// A direct tensor range checks only start and effective last endpoint, not ordering
     /// or step validity. An empty coordinate/bound pair passes vacuously, including when
     /// the bound extractor returned no usable shape; this alone does not establish rank.
-    InRange,
+    /// The evidence field records what proved containment: folded literals, or a
+    /// declared ranged cell whose range `index_containment` read.
+    InRange { evidence: InRangeEvidence },
     /// A recognized coordinate or slice window contradicts a static bound.
     OutOfRange {
         /// Diagnostic coordinates; slices use start and effective last endpoint.
@@ -957,7 +1119,9 @@ pub(super) fn classify_static_tensor_slice(
             axis: 0,
         };
     }
-    StaticIndexRange::InRange
+    StaticIndexRange::InRange {
+        evidence: InRangeEvidence::Literal,
+    }
 }
 
 /// Classify constant coordinates against literal bounded-container or tensor extents.
@@ -1020,35 +1184,81 @@ pub(super) fn classify_static_index_range(
         } else {
             end
         };
-        let out_of_bounds = |value: i128| {
-            value < 0 || u128::try_from(value).map_or(true, |value| value >= u128::from(bound))
-        };
         let last = end_eff.saturating_sub(1);
-        if out_of_bounds(start) || out_of_bounds(last) {
+        let start_contained =
+            matches!(literal_containment(start, bound), Containment::Contained(_));
+        let last_contained = matches!(literal_containment(last, bound), Containment::Contained(_));
+        if !start_contained || !last_contained {
             return StaticIndexRange::OutOfRange {
                 indices: vec![start, last],
                 bound,
                 axis: 0,
             };
         }
-        return StaticIndexRange::InRange;
+        return StaticIndexRange::InRange {
+            evidence: InRangeEvidence::Literal,
+        };
     }
-    let Some(indices) = static_index_values(checker, index) else {
+    let components: Option<Vec<&HirExpression>> = match &index.kind {
+        HirExpressionKind::Array(elements) => elements
+            .iter()
+            .map(|element| match element {
+                HirArrayElement::Expr(inner) => Some(inner),
+                HirArrayElement::Spread(_) | HirArrayElement::Infer(_) => None,
+            })
+            .collect(),
+        _ => Some(vec![index]),
+    };
+    let Some(components) = components else {
         return StaticIndexRange::Unknown;
     };
-    if indices.len() != bounds.len() {
+    if components.len() != bounds.len() {
         return StaticIndexRange::Unknown;
     }
-    for (axis, (value, bound)) in indices.iter().zip(bounds).enumerate() {
-        if *value < 0 || u128::try_from(*value).map_or(true, |value| value >= u128::from(bound)) {
-            return StaticIndexRange::OutOfRange {
-                indices,
-                bound,
-                axis,
-            };
+    // `static_index_values` supplies the full literal coordinate list when every
+    // component is static; when a single literal component misses beside a
+    // ranged cell or runtime coordinate, report that failing literal component
+    // rather than folding the whole multi-axis index to `Unknown`.
+    let values = static_index_values(checker, index);
+    let mut cell_proven = false;
+    let mut saw_unknown = false;
+    for (axis, (component, bound)) in components.iter().zip(bounds.iter()).enumerate() {
+        match index_containment(checker, component, &BoundKey::Const(i128::from(*bound))) {
+            Containment::Contained(source) => {
+                cell_proven |= source == ContainmentSource::DeclaredCell;
+            }
+            Containment::NotContained { lo, source, .. } => {
+                if let Some(indices) = values {
+                    return StaticIndexRange::OutOfRange {
+                        indices,
+                        bound: *bound,
+                        axis,
+                    };
+                }
+                if source == ContainmentSource::Literal {
+                    return StaticIndexRange::OutOfRange {
+                        indices: vec![lo],
+                        bound: *bound,
+                        axis,
+                    };
+                }
+                return StaticIndexRange::Unknown;
+            }
+            Containment::Unknown => {
+                saw_unknown = true;
+            }
         }
     }
-    StaticIndexRange::InRange
+    if saw_unknown {
+        return StaticIndexRange::Unknown;
+    }
+    StaticIndexRange::InRange {
+        evidence: if cell_proven {
+            InRangeEvidence::DeclaredCell
+        } else {
+            InRangeEvidence::Literal
+        },
+    }
 }
 
 /// Append one incompatible-operand diagnostic for an `OutOfRange` proof.
@@ -2159,9 +2369,18 @@ pub(super) fn warn_unproven_kernel_index(
             .zip(&extents)
             .zip(&axis_bounds)
             .all(|((component, extent), bound)| {
-                if let Some(value) = static_index_value(checker, component) {
-                    return matches!(extent, IndexExpr::Literal(bound)
-                    if u128::try_from(value).is_ok_and(|v| v < u128::from(*bound)));
+                // The shared containment reader owns the static verdict; only a
+                // literal extent supplies a comparable bound here.
+                if let IndexExpr::Literal(extent_value) = extent {
+                    match index_containment(
+                        checker,
+                        component,
+                        &BoundKey::Const(i128::from(*extent_value)),
+                    ) {
+                        Containment::Contained(_) => return true,
+                        Containment::NotContained { .. } => return false,
+                        Containment::Unknown => {}
+                    }
                 }
                 if bound
                     .as_ref()
