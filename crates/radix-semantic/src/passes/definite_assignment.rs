@@ -784,6 +784,13 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.check_mutating_method_call(receiver, *method, expr.span);
                 walk_expr(self, expr);
             }
+            HirExpressionKind::SinkInto { sink, item } => {
+                if let Some(method) = self.interner.lookup("sink") {
+                    self.check_mutating_method_call(sink, method, expr.span);
+                }
+                self.visit_expr(item);
+                self.visit_expr(sink);
+            }
             // The shared walker supplies structural order only. In particular, short-circuit
             // operands and optional recovery subtrees are not forked into independent paths here.
             _ => walk_expr(self, expr),

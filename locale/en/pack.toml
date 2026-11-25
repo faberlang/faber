@@ -3428,7 +3428,7 @@ message = "decimal literal is outside the d64 range"
 help = "a d64 literal has at most 8 fraction digits and lies within ±92233720368.54775807; a written literal is never rounded"
 
 [diagnostics.SEM010.issues.copy_into_type_mismatch]
-message = "'⇇' needs the same element type and shape on both sides"
+message = "'⇇' cannot copy value {value} into target {target}"
 help = "make the right side the same tensor type as the target, or convert it first"
 
 [diagnostics.SEM010.issues.copy_into_value_used]
@@ -3436,7 +3436,7 @@ message = "a '⇇' statement has no value"
 help = "Keep `target ⇇ source` as a statement; if you meant to rebind a mutable local, use `←` instead."
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
-message = "the item of '⇜' must be exactly the sink's 'T'"
+message = "sink target {target} does not accept value {value}"
 help = "convert the item explicitly: 'console.out ⇜ \"§\"(n)', never 'console.out ⇜ n'"
 
 [diagnostics.SEM010.issues.sink_into_value_used]
@@ -3446,6 +3446,10 @@ help = "write the sink as its own statement; '⇜' delivers an item and yields n
 [diagnostics.SEM011]
 message = "invalid operand types"
 help = "use compatible operand types"
+
+[diagnostics.SEM011.issues.into_pair_undefined]
+message = "no defined into operation accepts value {value} for target {target}"
+help = "use '⇇' for tensor storage or deliver an item accepted by the target's sink type"
 
 [diagnostics.SEM011.issues.est_finite_requires_float]
 message = "`is finite` requires a float operand, found `{type}`"
@@ -4090,14 +4094,6 @@ help = "use an index from 0 up to one below the bound"
 [diagnostics.SEM011.issues.kernel_slice_unproven]
 message = "kernel tensor slice requires a proven slot or axis at {slot}"
 help = "use literal range bounds and a static base extent, and index the slice only with proven coordinates"
-
-[diagnostics.SEM011.issues.copy_into_target_not_tensor]
-message = "the left side of '⇇' must be tensor storage"
-help = "'⇇' copies into an existing tensor; a scalar, list, matrix, or vector is written with '←'"
-
-[diagnostics.SEM011.issues.sink_into_receiver_not_sink]
-message = "the left side of '⇜' must conform to the sinking contract"
-help = "'⇜' delivers an item to a 'Sink<T>' value; tensors, vectors and matrices are written with '⇇'"
 
 [diagnostics.SEM011.issues.failable_call_conversion_absent]
 message = "failable call has no conversion to the error type"

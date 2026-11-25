@@ -3643,6 +3643,62 @@ impl HirVisitor for BorrowChecker<'_> {
                     }
                 }
             }
+            HirExpressionKind::SinkInto { sink, item } => {
+                if let Some(method) = self.interner.lookup("sink") {
+                    let is_mutating = self.method_call_writes_receiver(expr, sink, method, &[]);
+                    if is_mutating && !self.tensor_view_origins(sink).is_empty() {
+                        self.error(
+                            SemanticErrorKind::ModeMismatch,
+                            ISSUE_TENSOR_VIEW_READ_ONLY,
+                            expr.span,
+                        );
+                    }
+                    if is_mutating
+                        && self.is_tensor_typed(sink)
+                        && let Some(origin) =
+                            Self::root_def_id(sink).and_then(|d| self.nonmut_tensor_origin(d))
+                    {
+                        self.nonmut_tensor_write_error(origin, expr.span);
+                    }
+                    if is_mutating
+                        && let Some(origin) =
+                            Self::root_def_id(sink).and_then(|d| self.nonmut_agg_alias_origin(d))
+                    {
+                        self.nonmut_agg_method_error(origin, method, expr.span);
+                    }
+                    if is_mutating
+                        && let Some(receiver_root) = Self::root_def_id(sink)
+                        && self.is_tensor_view(item)
+                        && self.tensor_view_origins(item).contains(&receiver_root)
+                    {
+                        self.error(
+                            SemanticErrorKind::ModeMismatch,
+                            ISSUE_TENSOR_VIEW_READ_ONLY,
+                            item.span,
+                        );
+                    }
+                    if is_mutating {
+                        if let Some(def_id) = Self::root_def_id(sink) {
+                            self.check_projection_inputs(sink);
+                            if self.is_de_param(def_id) || self.de_aliases.contains(&def_id) {
+                                self.error(
+                                    SemanticErrorKind::AssignToImmutableBorrow,
+                                    ISSUE_ASSIGN_TO_DE_PARAMETER,
+                                    expr.span,
+                                );
+                            }
+                            self.write_use(def_id, expr.span);
+                        } else {
+                            self.visit_expr(sink);
+                        }
+                    } else {
+                        self.visit_expr(sink);
+                    }
+                } else {
+                    self.visit_expr(sink);
+                }
+                self.visit_expr(item);
+            }
             _ => walk_expr(self, expr),
         }
     }

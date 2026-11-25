@@ -4850,16 +4850,12 @@ help = "تعذَّر على مصرِّف C ربط الثنائية؛ التفا�
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
-message = "يجب أن يكون العنصر بعد '⇜' من النوع 'T' الخاص بالمصب تمامًا"
+message = "العنصر {value} غير مقبول للهدف {target}"
 help = "حوّل العنصر صراحةً: 'console.out ⇜ \"§\"(n)'، وليس 'console.out ⇜ n'"
 
 [diagnostics.SEM010.issues.sink_into_value_used]
 message = "جملة '⇜' لا تنتج قيمة"
 help = "اكتب الإرسال كجملة مستقلة؛ فالعامل '⇜' يسلّم عنصرًا ولا ينتج شيئًا"
-
-[diagnostics.SEM011.issues.sink_into_receiver_not_sink]
-message = "يجب أن يطابق الطرف الأيسر لـ '⇜' عقد المصب"
-help = "يسلّم '⇜' عنصرًا إلى قيمة 'Sink<T>'؛ وتُكتب الموترات والمتجهات والمصفوفات باستخدام '⇇'"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "أُلغيت الصيغة 'sink ⇇ value' (حيث يكون الطرف الأيسر قابلاً للاستدعاء)"

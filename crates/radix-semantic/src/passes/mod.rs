@@ -281,6 +281,9 @@ mod complexity_test;
 #[cfg(test)]
 #[path = "copy_into_test.rs"]
 mod copy_into_test;
+#[cfg(test)]
+#[path = "into_pair_test.rs"]
+mod into_pair_test;
 
 #[cfg(test)]
 #[path = "sink_into_test.rs"]

@@ -956,6 +956,7 @@ impl TypeChecker<'_> {
             self.pending_conversion = saved_pending_conversion;
             return settled;
         }
+        let mut rewrite_copy_into_to_sink = false;
         let ty = match &mut expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path(*def_id, expr.span),
             // A math atom is an exact real: a decimal slot rounds its digits
@@ -1030,7 +1031,14 @@ impl TypeChecker<'_> {
                 self.error_type
             }
             HirExpressionKind::CopyInto { target, value } => {
-                let ty = self.check_copy_into(target, value, expr.span);
+                let decision = self.check_copy_into(target, value, expr.span);
+                let ty = match decision {
+                    super::call::CopyIntoDecision::Checked(ty) => ty,
+                    super::call::CopyIntoDecision::Sink(resolved) => {
+                        rewrite_copy_into_to_sink = true;
+                        self.check_sink_pair(target, value, resolved, expr.span)
+                    }
+                };
                 self.kill_mutable_source_ranges();
                 ty
             }
@@ -1498,6 +1506,16 @@ impl TypeChecker<'_> {
                 self.error_type
             }
         };
+
+        if rewrite_copy_into_to_sink {
+            expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Error) {
+                HirExpressionKind::CopyInto { target, value } => HirExpressionKind::SinkInto {
+                    sink: target,
+                    item: value,
+                },
+                other => other,
+            };
+        }
 
         // An imperative twin mutates in place and yields no value, even
         // though its desugared assignment is typed as the target.

@@ -3007,7 +3007,7 @@ message = "decimal literal is outside the d64 range"
 help = "a d64 literal has at most 8 fraction digits and lies within ±92233720368.54775807; a written literal is never rounded"
 
 [diagnostics.SEM010.issues.copy_into_type_mismatch]
-message = "'⇇' needs the same element type and shape on both sides"
+message = "'⇇' cannot copy value {value} into target {target}"
 help = "make the right side the same tensor type as the target, or convert it first"
 
 [diagnostics.SEM010.issues.copy_into_value_used]
@@ -3025,6 +3025,10 @@ help = "iniectionem ut sententiam propriam scribe; '⇜' rem tradit nec quicquam
 [diagnostics.SEM011]
 message = "invalid operand types"
 help = "use compatible operand types"
+
+[diagnostics.SEM011.issues.into_pair_undefined]
+message = "nulla operatio 'in' valorem {value} pro destinato {target} accipit"
+help = "'⇇' pro tensorum deposito utere, aut rem generi iniectionis destinati acceptam trade"
 
 [diagnostics.SEM011.issues.est_finite_requires_float]
 message = "`est finitus` operandus fractus requirit, inventus `{type}`"
@@ -3669,14 +3673,6 @@ help = "use an index from 0 up to one below the bound"
 [diagnostics.SEM011.issues.kernel_slice_unproven]
 message = "kernel tensor slice requires a proven slot or axis at {slot}"
 help = "use literal range bounds and a static base extent, and index the slice only with proven coordinates"
-
-[diagnostics.SEM011.issues.copy_into_target_not_tensor]
-message = "the left side of '⇇' must be tensor storage"
-help = "'⇇' copies into an existing tensor; a scalar, list, matrix, or vector is written with '←'"
-
-[diagnostics.SEM011.issues.sink_into_receiver_not_sink]
-message = "latus sinistrum '⇜' contractui iniectionis conformari debet"
-help = "'⇜' rem valori 'Sink<T>' tradit; tensores, vectores et matrices per '⇇' scribuntur"
 
 [diagnostics.SEM012]
 message = "not callable"

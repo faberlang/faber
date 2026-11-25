@@ -166,7 +166,7 @@ fn rule8_a_tensor_receiver_is_not_a_sink() {
 main {}"#,
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "sink_into_receiver_not_sink",
+        "into_pair_undefined",
     );
 }
 
@@ -180,7 +180,7 @@ fn rule8_an_int_receiver_is_not_a_sink() {
 main {}"#,
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "sink_into_receiver_not_sink",
+        "into_pair_undefined",
     );
 }
 
@@ -193,8 +193,28 @@ fn rule8_a_list_receiver_rejects_a_wider_item() {
 }
 main {}",
         ),
-        SemanticErrorKind::TypeMismatch,
-        "sink_into_item_type_mismatch",
+        SemanticErrorKind::OperandTypesInvalid,
+        "into_pair_undefined",
+    );
+}
+
+#[test]
+fn read_only_list_and_ref_view_targets_are_rejected_by_the_operator() {
+    assert_rejects(
+        r#"main {
+    let list<string> target ← empty
+    target ⇜ "text"
+}"#,
+        SemanticErrorKind::ImmutableAssignment,
+        "imperativus_operator_method_requires_varia_receiver",
+    );
+    assert_rejects(
+        r#"fn send(ref list<string> target) → void {
+    target ⇜ "text"
+}
+main {}"#,
+        SemanticErrorKind::AssignToImmutableBorrow,
+        "mutating_receiver_through_ref",
     );
 }
 
@@ -212,7 +232,7 @@ fn rule6_a_sink_reached_through_a_let_name_is_rejected() {
 }"#,
         ),
         SemanticErrorKind::ImmutableAssignment,
-        "mutating_receiver_through_const",
+        "imperativus_operator_method_requires_varia_receiver",
     );
 }
 

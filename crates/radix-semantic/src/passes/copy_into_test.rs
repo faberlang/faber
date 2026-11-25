@@ -211,7 +211,7 @@ fn r2_a_scalar_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::OperandTypesInvalid,
-        "copy_into_target_not_tensor",
+        "into_pair_undefined",
     );
 }
 
@@ -223,7 +223,7 @@ fn r2_a_list_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::OperandTypesInvalid,
-        "copy_into_target_not_tensor",
+        "into_pair_undefined",
     );
 }
 
@@ -235,7 +235,7 @@ fn r2_a_matrix_or_vector_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::OperandTypesInvalid,
-        "copy_into_target_not_tensor",
+        "into_pair_undefined",
     );
     assert_rejects(
         r"fn t(mut vector<f32, size 4> target, vector<f32, size 4> source) → void {
@@ -243,7 +243,7 @@ main {}",
 }
 main {}",
         SemanticErrorKind::OperandTypesInvalid,
-        "copy_into_target_not_tensor",
+        "into_pair_undefined",
     );
 }
 

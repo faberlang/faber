@@ -4846,16 +4846,12 @@ help = "trình biên dịch C không thể liên kết tệp nhị phân; chi ti
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
-message = "mục sau '⇜' phải đúng chính xác kiểu 'T' của sink"
+message = "sink target {target} không nhận value {value}"
 help = "hãy chuyển đổi mục một cách tường minh: 'console.out ⇜ \"§\"(n)', không phải 'console.out ⇜ n'"
 
 [diagnostics.SEM010.issues.sink_into_value_used]
 message = "câu lệnh '⇜' không có giá trị"
 help = "viết sink thành câu lệnh riêng; '⇜' chuyển một mục và không tạo ra kết quả"
-
-[diagnostics.SEM011.issues.sink_into_receiver_not_sink]
-message = "vế trái của '⇜' phải tuân theo hợp đồng sinking"
-help = "'⇜' chuyển một mục vào giá trị 'Sink<T>'; tensor, vector và matrix được ghi bằng '⇇'"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "dạng 'sink ⇇ value' (với vế trái có thể gọi) đã bị loại bỏ"

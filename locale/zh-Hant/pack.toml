@@ -4807,16 +4807,12 @@ help = "C 編譯器無法連結二進位檔；詳情為連結器自身的輸出"
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
-message = "'⇜' 後的項目必須與 sink 的 'T' 型別完全一致"
+message = "sink 目標 {target} 不接受值 {value}"
 help = "明確轉換項目：'console.out ⇜ \"§\"(n)'，不要寫 'console.out ⇜ n'"
 
 [diagnostics.SEM010.issues.sink_into_value_used]
 message = "'⇜' 陳述式沒有值"
 help = "將 sink 單獨寫成一個陳述式；'⇜' 傳遞一個項目，不會產生結果"
-
-[diagnostics.SEM011.issues.sink_into_receiver_not_sink]
-message = "'⇜' 左側必須符合 sinking 合約"
-help = "'⇜' 將項目傳給 'Sink<T>' 值；tensor、vector 和 matrix 使用 '⇇' 寫入"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' 形式（左側為可呼叫物件）已廢止"

@@ -54,6 +54,12 @@ enum DirectionalViewKind {
 
 /// An ASCII literal cannot serve as a template callee.
 const ISSUE_ASCII_LITERAL_TEMPLATE_APPLICATION: &str = "ascii_literal_template_application";
+
+/// Selection result for the shared into glyph's target-directed typechecking.
+pub(crate) enum CopyIntoDecision {
+    Checked(TypeId),
+    Sink(TypeId),
+}
 /// A checked argument cannot be stored in its declared parameter slot.
 const ISSUE_ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
 pub(super) const ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION: &str =
@@ -71,16 +77,12 @@ const ISSUE_CALLEE_NOT_CALLABLE: &str = "callee_not_callable";
 const ISSUE_NAMESPACE_NOT_CALLABLE: &str = "namespace_not_callable";
 /// The two sides of `⇇` differ in element type or shape.
 pub(crate) const ISSUE_COPY_INTO_TYPE_MISMATCH: &str = "copy_into_type_mismatch";
-/// The left side of `⇇` is not tensor storage.
-pub(crate) const ISSUE_COPY_INTO_TARGET_NOT_TENSOR: &str = "copy_into_target_not_tensor";
+/// The target/value types do not form a defined `⇇` pair.
+pub(crate) const ISSUE_INTO_PAIR_UNDEFINED: &str = "into_pair_undefined";
 /// A `⇇` statement has no result to store as a value.
 pub(crate) const ISSUE_COPY_INTO_VALUE_USED: &str = "copy_into_value_used";
-/// The left side of `⇜` supplies neither a supported sink carrier nor a sinking contract.
-pub(crate) const ISSUE_SINK_INTO_RECEIVER_NOT_SINK: &str = "sink_into_receiver_not_sink";
 /// The item is not mutually assignable with the sink's item type.
 pub(crate) const ISSUE_SINK_INTO_ITEM_TYPE_MISMATCH: &str = "sink_into_item_type_mismatch";
-/// Mutating a sink through a read-only binding uses the ordinary mutating-receiver diagnostic.
-const ISSUE_MUTATING_RECEIVER_THROUGH_CONST: &str = "mutating_receiver_through_const";
 /// A `⇜` statement has no result to store as a value.
 pub(crate) const ISSUE_SINK_INTO_VALUE_USED: &str = "sink_into_value_used";
 /// The old callable-target form of `⇇` is rejected rather than interpreted as a sink operation.
@@ -2534,7 +2536,7 @@ impl TypeChecker<'_> {
         target: &mut HirExpression,
         value: &mut HirExpression,
         span: radix_lexer::Span,
-    ) -> TypeId {
+    ) -> CopyIntoDecision {
         let vacuum = self.vacuum_type();
 
         // A field target goes through the lvalue rules (privacy and `fixum`
@@ -2553,32 +2555,45 @@ impl TypeChecker<'_> {
             )
         {
             self.check_expr(value);
-            return self.error_type;
+            return CopyIntoDecision::Checked(self.error_type);
         }
 
         if self.signature_from_type(resolved).is_some() {
             // Diagnose the obsolete callable-target spelling rather than accepting it as a copy.
             self.check_expr(value);
             self.not_callable(ISSUE_TRANSFER_SINK_RETIRED, span);
-            return self.error_type;
+            return CopyIntoDecision::Checked(self.error_type);
         }
 
         if self.is_infer(resolved) {
             // The target is still open: the value decides its type.
             let value_ty = self.check_expr(value);
+            let before = self.errors.len();
             self.unify_carrier_assign(
                 value_ty,
                 target_ty,
                 value.span,
                 ISSUE_COPY_INTO_TYPE_MISMATCH,
             );
-            return vacuum;
+            self.attach_copy_into_mismatch_args(before, target_ty, value_ty);
+            return CopyIntoDecision::Checked(vacuum);
+        }
+
+        // Resolve all sink representations before the legacy tensor-only refusal. The
+        // caller rewrites the HIR node so every later pass observes the selected operation.
+        if matches!(
+            self.directional_view_payload(resolved),
+            Some((DirectionalViewKind::Meus, _))
+        ) || self.sink_contract_item(resolved).is_some()
+        {
+            self.check_sink_loop_shape(target, span);
+            return CopyIntoDecision::Sink(resolved);
         }
 
         if !crate::tensor_bracket::is_tensor_type(self.types, resolved) {
-            self.check_expr(value);
-            self.invalid_operand_types(ISSUE_COPY_INTO_TARGET_NOT_TENSOR, target.span);
-            return self.error_type;
+            let value_ty = self.check_expr(value);
+            self.report_into_pair_undefined(resolved, value_ty, target.span);
+            return CopyIntoDecision::Checked(self.error_type);
         }
 
         if let HirExpressionKind::Path(def_id) = &target.kind
@@ -2591,21 +2606,23 @@ impl TypeChecker<'_> {
         let value_ty =
             self.check_store_expr(value, target_ty, StoreSite::new(HirStoreKind::Assignment));
         if self.resolve_inferred_type(value_ty) == self.error_type {
-            return self.error_type;
+            return CopyIntoDecision::Checked(self.error_type);
         }
+        let before = self.errors.len();
         let unified = self.unify_carrier_assign(
             value_ty,
             target_ty,
             value.span,
             ISSUE_COPY_INTO_TYPE_MISMATCH,
         );
+        self.attach_copy_into_mismatch_args(before, target_ty, value_ty);
         if unified == self.error_type {
-            return self.error_type;
+            return CopyIntoDecision::Checked(self.error_type);
         }
         // Carrier assignment allows element compatibility that is too permissive for an
         // in-place copy: existing destination cells must not silently change their element type.
         self.require_exact_tensor_element(value_ty, target_ty, value.span);
-        vacuum
+        CopyIntoDecision::Checked(vacuum)
     }
 
     /// Type `sink ⇜ item` using a directional send view or a recognized sinking contract.
@@ -2630,17 +2647,7 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         // Report the loop's shape-change violation before receiver errors obscure its cause.
         // Continue checking both operands to retain their independent diagnostics.
-        if let HirExpressionKind::Path(def_id) = &TypeChecker::method_receiver_place(sink).kind
-            && self.loop_iterated.contains(def_id)
-        {
-            let binding = self.binding_display_name(*def_id);
-            self.error_issue_with_args(
-                SemanticErrorKind::OperandTypesInvalid,
-                super::loop_shape::ISSUE_LOOP_COLLECTION_SHAPE_CHANGE,
-                span,
-                &[("binding", binding), ("method", "sink".to_owned())],
-            );
-        }
+        self.check_sink_loop_shape(sink, span);
 
         let sink_ty = self.check_expr(sink);
         let resolved = self.resolve_inferred_type(sink_ty);
@@ -2655,9 +2662,20 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
 
+        self.check_sink_pair(sink, item, resolved, span)
+    }
+
+    /// Check the value/target pair after target resolution, independent of operator spelling.
+    pub(super) fn check_sink_pair(
+        &mut self,
+        sink: &mut HirExpression,
+        item: &mut HirExpression,
+        resolved: TypeId,
+        span: radix_lexer::Span,
+    ) -> TypeId {
         // Send views carry the item payload directly, without an ordinary conformance row.
         // Receive views deliberately fall through to the ordinary sink-contract probe.
-        if let Some((DirectionalViewKind::Meus, payload_ty)) =
+        let expected = if let Some((DirectionalViewKind::Meus, payload_ty)) =
             self.directional_view_payload(resolved)
         {
             if self.is_closed_meus(resolved) {
@@ -2669,32 +2687,32 @@ impl TypeChecker<'_> {
                 );
                 return self.error_type;
             }
-            if self.check_sink_into_item(item, payload_ty).is_none() {
-                return self.error_type;
-            }
-            return self.vacuum_type();
-        }
-
-        let Some(expected) = self.sink_contract_item(resolved) else {
-            self.check_expr(item);
-            self.invalid_operand_types(ISSUE_SINK_INTO_RECEIVER_NOT_SINK, sink.span);
+            payload_ty
+        } else if let Some(expected) = self.sink_contract_item(resolved) {
+            expected
+        } else {
+            let item_ty = self.check_expr(item);
+            self.report_into_pair_undefined(resolved, item_ty, span);
             return self.error_type;
         };
 
-        // A direct read-only binding must not gain mutation rights merely by using sink syntax.
-        if let HirExpressionKind::Path(def_id) = &sink.kind
-            && !self.path_binding_is_mutable(sink)
+        let (_, inner) = self.types.peel_access_marker(resolved);
+        if self.expr_is_ref_view(sink)
+            || matches!(
+                self.types.get(inner),
+                Type::Array(_)
+                    | Type::Set(_)
+                    | Type::BoundedArray { .. }
+                    | Type::RangedArray { .. }
+            )
         {
-            let binding = self.binding_display_name(*def_id);
-            self.error_issue_with_args(
-                SemanticErrorKind::ImmutableAssignment,
-                ISSUE_MUTATING_RECEIVER_THROUGH_CONST,
-                span,
-                &[("binding", binding), ("method", "sink".to_owned())],
-            );
+            super::intrinsics::check_sink_target_writability(self, sink, span);
         }
 
-        if self.check_sink_into_item(item, expected).is_none() {
+        if self
+            .check_sink_into_item(item, expected, resolved, span)
+            .is_none()
+        {
             return self.error_type;
         }
         self.vacuum_type()
@@ -2709,6 +2727,8 @@ impl TypeChecker<'_> {
         &mut self,
         item: &mut HirExpression,
         expected: TypeId,
+        target_ty: TypeId,
+        span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let checked = self.check_expr(item);
         let item_ty = self.resolve_inferred_type(checked);
@@ -2718,14 +2738,83 @@ impl TypeChecker<'_> {
         let exact = self.types.is_assignable(item_ty, expected)
             && self.types.is_assignable(expected, item_ty);
         if !exact {
-            self.error_issue(
-                SemanticErrorKind::TypeMismatch,
-                ISSUE_SINK_INTO_ITEM_TYPE_MISMATCH,
-                item.span,
-            );
+            let (_, target_inner) = self.types.peel_access_marker(target_ty);
+            if matches!(
+                self.types.get(target_inner),
+                Type::Array(_)
+                    | Type::Set(_)
+                    | Type::BoundedArray { .. }
+                    | Type::RangedArray { .. }
+            ) {
+                self.report_into_pair_undefined(target_ty, item_ty, span);
+            } else {
+                let target = self.format_type_for_diagnostic(target_ty);
+                let value = self.format_type_for_diagnostic(item_ty);
+                self.error_issue_with_args(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_SINK_INTO_ITEM_TYPE_MISMATCH,
+                    item.span,
+                    &[("target", target), ("value", value)],
+                );
+            }
             return None;
         }
         Some(item_ty)
+    }
+
+    /// Attach target/value displays to carrier-unification diagnostics emitted by its lower-level
+    /// solver, which only accepts an issue slug and span.
+    fn attach_copy_into_mismatch_args(&mut self, start: usize, target: TypeId, value: TypeId) {
+        let target = self.format_type_for_diagnostic(self.resolve_inferred_type(target));
+        let value = self.format_type_for_diagnostic(self.resolve_inferred_type(value));
+        for diagnostic in &mut self.errors[start..] {
+            if diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == ISSUE_COPY_INTO_TYPE_MISMATCH)
+            {
+                diagnostic.args.push(radix_diagnostics::DiagnosticArg::new(
+                    "target",
+                    target.clone(),
+                ));
+                diagnostic.args.push(radix_diagnostics::DiagnosticArg::new(
+                    "value",
+                    value.clone(),
+                ));
+            }
+        }
+    }
+
+    /// Report an undefined target/value pair with both resolved type displays.
+    fn report_into_pair_undefined(
+        &mut self,
+        target: TypeId,
+        value: TypeId,
+        span: radix_lexer::Span,
+    ) {
+        let target = self.format_type_for_diagnostic(target);
+        let value = self.format_type_for_diagnostic(value);
+        self.error_issue_with_args(
+            SemanticErrorKind::OperandTypesInvalid,
+            ISSUE_INTO_PAIR_UNDEFINED,
+            span,
+            &[("target", target), ("value", value)],
+        );
+    }
+
+    /// Preserve sink loop-shape diagnostics regardless of which into spelling selected the pair.
+    fn check_sink_loop_shape(&mut self, sink: &HirExpression, span: radix_lexer::Span) {
+        if let HirExpressionKind::Path(def_id) = &TypeChecker::method_receiver_place(sink).kind
+            && self.loop_iterated.contains(def_id)
+        {
+            let binding = self.binding_display_name(*def_id);
+            self.error_issue_with_args(
+                SemanticErrorKind::OperandTypesInvalid,
+                super::loop_shape::ISSUE_LOOP_COLLECTION_SHAPE_CHANGE,
+                span,
+                &[("binding", binding), ("method", "sink".to_owned())],
+            );
+        }
     }
 
     /// Format a binding for diagnostics, preferring HIR-local names over resolver symbols.
@@ -2808,12 +2897,34 @@ impl TypeChecker<'_> {
         let exact = self.types.is_assignable(value_elem, target_elem)
             && self.types.is_assignable(target_elem, value_elem);
         if !exact {
-            self.error_issue(
+            let target = self.format_type_for_diagnostic(target_ty);
+            let value = self.format_type_for_diagnostic(value_ty);
+            self.error_issue_with_args(
                 SemanticErrorKind::TypeMismatch,
                 ISSUE_COPY_INTO_TYPE_MISMATCH,
                 span,
+                &[("target", target), ("value", value)],
             );
         }
+    }
+
+    /// Resolve a preflight `⇇` target without rechecking its expression so the value-used
+    /// diagnostic follows the same target-directed pair choice as expression typechecking.
+    fn copy_into_targets_sink(&self, target: &HirExpression) -> bool {
+        let target_ty = target.ty.or_else(|| {
+            let HirExpressionKind::Path(def_id) = target.kind else {
+                return None;
+            };
+            self.lookup_binding(def_id).map(|binding| binding.ty)
+        });
+        let Some(target_ty) = target_ty else {
+            return false;
+        };
+        let resolved = self.resolve_inferred_type(target_ty);
+        matches!(
+            self.directional_view_payload(resolved),
+            Some((DirectionalViewKind::Meus, _))
+        ) || self.sink_contract_item(resolved).is_some()
     }
 
     /// Report a copy-into or sink-into statement used where a value is required.
@@ -2824,6 +2935,9 @@ impl TypeChecker<'_> {
     /// expressions otherwise have the `vacuum` type.
     pub fn reject_copy_into_value(&mut self, value: &HirExpression) -> bool {
         let issue = match &value.kind {
+            HirExpressionKind::CopyInto { target, .. } if self.copy_into_targets_sink(target) => {
+                ISSUE_SINK_INTO_VALUE_USED
+            }
             HirExpressionKind::CopyInto { .. } => ISSUE_COPY_INTO_VALUE_USED,
             HirExpressionKind::SinkInto { .. } => ISSUE_SINK_INTO_VALUE_USED,
             _ => return false,

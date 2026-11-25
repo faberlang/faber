@@ -4825,16 +4825,12 @@ help = "คอมไพเลอร์ C เชื่อมโยงไบนา
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
-message = "รายการหลัง '⇜' ต้องมีชนิดตรงกับ 'T' ของ sink ทุกประการ"
+message = "sink target {target} ไม่รับ value {value}"
 help = "แปลงรายการอย่างชัดเจน: 'console.out ⇜ \"§\"(n)' ไม่ใช่ 'console.out ⇜ n'"
 
 [diagnostics.SEM010.issues.sink_into_value_used]
 message = "คำสั่ง '⇜' ไม่มีค่า"
 help = "เขียน sink เป็นคำสั่งแยกต่างหาก; '⇜' ส่งรายการหนึ่งรายการและไม่ให้ผลลัพธ์"
-
-[diagnostics.SEM011.issues.sink_into_receiver_not_sink]
-message = "ด้านซ้ายของ '⇜' ต้องเป็นไปตาม sinking contract"
-help = "'⇜' ส่งรายการไปยังค่า 'Sink<T>'; ให้เขียน tensor, vector และ matrix ด้วย '⇇'"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "เลิกใช้รูปแบบ 'sink ⇇ value' (ซึ่งด้านซ้ายเรียกได้) แล้ว"

@@ -4814,16 +4814,12 @@ help = "C 编译器无法链接二进制文件；详情为链接器自身的输�
 # Sink contract diagnostics: item typing, receiver shape, and retired syntax.
 
 [diagnostics.SEM010.issues.sink_into_item_type_mismatch]
-message = "'⇜' 后的项目必须与 sink 的 'T' 类型完全一致"
+message = "sink 目标 {target} 不接受值 {value}"
 help = "显式转换项目：'console.out ⇜ \"§\"(n)'，不要写 'console.out ⇜ n'"
 
 [diagnostics.SEM010.issues.sink_into_value_used]
 message = "'⇜' 语句没有值"
 help = "将 sink 单独写成一条语句；'⇜' 传递一个项目，不产生结果"
-
-[diagnostics.SEM011.issues.sink_into_receiver_not_sink]
-message = "'⇜' 左侧必须符合 sinking 合约"
-help = "'⇜' 将项目传给 'Sink<T>' 值；tensor、vector 和 matrix 使用 '⇇' 写入"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' 形式（左侧为可调用对象）已废弃"

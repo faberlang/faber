@@ -9,7 +9,7 @@ syntax = "let Sink<T> sink ← ...; sink ⇜ item"
 related = ["⇜", "let", "mut"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM020:mutating_receiver_through_const"
+diagnostic = "SEM020:imperativus_operator_method_requires_varia_receiver"
 
 [case.expect]
 check_only = true

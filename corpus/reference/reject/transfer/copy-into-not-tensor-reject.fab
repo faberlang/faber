@@ -8,7 +8,7 @@ summary = "Copy-into rejects a target that is not tensor storage."
 syntax = "matrix or vector target"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["SEM011:copy_into_target_not_tensor"]
+diagnostics = ["SEM011:into_pair_undefined"]
 
 [case.expect]
 check_only = true

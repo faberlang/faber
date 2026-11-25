@@ -64,7 +64,7 @@ const ISSUE_MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
 pub(super) const ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS: &str =
     "tensor_index_vector_integer_elements";
 const ISSUE_TENSOR_MEDIA_DECIMAL: &str = "tensor_media_decimal_rejected";
-const ISSUE_IMPERATIVUS_OPERATOR_METHOD_REQUIRES_VARIA_RECEIVER: &str =
+pub(super) const ISSUE_IMPERATIVUS_OPERATOR_METHOD_REQUIRES_VARIA_RECEIVER: &str =
     "imperativus_operator_method_requires_varia_receiver";
 const ISSUE_MUTATING_RECEIVER_THROUGH_CONST: &str = "mutating_receiver_through_const";
 const ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED: &str = "intervallum_value_step_unsupported";
@@ -230,6 +230,77 @@ pub(super) fn interned_catalog_generics(
         });
     }
     out
+}
+
+/// Apply the receiver-write restrictions shared by intrinsic calls and into-sink targets.
+///
+/// The operator has no authored method call to dispatch, but its aggregate target has the same
+/// mutating receiver contract as the localized `.sink()` method.
+pub(super) fn check_mutating_receiver_writability(
+    checker: &mut TypeChecker<'_>,
+    receiver: &HirExpression,
+    method_name: &str,
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) {
+    let place = TypeChecker::method_receiver_place(receiver);
+    if checker.expr_is_ref_view(place) {
+        checker.error_issue(
+            SemanticErrorKind::AssignToImmutableBorrow,
+            crate::ISSUE_MUTATING_RECEIVER_THROUGH_REF,
+            span,
+        );
+        // Match method-call recovery: a borrowed receiver still checks its arguments.
+        checker.typecheck_call_arg_exprs(args);
+        return;
+    }
+    if let HirExpressionKind::Path(binding_id) = &place.kind
+        && !checker.path_binding_is_mutable(place)
+    {
+        let binding = checker
+            .binding_names
+            .get(binding_id)
+            .or_else(|| {
+                checker
+                    .resolver
+                    .get_symbol(*binding_id)
+                    .map(|symbol| &symbol.name)
+            })
+            .and_then(|symbol| checker.interner.map(|interner| interner.resolve(*symbol)))
+            .unwrap_or("value")
+            .to_owned();
+        checker.error_issue_with_args(
+            SemanticErrorKind::ImmutableAssignment,
+            ISSUE_IMPERATIVUS_OPERATOR_METHOD_REQUIRES_VARIA_RECEIVER,
+            span,
+            &[("binding", binding), ("method", method_name.to_owned())],
+        );
+        return;
+    }
+    if let Some(root) = const_local_projection_root(checker, place) {
+        let binding = checker
+            .binding_names
+            .get(&root)
+            .and_then(|symbol| checker.interner.map(|interner| interner.resolve(*symbol)))
+            .unwrap_or("value")
+            .to_owned();
+        checker.error_issue_with_args(
+            SemanticErrorKind::ImmutableAssignment,
+            ISSUE_MUTATING_RECEIVER_THROUGH_CONST,
+            span,
+            &[("binding", binding), ("method", method_name.to_owned())],
+        );
+        return;
+    }
+}
+
+/// Apply the shared receiver checks to the operator's implicit sink call.
+pub(super) fn check_sink_target_writability(
+    checker: &mut TypeChecker<'_>,
+    receiver: &HirExpression,
+    span: radix_lexer::Span,
+) {
+    check_mutating_receiver_writability(checker, receiver, "sink", &mut [], span);
 }
 
 /// Find a receiver row, retaining generic rows for explicit arity diagnostics.
@@ -561,74 +632,13 @@ pub(super) fn check_intrinsic_method_call(
     // assertion so the mandatory spelling for an optional receiver meets the
     // same gates as the direct call on a plain binding.
     let place = TypeChecker::method_receiver_place(receiver);
-
     checker.check_loop_shape_method(place, entry, &method_name, span);
-
-    if checker.expr_is_ref_view(place) && is_mutating_receiver(entry) {
-        checker.error_issue(
-            SemanticErrorKind::AssignToImmutableBorrow,
-            crate::ISSUE_MUTATING_RECEIVER_THROUGH_REF,
-            span,
-        );
-        // WHY: the binding-modifier gate below would report the same fault
-        // again as SEM020 for this site.
-        checker.typecheck_call_arg_exprs(args);
-        return Some(checker.error_type);
-    }
-
-    // A mutating intrinsic (registry `is_mutating_receiver`: Vacuum returns,
-    // in-place collection ops, atomic exchange) rewrites its receiver's
-    // contents in place, so a direct path to an immutable binding is rejected
-    // like a reassignment. Tensor elementwise `subtracta`/`multiplicata` share
-    // names with the numeric perfect forms but return `SameAsReceiver`, so
-    // the registry predicate alone is the gate. Non-path receivers keep the
-    // shallow binding rule: a fixed field's contents can remain mutable through
-    // calls even though the field itself cannot be reassigned.
-    if let HirExpressionKind::Path(binding_id) = &place.kind
-        && is_mutating_receiver(entry)
-        && !checker.path_binding_is_mutable(place)
-    {
-        let binding = checker
-            .binding_names
-            .get(binding_id)
-            .or_else(|| {
-                checker
-                    .resolver
-                    .get_symbol(*binding_id)
-                    .map(|symbol| &symbol.name)
-            })
-            .and_then(|symbol| checker.interner.map(|interner| interner.resolve(*symbol)))
-            .unwrap_or("value")
-            .to_owned();
-        checker.error_issue_with_args(
-            SemanticErrorKind::ImmutableAssignment,
-            ISSUE_IMPERATIVUS_OPERATOR_METHOD_REQUIRES_VARIA_RECEIVER,
-            span,
-            &[("binding", binding), ("method", method_name.clone())],
-        );
-        return Some(checker.error_type);
-    }
-
-    // `const` is deep: a mutating intrinsic on a field or element reached
-    // through a const local rewrites state reachable from that name, exactly
-    // what a shared-reference view refuses.
-    if is_mutating_receiver(entry)
-        && !checker.expr_is_ref_view(place)
-        && let Some(root) = const_local_projection_root(checker, place)
-    {
-        let binding = checker
-            .binding_names
-            .get(&root)
-            .and_then(|symbol| checker.interner.map(|interner| interner.resolve(*symbol)))
-            .unwrap_or("value")
-            .to_owned();
-        checker.error_issue_with_args(
-            SemanticErrorKind::ImmutableAssignment,
-            ISSUE_MUTATING_RECEIVER_THROUGH_CONST,
-            span,
-            &[("binding", binding), ("method", method_name.clone())],
-        );
-        return Some(checker.error_type);
+    if is_mutating_receiver(entry) {
+        let errors_before = checker.errors.len();
+        check_mutating_receiver_writability(checker, receiver, &method_name, args, span);
+        if checker.errors.len() != errors_before {
+            return Some(checker.error_type);
+        }
     }
 
     if is_numeric_bitwise_operator(effective_name) && checker.is_float(receiver_ty) {
