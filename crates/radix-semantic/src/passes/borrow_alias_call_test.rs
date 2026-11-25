@@ -769,6 +769,10 @@ fn h(ref Pair p, mut tf32[2, 2] a) → void {
 fn g(mut Pair q, mut tf32[2, 2] x) → void {
     x ⇇ q.a
 }
+
+fn f_whole(ref tf32[2, 2] a, mut Pair p) → void {
+    p.a ⇇ a
+}
 ";
 
 /// `body` runs in `main` after `t` and `u`, two independent tensors.
@@ -850,5 +854,70 @@ fn field_argument_borrows_release_at_the_call_scope() {
             .iter()
             .any(|(_, issue)| issue == "mutable_borrow_conflict"),
         "{found:?}"
+    );
+}
+
+#[test]
+fn local_bindings_of_distinct_record_fields_are_accepted() {
+    let found = pair_errors(
+        "    mut Pair p ← Pair { a = t, b = u }\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.b\n    f(mut pa, mut pb)",
+    );
+    assert!(
+        !found
+            .iter()
+            .any(|(_, issue)| issue == "mutable_borrow_conflict"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn local_bindings_of_same_record_field_are_rejected() {
+    let found = pair_errors(
+        "    mut Pair p ← Pair { a = t, b = u }\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.a\n    f(mut pa, mut pb)",
+    );
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict && issue == "mutable_borrow_conflict"
+        }),
+        "expected MutableBorrowConflict/mutable_borrow_conflict, got: {found:?}"
+    );
+}
+
+#[test]
+fn local_binding_of_record_field_conflicts_with_mut_whole_record() {
+    let found = pair_errors(
+        "    mut Pair p ← Pair { a = t, b = u }\n    let tf32[2, 2] a ← p.a\n    f_whole(a, mut p)",
+    );
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict && issue == "mutable_borrow_conflict"
+        }),
+        "expected MutableBorrowConflict/mutable_borrow_conflict, got: {found:?}"
+    );
+}
+
+#[test]
+fn region_borrowed_local_bindings_of_distinct_fields_are_accepted() {
+    let found = pair_errors(
+        "    mut Pair p ← Pair { a = t, b = u }\n    mut mut tf32[2, 2] pa ← p.a\n    mut mut tf32[2, 2] pb ← p.b\n    pa ⇇ pb",
+    );
+    assert!(
+        !found
+            .iter()
+            .any(|(_, issue)| issue == "mutable_borrow_conflict"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn region_borrowed_local_bindings_of_same_field_are_rejected() {
+    let found = pair_errors(
+        "    mut Pair p ← Pair { a = t, b = u }\n    mut mut tf32[2, 2] pa ← p.a\n    mut mut tf32[2, 2] pb ← p.a\n    pa ⇇ pb",
+    );
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict && issue == "mutable_borrow_conflict"
+        }),
+        "expected MutableBorrowConflict/mutable_borrow_conflict, got: {found:?}"
     );
 }

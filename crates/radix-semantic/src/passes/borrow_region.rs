@@ -92,6 +92,8 @@ pub struct BorrowRegion {
     pub borrower: DefId,
     /// Root definition whose storage is retained; projections are reduced to their root name.
     pub source: DefId,
+    /// Field path on `source` when the borrow is a pure field projection (`[]` for whole-root).
+    pub source_path: Vec<radix_lexer::Symbol>,
     /// Access flavor of this borrow, not a separate validation of exclusivity.
     pub kind: RegionBorrowKind,
     /// Binding statement location, or initializer location when no statement node was found.
@@ -617,6 +619,7 @@ pub fn analyze_with_interner(
         regions.push(BorrowRegion {
             borrower: borrow.borrower,
             source: borrow.source,
+            source_path: borrow.source_path,
             kind: borrow.kind,
             start,
             last_uses,
@@ -634,12 +637,14 @@ pub fn analyze_with_interner(
 }
 
 /// One local/source pair awaiting liveness solving, with initializer context for failures.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct BorrowCandidate {
     /// Local binding that retains the borrow, not the HIR ID of its binding statement.
     borrower: DefId,
     /// Immediate named storage root, without transitive non-view alias resolution.
     source: DefId,
+    /// Field path on `source` (`[]` for whole-root or non-field projections).
+    source_path: Vec<radix_lexer::Symbol>,
     /// Inferred access flavor; legality is checked later by `borrow.rs`.
     kind: RegionBorrowKind,
     /// Binding or initializer index in the collector's graph.
@@ -1036,13 +1041,16 @@ impl<'a> EventCollector<'a> {
         let Some(kind) = kind.or(explicit_kind) else {
             return;
         };
-        let sources: Vec<DefId> = if view_roots.is_empty() {
-            let Some(source) = root_def_id(init) else {
+        let sources: Vec<(DefId, Vec<radix_lexer::Symbol>)> = if view_roots.is_empty() {
+            let Some(source) = root_place(init) else {
                 return;
             };
             vec![source]
         } else {
-            view_roots.into_iter().collect()
+            view_roots
+                .into_iter()
+                .map(|root| (root, Vec::new()))
+                .collect()
         };
         let start = self
             .cfg
@@ -1062,10 +1070,11 @@ impl<'a> EventCollector<'a> {
             }
             return;
         };
-        for source in sources {
+        for (source, source_path) in sources {
             self.borrows.push(BorrowCandidate {
                 borrower: local.def_id,
                 source,
+                source_path,
                 kind,
                 start,
                 hir_id: init.id,
@@ -1192,6 +1201,23 @@ fn region_kind(marker: AccessMarker) -> Option<RegionBorrowKind> {
         AccessMarker::Mut => Some(RegionBorrowKind::Mutable),
         AccessMarker::Own | AccessMarker::Copy => None,
     }
+}
+
+fn strict_place_key(expression: &HirExpression) -> Option<(DefId, Vec<radix_lexer::Symbol>)> {
+    match &expression.kind {
+        HirExpressionKind::Path(def_id) => Some((*def_id, Vec::new())),
+        HirExpressionKind::Field(object, name) => {
+            let (root, mut path) = strict_place_key(object)?;
+            path.push(*name);
+            Some((root, path))
+        }
+        HirExpressionKind::Ref(_, object) => strict_place_key(object),
+        _ => None,
+    }
+}
+
+fn root_place(expression: &HirExpression) -> Option<(DefId, Vec<radix_lexer::Symbol>)> {
+    strict_place_key(expression).or_else(|| root_def_id(expression).map(|root| (root, Vec::new())))
 }
 
 /// Peel supported place/reference wrappers to one named storage root.

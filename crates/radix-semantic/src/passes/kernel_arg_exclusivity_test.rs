@@ -60,6 +60,22 @@ fn host_read_write(mut tf32[2, 2] a, tf32[2, 2] b) → void {
 fn host_write_read(tf32[2, 2] a, mut tf32[2, 2] b) → void {
     b ⇇ a
 }
+
+class Pair {
+    mut tf32[2, 2] a
+    mut tf32[2, 2] b
+}
+
+fn mk_pair(tf32[2, 2] a, tf32[2, 2] b) → Pair {
+    return Pair { a = a, b = b }
+}
+
+@ kernel
+@ public
+fn add_two(tf32[2, 2] x, mut tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    a ⇇ x
+    b ⇇ x
+}
 ";
 
 /// The fixtures are written in the English surface.
@@ -211,5 +227,68 @@ fn ordinary_calls_keep_their_call_scoped_borrow_behavior() {
     assert_rejects(
         "    host_read_write(mut g, g)",
         "use_while_mutably_borrowed",
+    );
+}
+
+// =============================================================================
+// Field-path provenance for local bindings of record fields
+// =============================================================================
+
+#[test]
+fn local_bindings_of_distinct_record_fields_are_accepted_in_kernel_call() {
+    assert_accepts(
+        "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← Pair { a = g, b = other }\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.b\n    add_two(fresh, mut pa, mut pb)",
+    );
+}
+
+#[test]
+fn local_bindings_of_same_record_field_are_rejected_in_kernel_call() {
+    let found = errors(
+        "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← Pair { a = g, b = other }\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.a\n    add_two(fresh, mut pa, mut pb)",
+    );
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        }),
+        "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
+    );
+}
+
+#[test]
+fn local_binding_of_record_field_overlaps_whole_record_in_kernel_call() {
+    let found = errors(
+        "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← Pair { a = g, b = other }\n    let tf32[2, 2] a ← p.a\n    k_write_read(a, mut p.a)",
+    );
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        }),
+        "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
+    );
+}
+
+#[test]
+fn call_result_record_field_bindings_stay_conservative_in_kernel_call() {
+    let found = errors(
+        "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← mk_pair(g, other)\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.b\n    add_two(fresh, mut pa, mut pb)",
+    );
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        }),
+        "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
+    );
+}
+
+#[test]
+fn shared_storage_record_field_bindings_stay_conservative_in_kernel_call() {
+    let found = errors(
+        "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← Pair { a = g, b = other }\n    mut Pair q ← p\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← q.b\n    add_two(fresh, mut pa, mut pb)",
+    );
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        }),
+        "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
     );
 }
