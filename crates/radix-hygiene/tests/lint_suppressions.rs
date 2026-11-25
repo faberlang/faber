@@ -6,8 +6,8 @@ use std::path::Path;
 /// Older conversion helpers have their own debt; they are deliberately outside this scope.
 #[test]
 fn extended_tensor_arithmetic_has_no_lint_suppressions() {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/faber/src/package/clif_device.rs");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/faber/src/package/clif_device_lift.rs");
     let source = std::fs::read_to_string(path).expect("read tensor bridge");
     let (_, operators) = source
         .split_once("/// Apply one elementwise operator over a tensor")

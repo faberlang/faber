@@ -1,0 +1,1576 @@
+//! Bridge operand lifting for the CLIF-JIT host: wire cells into scalar lanes and tensors.
+
+use super::*;
+
+/// One bridge lift operand: a broadcast scalar cell, or a tensor's owned logical data.
+enum LiftOperand {
+    Scalar(Value),
+    Tensor { shape: Vec<i64>, values: Vec<Value> },
+}
+
+/// Read one lift operand cell: a tensor tag resolves through the registry, any
+/// other cell is the scalar the generated code marshalled.
+fn lift_operand(arena: &Arena, state: &mut BridgeState, tag: i32, bits: i64) -> LiftOperand {
+    if tag == abi::TAG_TENSOR as i32 {
+        let tensor = lookup_tensor(arena, state, bits);
+        let borrow = tensor.borrow();
+        let Some(values) = borrow.logical_values() else {
+            drop(borrow);
+            trap(arena, "tensor lift layout is invalid");
+        };
+        let shape = borrow.shape.clone();
+        drop(borrow);
+        return LiftOperand::Tensor { shape, values };
+    }
+    LiftOperand::Scalar(cell_value(arena, state, tag, bits))
+}
+
+/// Broadcast a tensor pair whose shapes differ by one leading axis (`[B, D]` with `[D]`).
+///
+/// The lower-rank operand repeats along the new axis, so the pair then has one shape. Equal shapes
+/// and scalar operands pass through; any other unequal pair is the shape mismatch the caller traps.
+fn rank_extend_pair(
+    arena: &Arena,
+    left: LiftOperand,
+    right: LiftOperand,
+) -> (LiftOperand, LiftOperand) {
+    let (
+        LiftOperand::Tensor {
+            shape: left_shape,
+            values: left_values,
+        },
+        LiftOperand::Tensor {
+            shape: right_shape,
+            values: right_values,
+        },
+    ) = (&left, &right)
+    else {
+        return (left, right);
+    };
+    if left_shape == right_shape {
+        return (left, right);
+    }
+    let left_higher = left_shape.len() >= right_shape.len();
+    let (higher_shape, lower_shape, lower_values) = if left_higher {
+        (left_shape, right_shape, right_values)
+    } else {
+        (right_shape, left_shape, left_values)
+    };
+    if higher_shape.len() != lower_shape.len() + 1 || lower_shape[..] != higher_shape[1..] {
+        trap(arena, "tensor method shape mismatch");
+    }
+    let count = if left_higher {
+        left_values.len()
+    } else {
+        right_values.len()
+    };
+    if lower_values.is_empty() && count != 0 {
+        trap(arena, "tensor method shape mismatch");
+    }
+    let expanded = LiftOperand::Tensor {
+        shape: higher_shape.clone(),
+        values: (0..count)
+            .map(|index| lower_values[index % lower_values.len()].clone())
+            .collect(),
+    };
+    if left_higher {
+        (left, expanded)
+    } else {
+        (expanded, right)
+    }
+}
+
+/// One operand's float series; an integer scalar or cell converts by value.
+fn lift_floats(arena: &Arena, operand: &LiftOperand, count: usize) -> Vec<f64> {
+    match operand {
+        LiftOperand::Scalar(value) => vec![value_as_float(arena, value); count],
+        LiftOperand::Tensor { values, .. } => values
+            .iter()
+            .map(|value| value_as_float(arena, value))
+            .collect(),
+    }
+}
+
+/// One runner numeric value as its float form.
+#[allow(clippy::cast_precision_loss)]
+pub(super) fn value_as_float(arena: &Arena, value: &Value) -> f64 {
+    match value {
+        Value::Float(float) => *float,
+        Value::Int(bits) => *bits as f64,
+        Value::UInt(bits) => *bits as f64,
+        _ => trap(arena, "tensor lift element type mismatch"),
+    }
+}
+
+/// One runner value as its boolean form; mask logic traps on any other cell.
+fn value_as_bool(arena: &Arena, value: &Value) -> bool {
+    match value {
+        Value::Bool(flag) => *flag,
+        _ => trap(arena, "tensor logic element type mismatch"),
+    }
+}
+
+/// One operand's exact integer series.
+fn lift_ints(arena: &Arena, operand: &LiftOperand, count: usize) -> Vec<i128> {
+    match operand {
+        LiftOperand::Scalar(value) => vec![value_as_int(arena, value); count],
+        LiftOperand::Tensor { values, .. } => values
+            .iter()
+            .map(|value| value_as_int(arena, value))
+            .collect(),
+    }
+}
+
+/// One runner numeric value as its exact integer form.
+fn value_as_int(arena: &Arena, value: &Value) -> i128 {
+    match value {
+        Value::Int(bits) => i128::from(*bits),
+        Value::UInt(bits) => i128::from(*bits),
+        _ => trap(arena, "tensor lift element type mismatch"),
+    }
+}
+
+/// Round a binary significand right to nearest, with ties to even.
+fn round_shift_right_even(value: u64, shift: u32) -> u64 {
+    let retained = value >> shift;
+    let remainder_mask = (1_u64 << shift) - 1;
+    let remainder = value & remainder_mask;
+    let halfway = 1_u64 << (shift - 1);
+    retained + u64::from(remainder > halfway || (remainder == halfway && retained & 1 != 0))
+}
+
+/// Convert a binary64 value to binary32 using its bit layout rather than a narrowing cast.
+fn f64_to_f32_bits(value: f64) -> u32 {
+    let bits = value.to_bits();
+    let sign = if bits >> 63 == 0 { 0 } else { 0x8000_0000 };
+    let exponent_bits = (bits >> 52) & 0x7ff;
+    let fraction = bits & 0x000f_ffff_ffff_ffff;
+    if exponent_bits == 0x7ff {
+        let payload = u32::try_from(fraction >> 29).unwrap_or_default();
+        return sign
+            | if fraction == 0 {
+                0x7f80_0000
+            } else {
+                0x7fc0_0000 | payload
+            };
+    }
+    if exponent_bits == 0 {
+        return sign;
+    }
+
+    let mut exponent = i64::from(u32::try_from(exponent_bits).unwrap_or_default()) - 1023;
+    let significand = (1_u64 << 52) | fraction;
+    if exponent >= -126 {
+        let mut rounded = round_shift_right_even(significand, 29);
+        if rounded == 1_u64 << 24 {
+            rounded >>= 1;
+            exponent += 1;
+        }
+        if exponent > 127 {
+            return sign | 0x7f80_0000;
+        }
+        let encoded_exponent = u32::try_from(exponent + 127).unwrap_or_default() << 23;
+        let encoded_fraction = u32::try_from(rounded - (1_u64 << 23)).unwrap_or_default();
+        sign | encoded_exponent | encoded_fraction
+    } else if exponent < -150 {
+        sign
+    } else {
+        let shift = u32::try_from(-(exponent + 97)).unwrap_or_default();
+        let rounded = round_shift_right_even(significand, shift);
+        sign | u32::try_from(rounded).unwrap_or_default()
+    }
+}
+
+/// Narrow a binary64 carrier to its nearest-even binary32 value without `as`.
+pub(super) fn narrow_f64(value: f64) -> f32 {
+    f32::from_bits(f64_to_f32_bits(value))
+}
+
+/// Build one result cell value under the result kind, applying the store width.
+#[allow(clippy::cast_precision_loss)]
+pub(super) fn lift_result_value(
+    arena: &Arena,
+    kind: i64,
+    float: Option<f64>,
+    int: Option<i128>,
+) -> Value {
+    let overflow =
+        move || -> ! { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
+    let exact = || int.unwrap_or_else(|| overflow());
+    match kind {
+        device::DENSE_KIND_F32 | device::DENSE_KIND_F64 => {
+            let value = float.or_else(|| int.map(|wide| wide as f64));
+            let value = value.unwrap_or_else(|| trap(arena, "tensor lift element type mismatch"));
+            let value = if kind == device::DENSE_KIND_F32 {
+                f64::from(narrow_f64(value))
+            } else {
+                value
+            };
+            Value::Float(value)
+        }
+        device::TENSOR_KIND_I8
+        | device::TENSOR_KIND_I16
+        | device::TENSOR_KIND_U16
+        | device::DENSE_KIND_U8
+        | device::DENSE_KIND_U32
+        | device::DENSE_KIND_U64
+        | device::DENSE_KIND_I32
+        | device::DENSE_KIND_I64 => {
+            let (low, high, name) = match kind {
+                device::TENSOR_KIND_I8 => (i128::from(i8::MIN), i128::from(i8::MAX), "i8"),
+                device::TENSOR_KIND_I16 => (i128::from(i16::MIN), i128::from(i16::MAX), "i16"),
+                device::TENSOR_KIND_U16 => (0, i128::from(u16::MAX), "u16"),
+                device::DENSE_KIND_U8 => (0, i128::from(u8::MAX), "u8"),
+                device::DENSE_KIND_U32 => (0, i128::from(u32::MAX), "u32"),
+                device::DENSE_KIND_U64 => (0, i128::from(u64::MAX), "u64"),
+                device::DENSE_KIND_I32 => (i128::from(i32::MIN), i128::from(i32::MAX), "i32"),
+                device::DENSE_KIND_I64 => (i128::from(i64::MIN), i128::from(i64::MAX), "i64"),
+                _ => trap(arena, "tensor lift element type mismatch"),
+            };
+            let value = exact();
+            // WHY: the declared width applies at this finished-cell store and only here, so
+            // a value outside the slot reports the store identity naming the slot's type
+            // (unary minus over u8 lanes traps as `-200 does not fit in `u8``), while the
+            // exact envelope itself was already checked by the widening arithmetic.
+            if !(low..=high).contains(&value) {
+                trap(
+                    arena,
+                    &format!("{value} does not fit in `{name}` (tensor element)"),
+                );
+            }
+            if kind == device::DENSE_KIND_U64 {
+                Value::UInt(u64::try_from(value).unwrap_or_else(|_| overflow()))
+            } else {
+                Value::Int(i64::try_from(value).unwrap_or_else(|_| overflow()))
+            }
+        }
+        _ => trap(arena, "tensor lift element type mismatch"),
+    }
+}
+
+/// Apply a unary math or activation operation and preserve the tensor's declared backing kind.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; `handle` names a registered tensor.
+#[allow(clippy::cast_precision_loss)]
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn tensor_map(
+    arena: *const Arena,
+    handle: i64,
+    op: i64,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    if op == 104 {
+        return tensor_convert_integer(arena, handle, kind);
+    }
+    let output_kind = tensor_kind_from_code(arena, kind);
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let (shape, values) = {
+            let source = source.borrow();
+            let values = source
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor unary layout is invalid"));
+            (source.shape.clone(), values)
+        };
+        let mapped = values
+            .into_iter()
+            .map(|value| {
+                let result = match (op, value) {
+                    (0, Value::Float(value)) => Value::Float(value.abs()),
+                    (0, Value::Int(value)) if output_kind == Some(DenseKind::U64) => {
+                        Value::UInt(value.unsigned_abs())
+                    }
+                    (0, Value::Int(value)) => Value::Int(
+                        value
+                            .checked_abs()
+                            .unwrap_or_else(|| trap(arena, "integer overflow")),
+                    ),
+                    (0, Value::UInt(value)) => Value::UInt(value),
+                    (100, Value::Float(value)) => Value::Float(value.max(0.0)),
+                    (100, Value::Int(value)) => Value::Int(value.max(0)),
+                    (101, Value::Float(value)) => {
+                        let alpha = (2.0 / std::f64::consts::PI).sqrt();
+                        let beta = 0.044_715;
+                        Value::Float(
+                            0.5 * value
+                                * (1.0 + (alpha * (value + beta * (value * value * value))).tanh()),
+                        )
+                    }
+                    (103, Value::Float(value)) => {
+                        let result = value.exp();
+                        if !result.is_finite() {
+                            trap(arena, "tensor exp overflow");
+                        }
+                        Value::Float(result)
+                    }
+                    (102, Value::Float(value)) => Value::Float(value),
+                    (102, Value::Int(value)) => Value::Float(value as f64),
+                    (102, Value::UInt(value)) => Value::Float(value as f64),
+                    (op @ 1..=21, Value::Float(value)) => {
+                        let result = match op {
+                            1 => value.sqrt(),
+                            2 => value.cbrt(),
+                            3 => value.exp(),
+                            4 => value.ln(),
+                            5 => value.log10(),
+                            6 => value.sin(),
+                            7 => value.cos(),
+                            8 => value.tan(),
+                            9 => value.asin(),
+                            10 => value.acos(),
+                            11 => value.atan(),
+                            12 => value.sinh(),
+                            13 => value.cosh(),
+                            14 => value.tanh(),
+                            15 => value.asinh(),
+                            16 => value.acosh(),
+                            17 => value.atanh(),
+                            18 => value.exp2(),
+                            19 => value.log2(),
+                            20 => value.exp_m1(),
+                            _ => value.ln_1p(),
+                        };
+                        Value::Float(result)
+                    }
+                    _ => trap(arena, "tensor unary element type mismatch"),
+                };
+                match (output_kind, result) {
+                    (Some(DenseKind::F32), Value::Float(value)) if !matches!(op, 101 | 103) => {
+                        Value::Float(f64::from(narrow_f64(value)))
+                    }
+                    (Some(DenseKind::U32), Value::Int(value)) if value >= 0 => {
+                        Value::UInt(u64::from(
+                            u32::try_from(value)
+                                .unwrap_or_else(|_| trap(arena, "integer overflow")),
+                        ))
+                    }
+                    (Some(DenseKind::U64), Value::Int(value)) if value >= 0 => Value::UInt(
+                        u64::try_from(value).unwrap_or_else(|_| trap(arena, "integer overflow")),
+                    ),
+                    (_, result) => result,
+                }
+            })
+            .collect::<Vec<_>>();
+        match tensor_value_kind(mapped, output_kind, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor unary result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// Elementwise binary tensor math over two equal-shape tensor handles:
+/// `(left handle, right handle, op, kind) -> handle`. Op 0 is atan2 (`left`
+/// carries `y`, `right` carries `x`) and op 1 is hypot. Each element pair
+/// computes in binary64, a binary32 result kind narrows per element as the
+/// unary bridge does, and a shape mismatch or a non-float cell traps.
+pub(super) unsafe extern "C" fn tensor_map2(
+    arena: *const Arena,
+    left_handle: i64,
+    right_handle: i64,
+    op: i64,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let output_kind = tensor_kind_from_code(arena, kind);
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[left_handle, right_handle]);
+        let left = lookup_tensor(arena, state, left_handle);
+        let right = lookup_tensor(arena, state, right_handle);
+        let (shape, ys) = {
+            let left = left.borrow();
+            let values = left
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor binary layout is invalid"));
+            (left.shape.clone(), values)
+        };
+        let xs = {
+            let right = right.borrow();
+            if right.shape != shape {
+                trap(arena, "tensor binary operand shapes differ");
+            }
+            right
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor binary layout is invalid"))
+        };
+        let mapped = ys
+            .into_iter()
+            .zip(xs)
+            .map(|(y, x)| {
+                let (Value::Float(y), Value::Float(x)) = (y, x) else {
+                    trap(arena, "tensor binary element type mismatch");
+                };
+                let result = match op {
+                    0 => y.atan2(x),
+                    1 => y.hypot(x),
+                    _ => trap(arena, "tensor binary operator"),
+                };
+                match output_kind {
+                    Some(DenseKind::F32) => Value::Float(f64::from(narrow_f64(result))),
+                    _ => Value::Float(result),
+                }
+            })
+            .collect::<Vec<_>>();
+        match tensor_value_kind(mapped, output_kind, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor binary result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// One integer-tensor conversion cell, or the message op 104 would trap with. Checked
+/// narrowing records that message instead of trapping; the trapping conversion calls the same
+/// rules so both routes word an out-of-range cell identically.
+fn convert_integer_cell(
+    value: Value,
+    width: radix_types::NumericWidth,
+    low: i128,
+    high: i128,
+) -> Result<Value, String> {
+    use radix_types::NumericWidth;
+    let (exact, source_kind) = match value {
+        Value::Int(v) => (i128::from(v), "numerus"),
+        Value::UInt(v) => (i128::from(v), "numerus"),
+        Value::Float(v) => {
+            let rounded = v.trunc();
+            if !rounded.is_finite() {
+                return Err(radix_runtime_contract::trap::text::conversion_out_of_range(
+                    "fractus", "numerus",
+                ));
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let exact = if width == NumericWidth::U64 {
+                if !(0.0..18_446_744_073_709_551_616.0).contains(&rounded) {
+                    return Err(radix_runtime_contract::trap::text::conversion_out_of_range(
+                        "fractus", "numerus",
+                    ));
+                }
+                i128::from(rounded as u64)
+            } else {
+                if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&rounded) {
+                    return Err(radix_runtime_contract::trap::text::conversion_out_of_range(
+                        "fractus", "numerus",
+                    ));
+                }
+                i128::from(rounded as i64)
+            };
+            (exact, "fractus")
+        }
+        _ => return Err("tensor unary element type mismatch".to_owned()),
+    };
+    if !(low..=high).contains(&exact) {
+        return Err(radix_runtime_contract::trap::text::conversion_out_of_range(
+            source_kind,
+            "numerus",
+        ));
+    }
+    if width == NumericWidth::U64 {
+        u64::try_from(exact)
+            .map(Value::UInt)
+            .map_err(|_| "integer tensor conversion unsigned carrier".to_owned())
+    } else {
+        i64::try_from(exact)
+            .map(Value::Int)
+            .map_err(|_| "integer tensor conversion signed carrier".to_owned())
+    }
+}
+
+/// Explicit elementwise numeric conversion to a trapping fixed-width integer tensor.
+/// Widening, float-to-int truncation, and checked narrowing follow the scalar rules:
+/// non-finite floats and out-of-range cells trap rather than wrapping or saturating.
+fn tensor_convert_integer(arena: &Arena, handle: i64, code: i64) -> i64 {
+    use radix_types::NumericWidth;
+    let width = match code {
+        device::TENSOR_KIND_I8 => NumericWidth::I8,
+        device::TENSOR_KIND_I16 => NumericWidth::I16,
+        device::TENSOR_KIND_U16 => NumericWidth::U16,
+        device::DENSE_KIND_I32 => NumericWidth::I32,
+        device::DENSE_KIND_I64 => NumericWidth::I64,
+        device::DENSE_KIND_U8 => NumericWidth::U8,
+        device::DENSE_KIND_U32 => NumericWidth::U32,
+        device::DENSE_KIND_U64 => NumericWidth::U64,
+        _ => trap(arena, "integer tensor conversion kind"),
+    };
+    let (low, high) = width
+        .integer_range()
+        .unwrap_or_else(|| trap(arena, "integer tensor conversion kind"));
+    let output_kind = kind_from_code(arena, code);
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let (shape, values) = {
+            let source = source.borrow();
+            let values = source
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor unary layout is invalid"));
+            (source.shape.clone(), values)
+        };
+        let converted = values
+            .into_iter()
+            .map(|value| {
+                convert_integer_cell(value, width, low, high)
+                    .unwrap_or_else(|message| trap(arena, &message))
+            })
+            .collect::<Vec<_>>();
+        match tensor_value_kind(converted, Some(output_kind), shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor unary result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// Narrow an integer tensor under a new target kind, reporting the first cell that does not fit
+/// instead of trapping: `(handle, element kind code) -> handle`. A fitting tensor returns its
+/// fresh handle; an out-of-range cell returns the zero handle and records the message op 104
+/// would trap with for [`tensor_narrow_failure`].
+///
+/// # Safety
+///
+/// `handle` names a tensor in the bridge registry for the call.
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn tensor_narrow_checked(
+    arena: *const Arena,
+    handle: i64,
+    code: i64,
+) -> i64 {
+    use radix_types::NumericWidth;
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let width = match code {
+        device::TENSOR_KIND_I8 => NumericWidth::I8,
+        device::TENSOR_KIND_I16 => NumericWidth::I16,
+        device::TENSOR_KIND_U16 => NumericWidth::U16,
+        device::DENSE_KIND_I32 => NumericWidth::I32,
+        device::DENSE_KIND_I64 => NumericWidth::I64,
+        device::DENSE_KIND_U8 => NumericWidth::U8,
+        device::DENSE_KIND_U32 => NumericWidth::U32,
+        device::DENSE_KIND_U64 => NumericWidth::U64,
+        _ => trap(arena, "integer tensor conversion kind"),
+    };
+    let (low, high) = width
+        .integer_range()
+        .unwrap_or_else(|| trap(arena, "integer tensor conversion kind"));
+    let output_kind = kind_from_code(arena, code);
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let (shape, values) = {
+            let source = source.borrow();
+            let values = source
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor unary layout is invalid"));
+            (source.shape.clone(), values)
+        };
+        let mut converted = Vec::with_capacity(values.len());
+        for value in values {
+            match convert_integer_cell(value, width, low, high) {
+                Ok(value) => converted.push(value),
+                Err(message) => {
+                    state.narrow_failure = Some(message);
+                    return 0;
+                }
+            }
+        }
+        match tensor_value_kind(converted, Some(output_kind), shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor unary result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// The interpreter's wording of the latest checked integer narrowing's out-of-range cell.
+pub(super) unsafe extern "C" fn tensor_narrow_failure(arena: *const Arena) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let message = state.narrow_failure.take().unwrap_or_default();
+        text_cell(message.as_bytes())
+    })
+}
+
+/// Publish cells whose result-width policy has already been applied by `lift_result_value`.
+/// F32 cells can be packed directly: asking `from_values_exact` to prove them again adds
+/// a full scan, while keeping an inexact result boxed would violate the declared width.
+pub(super) fn lift_result_tensor(
+    arena: &Arena,
+    data: Vec<Value>,
+    kind: DenseKind,
+    shape: Vec<i64>,
+) -> Tensor {
+    if kind == DenseKind::F32 {
+        let values = data
+            .into_iter()
+            .map(|value| match value {
+                Value::Float(value) => narrow_f64(value),
+                _ => trap(arena, "tensor lift element type mismatch"),
+            })
+            .collect();
+        let tensor = TensorValue::try_contiguous_typed(
+            radix_mir_values::dense::DenseStorage::F32(values),
+            shape,
+        )
+        .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
+        return Rc::new(RefCell::new(tensor));
+    }
+    match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+        Ok(Value::Tensor(tensor)) => tensor,
+        Ok(_) => trap(arena, "tensor lift result carrier"),
+        Err(error) => trap(arena, &error.message),
+    }
+}
+
+/// Store an integer tensor under a declared element policy. The source remains unchanged;
+/// every finished cell is checked before fresh backing is published to generated code.
+///
+/// # Safety
+///
+/// `arena` is live; `suffix` points to `length` bytes in the generated image.
+pub(super) unsafe extern "C" fn tensor_store(
+    arena: *const Arena,
+    handle: i64,
+    code: i64,
+    suffix: *const u8,
+    length: i64,
+) -> i64 {
+    // SAFETY: the generated caller owns the arena and the static suffix bytes for this call.
+    let arena = unsafe { &*arena };
+    // SAFETY: the emitter supplies the exact length of its static suffix data.
+    let suffix = unsafe { std::slice::from_raw_parts(suffix, length as usize) };
+    let suffix = String::from_utf8_lossy(suffix);
+    use radix_types::NumericWidth;
+    let width = match code {
+        device::TENSOR_KIND_I8 => NumericWidth::I8,
+        device::TENSOR_KIND_I16 => NumericWidth::I16,
+        device::TENSOR_KIND_U16 => NumericWidth::U16,
+        device::DENSE_KIND_I32 => NumericWidth::I32,
+        device::DENSE_KIND_I64 => NumericWidth::I64,
+        device::DENSE_KIND_U8 => NumericWidth::U8,
+        device::DENSE_KIND_U32 => NumericWidth::U32,
+        device::DENSE_KIND_U64 => NumericWidth::U64,
+        _ => trap(arena, "integer tensor store kind"),
+    };
+    let (low, high) = width
+        .integer_range()
+        .unwrap_or_else(|| trap(arena, "integer tensor store kind"));
+    let kind = kind_from_code(arena, code);
+    with_bridge(arena, |state| {
+        let source = lookup_tensor(arena, state, handle);
+        let source = source.borrow();
+        let Some(values) = source.logical_values() else {
+            match source.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor logical layout is invalid"),
+            }
+        };
+        let shape = source.shape.clone();
+        drop(source);
+        let data = values
+            .into_iter()
+            .map(|value| {
+                let exact = value_as_int(arena, &value);
+                if !(low..=high).contains(&exact) {
+                    trap(arena, &format!("{exact}{suffix}"));
+                }
+                if width == NumericWidth::U64 {
+                    Value::UInt(
+                        u64::try_from(exact).unwrap_or_else(|_| {
+                            trap(arena, "integer tensor store unsigned carrier")
+                        }),
+                    )
+                } else {
+                    Value::Int(
+                        i64::try_from(exact)
+                            .unwrap_or_else(|_| trap(arena, "integer tensor store signed carrier")),
+                    )
+                }
+            })
+            .collect();
+        collect_if_due(arena, state, &[handle]);
+        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "integer tensor store result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// Tensor methods compute in binary64, then round binary32 result cells; explicit lifted
+/// operators apply the same result-width rule. Keep this separate from existing lift paths so
+/// their packing and hot loops are unchanged.
+///
+/// # Safety
+/// `arena` is live and tensor-tagged operands are registered bridge handles.
+pub(super) unsafe extern "C" fn tensor_method(
+    arena: *const Arena,
+    op: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+    kind: i64,
+) -> i64 {
+    if !matches!(kind, device::DENSE_KIND_F32 | device::DENSE_KIND_F64) {
+        // SAFETY: the method's operands obey the identical lift ABI.
+        return unsafe {
+            if op <= 2 {
+                tensor_lift(arena, op, left_tag, left_bits, right_tag, right_bits, kind)
+            } else {
+                tensor_arithmetic(arena, op, left_tag, left_bits, right_tag, right_bits, kind)
+            }
+        };
+    }
+    // SAFETY: the generated caller owns the live arena.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[left_bits, right_bits]);
+        if let Some(handle) = dense_float_method(
+            arena, state, op, left_tag, left_bits, right_tag, right_bits, kind,
+        ) {
+            return handle;
+        }
+        let left = lift_operand(arena, state, left_tag, left_bits);
+        let right = if op == 5 {
+            LiftOperand::Scalar(Value::Float(0.0))
+        } else {
+            lift_operand(arena, state, right_tag, right_bits)
+        };
+        let (left, right) = rank_extend_pair(arena, left, right);
+        let shape = match (&left, &right) {
+            (LiftOperand::Tensor { shape: left, .. }, LiftOperand::Tensor { shape: right, .. }) => {
+                if left != right {
+                    trap(arena, "tensor method shape mismatch");
+                }
+                left.clone()
+            }
+            (LiftOperand::Tensor { shape, .. }, _) | (_, LiftOperand::Tensor { shape, .. }) => {
+                shape.clone()
+            }
+            _ => trap(arena, "tensor method has no tensor operand"),
+        };
+        let count = tensor_shape_element_count(&shape)
+            .unwrap_or_else(|| trap(arena, "tensor method shape is invalid"));
+        let left = lift_floats(arena, &left, count);
+        let right = lift_floats(arena, &right, count);
+        let data = left
+            .into_iter()
+            .zip(right)
+            .map(|(left, right)| {
+                let value = match op {
+                    0 => left + right,
+                    1 => left - right,
+                    2 => left * right,
+                    3 => left / right,
+                    5 => -left,
+                    _ => trap(arena, "tensor method operator"),
+                };
+                let value = if kind == device::DENSE_KIND_F32 {
+                    f64::from(narrow_f64(value))
+                } else {
+                    value
+                };
+                Value::Float(value)
+            })
+            .collect();
+        match tensor_value_kind(
+            data,
+            Some(kind_from_code(arena, kind)),
+            shape,
+            Span::default(),
+        ) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor method result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// One fast-path operand series: a borrowed tensor prefix or one broadcast scalar.
+enum DenseFloatSeries {
+    Tensor(Vec<f64>),
+    Scalar(f64),
+}
+
+impl DenseFloatSeries {
+    fn read(&self, index: usize) -> f64 {
+        match self {
+            Self::Tensor(values) => values[index],
+            Self::Scalar(value) => *value,
+        }
+    }
+}
+
+/// The dense-float form of [`tensor_method`]: read each tensor operand's row-major float
+/// prefix directly ([`TensorValue::float_prefix`]), apply the operator elementwise in
+/// binary64, and store the result as typed dense storage — no boxed carriers cross the
+/// bridge. The stored values, traps, and result carrier are exactly what the boxed path
+/// produces: binary64 keeps the computed bits, binary32 narrows each result through
+/// [`narrow_f64`] as [`lift_result_value`] does. `None` declines anything else — rank
+/// broadcasts, shape mismatches, non-float, boxed, deferred, or short backings, failed
+/// synchronizations, or unrepresentable shapes — and the caller keeps its boxed path, so
+/// every such run behaves exactly as before.
+fn dense_float_method(
+    arena: &Arena,
+    state: &mut BridgeState,
+    op: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+    kind: i64,
+) -> Option<i64> {
+    let result_kind = match kind {
+        x if x == device::DENSE_KIND_F64 => DenseKind::F64,
+        x if x == device::DENSE_KIND_F32 => DenseKind::F32,
+        _ => return None,
+    };
+    if !matches!(op, 0..=3 | 5) {
+        return None;
+    }
+    let tensor_tag = abi::TAG_TENSOR as i32;
+    let left_tensor = (left_tag == tensor_tag).then(|| lookup_tensor(arena, state, left_bits));
+    // Negation carries a dummy scalar right operand; no tensor is lifted for it.
+    let right_tensor = if op == 5 {
+        None
+    } else {
+        (right_tag == tensor_tag).then(|| lookup_tensor(arena, state, right_bits))
+    };
+    let shape = match (&left_tensor, &right_tensor) {
+        (Some(left), Some(right)) => {
+            let left_shape = left.borrow().shape.clone();
+            let right_shape = right.borrow().shape.clone();
+            if left_shape != right_shape {
+                // The boxed path decides between the rank broadcast and the mismatch trap.
+                return None;
+            }
+            left_shape
+        }
+        (Some(left), None) => left.borrow().shape.clone(),
+        (None, Some(right)) => right.borrow().shape.clone(),
+        (None, None) => return None,
+    };
+    let count = tensor_shape_element_count(&shape)?;
+    let left = match &left_tensor {
+        Some(tensor) => DenseFloatSeries::Tensor(tensor.borrow().float_prefix(count)?),
+        None => DenseFloatSeries::Scalar(value_as_float(
+            arena,
+            &cell_value(arena, state, left_tag, left_bits),
+        )),
+    };
+    let right = match (&right_tensor, op) {
+        (Some(tensor), _) => DenseFloatSeries::Tensor(tensor.borrow().float_prefix(count)?),
+        (None, 5) => DenseFloatSeries::Scalar(0.0),
+        (None, _) => DenseFloatSeries::Scalar(value_as_float(
+            arena,
+            &cell_value(arena, state, right_tag, right_bits),
+        )),
+    };
+    let mut data = Vec::with_capacity(count);
+    match op {
+        0 => {
+            for index in 0..count {
+                data.push(left.read(index) + right.read(index));
+            }
+        }
+        1 => {
+            for index in 0..count {
+                data.push(left.read(index) - right.read(index));
+            }
+        }
+        2 => {
+            for index in 0..count {
+                data.push(left.read(index) * right.read(index));
+            }
+        }
+        3 => {
+            for index in 0..count {
+                data.push(left.read(index) / right.read(index));
+            }
+        }
+        _ => {
+            for index in 0..count {
+                data.push(-left.read(index));
+            }
+        }
+    }
+    let storage = match result_kind {
+        DenseKind::F64 => DenseStorage::F64(data),
+        DenseKind::F32 => DenseStorage::F32(data.into_iter().map(narrow_f64).collect()),
+        _ => return None,
+    };
+    let tensor = TensorValue::try_contiguous_typed(storage, shape)?;
+    Some(tensor_handle(state, &Rc::new(RefCell::new(tensor))))
+}
+
+/// Apply one floating operator to all cells after selecting it once for the whole lift.
+/// Monomorphized operators keep division out of the existing add/subtract/multiply cell loops.
+fn lift_float_values(
+    arena: &Arena,
+    kind_code: i64,
+    left: &[f64],
+    right: &[f64],
+    count: usize,
+    operator: impl Fn(f64, f64) -> f64,
+) -> Vec<Value> {
+    (0..count)
+        .map(|index| {
+            let value = operator(left[index], right[index]);
+            lift_result_value(arena, kind_code, Some(value), None)
+        })
+        .collect()
+}
+
+/// Apply one elementwise operator over a tensor and a tensor or broadcast scalar:
+/// (op, left tag, left bits, right tag, right bits, result element kind) -> handle.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; tensor tags name registry tensors.
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn tensor_lift(
+    arena: *const Arena,
+    op: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let kind_code = kind;
+    let kind = kind_from_code(arena, kind_code);
+    if !matches!(op, 0..=3) || (op == 3 && !matches!(kind, DenseKind::F32 | DenseKind::F64)) {
+        trap(arena, "device bridge tensor lift operator");
+    }
+    let op = op;
+    with_bridge(arena, move |state| {
+        let left = lift_operand(arena, state, left_tag, left_bits);
+        let right = lift_operand(arena, state, right_tag, right_bits);
+        let (shape, extra) = match (&left, &right) {
+            (LiftOperand::Tensor { shape: left, .. }, LiftOperand::Tensor { shape: right, .. }) => {
+                if left != right {
+                    trap(arena, "tensor lift shape");
+                }
+                (left.clone(), vec![left_bits, right_bits])
+            }
+            (LiftOperand::Tensor { shape, .. }, LiftOperand::Scalar(_)) => {
+                let extra = vec![left_bits];
+                (shape.clone(), extra)
+            }
+            (LiftOperand::Scalar(_), LiftOperand::Tensor { shape, .. }) => {
+                let extra = vec![right_bits];
+                (shape.clone(), extra)
+            }
+            (LiftOperand::Scalar(_), LiftOperand::Scalar(_)) => {
+                trap(arena, "device bridge tensor lift operands")
+            }
+        };
+        let count: usize = shape
+            .iter()
+            .try_fold(1_usize, |count, extent| {
+                usize::try_from(*extent)
+                    .ok()
+                    .and_then(|extent| count.checked_mul(extent))
+            })
+            .unwrap_or_else(|| trap(arena, "tensor element count overflows"));
+        let float_domain = matches!(kind, DenseKind::F32 | DenseKind::F64)
+            || float_lifted(&left)
+            || float_lifted(&right);
+        let data: Vec<Value> = if float_domain {
+            let left = lift_floats(arena, &left, count);
+            let right = lift_floats(arena, &right, count);
+            match op {
+                0 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a + b),
+                1 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a - b),
+                2 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a * b),
+                _ => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a / b),
+            }
+        } else {
+            let overflow = || trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW);
+            let left = lift_ints(arena, &left, count);
+            let right = lift_ints(arena, &right, count);
+            (0..count)
+                .map(|index| {
+                    let (a, b) = (left[index], right[index]);
+                    let exact = match op {
+                        0 => a.checked_add(b),
+                        1 => a.checked_sub(b),
+                        _ => a.checked_mul(b),
+                    }
+                    .unwrap_or_else(|| overflow());
+                    lift_result_value(arena, kind_code, None, Some(exact))
+                })
+                .collect()
+        };
+        collect_if_due(arena, state, &extra);
+        let tensor = lift_result_tensor(arena, data, kind, shape);
+        tensor_handle(state, &tensor)
+    })
+}
+
+/// Apply one elementwise operator over a tensor and a tensor or broadcast scalar:
+/// (op, left tag, left bits, right tag, right bits, result element kind) -> handle.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; tensor tags name registry tensors.
+pub(super) unsafe extern "C" fn tensor_arithmetic(
+    arena: *const Arena,
+    op: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let kind_code = kind;
+    let kind = kind_from_code(arena, kind_code);
+    if !matches!(op, 3..=20) {
+        trap(arena, "device bridge tensor lift operator");
+    }
+    if matches!(op, 9 | 10) && !matches!(kind, DenseKind::F32 | DenseKind::F64) {
+        trap(arena, "tensor math requires a floating element type");
+    }
+    with_bridge(arena, move |state| {
+        let left = lift_operand(arena, state, left_tag, left_bits);
+        let right = if matches!(op, 5 | 9 | 10 | 17) {
+            LiftOperand::Scalar(Value::Int(0))
+        } else {
+            lift_operand(arena, state, right_tag, right_bits)
+        };
+        let (shape, count, extra) = match (&left, &right) {
+            (
+                LiftOperand::Tensor {
+                    shape: left,
+                    values: a,
+                },
+                LiftOperand::Tensor {
+                    shape: right,
+                    values: b,
+                },
+            ) => {
+                if left != right {
+                    trap(
+                        arena,
+                        &format!("tensor lift shapes {left:?} and {right:?} differ"),
+                    );
+                }
+                if a.len() != b.len() {
+                    trap(arena, "tensor lift backing-length mismatch");
+                }
+                (left.clone(), a.len(), vec![left_bits, right_bits])
+            }
+            (LiftOperand::Tensor { shape, values }, LiftOperand::Scalar(_)) => {
+                (shape.clone(), values.len(), vec![left_bits])
+            }
+            (LiftOperand::Scalar(_), LiftOperand::Tensor { shape, values }) => {
+                (shape.clone(), values.len(), vec![right_bits])
+            }
+            (LiftOperand::Scalar(_), LiftOperand::Scalar(_)) => {
+                trap(arena, "tensor lift has no tensor operand")
+            }
+        };
+        if matches!(op, 11..=20) {
+            let left_values = lift_values(&left, count);
+            let right_values = lift_values(&right, count);
+            let data = (0..count)
+                .map(|index| match op {
+                    11 | 12 => {
+                        let equal = left_values[index] == right_values[index];
+                        Value::Bool(if op == 11 { equal } else { !equal })
+                    }
+                    // The interpreter's own ordered comparison, so NaN, signed and unsigned
+                    // mixes and bit patterns order exactly as there.
+                    13 | 14 | 15 | 16 => radix_mir_values::value::compare_values(
+                        left_values[index].clone(),
+                        right_values[index].clone(),
+                        match op {
+                            13 => radix_mir::MirBinOp::Lt,
+                            14 => radix_mir::MirBinOp::Gt,
+                            15 => radix_mir::MirBinOp::LtEq,
+                            _ => radix_mir::MirBinOp::GtEq,
+                        },
+                        Span::default(),
+                    )
+                    .unwrap_or_else(|error| trap(arena, &error.message)),
+                    17 => Value::Bool(!value_as_bool(arena, &left_values[index])),
+                    18 => Value::Bool(
+                        value_as_bool(arena, &left_values[index])
+                            && value_as_bool(arena, &right_values[index]),
+                    ),
+                    19 => Value::Bool(
+                        value_as_bool(arena, &left_values[index])
+                            || value_as_bool(arena, &right_values[index]),
+                    ),
+                    // Coalescing fills each `none` cell of the left tensor with the right
+                    // carrier, the interpreter's per-element `vel` verdict: only the none
+                    // value is absent, every present carrier crosses unchanged.
+                    20 => {
+                        if matches!(left_values[index], Value::Nil) {
+                            right_values[index].clone()
+                        } else {
+                            left_values[index].clone()
+                        }
+                    }
+                    _ => trap(arena, "device bridge tensor lift operator"),
+                })
+                .collect();
+            collect_if_due(arena, state, &extra);
+            return match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+                Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+                Ok(_) => trap(arena, "tensor comparison result carrier"),
+                Err(error) => trap(arena, &error.message),
+            };
+        }
+        let float_domain = matches!(op, 9 | 10) || float_lifted(&left) || float_lifted(&right);
+        // True division converts the operands directly, just like mixed float arithmetic.
+        // In particular, keep the full unsigned magnitude without per-cell result wrappers.
+        let data: Vec<Value> = if float_domain || op == 6 {
+            let left = lift_floats(arena, &left, count);
+            let right = lift_floats(arena, &right, count);
+            (0..count)
+                .map(|index| {
+                    let (a, b) = (left[index], right[index]);
+                    let value = match op {
+                        3 | 6 => {
+                            // Integer true division traps on zero; float division stays IEEE.
+                            if !float_domain && b == 0.0 {
+                                trap(arena, "integer division failed");
+                            }
+                            a / b
+                        }
+                        4 => {
+                            let remainder = a % b;
+                            if remainder == 0.0 {
+                                0.0_f64.copysign(b)
+                            } else if (remainder < 0.0) != (b < 0.0) {
+                                remainder + b
+                            } else {
+                                remainder
+                            }
+                        }
+                        5 => -a,
+                        7 => tensor_float_extremum(a, b, true),
+                        8 => tensor_float_extremum(a, b, false),
+                        9 => a.sqrt(),
+                        _ => a.cbrt(),
+                    };
+                    lift_result_value(arena, kind_code, Some(value), None)
+                })
+                .collect()
+        } else {
+            let overflow = || trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW);
+            let left = lift_ints(arena, &left, count);
+            let right = lift_ints(arena, &right, count);
+            (0..count)
+                .map(|index| {
+                    let (a, b) = (left[index], right[index]);
+                    if matches!(op, 3 | 4) && b == 0 {
+                        trap(arena, "integer division failed");
+                    }
+                    let exact = match op {
+                        3 | 4 => {
+                            let quotient = a.checked_div(b).unwrap_or_else(&overflow);
+                            let remainder = a.checked_rem(b).unwrap_or_else(&overflow);
+                            let adjust = remainder != 0 && ((remainder < 0) != (b < 0));
+                            if op == 3 {
+                                quotient - i128::from(adjust)
+                            } else if adjust {
+                                remainder + b
+                            } else {
+                                remainder
+                            }
+                        }
+                        5 => a.checked_neg().unwrap_or_else(&overflow),
+                        7 => a.max(b),
+                        _ => a.min(b),
+                    };
+                    lift_result_value(arena, kind_code, None, Some(exact))
+                })
+                .collect()
+        };
+        collect_if_due(arena, state, &extra);
+        let tensor = lift_result_tensor(arena, data, kind, shape);
+        tensor_handle(state, &tensor)
+    })
+}
+
+/// Select tensor lanes by a boolean mask: (mask tag, mask bits, then tag, then bits,
+/// else tag, else bits, result element kind) -> handle.
+///
+/// The mask is a `TAG_TENSOR` cell of boolean cells; each branch is a tensor of the
+/// mask's shape or a broadcast scalar. Every lane of both branches is read before the
+/// verdict chooses the stored cell, mirroring the eager interpreter lift: neither side
+/// is skipped, and the result keeps the mask's shape under the declared element kind.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; tensor tags name registry tensors.
+pub(super) unsafe extern "C" fn tensor_select(
+    arena: *const Arena,
+    mask_tag: i32,
+    mask_bits: i64,
+    then_tag: i32,
+    then_bits: i64,
+    else_tag: i32,
+    else_bits: i64,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let kind = kind_from_code(arena, kind);
+    with_bridge(arena, move |state| {
+        let mask = lift_operand(arena, state, mask_tag, mask_bits);
+        let then_operand = lift_operand(arena, state, then_tag, then_bits);
+        let else_operand = lift_operand(arena, state, else_tag, else_bits);
+        let LiftOperand::Tensor {
+            shape,
+            values: mask_values,
+        } = &mask
+        else {
+            trap(arena, "device bridge tensor select mask");
+        };
+        let count = mask_values.len();
+        let mut extra = vec![mask_bits];
+        let then_values = select_branch(arena, &then_operand, shape, count, then_bits, &mut extra);
+        let else_values = select_branch(arena, &else_operand, shape, count, else_bits, &mut extra);
+        let data = (0..count)
+            .map(|index| {
+                if value_as_bool(arena, &mask_values[index]) {
+                    then_values[index].clone()
+                } else {
+                    else_values[index].clone()
+                }
+            })
+            .collect();
+        collect_if_due(arena, state, &extra);
+        let tensor = lift_result_tensor(arena, data, kind, shape.clone());
+        tensor_handle(state, &tensor)
+    })
+}
+
+/// IEEE extrema propagate NaN and choose +0 for maximum and -0 for minimum.
+pub(super) fn tensor_float_extremum(a: f64, b: f64, maximum: bool) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        return a + b;
+    }
+    // Only signed-zero ties can distinguish the two equal operands. Inclusive ordering
+    // keeps the left operand exactly when its sign is the preferred zero sign.
+    let pick_left = if maximum {
+        if a.is_sign_positive() { a >= b } else { a > b }
+    } else if a.is_sign_negative() {
+        a <= b
+    } else {
+        a < b
+    };
+    if pick_left { a } else { b }
+}
+
+pub(super) fn lift_values(operand: &LiftOperand, count: usize) -> Vec<Value> {
+    match operand {
+        LiftOperand::Scalar(value) => vec![value.clone(); count],
+        LiftOperand::Tensor { values, .. } => values.clone(),
+    }
+}
+
+/// One select branch's lane cells: a tensor branch must share the mask's shape and
+/// backing length, and a scalar branch broadcasts. A tensor branch's handle joins the
+/// collect list, because only the call in progress names it.
+fn select_branch(
+    arena: &Arena,
+    operand: &LiftOperand,
+    shape: &[i64],
+    count: usize,
+    bits: i64,
+    extra: &mut Vec<i64>,
+) -> Vec<Value> {
+    match operand {
+        LiftOperand::Tensor {
+            shape: branch_shape,
+            values,
+        } => {
+            if branch_shape != shape {
+                trap(
+                    arena,
+                    &format!("tensor select shapes {branch_shape:?} and {shape:?} differ"),
+                );
+            }
+            if values.len() != count {
+                trap(arena, "tensor select backing-length mismatch");
+            }
+            extra.push(bits);
+            values.clone()
+        }
+        LiftOperand::Scalar(value) => vec![value.clone(); count],
+    }
+}
+
+/// Whether a lift operand carries float values.
+fn float_lifted(operand: &LiftOperand) -> bool {
+    match operand {
+        LiftOperand::Scalar(Value::Float(_)) => true,
+        LiftOperand::Scalar(_) => false,
+        LiftOperand::Tensor { values, .. } => values
+            .first()
+            .is_some_and(|value| matches!(value, Value::Float(_))),
+    }
+}
+
+/// Multiply a rank-two tensor by a rank-two tensor or a vector in the
+/// interpreter's i/k/j accumulation order: (left, right, result kind) -> handle.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; both handles name registry tensors.
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn tensor_matmul(
+    arena: *const Arena,
+    left: i64,
+    right: i64,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let kind_code = kind;
+    let kind = kind_from_code(arena, kind_code);
+    with_bridge(arena, move |state| {
+        let overflow =
+            move || -> ! { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
+        let left_tensor = lookup_tensor(arena, state, left);
+        let right_tensor = lookup_tensor(arena, state, right);
+        let (l_shape, r_shape, l_values, r_values) = {
+            let left = left_tensor.borrow();
+            let right = right_tensor.borrow();
+            let Some(l_values) = left.logical_values() else {
+                drop(left);
+                drop(right);
+                trap(arena, "tensor matmul layout is invalid");
+            };
+            let Some(r_values) = right.logical_values() else {
+                trap(arena, "tensor matmul layout is invalid");
+            };
+            (left.shape.clone(), right.shape.clone(), l_values, r_values)
+        };
+        // The interpreter's batched rules: a rank-two-to-four receiver, an
+        // argument whose batch axes are a receiver prefix (a vector only beside
+        // rank two), and agreeing contracted extents.
+        if !(2..=4).contains(&l_shape.len()) {
+            trap(arena, "tensor matmul requires rank-2..4 tensor receiver");
+        }
+        let vector_rhs = r_shape.len() == 1 && l_shape.len() == 2;
+        if !vector_rhs && !(2..=l_shape.len()).contains(&r_shape.len()) {
+            trap(arena, "tensor matmul requires rank-2..4 tensor argument");
+        }
+        let left_batch = &l_shape[..l_shape.len() - 2];
+        let right_batch: &[i64] = if vector_rhs {
+            &[]
+        } else {
+            &r_shape[..r_shape.len() - 2]
+        };
+        if right_batch.len() > left_batch.len() || left_batch[..right_batch.len()] != *right_batch {
+            trap(
+                arena,
+                radix_runtime_contract::tensor::ERR_MATMUL_BATCH_DIMENSION,
+            );
+        }
+        let rows = l_shape[l_shape.len() - 2];
+        let inner = l_shape[l_shape.len() - 1];
+        let inner_right = if vector_rhs {
+            r_shape[0]
+        } else {
+            r_shape[r_shape.len() - 2]
+        };
+        if inner != inner_right {
+            trap(arena, "tensor matmul inner dimension mismatch");
+        }
+        let columns = if vector_rhs {
+            1
+        } else {
+            r_shape[r_shape.len() - 1]
+        };
+        let matrices = left_batch
+            .iter()
+            .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
+            .unwrap_or_else(|| trap(arena, "tensor element count overflows"));
+        // The right's batch axes are a prefix: its matrices broadcast across
+        // the left's remaining trailing axes.
+        let trailing_repeat = left_batch[right_batch.len()..]
+            .iter()
+            .try_fold(1_i64, |count, extent| count.checked_mul(*extent))
+            .unwrap_or_else(|| trap(arena, "tensor element count overflows"));
+        let (rows, inner, columns) = (rows.max(0), inner.max(0), columns.max(0));
+        let matrix_cells = (rows * columns) as usize;
+        let data: Vec<Value> = if matches!(kind, DenseKind::F32 | DenseKind::F64)
+            || l_values
+                .first()
+                .is_some_and(|value| matches!(value, Value::Float(_)))
+            || r_values
+                .first()
+                .is_some_and(|value| matches!(value, Value::Float(_)))
+        {
+            let a: Vec<f64> = l_values
+                .iter()
+                .map(|value| value_as_float(arena, value))
+                .collect();
+            let b: Vec<f64> = r_values
+                .iter()
+                .map(|value| value_as_float(arena, value))
+                .collect();
+            let left_stride = (rows * inner) as usize;
+            let right_stride = if vector_rhs {
+                inner as usize
+            } else {
+                (inner * columns) as usize
+            };
+            let mut out = Vec::with_capacity(matrix_cells * matrices as usize);
+            for batch in 0..matrices {
+                let left_base = batch as usize * left_stride;
+                let rhs_batch = (batch / trailing_repeat.max(1)) as usize;
+                let right_base = rhs_batch * right_stride;
+                if right_base + right_stride > b.len() {
+                    trap(arena, "tensor matmul inner dimension mismatch");
+                }
+                let mut cells = vec![0.0_f64; matrix_cells];
+                for i in 0..rows {
+                    for kk in 0..inner {
+                        let factor = a[left_base + (i * inner + kk) as usize];
+                        for j in 0..columns {
+                            let rhs = if vector_rhs {
+                                b[right_base + kk as usize]
+                            } else {
+                                b[right_base + (kk * columns + j) as usize]
+                            };
+                            cells[(i * columns + j) as usize] += factor * rhs;
+                        }
+                    }
+                }
+                out.extend(
+                    cells
+                        .into_iter()
+                        .map(|value| lift_result_value(arena, kind_code, Some(value), None)),
+                );
+            }
+            out
+        } else if kind == DenseKind::U64 {
+            let unsigned = |value: &Value| -> u128 {
+                match value {
+                    Value::UInt(bits) => u128::from(*bits),
+                    Value::Int(bits) if *bits >= 0 => u128::try_from(*bits).unwrap_or_default(),
+                    _ => trap(arena, "tensor matmul element type mismatch"),
+                }
+            };
+            let a: Vec<u128> = l_values.iter().map(|value| unsigned(value)).collect();
+            let b: Vec<u128> = r_values.iter().map(|value| unsigned(value)).collect();
+            let left_stride = (rows * inner) as usize;
+            let right_stride = if vector_rhs {
+                inner as usize
+            } else {
+                (inner * columns) as usize
+            };
+            let mut out = Vec::with_capacity(matrix_cells * matrices as usize);
+            for batch in 0..matrices {
+                let left_base = batch as usize * left_stride;
+                let rhs_batch = (batch / trailing_repeat.max(1)) as usize;
+                let right_base = rhs_batch * right_stride;
+                if right_base + right_stride > b.len() {
+                    trap(arena, "tensor matmul inner dimension mismatch");
+                }
+                let mut cells = vec![0_u128; matrix_cells];
+                for i in 0..rows {
+                    for kk in 0..inner {
+                        let factor = a[left_base + (i * inner + kk) as usize];
+                        for j in 0..columns {
+                            let rhs = if vector_rhs {
+                                b[right_base + kk as usize]
+                            } else {
+                                b[right_base + (kk * columns + j) as usize]
+                            };
+                            let product = factor.checked_mul(rhs).unwrap_or_else(|| overflow());
+                            let next = cells[(i * columns + j) as usize]
+                                .checked_add(product)
+                                .unwrap_or_else(|| overflow());
+                            if next > u128::from(u64::MAX) {
+                                overflow();
+                            }
+                            cells[(i * columns + j) as usize] = next;
+                        }
+                    }
+                }
+                out.extend(cells.into_iter().map(|value| Value::UInt(value as u64)));
+            }
+            out
+        } else {
+            let a: Vec<i128> = l_values
+                .iter()
+                .map(|value| value_as_int(arena, value))
+                .collect();
+            let b: Vec<i128> = r_values
+                .iter()
+                .map(|value| value_as_int(arena, value))
+                .collect();
+            let left_stride = (rows * inner) as usize;
+            let right_stride = if vector_rhs {
+                inner as usize
+            } else {
+                (inner * columns) as usize
+            };
+            let mut out = Vec::with_capacity(matrix_cells * matrices as usize);
+            for batch in 0..matrices {
+                let left_base = batch as usize * left_stride;
+                let rhs_batch = (batch / trailing_repeat.max(1)) as usize;
+                let right_base = rhs_batch * right_stride;
+                if right_base + right_stride > b.len() {
+                    trap(arena, "tensor matmul inner dimension mismatch");
+                }
+                let mut cells = vec![0_i128; matrix_cells];
+                for i in 0..rows {
+                    for kk in 0..inner {
+                        let factor = a[left_base + (i * inner + kk) as usize];
+                        for j in 0..columns {
+                            let rhs = if vector_rhs {
+                                b[right_base + kk as usize]
+                            } else {
+                                b[right_base + (kk * columns + j) as usize]
+                            };
+                            let product = factor.checked_mul(rhs).unwrap_or_else(|| overflow());
+                            let next = cells[(i * columns + j) as usize]
+                                .checked_add(product)
+                                .unwrap_or_else(|| overflow());
+                            if !(i128::from(i64::MIN)..=i128::from(i64::MAX)).contains(&next) {
+                                overflow();
+                            }
+                            cells[(i * columns + j) as usize] = next;
+                        }
+                    }
+                }
+                out.extend(
+                    cells
+                        .into_iter()
+                        .map(|exact| lift_result_value(arena, kind_code, None, Some(exact))),
+                );
+            }
+            out
+        };
+        collect_if_due(arena, state, &[left, right]);
+        let mut shape = left_batch.to_vec();
+        if vector_rhs {
+            shape.push(rows);
+        } else {
+            shape.push(rows);
+            shape.push(columns);
+        }
+        let tensor = lift_result_tensor(arena, data, kind, shape);
+        tensor_handle(state, &tensor)
+    })
+}
