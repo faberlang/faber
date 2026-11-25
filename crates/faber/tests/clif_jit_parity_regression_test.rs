@@ -34,20 +34,32 @@ fn run(source: &Path, engine: &str) -> Output {
         .expect("run faber")
 }
 
+fn run_clif_jit(source: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--target", "clif-jit"])
+        .arg(source)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber on clif-jit")
+}
+
 /// The corpus case's stdout section as the bytes a run prints, if it carries one.
-fn golden_section(case: &str) -> Option<Vec<u8>> {
-    let source = fs::read_to_string(
-        root()
-            .join("corpus")
-            .join("reference")
-            .join(format!("{case}.fab")),
-    )
-    .expect("corpus case");
+fn golden_section_from(source: &Path) -> Option<Vec<u8>> {
+    let source = fs::read_to_string(source).expect("corpus case");
     radix::module::driver::stream_section_text(
         &source,
         radix::module::driver::SectionStream::Stdout,
     )
     .map(String::into_bytes)
+}
+
+fn golden_section(case: &str) -> Option<Vec<u8>> {
+    golden_section_from(
+        &root()
+            .join("corpus")
+            .join("reference")
+            .join(format!("{case}.fab")),
+    )
 }
 
 fn golden(case: &str) -> Vec<u8> {
@@ -69,6 +81,30 @@ fn first_error_code(stderr: &str) -> Option<&str> {
         let (identity, _) = rest.split_once(']')?;
         Some(identity.split_once(':').map_or(identity, |(code, _)| code))
     })
+}
+
+#[test]
+fn boxed_tensor_type_checks_on_valor_run_natively_and_match_golden() {
+    for source in [
+        root().join("corpus/reference/conversio/valor/valor-composita-tags.fab"),
+        root().join(
+            "corpus/behavior/valor-conversio/a-boxed-tensor-prints-and-matches-no-type/main.fab",
+        ),
+    ] {
+        let output = run_clif_jit(&source);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{source:?}: {stderr}");
+        assert_ne!(
+            first_error_code(&stderr),
+            Some("CODEGEN001"),
+            "{source:?}: CLIF must not decline this boxed-value check"
+        );
+        assert_eq!(
+            output.stdout,
+            golden_section_from(&source).expect("corpus stdout golden"),
+            "{source:?}: clif-jit output matches its corpus golden"
+        );
+    }
 }
 
 fn assert_refused(source: &Path, shape: &str) {
