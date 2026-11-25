@@ -1662,7 +1662,7 @@ on the CPU device",
             )
             .map_err(|message| vec![mir_diag(input, message)])?;
             let (modules, table) = sink
-                .finish_cpu(&kir_units.units)
+                .finish_cpu(&kir_units.units, &kir_units.gather_sites)
                 .map_err(|message| vec![mir_diag(input, message)])?;
             kir_units.modules = modules;
             add_stage_sources(
