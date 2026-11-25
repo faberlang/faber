@@ -3,12 +3,12 @@
 
 use super::{
     BreakableContext, DefId, FilumReduceLowering, FunctionBuilder, HirBlock, HirExpression,
-    HirExpressionLoweringVisitor, HirStatement, HirStatementKind, HirVisitor, LocalBinding, MirAggregateFields,
-    MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirError, MirFilumForm,
-    MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection,
-    MirStatement, MirStatementKind, MirSwitchCase, MirTerminatorKind, MirType, MirValueKind, Primitive,
-    RangeIteraLowering, ReductionBucket, ReductionFoldContext, Span, Symbol, Type, TypeId, i64s_from_literal_index,
-    reduction_coordinate_type,
+    HirExpressionLoweringVisitor, HirReductionLockstep, HirStatement, HirStatementKind, HirVisitor, LocalBinding,
+    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant,
+    MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode,
+    MirPlace, MirProjection, MirStatement, MirStatementKind, MirSwitchCase, MirTerminatorKind, MirType, MirValueKind,
+    Primitive, RangeIteraLowering, ReductionBucket, ReductionFoldContext, Span, Symbol, Type, TypeId,
+    i64s_from_literal_index, reduction_coordinate_type,
 };
 
 /// Return the source axis named by a grouped arg-extremum's scalar result.
@@ -50,14 +50,20 @@ impl FunctionBuilder<'_> {
     /// Sequential traversal is row-major. Device lane regions build grid reductions;
     /// ungrouped non-host-kernel `filum` sums use the declared form instead.
     ///
+    /// A non-empty `lockstep` list is refused by name before anything is lowered: the
+    /// single `source` stays unevaluated and no bucket or fold is built.
+    ///
     /// # Errors
     /// Unsupported source/rank/device placement records errors. Missing metadata,
     /// unsupported result shapes, or failed nested lowering can return `None`.
     /// Bindings and fold state are restored on the normal completion path only.
+    // WHY: the joined-source head shares every clause with the single-source form; grouping the refusal beside the other shape refusals keeps one error channel.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::lower) fn lower_reduction_expr(
         &mut self,
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
+        lockstep: &[HirReductionLockstep],
         coordinates: &[(DefId, Symbol)],
         group: Option<&HirExpression>,
         filum: Option<&(DefId, Symbol)>,
@@ -67,6 +73,17 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
+        // Authored `et` clauses reach the analyzed HIR, but no lowering implements a
+        // joined head yet: refuse by name and leave the single source unlowered.
+        if !lockstep.is_empty() {
+            self.errors.push(MirError {
+                message: "unsupported MIR lowering: lockstep reduction sources have no lowering".into(),
+                issue: "reducta_lockstep_unsupported".into(),
+                span: expr.span,
+                definition_span: None,
+            });
+            return None;
+        }
         // A written range is walked by the range loop; the checker refused every clause a
         // range cannot carry (coordinates, groups, lanes, positional operators).
         if matches!(source.kind, radix_hir::HirExpressionKind::Intervallum { .. }) {

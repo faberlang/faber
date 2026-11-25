@@ -253,6 +253,9 @@ mod borrow_alias_symmetry_test;
 mod borrow_alias_register_option_test;
 
 #[cfg(test)]
+#[path = "borrow_region_lockstep_test.rs"]
+mod borrow_region_lockstep_test;
+#[cfg(test)]
 #[path = "borrow_region_test.rs"]
 mod borrow_region_test;
 
@@ -295,6 +298,9 @@ mod into_pair_test;
 #[path = "sink_into_test.rs"]
 mod sink_into_test;
 
+#[cfg(test)]
+#[path = "definite_assignment_lockstep_test.rs"]
+mod definite_assignment_lockstep_test;
 #[cfg(test)]
 #[path = "definite_assignment_test.rs"]
 mod definite_assignment_test;

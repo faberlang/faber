@@ -1902,6 +1902,7 @@ impl HirVisitor for BodyProof<'_> {
             // counted loop inside the lane, exactly as `for range` does.
             HirExpressionKind::Reduction {
                 source,
+                lockstep,
                 filum: None,
                 binding: Some((binding, _)),
                 body: Some(body),
@@ -1909,20 +1910,35 @@ impl HirVisitor for BodyProof<'_> {
                 ..
             } if matches!(source.kind, HirExpressionKind::Intervallum { .. }) => {
                 self.nested_loop(false, &[], *binding, false, source, body);
+                for extra in lockstep {
+                    self.fetch(&extra.source, Vec::new());
+                    self.receiver(&extra.source);
+                }
                 if let Some(identity) = identity {
                     self.visit_expr(identity);
                 }
             }
             HirExpressionKind::Reduction {
                 source,
+                lockstep,
                 coordinates,
+                walk_coordinates,
                 group,
                 body,
                 identity,
                 ..
             } => {
-                self.fetch(source, coordinates_of(coordinates));
+                let coordinates: Vec<_> = coordinates
+                    .iter()
+                    .chain(walk_coordinates)
+                    .copied()
+                    .collect();
+                self.fetch(source, coordinates_of(&coordinates));
                 self.receiver(source);
+                for extra in lockstep {
+                    self.fetch(&extra.source, coordinates_of(&coordinates));
+                    self.receiver(&extra.source);
+                }
                 for part in group.iter().chain(identity.iter()) {
                     self.visit_expr(part);
                 }
@@ -2505,12 +2521,16 @@ impl HirVisitor for ThreadReturns {
             }
             HirExpressionKind::Reduction {
                 source,
+                lockstep,
                 group,
                 body,
                 identity,
                 ..
             } => {
                 self.visit_expr(source);
+                for extra in lockstep {
+                    self.visit_expr(&extra.source);
+                }
                 if let Some(group) = group {
                     self.visit_expr(group);
                 }

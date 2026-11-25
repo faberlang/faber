@@ -290,16 +290,22 @@ impl HirVisitorMut for DefRewriter<'_> {
             }
             HirExpressionKind::Reduction {
                 coordinates,
+                walk_coordinates,
                 filum,
                 binding,
+                lockstep,
                 ..
             } => {
                 self.defs(coordinates);
+                self.defs(walk_coordinates);
                 if let Some((def_id, _)) = filum {
                     self.def(def_id);
                 }
                 if let Some((def_id, _)) = binding {
                     self.def(def_id);
+                }
+                for extra in lockstep {
+                    self.def(&mut extra.binding.0);
                 }
             }
             HirExpressionKind::Scan {

@@ -172,18 +172,29 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::IteraCampi { source, name_binding, value_binding, steps, .. } => {
                 self.visit_itera_campi_expr(source, *name_binding, *value_binding, steps, expr)
             }
-            HirExpressionKind::Reduction { op, source, coordinates, group, filum, binding, body, identity, .. } => self
-                .visit_reduction_expr(
-                    *op,
-                    source,
-                    coordinates,
-                    group.as_deref(),
-                    filum.as_ref(),
-                    binding.as_ref(),
-                    body.as_ref(),
-                    identity.as_deref(),
-                    expr,
-                ),
+            HirExpressionKind::Reduction {
+                op,
+                source,
+                lockstep,
+                coordinates,
+                group,
+                filum,
+                binding,
+                body,
+                identity,
+                ..
+            } => self.visit_reduction_expr(
+                *op,
+                source,
+                lockstep,
+                coordinates,
+                group.as_deref(),
+                filum.as_ref(),
+                binding.as_ref(),
+                body.as_ref(),
+                identity.as_deref(),
+                expr,
+            ),
             HirExpressionKind::Scan { .. } => self.visit_scan_expr(expr),
             HirExpressionKind::Sort { direction, source_mode, source, binding, body, .. } => {
                 self.visit_sort_expr(*direction, *source_mode, source, binding.as_ref(), body.as_ref(), expr)
@@ -595,11 +606,14 @@ pub trait HirExpressionLoweringVisitor {
     /// `group` supplies grouping when present; `filum` is the lane binder when parallel
     /// permission is carried. `binding` and `body` describe an explicit term computation;
     /// absence uses the reduction's implicit form. `identity` carries an explicit identity
-    /// when present. Device grid/declared forms and sequential folds are selected by the builder.
+    /// when present. `lockstep` carries additional joined sources; a non-empty list is
+    /// refused by name because no lowering implements it. Device grid/declared forms and
+    /// sequential folds are selected by the builder.
     fn visit_reduction_expr(
         &mut self,
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
+        lockstep: &[HirReductionLockstep],
         coordinates: &[(DefId, Symbol)],
         group: Option<&HirExpression>,
         filum: Option<&(DefId, Symbol)>,
@@ -1222,6 +1236,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         &mut self,
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
+        lockstep: &[HirReductionLockstep],
         coordinates: &[(DefId, Symbol)],
         group: Option<&HirExpression>,
         filum: Option<&(DefId, Symbol)>,
@@ -1230,7 +1245,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         identity: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        self.lower_reduction_expr(op, source, coordinates, group, filum, binding, body, identity, expr)
+        self.lower_reduction_expr(op, source, lockstep, coordinates, group, filum, binding, body, identity, expr)
     }
     fn visit_scan_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         self.lower_scan_expr(expr)

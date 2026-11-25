@@ -684,6 +684,7 @@ fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
             radix_hir::HirReductionOp::Max,
             &source,
             &[],
+            &[],
             None,
             None,
             Some(&binding),
@@ -771,6 +772,7 @@ fn bodyless_range_reduction_folds_the_counter_without_a_source_binder() {
                 HirExpressionKind::Reduction { source, .. } => source,
                 _ => unreachable!(),
             },
+            &[],
             &[],
             None,
             None,
@@ -1403,6 +1405,7 @@ fn host_kernel_bodyless_matrix_sum_uses_sequential_fold() {
         radix_hir::HirReductionOp::Sum,
         &source,
         &[],
+        &[],
         None,
         None,
         None,
@@ -1526,5 +1529,71 @@ fn field_walk_steps_bind_each_field_at_its_own_type() {
             Type::Union(_) | Type::Primitive(Primitive::Valor)
         )),
         "field-walk locals retain concrete semantic types"
+    );
+}
+
+#[test]
+fn lockstep_reduction_refuses_by_name_without_lowering_the_source() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(integer);
+    let source = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(int_literal(0, integer, HirId(1))),
+            end: Box::new(int_literal(4, integer, HirId(2))),
+            step: None,
+            kind: HirRangeKind::Inclusive,
+        },
+        ty: Some(interval),
+        span: Span::default(),
+    };
+    let lockstep = HirReductionLockstep { source: source.clone(), binding: (DefId(9), Symbol(11)) };
+    let reduction = HirExpression {
+        id: HirId(4),
+        kind: HirExpressionKind::Reduction {
+            op: radix_hir::HirReductionOp::Sum,
+            source: Box::new(source),
+            lockstep: vec![lockstep],
+            coordinates: Vec::new(),
+            walk_coordinates: Vec::new(),
+            group: None,
+            filum: None,
+            binding: None,
+            body: None,
+            identity: None,
+            mutable: false,
+        },
+        ty: Some(integer),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+
+    let HirExpressionKind::Reduction { lockstep, source, .. } = &reduction.kind else {
+        unreachable!()
+    };
+    let lowered = builder.lower_reduction_expr(
+        radix_hir::HirReductionOp::Sum,
+        source,
+        lockstep,
+        &[],
+        None,
+        None,
+        None,
+        None,
+        None,
+        &reduction,
+    );
+    assert!(lowered.is_none(), "a lockstep reduction does not lower");
+    assert_eq!(builder.errors.len(), 1, "one named refusal: {:?}", builder.errors);
+    assert_eq!(builder.errors[0].issue, "reducta_lockstep_unsupported");
+    // The single source stays unlowered: no range walk, no fold, no statements.
+    let entry = &builder.blocks[entry.0 as usize];
+    assert!(
+        entry.statements.is_empty(),
+        "the single source must not be lowered: {:?}",
+        entry.statements
     );
 }

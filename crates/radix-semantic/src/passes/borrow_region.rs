@@ -849,12 +849,14 @@ fn separate_component(kind: &HirExpressionKind) -> Option<SeparateComponent<'_>>
         }
         HirExpressionKind::Reduction {
             source,
+            lockstep,
             group,
             body: Some(body),
             identity,
             ..
         } => {
             let mut operands = vec![&**source];
+            operands.extend(lockstep.iter().map(|extra| &extra.source));
             if let Some(group) = group {
                 operands.push(group);
             }

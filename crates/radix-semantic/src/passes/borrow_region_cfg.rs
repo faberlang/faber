@@ -683,12 +683,15 @@ impl Builder {
             // only parts that run in the enclosing flow.
             HirExpressionKind::Reduction {
                 source,
+                lockstep,
                 group,
                 body: Some(body),
                 identity,
                 ..
             } => {
-                let operands = [Some(&**source), group.as_deref(), identity.as_deref()];
+                let mut operands: Vec<Option<&HirExpression>> =
+                    vec![Some(&**source), group.as_deref(), identity.as_deref()];
+                operands.extend(lockstep.iter().map(|extra| Some(&extra.source)));
                 let mut fragment = self.build_operand_chain(&operands)?;
                 self.add_block_component(body)?;
                 let node = self.leaf_node(expression);
@@ -1243,7 +1246,7 @@ fn is_separate_component(kind: &HirExpressionKind) -> bool {
 /// with bodies are intercepted before this helper; body-less reductions and sorts expose their
 /// operands here. A kind not matched below has no traversed value children, so new HIR operand
 /// shapes must be added explicitly rather than relying on the generic HIR visitor.
-fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
+pub(super) fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
     use HirExpressionKind as K;
     let mut children: Vec<&HirExpression> = Vec::new();
 
@@ -1349,12 +1352,14 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
         K::Ref(_, object) | K::Deref(object) => children.push(object),
         K::Reduction {
             source,
+            lockstep,
             group,
             identity,
             body: None,
             ..
         } => {
             children.push(source);
+            children.extend(lockstep.iter().map(|extra| &extra.source));
             if let Some(group) = group {
                 children.push(group);
             }

@@ -448,6 +448,7 @@ impl FragmentDefinitionChecker<'_> {
             }
             HirExpressionKind::Reduction {
                 source,
+                lockstep,
                 group,
                 body,
                 identity,
@@ -455,6 +456,9 @@ impl FragmentDefinitionChecker<'_> {
             } => {
                 self.effect(expr.span, "unapproved_effect");
                 self.check_expr(source);
+                for extra in lockstep {
+                    self.check_expr(&extra.source);
+                }
                 if let Some(group) = group {
                     self.check_expr(group);
                 }

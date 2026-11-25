@@ -696,6 +696,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
             }
             HirExpressionKind::Reduction {
                 source,
+                lockstep,
                 group,
                 binding,
                 body,
@@ -704,6 +705,9 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 ..
             } => {
                 self.visit_expr(source);
+                for extra in lockstep {
+                    self.visit_expr(&extra.source);
+                }
                 if let Some(group) = group {
                     self.visit_expr(group);
                 }
@@ -716,6 +720,13 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                         self.write_once.insert(*def_id);
                     }
                     self.mark_assigned(*def_id);
+                }
+                for extra in lockstep {
+                    self.track_binding(extra.binding.0);
+                    if !*mutable {
+                        self.write_once.insert(extra.binding.0);
+                    }
+                    self.mark_assigned(extra.binding.0);
                 }
                 if let Some(body) = body {
                     self.visit_block(body);

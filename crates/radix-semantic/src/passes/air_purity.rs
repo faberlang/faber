@@ -415,6 +415,7 @@ impl AirPurityChecker<'_> {
             HirExpressionKind::Reduction {
                 op,
                 source,
+                lockstep,
                 group,
                 body,
                 identity,
@@ -435,6 +436,9 @@ impl AirPurityChecker<'_> {
                     );
                 }
                 self.check_expr(source);
+                for extra in lockstep {
+                    self.check_expr(&extra.source);
+                }
                 if let Some(group) = group {
                     self.check_expr(group);
                 }

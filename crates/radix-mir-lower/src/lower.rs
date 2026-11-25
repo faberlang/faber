@@ -34,7 +34,8 @@ use radix_hir::{
     DefId, HirArrayElement, HirBinOp, HirBlock, HirCape, HirCasuArm, HirConst, HirConversioTarget, HirExpression,
     HirExpressionKind, HirField, HirFunction, HirId, HirItem, HirItemKind, HirIteraMode, HirLiteral, HirLocal,
     HirMethod, HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirParamMode, HirPattern,
-    HirRangeKind, HirScribeKind, HirStatement, HirStatementKind, HirStruct, HirTypeParam, HirUnOp,
+    HirRangeKind, HirReductionLockstep, HirScribeKind, HirStatement, HirStatementKind, HirStruct, HirTypeParam,
+    HirUnOp,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, is_public_entry};

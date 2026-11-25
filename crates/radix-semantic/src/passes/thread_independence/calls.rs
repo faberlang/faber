@@ -847,17 +847,27 @@ impl HirVisitor for ReductionTerms<'_> {
             } => self.visit_expr(iter),
             HirExpressionKind::Reduction {
                 coordinates,
+                walk_coordinates,
                 filum: thread,
                 binding,
+                lockstep,
                 body: Some(body),
                 ..
             } => {
                 walk_expr(self, expr);
                 let mut owned = Owned::default();
                 owned.visit_block(body);
-                owned.defs.extend(coordinates.iter().map(|(def, _)| *def));
+                owned.defs.extend(
+                    coordinates
+                        .iter()
+                        .chain(walk_coordinates.iter())
+                        .map(|(def, _)| *def),
+                );
                 owned.defs.extend(thread.iter().map(|(def, _)| *def));
                 owned.defs.extend(binding.iter().map(|(def, _)| *def));
+                owned
+                    .defs
+                    .extend(lockstep.iter().map(|extra| extra.binding.0));
                 self.term(body, owned.defs);
             }
             HirExpressionKind::Scan {

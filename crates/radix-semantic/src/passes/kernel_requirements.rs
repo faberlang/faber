@@ -41,8 +41,8 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
     DefId, HirAnnotation, HirArrayElement, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
-    HirFunction, HirId, HirIncDecOp, HirItemKind, HirLocal, HirModule, HirStatement,
-    HirStatementKind, HirUnOp, KernelTier,
+    HirFunction, HirId, HirIncDecOp, HirItemKind, HirLocal, HirModule, HirReductionLockstep,
+    HirStatement, HirStatementKind, HirUnOp, KernelTier,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_target::Target;
@@ -2724,7 +2724,9 @@ impl BodyFacts<'_> {
             HirExpressionKind::Reduction {
                 op,
                 source,
+                lockstep,
                 coordinates,
+                walk_coordinates,
                 group,
                 binding,
                 body,
@@ -2734,7 +2736,9 @@ impl BodyFacts<'_> {
                 expr,
                 *op,
                 source,
+                lockstep,
                 coordinates,
+                walk_coordinates,
                 group.as_deref(),
                 binding.as_ref(),
                 body.as_ref(),
@@ -3020,26 +3024,44 @@ impl BodyFacts<'_> {
         expr: &HirExpression,
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
+        lockstep: &[HirReductionLockstep],
         coordinates: &[(DefId, Symbol)],
+        walk_coordinates: &[(DefId, Symbol)],
         group: Option<&HirExpression>,
         binding: Option<&(DefId, Symbol)>,
         body: Option<&HirBlock>,
         identity: Option<&HirExpression>,
     ) -> AbstractRange {
         use radix_hir::HirReductionOp as Op;
+        // Authored `apud` axes and typecheck's synthetic walk axes bind alike; the
+        // canonical HIR walk chains them, so every coordinate use below sees both.
+        let coordinates: Vec<(DefId, Symbol)> = coordinates
+            .iter()
+            .chain(walk_coordinates)
+            .copied()
+            .collect();
         if let Some(identity) = identity {
             self.evaluate(identity);
         }
-        if let (Some((binding, _)), Some(body)) = (binding, body) {
+        for extra in lockstep {
+            self.evaluate(&extra.source);
+        }
+        if let (Some(binding), Some(body)) = (binding, body) {
             // The term's `redde` returns the term, not the kernel result.
             let return_type = self.return_type.take();
-            self.visit_tensor_loop(source, coordinates, *binding, body, group, false);
+            if lockstep.is_empty() {
+                self.visit_tensor_loop(source, &coordinates, binding.0, body, group, false);
+            } else {
+                let mut bindings = vec![*binding];
+                bindings.extend(lockstep.iter().map(|extra| extra.binding));
+                self.visit_tensor_loop_many(source, &coordinates, &bindings, body);
+            }
             self.return_type = return_type;
         } else {
             self.evaluate(source);
             if let Some(group) = group {
                 let before = self.ranges.clone();
-                self.bind_tensor_coordinates(source, coordinates, expr.span);
+                self.bind_tensor_coordinates(source, &coordinates, expr.span);
                 self.evaluate(group);
                 self.ranges = before;
             }
