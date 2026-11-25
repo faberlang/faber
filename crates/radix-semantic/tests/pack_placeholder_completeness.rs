@@ -71,6 +71,8 @@ const SUPPLIED: &[(&str, &[&str])] = &[
     ("WARN035", &["reads"]),
     // kernel_requirements::performance_warnings supplies the narrowed and natural widths.
     ("WARN039", &["width", "natural"]),
+    // batch_sync::read supplies the read binding and the kernel whose launch it synchronizes.
+    ("WARN038", &["tensor", "kernel"]),
 ];
 
 /// Known mismatches that are not fixable inside this unit's write scope.

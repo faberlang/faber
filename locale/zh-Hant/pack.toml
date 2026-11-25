@@ -3859,6 +3859,14 @@ help = "用 `{sit}` 綁定匯入"
 message = "`{form}` 匯入綁定形式已退役"
 help = "綁定模組時寫 `{importa} {ex} \"…\" {sit} name`（與預設名相同時可省略名字），綁定成員時寫 `{sit} {{ member [as alias], … }`"
 
+[diagnostics.WARN038]
+message = "讀取 `{tensor}` 會同步批次區塊內 `{kernel}` 的啟動"
+help = "把讀取移到區塊之後或刪除；批次本就會延後啟動"
+
+[diagnostics.WARN038.issues.batch_host_sync]
+message = "讀取 `{tensor}` 會同步批次區塊內 `{kernel}` 的啟動"
+help = "把讀取移到區塊之後或刪除；批次本就會延後啟動"
+
 
 [diagnostics.SEM060]
 message = "常數初始值無效"

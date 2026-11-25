@@ -5404,6 +5404,14 @@ help = "vinculum importationis verbo `{sit}` scribe"
 message = "forma vinculi importationis `{form}` retracta est"
 help = "scribe `{importa} {ex} \"…\" {sit} nomen` ad modulum vincendum (nomen praefinito aequans omitti potest), vel `{sit} {{ membrum [ut alias], … }` ad membra vincenda"
 
+[diagnostics.WARN038]
+message = "haec lectio `{tensor}` synchronizationem iaculationis `{kernel}` intra terminum gregatim cogit"
+help = "lectionem post terminum move, aut eam omitte; gregatim iaculationem iam differt"
+
+[diagnostics.WARN038.issues.batch_host_sync]
+message = "haec lectio `{tensor}` synchronizationem iaculationis `{kernel}` intra terminum gregatim cogit"
+help = "lectionem post terminum move, aut eam omitte; gregatim iaculationem iam differt"
+
 
 [diagnostics.SEM060.issues.constant_deferred]
 message = "Initium constantis serius aestimatur"

@@ -429,6 +429,9 @@ pub fn check_with_eligible_helpers_for_target(
     // `@ region device` bodies are device code whatever callable holds them,
     // so they get their own region walk over the whole module.
     super::device_region::check_regions(&env, &mut sink, hir);
+    // Batch blocks defer kernel faults, so a host read of a written tensor
+    // inside one is a synchronization the author did not spell.
+    super::batch_sync::check_batch_sync(&env, &mut sink, hir);
 
     let recursive_kernels = kernels_on_cycles(&edges);
     KernelLegalityReport {

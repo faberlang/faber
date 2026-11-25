@@ -3867,6 +3867,14 @@ help = "用 `{sit}` 绑定导入"
 message = "`{form}` 导入绑定形式已退役"
 help = "绑定模块时写 `{importa} {ex} \"…\" {sit} name`（与默认名相同时可省略名字），绑定成员时写 `{sit} {{ member [as alias], … }`"
 
+[diagnostics.WARN038]
+message = "读取 `{tensor}` 会同步批处理块内 `{kernel}` 的启动"
+help = "把读取移到块之后或删除；批处理本就会推迟启动"
+
+[diagnostics.WARN038.issues.batch_host_sync]
+message = "读取 `{tensor}` 会同步批处理块内 `{kernel}` 的启动"
+help = "把读取移到块之后或删除；批处理本就会推迟启动"
+
 
 [diagnostics.SEM060]
 message = "常量初始值无效"

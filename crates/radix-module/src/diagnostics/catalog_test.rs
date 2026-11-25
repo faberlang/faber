@@ -258,6 +258,7 @@ fn warning_codes_are_stable() {
         (WarningKind::PreferGuillemetQuote, "WARN034"),
         (WarningKind::MixedTemplateHoles, "WARN035"),
         (WarningKind::TrapErrorChannelEmpty, "WARN036"),
+        (WarningKind::BatchHostSync, "WARN038"),
         (WarningKind::NarrowingAnnotationGuard, "WARN039"),
     ];
     for (kind, expected_code) in &cases {

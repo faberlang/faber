@@ -361,6 +361,10 @@ pub enum WarningKind {
     /// still lowers as before; the warning names the authored form so it can
     /// be rewritten before the tails are refused.
     ImportBindingRetired,
+    /// A `do batch` / `do all` block reads a tensor that an earlier launch in
+    /// the same block wrote, forcing a host synchronization the author did not
+    /// spell out.
+    BatchHostSync,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

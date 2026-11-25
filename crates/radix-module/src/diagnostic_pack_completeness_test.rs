@@ -48,6 +48,7 @@ const REQUESTED_DIAGNOSTIC_CODES: &[&str] = &[
     "WARN032",
     "WARN033",
     "WARN037",
+    "WARN038",
     "WARN039",
 ];
 

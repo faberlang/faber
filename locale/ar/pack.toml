@@ -3819,6 +3819,14 @@ help = "اربط الاستيراد بـ `{sit}`"
 message = "شكل ربط الاستيراد `{form}` مُحال إلى التقاعد"
 help = "اكتب `{importa} {ex} \"…\" {sit} name` لربط الوحدة (يمكن حذف الاسم إذا طابق الاسم الافتراضي)، أو `{sit} {{ member [as alias], … }` لربط الأعضاء"
 
+[diagnostics.WARN038]
+message = "تفرض قراءة `{tensor}` هذه مزامنة إطلاق `{kernel}` داخل كتلة الدفعة"
+help = "انقل القراءة بعد الكتلة أو احذفها؛ الدفعة تؤجل الإطلاق أصلًا"
+
+[diagnostics.WARN038.issues.batch_host_sync]
+message = "تفرض قراءة `{tensor}` هذه مزامنة إطلاق `{kernel}` داخل كتلة الدفعة"
+help = "انقل القراءة بعد الكتلة أو احذفها؛ الدفعة تؤجل الإطلاق أصلًا"
+
 [diagnostics.LOCALE003]
 message = "reader locale `{locale_id}` في frontmatter غير معروف أو غير صالح"
 help = "تحقق من أن locale id اسم دليل reader locale صالح ضمن مسار standard library reader"

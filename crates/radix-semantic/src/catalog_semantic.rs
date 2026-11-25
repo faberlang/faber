@@ -130,6 +130,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::MixedTemplateHoles,
     WarningKind::TrapErrorChannelEmpty,
     WarningKind::ImportBindingRetired,
+    WarningKind::BatchHostSync,
 ];
 
 /// Performance warnings whose noise is confined to device-intent code.
@@ -139,6 +140,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
 pub const PERFORMANCE_WARNINGS: &[WarningKind] = &[
     WarningKind::UnprovenKernelIndex,
     WarningKind::NarrowingAnnotationGuard,
+    WarningKind::BatchHostSync,
 ];
 
 // STABLE CODES
@@ -1740,6 +1742,12 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
             code: "WARN037",
             help: Some(
                 "bind the import with `let`: `import from \"…\" let name`, or `let { member [as alias], … }` for members",
+            ),
+        },
+        WarningKind::BatchHostSync => DiagnosticSpec {
+            code: "WARN038",
+            help: Some(
+                "move the read after the block, or remove it; `do batch` already defers the launch, so reading inside synchronizes early",
             ),
         },
     }

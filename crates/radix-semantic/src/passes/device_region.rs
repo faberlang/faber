@@ -391,7 +391,57 @@ impl HirVisitor for ShapeScan<'_> {
 
 /// Tensor method spellings exempt from being immediate device-content read sources.
 /// The probe still walks their child expressions; this list is not a blanket taint-clearing rule.
-const SHAPE_METHODS: [&str; 4] = ["length", "longitudo", "rank", "shape"];
+pub(super) const SHAPE_METHODS: [&str; 4] = ["length", "longitudo", "rank", "shape"];
+
+/// Whether `callee` names a kernel (local, or imported through a namespace).
+/// A host function is already refused by name; its result is not device data.
+pub(super) fn is_kernel_callee(env: &Env<'_>, callee: &HirExpression) -> bool {
+    match &callee.kind {
+        HirExpressionKind::Path(def_id) => env.facts.kernels.contains_key(def_id),
+        HirExpressionKind::Field(object, member) => is_namespace_kernel(env, object, *member),
+        _ => false,
+    }
+}
+
+/// Source name of a direct or namespace kernel call, or `None` for a host callee.
+pub(super) fn kernel_callee_name(env: &Env<'_>, callee: &HirExpression) -> Option<String> {
+    match &callee.kind {
+        HirExpressionKind::Path(def_id) if env.facts.kernels.contains_key(def_id) => env
+            .facts
+            .names
+            .get(def_id)
+            .map(|name| env.interner.resolve(*name).to_owned()),
+        HirExpressionKind::Field(object, member) if is_namespace_kernel(env, object, *member) => {
+            Some(env.interner.resolve(*member).to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// Source name of a namespace kernel call, or `None` for any other method call.
+pub(super) fn namespace_kernel_name(
+    env: &Env<'_>,
+    object: &HirExpression,
+    member: Symbol,
+) -> Option<String> {
+    is_namespace_kernel(env, object, member).then(|| env.interner.resolve(member).to_owned())
+}
+
+/// Accept only a module path with an imported device contract for the named member.
+/// Visibility and callable-role legality are checked by the shared kernel body walk.
+fn is_namespace_kernel(env: &Env<'_>, object: &HirExpression, member: Symbol) -> bool {
+    let HirExpressionKind::Path(module) = &object.kind else {
+        return false;
+    };
+    env.resolver
+        .get_symbol(*module)
+        .filter(|symbol| symbol.kind == SymbolKind::Module)
+        .is_some_and(|namespace| {
+            env.resolver
+                .namespace_file_device_contract_canonical(namespace.name, member)
+                .is_some()
+        })
+}
 
 /// Short-circuit expression probe for device data under the current set of tainted binding IDs.
 /// Tensor indexing, non-shape tensor methods, and non-void kernel results are direct sources;
@@ -400,37 +450,6 @@ struct TaintProbe<'a, 'e> {
     env: &'a Env<'e>,
     tainted: &'a FxHashSet<DefId>,
     found: bool,
-}
-
-impl TaintProbe<'_, '_> {
-    /// Whether `callee` names a kernel (local, or imported through a
-    /// namespace). A host function is already refused by name; its result is
-    /// not device data.
-    fn is_kernel_callee(&self, callee: &HirExpression) -> bool {
-        match &callee.kind {
-            HirExpressionKind::Path(def_id) => self.env.facts.kernels.contains_key(def_id),
-            HirExpressionKind::Field(object, member) => self.is_namespace_kernel(object, *member),
-            _ => false,
-        }
-    }
-
-    /// Accept only a module path with an imported device contract for the named member.
-    /// Visibility and callable-role legality are checked by the shared kernel body walk.
-    fn is_namespace_kernel(&self, object: &HirExpression, member: Symbol) -> bool {
-        let HirExpressionKind::Path(module) = &object.kind else {
-            return false;
-        };
-        self.env
-            .resolver
-            .get_symbol(*module)
-            .filter(|symbol| symbol.kind == SymbolKind::Module)
-            .is_some_and(|namespace| {
-                self.env
-                    .resolver
-                    .namespace_file_device_contract_canonical(namespace.name, member)
-                    .is_some()
-            })
-    }
 }
 
 impl HirVisitor for TaintProbe<'_, '_> {
@@ -455,13 +474,13 @@ impl HirVisitor for TaintProbe<'_, '_> {
             }
             HirExpressionKind::Call(callee, ..)
                 if expr.ty.is_some_and(|ty| !is_void(ty, self.env.types))
-                    && self.is_kernel_callee(callee) =>
+                    && is_kernel_callee(self.env, callee) =>
             {
                 self.found = true;
             }
             HirExpressionKind::MethodCall(receiver, member, ..)
                 if expr.ty.is_some_and(|ty| !is_void(ty, self.env.types))
-                    && self.is_namespace_kernel(receiver, *member) =>
+                    && is_namespace_kernel(self.env, receiver, *member) =>
             {
                 self.found = true;
             }

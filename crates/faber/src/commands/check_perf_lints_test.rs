@@ -52,4 +52,9 @@ fn performance_warning_examples_match_check_oracles() {
         "kernel-narrowing-checkfree.fab",
         "WARN039:narrowing_annotation_guard",
     );
+    assert_pair(
+        "batch-host-sync.fab",
+        "batch-read-after.fab",
+        "WARN038:batch_host_sync",
+    );
 }

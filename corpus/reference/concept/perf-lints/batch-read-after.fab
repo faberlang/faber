@@ -1,0 +1,36 @@
++++ toml
+term = "batch-read-after"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "fac_stmt", "fac_modifier", "cape_clause", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt", "incipit_stmt", "itera_stmt", "filum_clause", "shape_suffix", "figura", "figura_list"]
+category = "kernel"
+summary = "A read after the batch block is clean for WARN038."
+syntax = "do batch { fill(source, mut out) } catch err { … } let f32 first ← out[0]"
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+# WARN038 — the read happens after the batch block, so the launch is already deferred.
+@ public
+kernel fill(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void {
+    for from src at [i] thread lane let v {
+        out[[i]] ← v
+    }
+}
+
+main {
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    let tensor<f32, [4]> src ← tf32[4] {}
+
+    do batch {
+        fill(src, mut out)
+    }
+    catch err {
+        print err
+    }
+
+    let f32 first ← out[0]
+    print first
+}

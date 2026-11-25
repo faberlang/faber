@@ -63,6 +63,8 @@ pub mod air_specialize;
 pub mod air_tensor_intrinsics;
 /// Expand eligible bounded AIR iterations while updating presentation and lane facts.
 pub mod air_unroll;
+/// Warn when a batch block reads a tensor an earlier launch wrote.
+mod batch_sync;
 /// Check declared access modes, ownership transfers, and approximate storage borrows.
 pub mod borrow;
 /// Infer HIR borrow regions from shared access facts for borrow checking.
@@ -338,6 +340,10 @@ mod kernel_legality_test;
 #[cfg(test)]
 #[path = "device_region_test.rs"]
 mod device_region_test;
+
+#[cfg(test)]
+#[path = "batch_sync_test.rs"]
+mod batch_sync_test;
 
 #[cfg(test)]
 #[path = "kernel_requirements_test.rs"]

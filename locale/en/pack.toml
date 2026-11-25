@@ -5929,6 +5929,14 @@ help = "bind the import with `{sit}`"
 message = "the `{form}` import binding form is retired"
 help = "write `{importa} {ex} \"…\" {sit} name` to bind a module (the name may be omitted when it equals the default), or `{sit} {{ member [as alias], … }` to bind members"
 
+[diagnostics.WARN038]
+message = "this read of `{tensor}` synchronizes the `{kernel}` launch inside the batch block"
+help = "move the read after the block, or remove it; the batch already defers the launch"
+
+[diagnostics.WARN038.issues.batch_host_sync]
+message = "this read of `{tensor}` synchronizes the `{kernel}` launch inside the batch block"
+help = "move the read after the block, or remove it; the batch already defers the launch"
+
 [diagnostics.SEM010.issues.or_pattern_binding_mismatch]
 message = "or-pattern alternatives must bind the same names and types"
 help = "make every `{aut}` alternative bind the same names with the same types"
