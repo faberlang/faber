@@ -19,7 +19,8 @@
 use radix_runtime_contract::trap::TrapKind;
 use radix_runtime_contract::trap::text as trap_text;
 use std::alloc::{Layout, alloc, dealloc};
-use std::cell::{Cell, UnsafeCell};
+use std::cell::{Cell, RefCell, UnsafeCell};
+use std::collections::HashMap;
 
 /// One arena chunk: a fixed header followed by `capacity` bump bytes.
 struct Chunk {
@@ -67,6 +68,8 @@ pub struct Arena {
     pub(crate) tensor_region: crate::arena_region::Region,
     /// Lazily created in bump storage, with arena-registered drop glue.
     pub(crate) tensors: UnsafeCell<*mut crate::tensor::TensorHost>,
+    /// Immutable text-to-character-list snapshots used by text cursor lowering.
+    pub(crate) text_char_lists: RefCell<HashMap<usize, *mut crate::List>>,
     /// Test-only count of `alloc_raw` calls, so tests can bound how many
     /// fresh runs a sequence of operations allocates.
     #[cfg(test)]
@@ -91,6 +94,7 @@ impl Arena {
             drops: UnsafeCell::new(std::ptr::null_mut()),
             tensor_region: crate::arena_region::Region::new(),
             tensors: UnsafeCell::new(std::ptr::null_mut()),
+            text_char_lists: RefCell::new(HashMap::new()),
             #[cfg(test)]
             allocations: Cell::new(0),
         }

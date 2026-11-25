@@ -2189,11 +2189,27 @@ pub unsafe extern "C" fn __faber_clif_v1_text_chars(
     arena: *const Arena,
     text: *const u8,
 ) -> *mut List {
+    let arena_ref = unsafe { &*arena };
+    let cached = arena_ref
+        .text_char_lists
+        .borrow()
+        .get(&(text as usize))
+        .copied();
+    if let Some(list) = cached {
+        return list;
+    }
     let items: Vec<(i32, i64)> = text_str(unsafe { text_bytes(text) })
         .chars()
         .map(|ch| (TAG_CHAR, char_text(arena, ch) as i64))
         .collect();
-    list_new_from(arena, &items)
+    let list = list_new_from(arena, &items);
+    // PERF: Text handles are immutable for the program lifetime. Repeated
+    // iteration reuses the scalar handles; DrainCursor makes its own list copy.
+    arena_ref
+        .text_char_lists
+        .borrow_mut()
+        .insert(text as usize, list);
+    list
 }
 
 /// `f32` to the nearest `f16` pattern, ties to even.

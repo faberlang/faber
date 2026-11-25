@@ -1759,6 +1759,49 @@ fn text_slice_on_ascii_bytes_is_the_byte_window() {
     assert_eq!(sliced, "s");
 }
 
+#[allow(clippy::cast_possible_wrap)] // character-list cells carry text pointers in i64 slots
+#[test]
+fn text_chars_reuses_immutable_snapshot_for_the_same_handle() {
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    let text = arena.put_text("Aé漢".as_bytes());
+    let allocations_before = arena.allocations();
+
+    let first = unsafe { __faber_clif_v1_text_chars(arena_ptr, text) };
+    let allocations_after_first = arena.allocations();
+    let cells = unsafe { list_ref(first) }.items.as_slice();
+    assert_eq!(
+        cells.iter().map(|&(tag, _)| tag).collect::<Vec<_>>(),
+        [TAG_CHAR; 3]
+    );
+    for ((_, bits), expected) in cells.iter().zip(["A", "é", "漢"]) {
+        assert_eq!(
+            unsafe { text_bytes(*bits as *const u8) },
+            expected.as_bytes()
+        );
+    }
+
+    let second = unsafe { __faber_clif_v1_text_chars(arena_ptr, text) };
+    assert_eq!(first, second);
+    assert_eq!(arena.allocations(), allocations_after_first);
+    assert!(allocations_after_first > allocations_before);
+
+    let equal_text = arena.put_text("Aé漢".as_bytes());
+    let equal_list = unsafe { __faber_clif_v1_text_chars(arena_ptr, equal_text) };
+    assert_ne!(first, equal_list);
+    let equal_cells = unsafe { list_ref(equal_list) }.items.as_slice();
+    assert_eq!(
+        equal_cells.iter().map(|&(tag, _)| tag).collect::<Vec<_>>(),
+        [TAG_CHAR; 3]
+    );
+    for ((_, bits), expected) in equal_cells.iter().zip(["A", "é", "漢"]) {
+        assert_eq!(
+            unsafe { text_bytes(*bits as *const u8) },
+            expected.as_bytes()
+        );
+    }
+}
+
 #[test]
 fn text_slice_on_multibyte_text_splits_only_at_scalar_boundaries() {
     let text = "aé漢字b";
