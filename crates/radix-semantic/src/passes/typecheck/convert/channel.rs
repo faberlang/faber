@@ -277,10 +277,13 @@ impl TypeChecker<'_> {
     ) -> bool {
         let source_ty = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
         let target_ty = self.peel_alias_chain(target_resolved);
-        let (Some(from), Some(to)) = (
-            numeric_fact(self.types.get(source_ty)),
-            numeric_fact(self.types.get(target_ty)),
-        ) else {
+        let from = numeric_fact(self.types.get(source_ty)).or_else(|| {
+            self.is_float_param_type(source_ty).then_some(NumericFact {
+                family: NumericFactFamily::Float { rank: None },
+                width: None,
+            })
+        });
+        let (Some(from), Some(to)) = (from, numeric_fact(self.types.get(target_ty))) else {
             return false;
         };
         // Into `inf`: an integer of any family converts exactly; a float

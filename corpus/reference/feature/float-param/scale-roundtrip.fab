@@ -1,0 +1,29 @@
++++ toml
+term = "float-param"
+kind = "feature"
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "generic_params", "generic_param", "float_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "block_stmt", "binding_decl", "sit_decl", "redde_stmt", "incipit_stmt", "nota_stmt", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal"]
+category = "generic"
+canonical = false
+summary = "A float-constrained generic function scale<float F> roundtrips through the faber target while preserving the generic template."
+syntax = "fn scale<float F>(F x, F factor) → F"
+related = ["float-param", "generic"]
+locale = "en"
+
++++ faber
+fn scale<float F>(F x, F factor) → F {
+    let F zero ← 0.0
+    return x * factor + zero
+}
+
+main {
+    let f32 a ← 1.5
+    let f32 fa ← 1.5
+    let f64 b ← 2.5
+    let f64 fb ← 1.5
+    print scale(a, fa)
+    print scale(b, fb)
+}
+
++++ text stdout
+2.25
+3.75

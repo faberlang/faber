@@ -158,7 +158,7 @@ impl IntSlot {
             let word = match self.family {
                 IntFamily::Modular => "wrapping",
                 IntFamily::Saturating => "saturating",
-                IntFamily::Plain | IntFamily::Policy(_) => "trapping",
+                IntFamily::Plain | IntFamily::Policy(_) | IntFamily::FloatParam(_) => "trapping",
             };
             return format!("{word}<{width}, {} … {}>", self.range.0, self.range.1);
         }
@@ -167,6 +167,7 @@ impl IntSlot {
             IntFamily::Modular => format!("wrapping<{width}>"),
             IntFamily::Saturating => format!("saturating<{width}>"),
             IntFamily::Policy(policy) => format!("{}<{width}>", policy.word()),
+            IntFamily::FloatParam(_) => width,
         }
     }
 }
@@ -1140,7 +1141,8 @@ impl TypeChecker<'_> {
         // integer slot. A store into it is total (nothing to fit); a store
         // out of it is the checked narrowing of
         // `store_narrowing_target`, which answers it before this lookup.
-        let width_range = shape.width.integer_range()?;
+        let width = shape.width?;
+        let width_range = width.integer_range()?;
         let ranged_parts = self.types.ranged_int_parts(ty);
         let witness_parts = self.types.witness_ranged_parts(ty);
         let range = ranged_parts.map_or(width_range, |(_, _, lo, hi)| (lo, hi));
@@ -1148,7 +1150,7 @@ impl TypeChecker<'_> {
             ty,
             IntSlot {
                 family: shape.family,
-                width: shape.width,
+                width,
                 range,
                 ranged: ranged_parts.is_some() || witness_parts.is_some(),
                 witness: witness_parts.map(|(_, _, lo, hi)| (lo, hi)),

@@ -194,6 +194,20 @@ pub(super) fn receiver_families(receiver_ty: &Type) -> &'static [IntrinsicReceiv
     }
 }
 
+/// Intrinsic receiver families for a resolved value type, admitting `float`-constrained
+/// generic type parameters as `[Fractus, Numeric]`.
+fn receiver_families_for_id(
+    checker: &TypeChecker<'_>,
+    payload_ty: TypeId,
+    resolved: &Type,
+) -> &'static [IntrinsicReceiver] {
+    if checker.is_float_param_type(payload_ty) {
+        &[IntrinsicReceiver::Fractus, IntrinsicReceiver::Numeric]
+    } else {
+        receiver_families(resolved)
+    }
+}
+
 /// Whether a normalized value type has at least one compiler-owned method family.
 ///
 /// This is not a method-name or arity check. `call` uses it to make registry
@@ -329,6 +343,20 @@ fn lookup_intrinsic_row(
             .find_map(|family| lookup_method_named(*family, method))
             .filter(|entry| !entry.generic.is_empty())
     })
+}
+
+fn lookup_intrinsic_row_for_id(
+    checker: &TypeChecker<'_>,
+    payload_ty: TypeId,
+    resolved: &Type,
+    method: &str,
+    arg_count: usize,
+) -> Option<&'static MethodIntrinsic> {
+    if checker.is_float_param_type(payload_ty) {
+        lookup_intrinsic_row(&Type::Primitive(Primitive::Fractus), method, arg_count)
+    } else {
+        lookup_intrinsic_row(resolved, method, arg_count)
+    }
 }
 
 /// Look up a pre-interned catalog name without mutating the interner.
@@ -474,11 +502,16 @@ pub(super) fn check_intrinsic_method_call(
         let resolved = checker.types.get(payload_ty);
         match checker.locale_pack {
             Some(pack) if pack.metadata.id != "la" => {
-                if let Some(canonical) = receiver_families(resolved)
+                if let Some(canonical) = receiver_families_for_id(checker, payload_ty, resolved)
                     .iter()
                     .find_map(|family| pack.intrinsic_canonical(*family, method_name.as_str()))
-                    && let Some(canonical_entry) =
-                        lookup_intrinsic_row(resolved, canonical, args.len())
+                    && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
+                        checker,
+                        payload_ty,
+                        resolved,
+                        canonical,
+                        args.len(),
+                    )
                 {
                     entry = Some(canonical_entry);
                     effective_name = canonical;
@@ -490,7 +523,14 @@ pub(super) fn check_intrinsic_method_call(
                 // entry) keep today's silent miss so unknown-method diagnostics
                 // stay pack-agnostic.
                 if entry.is_none()
-                    && lookup_intrinsic_row(resolved, method_name.as_str(), args.len()).is_some()
+                    && lookup_intrinsic_row_for_id(
+                        checker,
+                        payload_ty,
+                        resolved,
+                        method_name.as_str(),
+                        args.len(),
+                    )
+                    .is_some()
                 {
                     checker.undefined_member("unknown_method", span);
                     return Some(checker.error_type);
@@ -498,7 +538,13 @@ pub(super) fn check_intrinsic_method_call(
             }
             // la pack or no pack: registry-direct lookup (canonical Latin identity).
             _ => {
-                entry = lookup_intrinsic_row(resolved, method_name.as_str(), args.len());
+                entry = lookup_intrinsic_row_for_id(
+                    checker,
+                    payload_ty,
+                    resolved,
+                    method_name.as_str(),
+                    args.len(),
+                );
             }
         }
     }
@@ -1077,7 +1123,7 @@ fn tensor_numeric_element_allowed(
     let Some(inner) = inner else {
         return false;
     };
-    if crate::numeric_width::is_tensor_numeric_element(checker.types, inner) {
+    if checker.is_tensor_numeric_element(inner) {
         return true;
     }
     checker.invalid_operand_types(ISSUE_TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, span);
@@ -1112,9 +1158,7 @@ fn tensor_float_element_allowed(
     if !float_only {
         return true;
     }
-    if inner
-        .is_some_and(|inner| crate::numeric_width::is_tensor_float_element(checker.types, inner))
-    {
+    if inner.is_some_and(|inner| checker.is_tensor_float_element(inner)) {
         return true;
     }
     checker.invalid_operand_types(ISSUE_TENSOR_MATH_FLOAT_ELEMENT_REQUIRED, span);
@@ -1137,7 +1181,7 @@ fn matrix_numeric_element_allowed(
     let Some(inner) = inner else {
         return false;
     };
-    if crate::numeric_width::is_tensor_numeric_element(checker.types, inner) {
+    if checker.is_tensor_numeric_element(inner) {
         return true;
     }
     checker.invalid_operand_types(ISSUE_MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, span);

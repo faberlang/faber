@@ -473,7 +473,10 @@ impl TypeChecker<'_> {
         let Some(shape) = self.numeric_shape(ty) else {
             return IntRange::default();
         };
-        if !self.is_plain_integer(ty) || shape.width.is_decimal() {
+        let Some(width) = shape.width else {
+            return IntRange::default();
+        };
+        if !self.is_plain_integer(ty) || width.is_decimal() {
             return IntRange::default();
         }
         let Some(range) = finite_arithmetic(op, self.range_of_expr(lhs), self.range_of_expr(rhs))
@@ -483,7 +486,7 @@ impl TypeChecker<'_> {
         // Device arithmetic can keep a narrow operand width instead of widening like host
         // arithmetic. Do not use mathematical bounds as a proof if that computation may wrap.
         if self.current_device_function
-            && shape.width.integer_range().is_none_or(|(lo, hi)| {
+            && width.integer_range().is_none_or(|(lo, hi)| {
                 lo_const(&range).is_none_or(|value| value < lo)
                     || hi_const(&range).is_none_or(|value| value > hi)
             })

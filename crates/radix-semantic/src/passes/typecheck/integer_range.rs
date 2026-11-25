@@ -340,9 +340,10 @@ impl TypeChecker<'_> {
     fn range_int_width(&self, ty: TypeId) -> Option<NumericWidth> {
         self.plain_int_width(ty).or_else(|| {
             let shape = self.numeric_shape(self.resolve_inferred_type(ty))?;
-            (matches!(shape.family, IntFamily::Saturating | IntFamily::Modular)
-                && shape.prim == Primitive::Numerus)
-                .then_some(shape.width)
+            shape.width.filter(|_| {
+                matches!(shape.family, IntFamily::Saturating | IntFamily::Modular)
+                    && shape.prim == Primitive::Numerus
+            })
         })
     }
 
@@ -372,7 +373,9 @@ impl TypeChecker<'_> {
             return ConstSlot::Default;
         };
         let ty = self.numeric_expected_type(expected);
-        if shape.family != IntFamily::Plain || shape.width.is_decimal() {
+        if !matches!(shape.family, IntFamily::Plain | IntFamily::FloatParam(_))
+            || shape.is_decimal()
+        {
             return ConstSlot::Legacy;
         }
         if shape.prim == Primitive::Fractus {
@@ -594,14 +597,34 @@ impl TypeChecker<'_> {
             .is_some_and(|v| range::fits_container((v, v)))
     }
 
-    /// Read a resolved sized/policy float width, defaulting to `F64` otherwise.
+    /// Read the admitted binary float width(s) for a resolved float slot.
     ///
-    /// Callers supply a known float slot; the fallback also serves bare `fractus`.
-    /// This is width selection, not validation that an arbitrary type is a float.
-    fn float_slot_width(&self, float_ty: TypeId) -> NumericWidth {
+    /// Concrete sized/policy/ranged floats yield their single width; bare `fractus`
+    /// defaults to `F64`; `float`-constrained generic parameters (`FloatParam`) return
+    /// all admitted binary float widths (`f16`..`f64`) so constants are checked
+    /// against every instantiation.
+    fn float_slot_widths(&self, float_ty: TypeId) -> &'static [NumericWidth] {
+        const F16: &[NumericWidth] = &[NumericWidth::F16];
+        const BF16: &[NumericWidth] = &[NumericWidth::BF16];
+        const F32: &[NumericWidth] = &[NumericWidth::F32];
+        const F64: &[NumericWidth] = &[NumericWidth::F64];
+        const ALL_BINARY_FLOATS: &[NumericWidth] = &[
+            NumericWidth::F16,
+            NumericWidth::BF16,
+            NumericWidth::F32,
+            NumericWidth::F64,
+        ];
         match self.types.get(self.resolve_inferred_type(float_ty)) {
-            Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width) => *width,
-            _ => NumericWidth::F64,
+            Type::SizedNumeric(Primitive::Fractus, width)
+            | Type::PolicyFloat(_, width)
+            | Type::RangedFloat { width, .. } => match width {
+                NumericWidth::F16 => F16,
+                NumericWidth::BF16 => BF16,
+                NumericWidth::F32 => F32,
+                _ => F64,
+            },
+            Type::Param(sym) if self.current_float_type_params.contains(sym) => ALL_BINARY_FLOATS,
+            _ => F64,
         }
     }
 
@@ -617,10 +640,16 @@ impl TypeChecker<'_> {
         value: i128,
         span: radix_lexer::Span,
     ) -> bool {
-        let width = self.float_slot_width(float_ty);
-        let issue = if radix_types::float_overflows(width, value as f64) {
+        let widths = self.float_slot_widths(float_ty);
+        let issue = if widths
+            .iter()
+            .any(|&width| radix_types::float_overflows(width, value as f64))
+        {
             FLOAT_CONSTANT_OUT_OF_RANGE
-        } else if !radix_types::float_holds_integer(width, value) {
+        } else if widths
+            .iter()
+            .any(|&width| !radix_types::float_holds_integer(width, value))
+        {
             FLOAT_CONSTANT_INEXACT
         } else {
             return true;
@@ -647,9 +676,12 @@ impl TypeChecker<'_> {
         if let Some(small) = value.to_i128() {
             return self.check_float_integer_constant(float_ty, small, span);
         }
-        let width = self.float_slot_width(float_ty);
+        let widths = self.float_slot_widths(float_ty);
         let approx = value.to_f64();
-        let issue = if Self::float_constant_overflows(width, approx) {
+        let issue = if widths
+            .iter()
+            .any(|&width| Self::float_constant_overflows(width, approx))
+        {
             FLOAT_CONSTANT_OUT_OF_RANGE
         } else if Magnus::from_f64(approx).ok().as_ref() != Some(value) {
             FLOAT_CONSTANT_INEXACT
@@ -678,8 +710,11 @@ impl TypeChecker<'_> {
         let Some(value) = const_int_exact(source) else {
             return true;
         };
-        let width = self.float_slot_width(float_ty);
-        if Self::float_constant_overflows(width, value.to_f64()) {
+        let widths = self.float_slot_widths(float_ty);
+        if widths
+            .iter()
+            .any(|&width| Self::float_constant_overflows(width, value.to_f64()))
+        {
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 FLOAT_CONSTANT_OUT_OF_RANGE,
@@ -708,8 +743,11 @@ impl TypeChecker<'_> {
         value: f64,
         span: radix_lexer::Span,
     ) -> bool {
-        let width = self.float_slot_width(float_ty);
-        if radix_types::float_overflows(width, value) {
+        let widths = self.float_slot_widths(float_ty);
+        if widths
+            .iter()
+            .any(|&width| radix_types::float_overflows(width, value))
+        {
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 FLOAT_CONSTANT_OUT_OF_RANGE,
@@ -1142,7 +1180,7 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(joined);
         let integer = self
             .numeric_shape(resolved)
-            .is_some_and(|shape| shape.prim == Primitive::Numerus && !shape.width.is_decimal());
+            .is_some_and(|shape| shape.prim == Primitive::Numerus && !shape.is_decimal());
         if !integer {
             return joined;
         }
@@ -1154,9 +1192,8 @@ impl TypeChecker<'_> {
                 Some(operand) => operand,
                 None => self
                     .numeric_shape(self.resolve_inferred_type(*ty))
-                    .map_or(Operand::Plain(NumericWidth::I64), |shape| {
-                        Operand::Plain(shape.width)
-                    }),
+                    .and_then(|shape| shape.width)
+                    .map_or(Operand::Plain(NumericWidth::I64), Operand::Plain),
             })
             .collect();
         self.division_float_type(&operands)
@@ -1598,7 +1635,7 @@ impl TypeChecker<'_> {
                 .numeric_shape(self.resolve_inferred_type(other))
                 .is_some_and(|shape| {
                     shape.prim == Primitive::Numerus
-                        && !shape.width.is_decimal()
+                        && !shape.is_decimal()
                         && matches!(shape.family, IntFamily::Modular | IntFamily::Saturating)
                 })
     }

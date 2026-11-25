@@ -775,7 +775,7 @@ impl TypeChecker<'_> {
         }
         match self.types.get(payload) {
             Type::Tensor(element, _) | Type::Vector(element, _) | Type::Matrix(element, _) => {
-                crate::numeric_width::is_tensor_numeric_element(self.types, *element)
+                self.is_tensor_numeric_element(*element)
             }
             _ => false,
         }
@@ -1249,7 +1249,9 @@ impl TypeChecker<'_> {
         // set, text, queue, stack, tensor family) is a closed, compiler-owned
         // method surface: a registry miss is `unknown_method` here rather than
         // an inferred result that every emitter prints as a verbatim call.
-        if super::intrinsics::receiver_supports_intrinsics(resolved_receiver) {
+        if super::intrinsics::receiver_supports_intrinsics(resolved_receiver)
+            || self.is_float_param_type(receiver_carrier)
+        {
             if let Some(result) = super::intrinsics::check_intrinsic_method_call(
                 self,
                 receiver,

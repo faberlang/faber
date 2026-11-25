@@ -1747,8 +1747,12 @@ mod store_policy_test;
 mod g1_repair_test;
 
 #[cfg(test)]
+#[path = "float_param_test.rs"]
+mod float_param_test;
+#[cfg(test)]
 #[path = "generic_call_test.rs"]
 mod generic_call_test;
+
 #[cfg(test)]
 #[path = "generic_float_admission_test.rs"]
 mod generic_float_admission_test;

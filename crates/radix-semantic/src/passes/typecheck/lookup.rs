@@ -360,7 +360,34 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Recognize bare/sized `fractus` and policy floats through aliases and access markers.
+    /// Recognize `float`-constrained generic type parameters through aliases and access markers.
+    pub(super) fn is_float_param_type(&self, ty: TypeId) -> bool {
+        let (_, mut payload) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(ty));
+        while let Type::Alias(_, inner) = self.types.get(payload) {
+            payload = *inner;
+        }
+        matches!(
+            self.types.get(payload),
+            Type::Param(sym) if self.current_float_type_params.contains(sym)
+        )
+    }
+
+    /// Whether `ty` is an admitted numeric element for tensor, vector, or matrix positions.
+    pub(super) fn is_tensor_numeric_element(&self, ty: TypeId) -> bool {
+        crate::numeric_width::is_tensor_numeric_element(self.types, ty)
+            || self.is_float_param_type(ty)
+    }
+
+    /// Whether `ty` is an admitted float element for tensor, vector, or matrix math positions.
+    pub(super) fn is_tensor_float_element(&self, ty: TypeId) -> bool {
+        crate::numeric_width::is_tensor_float_element(self.types, ty)
+            || self.is_float_param_type(ty)
+    }
+
+    /// Recognize bare/sized `fractus`, policy floats, and `float`-constrained type parameters
+    /// through aliases and access markers.
     ///
     /// Optional wrappers are not peeled; this does not assert a finite runtime value.
     pub fn is_float(&self, ty: TypeId) -> bool {
@@ -373,7 +400,7 @@ impl TypeChecker<'_> {
                 | Type::SizedNumeric(Primitive::Fractus, _)
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
-        )
+        ) || self.is_float_param_type(payload)
     }
 
     /// Recognize unbounded `textus` through aliases, inference, and access markers.
@@ -913,6 +940,7 @@ impl TypeChecker<'_> {
             | Type::SizedNumeric(Primitive::Fractus, _)
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. } => Some(expected),
+            Type::Param(sym) if self.current_float_type_params.contains(sym) => Some(expected),
             _ => None,
         }
     }

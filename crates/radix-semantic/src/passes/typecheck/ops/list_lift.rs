@@ -684,7 +684,7 @@ impl TypeChecker<'_> {
         let decimal = |checker: &Self, ty: TypeId| {
             checker
                 .numeric_shape(checker.resolve_inferred_type(ty))
-                .is_some_and(|shape| shape.width.is_decimal())
+                .is_some_and(super::NumericShape::is_decimal)
         };
         if decimal(self, left) || decimal(self, right) {
             self.invalid_operand_types(ISSUE_LIST_DECIMAL_ELEMENT, span);

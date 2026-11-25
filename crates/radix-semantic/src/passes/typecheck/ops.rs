@@ -229,9 +229,7 @@ impl TypeChecker<'_> {
         // `f64`: a kernel computes floats at their written width, so `f64` input
         // must be a written conversion, and keeps the `u64`/signed refusal that
         // host typing reaches through the range path.
-        if lhs_shape.prim != rhs_shape.prim
-            || lhs_shape.width.is_decimal() != rhs_shape.width.is_decimal()
-        {
+        if lhs_shape.prim != rhs_shape.prim || lhs_shape.is_decimal() != rhs_shape.is_decimal() {
             let issue = if self.current_device_function && float_f64_shape(lhs_shape, rhs_shape) {
                 KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION
             } else {
@@ -243,7 +241,8 @@ impl TypeChecker<'_> {
         if self.current_device_function
             && lhs_shape.family == IntFamily::Plain
             && rhs_shape.family == IntFamily::Plain
-            && u64_signed_width_pair(lhs_shape.width, rhs_shape.width)
+            && let (Some(lw), Some(rw)) = (lhs_shape.width, rhs_shape.width)
+            && u64_signed_width_pair(lw, rw)
         {
             self.invalid_operand_types(
                 integer_range::U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION,
@@ -253,13 +252,13 @@ impl TypeChecker<'_> {
         }
         if lhs_shape.family == IntFamily::Plain
             && rhs_shape.family == IntFamily::Plain
-            && lhs_shape.width != rhs_shape.width
+            && let (Some(lw), Some(rw)) = (lhs_shape.width, rhs_shape.width)
+            && lw != rw
         {
             // Plain numeric peers may widen when the width lattice preserves their values.
-            let widening = if NumericWidth::is_widening_assignable(lhs_shape.width, rhs_shape.width)
-            {
+            let widening = if NumericWidth::is_widening_assignable(lw, rw) {
                 Some((rhs_resolved, rhs_shape))
-            } else if NumericWidth::is_widening_assignable(rhs_shape.width, lhs_shape.width) {
+            } else if NumericWidth::is_widening_assignable(rw, lw) {
                 Some((lhs_resolved, lhs_shape))
             } else {
                 None
@@ -270,14 +269,14 @@ impl TypeChecker<'_> {
                     // a narrower float into `f64` must be a written conversion.
                     if lhs_shape.prim == Primitive::Fractus
                         && rhs_shape.prim == Primitive::Fractus
-                        && joined_shape.width == NumericWidth::F64
+                        && joined_shape.width == Some(NumericWidth::F64)
                     {
                         self.invalid_operand_types(KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION, span);
                         return self.error_type;
                     }
                     // An unbounded join stays on the identical-width refusal:
                     // a kernel never silently computes in `inf`.
-                    if joined_shape.width != NumericWidth::Inf {
+                    if joined_shape.width != Some(NumericWidth::Inf) {
                         return joined_ty;
                     }
                 } else {
@@ -507,29 +506,29 @@ impl TypeChecker<'_> {
         match self.types.get(ty) {
             Type::Primitive(Primitive::Numerus) => Some(NumericShape {
                 prim: Primitive::Numerus,
-                width: NumericWidth::I64,
+                width: Some(NumericWidth::I64),
                 family: IntFamily::Plain,
             }),
             Type::Primitive(Primitive::Fractus) => Some(NumericShape {
                 prim: Primitive::Fractus,
-                width: NumericWidth::F64,
+                width: Some(NumericWidth::F64),
                 family: IntFamily::Plain,
             }),
             Type::SizedNumeric(prim @ (Primitive::Numerus | Primitive::Fractus), width) => {
                 Some(NumericShape {
                     prim: *prim,
-                    width: *width,
+                    width: Some(*width),
                     family: IntFamily::Plain,
                 })
             }
             Type::ModularWord(width) => Some(NumericShape {
                 prim: Primitive::Numerus,
-                width: *width,
+                width: Some(*width),
                 family: IntFamily::Modular,
             }),
             Type::SaturatingWord(width) => Some(NumericShape {
                 prim: Primitive::Numerus,
-                width: *width,
+                width: Some(*width),
                 family: IntFamily::Saturating,
             }),
             // A ranged cell is a value of its width in its policy's family:
@@ -537,7 +536,7 @@ impl TypeChecker<'_> {
             Type::RangedInt { policy, width, .. }
             | Type::WitnessRangedInt { policy, width, .. } => Some(NumericShape {
                 prim: Primitive::Numerus,
-                width: *width,
+                width: Some(*width),
                 family: match policy {
                     radix_types::IntPolicy::Trapping => IntFamily::Plain,
                     radix_types::IntPolicy::Wrapping => IntFamily::Modular,
@@ -547,8 +546,15 @@ impl TypeChecker<'_> {
             Type::PolicyFloat(policy, width) | Type::RangedFloat { policy, width, .. } => {
                 Some(NumericShape {
                     prim: Primitive::Fractus,
-                    width: *width,
+                    width: Some(*width),
                     family: IntFamily::Policy(*policy),
+                })
+            }
+            Type::Param(sym) if self.current_float_type_params.contains(sym) => {
+                Some(NumericShape {
+                    prim: Primitive::Fractus,
+                    width: None,
+                    family: IntFamily::FloatParam(*sym),
                 })
             }
             Type::Alias(_, target) => self.numeric_shape(*target),
@@ -624,6 +630,9 @@ impl TypeChecker<'_> {
         if self.types.ranged_int_parts(rhs).is_some() {
             return self.types.ranged_int_base(rhs);
         }
+        if matches!(shape.family, IntFamily::FloatParam(_)) {
+            return self.types.peel_access_marker(lhs).1;
+        }
         match shape.prim {
             Primitive::Numerus => self.number_type(),
             Primitive::Fractus => self.float_type(),
@@ -672,8 +681,8 @@ impl TypeChecker<'_> {
         let rhs_resolved = self.resolve_inferred_type(rhs);
         let lhs_shape = self.numeric_shape(lhs_resolved);
         let rhs_shape = self.numeric_shape(rhs_resolved);
-        let decimal_lhs = lhs_shape.is_some_and(|shape| shape.width.is_decimal());
-        let decimal_rhs = rhs_shape.is_some_and(|shape| shape.width.is_decimal());
+        let decimal_lhs = lhs_shape.is_some_and(NumericShape::is_decimal);
+        let decimal_rhs = rhs_shape.is_some_and(NumericShape::is_decimal);
 
         // Ordering is not a store: numeric category crossings use comparison admission,
         // while incompatible overflow policies still fail in the shared helper.
@@ -735,7 +744,7 @@ impl TypeChecker<'_> {
         }
         let word_or_plain = |expr: &HirExpression, ty: TypeId| {
             let shape = self.numeric_shape(self.resolve_inferred_type(ty))?;
-            if shape.prim != Primitive::Numerus || shape.width.is_decimal() {
+            if shape.prim != Primitive::Numerus || shape.is_decimal() {
                 return None;
             }
             Some((shape.family, super::integer_range::is_const_int(expr)))
@@ -1605,6 +1614,26 @@ impl TypeChecker<'_> {
         Some(self.check_expr_with_expected(expr, Some(elem)))
     }
 
+    /// Recheck an untyped numeric literal or constant integer beside a `FloatParam` peer.
+    ///
+    /// Allows `x < 1.0`, `1.0 < x`, `x == 0`, `x ≅ 1.0`, and `x ≈ 1.0` where `x: F`
+    /// (`float F`) to adopt `F` and validate the constant against `F`'s admitted widths.
+    pub(super) fn check_literal_beside_float_param(
+        &mut self,
+        expr: &mut HirExpression,
+        peer_ty: TypeId,
+    ) -> Option<TypeId> {
+        if !(is_numeric_literal(expr) || integer_range::is_const_int(expr)) {
+            return None;
+        }
+        let peer_resolved = self.resolve_inferred_type(peer_ty);
+        if !self.is_float_param_type(peer_resolved) {
+            return None;
+        }
+        let hint = self.numeric_expected_type(peer_resolved);
+        Some(self.check_expr_with_expected(expr, Some(hint)))
+    }
+
     /// Whether a written numeric literal's value fits `hint`'s numeric width.
     ///
     /// A float width rejects a magnitude that would round to infinity in that width. An
@@ -1616,12 +1645,33 @@ impl TypeChecker<'_> {
         let Some(shape) = self.numeric_shape(resolved) else {
             return false;
         };
-        if shape.width.is_float() {
-            return static_float_literal_value(expr).is_none_or(|value| {
-                !radix_types::numeric_width::float_overflows(shape.width, value)
-            });
+        if matches!(shape.family, IntFamily::FloatParam(_)) {
+            const BINARY_FLOATS: [NumericWidth; 4] = [
+                NumericWidth::F16,
+                NumericWidth::BF16,
+                NumericWidth::F32,
+                NumericWidth::F64,
+            ];
+            if let Some(value) = static_float_literal_value(expr) {
+                return BINARY_FLOATS
+                    .iter()
+                    .all(|&w| !radix_types::numeric_width::float_overflows(w, value));
+            }
+            if let Some(value) = integer_range::const_int_value(expr) {
+                return BINARY_FLOATS
+                    .iter()
+                    .all(|&w| radix_types::float_holds_integer(w, value));
+            }
+            return true;
         }
-        let Some((lo, hi)) = shape.width.integer_range() else {
+        let Some(width) = shape.width else {
+            return false;
+        };
+        if width.is_float() {
+            return static_float_literal_value(expr)
+                .is_none_or(|value| !radix_types::numeric_width::float_overflows(width, value));
+        }
+        let Some((lo, hi)) = width.integer_range() else {
             return true;
         };
         integer_range::const_int_value(expr).is_some_and(|value| (lo..=hi).contains(&value))
@@ -1951,6 +2001,12 @@ impl TypeChecker<'_> {
             .unwrap_or(rhs_ty);
         let lhs_ty = self
             .check_literal_beside_aggregate(lhs, rhs_ty)
+            .unwrap_or(lhs_ty);
+        let rhs_ty = self
+            .check_literal_beside_float_param(rhs, lhs_ty)
+            .unwrap_or(rhs_ty);
+        let lhs_ty = self
+            .check_literal_beside_float_param(lhs, rhs_ty)
             .unwrap_or(lhs_ty);
         if let Some(result) = self.check_list_compare(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
@@ -2444,9 +2500,7 @@ impl TypeChecker<'_> {
         rhs_elem: TypeId,
         span: radix_lexer::Span,
     ) -> TypeId {
-        if !crate::numeric_width::is_tensor_numeric_element(self.types, lhs_elem)
-            || !crate::numeric_width::is_tensor_numeric_element(self.types, rhs_elem)
-        {
+        if !self.is_tensor_numeric_element(lhs_elem) || !self.is_tensor_numeric_element(rhs_elem) {
             self.invalid_operand_types(TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, span);
             return self.error_type;
         }
@@ -2533,9 +2587,7 @@ impl TypeChecker<'_> {
         non_numeric_issue: &'static str,
         span: radix_lexer::Span,
     ) -> TypeId {
-        if !crate::numeric_width::is_tensor_numeric_element(self.types, lhs_elem)
-            || !crate::numeric_width::is_tensor_numeric_element(self.types, rhs_elem)
-        {
+        if !self.is_tensor_numeric_element(lhs_elem) || !self.is_tensor_numeric_element(rhs_elem) {
             self.invalid_operand_types(non_numeric_issue, span);
             return self.error_type;
         }
@@ -2720,9 +2772,7 @@ impl TypeChecker<'_> {
         rhs_elem: TypeId,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if !crate::numeric_width::is_tensor_numeric_element(self.types, lhs_elem)
-            || !crate::numeric_width::is_tensor_numeric_element(self.types, rhs_elem)
-        {
+        if !self.is_tensor_numeric_element(lhs_elem) || !self.is_tensor_numeric_element(rhs_elem) {
             self.glyph_invalid_operand(op, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, span);
             return None;
         }
@@ -2754,9 +2804,7 @@ impl TypeChecker<'_> {
         rhs_elem: TypeId,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if !crate::numeric_width::is_tensor_numeric_element(self.types, lhs_elem)
-            || !crate::numeric_width::is_tensor_numeric_element(self.types, rhs_elem)
-        {
+        if !self.is_tensor_numeric_element(lhs_elem) || !self.is_tensor_numeric_element(rhs_elem) {
             self.glyph_invalid_operand(op, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, span);
             return None;
         }
@@ -2780,9 +2828,7 @@ impl TypeChecker<'_> {
         rhs_elem: TypeId,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if !crate::numeric_width::is_tensor_numeric_element(self.types, lhs_elem)
-            || !crate::numeric_width::is_tensor_numeric_element(self.types, rhs_elem)
-        {
+        if !self.is_tensor_numeric_element(lhs_elem) || !self.is_tensor_numeric_element(rhs_elem) {
             self.glyph_invalid_operand(op, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, span);
             return None;
         }
@@ -2791,7 +2837,7 @@ impl TypeChecker<'_> {
         }
         let one_family = matches!(
             (self.numeric_shape(lhs_elem), self.numeric_shape(rhs_elem)),
-            (Some(l), Some(r)) if l.prim == r.prim && l.width.is_decimal() == r.width.is_decimal()
+            (Some(l), Some(r)) if l.prim == r.prim && l.is_decimal() == r.is_decimal()
         );
         if !one_family {
             self.glyph_invalid_operand(op, GLYPH_ELEMENT_TYPE_MISMATCH, span);
@@ -3233,11 +3279,14 @@ impl TypeChecker<'_> {
         ) else {
             return lhs_ty;
         };
+        let (Some(mw), Some(sw)) = (member_shape.width, slot_shape.width) else {
+            return lhs_ty;
+        };
         if member_shape.prim != Primitive::Numerus
             || slot_shape.prim != Primitive::Numerus
             || member_shape.family != slot_shape.family
-            || member_shape.width == slot_shape.width
-            || !NumericWidth::is_widening_assignable(member_shape.width, slot_shape.width)
+            || mw == sw
+            || !NumericWidth::is_widening_assignable(mw, sw)
         {
             return lhs_ty;
         }
@@ -3342,7 +3391,7 @@ pub(super) const POLICY_FLOAT_MATH_NOT_BUILT: &str = "policy_float_math_not_buil
 fn float_f64_shape(lhs: NumericShape, rhs: NumericShape) -> bool {
     [lhs, rhs]
         .iter()
-        .any(|shape| shape.prim == Primitive::Fractus && shape.width == NumericWidth::F64)
+        .any(|shape| shape.prim == Primitive::Fractus && shape.width == Some(NumericWidth::F64))
 }
 
 /// Test whether one plain width is `u64` while the other is a signed integer.
@@ -3363,6 +3412,13 @@ fn either_policy(lhs: NumericShape, rhs: NumericShape) -> bool {
 /// Missing shapes contribute no family. With no recognized priority family this
 /// returns the modular issue, so callers must already have established a mismatch.
 fn family_mismatch_issue(lhs: Option<NumericShape>, rhs: Option<NumericShape>) -> &'static str {
+    if [lhs, rhs]
+        .into_iter()
+        .flatten()
+        .any(|shape| matches!(shape.family, IntFamily::FloatParam(_)))
+    {
+        return NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL;
+    }
     if [lhs, rhs]
         .into_iter()
         .flatten()
@@ -3427,9 +3483,17 @@ pub(super) struct NumericShape {
     /// Numeric primitive category; decimals use `Number` and floats use `Float`.
     pub(super) prim: Primitive,
     /// Concrete representation width, including signedness or decimal scale.
-    pub(super) width: NumericWidth,
-    /// Integer overflow family or explicit floating-point cell policy.
+    /// `None` for `float`-constrained generic type parameters (`IntFamily::FloatParam`).
+    pub(super) width: Option<NumericWidth>,
+    /// Integer overflow family, explicit floating-point cell policy, or generic float param.
     pub(super) family: IntFamily,
+}
+
+impl NumericShape {
+    /// Whether this shape represents a decimal-scaled numeric carrier.
+    pub(super) fn is_decimal(self) -> bool {
+        self.width.is_some_and(NumericWidth::is_decimal)
+    }
 }
 
 /// Arithmetic-family discriminator for numeric carriers, including floating-point cells.
@@ -3447,6 +3511,8 @@ pub(super) enum IntFamily {
     Saturating,
     /// An explicit policy-float cell; the payload distinguishes its store policy.
     Policy(radix_types::FloatPolicy),
+    /// A `float`-constrained generic type parameter; unifies only with itself.
+    FloatParam(Symbol),
 }
 
 /// Container identity retained by positional arithmetic; queues and stacks never mix.
@@ -3513,7 +3579,7 @@ fn list_operator_spelling(op: HirBinOp) -> &'static str {
 /// Written fractional digits may join a decimal by exact value; an already
 /// binary floating literal cannot use that exception. This does not check range.
 fn literal_joins_shape(expr: &HirExpression, family: Primitive, shape: NumericShape) -> bool {
-    shape.prim == family || (shape.width.is_decimal() && is_decimal_text_literal(expr))
+    shape.prim == family || (shape.is_decimal() && is_decimal_text_literal(expr))
 }
 
 /// A source-written fractional literal (`0.1`, `-2.5`): it carries its digits.

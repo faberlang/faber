@@ -24,7 +24,7 @@
 
 use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind, HirLiteral};
 use radix_lexer::Span;
-use radix_types::{IndexExpr, IndexId, RuntimeExtentId, Type, TypeId, numeric_width};
+use radix_types::{IndexExpr, IndexId, RuntimeExtentId, Type, TypeId};
 
 use super::TypeChecker;
 
@@ -253,7 +253,7 @@ impl TypeChecker<'_> {
                 let dims = self.tuple_dims(shape).ok_or(())?;
                 self.empty_register_zero(resolved, inner, &dims, span)?
             }
-            _ if numeric_width::is_tensor_float_element(self.types, resolved) => {
+            _ if self.is_tensor_float_element(resolved) => {
                 Some(HirExpressionKind::Literal(HirLiteral::Float(0.0)))
             }
             _ => Some(HirExpressionKind::Literal(HirLiteral::Int(0))),

@@ -204,7 +204,7 @@ impl TypeChecker<'_> {
             _ => self.register_operand(ty).map(|register| register.elem),
         };
         match elem {
-            Some(elem) if crate::numeric_width::is_tensor_numeric_element(self.types, elem) => elem,
+            Some(elem) if self.is_tensor_numeric_element(elem) => elem,
             _ => ty,
         }
     }
@@ -460,13 +460,13 @@ impl TypeChecker<'_> {
         if self.is_error(elem) {
             return false;
         }
-        if !crate::numeric_width::is_tensor_numeric_element(self.types, elem) {
+        if !self.is_tensor_numeric_element(elem) {
             self.invalid_operand_types(issue, span);
             return false;
         }
         if self
             .numeric_shape(elem)
-            .is_some_and(|shape| shape.width.is_decimal())
+            .is_some_and(super::NumericShape::is_decimal)
         {
             self.invalid_operand_types(ISSUE_TENSOR_LIFT_DECIMAL_ELEMENT, span);
             return false;

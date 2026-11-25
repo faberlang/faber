@@ -1939,10 +1939,11 @@ impl TypeChecker<'_> {
                 })
         });
         let source = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
-        let from_real = matches!(
-            numeric_fact(self.types.get(source)).map(|fact| fact.family),
-            Some(NumericFactFamily::Float { .. } | NumericFactFamily::Decimal)
-        );
+        let from_real = self.is_float(source)
+            || matches!(
+                numeric_fact(self.types.get(source)).map(|fact| fact.family),
+                Some(NumericFactFamily::Float { .. } | NumericFactFamily::Decimal)
+            );
         let to_integer = self.is_integer_conversion_operand(target_resolved);
         match (from_real && to_integer, hint) {
             (true, None) => {
@@ -2352,6 +2353,9 @@ impl TypeChecker<'_> {
             | Type::SizedNumeric(Primitive::Fractus, _)
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. } => PrimitiveConversionFamily::Float,
+            Type::Param(sym) if self.current_float_type_params.contains(sym) => {
+                PrimitiveConversionFamily::Float
+            }
             Type::Primitive(Primitive::Bivalens) => PrimitiveConversionFamily::Bivalens,
             Type::Primitive(Primitive::Textus) => PrimitiveConversionFamily::Text,
             Type::Primitive(Primitive::Ascii) => PrimitiveConversionFamily::Ascii,
@@ -2517,10 +2521,11 @@ impl TypeChecker<'_> {
     /// unless the source is a finite literal.
     fn float_word_conversion_can_fail(&self, source: &HirExpression, source_ty: TypeId) -> bool {
         let source_ty = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
-        matches!(
+        (matches!(
             self.types.get(source_ty),
             Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
-        ) && static_float_magnitude(source).is_none_or(|value| !value.is_finite())
+        ) || self.is_float_param_type(source_ty))
+            && static_float_magnitude(source).is_none_or(|value| !value.is_finite())
     }
 
     /// Sources of a `wrapping`/`saturating` conversion: integers of any policy
