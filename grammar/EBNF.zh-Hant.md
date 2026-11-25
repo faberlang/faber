@@ -1696,7 +1696,11 @@ wire operation such as `json.pange(value ↦ json)`.
     diagnostics instead of being ignored.
   - `@ radix backward "name"` on an `air`-lane function names the generated
     reverse-mode gradient companion; it is valid only paired with
-    `車道 "air"`.
+    `車道 "air"`. An `air`-lane function may call `table.gather(ids)` with a
+    run-time rank-one `tensor<u32, [n]>` ids operand (static `n`); an
+    out-of-range id is a run-time error, never clamped, and the companion's
+    table gradient is the compiler-generated scatter-add, so repeated ids
+    accumulate and unselected rows stay zero.
   - `@ radix 型別 T 傳入 A B …` (braced `@ radix { param = T, allowed = A, … }`)
     restricts the type parameter `T` of the annotated declaration to the listed
     domain.

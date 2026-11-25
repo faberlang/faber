@@ -12,28 +12,20 @@
 //! likewise checks the chained view gradients against an explicit permutation
 //! oracle.
 //!
-//! # Front-end admission gap: indexed gather/scatter gradients
+//! # Indexed gather/scatter gradients
 //!
-//! The gather/scatter-add gradient chain is proven below at the AIR → MIR →
-//! runtime-call boundary, not from source, because the front end admits no
-//! source spelling for either indexed node on the AIR lane:
+//! The gather/scatter-add gradient chain is proven here at the AIR → MIR →
+//! runtime-call boundary. `scatter_add` has no source spelling: it exists only
+//! as the compiler's reverse-AD VJP of `Gather`
+//! (`crates/radix-air-nodes/src/nodes.rs`, source code cannot manufacture an
+//! AIR-only reverse node).
 //!
-//! - Source `gather` fails closed on a runtime `tensor<u32, [n]>` ids operand by
-//!   design (K7c, `crates/radix-module/src/air/lower.rs:633-655`: "gather ids
-//!   must be a literal integer array; a tensor<u32, [n]> ids operand is runtime
-//!   data"). The AIR lane can only prove a statically literal id carrier.
-//! - `scatter_add` has no source spelling at all
-//!   (`crates/radix-air-nodes/src/nodes.rs:438-440`: source code cannot
-//!   manufacture an AIR-only reverse node). It exists only as the compiler's
-//!   reverse-AD VJP of `Gather`.
-//! - No conversion on the AIR lane can turn a literal `lista<numerus>` into the
-//!   literal ids carrier the node wants: `Conversio` fails closed
-//!   (`crates/radix-module/src/air/lower.rs:433-480`, runtime conversion with no
-//!   resolvable arm).
-//!
-//! Therefore no corpus exemplar for gather gradients exists in this need, and a
-//! source-level admission is a separate language-change need rather than a
-//! quiet extension here.
+//! Source `gather` with a run-time `tensor<u32, [n]>` ids operand used to fail
+//! closed on the AIR lane. The language ruling now admits it under the same
+//! rules as the host, so `gt19_gather_backward_from_source` proves the same
+//! parity from ordinary source and
+//! `corpus/behavior/ad-gather/gather-gradient-from-run-time-ids-accumulates-repeated-rows`
+//! checks the scatter-add accumulation values on the interpreter.
 
 use crate::air::reverse_ad::transform_reverse_ad;
 use crate::air::{
@@ -438,4 +430,129 @@ fn gt19_gather_scatter_backward_chain() {
         "every id lies inside the destination table: {ids:?}"
     );
     assert!(!ids.contains(&3), "row 3 of the [4, 2] destination is disconnected: {ids:?}");
+}
+
+// ── Gather backward from source: the run-time-ids receipt ────────────────
+//
+// The language ruling admits `table.gather(ids)` with a run-time
+// `tensor<u32, [n]>` ids operand on the AIR/AD lane, so the Gather gradient
+// becomes writable from ordinary Faber source: the primal's `TensorGather`
+// takes the ids parameter, and its companion's `TensorScatterAdd` takes the
+// same parameter, not a materialized literal carrier. The value oracle for the
+// scatter-add accumulation lives in the interpreter corpus case
+// `corpus/behavior/ad-gather`.
+
+/// The la source the ruling admitted: a rank-2 table gathered by a run-time
+/// `tensor<u32, [3]>` ids parameter, summed to a scalar loss.
+const GT19_GATHER_RUNTIME_IDS_SOURCE: &str = r#"
+@ radix lane "air"
+@ radix backward "lege_backward"
+functio lege(tf32[4, 2] table, tensor<u32, [3]> ids) → fractus {
+    redde table.gather(ids).summa()
+}
+
+incipit { tacet }
+"#;
+
+#[test]
+fn gt19_gather_backward_from_source() {
+    let session = test_session_la(Target::MirClif);
+    let mut analysis = analyze_source(
+        &session,
+        "gt19_gather_runtime_ids.fab",
+        GT19_GATHER_RUNTIME_IDS_SOURCE,
+        AnalyzeRequest::default(),
+    )
+    .expect("a run-time ids gather must analyze cleanly on the AIR lane");
+    let lowered = expect_codegen_ok(
+        lower_mir_with_context_for_target(&mut analysis, false, crate::driver::DeviceMode::Explicit),
+        "the gather backward companion should lower after bundle application",
+    );
+    let program = lowered.validated.program();
+    let names = mir_function_names(program, &lowered.interner);
+    assert!(
+        names.iter().any(|name| name == "lege_backward"),
+        "the gather backward companion must be installed; got functions: {names:?}"
+    );
+
+    // The primal's `TensorGather` takes the ids parameter local.
+    let gather = program
+        .functions
+        .iter()
+        .flat_map(|function| {
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| block.statements.iter())
+                .filter_map(move |statement| match &statement.kind {
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorGather) =>
+                    {
+                        Some((function, call))
+                    }
+                    _ => None,
+                })
+        })
+        .next()
+        .expect("the primal must lower to a TensorGather runtime call");
+    let (gather_function, gather_call) = gather;
+    let ids_local = gt19_local_of(&gather_call.args[1]);
+    assert!(
+        gather_function
+            .params
+            .iter()
+            .any(|param| param.local == ids_local),
+        "the primal TensorGather must take the ids parameter, not a constructed carrier"
+    );
+
+    // The companion's `TensorScatterAdd` takes that same ids parameter local.
+    let (scatter_function, scatter_call) = program
+        .functions
+        .iter()
+        .flat_map(|function| {
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| block.statements.iter())
+                .filter_map(move |statement| match &statement.kind {
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorScatterAdd) =>
+                    {
+                        Some((function, call))
+                    }
+                    _ => None,
+                })
+        })
+        .next()
+        .expect("the companion must lower to a TensorScatterAdd runtime call");
+    let scatter_ids_local = gt19_local_of(&scatter_call.args[0]);
+    assert!(
+        scatter_function
+            .params
+            .iter()
+            .any(|param| param.local == scatter_ids_local),
+        "the companion ScatterAdd must take the ids parameter, not a materialized literal carrier"
+    );
+    let types = lowered.validated.validation().types.as_table();
+    let ids_ty = gt19_local_type(scatter_function, scatter_ids_local);
+    let Type::Tensor(ids_element_ty, ids_shape) = types.get(ids_ty) else {
+        panic!("the ScatterAdd ids operand must be a tensor local");
+    };
+    assert_eq!(
+        types.get(*ids_element_ty),
+        &Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32),
+        "the ids parameter stays tensor<u32, [3]>"
+    );
+    assert_eq!(i64s_from_literal_index(*ids_shape, types), Some(vec![3]));
+
+    // The scatter-add result type is the `[4, 2]` table gradient.
+    let Type::Tensor(result_element_ty, result_shape) = types.get(scatter_call.return_ty.semantic_id()) else {
+        panic!("the ScatterAdd result type must be the table tensor type");
+    };
+    assert_eq!(i64s_from_literal_index(*result_shape, types), Some(vec![4, 2]));
+    assert_eq!(
+        types.get(*result_element_ty),
+        &Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+        "the table gradient is the f32 table type"
+    );
 }

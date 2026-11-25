@@ -9,9 +9,8 @@
 //!   produces `[T,D]` matching row selection for **repeated and out-of-order**
 //!   ids (K7c: the ids are a `tensor<u32,[n]>`, never a `lista`);
 //! - an **out-of-range** id is a hard runner error (no silent clamping), and
-//!   the AIR lane's static literal-ids contract fails closed on a runtime
-//!   `tensor<u32,[n]>` ids operand with the typed `invalid_gather_contract`
-//!   diagnostic;
+//!   the AIR lane admits a run-time `tensor<u32,[n]>` ids operand by type and
+//!   rank (its `Gather` node keeps the ids parameter as the operand);
 //! - `TensorGet`/`TensorSlice` calls still compile and run unchanged
 //!   (additive proof — row gather is not a rename of the indexing ops);
 //! - an **empty id tensor yields the empty `[0,D]` result** (the CTO-4 shape
@@ -30,9 +29,9 @@ use radix_mir::device_program_plans::transformer_shape_signature;
 use radix_mir::kernel_plan::CollectionKernelPlan;
 use radix_types::Type;
 
-/// The same frontend but expecting the HIR→AIR construction site to reject the
-/// source with the typed gather contract diagnostic.
-fn air_lower_errors(source: &str) -> Vec<crate::air::AirLowerError> {
+/// The same frontend but expecting the HIR→AIR construction site to admit the
+/// source and to produce the runtime `Gather` node.
+fn air_lower_program(source: &str) -> crate::air::AirProgram {
     let la_pack = crate::locale::latin_locale_pack();
     let lex = crate::lexer::lex_with_locale_pack(source, &la_pack);
     let mut parse = crate::parser::parse(lex);
@@ -43,7 +42,7 @@ fn air_lower_errors(source: &str) -> Vec<crate::air::AirLowerError> {
     assert!(result.success(), "semantic analysis failed: {:?}", result.diagnostics);
     let semantic::SemanticResult { hir, types, radix_lanes, .. } = result;
     lower_program(hir.as_ref().expect("hir"), &radix_lanes, &parse.interner, &types)
-        .expect_err("the typed gather contract must fail closed at HIR→AIR")
+        .expect("runtime tensor ids must lower to AIR")
 }
 
 fn runner_session() -> Session {
@@ -72,12 +71,13 @@ fn collection_runtime_call(mir: &crate::mir::MirProgram, op: MirCollectionOp) ->
         .unwrap_or_else(|| panic!("expected a {op:?} runtime call in the lowered MIR"))
 }
 
-/// CCI-4 / K7c: the AIR lane proves gather ids statically, and a
-/// `tensor<u32,[n]>` operand is runtime data, so the call fails closed with
-/// the typed gather diagnostic (the MIR lane owns runtime ids).
+/// CCI-4 / K7c: the AIR lane admits `gather` with a run-time
+/// `tensor<u32,[n]>` ids operand (the ruling); the ids operand stays the
+/// runtime parameter and the AIR node carries the canonical `[table, ids]`
+/// layout.
 #[test]
-fn gather_runtime_tensor_ids_fail_closed_in_the_air_lane() {
-    let errors = air_lower_errors(
+fn gather_runtime_tensor_ids_are_admitted_in_the_air_lane() {
+    let air = air_lower_program(
         r#"
 @ radix lane "air"
 functio select(tf32[4, 3] table, tensor<u32, [4]> ids) → tf32[4, 3] {
@@ -85,12 +85,19 @@ functio select(tf32[4, 3] table, tensor<u32, [4]> ids) → tf32[4, 3] {
 }
 "#,
     );
-    assert!(
-        errors
-            .iter()
-            .any(|error| { error.issue.starts_with("invalid_gather_contract") && error.issue.contains("literal") }),
-        "expected typed gather literal diagnostic, got {errors:?}"
-    );
+    let function = &air.functions[0];
+    let ids_param = function.params[1].value;
+    let gathered = function
+        .body
+        .bindings
+        .iter()
+        .find_map(|binding| match &binding.expr {
+            crate::air::AirExpr::TensorOp { op: crate::air::AirTensorOp::Gather, args } => Some(args),
+            _ => None,
+        })
+        .expect("runtime tensor ids must lower to a Gather node");
+    assert_eq!(gathered.len(), 2, "canonical [table, ids] operands");
+    assert_eq!(gathered[1], ids_param, "the ids operand stays the parameter");
 }
 
 /// CCI-4 / K7c: the typed `[V,D]`+`tensor<u32,[T]>` call compiles through the
@@ -233,8 +240,7 @@ incipit {
 
 /// The pinned typed `[V,D]` + `tensor<u32,[T]>` gather source (table `[4,3]`,
 /// ids `[4]`) — the CCI-4 pinned shape the plan facts resolve from. It lowers
-/// on the MIR lane: the ids are runtime data, which the AIR lane's static
-/// literal-ids contract does not admit.
+/// on the MIR lane; the AIR lane admits the same runtime ids by type and rank.
 const GATHER_PINNED_SOURCE: &str = r"
 functio select(tf32[4, 3] table, tensor<u32, [4]> ids) → tf32[4, 3] {
     redde table.gather(ids)
