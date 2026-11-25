@@ -1,8 +1,8 @@
 //! C emission and execution proofs for lane kernels on the pthread chunk pool.
 //!
-//! The case programs are copied from the kernel-launch corpus. Corpus files carry TOML front
-//! matter, so their text is inlined here and the exact corpus stdout is asserted at fixed worker
-//! counts 1, 2 and 7. Refusal tests pin the named not-yet reasons by diagnostic identity.
+//! The bracket-range regression compiles its source and stdout oracle directly from the
+//! kernel-launch corpus; focused programs remain inline. The exact output is asserted at fixed
+//! worker counts. Refusal tests pin the named not-yet reasons by diagnostic identity.
 
 use crate::lane_kernel::{
     LANE_BODY_REFUSAL, LANE_NESTED_LOOP_REFUSAL, LANE_STATEMENTS_REFUSAL, LANE_STORE_REFUSAL,
@@ -450,46 +450,15 @@ main {
 
 #[test]
 fn bracket_range_slice_reads_and_vector_locals_match_at_corpus_and_fixed_workers() {
-    let source = r#"
-@ public
-kernel pick(tensor<f32, [4, 8]> src, mut tensor<f32, [4]> out) → void {
-    for from out at [i] thread lane let lane_value {
-        let _ row ← src[[i, 0 ‥ 8]]
-        let _ stepped ← src[[i, 1 ‥ 8 step 2]]
-        let vf32[4] v ← [i ↦ f32, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
-        let vf32[2] pair ← v[0 ‥ 2]
-        mut f32 total ← lane_value
-
-        for exclusive 8 let k {
-            total ← total + row[[k]]
-        }
-
-        for exclusive 4 let k {
-            total ← total + stepped[[k]]
-        }
-
-        out[[i]] ← total + pair[0] + pair[1]
-    }
-}
-
-main {
-    mut tensor<f32, [4, 8]> src ← tf32[4, 8] {}
-    mut tensor<f32, [4]> out ← tf32[4] {}
-
-    for exclusive 4 let i {
-        for exclusive 8 let j {
-            src[[i, j]] ← (i * 8 + j) ↦ f32
-        }
-    }
-
-    pick(src, mut out)
-
-    for exclusive 4 let i {
-        print "§"(out[[i]])
-    }
-}
-"#;
-    let expected = "46.0\n143.0\n240.0\n337.0\n";
+    let corpus = include_str!(
+        "../../../corpus/behavior/kernel-launch/bracket-range-slice-reads-in-a-lane-body/main.fab"
+    );
+    let (_, source_and_oracle) = corpus
+        .split_once("+++ faber\n")
+        .expect("corpus case has a Faber source section");
+    let (source, expected) = source_and_oracle
+        .split_once("\n+++ text stdout\n")
+        .expect("corpus case has a stdout oracle");
     // Counts 1 and 3 are the corpus recipe; 2 and 7 pin the earlier KS4 matrix.
     for count in [1, 2, 3, 7] {
         assert_eq!(
