@@ -383,16 +383,21 @@ fn mix(saturating<u32, 0‥8> a, wrapping<u32, 0‥8> b) → u32 {
 }
 
 #[test]
-fn a_kernel_refuses_a_ranged_cell_by_name() {
+fn a_kernel_admits_a_ranged_integer_cell() {
     let diagnostics = english(
         r"
 @ kernel
 @ public
-fn launch(saturating<u32, 0‥8> lane) → void {
+fn launch(saturating<u32, 0‥8> lane) → saturating<u32, 0‥8> {
+    let saturating<u32, 0‥8> next ← lane + 1
+    return next
 }
 ",
     );
-    assert_issue(&diagnostics, "nucleum_ranged_policy_not_built");
+    assert!(
+        diagnostics.iter().all(|diag| !diag.is_error()),
+        "expected clean kernel check, got: {diagnostics:?}"
+    );
 }
 
 #[test]
@@ -409,16 +414,24 @@ fn launch(trapping<f32, 0‥1> lane) → void {
 }
 
 #[test]
-fn a_kernel_refuses_a_witness_ended_range_by_name() {
+fn a_kernel_admits_a_witness_ended_integer_range() {
     let diagnostics = english(
         r"
 @ kernel
 @ public
-fn launch<size A>(trapping<i32, 0‥A> lane) → void {
+fn launch<size A>(trapping<i32, 0‥A> lane) → trapping<i32, 0‥A> {
+    return lane
+}
+
+fn call_it() → trapping<i32, 0‥4> {
+    return launch<size 4>(1)
 }
 ",
     );
-    assert_issue(&diagnostics, "nucleum_ranged_policy_not_built");
+    assert!(
+        diagnostics.iter().all(|diag| !diag.is_error()),
+        "expected clean kernel check, got: {diagnostics:?}"
+    );
 }
 
 #[cfg(feature = "hir-rust")]

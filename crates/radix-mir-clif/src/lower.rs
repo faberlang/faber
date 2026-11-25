@@ -551,7 +551,10 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
         }
         // A wrapping cell carries its own bits: the host value rep is already
         // the signed/unsigned integer carrier, so no conversion wraps the cell.
-        Type::ModularWord(width) | Type::SaturatingWord(width) => match width {
+        Type::ModularWord(width)
+        | Type::SaturatingWord(width)
+        | Type::RangedInt { width, .. }
+        | Type::WitnessRangedInt { width, .. } => match width {
             NumericWidth::I32 => Some(device_abi::DENSE_KIND_I32),
             NumericWidth::I64 => Some(device_abi::DENSE_KIND_I64),
             NumericWidth::U8 => Some(device_abi::DENSE_KIND_U8),

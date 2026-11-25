@@ -51,9 +51,9 @@ pub const ISSUE_KERNEL_INT: &str = "nucleum_int_not_allowed";
 /// its device lowering is not built. The issue retires when that lowering
 /// lands.
 pub const ISSUE_SATURATING_FLOAT_NOT_BUILT: &str = "nucleum_saturating_float_not_built";
-/// A kernel names a ranged integer cell: the language admits it on the host,
-/// but a kernel body applies no range enforcement yet.
-pub const ISSUE_RANGED_INT_NOT_BUILT: &str = "nucleum_ranged_policy_not_built";
+/// A kernel names a ranged float cell: device code applies no float range
+/// enforcement yet.
+pub const ISSUE_RANGED_FLOAT_NOT_BUILT: &str = "nucleum_ranged_policy_not_built";
 /// A kernel names a list with no upper size (`list<T, size 1…∞>`): a kernel
 /// unrolls every slot up to the maximum, so it needs a finite constant one.
 pub const ISSUE_UNBOUNDED_LIST_SIZE: &str = "nucleum_unbounded_list_size";

@@ -503,6 +503,9 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::SizedNumeric(Primitive::Fractus, _)
             | Type::Alias(_, _)
             | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
             | Type::Bits(_)
             | Type::Atomic(_)
             | Type::Tensor(_, _)
@@ -537,9 +540,6 @@ impl<'a> DeviceSafeClassifier<'a> {
                 | Primitive::Instans,
             )
             | Type::SizedInstans(_)
-            | Type::SaturatingWord(_)
-            | Type::RangedInt { .. }
-            | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
             | Type::SizedNumeric(_, _) => {

@@ -42,10 +42,10 @@ pub(super) const FAMILY_TRAPPING_FLOAT: &str = "trapping<float>";
 /// its device lowering is not built; a named refusal until it is.
 pub(super) const FAMILY_SATURATING_FLOAT: &str = "saturating<float>";
 
-/// Family label of a ranged integer cell (`saturating<u32, 0‥W>`): admitted on
-/// the host, but device code does not apply a range policy yet, so kernels are
-/// refused with this named issue rather than the generic host-type one.
-pub(super) const FAMILY_RANGED_INT: &str = "ranged policy";
+/// Family label of a ranged float cell (`trapping<f32, 0‥1>`): device code
+/// does not apply a float range policy yet, so kernels are refused with this
+/// named issue rather than the generic host-type one.
+pub(super) const FAMILY_RANGED_FLOAT: &str = "ranged policy";
 
 /// Family label of a list with no upper size (`list<T, size 1…∞>`): a kernel
 /// unrolls every slot up to the maximum, so it needs a finite constant one.
@@ -131,9 +131,7 @@ impl Walk<'_> {
             // lowering exists.
             Type::PolicyFloat(FloatPolicy::Trapping, _) => Some(FAMILY_TRAPPING_FLOAT),
             Type::PolicyFloat(FloatPolicy::Saturating, _) => Some(FAMILY_SATURATING_FLOAT),
-            Type::RangedInt { .. } | Type::WitnessRangedInt { .. } | Type::RangedFloat { .. } => {
-                Some(FAMILY_RANGED_INT)
-            }
+            Type::RangedFloat { .. } => Some(FAMILY_RANGED_FLOAT),
             Type::Struct(def) => self.nominal(*def, false),
             Type::Enum(def) => self.nominal(*def, true),
             Type::Applied(base, args) => self.family(*base).or_else(|| {
@@ -163,6 +161,8 @@ impl Walk<'_> {
             | Type::Bits(_)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
             | Type::TensorEdgePolicy(_)
             | Type::Func(_)
             | Type::Param(_)

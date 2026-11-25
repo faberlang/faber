@@ -1060,6 +1060,51 @@ fn device_safe_rejects_text_host_value_type() {
 }
 
 #[test]
+fn device_safe_admits_ranged_and_witness_ranged_integers() {
+    let mut types = TypeTable::new();
+    let f32_ty = f32_type(&mut types);
+    let ranged_ty = MirType::semantic(types.intern(Type::RangedInt {
+        policy: radix_types::IntPolicy::Saturating,
+        width: NumericWidth::U32,
+        lo: 0,
+        hi: 7,
+    }));
+    let lo = types.intern_index(radix_types::IndexExpr::Literal(0));
+    let hi = types.intern_index(radix_types::IndexExpr::Literal(7));
+    let witness_ty = MirType::semantic(types.intern(Type::WitnessRangedInt {
+        policy: radix_types::IntPolicy::Trapping,
+        width: NumericWidth::I32,
+        lo,
+        hi,
+    }));
+    let program = kernel_program_with_locals(
+        &mut types,
+        f32_ty,
+        Vec::new(),
+        MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(0))))),
+        None,
+        vec![
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: ranged_ty,
+                mutable: false,
+                span: test_span(), // ranged local
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: witness_ty,
+                mutable: false,
+                span: test_span(), // witness local
+            },
+        ],
+    );
+
+    assert_eq!(classify(&program, &types), radix_types::Lowerability::Capable);
+}
+
+#[test]
 fn device_safe_rejects_array_aggregate_construct() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);

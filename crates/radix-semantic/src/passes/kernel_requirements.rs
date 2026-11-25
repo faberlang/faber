@@ -4191,6 +4191,19 @@ impl BodyFacts<'_> {
                 width: *width,
                 policy: KernelNumericPolicy::Saturating,
             }),
+            Type::RangedInt { policy, width, .. }
+            | Type::WitnessRangedInt { policy, width, .. } => {
+                self.widths.push(KernelWidthRequirement {
+                    span,
+                    primitive: Primitive::Numerus,
+                    width: *width,
+                    policy: match policy {
+                        radix_types::IntPolicy::Trapping => KernelNumericPolicy::Exact,
+                        radix_types::IntPolicy::Wrapping => KernelNumericPolicy::Wrapping,
+                        radix_types::IntPolicy::Saturating => KernelNumericPolicy::Saturating,
+                    },
+                });
+            }
             Type::PolicyFloat(_, width) => self.widths.push(KernelWidthRequirement {
                 span,
                 primitive: Primitive::Fractus,
@@ -4420,7 +4433,14 @@ fn type_range(ty: TypeId, types: &TypeTable) -> Option<KernelValueRange> {
         Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
         Type::SizedNumeric(Primitive::Numerus, width)
         | Type::ModularWord(width)
-        | Type::SaturatingWord(width) => *width,
+        | Type::SaturatingWord(width)
+        | Type::WitnessRangedInt { width, .. } => *width,
+        Type::RangedInt { lo, hi, .. } => {
+            return Some(KernelValueRange {
+                minimum: KernelRangeExpr::Constant(*lo),
+                maximum: KernelRangeExpr::Constant(*hi),
+            });
+        }
         Type::Alias(_, target) => return type_range(*target, types),
         _ => return None,
     };
@@ -4445,6 +4465,27 @@ fn integer_slot(
         Type::SizedNumeric(Primitive::Numerus, width) => (*width, false, false),
         Type::ModularWord(width) => (*width, true, false),
         Type::SaturatingWord(width) => (*width, false, true),
+        Type::RangedInt {
+            policy,
+            width,
+            lo,
+            hi,
+        } => {
+            return Some((
+                *width,
+                KernelValueRange {
+                    minimum: KernelRangeExpr::Constant(*lo),
+                    maximum: KernelRangeExpr::Constant(*hi),
+                },
+                matches!(policy, radix_types::IntPolicy::Wrapping),
+                matches!(policy, radix_types::IntPolicy::Saturating),
+            ));
+        }
+        Type::WitnessRangedInt { policy, width, .. } => (
+            *width,
+            matches!(policy, radix_types::IntPolicy::Wrapping),
+            matches!(policy, radix_types::IntPolicy::Saturating),
+        ),
         Type::Alias(_, target) => return integer_slot(*target, types),
         _ => return None,
     };

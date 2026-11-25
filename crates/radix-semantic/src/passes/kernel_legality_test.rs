@@ -763,3 +763,28 @@ functio k(i32 x) → bivalens {
         assert_eq!(err.kind, SemanticErrorKind::LoweringError);
     }
 }
+#[test]
+fn ranged_integer_policies_are_admitted_in_kernels() {
+    assert_accepts_la(
+        r"
+@ nucleum
+@ publica
+functio clamp_lane(saturatus<u32, 0‥8> x) → saturatus<u32, 0‥8> {
+    sit saturatus<u32, 0‥8> y ← x + 1
+    redde y
+}
+
+@ nucleum
+@ publica
+functio wrap_and_trap(modulus<u8, 1…5> w, exactus<i32, -2‥4> t) → exactus<i32, -2‥4> {
+    redde t
+}
+
+@ nucleum
+@ publica
+functio witness_lane<magnitudo A>(exactus<i32, 0‥A> row) → exactus<i32, 0‥A> {
+    redde row
+}
+",
+    );
+}
