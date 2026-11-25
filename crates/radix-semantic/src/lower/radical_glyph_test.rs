@@ -143,7 +143,7 @@ fn absolute_word_on_an_integer_keeps_the_integer_method() {
     // integer `abs` (unlike `exp`/`ln`, which are float-only methods). The
     // declared return slot normalizes the method result, as it does for
     // `x.abs()`.
-    let fixture = analyze_ok_la("functio f(i32 x) → i32 {\n    redde absolutum x\n}");
+    let fixture = analyze_ok_la("functio f(i32 x) → i32 {\n    redde abs x\n}");
     let expr = returned_expr(&fixture);
     let call = match &expr.kind {
         HirExpressionKind::Conversio { source, .. } => source.as_ref(),
@@ -152,7 +152,7 @@ fn absolute_word_on_an_integer_keeps_the_integer_method() {
     assert_method_twin(&fixture, call, "abs");
     assert!(
         fixture.result.presentation.glyph_ids.contains(&call.id),
-        "the authored `absolutum x` id is recorded for re-emission"
+        "the authored `abs x` id is recorded for re-emission"
     );
 }
 

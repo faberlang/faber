@@ -83,12 +83,9 @@ fn array_rest_binds_the_tail() {
     );
     let locals = entry_locals(&unit);
     let cauda = local(&unit, &locals, "cauda");
-    let Some(HirExpression {
-        kind: HirExpressionKind::MethodCall(_, method, _, args, _),
-        ..
-    }) = &cauda.init
-    else {
-        panic!("rest must read a tail, got {:?}", cauda.init);
+    let call = discharged_tail_call(cauda.init.as_ref().expect("rest init"), "cauda");
+    let HirExpressionKind::MethodCall(_, method, _, args, _) = &call.kind else {
+        panic!("rest must read a tail, got {:?}", call.kind);
     };
     assert_eq!(unit.interner.resolve(*method), "omissa");
     assert!(matches!(
@@ -104,16 +101,67 @@ fn rest_after_holes_skips_every_authored_position() {
     );
     let locals = entry_locals(&unit);
     let r = local(&unit, &locals, "r");
-    let Some(HirExpression {
-        kind: HirExpressionKind::MethodCall(_, _, _, args, _),
-        ..
-    }) = &r.init
-    else {
-        panic!("rest must read a tail, got {:?}", r.init);
+    let call = discharged_tail_call(r.init.as_ref().expect("rest init"), "r");
+    let HirExpressionKind::MethodCall(_, _, _, args, _) = &call.kind else {
+        panic!("rest must read a tail, got {:?}", call.kind);
     };
     assert!(matches!(
         args[0].expr.kind,
         HirExpressionKind::Literal(HirLiteral::Int(2))
+    ));
+}
+
+/// Look through the generated `⊥` empty-tail discharge to the `omissa` read.
+fn discharged_tail_call<'u>(init: &'u HirExpression, name: &str) -> &'u HirExpression {
+    let HirExpressionKind::CallDefault { body, default, .. } = &init.kind else {
+        panic!(
+            "rest `{name}` must carry its own default, got {:?}",
+            init.kind
+        );
+    };
+    assert!(
+        matches!(default.kind, HirExpressionKind::Array(ref elements) if elements.is_empty()),
+        "rest `{name}` defaults to the empty tail"
+    );
+    body.expr.as_deref().expect("discharged tail read")
+}
+
+#[test]
+fn function_scope_rest_carries_its_own_discharge() {
+    // Outside the module-entry frame the failable `omissa` row admits no
+    // handler-free call; the generated rest read discharges its own alternate
+    // exit, so a plain function destructures without authored recovery.
+    let unit = test_support::analyze_ok_la(
+        "functio finis(lista<numerus> xs) → lista<numerus> {\n    sit [?, ceteri cauda] ← xs\n    redde cauda\n}\n",
+    );
+    let body = unit
+        .hir
+        .as_ref()
+        .expect("hir")
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(function) => function.body.as_ref(),
+            _ => None,
+        })
+        .expect("function body");
+    let cauda = body
+        .statements
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            HirStatementKind::Local(local) => Some(local),
+            _ => None,
+        })
+        .find(|local| unit.interner.resolve(local.name) == "cauda")
+        .expect("rest local");
+    let call = discharged_tail_call(cauda.init.as_ref().expect("rest init"), "cauda");
+    let HirExpressionKind::MethodCall(_, method, _, args, _) = &call.kind else {
+        panic!("rest must read a tail, got {:?}", call.kind);
+    };
+    assert_eq!(unit.interner.resolve(*method), "omissa");
+    assert!(matches!(
+        args.as_slice(),
+        [arg] if matches!(arg.expr.kind, HirExpressionKind::Literal(HirLiteral::Int(1)))
     ));
 }
 

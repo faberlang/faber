@@ -346,8 +346,10 @@ impl Lowerer<'_> {
     /// Returns empty without a diagnostic if `pattern` is not an array. Otherwise
     /// identifiers become constant-index reads, holes consume positions without
     /// bindings, and a rest binder calls the reader-pack spelling of `omissa` with
-    /// the total authored position count. Mutability applies to projection locals;
-    /// an awaited subject is hoisted to one immutable await-local first.
+    /// the total authored position count, discharged through the `⊥` empty-tail
+    /// default (the generated read carries its own recovery, so no handler is
+    /// required). Mutability applies to projection locals; an awaited subject is
+    /// hoisted to one immutable await-local first.
     ///
     /// Nested array/object patterns emit `nested_*_destructuring` and are skipped;
     /// other positions still expand. If no statements were produced, a plain
@@ -437,7 +439,7 @@ impl Lowerer<'_> {
                 ty: None,
                 span: rest_ident.span,
             };
-            let tail = HirExpression {
+            let tail_call = HirExpression {
                 id: self.next_hir_id(),
                 kind: HirExpressionKind::MethodCall(
                     Box::new(self.lower_expr(subject)),
@@ -452,6 +454,30 @@ impl Lowerer<'_> {
                     }],
                     None,
                 ),
+                ty: None,
+                span: rest_ident.span,
+            };
+            // The `omissa` row is failable on the authored `drop` surface, and
+            // a pattern binder cannot carry a handler. The generated read
+            // discharges its own alternate exit with an empty-tail default: a
+            // subject shorter than the authored positions binds the empty tail,
+            // which is what the bare op did before the row reported.
+            let tail = HirExpression {
+                id: self.next_hir_id(),
+                kind: HirExpressionKind::CallDefault {
+                    body: Box::new(radix_hir::HirBlock::simple(
+                        Vec::new(),
+                        Some(Box::new(tail_call)),
+                        rest_ident.span,
+                    )),
+                    default: Box::new(HirExpression {
+                        id: self.next_hir_id(),
+                        kind: HirExpressionKind::Array(Vec::new()),
+                        ty: None,
+                        span: rest_ident.span,
+                    }),
+                    err_ty: None,
+                },
                 ty: None,
                 span: rest_ident.span,
             };

@@ -135,7 +135,7 @@ functio negated(f32 a, f32 b) → f32 { redde -(a * b) }
 ",
     );
     assert_eq!(returned(&fixture, "one"), "add:f32(path:f32, path:f32)");
-    assert_eq!(returned(&fixture, "root"), "radix:f32(path:f32)");
+    assert_eq!(returned(&fixture, "root"), "sqrt:f32(path:f32)");
     assert_eq!(
         returned(&fixture, "negated"),
         "neg:f32(mul:f32(path:f32, path:f32))"
@@ -172,7 +172,7 @@ functio hypot(f32 a, f32 b) → f32 { redde (a * a + b * b).sqrt() }
     assert_eq!(returned(&fixture, "wave"), "sin:f32(path:f32)");
     assert_eq!(
         returned(&fixture, "hypot"),
-        "f32(radix:f64(add:f64(mul:f64(f64(path:f32), f64(path:f32)), \
+        "f32(sqrt:f64(add:f64(mul:f64(f64(path:f32), f64(path:f32)), \
          mul:f64(f64(path:f32), f64(path:f32)))))"
     );
 }

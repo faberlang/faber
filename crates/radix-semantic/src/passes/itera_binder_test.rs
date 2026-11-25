@@ -527,6 +527,16 @@ fn expression_shape(expr: &HirExpression, unit: &AnalyzedFixture) -> String {
                 unit.interner.resolve(*name)
             )
         }
+        HirExpressionKind::CallDefault { body, default, .. } => format!(
+            "default({}, {})",
+            body.expr
+                .as_deref()
+                .map_or_else(|| "none".to_owned(), |expr| expression_shape(expr, unit)),
+            expression_shape(default, unit)
+        ),
+        HirExpressionKind::Array(elements) => {
+            format!("array({})", elements.len())
+        }
         HirExpressionKind::Tuple(elements, _) => {
             let elements = elements
                 .iter()
@@ -708,8 +718,12 @@ functio loopum(lista<lista<numerus>> pairs) → vacuum {
         local_shapes(loop_body(&looping), &looping),
         vec![
             (true, "index(path, literal:Int(1))".to_owned()),
-            // D14.1: the rest binds the tail after both authored positions.
-            (true, "call(path.omissa, literal:Int(2))".to_owned()),
+            // D14.1: the rest binds the tail after both authored positions;
+            // the generated read carries its own `⊥` empty-tail default.
+            (
+                true,
+                "default(call(path.omissa, literal:Int(2)), array(0))".to_owned()
+            ),
         ],
         "array holes and rest must retain binding-form mutability",
     );
