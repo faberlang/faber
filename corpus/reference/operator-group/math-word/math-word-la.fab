@@ -3,8 +3,8 @@ term = "math-word-la"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "incipit_stmt", "unary_expr", "MATH_WORD", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
 category = "locale"
-summary = "Prefix math words in Latin source: the standard math names, sin x, atan x, tanh x, and exponentia x, logarithmus x, absolutum x."
-syntax = "sin <operand> | atan <operand> | tanh <operand> | exponentia <operand> | logarithmus <operand> | absolutum <operand> | …"
+summary = "Prefix math words in Latin source: the standard math names, sin x, atan x, tanh x, and exp x, ln x, abs x."
+syntax = "sin <operand> | atan <operand> | tanh <operand> | exp <operand> | ln <operand> | abs <operand> | …"
 related = ["math-word", "fractus-trig"]
 locale = "la"
 
@@ -17,8 +17,8 @@ locale = "la"
 #   • A prefix word is the locale's method name: `sin x` is `x.sin()`
 #   • The trigonometric family keeps its standard math names in Latin too,
 #     as `matmul` and `norm` do: `atan x`, `asinh x`, never a Latin coinage
-#   • `exponentia x`, `logarithmus x` and `absolutum x` are the canonical
-#     method names, so Latin writes them where English writes `exp`, `ln`, `abs`
+#   • `exp x`, `ln x` and `abs x` are the canonical method names, the same
+#     spellings English writes, so the prefix word and the method always agree
 #   • A word followed by a keyword stays a name: after `ex`, `sin` reads as a
 #     name, never a prefix; a binding may still carry a word's spelling, but
 #     every bare use of the word is then refused, so the list below is named
@@ -34,13 +34,13 @@ incipit {
     nota tanh x ≡ x.tanh()
     nota asinh x ≡ x.asinh()
     nota cos 0.0
-    nota exponentia x ≡ x.exponentia()
-    nota logarithmus x ≡ x.logarithmus()
-    nota absolutum (-x) ≡ (-x).absolutum()
+    nota exp x ≡ x.exp()
+    nota ln x ≡ x.ln()
+    nota abs (-x) ≡ (-x).abs()
 
     sit numerus n ← -7
-    nota absolutum n ≡ n.absolutum()
-    nota absolutum n
+    nota abs n ≡ n.abs()
+    nota abs n
 
     sit lista<f64> duae ← [1.0, 2.0]
 

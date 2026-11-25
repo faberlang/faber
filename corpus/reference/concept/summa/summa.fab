@@ -54,7 +54,7 @@ incipit {
     sit f32 summam_totam ← shifted(a)
     # The identity term must match `.summa()` under the numeric tolerance
     # contract (SFR-4), as the retired Rust property test checked.
-    adfirma (per_summam - plicatum).absolutum() ≤ 1e-5 * per_summam.absolutum().maximus(1.0) mori "identitatis terminus cum metodo .summa() congruat"
+    adfirma (per_summam - plicatum).abs() ≤ 1e-5 * per_summam.abs().maximus(1.0) mori "identitatis terminus cum metodo .summa() congruat"
     nota per_summam
     nota plicatum
     nota summam_totam

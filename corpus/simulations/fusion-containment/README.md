@@ -79,7 +79,7 @@ Rebuilding the package with `target/debug/faber build --target rust
 corpus/simulations/fusion-containment` emits the Boris loop in
 `target/faber/src/main.rs`. In that output, the `f32` radius and
 field-magnitude calculations contain `((... as f64).sqrt() as f32)` (for
-example, `l_r` and `l_bmag` in the orbit loop). The source's `.radix()` calls
+example, `l_r` and `l_bmag` in the orbit loop). The source's `.sqrt()` calls
 use the Rust emitter's `generate_scalar_math` `f32` arm, which explicitly
 widens the input to `f64`, calls `sqrt`, then narrows to `f32`
 (`crates/radix-hir-rust/src/expr/call/intrinsics.rs`). By contrast, the

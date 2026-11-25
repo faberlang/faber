@@ -28,7 +28,7 @@ locale = "en"
 
 # fractus comparison and ordering intrinsics
 #
-# Compiler-owned fractus methodi — absolutum, signum, minimus, maximus.
+# Compiler-owned fractus methodi — abs, signum, minimus, maximus.
 #
 # GRAMMAR:
 #   valor.abs() | valor.sign()

@@ -419,7 +419,7 @@ pub enum MirCollectionOp {
     /// (`muta`); operands `[receiver, pattern, replacement]`, both taken
     /// literally.
     Replace,
-    /// Absolute value of a numeric receiver (`absolutum`); integer
+    /// Absolute value of a numeric receiver (`abs`); integer
     /// receivers stay exact.
     Absolute,
     /// Sign of a numeric receiver (`signum`) in its numeric carrier. Integer zero gives
@@ -770,19 +770,19 @@ pub enum MirCollectionOp {
 /// as NaN, not an error returned by this vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MirMathFunction {
-    /// `absolutum` (en `abs`): magnitude. Integer elements are exact.
+    /// `abs`: magnitude. Integer elements are exact.
     Abs,
-    /// `radix` (en `sqrt`): square root. `sqrt(x < 0)` is NaN.
+    /// `sqrt`: square root. `sqrt(x < 0)` is NaN.
     Sqrt,
-    /// `radix_cubica` (en `cbrt`): real cube root, including negative inputs;
+    /// `cbrt`: real cube root, including negative inputs;
     /// `cbrt(-8.0)` is `-2.0`, unlike a fractional-power approximation.
     Cbrt,
-    /// `exponentia` (en `exp`): `e^x`. Overflow is infinity.
+    /// `exp`: `e^x`. Overflow is infinity.
     Exp,
-    /// `logarithmus` (en `ln`): natural logarithm. `ln(0)` is `-inf`,
+    /// `ln`: natural logarithm. `ln(0)` is `-inf`,
     /// `ln(x < 0)` is NaN.
     Ln,
-    /// `logarithmus_decimalis` (en `log10`): base-10 logarithm; zero gives negative
+    /// `log10`: base-10 logarithm; zero gives negative
     /// infinity and negative inputs give NaN.
     Log10,
     /// `sin`: sine of an angle in radians. The trigonometric family keeps the
@@ -840,9 +840,9 @@ impl MirMathFunction {
         Self::Atanh,
     ];
 
-    /// Lowercase diagnostic/runtime label, not the canonical Latin catalog key.
+    /// Lowercase diagnostic/runtime label, not the canonical catalog key.
     ///
-    /// For example, natural logarithm is `"ln"` here and `"logarithmus"` in
+    /// For example, natural logarithm is `"ln"` both here and in
     /// [`Self::latin_name`]. This query neither parses names nor selects a locale.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -868,18 +868,18 @@ impl MirMathFunction {
         }
     }
 
-    /// Canonical Latin method key used by the intrinsic catalog.
+    /// Canonical catalog key used by the intrinsic catalog.
     ///
     /// This is the inverse spelling of [`Self::from_latin_name`], not a reader-locale alias.
     #[must_use]
     pub const fn latin_name(self) -> &'static str {
         match self {
-            Self::Abs => "absolutum",
-            Self::Sqrt => "radix",
-            Self::Cbrt => "radix_cubica",
-            Self::Exp => "exponentia",
-            Self::Ln => "logarithmus",
-            Self::Log10 => "logarithmus_decimalis",
+            Self::Abs => "abs",
+            Self::Sqrt => "sqrt",
+            Self::Cbrt => "cbrt",
+            Self::Exp => "exp",
+            Self::Ln => "ln",
+            Self::Log10 => "log10",
             Self::Sin => "sin",
             Self::Cos => "cos",
             Self::Tan => "tan",

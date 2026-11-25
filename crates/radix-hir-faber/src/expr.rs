@@ -2939,11 +2939,11 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// The glyph prefix of a radical twin (`radix` square root, `radix_cubica`
+    /// The glyph prefix of a radical twin (`sqrt` square root, `cbrt`
     /// cube root), matched by canonical or localized name; other names return `None`.
     fn radical_prefix(&self, name: Symbol, surface: &impl KeywordSurface) -> Option<&'static str> {
         let spelling = self.symbol_to_string(name);
-        let glyphs = [("radix", "√"), ("radix_cubica", "∛")];
+        let glyphs = [("sqrt", "√"), ("cbrt", "∛")];
         glyphs.into_iter().find_map(|(canonical, glyph)| {
             let localized = surface.intrinsic_surface(canonical);
             (spelling == canonical || localized.as_deref() == Some(spelling.as_str()))

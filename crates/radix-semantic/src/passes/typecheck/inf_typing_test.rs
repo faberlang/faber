@@ -166,7 +166,7 @@ fn every_integer_operator_on_inf_types_as_inf() {
         "x * x * x",
         "x.potentia(5)",
         "x.potentia(y)",
-        "x.absolutum()",
+        "x.abs()",
     ] {
         assert_eq!(width_of(INF, expr), Some(Inf), "{expr}");
     }

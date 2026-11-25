@@ -1,0 +1,58 @@
++++ toml
+term = "standard-names-la"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "unary_expr", "MATH_WORD", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "The lifted math family keeps the standard math names in Latin source too: sqrt, cbrt, exp, ln, log10 and abs, scalar and tensor."
+syntax = "x.sqrt() | x.exp() | x.ln() | x.abs() | exp <operand>"
+related = ["tensor", "fractus", "math-word-la"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# standard-names-la — the standard math names read in Latin source
+# =============================================================================
+#
+# What this teaches:
+#   • The lifted math family's canonical keys are the standard math names:
+#     `sqrt`, `cbrt`, `exp`, `ln`, `log10`, `abs`, so Latin writes them where
+#     English does and the prefix word and the method always agree
+#   • Scalar and tensor receivers lift the same names per element
+#   • The prefix word `exp x` is the method twin, exactly like `sin x`
+#
+# Common mistakes:
+#   • writing the retired Latin coinages `.radix()`, `.exponentia()`,
+#     `.absolutum()` — the family is renamed and no alias exists
+#
+# See also: tensor, fractus, math-word-la
+# =============================================================================
+
+incipit {
+    sit f64 x ← 4.0
+    nota x.sqrt()
+    nota x.abs()
+    nota exp x
+    nota exp 1.0 ≡ 2.718281828459045
+    nota ln 1.0
+
+    sit lista<f32> units ← [4.0, 9.0]
+    sit tensor<f32, [2]> squares ← units ↦ tensor<f32, [2]>
+    nota squares.sqrt().planata()
+    nota squares.exp().planata() - squares.exp().planata()
+    nota squares.ln().planata() - squares.ln().planata()
+    sit lista<i32> counts ← [-3, 4]
+    sit tensor<i32, [2]> whole ← counts ↦ tensor<i32, [2]>
+    nota whole.abs().planata()
+}
+
++++ text stdout
+2.0
+4.0
+54.598150033144236
+verum
+0.0
+[2.0, 3.0]
+[0.0, 0.0]
+[0.0, 0.0]
+[3, 4]

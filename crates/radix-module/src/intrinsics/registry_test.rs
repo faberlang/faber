@@ -182,7 +182,7 @@ fn float_receiver_prefers_float_only_rounding_rows() {
     assert_eq!(rotunda.receiver, IntrinsicReceiver::Fractus);
     assert_eq!(mir_collection_op(rotunda), Some(MirCollectionOp::Round));
 
-    let absolutum = lookup_method_for_type(receiver, "absolutum", 0).expect("shared numeric absolutum");
+    let absolutum = lookup_method_for_type(receiver, "abs", 0).expect("shared numeric absolutum");
     assert_eq!(absolutum.receiver, IntrinsicReceiver::Numeric);
 }
 
@@ -192,7 +192,7 @@ fn integer_receiver_uses_numeric_rows_only() {
     let receiver = types.get(types.primitive(Primitive::Numerus));
 
     assert!(lookup_method_for_type(receiver, "rotunda", 0).is_none());
-    assert!(lookup_method(IntrinsicReceiver::Numeric, "absolutum", 0).is_some());
+    assert!(lookup_method(IntrinsicReceiver::Numeric, "abs", 0).is_some());
     assert_eq!(receivers_for_type(receiver), &[IntrinsicReceiver::Numeric]);
 }
 

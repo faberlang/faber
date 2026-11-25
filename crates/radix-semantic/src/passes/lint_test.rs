@@ -1646,10 +1646,9 @@ fn math_builtin_word_warning_names_the_reader_spelling() {
         en.diagnostics
     );
 
-    let la = crate::test_support::analyze_source_la(
-        "incipit { sit numerus exponentia ← 0 nota exponentia - 127 }",
-    );
-    assert_builtin_word_warning(&la, "exponentia");
+    let la =
+        crate::test_support::analyze_source_la("incipit { sit numerus sin ← 0 nota sin - 127 }");
+    assert_builtin_word_warning(&la, "sin");
     assert!(
         la.diagnostics.iter().all(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code != "SEM001"

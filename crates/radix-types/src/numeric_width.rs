@@ -1864,7 +1864,7 @@ pub fn tensor_method_requires_numeric_element(method_name: &str) -> bool {
             | "silu"
             // Absolute value works for integer and float elements; transcendental
             // members instead use `is_tensor_float_element`.
-            | "absolutum"
+            | "abs"
     )
 }
 

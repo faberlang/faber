@@ -116,7 +116,7 @@ pub struct FaberCodegen<'a> {
     /// Ids of `Coalesce` nodes authored as `coalesce each`; only these re-emit the modifier.
     pub(crate) coalesce_each_ids: FxHashSet<radix_hir::HirId>,
     /// Ids of the outer `MethodCall` expressions lowered from an authored ∜
-    /// glyph; only these re-emit as "∜ operand" rather than nested `.radix()`
+    /// glyph; only these re-emit as "∜ operand" rather than nested `.sqrt()`
     /// calls.
     pub(crate) radical_quarta_ids: FxHashSet<radix_hir::HirId>,
     /// Ids of expressions desugared from numeric twin method calls (operator,

@@ -30,7 +30,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         si recenter ≡ 1 {
             # initia contains physical v(0); rotate backward by half the
             # Boris angle so the stored velocity is the staggered v(-dt/2).
-            sit f32 r0 ← (x * x + y * y).radix()
+            sit f32 r0 ← (x * x + y * y).sqrt()
             sit f32 qr0 ← ((r0 - 2.0) * 16.0).maximus(0.0).minimus(32.0)
             sit f32 qz0 ← ((z + 1.0) * 16.0).maximus(0.0).minimus(32.0)
             sit i32 ir0 ← cella(qr0)
@@ -42,11 +42,11 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             sit f32 bz0 ← interpola(tabula, ir0, iz0, 2, ur0, wz0)
             sit f32 bx0 ← br0 * x / r0 - bp0 * y / r0
             sit f32 by0 ← br0 * y / r0 + bp0 * x / r0
-            sit f32 bmag0 ← (bx0 * bx0 + by0 * by0 + bz0 * bz0).radix()
+            sit f32 bmag0 ← (bx0 * bx0 + by0 * by0 + bz0 * bz0).sqrt()
 
             si bmag0 ≻ 0.0 {
                 sit f32 h0 ← delta_t * bmag0 * 0.5
-                sit f32 th0 ← h0 / ((1.0 + h0 * h0).radix() + 1.0)
+                sit f32 th0 ← h0 / ((1.0 + h0 * h0).sqrt() + 1.0)
                 sit f32 tx0 ← -bx0 / bmag0 * th0
                 sit f32 ty0 ← -by0 / bmag0 * th0
                 sit f32 tz0 ← -bz0 / bmag0 * th0
@@ -65,7 +65,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         varia f32 murus ← 0.0
 
         dum gradus ≺ summa_graduum et murus ≤ 0.0 {
-            sit f32 r ← (x * x + y * y).radix()
+            sit f32 r ← (x * x + y * y).sqrt()
             sit f32 qr ← ((r - 2.0) * 16.0).maximus(0.0).minimus(32.0)
             sit f32 qz ← ((z + 1.0) * 16.0).maximus(0.0).minimus(32.0)
             sit i32 i ← (qr ↦ i32 via floor ⊥ 0).maximus(0).minimus(31)
@@ -92,7 +92,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             y ← y + vy * delta_t
             z ← z + vz * delta_t
             gradus ← gradus + 1
-            sit f32 radius ← (x * x + y * y).radix()
+            sit f32 radius ← (x * x + y * y).sqrt()
 
             si (radius - 3.0) * (radius - 3.0) + z * z ≥ 1.0 {
                 si z ≥ 0.0 {
@@ -112,6 +112,6 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         velocitates_x[[p]] ← vx
         velocitates_y[[p]] ← vy
         velocitates_z[[p]] ← vz
-        errores_energiae[[p]] ← ((vx * vx + vy * vy + vz * vz) / vis_initia - 1.0).absolutum()
+        errores_energiae[[p]] ← ((vx * vx + vy * vy + vz * vz) / vis_initia - 1.0).abs()
     }
 }

@@ -60,7 +60,7 @@ fn first_issue(source: &str) -> Option<String> {
 fn radical_sqrt_lowers_to_method_twin() {
     let fixture = analyze_ok_la("functio radix_sqrt(f32 x) → f32 {\n    redde √ x\n}");
     let expr = returned_expr(&fixture);
-    assert_method_twin(&fixture, &expr, "radix");
+    assert_method_twin(&fixture, &expr, "sqrt");
     let presentation = &fixture.result.presentation;
     assert!(
         presentation.glyph_ids.contains(&expr.id),
@@ -76,7 +76,7 @@ fn radical_sqrt_lowers_to_method_twin() {
 fn radical_cbrt_lowers_to_cubica_twin() {
     let fixture = analyze_ok_la("functio radix_cbrt(f32 x) → f32 {\n    redde ∛ x\n}");
     let expr = returned_expr(&fixture);
-    assert_method_twin(&fixture, &expr, "radix_cubica");
+    assert_method_twin(&fixture, &expr, "cbrt");
     let presentation = &fixture.result.presentation;
     assert!(
         presentation.glyph_ids.contains(&expr.id),
@@ -92,8 +92,8 @@ fn radical_cbrt_lowers_to_cubica_twin() {
 fn radical_fourth_lowers_to_nested_sqrt() {
     let fixture = analyze_ok_la("functio radix_quarta(f32 x) → f32 {\n    redde ∜ x\n}");
     let outer = returned_expr(&fixture);
-    let inner = assert_method_twin(&fixture, &outer, "radix");
-    assert_method_twin(&fixture, inner, "radix");
+    let inner = assert_method_twin(&fixture, &outer, "sqrt");
+    assert_method_twin(&fixture, inner, "sqrt");
     let presentation = &fixture.result.presentation;
     assert!(
         presentation.radical_quarta_ids.contains(&outer.id),
@@ -112,7 +112,7 @@ fn radical_fourth_lowers_to_nested_sqrt() {
 #[test]
 fn radical_int_operand_inherits_sqrt_error() {
     let glyph = first_issue("functio radix_int(numerus x) → f64 {\n    redde √ x\n}");
-    let method = first_issue("functio radix_int(numerus x) → f64 {\n    redde x.radix()\n}");
+    let method = first_issue("functio radix_int(numerus x) → f64 {\n    redde x.sqrt()\n}");
     assert_eq!(
         glyph, method,
         "the glyph inherits the authored method's receiver error"
@@ -149,7 +149,7 @@ fn absolute_word_on_an_integer_keeps_the_integer_method() {
         HirExpressionKind::Conversio { source, .. } => source.as_ref(),
         _ => &expr,
     };
-    assert_method_twin(&fixture, call, "absolutum");
+    assert_method_twin(&fixture, call, "abs");
     assert!(
         fixture.result.presentation.glyph_ids.contains(&call.id),
         "the authored `absolutum x` id is recorded for re-emission"

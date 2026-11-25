@@ -1,0 +1,34 @@
++++ toml
+term = "retired-latin-identity"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "A retired Latin intrinsic identity is refused as an unknown method: the lifted math family is sqrt, cbrt, exp, ln, log10 and abs, with no alias."
+syntax = "x.exponentia() — refused; write x.exp()"
+related = ["standard-names-la", "math-word-la", "fractus"]
+locale = "la"
+no_expected = "rejects"
+diagnostic = "SEM004:unknown_method"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# retired-latin-identity — the old Latin spellings are gone, no alias
+# =============================================================================
+#
+# What this teaches:
+#   • The 2026-11-25 ruling renamed the lifted math family with a clean break:
+#     `sqrt`, `cbrt`, `exp`, `ln`, `log10`, `abs`
+#   • `.exponentia()` names no method any more, so it is `SEM004 unknown_method`
+#   • The fix is the standard name: `x.exp()`
+#
+# See also: standard-names-la, math-word-la, fractus
+# =============================================================================
+
+incipit {
+    sit f64 x ← 1.0
+    nota x.exponentia()
+}

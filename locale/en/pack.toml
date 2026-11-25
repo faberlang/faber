@@ -362,7 +362,7 @@ muta = "replace"
 recide = "trim"
 
 # numeric (numerus + fractus) (33) — addita / adde shared with lista / copia.
-absolutum = "abs"
+abs = "abs"
 alterna = "flip"
 alternata = "flipped"
 complementa = "complement"
@@ -426,12 +426,12 @@ softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 # K5 (rule 15): the built-in scalar math functions lifted over a tensor.
-# `absolutum` is shared with the numeric family above.
-radix = "sqrt"
-radix_cubica = "cbrt"
-exponentia = "exp"
-logarithmus = "ln"
-logarithmus_decimalis = "log10"
+# `abs` is shared with the numeric family above.
+sqrt = "sqrt"
+cbrt = "cbrt"
+exp = "exp"
+ln = "ln"
+log10 = "log10"
 sin = "sin"
 cos = "cos"
 tan = "tan"

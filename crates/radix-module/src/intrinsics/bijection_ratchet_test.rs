@@ -553,7 +553,7 @@ const AIR_LANE_CLASSES: &[&str] = &[
     // fail closed in AIR lowering today.
     "AIR.argmaxima",
     "AIR.argminima",
-    // K5 armed `exponentia`, `logarithmus` and `radix` as registry rows.
+    // K5 armed `exp`, `ln` and `sqrt` as registry rows.
     "AIR.activatio_tanh",
     "AIR.summa_axis",
     "AIR.reducta",
@@ -573,7 +573,7 @@ const FAMILY_CONTROLS: &[(&str, &str)] = &[
     ("Ascii", "cursor/0"),
     ("Queue", "appende/1"),
     ("Stack", "appende/1"),
-    ("Numeric", "absolutum/0"),
+    ("Numeric", "abs/0"),
     ("Fractus", "rotunda/0"),
     ("Tensor", "summa/0"),
     ("Vector", "longitudo/0"),

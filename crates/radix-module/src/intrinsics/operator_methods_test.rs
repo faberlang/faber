@@ -307,7 +307,7 @@ fn rejects_bitwise_operator_on_float_receiver() {
 fn sized_integer_abs_and_power_emit_exact_i128_values() {
     let source = r"incipit {
     sit i8 n ← -128
-    sit u8 m ← n.absolutum()
+    sit u8 m ← n.abs()
     sit i32 p ← 100000
     nota m, p.potentia(2)
 }";

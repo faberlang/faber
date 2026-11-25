@@ -1,18 +1,18 @@
 +++ toml
 locale = "la"
 term = "math-word-shadow-variable-operand-la"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "additive_expr", "MATH_WORD", "expression", "literal"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "incipit_stmt", "additive_expr", "MATH_WORD", "expression", "literal"]
 category = "locale"
 summary = "A Latin variable named like a math word is read in operand uses and a condition."
-syntax = "sit numerus exponentia / exponentia - 127 / si exponentia ≡ 0 — accepted"
+syntax = "sit numerus sin / sin - 127 / si sin ≡ 0 — accepted"
 related = ["math-word", "math-word-la"]
 
 +++ faber
 incipit {
-    sit numerus exponentia ← 0
-    nota exponentia - 127
+    sit numerus sin ← 0
+    nota sin - 127
 
-    si exponentia ≡ 0 {
+    si sin ≡ 0 {
         nota "par"
     }
 }

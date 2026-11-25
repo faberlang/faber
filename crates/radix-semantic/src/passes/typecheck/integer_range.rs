@@ -878,7 +878,7 @@ impl TypeChecker<'_> {
         args: &[radix_hir::HirCallArg],
         result: TypeId,
     ) -> TypeId {
-        if entry.faber_name == "absolutum"
+        if entry.faber_name == "abs"
             && matches!(
                 entry.receiver,
                 radix_intrinsics::IntrinsicReceiver::Tensor
@@ -889,7 +889,7 @@ impl TypeChecker<'_> {
         {
             return self.tensor_abs_range_type(receiver_ty, result);
         }
-        if !matches!(entry.faber_name, "absolutum" | "potentia")
+        if !matches!(entry.faber_name, "abs" | "potentia")
             || !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)
             || self.current_device_function
         {
@@ -902,7 +902,7 @@ impl TypeChecker<'_> {
         else {
             return result;
         };
-        let range = if entry.faber_name == "absolutum" {
+        let range = if entry.faber_name == "abs" {
             range::abs(base)
         } else {
             match args.first().and_then(|arg| const_int_value(&arg.expr)) {

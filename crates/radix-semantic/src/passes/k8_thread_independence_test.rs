@@ -490,7 +490,7 @@ fn pure_value_method_call_is_not_an_access() {
     // A registered value method on a scalar receiver reads no storage: the
     // call must prove, not decline as an unproved effect.
     accepted(&body(
-        "sit numerus magnitude ← value.absolutum()\n grid[i] ← value + magnitude",
+        "sit numerus magnitude ← value.abs()\n grid[i] ← value + magnitude",
     ));
 }
 

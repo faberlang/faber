@@ -21,8 +21,8 @@ fn dump_source(source: &str) -> String {
 fn literal_receiver_scalar_math_stored_into_f64_validates() {
     for body in [
         "sit f64 y ← ∛ 8.0",
-        "sit f64 y ← (8.0).radix_cubica()",
-        "sit f64 y ← (8.0).radix()",
+        "sit f64 y ← (8.0).cbrt()",
+        "sit f64 y ← (8.0).sqrt()",
         "sit f64 y ← ∜ 16.0",
         "sit f64 y ← (0.0).sin()",
     ] {
@@ -33,6 +33,6 @@ fn literal_receiver_scalar_math_stored_into_f64_validates() {
 
 #[test]
 fn literal_receiver_absolute_stored_into_f64_validates() {
-    let dump = dump_source("incipit {\n    sit f64 y ← (-2.5).absolutum()\n    nota y\n}\n");
-    assert!(dump.contains("absolutum") || dump.contains("abs"), "{dump}");
+    let dump = dump_source("incipit {\n    sit f64 y ← (-2.5).abs()\n    nota y\n}\n");
+    assert!(dump.contains("abs"), "{dump}");
 }

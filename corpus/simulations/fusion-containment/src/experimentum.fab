@@ -26,7 +26,7 @@ incipit argumenta args {
     sit f64 campus_t ← (args.campus_mt ↦ f64) / 1000.0
     sit f64 tempus_unitas ← massa / (2.0 * e * campus_t)
     sit f64 velocitas_unitas ← 1.0 / tempus_unitas
-    sit f64 velocitas_si ← (2.0 * 3500000.0 * e / massa).radix()
+    sit f64 velocitas_si ← (2.0 * 3500000.0 * e / massa).sqrt()
     sit f64 scala ← velocitas_si / velocitas_unitas / 0.4
     sit f32 delta_t ← (args.dt_micro ↦ f64) / 1000000.0 ↦ f32
     fixum u64 SEMEN = 7640891576956012809

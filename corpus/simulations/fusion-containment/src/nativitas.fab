@@ -32,9 +32,9 @@ functio uniforme(u64 semen, u64 id, u64 rivus, u64 index, u64 linea) → f64 ⇥
 # Callers scale binary64 velocities BEFORE the one binary32 launch store.
 @ publica
 functio genera(u64 semen, u64 id) → lista<f64> ⇥ textus {
-    sit f64 r_lo ← (9.0 - 8.0.radix()).radix()
-    sit f64 r_hi ← (9.0 + 8.0.radix()).radix()
-    sit f64 z_hi ← (0.5 * (9.0 - 73.0.radix())).radix()
+    sit f64 r_lo ← (9.0 - 8.0.sqrt()).sqrt()
+    sit f64 r_hi ← (9.0 + 8.0.sqrt()).sqrt()
+    sit f64 z_hi ← (0.5 * (9.0 - 73.0.sqrt())).sqrt()
     varia u64 index ← 0
 
     dum verum {
@@ -47,7 +47,7 @@ functio genera(u64 semen, u64 id) → lista<f64> ⇥ textus {
         si psi ≤ 0.25 et acceptio ≺ r / r_hi {
             sit f64 cosinus ← 1.0 - 2.0 * uniforme(semen, id, 1, 0, 0)
             sit f64 azimuth ← 6.283185307179586 * uniforme(semen, id, 1, 0, 1)
-            sit f64 transversa ← 0.4 * (1.0 - cosinus * cosinus).radix()
+            sit f64 transversa ← 0.4 * (1.0 - cosinus * cosinus).sqrt()
             redde [r, 0.0, z, transversa * azimuth.cos(), transversa * azimuth.sin(), 0.4 * cosinus]
         }
 

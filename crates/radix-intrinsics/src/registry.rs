@@ -742,7 +742,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Stack, "detrahe", 0, &[], OptionInner, collection RemoveLast),
     intrinsic!(Stack, "longitudo", 0, &[], Numerus, collection Length),
     // numeric (numerus + fractus)
-    intrinsic!(Numeric, "absolutum", 0, &[], SameAsReceiver, collection Absolute),
+    intrinsic!(Numeric, "abs", 0, &[], SameAsReceiver, collection Absolute),
     intrinsic!(
         Numeric,
         "addita",
@@ -973,11 +973,11 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // Scalar float and lifted tensor math share function identities, but use distinct MIR
     // wrappers so a consumer can distinguish scalar evaluation from elementwise lifting.
     // Scalar absolute value already belongs to the shared Numeric family.
-    intrinsic!(Fractus, "radix", 0, &[], SameAsReceiver, scalar_math Sqrt),
-    intrinsic!(Fractus, "radix_cubica", 0, &[], SameAsReceiver, scalar_math Cbrt),
-    intrinsic!(Fractus, "exponentia", 0, &[], SameAsReceiver, scalar_math Exp),
-    intrinsic!(Fractus, "logarithmus", 0, &[], SameAsReceiver, scalar_math Ln),
-    intrinsic!(Fractus, "logarithmus_decimalis", 0, &[], SameAsReceiver, scalar_math Log10),
+    intrinsic!(Fractus, "sqrt", 0, &[], SameAsReceiver, scalar_math Sqrt),
+    intrinsic!(Fractus, "cbrt", 0, &[], SameAsReceiver, scalar_math Cbrt),
+    intrinsic!(Fractus, "exp", 0, &[], SameAsReceiver, scalar_math Exp),
+    intrinsic!(Fractus, "ln", 0, &[], SameAsReceiver, scalar_math Ln),
+    intrinsic!(Fractus, "log10", 0, &[], SameAsReceiver, scalar_math Log10),
     intrinsic!(Fractus, "sin", 0, &[], SameAsReceiver, scalar_math Sin),
     intrinsic!(Fractus, "cos", 0, &[], SameAsReceiver, scalar_math Cos),
     intrinsic!(Fractus, "tan", 0, &[], SameAsReceiver, scalar_math Tan),
@@ -1223,12 +1223,12 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // Only cataloged built-in functions are lifted elementwise, not arbitrary user functions.
     // MirMathFunction owns their identities and float-only classification: absolute value
     // also permits integer elements, while the transcendental functions require floats.
-    intrinsic!(Tensor, "absolutum", 0, &[], SameAsReceiver, math Abs),
-    intrinsic!(Tensor, "radix", 0, &[], SameAsReceiver, math Sqrt),
-    intrinsic!(Tensor, "radix_cubica", 0, &[], SameAsReceiver, math Cbrt),
-    intrinsic!(Tensor, "exponentia", 0, &[], SameAsReceiver, math Exp),
-    intrinsic!(Tensor, "logarithmus", 0, &[], SameAsReceiver, math Ln),
-    intrinsic!(Tensor, "logarithmus_decimalis", 0, &[], SameAsReceiver, math Log10),
+    intrinsic!(Tensor, "abs", 0, &[], SameAsReceiver, math Abs),
+    intrinsic!(Tensor, "sqrt", 0, &[], SameAsReceiver, math Sqrt),
+    intrinsic!(Tensor, "cbrt", 0, &[], SameAsReceiver, math Cbrt),
+    intrinsic!(Tensor, "exp", 0, &[], SameAsReceiver, math Exp),
+    intrinsic!(Tensor, "ln", 0, &[], SameAsReceiver, math Ln),
+    intrinsic!(Tensor, "log10", 0, &[], SameAsReceiver, math Log10),
     intrinsic!(Tensor, "sin", 0, &[], SameAsReceiver, math Sin),
     intrinsic!(Tensor, "cos", 0, &[], SameAsReceiver, math Cos),
     intrinsic!(Tensor, "tan", 0, &[], SameAsReceiver, math Tan),
@@ -1503,13 +1503,13 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // The cataloged unary scalar math functions lift over matrix cells cell by
     // cell: MIR lowering reads each cell, applies the scalar operation, and
     // assembles the result matrix. `MirMathFunction` owns float-only
-    // classification, so `absolutum` also takes integer cells.
-    intrinsic!(Matrix, "absolutum", 0, &[], SameAsReceiver, register_math Abs),
-    intrinsic!(Matrix, "radix", 0, &[], SameAsReceiver, register_math Sqrt),
-    intrinsic!(Matrix, "radix_cubica", 0, &[], SameAsReceiver, register_math Cbrt),
-    intrinsic!(Matrix, "exponentia", 0, &[], SameAsReceiver, register_math Exp),
-    intrinsic!(Matrix, "logarithmus", 0, &[], SameAsReceiver, register_math Ln),
-    intrinsic!(Matrix, "logarithmus_decimalis", 0, &[], SameAsReceiver, register_math Log10),
+    // classification, so `abs` also takes integer cells.
+    intrinsic!(Matrix, "abs", 0, &[], SameAsReceiver, register_math Abs),
+    intrinsic!(Matrix, "sqrt", 0, &[], SameAsReceiver, register_math Sqrt),
+    intrinsic!(Matrix, "cbrt", 0, &[], SameAsReceiver, register_math Cbrt),
+    intrinsic!(Matrix, "exp", 0, &[], SameAsReceiver, register_math Exp),
+    intrinsic!(Matrix, "ln", 0, &[], SameAsReceiver, register_math Ln),
+    intrinsic!(Matrix, "log10", 0, &[], SameAsReceiver, register_math Log10),
     intrinsic!(Matrix, "sin", 0, &[], SameAsReceiver, register_math Sin),
     intrinsic!(Matrix, "cos", 0, &[], SameAsReceiver, register_math Cos),
     intrinsic!(Matrix, "tan", 0, &[], SameAsReceiver, register_math Tan),
@@ -1605,12 +1605,12 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // The cataloged unary scalar math functions lift over vector lanes lane by
     // lane: MIR expansion reads each lane, applies the scalar operation, and
     // assembles the result vector. `MirMathFunction` owns float-only classification.
-    intrinsic!(Vector, "absolutum", 0, &[], SameAsReceiver, register_math Abs),
-    intrinsic!(Vector, "radix", 0, &[], SameAsReceiver, register_math Sqrt),
-    intrinsic!(Vector, "radix_cubica", 0, &[], SameAsReceiver, register_math Cbrt),
-    intrinsic!(Vector, "exponentia", 0, &[], SameAsReceiver, register_math Exp),
-    intrinsic!(Vector, "logarithmus", 0, &[], SameAsReceiver, register_math Ln),
-    intrinsic!(Vector, "logarithmus_decimalis", 0, &[], SameAsReceiver, register_math Log10),
+    intrinsic!(Vector, "abs", 0, &[], SameAsReceiver, register_math Abs),
+    intrinsic!(Vector, "sqrt", 0, &[], SameAsReceiver, register_math Sqrt),
+    intrinsic!(Vector, "cbrt", 0, &[], SameAsReceiver, register_math Cbrt),
+    intrinsic!(Vector, "exp", 0, &[], SameAsReceiver, register_math Exp),
+    intrinsic!(Vector, "ln", 0, &[], SameAsReceiver, register_math Ln),
+    intrinsic!(Vector, "log10", 0, &[], SameAsReceiver, register_math Log10),
     intrinsic!(Vector, "sin", 0, &[], SameAsReceiver, register_math Sin),
     intrinsic!(Vector, "cos", 0, &[], SameAsReceiver, register_math Cos),
     intrinsic!(Vector, "tan", 0, &[], SameAsReceiver, register_math Tan),

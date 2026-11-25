@@ -726,13 +726,13 @@ impl Lowerer<'_> {
                 return self.lower_rounding_glyph("rotunda", operand);
             }
             // The radical glyphs are sugar for the canonical method twins
-            // (`radix`, `radix_cubica`); the ordinary intrinsic checker owns
+            // (`sqrt`, `cbrt`); the ordinary intrinsic checker owns
             // legality, so an integer operand inherits the `.sqrt()` error.
             // The node id is recorded with the glyph ids so Faber re-emission
             // prints the authored glyph instead of the method twin.
             radix_syntax::UnOp::RadicalSqrt => {
                 self.presentation.glyph_ids.push(id);
-                return self.lower_radical_glyph("radix", operand);
+                return self.lower_radical_glyph("sqrt", operand);
             }
             // A prefix math word (`sin x`) is sugar for its method twin, like
             // the radicals: the intrinsic checker owns legality, and the id is
@@ -743,7 +743,7 @@ impl Lowerer<'_> {
             }
             radix_syntax::UnOp::RadicalCbrt => {
                 self.presentation.glyph_ids.push(id);
-                return self.lower_radical_glyph("radix_cubica", operand);
+                return self.lower_radical_glyph("cbrt", operand);
             }
             // `∜ x` is `√ √ x`: `.sqrt().sqrt()`. The outer id is recorded in
             // its own set: authored `∜ x` and authored `√ x.sqrt()` lower to
@@ -753,11 +753,11 @@ impl Lowerer<'_> {
                 let span = operand.span;
                 let squared = HirExpression {
                     id: self.next_hir_id(),
-                    kind: self.lower_radical_glyph("radix", operand),
+                    kind: self.lower_radical_glyph("sqrt", operand),
                     ty: None,
                     span,
                 };
-                return self.lower_radical_glyph("radix", squared);
+                return self.lower_radical_glyph("sqrt", squared);
             }
         };
 
@@ -2457,7 +2457,7 @@ impl Lowerer<'_> {
         if self.type_expr_names_finite_class(&tc.ty) {
             let surface = self
                 .locale_pack
-                .map_or("abs", |pack| pack.intrinsic_surface("absolutum"));
+                .map_or("abs", |pack| pack.intrinsic_surface("abs"));
             let abs = self.interner.intern(surface);
             return HirExpressionKind::TypeCheck {
                 positive: tc.positive,

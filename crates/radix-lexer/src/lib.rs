@@ -134,22 +134,8 @@ pub fn lex_with_locale_pack(source: &str, pack: &dyn KeywordPack) -> LexResult {
 /// ([`KeywordPack::intrinsic_spelling`]), so the prefix word and the method
 /// always agree. The set is closed: a new prefix word needs a ruling.
 pub const MATH_PREFIX_KEYS: [&str; 16] = [
-    "sin",
-    "cos",
-    "tan",
-    "asin",
-    "acos",
-    "atan",
-    "sinh",
-    "cosh",
-    "tanh",
-    "asinh",
-    "acosh",
-    "atanh",
-    "exponentia",
-    "logarithmus",
-    "absolutum",
-    "sigmoid",
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+    "exp", "ln", "abs", "sigmoid",
 ];
 
 /// Closed set of prefix-claimed statement words. Together with [`MATH_PREFIX_KEYS`],

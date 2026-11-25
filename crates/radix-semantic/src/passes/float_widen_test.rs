@@ -130,7 +130,7 @@ fn a_single_f32_operation_is_already_one_rounding_and_stays_untouched() {
     let fixture = widened(
         r"
 functio one(f32 a, f32 b) → f32 { redde a + b }
-functio root(f32 a) → f32 { redde a.radix() }
+functio root(f32 a) → f32 { redde a.sqrt() }
 functio negated(f32 a, f32 b) → f32 { redde -(a * b) }
 ",
     );
@@ -165,7 +165,7 @@ fn a_math_method_counts_as_one_rounding_operation() {
     let fixture = widened(
         r"
 functio wave(f32 a) → f32 { redde a.sin() }
-functio hypot(f32 a, f32 b) → f32 { redde (a * a + b * b).radix() }
+functio hypot(f32 a, f32 b) → f32 { redde (a * a + b * b).sqrt() }
 ",
     );
     // Alone, a method is one rounding: every backend already computes it in `f64`.

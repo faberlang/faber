@@ -1,7 +1,7 @@
 //! A2-LIFT G01: the built-in math functions as scalar float methods lower on
 //! the MIR runner, Rust, TypeScript, Go, LLVM, S-expression, Swift and Python.
 //! The Haskell leaf has no scalar math lowering and fails closed with a named
-//! diagnostic, never an emitted `x.radix()` method call on a number. Python
+//! diagnostic, never an emitted `x.sqrt()` method call on a number. Python
 //! maps each function onto the IEEE-safe `_faber_math` helper (NaN on a domain
 //! miss, infinity on overflow, `-inf` for `ln(0)`/`log10(0)`). Swift maps each
 //! function onto Foundation's free function. Rust maps every function onto the
@@ -126,11 +126,19 @@ fn rust_f32_computes_in_f64_and_rounds_back() {
             function.name(),
             out.code
         );
-        // Standard trig names are also their canonical Latin keys now, so
-        // those expected Rust method calls must not be mistaken for an
-        // unresolved locale spelling. Retain the guard for translated names.
-        if function.latin_name() != function.name() {
-            assert!(!out.code.contains(&format!(".{}(", function.latin_name())), "{}", out.code);
+        // The lifted math family's canonical keys are the standard math names
+        // (operator ruling 2026-11-25), so the retired Latin spellings must
+        // not reach the emitted code: a clean break, no alias.
+        const RETIRED_LATIN_SPELLINGS: [&str; 6] = [
+            "radix",
+            "radix_cubica",
+            "exponentia",
+            "logarithmus",
+            "logarithmus_decimalis",
+            "absolutum",
+        ];
+        for retired in RETIRED_LATIN_SPELLINGS {
+            assert!(!out.code.contains(&format!(".{retired}(")), "{retired}: {}", out.code);
         }
     }
 }

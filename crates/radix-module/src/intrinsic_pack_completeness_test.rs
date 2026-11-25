@@ -145,6 +145,14 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "atanh",
     "atan2",
     "sigmoid",
+    // intrinsics — the lifted math family's canonical keys are the standard
+    // math names (operator ruling 2026-11-25): sqrt, cbrt, exp, ln, log10, abs.
+    "sqrt",
+    "cbrt",
+    "exp",
+    "ln",
+    "log10",
+    "abs",
 ];
 
 /// The en keyword, type and intrinsic rows whose surface still equals the
@@ -212,6 +220,23 @@ const KEPT_IDENTITY: &[&str] = &[
     "sigmoid",
 ];
 
+/// The standard math names every non-la pack ships untranslated: the lifted
+/// math family's canonical keys (operator ruling 2026-11-25) and the two
+/// reduction names that already kept the industry name (2026-10-27).
+const STANDARD_NAME_UNTRANSLATED: &[&str] = &["sqrt", "cbrt", "exp", "ln", "log10", "abs", "rank", "norm"];
+
+/// Every non-la pack spells the standard math names as themselves: a pack may
+/// not translate `sqrt`, `cbrt`, `exp`, `ln`, `log10`, `abs`, `rank` or `norm`.
+#[test]
+fn locale_pack_standard_math_names_are_untranslated_in_every_pack() {
+    for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+        let pack = owned_installed_pack(locale);
+        for name in STANDARD_NAME_UNTRANSLATED {
+            assert_eq!(pack.intrinsic_surface(name), *name, "{locale} must ship `{name}` untranslated");
+        }
+    }
+}
+
 /// Every installed non-la reader pack owns a row for every registry canonical,
 /// and only the named technical identifiers may keep the Latin spelling.
 ///
@@ -239,7 +264,11 @@ fn locale_pack_completeness_intrinsics_cover_registry_in_every_pack() {
         let leaked: Vec<&str> = registry
             .iter()
             .copied()
-            .filter(|name| pack.intrinsic_surface(name) == *name && !KEPT_IDENTITY.contains(name))
+            .filter(|name| {
+                pack.intrinsic_surface(name) == *name
+                    && !KEPT_IDENTITY.contains(name)
+                    && !STANDARD_NAME_UNTRANSLATED.contains(name)
+            })
             .collect();
         assert!(
             leaked.is_empty(),

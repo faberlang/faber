@@ -1075,7 +1075,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         }
         "tensor_arithmetic_numeric_element_required" => Some("use numeric tensor or sparsa element types".to_owned()),
         "tensor_math_float_element_required" => Some(
-            "convert the integer elements first with `↦` to a float tensor; only `absolutum` takes integer elements"
+            "convert the integer elements first with `↦` to a float tensor; only `abs` takes integer elements"
                 .to_owned(),
         ),
         "tensor_function_not_lifted" => Some(

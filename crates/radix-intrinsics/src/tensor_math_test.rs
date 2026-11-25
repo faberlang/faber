@@ -54,7 +54,7 @@ fn only_absolutum_takes_integer_elements() {
         .filter(|function| function.float_only())
         .map(MirMathFunction::latin_name)
         .collect();
-    assert!(!float_only.contains(&"absolutum"));
+    assert!(!float_only.contains(&"abs"));
     assert_eq!(float_only.len(), MirMathFunction::ALL.len() - 1);
 }
 

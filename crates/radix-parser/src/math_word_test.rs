@@ -1,6 +1,6 @@
 //! Prefix math words: `sin x` (la `sin x`), the closed trigonometric family of
 //! `radix_lexer::MATH_PREFIX_KEYS`, and its exponent, logarithm and absolute
-//! value members (`exp x`, la `exponentia x`).
+//! value members (`exp x`, la `exp x`).
 //!
 //! A word is a prefix only in a unary operand slot, separated by whitespace
 //! from a token that can only start an operand. Everywhere else it is an
@@ -13,12 +13,9 @@ use crate::test_support::parse_program_la;
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{BinOp, ExprKind, Literal, StmtKind, UnOp};
 
-/// English method spellings of the exponential, logarithm and absolute value.
-const EN_NUMERIC_WORDS: &[(&str, &str)] = &[
-    ("exp", "exponentia"),
-    ("ln", "logarithmus"),
-    ("abs", "absolutum"),
-];
+/// Canonical keys of the exponential, logarithm and absolute value; the en
+/// surface equals the key.
+const EN_NUMERIC_WORDS: &[(&str, &str)] = &[("exp", "exp"), ("ln", "ln"), ("abs", "abs")];
 
 /// English rows for the numeric math words these fixtures write; every other
 /// intrinsic has no row and reads as its canonical key.
@@ -177,7 +174,7 @@ fn english_numeric_word_takes_a_parenthesized_operand() {
     let ExprKind::Unary(unary) = first_expr(&result) else {
         panic!("expected a prefix: {:?}", first_expr(&result));
     };
-    assert_eq!(unary.op, UnOp::MathWord("logarithmus"));
+    assert_eq!(unary.op, UnOp::MathWord("ln"));
     assert!(
         matches!(&unary.operand.kind, ExprKind::Paren(inner)
             if matches!(&inner.kind, ExprKind::Binary(binary) if binary.op == BinOp::Div)),

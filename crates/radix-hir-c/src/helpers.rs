@@ -81,7 +81,7 @@ pub(crate) enum Helper {
     Rem,
     /// Bitwise `∧ ∨ ⊻ ¬` and the shifts, all exact and range-checked.
     Bitwise,
-    /// The integer methods `absolutum`, `signum`, `minimus`, `maximus`, `potentia`.
+    /// The integer methods `abs`, `signum`, `minimus`, `maximus`, `potentia`.
     IntMethod,
     /// `≈` / `≉` tolerance equality (`approx_int`, `approx_f64`).
     Approx,

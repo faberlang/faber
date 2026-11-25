@@ -21,7 +21,7 @@ nucleum interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32
 }
 
 nucleum pars_campi(tensor<f32, [33, 33, 3]> tabula, f32 x, f32 y, f32 z, i32 analyticus, i32 pars) → f32 {
-    sit f32 radius ← (x * x + y * y).radix()
+    sit f32 radius ← (x * x + y * y).sqrt()
 
     si analyticus ≡ 1 {
         si pars ≡ 0 ergo redde -0.25 * radius * z
@@ -57,17 +57,17 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         varia f32 vy ← initia[[p, 4]]
         varia f32 vz ← initia[[p, 5]]
 
-        sit f32 radius0 ← (x * x + y * y).radix()
+        sit f32 radius0 ← (x * x + y * y).sqrt()
         sit f32 br0 ← pars_campi(tabula, x, y, z, analyticus, 0)
         sit f32 bp0 ← pars_campi(tabula, x, y, z, analyticus, 1)
         sit f32 bz0 ← pars_campi(tabula, x, y, z, analyticus, 2)
         sit f32 bx0 ← br0 * x / radius0 - bp0 * y / radius0
         sit f32 by0 ← br0 * y / radius0 + bp0 * x / radius0
-        sit f32 bm0 ← (bx0 * bx0 + by0 * by0 + bz0 * bz0).radix()
+        sit f32 bm0 ← (bx0 * bx0 + by0 * by0 + bz0 * bz0).sqrt()
 
         si bm0 ≻ 0.0 {
             sit f32 h0 ← delta_t * bm0 * 0.5
-            sit f32 tangent0 ← h0 / ((1.0 + h0 * h0).radix() + 1.0)
+            sit f32 tangent0 ← h0 / ((1.0 + h0 * h0).sqrt() + 1.0)
             sit f32 tx0 ← -bx0 / bm0 * tangent0
             sit f32 ty0 ← -by0 / bm0 * tangent0
             sit f32 tz0 ← -bz0 / bm0 * tangent0
@@ -81,14 +81,14 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         }
 
         sit f32 speed2 ← vx * vx + vy * vy + vz * vz
-        sit f32 chi ← 3.0 * speed2.radix() + 0.25
+        sit f32 chi ← 3.0 * speed2.sqrt() + 0.25
         varia f32 initial ← 0.0
         varia f32 drift_max ← 0.0
         varia i32 gradus ← 0
         varia i32 samples ← 0
 
         dum gradus ≤ summa_graduum {
-            sit f32 radius ← (x * x + y * y).radix()
+            sit f32 radius ← (x * x + y * y).sqrt()
             sit f32 br ← pars_campi(tabula, x, y, z, analyticus, 0)
             sit f32 bp ← pars_campi(tabula, x, y, z, analyticus, 1)
             sit f32 bz ← pars_campi(tabula, x, y, z, analyticus, 2)
@@ -98,11 +98,11 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             varia f32 dy ← vy
 
             si synchronizatus ≡ 1 {
-                sit f32 bm ← (bx * bx + by * by + bz * bz).radix()
+                sit f32 bm ← (bx * bx + by * by + bz * bz).sqrt()
 
                 si bm ≻ 0.0 {
                     sit f32 h ← delta_t * bm * 0.5
-                    sit f32 tangent ← h / ((1.0 + h * h).radix() + 1.0)
+                    sit f32 tangent ← h / ((1.0 + h * h).sqrt() + 1.0)
                     sit f32 tx ← bx / bm * tangent
                     sit f32 ty ← by / bm * tangent
                     sit f32 tz ← bz / bm * tangent
@@ -121,7 +121,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
                 initial ← value
             }
             secus {
-                sit f32 drift ← (value - initial).absolutum()
+                sit f32 drift ← (value - initial).abs()
 
                 si drift ≻ drift_max {
                     drift_max ← drift

@@ -991,14 +991,14 @@ fn scalar_math_and_vector_lift_survive_reemission() {
     // operators keep their operand order and parentheses (`s - v` is not
     // `v - s`; `-(v * s)` is not `(-v) * s`).
     let code = assert_idempotent(
-        "functio f(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde x.radix() - (v * x.sin()) / x\n}\nfunctio g(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde -(v + x)\n}\n",
+        "functio f(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde x.sqrt() - (v * x.sin()) / x\n}\nfunctio g(f32 x, vector<f32, magnitudo 3> v) → vector<f32, magnitudo 3> {\n    redde -(v + x)\n}\n",
     );
     assert!(
-        code.contains("x.radix()") && code.contains("x.sin()"),
+        code.contains("x.sqrt()") && code.contains("x.sin()"),
         "scalar math methods must survive:\n{code}"
     );
     assert!(
-        code.contains("x.radix() - (v * x.sin()) / x") || code.contains("x.radix() - v * x.sin() / x"),
+        code.contains("x.sqrt() - (v * x.sin()) / x") || code.contains("x.sqrt() - v * x.sin() / x"),
         "vector lift operand order must survive:\n{code}"
     );
     assert!(code.contains("-(v + x)"), "negated sum keeps its parentheses:\n{code}");
@@ -1008,7 +1008,7 @@ fn scalar_math_and_vector_lift_survive_reemission() {
 fn radical_glyphs_survive_reemission_on_scalar_and_tensor() {
     // `√`, `∛` and `∜` are prefix sugar for the sqrt/cbrt method twins and the
     // nested sqrt pair; re-emission keeps each authored glyph (the fourth root
-    // never prints as `radix().radix()`), and a nested authored `√ √ x` stays
+    // never prints as `radix().sqrt()`), and a nested authored `√ √ x` stays
     // two square roots.
     let code = assert_idempotent(
         "functio s(f32 x) → f32 {\n    redde √ x + ∛ x + ∜ x\n}\nfunctio t(tensor<f32, [3]> v) → tensor<f32, [3]> {\n    redde √ v + ∛ v + ∜ v\n}\nfunctio u(f32 x) → f32 {\n    redde √ √ x\n}\nfunctio w(f32 x) → f32 {\n    redde ∜ (x + 1.0)\n}\n",
@@ -1021,7 +1021,7 @@ fn radical_glyphs_survive_reemission_on_scalar_and_tensor() {
     ] {
         assert!(code.contains(expected), "`{expected}` must survive:\n{code}");
     }
-    assert!(!code.contains("radix().radix()"), "∜ must not respell as nested roots:\n{code}");
+    assert!(!code.contains("radix().sqrt()"), "∜ must not respell as nested roots:\n{code}");
 }
 
 #[test]

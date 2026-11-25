@@ -301,8 +301,8 @@ nucleum arctangens_unitarius(f32 valor) → f32 {
 nucleum arctangens_duorum(f32 y, f32 x) → f32 {
     si x ≅ 0.0 et y ≅ 0.0 ergo redde 0.0
 
-    sit f32 abs_x ← x.absolutum()
-    sit f32 abs_y ← y.absolutum()
+    sit f32 abs_x ← x.abs()
+    sit f32 abs_y ← y.abs()
 
     si abs_x ≥ abs_y {
         varia f32 angulus ← arctangens_unitarius(y / x)
@@ -378,7 +378,7 @@ nucleum intersectio_rz<magnitudo M>(f32 r0, f32 z0, f32 r1, f32 z1, tensor<f32, 
     sit f32 path_r_max ← r0.maximus(r1)
     sit f32 path_z_min ← z0.minimus(z1)
     sit f32 path_z_max ← z0.maximus(z1)
-    sit f32 path_scale ← r0.absolutum().maximus(r1.absolutum()).maximus(z0.absolutum()).maximus(z1.absolutum())
+    sit f32 path_scale ← r0.abs().maximus(r1.abs()).maximus(z0.abs()).maximus(z1.abs())
     sit f32 bbox_rounding_scale ← 0.00000095367431640625
     varia f32 closest ← ∞
     varia f32 closest_segment ← -1.0
@@ -407,7 +407,7 @@ nucleum intersectio_rz<magnitudo M>(f32 r0, f32 z0, f32 r1, f32 z1, tensor<f32, 
         sit f32 edge_r_max ← r3.maximus(r4)
         sit f32 edge_z_min ← z3.minimus(z4)
         sit f32 edge_z_max ← z3.maximus(z4)
-        sit f32 edge_scale ← r3.absolutum().maximus(r4.absolutum()).maximus(z3.absolutum()).maximus(z4.absolutum())
+        sit f32 edge_scale ← r3.abs().maximus(r4.abs()).maximus(z3.abs()).maximus(z4.abs())
         sit f32 bbox_guard ← path_scale.maximus(edge_scale) * bbox_rounding_scale
 
         si path_r_max + bbox_guard ≺ edge_r_min aut edge_r_max + bbox_guard ≺ path_r_min aut path_z_max + bbox_guard ≺ edge_z_min aut edge_z_max + bbox_guard ≺ path_z_min {
@@ -478,7 +478,7 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
         varia f32 position_correction_y ← 0.0
         varia f32 position_correction_z ← 0.0
         sit f32 initial_u2 ← ux * ux + uy * uy + uz * uz
-        sit f32 initial_gamma ← (1.0 + initial_u2).radix()
+        sit f32 initial_gamma ← (1.0 + initial_u2).sqrt()
         sit f32 initial_energy_factor ← initial_u2 / (initial_gamma + 1.0)
         varia f32 maximum_drift ← 0.0
         varia i64 completed ← 0
@@ -501,7 +501,7 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
         sit f32 normalized_c ← 0.5180499754085646
 
         dum step ≺ steps et active {
-            sit f32 gamma ← (1.0 + ux * ux + uy * uy + uz * uz).radix()
+            sit f32 gamma ← (1.0 + ux * ux + uy * uy + uz * uz).sqrt()
             sit f32 half_drift ← half * normalized_c * dtau / gamma
             sit f32 first_drift_x ← half_drift * ux
             sit f32 first_drift_y ← half_drift * uy
@@ -515,7 +515,7 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
             sit f32 midpoint_correction_x ← midpoint_x - x - corrected_first_x
             sit f32 midpoint_correction_y ← midpoint_y - y - corrected_first_y
             sit f32 midpoint_correction_z ← midpoint_z - z - corrected_first_z
-            sit f32 midpoint_r ← (midpoint_x * midpoint_x + midpoint_y * midpoint_y).radix()
+            sit f32 midpoint_r ← (midpoint_x * midpoint_x + midpoint_y * midpoint_y).sqrt()
             sit f32 r_max ← r_min + ((NR - 1) ↦ f32) * dr
             sit f32 z_max ← z_min + ((NZ - 1) ↦ f32) * dz
 
@@ -560,7 +560,7 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
                     sit f32 next_ux ← ux + upy * sz - upz * sy
                     sit f32 next_uy ← uy + upz * sx - upx * sz
                     sit f32 next_uz ← uz + upx * sy - upy * sx
-                    sit f32 next_gamma ← (1.0 + next_ux * next_ux + next_uy * next_uy + next_uz * next_uz).radix()
+                    sit f32 next_gamma ← (1.0 + next_ux * next_ux + next_uy * next_uy + next_uz * next_uz).sqrt()
                     sit f32 second_half ← half * normalized_c * dtau / next_gamma
                     sit f32 second_drift_x ← second_half * next_ux
                     sit f32 second_drift_y ← second_half * next_uy
@@ -574,8 +574,8 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
                     sit f32 next_correction_x ← next_x - midpoint_x - corrected_second_x
                     sit f32 next_correction_y ← next_y - midpoint_y - corrected_second_y
                     sit f32 next_correction_z ← next_z - midpoint_z - corrected_second_z
-                    sit f32 start_r ← (x * x + y * y).radix()
-                    sit f32 end_r ← (next_x * next_x + next_y * next_y).radix()
+                    sit f32 start_r ← (x * x + y * y).sqrt()
+                    sit f32 end_r ← (next_x * next_x + next_y * next_y).sqrt()
                     sit vf32[4] lcfs_event ← intersectio_rz(start_r, z, end_r, next_z, lcfs, lcfs_count)
                     sit vf32[4] wall_event ← intersectio_rz(start_r, z, end_r, next_z, wall, wall_count)
                     sit f32 next_u2 ← next_ux * next_ux + next_uy * next_uy + next_uz * next_uz
@@ -588,7 +588,7 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
                         }
                     }
                     secus {
-                        drift ← (next_energy_factor / initial_energy_factor - 1.0).absolutum()
+                        drift ← (next_energy_factor / initial_energy_factor - 1.0).abs()
                     }
 
                     maximum_drift ← maximum_drift.maximus(drift)
@@ -940,7 +940,7 @@ functio integra_orbitas(paratio_sparc.Praeparatio p, lista<f64> launch_rows, lis
         sit f64 out_uy ← axial_momentum_row[2] ↦ f64
         sit f64 out_uz ← axial_momentum_row[3] ↦ f64
         sit f64 out_u2 ← out_ux * out_ux + out_uy * out_uy + out_uz * out_uz
-        sit f64 out_gamma ← (1.0 + out_u2).radix()
+        sit f64 out_gamma ← (1.0 + out_u2).sqrt()
         sit f64 kinetic_energy ← 6.6446573450e-27 * 299792458.0 * 299792458.0 * out_u2 / (out_gamma + 1.0)
         varia f64 position_time ← completed * dtau_f64 * 1.7280287131458276e-9
         varia f64 momentum_time ← position_time

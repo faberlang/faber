@@ -212,8 +212,8 @@ fn cumulata_is_a_lista_scan_row() {
 
 #[test]
 fn radix_cubica_rows_resolve() {
-    let scalar = lookup_method(IntrinsicReceiver::Fractus, "radix_cubica", 0)
-        .expect("fractus radix_cubica row");
+    let scalar =
+        lookup_method(IntrinsicReceiver::Fractus, "cbrt", 0).expect("fractus radix_cubica row");
     assert_eq!(scalar.return_kind, IntrinsicReturnKind::SameAsReceiver);
     assert!(scalar.params.is_empty() && scalar.generic.is_empty());
     assert_eq!(
@@ -221,8 +221,8 @@ fn radix_cubica_rows_resolve() {
         IntrinsicMirKind::Collection(MirCollectionOp::ScalarMath(MirMathFunction::Cbrt))
     );
 
-    let tensor = lookup_method(IntrinsicReceiver::Tensor, "radix_cubica", 0)
-        .expect("tensor radix_cubica row");
+    let tensor =
+        lookup_method(IntrinsicReceiver::Tensor, "cbrt", 0).expect("tensor radix_cubica row");
     assert_eq!(tensor.return_kind, IntrinsicReturnKind::SameAsReceiver);
     assert!(tensor.params.is_empty() && tensor.generic.is_empty());
     assert_eq!(
@@ -231,7 +231,7 @@ fn radix_cubica_rows_resolve() {
     );
 
     assert!(
-        lookup_method(IntrinsicReceiver::Fractus, "radix_cubica", 1).is_none(),
+        lookup_method(IntrinsicReceiver::Fractus, "cbrt", 1).is_none(),
         "radix_cubica takes no arguments"
     );
 }
@@ -435,7 +435,7 @@ fn nested_access_markers_are_consistent_for_special_dispatch() {
     let modular = types.intern(Type::ModularWord(radix_types::NumericWidth::I8));
     let inner = types.reference(SemanticMutability::Mutable, modular);
     let nested_modular = types.reference(SemanticMutability::Mutable, inner);
-    assert!(lookup_method_for_type_id(nested_modular, &types, "absolutum", 0).is_none());
+    assert!(lookup_method_for_type_id(nested_modular, &types, "abs", 0).is_none());
 }
 
 #[test]

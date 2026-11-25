@@ -65,14 +65,14 @@ fn absolute_takes_integer_lanes_and_range_types_them() {
     // The host range rule gives `absolutum` the same element refinement the
     // tensor lift has: an `i8` vector's lanes hold `|x|` in `u8`.
     accepts(
-        "functio lifted(vector<i8, magnitudo 3> x) → vector<u8, magnitudo 3> {\n    redde x.absolutum()\n}",
+        "functio lifted(vector<i8, magnitudo 3> x) → vector<u8, magnitudo 3> {\n    redde x.abs()\n}",
     );
     accepts(
-        "functio lifted(vector<u8, magnitudo 3> x) → vector<u8, magnitudo 3> {\n    redde x.absolutum()\n}",
+        "functio lifted(vector<u8, magnitudo 3> x) → vector<u8, magnitudo 3> {\n    redde x.abs()\n}",
     );
     // A float-only member still refuses the integer lanes.
     rejects_with_issue(
-        "functio lifted(vector<i8, magnitudo 3> x) → vector<u8, magnitudo 3> {\n    redde x.radix()\n}",
+        "functio lifted(vector<i8, magnitudo 3> x) → vector<u8, magnitudo 3> {\n    redde x.sqrt()\n}",
         ISSUE_FLOAT_ELEMENT,
     );
 }
@@ -80,7 +80,7 @@ fn absolute_takes_integer_lanes_and_range_types_them() {
 #[test]
 fn non_numeric_lanes_refuse_the_lift() {
     rejects_with_issue(
-        "functio lifted(vector<bivalens, magnitudo 2> x) → vector<bivalens, magnitudo 2> {\n    redde x.absolutum()\n}",
+        "functio lifted(vector<bivalens, magnitudo 2> x) → vector<bivalens, magnitudo 2> {\n    redde x.abs()\n}",
         ISSUE_NUMERIC_ELEMENT,
     );
 }
@@ -112,11 +112,9 @@ fn float_only_functions_reject_integer_matrix_cells() {
 fn absolute_takes_integer_matrix_cells_and_range_types_them() {
     // The host range rule gives `absolutum` the same element refinement the
     // tensor lift has: an `i8` matrix's cells hold `|x|` in `u8`.
-    accepts(
-        "functio lifted(matrix<i8, [2, 2]> x) → matrix<u8, [2, 2]> {\n    redde x.absolutum()\n}",
-    );
+    accepts("functio lifted(matrix<i8, [2, 2]> x) → matrix<u8, [2, 2]> {\n    redde x.abs()\n}");
     rejects_with_issue(
-        "functio lifted(matrix<i8, [2, 2]> x) → matrix<u8, [2, 2]> {\n    redde x.radix()\n}",
+        "functio lifted(matrix<i8, [2, 2]> x) → matrix<u8, [2, 2]> {\n    redde x.sqrt()\n}",
         ISSUE_FLOAT_ELEMENT,
     );
 }

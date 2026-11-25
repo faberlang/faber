@@ -2863,13 +2863,13 @@ fn lowers_numeric_runtime_methods_to_intrinsics() {
         r"
 incipit {
     sit numerus n ← -7
-    nota n.absolutum()
+    nota n.abs()
     nota n.signum()
     nota n.minimus(3)
     nota n.maximus(3)
 
     sit fractus f ← -3.75
-    nota f.absolutum()
+    nota f.abs()
     nota f.signum()
     nota f.minimus(2.5)
     nota f.maximus(2.5)

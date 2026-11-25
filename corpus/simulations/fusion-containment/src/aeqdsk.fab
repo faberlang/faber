@@ -127,8 +127,8 @@ functio blocum(lista<textus> lineae, numerus initium, numerus desideratus, textu
 }
 
 functio duplicata_prope(f64 prior, f64 duplicatum) → bivalens {
-    sit f64 toleratio ← 1e-12.maximus(1e-9 * prior.absolutum().maximus(duplicatum.absolutum()))
-    redde (prior - duplicatum).absolutum() ≤ toleratio
+    sit f64 toleratio ← 1e-12.maximus(1e-9 * prior.abs().maximus(duplicatum.abs()))
+    redde (prior - duplicatum).abs() ≤ toleratio
 }
 
 functio valida_dimensiones(f64 rdim, f64 zdim) → vacuum ⇥ textus {

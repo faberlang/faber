@@ -28,7 +28,7 @@ locale = "en"
 
 # numerus comparison and ordering intrinsics
 #
-# Compiler-owned numerus methodi — absolutum, signum, minimus, maximus.
+# Compiler-owned numerus methodi — abs, signum, minimus, maximus.
 #
 # GRAMMAR:
 #   valor.abs() | valor.sign()

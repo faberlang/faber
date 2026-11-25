@@ -220,7 +220,7 @@ pub fn tensor_math_function(
 
 /// Identify a scalar math method on a primitive or sized `Fractus` receiver.
 ///
-/// Searches only `MirMathFunction::SCALAR` by canonical Latin name, so `absolutum` is excluded.
+/// Searches only `MirMathFunction::SCALAR` by canonical Latin name, so `abs` is excluded.
 /// `None` means no receiver type, no matching registry name or no scalar-float carrier; it is
 /// not a target rejection. Aliases and references are followed, assuming valid analyzed facts
 /// and acyclic aliases. A match does not emit a call or certify backend support.
