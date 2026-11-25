@@ -1870,7 +1870,11 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sorted_by_keys(
         exact_trap(trap_text::SORT_BY_KEYS_LENGTH_MISMATCH);
     }
     let mut order: Vec<usize> = (0..items.len()).collect();
-    order.sort_by(|&a, &b| element_order(keys[a].0, keys[a].1, keys[b].1));
+    if items.len() >= 64 && keys.iter().all(|&(tag, _)| tag == TAG_INT) {
+        order.sort_by_cached_key(|&at| keys[at].1);
+    } else {
+        order.sort_by(|&a, &b| element_order(keys[a].0, keys[a].1, keys[b].1));
+    }
     let ordered: Vec<(i32, i64)> = order.into_iter().map(|at| items[at]).collect();
     list_new_from(arena, &ordered)
 }

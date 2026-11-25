@@ -2078,3 +2078,38 @@ fn json_record_collections_preserve_names_and_reject_missing_or_mistyped_fields(
     assert!(unsafe { __faber_clif_v1_dyn_json_record_list(arena, boxed, name, schema) }.is_null());
     assert!(unsafe { __faber_clif_v1_dyn_json_record_map(arena, index, name, schema) }.is_null());
 }
+
+#[test]
+fn keyed_integer_sort_caches_keys_and_preserves_ties() {
+    let arena = crate::test_arena_ptr();
+    let items: Vec<_> = (0_i64..128).map(|index| (TAG_INT, index)).collect();
+    let keys: Vec<_> = (0_i64..128).map(|index| (TAG_INT, index % 5)).collect();
+    let items = list_new_from(arena, &items);
+    let keys = list_new_from(arena, &keys);
+
+    let sorted = unsafe { __faber_clif_v1_list_sorted_by_keys(arena, items, keys) };
+    let mut expected: Vec<_> = (0_i64..128).collect();
+    expected.sort_by_key(|&index| index % 5);
+    let expected: Vec<_> = expected.into_iter().map(|index| (TAG_INT, index)).collect();
+    assert_eq!(unsafe { list_ref(sorted) }.items.as_slice(), expected);
+}
+
+#[test]
+fn keyed_text_sort_keeps_the_generic_ordering_path_stable() {
+    let arena = crate::test_arena_ptr();
+    let items = list_new_from(arena, &[(TAG_INT, 11), (TAG_INT, 22), (TAG_INT, 33)]);
+    let keys = list_new_from(
+        arena,
+        &[
+            (TAG_TEXT, text_new(arena, b"b") as i64),
+            (TAG_TEXT, text_new(arena, b"a") as i64),
+            (TAG_TEXT, text_new(arena, b"a") as i64),
+        ],
+    );
+
+    let sorted = unsafe { __faber_clif_v1_list_sorted_by_keys(arena, items, keys) };
+    assert_eq!(
+        unsafe { list_ref(sorted) }.items.as_slice(),
+        &[(TAG_INT, 22), (TAG_INT, 33), (TAG_INT, 11)]
+    );
+}
