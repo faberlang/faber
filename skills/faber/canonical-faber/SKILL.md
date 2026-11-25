@@ -116,7 +116,7 @@ finding. The live tree always wins over this library.
 ## Severities
 
 - `canon-violation` — violates a documented rule the compiler still accepts:
-  banned or invented forms (`cum`, `@ externa` / `@ subsidia` in library
+  banned or invented forms (`@ externa` / `@ subsidia` in library
   source, …). A retired form the compiler now rejects is a compile finding, not
   a `canon-violation`.
 - `non-preferred` — legal, but a documented preference or corpus-dominant form

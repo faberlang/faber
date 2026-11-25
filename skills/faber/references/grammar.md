@@ -467,7 +467,6 @@ Type forms:
 
 Banned:
 
-- `cum` keyword
 - postfix `T[]` array syntax
 - `Type(...)` construction for tensors, vectors, matrices, or scalars — use `↦`, named constructors, or `Class { field = value }`
 

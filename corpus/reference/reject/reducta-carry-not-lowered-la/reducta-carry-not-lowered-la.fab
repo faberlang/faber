@@ -1,0 +1,21 @@
++++ toml
+term = "reducta-carry-not-lowered-la"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr", "siste_stmt"]
+canonical = false
+summary = "Reductio translata cum sententia siste recusatur."
+syntax = "reducta ex [1, 2] cum 0 ut totum { siste }"
+no_expected = "rejects"
+diagnostic = "SEM008:reducta_carry_not_lowered"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio plica() → numerus {
+    redde reducta ex [1, 2] cum 0 ut totum sit elementum {
+        siste
+    }
+}
