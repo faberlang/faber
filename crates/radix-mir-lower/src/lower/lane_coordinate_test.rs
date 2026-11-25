@@ -59,3 +59,48 @@ fn call_argument_materializes_the_typed_view_of_an_admitted_lane_coordinate() {
     );
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
 }
+
+#[test]
+fn lane_coordinate_adapter_preserves_ranged_and_witness_ranged_i32_views() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let ranged = types.ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, 0, 959);
+    let zero = types.intern_index(radix_types::IndexExpr::Literal(0));
+    let sym = types.intern_index(radix_types::IndexExpr::Runtime(
+        radix_types::RuntimeExtentId::FunctionParameterAxis { parameter: 0, axis: 0 },
+    ));
+    let witness = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, sym);
+
+    let coordinate_def = DefId(18);
+    let mut builder = FunctionBuilder::new(&types);
+    let coordinate_local = builder.add_test_binding(coordinate_def, MirType::semantic(numerus), false);
+    let block = builder.fresh_block(Span::default());
+    builder.switch_to(block);
+    builder.lane_region = Some(LaneRegion {
+        id: HirId(10),
+        lane: MirLocalId(100),
+        coordinate_locals: Some((coordinate_local, MirLocalId(coordinate_local.0 + 1))),
+        source_local: None,
+    });
+    let place_operand = MirOperand::Place(MirPlace::local(coordinate_local));
+
+    for expected_ty in [ranged, witness] {
+        let source = HirExpression {
+            id: HirId(2),
+            kind: HirExpressionKind::Path(coordinate_def),
+            ty: Some(expected_ty),
+            span: Span::default(),
+        };
+        let adapted = builder.adapt_lane_coordinate_operand(place_operand.clone(), &source);
+        let MirOperand::Temp(temp) = adapted else {
+            panic!("expected adapted temp for ranged i32 coordinate, got {adapted:?}");
+        };
+        let decl = builder
+            .temps
+            .iter()
+            .find(|decl| decl.id == temp)
+            .expect("adapted coordinate temp");
+        assert_eq!(decl.ty, MirType::semantic(expected_ty));
+    }
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+}

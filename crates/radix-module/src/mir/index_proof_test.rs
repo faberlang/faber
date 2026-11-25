@@ -463,3 +463,26 @@ main {
     );
     assert_eq!(unproven, 0, "contained ranged kernel index must require no runtime guard");
 }
+
+#[test]
+fn kernel_ranged_coordinate_2d_index_and_cast_lower_and_validate() {
+    let source = r"
+@ public
+kernel k<size R, size C>(tensor<f32, [R, C]> dom, mut tensor<f32, [R, C]> dst) → void {
+    for from dom at [i, j] thread lane let e {
+        let i32 ii ← i ↦ i32
+        let f32 v ← dst[[i, j]]
+        dst[[i, j]] ← v + (ii ↦ f32) + e
+    }
+}
+
+main {
+    let tensor<f32, [2, 3]> dom ← tf32[2, 3] {}
+    mut tensor<f32, [2, 3]> dst ← tf32[2, 3] {}
+    k(dom, mut dst)
+}
+";
+    let unit = analyze(source);
+    lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("kernel with ranged apud 2D indexing and i32 cast must lower and validate");
+}

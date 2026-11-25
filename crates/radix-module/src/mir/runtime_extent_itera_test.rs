@@ -63,3 +63,25 @@ main {
         "a runtime extent is read from the carrier shape: {runtime}"
     );
 }
+
+#[test]
+fn mixed_literal_and_runtime_extent_loop_validates_index_list() {
+    let source = r"
+fn rt(int v) → int { return v }
+main {
+    let int n ← rt(3)
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[2, size n] a ← flat ↦ tensor<f32, [2, size n]>
+    mut f32 total ← 0.0
+    mut int coordinates ← 0
+    for from a at [i, j] let c {
+        total ← total + c
+        coordinates ← coordinates + i * 10 + j
+    }
+    print total
+    print coordinates
+}
+";
+    let dumped = dump(source);
+    assert!(dumped.contains("tensor_get"), "mixed shaped loop emits tensor_get: {dumped}");
+}

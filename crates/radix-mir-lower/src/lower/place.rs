@@ -383,6 +383,30 @@ impl FunctionBuilder<'_> {
     /// # Panics
     ///
     /// Panics if `elements` is empty.
+    /// Resolve the plain integer carrier for row-major linear index arithmetic.
+    ///
+    /// Coordinate expressions may carry `RangedInt` or `WitnessRangedInt` bounds for a single axis,
+    /// but `TensorExtent` and the flattened linear offset `i * extent + j` require the underlying
+    /// plain integer type rather than one axis's range cell.
+    fn linear_index_arithmetic_ty(&self, ty: Option<TypeId>, fallback: MirType) -> MirType {
+        let Some(ty) = ty else {
+            return fallback;
+        };
+        match self.normalized_type(ty) {
+            Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => {
+                let carrier = if *width == NumericWidth::I64 {
+                    self.types.primitive(Primitive::Numerus)
+                } else {
+                    self.types
+                        .find_sized_numeric(Primitive::Numerus, *width)
+                        .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+                };
+                MirType::semantic(carrier)
+            }
+            _ => MirType::semantic(ty),
+        }
+    }
+
     pub(super) fn lower_row_major_linear_index(
         &mut self,
         base: &MirPlace,
@@ -390,10 +414,8 @@ impl FunctionBuilder<'_> {
         extents: &[Option<i64>],
         span: Span,
     ) -> Option<MirOperand> {
-        let ty = match elements[0].ty {
-            Some(ty) => MirType::semantic(ty),
-            None => MirType::semantic(self.types.primitive(Primitive::Numerus)),
-        };
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let ty = self.linear_index_arithmetic_ty(elements[0].ty, numerus);
         let mut coordinates = Vec::with_capacity(elements.len());
         for element in elements {
             coordinates.push(self.lower_expr_value(element)?);
@@ -603,10 +625,7 @@ impl FunctionBuilder<'_> {
             HirArrayElement::Expr(element) => Some(element),
             HirArrayElement::Spread(_) | HirArrayElement::Infer(_) => None,
         });
-        let ty = match outer.clone().next().and_then(|element| element.ty) {
-            Some(ty) => MirType::semantic(ty),
-            None => view.base_ty,
-        };
+        let ty = self.linear_index_arithmetic_ty(outer.clone().next().and_then(|element| element.ty), view.base_ty);
         let mut coordinates = Vec::with_capacity(view.axes.len());
         for axis in &view.axes {
             match axis {

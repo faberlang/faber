@@ -78,13 +78,29 @@ impl FunctionBuilder<'_> {
             };
             coordinate
         } else {
-            coordinate_type(iter.body, coordinate_def)
+            let raw = coordinate_type(iter.body, coordinate_def)
                 .or_else(|| {
                     iter.coordinates
                         .iter()
                         .find_map(|(def, _)| coordinate_type(iter.body, *def))
                 })
-                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus));
+            // Shaped loop counters increment past the last valid index before checking the exit
+            // condition, and `lower_shaped_tensor_body` packs all axes into one uniform `TensorGet`
+            // index list. Unwrap per-axis `RangedInt`/`WitnessRangedInt` cells to their plain
+            // integer carrier so mixed static/runtime axes agree and never trap on loop exit.
+            match self.normalized_type(raw) {
+                Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => {
+                    if *width == NumericWidth::I64 {
+                        self.types.primitive(Primitive::Numerus)
+                    } else {
+                        self.types
+                            .find_sized_numeric(Primitive::Numerus, *width)
+                            .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+                    }
+                }
+                _ => raw,
+            }
         };
         let numerus = MirType::semantic(coordinate_ty);
         let coordinate = self.next_local_id();

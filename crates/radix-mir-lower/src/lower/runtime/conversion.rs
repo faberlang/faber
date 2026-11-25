@@ -749,8 +749,10 @@ impl FunctionBuilder<'_> {
                 .is_some_and(|(start, end)| local.0 >= start.0 && local.0 < end.0)
         {
             matches!(
-                self.types.get(source_ty),
+                self.normalized_type(source_ty),
                 Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::I32)
+                    | Type::RangedInt { width: radix_types::NumericWidth::I32, .. }
+                    | Type::WitnessRangedInt { width: radix_types::NumericWidth::I32, .. }
             )
         } else {
             false
