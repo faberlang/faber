@@ -187,6 +187,59 @@ fn emit_metal_text_refuses_a_program_with_no_admitted_kernel() {
     );
 }
 
+#[cfg(feature = "mir-metal")]
+#[test]
+fn emit_metal_text_lowers_a_relaxed_minmod4_kernel_without_binary64() {
+    let dir = temp_dir("emit-metal-text-minmod4");
+    let entry = dir.join("main.fab");
+    fs::write(
+        &entry,
+        r"@ public
+kernel minmod4(tensor<f32, [4]> a, tensor<f32, [4]> b, mut tensor<f32, [4]> out) relaxed → void {
+    for from a at [i] thread lane let v {
+        let vector<f32, size 4> va ← [a[[0]], a[[1]], a[[2]], a[[3]]] ↦ vector<f32, size 4>
+        let vector<f32, size 4> vb ← [b[[0]], b[[1]], b[[2]], b[[3]]] ↦ vector<f32, size 4>
+        let vector<f32, size 4> product ← va ⊙ vb
+        let vector<f32, size 4> zero ← va - va
+        let vector<f32, size 4> small ← product
+        let vector<f32, size 4> picked ← (product ≤ 0.0) ✓ zero ✗ small
+        out[[i]] ← picked[0]
+    }
+}
+",
+    )
+    .expect("write source");
+
+    let (stdout, stderr, ok) = run_faber_in(
+        &dir,
+        &[
+            "emit",
+            "-t",
+            "metal-text",
+            entry.to_str().expect("entry path"),
+        ],
+    );
+    assert!(ok, "faber emit -t metal-text failed: {stderr}");
+    assert!(
+        stdout.contains("kernel void"),
+        "expected a Metal kernel in:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("double"),
+        "the lane constant must not be binary64:\n{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.trim_end().ends_with("= 0.0f;")),
+        "the written 0.0 is a binary32 constant:\n{stdout}"
+    );
+    assert!(
+        stdout.lines().any(|line| line.contains("<= v")),
+        "the lane comparison is a float compare:\n{stdout}"
+    );
+}
+
 #[cfg(feature = "hir-rust")]
 #[test]
 fn emit_rust_selective_imports_include_their_modules() {

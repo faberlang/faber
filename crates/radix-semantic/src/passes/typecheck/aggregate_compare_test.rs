@@ -8,7 +8,10 @@
 //! Every rejection is pinned by kind (SEM code), `issue` and args.
 
 use crate::test_support::analyze_source_la;
-use crate::{SemanticError, SemanticErrorKind};
+use crate::{SemanticError, SemanticErrorKind, Type};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
+use radix_hir::{HirExpression, HirExpressionKind, HirLiteral};
+use radix_types::{NumericWidth, Primitive, TypeId};
 
 const T: &str = "tensor<f32, [2, 2]>";
 const V: &str = "vector<f32, magnitudo 3>";
@@ -56,6 +59,54 @@ fn rejects(source: &str, kind: SemanticErrorKind, issue: &str, args: &[(&str, &s
 
 fn function(params: &str, ret: &str, body: &str) -> String {
     format!("functio lifted({params}) → {ret} {{\n    redde {body}\n}}")
+}
+
+/// Written integer and float literals of a program in visit order, as table `Type`s.
+fn literal_types(source: &str) -> (Vec<Type>, Vec<Type>) {
+    let fixture = analyze_source_la(source);
+    assert!(fixture.is_ok(), "{:?}\n{source}", fixture.diagnostics);
+    let mut probe = LiteralTypes::default();
+    walk_program(&mut probe, fixture.hir.as_ref().expect("hir"));
+    let read = |types: &[TypeId]| {
+        types
+            .iter()
+            .map(|ty| fixture.types.get(*ty).clone())
+            .collect()
+    };
+    (read(&probe.floats), read(&probe.ints))
+}
+
+#[derive(Default)]
+struct LiteralTypes {
+    floats: Vec<TypeId>,
+    ints: Vec<TypeId>,
+}
+
+impl HirVisitor for LiteralTypes {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let Some(ty) = expr.ty {
+            match &expr.kind {
+                HirExpressionKind::Literal(HirLiteral::Float(_) | HirLiteral::FloatText { .. }) => {
+                    self.floats.push(ty)
+                }
+                HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::BigInt(_)) => {
+                    self.ints.push(ty);
+                }
+                _ => {}
+            }
+        }
+        walk_expr(self, expr);
+    }
+}
+
+fn assert_literal_is_f32(source: &str) {
+    let (floats, ints) = literal_types(source);
+    assert!(ints.is_empty(), "only the written float is a literal");
+    assert_eq!(
+        floats,
+        [Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)][..],
+        "the written constant takes the aggregate's f32 element"
+    );
 }
 
 // --- `≡ ≢` compare whole values ------------------------------------------------
@@ -328,6 +379,71 @@ fn approximate_comparison_over_a_register_stays_deferred() {
             &[("op", op)],
         );
     }
+}
+
+#[test]
+fn a_literal_beside_a_register_float_comparison_takes_the_element_type() {
+    for op in ["≺", "≤", "≻", "≥"] {
+        assert_literal_is_f32(&function(
+            &format!("{V} a, {V} b"),
+            "vector<bivalens, magnitudo 3>",
+            &format!("(a ⊙ b) {op} 0.0"),
+        ));
+        assert_literal_is_f32(&function(
+            &format!("{V} a"),
+            "vector<bivalens, magnitudo 3>",
+            &format!("0.0 {op} a"),
+        ));
+    }
+}
+
+#[test]
+fn a_literal_beside_a_tensor_float_comparison_takes_the_element_type() {
+    for op in ["≺", "≤", "≻", "≥", "≅", "≇"] {
+        assert_literal_is_f32(&function(
+            &format!("{T} a"),
+            "tensor<bivalens, [2, 2]>",
+            &format!("a {op} 0.0"),
+        ));
+        assert_literal_is_f32(&function(
+            &format!("{T} a"),
+            "tensor<bivalens, [2, 2]>",
+            &format!("0.0 {op} a"),
+        ));
+    }
+}
+
+#[test]
+fn a_literal_beside_a_promoted_exact_register_comparison_takes_the_element_type() {
+    for op in ["≅", "≇"] {
+        assert_literal_is_f32(&function(
+            &format!("{V} a"),
+            "vector<bivalens, magnitudo 3>",
+            &format!("a {op} 0.0"),
+        ));
+        assert_literal_is_f32(&function(
+            &format!("{V} a"),
+            "vector<bivalens, magnitudo 3>",
+            &format!("0.0 {op} a"),
+        ));
+    }
+}
+
+#[test]
+fn a_literal_that_does_not_fit_the_register_element_keeps_its_own_typing() {
+    let source = function(
+        "vector<i8, magnitudo 3> a",
+        "vector<bivalens, magnitudo 3>",
+        "a ≺ 1000",
+    );
+    accepts(&source);
+    let (floats, ints) = literal_types(&source);
+    assert!(floats.is_empty());
+    assert_eq!(
+        ints,
+        [Type::Primitive(Primitive::Numerus)][..],
+        "1000 stays an unbounded integer literal; it does not adopt the i8 lane"
+    );
 }
 
 // --- logic and select over a bool register ---------------------------------------

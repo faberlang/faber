@@ -285,6 +285,11 @@ impl TypeChecker<'_> {
             .flatten()
         {
             ty
+        } else if let Some(ty) = decimal_constants
+            .then(|| self.check_literal_beside_aggregate(rhs, lhs_ty))
+            .flatten()
+        {
+            ty
         } else {
             self.check_comparison_operand(rhs)
         };
@@ -293,6 +298,10 @@ impl TypeChecker<'_> {
         }
         let lhs_ty = decimal_constants
             .then(|| self.check_constant_beside_decimal(lhs, rhs_ty))
+            .flatten()
+            .unwrap_or(lhs_ty);
+        let lhs_ty = decimal_constants
+            .then(|| self.check_literal_beside_aggregate(lhs, rhs_ty))
             .flatten()
             .unwrap_or(lhs_ty);
         if self.is_littera(rhs_ty) && is_ascii_literal(lhs) && self.is_bounded_ascii_one(lhs_ty) {

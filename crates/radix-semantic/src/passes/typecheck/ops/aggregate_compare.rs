@@ -139,6 +139,23 @@ impl TypeChecker<'_> {
         })
     }
 
+    /// The element type of a tensor, vector or matrix operand beside a scalar literal.
+    ///
+    /// Lists and sparse tensors return `None`: their comparison rules do not broadcast
+    /// one scalar over every element, so they must not shape the literal's type. This
+    /// query interns carriers through `aggregate_operand` but checks no expression.
+    pub(in crate::passes::typecheck) fn scalar_peer_element(
+        &mut self,
+        ty: TypeId,
+    ) -> Option<TypeId> {
+        let aggregate = self.aggregate_operand(ty)?;
+        matches!(
+            aggregate.kind,
+            AggregateKind::Tensor | AggregateKind::Vector | AggregateKind::Matrix
+        )
+        .then_some(aggregate.elem)
+    }
+
     /// The name of the aggregate kind (`tensor`, `vector`, `matrix`, `list`)
     /// of `ty`; `None` for a scalar or a `sparsa`.
     pub(super) fn glyph_aggregate_kind(&mut self, ty: TypeId) -> Option<&'static str> {

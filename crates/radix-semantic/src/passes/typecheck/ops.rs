@@ -1594,6 +1594,55 @@ impl TypeChecker<'_> {
         Some(self.check_expr_with_expected(expr, Some(peer)))
     }
 
+    /// Check an untyped numeric literal beside a tensor, vector or matrix operand.
+    ///
+    /// The aggregate's element supplies the literal's expectation, subject to the same
+    /// family rule as `literal_numeric_expected_from_peer`, so an integer literal never
+    /// adopts a float element. The written value must also fit that element; otherwise
+    /// `None` keeps the literal's ordinary typing and adds no diagnostic.
+    ///
+    /// Unlike `check_constant_beside_decimal`, this applies inside device functions: a
+    /// relaxed lane kernel comparing a register against a written constant must type the
+    /// constant at lane width rather than at the host default. `None` means no expression
+    /// check was performed. May recheck an already annotated operand to apply context.
+    pub(super) fn check_literal_beside_aggregate(
+        &mut self,
+        expr: &mut HirExpression,
+        peer_ty: TypeId,
+    ) -> Option<TypeId> {
+        if !is_numeric_literal(expr) {
+            return None;
+        }
+        let elem = self.scalar_peer_element(peer_ty)?;
+        let hint = self.literal_numeric_expected_from_peer(expr, elem)?;
+        if !self.literal_value_fits(expr, hint) {
+            return None;
+        }
+        Some(self.check_expr_with_expected(expr, Some(elem)))
+    }
+
+    /// Whether a written numeric literal's value fits `hint`'s numeric width.
+    ///
+    /// A float width rejects a magnitude that would round to infinity in that width. An
+    /// integer width requires the folded constant to lie in its inclusive range; a value
+    /// that cannot be folded as `i128` is not shown to fit. Unbounded and decimal widths
+    /// accept the value. `hint` must already carry numeric shape; it must be resolved.
+    fn literal_value_fits(&self, expr: &HirExpression, hint: TypeId) -> bool {
+        let resolved = self.resolve_inferred_type(hint);
+        let Some(shape) = self.numeric_shape(resolved) else {
+            return false;
+        };
+        if shape.width.is_float() {
+            return static_float_literal_value(expr).is_none_or(|value| {
+                !radix_types::numeric_width::float_overflows(shape.width, value)
+            });
+        }
+        let Some((lo, hi)) = shape.width.integer_range() else {
+            return true;
+        };
+        integer_range::const_int_value(expr).is_some_and(|value| (lo..=hi).contains(&value))
+    }
+
     /// Filter an enclosing type hint for a numeric literal's family.
     ///
     /// `None` means no expectation, not a numeric literal, or no compatible numeric
@@ -1912,6 +1961,12 @@ impl TypeChecker<'_> {
         };
         let lhs_ty = self
             .check_constant_beside_decimal(lhs, rhs_ty)
+            .unwrap_or(lhs_ty);
+        let rhs_ty = self
+            .check_literal_beside_aggregate(rhs, lhs_ty)
+            .unwrap_or(rhs_ty);
+        let lhs_ty = self
+            .check_literal_beside_aggregate(lhs, rhs_ty)
             .unwrap_or(lhs_ty);
         if let Some(result) = self.check_list_compare(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
@@ -3250,6 +3305,26 @@ pub(super) fn is_numeric_literal(expr: &HirExpression) -> bool {
         // A negated literal (`-1.0`) is still a literal for propagation purposes.
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => is_numeric_literal(inner),
         _ => false,
+    }
+}
+
+/// The value of a written float literal, folded through a leading minus.
+///
+/// `None` means the expression is not a syntactic float literal; infinite and NaN
+/// literals reach the caller as values. Used only to decide whether a literal fits a
+/// float element, not for general constant folding.
+fn static_float_literal_value(expr: &HirExpression) -> Option<f64> {
+    match &expr.kind {
+        HirExpressionKind::Literal(
+            HirLiteral::Float(value) | HirLiteral::FloatText { value, .. },
+        ) => Some(*value),
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => match &inner.kind {
+            HirExpressionKind::Literal(
+                HirLiteral::Float(value) | HirLiteral::FloatText { value, .. },
+            ) => Some(-*value),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
