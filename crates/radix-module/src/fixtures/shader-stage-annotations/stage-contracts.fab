@@ -20,3 +20,24 @@ class Fragment {
 @ annotation { target = field }
 class Position {
 }
+
+@ public
+class ZqTex {
+    mut int id
+}
+
+@ public
+class ZqSampler {
+    mut int id
+}
+
+@ public
+fn zq_halve(f32 x) → f32 {
+    return x
+}
+
+@ public
+fn zq_sample(ZqTex tex, ZqSampler samp, vector<f32, size 2> uv) → vector<f32, size 4> {
+    let vector<f32, size 4> zero ← [0.0, 0.0, 0.0, 0.0] ↦ vector<f32, size 4>
+    return zero
+}
