@@ -82,6 +82,35 @@ functio generic<magnitudo N>(tensor<f32, [N]> xs) → f32 {
 // expand to the grouped reduction and drop the named axis from the shape.
 
 #[test]
+fn grouped_arg_extrema_return_optional_bucket_coordinates() {
+    use crate::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
+
+    assert_accepts_la(
+        r#"
+functio grouped(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [2]> {
+    redde reducta via argmaxima ex xs apud [i] pro [keys[i]]
+}
+functio filled(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+    redde reducta via argminima ex xs apud [i] pro [keys[i]] vel singula -1
+}
+"#,
+    );
+    assert_rejects_with_issue_la(
+        r"@ nucleum
+functio grouped(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [2]> {
+    redde reducta via argmaxima ex xs apud [i] pro [keys[i]]
+}",
+        "reducta_group_op_unsupported",
+    );
+    assert_rejects_with_issue_la(
+        r"functio grouped(matrix<numerus, [2, 3]> xs, tensor<numerus, [6]> keys) → tensor<iuncta<numerus, numerus> ∪ nihil, [2]> {
+    redde reducta via argmaxima ex xs apud [i, j] pro [keys[i]]
+}",
+        "reducta_group_op_unsupported",
+    );
+}
+
+#[test]
 fn runtime_extent_axis_sum_and_mean_are_admitted() {
     use crate::test_support::assert_accepts_la;
 

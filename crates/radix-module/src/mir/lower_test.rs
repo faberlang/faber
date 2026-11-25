@@ -5707,6 +5707,32 @@ fn sequential_reduction_sum_transformed_term_runs_inside_the_portable_fold() {
 }
 
 #[test]
+fn grouped_arg_extremum_lowers_optional_winner_coordinates() {
+    let source = r"functio winners(tensor<numerus, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [3]> {
+    redde reducta via argmaxima ex values apud [i] pro [keys[i]]
+}
+functio axis_winners(tensor<numerus, [2, 3]> values) → tensor<numerus ∪ nihil, [2]> {
+    redde values.argmaxima(axis 1)
+}
+functio filled(tensor<numerus, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus, [3]> {
+    redde reducta via argminima ex values apud [i] pro [keys[i]] vel singula -1
+}";
+    let unit = analyze(source);
+    let dump = dump_analyzed_unit(unit.application_view()).expect("grouped arg-extremum lowers to MIR");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("grouped arg-extremum MIR validates");
+    assert!(
+        dump.contains("runtime collection tensor_get"),
+        "host grouped arg-extrema traverse the source tensor:\n{dump}"
+    );
+    assert!(
+        !dump.contains("filum_reduce"),
+        "grouped arg-extrema stay on the host path:\n{dump}"
+    );
+    assert!(!lowered.validated.program().functions.is_empty());
+}
+
+#[test]
 fn ungrouped_float_host_sum_uses_the_portable_sequential_fold() {
     let dump = dump_source(
         r"functio total(tensor<f32, [4]> values) → f32 {

@@ -6807,8 +6807,8 @@ message = "the grouped reduction result extent is unknown"
 help = "provide an expected tensor shape so the group extent can be determined"
 
 [diagnostics.SEM010.issues.reducta_group_op_unsupported]
-message = "this reduction operator is not supported with grouping"
-help = "use a supported grouped reduction operator"
+message = "this grouped positional reduction needs unsupported coordinate selection"
+help = "use `first` without grouping, or keep a grouped arg-extremum to one source axis"
 
 [diagnostics.SEM010.issues.reducta_term_type_not_bool]
 message = "the reduction term must have type `{bivalens}`"

@@ -130,7 +130,7 @@ pub struct FaberCodegen<'a> {
     /// rather than exposing a typed constructor or bare literal produced by analysis.
     pub(crate) inferred_constructor_ids: FxHashSet<radix_hir::HirId>,
     /// `HirId` → authored axis-reduction call facts for the expression
-    /// typecheck expanded from `t.sum(axis n)` / `t.media(axis n)`: those
+    /// typecheck expanded from axis sum, mean, max/min, or arg-extremum calls: those
     /// nodes re-emit as the authored call, never the grouped reduction.
     pub(crate) axis_sugar: FxHashMap<radix_hir::HirId, radix_hir::HirAxisSugar>,
     /// Initializer-expression ids of authored discard bindings (`sit T ? ← e`)

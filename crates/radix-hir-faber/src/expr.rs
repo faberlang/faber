@@ -2539,7 +2539,7 @@ impl super::FaberCodegen<'_> {
 
     /// Recover one axis-method witness and borrow its expanded reduction's source.
     ///
-    /// `Sum`, `Max`, and `Min` require a `Reduction` node; `Mean` requires an outer
+    /// Non-mean axis reductions require a `Reduction` node; `Mean` requires an outer
     /// division whose numerator becomes a reduction after peeling conversion nodes.
     /// Missing presentation or a shape mismatch returns `None`, allowing ordinary
     /// expression dispatch. Success clones the small sugar record, borrows the
@@ -2580,7 +2580,9 @@ impl super::FaberCodegen<'_> {
             },
             radix_hir::HirAxisMethod::Sum
             | radix_hir::HirAxisMethod::Max
-            | radix_hir::HirAxisMethod::Min => expr,
+            | radix_hir::HirAxisMethod::Min
+            | radix_hir::HirAxisMethod::ArgMax
+            | radix_hir::HirAxisMethod::ArgMin => expr,
         };
         let radix_hir::HirExpressionKind::Reduction { source, .. } = &reduction.kind else {
             return None;
@@ -2627,6 +2629,8 @@ impl super::FaberCodegen<'_> {
             radix_hir::HirAxisMethod::Mean => "media",
             radix_hir::HirAxisMethod::Max => "maxima",
             radix_hir::HirAxisMethod::Min => "minima",
+            radix_hir::HirAxisMethod::ArgMax => "argmaxima",
+            radix_hir::HirAxisMethod::ArgMin => "argminima",
         };
         writer.write(
             &surface

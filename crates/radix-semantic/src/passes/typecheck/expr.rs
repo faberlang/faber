@@ -2127,7 +2127,10 @@ impl TypeChecker<'_> {
         if !matches!(
             &lhs.kind,
             HirExpressionKind::Reduction {
-                op: radix_hir::HirReductionOp::Max | radix_hir::HirReductionOp::Min,
+                op: radix_hir::HirReductionOp::Max
+                    | radix_hir::HirReductionOp::Min
+                    | radix_hir::HirReductionOp::ArgMax
+                    | radix_hir::HirReductionOp::ArgMin,
                 group: Some(_),
                 identity: None,
                 ..

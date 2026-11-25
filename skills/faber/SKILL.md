@@ -237,7 +237,7 @@ if j ≡ 0 {
 
 See [`corpus/acceptance/a2-flood/src/kernels.fab`](../../corpus/acceptance/a2-flood/src/kernels.fab) for the complete kernel. Its edge guard is part of the numerical boundary condition; `clamp` alone is not a substitute for that ghost calculation.
 
-- Reduction and search: `reduce via first from xs let x { return x ≻ 2.0 }` picks the first matching tensor or matrix element in row-major order (always optional; the predicate runs for every element; the old `primus_quem` / `ubi` form is gone). A list has `xs.find(pred)` (stops at the first match; `none` or the element, never nested) and `xs.extend(ys)` (appends in place; the receiver must be an unbounded `mut list<T>`).
+- Reduction and search: `reduce via first from xs let x { return x ≻ 2.0 }` picks the first matching tensor or matrix element in row-major order (always optional; the predicate runs for every element; the old `primus_quem` / `ubi` form is gone). A list has `xs.find(pred)` (stops at the first match; `none` or the element, never nested) and `xs.extend(ys)` (appends in place; the receiver must be an unbounded `mut list<T>`). Grouped `reduce via argmax/argmin ... per ...` returns one optional winning coordinate per bucket; ties keep the lowest source index, empty buckets are `none`, and `coalesce each v` fills only those empty cells in that same pass. The `argmax(axis n)` / `argmin(axis n)` tensor forms are sugar for this grouped statement, not wider method reductions.
 
 ```fab
 fn pick(tf32[3] xs) → f32 ∪ none {

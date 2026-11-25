@@ -832,7 +832,7 @@ fn empty_at_a_dense_slot_reemits_as_empty_in_each_locale() {
 
 #[test]
 fn axis_sugar_reemits_as_authored() {
-    // Typecheck expands `t.sum(axis n)` / `t.mean(axis n)` into the grouped
+    // Typecheck expands `t.sum(axis n)` / `t.mean(axis n)` and arg-extrema into the grouped
     // `__axis` reduction; the formatter must print the authored call and stay
     // a fixed point.
     let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
@@ -855,12 +855,20 @@ fn axis_sugar_reemits_as_authored() {
         );
         result.output.expect("emit should produce output").code
     };
-    let source = "fn f(tf32[2, 3] g) → void {\n    let tf32[3] d ← g.sum(axis 0)\n    let tf32[2] m ← g.mean(axis 1)\n    let tf32[2] hi ← g.max(axis 1)\n    let tf32[2] lo ← g.min(axis 1)\n}\n";
+    let source = "fn f(tf32[2, 3] g) → void {\n    let tf32[3] d ← g.sum(axis 0)\n    let tf32[2] m ← g.mean(axis 1)\n    let tf32[2] hi ← g.max(axis 1)\n    let tf32[2] lo ← g.min(axis 1)\n    let tensor<int ∪ none, [2]> winner ← g.argmax(axis 1)\n    let tensor<int ∪ none, [2]> loser ← g.argmin(axis 1)\n}\n";
     let first = emit(source);
     assert!(first.contains("g.sum(axis 0)"), "authored sum axis must survive:\n{first}");
     assert!(first.contains("g.mean(axis 1)"), "authored mean axis must survive:\n{first}");
     assert!(first.contains("g.max(axis 1)"), "authored max axis must survive:\n{first}");
     assert!(first.contains("g.min(axis 1)"), "authored min axis must survive:\n{first}");
+    assert!(
+        first.contains("g.argmax(axis 1)"),
+        "authored argmax axis must survive:\n{first}"
+    );
+    assert!(
+        first.contains("g.argmin(axis 1)"),
+        "authored argmin axis must survive:\n{first}"
+    );
     assert!(!first.contains("__axis"), "the expansion must not leak:\n{first}");
     assert_eq!(first, emit(&first), "re-emission must be idempotent");
 }

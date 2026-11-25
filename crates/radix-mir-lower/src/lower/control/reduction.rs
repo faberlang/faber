@@ -11,6 +11,34 @@ use super::{
     reduction_coordinate_type,
 };
 
+/// Return the source axis named by a grouped arg-extremum's scalar result.
+///
+/// A rank-one source always has one coordinate. At higher rank, every other source coordinate
+/// must be present exactly once as a grouping key; arbitrary data keys cannot identify a winner
+/// axis and stay closed in semantic analysis.
+fn grouped_arg_axis(group: &HirExpression, coordinates: &[(DefId, Symbol)]) -> Option<usize> {
+    if coordinates.len() == 1 {
+        return Some(0);
+    }
+    let keys = radix_hir::reduction_group_keys(group);
+    if keys.len() + 1 != coordinates.len() {
+        return None;
+    }
+    let mut keyed = vec![false; coordinates.len()];
+    for key in keys {
+        let radix_hir::HirExpressionKind::Path(id) = &key.kind else {
+            return None;
+        };
+        let axis = coordinates
+            .iter()
+            .position(|(coordinate, _)| coordinate == id)?;
+        if std::mem::replace(&mut keyed[axis], true) {
+            return None;
+        }
+    }
+    keyed.iter().position(|present| !present)
+}
+
 impl FunctionBuilder<'_> {
     /// Lower a typed tensor/matrix reduction, choosing sequential or `filum` form.
     ///
@@ -173,6 +201,23 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        let grouped_arg_axis = if group.is_some() && matches!(op, Op::ArgMax | Op::ArgMin) {
+            let axis = if rank == 1 {
+                Some(0)
+            } else {
+                group.and_then(|group| grouped_arg_axis(group, coordinates))
+            };
+            if axis.is_none() {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "grouped_arg_extremum_requires_one_reduced_axis",
+                ));
+                return None;
+            }
+            axis
+        } else {
+            None
+        };
         // The whole-tensor extremum shortcut yields a plain value. An optional result (a source
         // not proven non-empty, no identity) takes the sequential fold below, which keeps the
         // `seen` flag and yields `none` for an empty source.
@@ -240,6 +285,7 @@ impl FunctionBuilder<'_> {
                 _ => return None,
             },
             Op::Sum | Op::Product => result_ty,
+            Op::ArgMax | Op::ArgMin if group.is_some() => integer,
             Op::Count => integer,
             Op::All | Op::Any => boolean,
             Op::First => MirType::semantic(element),
@@ -354,7 +400,8 @@ impl FunctionBuilder<'_> {
             );
             let mut winner = Vec::new();
             if matches!(op, Op::ArgMax | Op::ArgMin) {
-                for _ in 0..rank {
+                let coordinate_count = if grouped_arg_axis.is_some() { 1 } else { rank };
+                for _ in 0..coordinate_count {
                     let temp = self.push_temp(integer, expr.span);
                     self.assign(
                         MirPlace::temp(temp),
@@ -406,7 +453,9 @@ impl FunctionBuilder<'_> {
             term_ty,
             accumulator_ty,
             buckets: buckets.clone(),
-            coordinates: coordinate_locals.clone(),
+            coordinates: grouped_arg_axis
+                .and_then(|axis| coordinate_locals.get(axis).copied())
+                .map_or_else(|| coordinate_locals.clone(), |coordinate| vec![coordinate]),
             coordinate_ty: integer,
             group: group.cloned(),
             group_dims: group_dims.clone(),
@@ -436,7 +485,7 @@ impl FunctionBuilder<'_> {
             if let Some(output) = dynamic_output {
                 return Some(output);
             }
-            if matches!(op, Op::Max | Op::Min) {
+            if matches!(op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin) {
                 let Some(identity) = identity.clone() else {
                     return self.reduction_optional_buckets(
                         &buckets,
@@ -1190,7 +1239,16 @@ impl FunctionBuilder<'_> {
             );
             self.switch_to(selected);
             self.assign(MirPlace::temp(bucket.score), value.clone(), fold.term_ty, span);
-            self.assign(MirPlace::temp(bucket.accumulator), value, fold.accumulator_ty, span);
+            let grouped_arg = fold.group.is_some() && matches!(fold.op, Op::ArgMax | Op::ArgMin);
+            let accumulator_value = if grouped_arg {
+                fold.coordinates
+                    .first()
+                    .copied()
+                    .map_or(value.clone(), |coordinate| MirOperand::Place(MirPlace::local(coordinate)))
+            } else {
+                value
+            };
+            self.assign(MirPlace::temp(bucket.accumulator), accumulator_value, fold.accumulator_ty, span);
             for (winner, coordinate) in bucket.coordinates.iter().zip(&fold.coordinates) {
                 let integer = fold.coordinate_ty;
                 self.assign(

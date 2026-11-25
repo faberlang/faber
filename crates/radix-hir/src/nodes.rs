@@ -3796,6 +3796,12 @@ pub enum HirAxisMethod {
 
     /// `min(axis n)`.
     Min,
+
+    /// `argmax(axis n)`.
+    ArgMax,
+
+    /// `argmin(axis n)`.
+    ArgMin,
 }
 
 /// Authored facts for one destructuring declaration.

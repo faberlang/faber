@@ -164,6 +164,12 @@ impl TypeChecker<'_> {
             .locale_pack
             .and_then(|pack| {
                 pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, &surface)
+                    .or_else(|| {
+                        pack.intrinsic_canonical(
+                            radix_intrinsics::IntrinsicReceiver::Lista,
+                            &surface,
+                        )
+                    })
             })
             .map_or(surface, str::to_owned);
         let (op, mean, axis_method) = match canonical.as_str() {
@@ -171,6 +177,8 @@ impl TypeChecker<'_> {
             "media" => (HirReductionOp::Sum, true, HirAxisMethod::Mean),
             "maxima" => (HirReductionOp::Max, false, HirAxisMethod::Max),
             "minima" => (HirReductionOp::Min, false, HirAxisMethod::Min),
+            "argmaxima" => (HirReductionOp::ArgMax, false, HirAxisMethod::ArgMax),
+            "argminima" => (HirReductionOp::ArgMin, false, HirAxisMethod::ArgMin),
             _ => return AxisReduction::NotApplicable,
         };
         let Some(coordinate_names) = AXIS_REDUCTION_COORDINATES
@@ -268,6 +276,14 @@ impl TypeChecker<'_> {
             );
             return AxisReduction::Refused;
         }
+        if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) && axes.len() != 1 {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_AXIS_REDUCTION_RANK_UNSUPPORTED,
+                span,
+            );
+            return AxisReduction::Refused;
+        }
         let Some(axes_u32) = axes
             .iter()
             .copied()
@@ -332,6 +348,12 @@ impl TypeChecker<'_> {
             self.types.intern_index(IndexExpr::Tuple(kept_dims))
         };
         let result_element = mean_float_element.unwrap_or(element);
+        let result_element = if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) {
+            let coordinate = self.number_type();
+            self.types.option(coordinate)
+        } else {
+            result_element
+        };
         let result = self.types.tensor_with_shape(result_element, result_shape);
         let coordinate_ids: Vec<DefId> = (0..rank_u32)
             .map(|offset| DefId(self.next_synthetic_def + offset))
@@ -781,6 +803,34 @@ impl TypeChecker<'_> {
     }
 }
 
+/// Identify the sole source axis omitted from a coordinate-keyed group.
+///
+/// A grouped arg-extremum has one scalar coordinate only when each other source axis is keyed
+/// directly and exactly once. Data keys and groups omitting several source axes cannot establish
+/// which coordinate the result names.
+fn grouped_arg_reduced_axis(
+    group: &HirExpression,
+    coordinates: &[(DefId, Symbol)],
+) -> Option<usize> {
+    let keys = radix_hir::reduction_group_keys(group);
+    if coordinates.len() < 2 || keys.len() + 1 != coordinates.len() {
+        return None;
+    }
+    let mut keyed = vec![false; coordinates.len()];
+    for key in keys {
+        let HirExpressionKind::Path(id) = &key.kind else {
+            return None;
+        };
+        let axis = coordinates
+            .iter()
+            .position(|(coordinate, _)| coordinate == id)?;
+        if std::mem::replace(&mut keyed[axis], true) {
+            return None;
+        }
+    }
+    keyed.iter().position(|present| !present)
+}
+
 /// Type a reduction, returning an arena-local result or recovery type.
 ///
 /// The source must resolve through access markers to a tensor or matrix. Coordinates use
@@ -947,6 +997,9 @@ pub(super) fn check_reduction_expr(
         }
     });
     let grouped = group.is_some();
+    let grouped_arg_axis = group
+        .as_deref()
+        .and_then(|group| grouped_arg_reduced_axis(group, coordinates));
     if let Some(group) = group {
         if coordinates.is_empty() {
             checker.error_issue(
@@ -981,12 +1034,12 @@ pub(super) fn check_reduction_expr(
                 span,
             );
         }
-        if matches!(
-            op,
-            HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First
-        ) {
-            // Positional operators have no per-group meaning. A grouped max/min without a fill
-            // has per-bucket optional results (ruling 2026-11-16), typed below.
+        if op == HirReductionOp::First
+            || (matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
+                && (checker.current_nucleum_entry || (rank > 1 && grouped_arg_axis.is_none())))
+        {
+            // First has no grouped meaning. Grouped arg-extrema need one source axis to name;
+            // multi-axis coordinates stay refused. Empty arg buckets are optional.
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 "reducta_group_op_unsupported",
@@ -1048,7 +1101,9 @@ pub(super) fn check_reduction_expr(
         HirReductionOp::All | HirReductionOp::Any => boolean,
         // `argmax`/`argmin` name a position: one coordinate per axis over a
         // rank-N source, a single integer over a flat one.
-        HirReductionOp::ArgMax | HirReductionOp::ArgMin if rank > 1 => {
+        HirReductionOp::ArgMax | HirReductionOp::ArgMin
+            if rank > 1 && (!grouped || grouped_arg_axis.is_none()) =>
+        {
             checker.types.tuple(vec![integer; rank])
         }
         HirReductionOp::Count | HirReductionOp::ArgMax | HirReductionOp::ArgMin => integer,

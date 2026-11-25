@@ -6242,8 +6242,8 @@ message = "amplitudo exitus reductionis gregatae ignota est"
 help = "indica figuram tensoris expectatam ut amplitudo gregis definiri possit"
 
 [diagnostics.SEM010.issues.reducta_group_op_unsupported]
-message = "haec operatio reductionis cum gregatione non sustinetur"
-help = "utere operatione reductionis gregatae sustenta"
+message = "haec reductio positionalis gregata coordinatam non sustenta eligit"
+help = "`prima` sine gregatione utere, aut reductionem arg gregatam ad unum axem fontis retine"
 
 [diagnostics.SEM010.issues.reducta_term_type_not_bool]
 message = "terminus reductionis typum `{bivalens}` habere debet"

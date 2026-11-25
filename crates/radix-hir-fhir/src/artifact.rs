@@ -897,7 +897,7 @@ pub struct FunctionProvenanceTableWire {
 /// hook-expanded semantic test bodies, word-origin division routes per binary site, affine
 /// range bounds, the renamed await HIR variants `Await` and `ReturnAwait`, and implied range-head
 /// presentation witnesses.
-pub const SCHEMA_VERSION: u32 = 76;
+pub const SCHEMA_VERSION: u32 = 77;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

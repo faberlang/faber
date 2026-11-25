@@ -11,10 +11,11 @@ use radix_hir::HirAxisMethod;
 fn axis_reduction_expansion_is_recorded_as_sugar() {
     let source = "functio f(tf32[2, 3] g) → tf32[3] { redde g.summa(axis 0) }\n\
 functio m(tf32[2, 3] g) → tf32[2] { redde g.media(axis 1) }\n\
+functio a(tf32[2, 3] g) → tensor<numerus ∪ nihil, [2]> { redde g.argmaxima(axis 1) }\n\
 incipit { }";
     let analyzed = analyze_ok_la(source);
     let sugar = &analyzed.presentation.axis_sugar;
-    assert_eq!(sugar.len(), 2, "sugar: {sugar:?}");
+    assert_eq!(sugar.len(), 3, "sugar: {sugar:?}");
     assert!(
         sugar
             .iter()
@@ -26,6 +27,12 @@ incipit { }";
             .iter()
             .any(|entry| entry.axis == 1 && entry.method == HirAxisMethod::Mean),
         "missing Mean axis 1: {sugar:?}"
+    );
+    assert!(
+        sugar
+            .iter()
+            .any(|entry| entry.axis == 1 && entry.method == HirAxisMethod::ArgMax),
+        "missing ArgMax axis 1: {sugar:?}"
     );
 }
 

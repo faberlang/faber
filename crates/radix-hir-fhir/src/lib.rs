@@ -52,6 +52,8 @@ mod shape;
 #[cfg(test)]
 mod await_variant_test;
 #[cfg(test)]
+mod axis_sugar_variant_test;
+#[cfg(test)]
 mod commune_emit_test;
 #[cfg(test)]
 mod implied_range_test;
