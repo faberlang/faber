@@ -1280,6 +1280,136 @@ fn a_float_bound_on_an_integer_width_reports_its_own_issue() {
 }
 
 #[test]
+fn f32_and_f64_ranges_resolve_rounded_bounds_and_reject_empty_or_wrong_infinity() {
+    use crate::Type;
+
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut reported = Vec::new();
+    let mut empty = float_bound_range(1.0, "1.0", &mut interner);
+    if let GenericArgExpr::Range(range) = &mut empty {
+        range.kind = radix_syntax::RangeKind::Exclusive;
+    }
+    let params = [
+        GenericArgExpr::Type(marker_expr("f32", &mut interner)),
+        empty,
+    ];
+    let result = crate::numeric_width::lower_ranged_word_with_sizes(
+        crate::IntPolicy::Trapping,
+        &params,
+        &interner,
+        &mut types,
+        &mut |_| None,
+        &mut |_| None,
+        &mut |issue| reported.push(issue),
+    );
+    assert!(matches!(result, Some(ty) if matches!(types.get(ty), Type::Error)));
+    assert_eq!(reported, vec![WidthLowerIssue::RangedEmpty]);
+
+    reported.clear();
+    let mut low_infinity = float_bound_range(0.0, "0.0", &mut interner);
+    if let GenericArgExpr::Range(range) = &mut low_infinity {
+        range.lo = radix_syntax::RangeBoundExpr::Unbounded {
+            negative: false,
+            span: Span { start: 0, end: 0 },
+        };
+    }
+    let params = [
+        GenericArgExpr::Type(marker_expr("f64", &mut interner)),
+        low_infinity,
+    ];
+    let result = crate::numeric_width::lower_ranged_word_with_sizes(
+        crate::IntPolicy::Saturating,
+        &params,
+        &interner,
+        &mut types,
+        &mut |_| None,
+        &mut |_| None,
+        &mut |issue| reported.push(issue),
+    );
+    assert!(matches!(result, Some(ty) if matches!(types.get(ty), Type::Error)));
+    assert_eq!(reported, vec![WidthLowerIssue::RangedOutsideWidth]);
+
+    for marker in ["f16", "bf16", "tf32", "d64", "inf"] {
+        reported.clear();
+        let range = if marker == "inf" {
+            let span = Span { start: 0, end: 0 };
+            GenericArgExpr::Range(radix_syntax::RangeArgExpr {
+                lo: radix_syntax::RangeBoundExpr::Literal { value: 0, span },
+                hi: radix_syntax::RangeBoundExpr::Literal { value: 1, span },
+                kind: radix_syntax::RangeKind::Exclusive,
+                sized: false,
+                span,
+            })
+        } else {
+            float_bound_range(0.0, "0.0", &mut interner)
+        };
+        let params = [
+            GenericArgExpr::Type(marker_expr(marker, &mut interner)),
+            range,
+        ];
+        let result = crate::numeric_width::lower_ranged_word_with_sizes(
+            crate::IntPolicy::Trapping,
+            &params,
+            &interner,
+            &mut types,
+            &mut |_| None,
+            &mut |_| None,
+            &mut |issue| reported.push(issue),
+        );
+        assert!(
+            matches!(result, Some(ty) if matches!(types.get(ty), Type::Error)),
+            "{marker}"
+        );
+        assert_eq!(
+            reported,
+            vec![WidthLowerIssue::RangedWidthUnsupported],
+            "{marker}"
+        );
+    }
+}
+
+#[test]
+fn integer_literal_bounds_are_accepted_on_float_widths() {
+    use crate::Type;
+
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut reported = Vec::new();
+    let span = Span { start: 0, end: 0 };
+    let range = GenericArgExpr::Range(radix_syntax::RangeArgExpr {
+        lo: radix_syntax::RangeBoundExpr::Literal { value: 0, span },
+        hi: radix_syntax::RangeBoundExpr::Literal { value: 1, span },
+        kind: radix_syntax::RangeKind::Exclusive,
+        sized: false,
+        span,
+    });
+    let params = [
+        GenericArgExpr::Type(marker_expr("f32", &mut interner)),
+        range,
+    ];
+    let result = crate::numeric_width::lower_ranged_word_with_sizes(
+        crate::IntPolicy::Trapping,
+        &params,
+        &interner,
+        &mut types,
+        &mut |_| None,
+        &mut |_| None,
+        &mut |issue| reported.push(issue),
+    );
+    assert!(result.is_some(), "a ranged float argument must be handled");
+    let Some(ty) = result else {
+        return;
+    };
+    assert!(reported.is_empty(), "{reported:?}");
+    assert!(matches!(
+        types.get(ty),
+        Type::RangedFloat { policy: crate::FloatPolicy::Trapping, width: NumericWidth::F32, lo, hi, hi_inclusive: false }
+            if *lo == 0.0_f64.to_bits() && *hi == 1.0_f64.to_bits()
+    ));
+}
+
+#[test]
 fn a_decimal_width_range_stays_unsupported() {
     let mut interner = Interner::new();
     let mut types = TypeTable::new();

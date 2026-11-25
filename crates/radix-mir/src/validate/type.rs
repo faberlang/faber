@@ -975,6 +975,7 @@ impl Validator<'_, '_> {
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
             | Type::SizedInstans(_)
             | Type::Intervallum(..)
             | Type::Tuple(_)

@@ -190,10 +190,10 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::Error
         | Type::TensorEdgePolicy(_) => Bucket::Internal,
         Type::Alias(_, _) => panic!("alias is transparent; pinned separately, not a census row"),
-        // N7E-1: the policy-float cell has no layout until N7E-3; it resolves to
-        // a loud missing-fact error, pinned by `policy_float_has_no_mir_layout_*`.
-        Type::PolicyFloat(_, _) => {
-            panic!("policy-float has no MIR layout yet; pinned separately, not a census row")
+        // Float policy cells have physical layouts, but are pinned by their own tests rather
+        // than included as census rows.
+        Type::PolicyFloat(_, _) | Type::RangedFloat { .. } => {
+            panic!("float policy cells are pinned separately, not census rows")
         }
         Type::BoundedOcteti { .. }
         | Type::Intervallum(..)
@@ -824,7 +824,7 @@ fn float_bf16_resolves_to_named_bf16_scalar_layout() {
     assert!(MirScalarLayout::Bf16.is_float());
 }
 
-// N7E-3 (D2): a policy-float cell lays out as the bare float of its width.
+// N7E-3 (D2): float policy cells lay out as the bare float of their width.
 #[test]
 fn policy_float_cells_share_the_bare_float_scalar_layout() {
     use radix_types::{FloatPolicy, NumericWidth};
@@ -835,7 +835,7 @@ fn policy_float_cells_share_the_bare_float_scalar_layout() {
         (NumericWidth::F32, MirScalarLayout::F32),
         (NumericWidth::F64, MirScalarLayout::F64),
     ];
-    let cells: Vec<_> = widths
+    let mut cells: Vec<_> = widths
         .iter()
         .flat_map(|&(width, scalar)| {
             [FloatPolicy::Trapping, FloatPolicy::Saturating]
@@ -844,11 +844,20 @@ fn policy_float_cells_share_the_bare_float_scalar_layout() {
         })
         .map(|(policy, width, scalar)| (types.intern(Type::PolicyFloat(policy, width)), scalar))
         .collect();
+    for (width, scalar) in [
+        (NumericWidth::F32, MirScalarLayout::F32),
+        (NumericWidth::F64, MirScalarLayout::F64),
+    ] {
+        cells.push((
+            types.ranged_float(FloatPolicy::Saturating, width, 0.0, 1.0, false),
+            scalar,
+        ));
+    }
     let table = MirLayoutTable::from_types(&types);
     for (ty, scalar) in cells {
         let layout = table
             .layout_for_type(MirType::semantic(ty))
-            .expect("policy-float layout fact");
+            .expect("float policy-cell layout fact");
         assert_eq!(layout.kind, MirLayoutKind::Scalar(scalar));
     }
 }

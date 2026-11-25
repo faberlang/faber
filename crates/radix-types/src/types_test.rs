@@ -2211,6 +2211,51 @@ fn policy_float_interns_by_policy_and_width() {
 }
 
 #[test]
+fn ranged_float_rounds_and_normalizes_bounds_and_exposes_its_base() {
+    let mut types = TypeTable::new();
+    let ranged = types.ranged_float(
+        FloatPolicy::Trapping,
+        NumericWidth::F32,
+        -0.0,
+        1.000_000_01,
+        false,
+    );
+    let parts = types
+        .ranged_float_parts(ranged)
+        .expect("ranged float parts");
+    assert_eq!(
+        parts,
+        (
+            FloatPolicy::Trapping,
+            NumericWidth::F32,
+            0.0_f64.to_bits(),
+            1.0_f64.to_bits(),
+            false
+        )
+    );
+    assert_eq!(
+        ranged,
+        types.ranged_float(FloatPolicy::Trapping, NumericWidth::F32, 0.0, 1.0, false,),
+        "negative zero and values rounded to the same f32 bounds intern together"
+    );
+    let base = types.ranged_float_base(ranged);
+    assert_eq!(
+        types.get(base),
+        &Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32)
+    );
+    assert_eq!(
+        crate::ranged_float_display(
+            FloatPolicy::Trapping,
+            NumericWidth::F32,
+            parts.2,
+            parts.3,
+            parts.4,
+        ),
+        "trapping<f32, 0‥1>"
+    );
+}
+
+#[test]
 fn policy_float_is_a_scalar_for_access_markers() {
     let mut types = TypeTable::new();
     let cell = types.intern(Type::PolicyFloat(

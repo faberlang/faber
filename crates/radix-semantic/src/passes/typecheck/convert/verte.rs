@@ -316,7 +316,12 @@ impl TypeChecker<'_> {
 
         // A float cell is its own family. A non-literal value never enters
         // or leaves one by ascription; it needs an authored `↦`.
-        let is_cell = |ty: TypeId| matches!(self.types.get(ty), Type::PolicyFloat(_, _));
+        let is_cell = |ty: TypeId| {
+            matches!(
+                self.types.get(ty),
+                Type::PolicyFloat(_, _) | Type::RangedFloat { .. }
+            )
+        };
         if (is_cell(source_ty) || is_cell(target_ty)) && !self.types.equals(source_ty, target_ty) {
             self.invalid_conversion(ISSUE_NUMERIC_ASCRIPTION_REQUIRES_CONVERSION, span);
             return;

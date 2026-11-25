@@ -575,7 +575,7 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
         }
         // A conversion into or out of a float cell is the conversion of the
         // bare float of its width, so the cell is that float here.
-        Type::PolicyFloat(_, width) => Some(NumericFact {
+        Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } => Some(NumericFact {
             family: NumericFactFamily::Float {
                 rank: float_width_rank(*width),
             },
@@ -2350,7 +2350,8 @@ impl TypeChecker<'_> {
             | Type::RangedInt { .. } => PrimitiveConversionFamily::Number,
             Type::Primitive(Primitive::Fractus)
             | Type::SizedNumeric(Primitive::Fractus, _)
-            | Type::PolicyFloat(_, _) => PrimitiveConversionFamily::Float,
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. } => PrimitiveConversionFamily::Float,
             Type::Primitive(Primitive::Bivalens) => PrimitiveConversionFamily::Bivalens,
             Type::Primitive(Primitive::Textus) => PrimitiveConversionFamily::Text,
             Type::Primitive(Primitive::Ascii) => PrimitiveConversionFamily::Ascii,

@@ -536,6 +536,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
             | Type::SizedNumeric(_, _) => {
                 self.record_policy(format!("device host value type {semantic:?}"));
             }

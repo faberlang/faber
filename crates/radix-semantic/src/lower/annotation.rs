@@ -1159,6 +1159,7 @@ impl Lowerer<'_> {
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(..)
+            | Type::RangedFloat { .. }
             | Type::SizedInstans(_)
             | Type::Struct(_)
             | Type::Enum(_)

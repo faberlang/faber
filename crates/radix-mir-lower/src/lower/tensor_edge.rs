@@ -362,6 +362,7 @@ pub(super) fn portable_tensor_edge_type_identity(
         // matching requires exact identities, and a partial match would select the wrong callback.
         // A ranged cell has no portable tensor-edge identity.
         Type::RangedInt { .. }
+        | Type::RangedFloat { .. }
         | Type::BoundedArray { .. } | Type::RangedArray { .. }
         | Type::Queue(_)
         | Type::BoundedQueue { .. }

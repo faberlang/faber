@@ -488,6 +488,7 @@ pub fn generate_from_analyzed_with_host(
     radix_codegen_shared::reject_bits_type(analysis.types(), target)?;
     radix_codegen_shared::reject_ledger_type(analysis.types(), target)?;
     radix_codegen_shared::reject_ranged_int_type(analysis.types(), target)?;
+    radix_codegen_shared::reject_ranged_float_type(analysis.types(), target)?;
     radix_codegen_shared::reject_ranged_list_type(analysis.types(), target)?;
     reject_unsupported_leaves(analysis, target)?;
     if !target.is_available() {

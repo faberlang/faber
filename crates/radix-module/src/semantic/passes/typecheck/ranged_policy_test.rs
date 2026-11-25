@@ -70,6 +70,27 @@ fn refused(source: &str, issue: &str) {
 }
 
 #[test]
+fn ranged_float_stores_are_refused_without_changing_unranged_policy_floats() {
+    refused(
+        r"
+main {
+    let trapping<f32, 0.0 ‥ 1.0> bounded ← 0.5
+    print bounded
+}
+",
+        "ranged_policy_float_store_not_built",
+    );
+    assert_accepts(&english(
+        r"
+main {
+    let trapping<f32> ordinary ← 0.5
+    print ordinary
+}
+",
+    ));
+}
+
+#[test]
 fn each_policy_takes_a_range_as_its_second_argument() {
     assert_accepts(&english(
         r"
@@ -368,6 +389,19 @@ fn a_kernel_refuses_a_ranged_cell_by_name() {
 @ kernel
 @ public
 fn launch(saturating<u32, 0‥8> lane) → void {
+}
+",
+    );
+    assert_issue(&diagnostics, "nucleum_ranged_policy_not_built");
+}
+
+#[test]
+fn a_kernel_refuses_a_ranged_float_cell_by_name() {
+    let diagnostics = english(
+        r"
+@ kernel
+@ public
+fn launch(trapping<f32, 0‥1> lane) → void {
 }
 ",
     );

@@ -1601,6 +1601,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
         | Type::RangedInt { .. }
         | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
+        | Type::RangedFloat { .. }
         | Type::SizedInstans(_)
         | Type::Struct(_)
         | Type::Enum(_)
@@ -2169,6 +2170,7 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         | Type::RangedInt { .. }
         | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
+        | Type::RangedFloat { .. }
         | Type::SizedInstans(_)
         | Type::Struct(_)
         | Type::Enum(_)

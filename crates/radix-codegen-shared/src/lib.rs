@@ -468,7 +468,8 @@ pub use ledger_gate::reject_ledger_type;
 pub use list_window_gate::reject_list_window;
 /// Ranged-value rejection helpers, owned by [`ranged_int_gate`].
 pub use ranged_int_gate::{
-    reject_ranged_int_type, reject_ranged_list_type, reject_unlowered_value_types,
+    reject_ranged_float_type, reject_ranged_int_type, reject_ranged_list_type,
+    reject_unlowered_value_types,
 };
 /// Tensor-operation rejection, owned by [`tensor_lift_gate`].
 pub use tensor_lift_gate::{

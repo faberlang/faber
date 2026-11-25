@@ -959,6 +959,7 @@ fn generate_output(
     // A ranged store policy is applied only by the Faber re-emitter, the MIR
     // runner and the Rust target; every other target refuses it by name.
     radix_codegen_shared::reject_ranged_int_type(&analysis.types, target)?;
+    radix_codegen_shared::reject_ranged_float_type(&analysis.types, target)?;
     radix_codegen_shared::reject_ranged_list_type(&analysis.types, target)?;
     radix_codegen_shared::unsupported::reject_genus_collection_keys(&analysis.types, target)?;
     crate::codegen::reject_unsupported_leaves(analysis, target)?;

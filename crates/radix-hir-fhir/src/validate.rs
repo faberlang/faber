@@ -2976,6 +2976,7 @@ pub(crate) fn validate_referential_integrity(
             | radix_types::Type::RangedInt { .. }
             | radix_types::Type::WitnessRangedInt { .. }
             | radix_types::Type::PolicyFloat(_, _)
+            | radix_types::Type::RangedFloat { .. }
             | radix_types::Type::SizedInstans(_)
             | radix_types::Type::Infer(_)
             | radix_types::Type::InferUnion(_)

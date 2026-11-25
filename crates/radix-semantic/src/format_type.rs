@@ -220,6 +220,23 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             };
             format!("{word}<{}>", width.faber_marker())
         }
+        Type::RangedFloat {
+            policy,
+            width,
+            lo,
+            hi,
+            hi_inclusive,
+        } => {
+            let word = match policy {
+                radix_types::FloatPolicy::Trapping => "exactus",
+                radix_types::FloatPolicy::Saturating => "saturatus",
+            };
+            format!(
+                "{word}<{}, {}>",
+                width.faber_marker(),
+                radix_types::ranged_float_range_display(*lo, *hi, *hi_inclusive)
+            )
+        }
 
         Type::Option(inner) => {
             // Optionality is idempotent in this display: repeating `∪ nihil` would obscure the

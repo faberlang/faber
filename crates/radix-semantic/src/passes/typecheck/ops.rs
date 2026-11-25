@@ -544,11 +544,13 @@ impl TypeChecker<'_> {
                     radix_types::IntPolicy::Saturating => IntFamily::Saturating,
                 },
             }),
-            Type::PolicyFloat(policy, width) => Some(NumericShape {
-                prim: Primitive::Fractus,
-                width: *width,
-                family: IntFamily::Policy(*policy),
-            }),
+            Type::PolicyFloat(policy, width) | Type::RangedFloat { policy, width, .. } => {
+                Some(NumericShape {
+                    prim: Primitive::Fractus,
+                    width: *width,
+                    family: IntFamily::Policy(*policy),
+                })
+            }
             Type::Alias(_, target) => self.numeric_shape(*target),
             _ => None,
         }
@@ -568,12 +570,34 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         // Arithmetic yields a value, not a destination slot: keep the bare float width.
         // `trapping_float_origin` tracks its cell provenance for later store checks.
-        if let Some(Type::PolicyFloat(radix_types::FloatPolicy::Trapping, width)) = [lhs, rhs]
+        if let Some(
+            Type::PolicyFloat(radix_types::FloatPolicy::Trapping, width)
+            | Type::RangedFloat {
+                policy: radix_types::FloatPolicy::Trapping,
+                width,
+                ..
+            },
+        ) = [lhs, rhs]
             .into_iter()
             .map(|ty| self.types.get(ty).clone())
-            .find(|ty| matches!(ty, Type::PolicyFloat(radix_types::FloatPolicy::Trapping, _)))
+            .find(|ty| {
+                matches!(
+                    ty,
+                    Type::PolicyFloat(radix_types::FloatPolicy::Trapping, _)
+                        | Type::RangedFloat {
+                            policy: radix_types::FloatPolicy::Trapping,
+                            ..
+                        }
+                )
+            })
         {
             return self.bare_float_type(width);
+        }
+        if self.types.ranged_float_parts(lhs).is_some() {
+            return self.types.ranged_float_base(lhs);
+        }
+        if self.types.ranged_float_parts(rhs).is_some() {
+            return self.types.ranged_float_base(rhs);
         }
         if matches!(
             self.types.get(lhs),

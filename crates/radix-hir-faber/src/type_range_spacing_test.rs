@@ -11,7 +11,9 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Symbol, TokenKind};
 use radix_syntax::TypeFormLevel;
-use radix_types::{CollectionKind, IntPolicy, NumericWidth, Primitive, TypeId, TypeTable};
+use radix_types::{
+    CollectionKind, FloatPolicy, IntPolicy, NumericWidth, Primitive, TypeId, TypeTable,
+};
 
 /// Latin reader surface (`la`): the canonical built-in vocabulary.
 struct LaSurface;
@@ -77,6 +79,8 @@ struct Fixture {
     /// `trapping<u64, 1 … 18446744073709551615>` (written `1‥∞`): the witness
     /// ends touch the top of the width, so no exclusive spelling exists.
     top_u64_cell: TypeId,
+    /// A ranged float whose formatter must preserve an authored bound spelling.
+    ranged_float_cell: TypeId,
     /// `list<int, size 1 … 8>`.
     ranged_list: TypeId,
     /// `list<int, size 1 … ∞>`.
@@ -94,6 +98,8 @@ impl Fixture {
             1,
             i128::from(u64::MAX),
         );
+        let ranged_float_cell =
+            types.ranged_float(FloatPolicy::Trapping, NumericWidth::F32, 0.0, 1.0, false);
         let plain_int = types.primitive(Primitive::Numerus);
         let ranged_list = types.ranged_array(plain_int, 1, Some(8));
         let open_list = types.ranged_array(plain_int, 1, None);
@@ -103,6 +109,7 @@ impl Fixture {
             trapping_cell,
             wrapping_cell,
             top_u64_cell,
+            ranged_float_cell,
             ranged_list,
             open_list,
         }
@@ -266,6 +273,30 @@ fn the_u64_top_fallback_prints_the_inclusive_glyph() {
     assert_eq!(
         codegen.type_to_faber(fx.top_u64_cell, &FxHashMap::default(), &LaSurface),
         "exactus<u64, 1 … 18446744073709551615>"
+    );
+}
+
+/// Ranged float formatting uses the retained source form, including literal precision.
+#[test]
+fn authored_ranged_float_preserves_its_bounds_and_glyph() {
+    let fx = Fixture::new();
+    let form = semantic_form(
+        TypeFormLevel::POLICY,
+        fx.ranged_float_cell,
+        vec![literal_range("0.0", "1.0", false)],
+    );
+    let mut codegen = fx.codegen();
+    codegen.authored_type_forms.insert(declared_site(1), form);
+    assert_eq!(
+        codegen
+            .type_to_faber_at(
+                &declared_site(1),
+                fx.ranged_float_cell,
+                &FxHashMap::default(),
+                &EnSurface
+            )
+            .expect("renders"),
+        "trapping<f32, 0.0 ‥ 1.0>"
     );
 }
 

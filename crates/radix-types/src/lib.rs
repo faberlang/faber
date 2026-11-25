@@ -113,10 +113,10 @@ pub use numeric_width::{
     is_tensor_element_type, is_tensor_float_element, is_tensor_numeric_element,
     lista_sugar_width_marker, lower_modular_word, lower_ranged_list, lower_ranged_word,
     lower_ranged_word_with_sizes, lower_saturating_word, lower_standalone_width_type,
-    lower_trapping_word, matrix_sugar_width_marker, resolve_ranged_int, resolve_ranged_list,
-    sparsa_sugar_width_marker, standalone_width_type, tensor_element_conversio_allowed,
-    tensor_media_width, tensor_method_requires_numeric_element, tensor_sugar_width_marker,
-    vector_sugar_width_marker,
+    lower_trapping_word, matrix_sugar_width_marker, resolve_ranged_float, resolve_ranged_int,
+    resolve_ranged_list, sparsa_sugar_width_marker, standalone_width_type,
+    tensor_element_conversio_allowed, tensor_media_width, tensor_method_requires_numeric_element,
+    tensor_sugar_width_marker, vector_sugar_width_marker,
 };
 /// Ordered relational schema metadata from `schema.rs`, carrying symbols and type handles.
 pub use schema::{SchemaColumnDef, SchemaDef};
@@ -134,7 +134,8 @@ pub use types::{
     TensorFamilyKind, TensorFamilyTypeSpec, Type, TypeId, TypeParamConstraint, TypeTable,
     TypeTableSnapshot, collection_type_specs, is_atomic_element_type, is_intervallum_bound_type,
     lookup_collection_type_spec, lookup_primitive_type_spec, lookup_tensor_family_type_spec,
-    primitive_type_specs, tensor_family_type_specs,
+    primitive_type_specs, ranged_float_display, ranged_float_range_display,
+    tensor_family_type_specs,
 };
 
 #[cfg(test)]

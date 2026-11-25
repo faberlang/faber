@@ -43,6 +43,7 @@ const STORE_CONSTANT_OUT_OF_RANGE: &str = "store_constant_out_of_range";
 const OPTIONAL_INTO_PLAIN_CELL: &str = "optional_into_plain_cell";
 /// A native-import aggregate needs an authored conversion, not implicit scalar trust.
 const IMPORT_CONVERSION_REQUIRED: &str = "import_conversion_required";
+const RANGED_FLOAT_STORE_NOT_BUILT: &str = "ranged_policy_float_store_not_built";
 
 /// One store position as the checker sees it: the syntactic kind of slot a
 /// value lands in, plus the facts a trap message or diagnostic needs. Built
@@ -217,6 +218,35 @@ impl TypeChecker<'_> {
         true
     }
 
+    /// Refuse a store into a ranged float until its runtime store lowering exists.
+    ///
+    /// Aliases, access markers, options and unions are peeled because each can designate the
+    /// ranged float as the destination cell. This does not refuse an unranged `PolicyFloat`.
+    fn reject_ranged_float_store(&mut self, slot_ty: TypeId, span: radix_lexer::Span) -> bool {
+        fn contains_ranged_float(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
+            let ty = checker.resolve_inferred_type(ty);
+            let ty = checker.types.peel_access_marker(ty).1;
+            let ty = checker.peel_nominal_aliases(ty);
+            match checker.types.get(ty) {
+                Type::RangedFloat { .. } => true,
+                Type::Option(inner) => contains_ranged_float(checker, *inner),
+                Type::Union(members) => members
+                    .iter()
+                    .any(|member| contains_ranged_float(checker, *member)),
+                _ => false,
+            }
+        }
+        if !contains_ranged_float(self, slot_ty) {
+            return false;
+        }
+        self.error_issue(
+            SemanticErrorKind::TypeMismatch,
+            RANGED_FLOAT_STORE_NOT_BUILT,
+            span,
+        );
+        true
+    }
+
     /// Check `expr` against a slot as a store: the slot's type is the expected
     /// type, and the value is narrowed, reduced or clamped at the slot under
     /// the slot's policy.
@@ -239,6 +269,9 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> TypeId {
+        if self.reject_ranged_float_store(slot_ty, expr.span) {
+            return slot_ty;
+        }
         // A slot that is still an inference variable is a generic witness or
         // an open `_`, not a declared type: it binds instead of narrowing.
         // Only a reassignment reaches a `_` slot after its type is settled.
@@ -291,6 +324,9 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> TypeId {
+        if self.reject_ranged_float_store(slot_ty, expr.span) {
+            return slot_ty;
+        }
         if self.is_declared_slot(slot_ty) {
             if let Some(ty) = self.constant_store(expr, slot_ty, site) {
                 return ty;
@@ -330,6 +366,9 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> TypeId {
+        if self.reject_ranged_float_store(slot_ty, expr.span) {
+            return slot_ty;
+        }
         if let Some(target) = self.implicit_store_target(expr, ty, slot_ty) {
             self.wrap_implicit_store(expr, ty, target, site)
         } else if let Some(landed) = self.import_store_door(expr, ty, slot_ty, site) {
@@ -882,6 +921,10 @@ impl TypeChecker<'_> {
         matches!(
             self.types.get(ty),
             Type::PolicyFloat(radix_types::FloatPolicy::Trapping, _)
+                | Type::RangedFloat {
+                    policy: radix_types::FloatPolicy::Trapping,
+                    ..
+                }
         )
         .then_some(ty)
     }
@@ -968,8 +1011,9 @@ impl TypeChecker<'_> {
         if !Self::is_untyped_float_constant(operand) {
             return None;
         }
-        let Type::PolicyFloat(_, width) = *self.types.get(cell) else {
-            return expected;
+        let width = match self.types.get(cell) {
+            Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } => *width,
+            _ => return expected,
         };
         Some(self.bare_float_type(width))
     }
@@ -1025,8 +1069,9 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let cell = self.trapping_float_origin(lhs)?;
         self.trapping_float_origin(rhs)?;
-        let Type::PolicyFloat(_, width) = *self.types.get(cell) else {
-            return None;
+        let width = match self.types.get(cell) {
+            Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } => *width,
+            _ => return None,
         };
         Some(self.bare_float_type(width))
     }

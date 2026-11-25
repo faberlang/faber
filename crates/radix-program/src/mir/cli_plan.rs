@@ -1930,6 +1930,19 @@ pub(super) fn import_semantic_type_with_nominal(
         Type::Bits(width) => target.bits(width),
         Type::SaturatingWord(width) => target.intern(Type::SaturatingWord(width)),
         Type::PolicyFloat(policy, width) => target.intern(Type::PolicyFloat(policy, width)),
+        Type::RangedFloat {
+            policy,
+            width,
+            lo,
+            hi,
+            hi_inclusive,
+        } => target.intern(Type::RangedFloat {
+            policy,
+            width,
+            lo,
+            hi,
+            hi_inclusive,
+        }),
         Type::SizedInstans(precision) => target.sized_instans(precision),
         Type::Option(inner) => {
             let inner = import_semantic_type_with_nominal(source, target, inner, imported, nominal);

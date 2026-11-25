@@ -15,6 +15,29 @@ fn clif_admits_the_range_carrier_for_ranged_lists() {
     assert!(reject_ranged_list_type(&types, Target::HirGo).is_err());
 }
 
+#[test]
+fn ranged_float_policy_is_preserved_only_for_the_faber_emitter() {
+    let mut types = TypeTable::new();
+    types.ranged_float(
+        radix_types::FloatPolicy::Trapping,
+        NumericWidth::F32,
+        0.0,
+        1.0,
+        false,
+    );
+
+    assert!(reject_ranged_float_type(&types, Target::HirFaber).is_ok());
+    for target in [Target::HirRust, Target::MirLlvm, Target::MirStepper] {
+        let error = reject_ranged_float_type(&types, target)
+            .expect_err("only the Faber source emitter preserves ranged floats");
+        assert_eq!(
+            radix_diagnostics::parse_arg_value(&error.args, "issue").as_deref(),
+            Some("ranged_policy_target_unsupported_not_yet"),
+            "{target:?}"
+        );
+    }
+}
+
 /// The interpreter, Rust and Cranelift apply witness-ended range stores; LLVM still refuses them.
 #[test]
 fn witness_ended_ranges_follow_the_run_time_store_check_targets() {

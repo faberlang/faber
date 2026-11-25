@@ -912,7 +912,9 @@ fn layout_kind_for_type(
         Type::Bits(width) => bits_layout(*width),
         // A policy-float cell has the layout of the bare float of its width;
         // the policy only matters where a value is stored.
-        Type::PolicyFloat(_, width) => sized_numeric_layout(Primitive::Fractus, *width),
+        Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } => {
+            sized_numeric_layout(Primitive::Fractus, *width)
+        }
         Type::TensorEdgePolicy(_) => LayoutResolution::MissingFact(
             "tensor edge-policy marker has no runtime layout".to_owned(),
             vec![("reason", "edge_policy_marker_no_layout".to_owned())],

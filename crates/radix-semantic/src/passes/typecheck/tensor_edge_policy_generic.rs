@@ -794,6 +794,7 @@ fn type_contains_param(
         | Type::RangedInt { .. }
         | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
+        | Type::RangedFloat { .. }
         | Type::SizedInstans(_)
         | Type::Struct(_)
         | Type::Enum(_)

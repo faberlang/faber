@@ -1,0 +1,30 @@
++++ toml
+term = "‥"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "A ranged float with equal half-open endpoints is refused as empty."
+syntax = "trapping<f32, 1.0 ‥ 1.0> — rejected"
+related = ["trapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM008:ranged_policy_range_empty"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ‥ — a half-open ranged float can be empty
+# =============================================================================
+# This exemplum intentionally fails to compile.
+#
+# What this teaches:
+#   • Float bounds are rounded to the target width before checking that the
+#     range holds at least one value.
+
+main {
+    let trapping<f32, 1.0 ‥ 1.0> x ← 0.0
+    print x
+}

@@ -1352,7 +1352,9 @@ fn snapshot_interface_type_inner(
             lo: *lo,
             hi: *hi,
         }),
-        Type::WitnessRangedInt { .. } => Err(FileInterfaceError::InferenceTypeUnsupported),
+        Type::WitnessRangedInt { .. } | Type::RangedFloat { .. } => {
+            Err(FileInterfaceError::InferenceTypeUnsupported)
+        }
         Type::PolicyFloat(policy, width) => Ok(InterfaceTypeSnapshot::PolicyFloat(*policy, *width)),
         Type::SizedInstans(precision) => Ok(InterfaceTypeSnapshot::SizedInstans(*precision)),
         Type::Option(inner) => Ok(InterfaceTypeSnapshot::Option(Box::new(

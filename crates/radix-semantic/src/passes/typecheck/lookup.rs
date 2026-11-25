@@ -372,6 +372,7 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Fractus)
                 | Type::SizedNumeric(Primitive::Fractus, _)
                 | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
         )
     }
 
@@ -906,7 +907,8 @@ impl TypeChecker<'_> {
         match self.types.get(expected) {
             Type::Primitive(Primitive::Fractus)
             | Type::SizedNumeric(Primitive::Fractus, _)
-            | Type::PolicyFloat(_, _) => Some(expected),
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. } => Some(expected),
             _ => None,
         }
     }

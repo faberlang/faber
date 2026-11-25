@@ -1069,6 +1069,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
             | Type::SizedInstans(_)
             | Type::Struct(_)
             | Type::Enum(_)

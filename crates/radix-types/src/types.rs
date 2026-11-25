@@ -721,6 +721,7 @@ impl TypeTable {
                 | Type::RangedInt { .. }
                 | Type::WitnessRangedInt { .. }
                 | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
                 | Type::SizedInstans(_)
                 | Type::Struct(_)
                 | Type::Enum(_)
@@ -1087,6 +1088,7 @@ impl TypeTable {
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
             | Type::SizedInstans(_) => true,
             _ => false,
         }
@@ -1495,6 +1497,65 @@ impl TypeTable {
         self.array(byte)
     }
 
+    /// Allocate a ranged float cell (`trapping|saturating<W, lo…hi>`).
+    ///
+    /// Endpoints are stored as `f64` bits after rounding to `width`; negative zero is
+    /// canonicalized to positive zero. Range validation belongs to `resolve_ranged_float`.
+    pub fn ranged_float(
+        &mut self,
+        policy: FloatPolicy,
+        width: NumericWidth,
+        lo: f64,
+        hi: f64,
+        hi_inclusive: bool,
+    ) -> TypeId {
+        let round = |value: f64| {
+            let value = if width == NumericWidth::F32 {
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    value as f32 as f64
+                }
+            } else {
+                value
+            };
+            if value == 0.0 { 0.0 } else { value }
+        };
+        self.intern(Type::RangedFloat {
+            policy,
+            width,
+            lo: round(lo).to_bits(),
+            hi: round(hi).to_bits(),
+            hi_inclusive,
+        })
+    }
+
+    /// Policy, width, rounded endpoint bits and upper-end posture of a ranged float; aliases peeled.
+    #[must_use]
+    pub fn ranged_float_parts(
+        &self,
+        ty: TypeId,
+    ) -> Option<(FloatPolicy, NumericWidth, u64, u64, bool)> {
+        match self.get(ty) {
+            Type::RangedFloat {
+                policy,
+                width,
+                lo,
+                hi,
+                hi_inclusive,
+            } => Some((*policy, *width, *lo, *hi, *hi_inclusive)),
+            Type::Alias(_, inner) => self.ranged_float_parts(*inner),
+            _ => None,
+        }
+    }
+
+    /// The plain policy-float type refined by a ranged float cell; any other type is itself.
+    pub fn ranged_float_base(&mut self, ty: TypeId) -> TypeId {
+        match self.ranged_float_parts(ty) {
+            Some((policy, width, ..)) => self.intern(Type::PolicyFloat(policy, width)),
+            None => ty,
+        }
+    }
+
     /// Allocate `instans<N>` with an explicit precision marker.
     pub fn sized_instans(&mut self, precision: InstansPrecision) -> TypeId {
         self.intern(Type::SizedInstans(precision))
@@ -1623,6 +1684,22 @@ impl TypeTable {
                     && self.index_equals(*ahi, *bhi)
             }
             (Type::PolicyFloat(ap, aw), Type::PolicyFloat(bp, bw)) => ap == bp && aw == bw,
+            (
+                Type::RangedFloat {
+                    policy: ap,
+                    width: aw,
+                    lo: alo,
+                    hi: ahi,
+                    hi_inclusive: ai,
+                },
+                Type::RangedFloat {
+                    policy: bp,
+                    width: bw,
+                    lo: blo,
+                    hi: bhi,
+                    hi_inclusive: bi,
+                },
+            ) => ap == bp && aw == bw && alo == blo && ahi == bhi && ai == bi,
             (Type::SizedInstans(ap), Type::SizedInstans(bp)) => ap == bp,
             // Bare seconds default and explicit `instans<N>` are distinct semantic types.
             (Type::Primitive(Primitive::Instans), Type::SizedInstans(_))
@@ -2440,8 +2517,17 @@ pub enum Type {
     /// Policy-carrying float cell (`trapping<W>` or `saturating<W>` with `W`
     /// a float width). One variant for both policies: the policy is data. The
     /// width is always a float width. Constructible
-    /// only through the type table; the front end does not resolve it yet.
+    /// only through the type table.
     PolicyFloat(FloatPolicy, NumericWidth),
+
+    /// Ranged float cell; bounds are rounded `f64` bit patterns with negative zero normalized.
+    RangedFloat {
+        policy: FloatPolicy,
+        width: NumericWidth,
+        lo: u64,
+        hi: u64,
+        hi_inclusive: bool,
+    },
 
     /// Sized `instans<N>` primitive (`ms`, `us`, `ns`).
     SizedInstans(InstansPrecision),
@@ -2613,6 +2699,19 @@ impl Hash for Type {
                 policy.hash(state);
                 w.hash(state);
             }
+            Self::RangedFloat {
+                policy,
+                width,
+                lo,
+                hi,
+                hi_inclusive,
+            } => {
+                policy.hash(state);
+                width.hash(state);
+                lo.hash(state);
+                hi.hash(state);
+                hi_inclusive.hash(state);
+            }
             Self::SizedInstans(p) => p.hash(state),
             Self::Ref(m, t) => {
                 m.hash(state);
@@ -2749,6 +2848,36 @@ impl FloatPolicy {
             Self::Saturating => "saturating",
         }
     }
+}
+
+/// Display a ranged float's canonical endpoint spelling from rounded endpoint bits.
+#[must_use]
+pub fn ranged_float_range_display(lo: u64, hi: u64, hi_inclusive: bool) -> String {
+    let bound = |bits| {
+        let value = f64::from_bits(bits);
+        if value == 0.0 {
+            "0".to_owned()
+        } else {
+            value.to_string()
+        }
+    };
+    let glyph = if hi_inclusive { "…" } else { "‥" };
+    format!("{} {glyph} {}", bound(lo), bound(hi))
+}
+
+/// Display a ranged float's canonical Faber type spelling from rounded endpoint bits.
+#[must_use]
+pub fn ranged_float_display(
+    policy: FloatPolicy,
+    width: NumericWidth,
+    lo: u64,
+    hi: u64,
+    hi_inclusive: bool,
+) -> String {
+    let range = ranged_float_range_display(lo, hi, hi_inclusive)
+        .replace(" ‥ ", "‥")
+        .replace(" … ", "…");
+    format!("{}<{}, {}>", policy.word(), width.faber_marker(), range)
 }
 
 /// Built-in primitive and special semantic types.
@@ -3192,6 +3321,7 @@ fn is_numeric_carrier(ty: &Type) -> bool {
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
     )
 }
 
@@ -3316,6 +3446,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         | Type::RangedInt { .. }
         | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
+        | Type::RangedFloat { .. }
         | Type::SizedInstans(_)
         | Type::Struct(_)
         | Type::Enum(_)

@@ -539,6 +539,7 @@ impl UseVisitor<'_> {
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
             | Type::SizedInstans(_)
             | Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. }

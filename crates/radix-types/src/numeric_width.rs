@@ -181,7 +181,7 @@ pub enum WidthLowerIssue {
     RangedOutsideWidth,
     /// An unsigned width with a negative lower bound.
     RangedUnsignedNegative,
-    /// A range cannot refine this width: float/decimal widths are unsupported.
+    /// The ranged policy cannot refine this width; only binary f32/f64 ranges are supported.
     /// `inf` also rejects finite refinements; the full `-∞…∞` spelling is admitted by
     /// `lower_ranged_word` as bare `inf`.
     RangedWidthUnsupported,
@@ -864,6 +864,57 @@ pub enum RangeEnd {
     NegInf,
 }
 
+/// Resolve a float-cell range into endpoints rounded to a supported binary width.
+///
+/// `lo` and `hi` may be finite values or the correctly-sided infinities denoting an open end.
+/// Half-open ranges preserve their high endpoint and posture separately; equality after rounding
+/// is empty only when the upper endpoint is excluded. Returned zero endpoints are positive zero.
+///
+/// # Errors
+///
+/// Returns `RangedOutsideWidth` for a positive-infinite low end, negative-infinite high end,
+/// non-finite rounded finite bound, or endpoint outside the finite width; `RangedWidthUnsupported`
+/// for widths other than `f32` and `f64`; and `RangedEmpty` for reversed or empty rounded bounds.
+pub fn resolve_ranged_float(
+    width: NumericWidth,
+    lo: f64,
+    hi: f64,
+    inclusive: bool,
+) -> Result<(f64, f64), WidthLowerIssue> {
+    let max = match width {
+        NumericWidth::F32 => f64::from(f32::MAX),
+        NumericWidth::F64 => f64::MAX,
+        _ => return Err(WidthLowerIssue::RangedWidthUnsupported),
+    };
+    if lo == f64::INFINITY || hi == f64::NEG_INFINITY {
+        return Err(WidthLowerIssue::RangedOutsideWidth);
+    }
+    let round = |value: f64| {
+        let value = match (width, value) {
+            (_, f64::NEG_INFINITY) => -max,
+            (_, f64::INFINITY) => max,
+            (NumericWidth::F32, value) => {
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    value as f32 as f64
+                }
+            }
+            (NumericWidth::F64, value) => value,
+            _ => value,
+        };
+        if value == 0.0 { 0.0 } else { value }
+    };
+    let lo = round(lo);
+    let hi = round(hi);
+    if !lo.is_finite() || !hi.is_finite() || lo < -max || hi > max {
+        return Err(WidthLowerIssue::RangedOutsideWidth);
+    }
+    if lo > hi || (!inclusive && lo == hi) {
+        return Err(WidthLowerIssue::RangedEmpty);
+    }
+    Ok((lo, hi))
+}
+
 /// Resolve an integer-cell range into inclusive endpoints inside a fixed width.
 ///
 /// `inclusive` keeps a literal high endpoint; otherwise that endpoint is reduced by one.
@@ -928,12 +979,13 @@ pub fn has_range_arg(params: &[radix_syntax::GenericArgExpr]) -> bool {
 ///
 /// Returns `None` without effects if no range argument exists, allowing callers to try
 /// the one-width policy form. Otherwise requires exactly `[width, range]`, where `width`
-/// is a bare type name or name argument and range ends are integer literals or infinities.
+/// is a bare type name or name argument and range ends are numeric literals or infinities.
 /// Names in endpoints are not folded. Syntax symbols must belong to `interner`.
 ///
 /// Success returns `Some` of an ID in `types`. Full-width ranges canonicalize to their
 /// plain policy form. For `inf`, only low `NegInf` plus high `PosInf` is admitted and becomes
-/// plain `inf`, independent of range inclusivity or policy. Float/decimal ranges reject.
+/// plain `inf`, independent of range inclusivity or policy. Only binary f32/f64 float ranges
+/// are supported; other float widths and decimal widths reject.
 ///
 /// On invalid arity/shape, unsupported width, named endpoint, or invalid bounds, reports
 /// one issue and returns `Some` of a recovery `Type::Error` ID. A list in the width position
@@ -978,6 +1030,9 @@ pub fn lower_ranged_word(
 /// literal parts of either end are still checked against the width at lowering time; a
 /// symbolic part is checked at the store instead. Affine overflow reports
 /// `RangedOutsideWidth`.
+///
+/// Binary f32/f64 ranges accept integer or floating-point literal ends and store rounded f64 bits.
+/// Other float widths and decimal widths remain unsupported. No names are accepted for float ends.
 ///
 /// As with [`lower_ranged_word`], no range returns `None` without consulting callbacks.
 /// Invalid ranged syntax reports one issue and returns an error type.
@@ -1031,17 +1086,56 @@ pub fn lower_ranged_word_with_sizes(
             types,
         ));
     };
-    // A float marker takes no value range yet. A wrapping word stays an
-    // unsigned-integer form, so it reports the same issue as the plain word.
-    if NumericWidth::from_marker(marker, Primitive::Fractus).is_ok() {
-        return Some(fail(
-            if matches!(policy, IntPolicy::Wrapping) {
-                WidthLowerIssue::ModularWordUnsignedRequired
-            } else {
-                WidthLowerIssue::RangedWidthUnsupported
-            },
-            types,
-        ));
+    // Binary f32/f64 ranges refine a float cell; other float widths remain unsupported.
+    if let Ok(width) = NumericWidth::from_marker(marker, Primitive::Fractus) {
+        if matches!(policy, IntPolicy::Wrapping) {
+            return Some(fail(WidthLowerIssue::ModularWordUnsignedRequired, types));
+        }
+        if !matches!(width, NumericWidth::F32 | NumericWidth::F64) {
+            return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
+        }
+        let float_end = |bound: &RangeBoundExpr| -> Result<f64, WidthLowerIssue> {
+            match bound {
+                RangeBoundExpr::Literal { value, .. } =>
+                {
+                    #[allow(clippy::cast_precision_loss)]
+                    Ok(*value as f64)
+                }
+                RangeBoundExpr::Float { value, .. } => Ok(*value),
+                RangeBoundExpr::Unbounded { negative: true, .. } => Ok(f64::NEG_INFINITY),
+                RangeBoundExpr::Unbounded {
+                    negative: false, ..
+                } => Ok(f64::INFINITY),
+                RangeBoundExpr::Name { .. } | RangeBoundExpr::Affine { .. } => {
+                    Err(WidthLowerIssue::RangedBoundNotConstant)
+                }
+            }
+        };
+        let (lo, hi) =
+            match float_end(&range.lo).and_then(|lo| float_end(&range.hi).map(|hi| (lo, hi))) {
+                Ok(bounds) => bounds,
+                Err(issue) => return Some(fail(issue, types)),
+            };
+        return match resolve_ranged_float(width, lo, hi, matches!(range.kind, RangeKind::Inclusive))
+        {
+            Ok((lo, hi)) => Some(types.ranged_float(
+                match policy {
+                    IntPolicy::Trapping => FloatPolicy::Trapping,
+                    IntPolicy::Saturating => FloatPolicy::Saturating,
+                    IntPolicy::Wrapping => {
+                        return Some(fail(WidthLowerIssue::ModularWordUnsignedRequired, types));
+                    }
+                },
+                width,
+                lo,
+                hi,
+                matches!(range.kind, RangeKind::Inclusive),
+            )),
+            Err(issue) => Some(fail(issue, types)),
+        };
+    }
+    if marker == "tf32" {
+        return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
     }
     let width = match NumericWidth::from_marker(marker, Primitive::Numerus) {
         Ok(width) => width,

@@ -1680,6 +1680,9 @@ fn validate_type_form(
                         return Err(type_presentation_issue("semantic_level_or_arity", site));
                     }
                 }
+                radix_types::Type::RangedFloat { .. } => {
+                    return Err(type_presentation_issue("semantic_level_or_arity", site));
+                }
                 radix_types::Type::RangedInt { .. }
                 | radix_types::Type::WitnessRangedInt { .. } => {
                     if !matches!(level.0, 0 | 2)

@@ -490,6 +490,12 @@ impl Target {
         self.is_faber_execution_target() || self == Self::MirClif
     }
 
+    /// Whether the Faber source emitter preserves ranged float policy cells.
+    #[must_use]
+    pub fn lowers_ranged_float(self) -> bool {
+        self == Self::HirFaber
+    }
+
     /// Whether the target applies a run-time store check to a witness-ended ranged integer.
     ///
     /// True for every target that admits ranged stores: the Cranelift JIT, Rust, Faber

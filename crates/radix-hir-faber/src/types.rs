@@ -281,6 +281,14 @@ impl super::FaberCodegen<'_> {
                 hi,
             } => Self::ranged_int_to_faber(*policy, *width, *lo, *hi, surface),
 
+            Type::RangedFloat {
+                policy,
+                width,
+                lo,
+                hi,
+                hi_inclusive,
+            } => Self::ranged_float_to_faber(*policy, *width, *lo, *hi, *hi_inclusive, surface),
+
             Type::WitnessRangedInt { policy, width, .. } => {
                 Self::policy_type_to_faber(*policy, *width, None, surface)
             }
@@ -654,6 +662,28 @@ impl super::FaberCodegen<'_> {
                     width.faber_marker()
                 ))
             }
+            Type::RangedFloat {
+                policy,
+                width,
+                lo,
+                hi,
+                hi_inclusive,
+            } => match self.authored_range(form)? {
+                Some(range) => Ok(format!(
+                    "{}<{}, {}>",
+                    surface.type_surface(policy_word_binding(*policy)),
+                    width.faber_marker(),
+                    range
+                )),
+                None => Ok(Self::ranged_float_to_faber(
+                    *policy,
+                    *width,
+                    *lo,
+                    *hi,
+                    *hi_inclusive,
+                    surface,
+                )),
+            },
             Type::RangedInt {
                 policy,
                 width,
@@ -905,6 +935,28 @@ impl super::FaberCodegen<'_> {
                     width.faber_marker()
                 ))
             }
+            Type::RangedFloat {
+                policy,
+                width,
+                lo,
+                hi,
+                hi_inclusive,
+            } => match self.authored_range(form)? {
+                Some(range) => Ok(format!(
+                    "{}<{}, {}>",
+                    surface.type_surface(policy_word_binding(*policy)),
+                    width.faber_marker(),
+                    range
+                )),
+                None => Ok(Self::ranged_float_to_faber(
+                    *policy,
+                    *width,
+                    *lo,
+                    *hi,
+                    *hi_inclusive,
+                    surface,
+                )),
+            },
             Type::RangedInt {
                 policy,
                 width,
@@ -1506,6 +1558,23 @@ impl super::FaberCodegen<'_> {
             "{} {glyph} {}",
             bound_to_string(&range.lo),
             bound_to_string(&range.hi)
+        )
+    }
+
+    /// Render rounded float bounds when no authored range spelling is available.
+    fn ranged_float_to_faber(
+        policy: radix_types::FloatPolicy,
+        width: radix_types::NumericWidth,
+        lo: u64,
+        hi: u64,
+        hi_inclusive: bool,
+        surface: &impl KeywordSurface,
+    ) -> String {
+        let range = radix_types::ranged_float_range_display(lo, hi, hi_inclusive);
+        format!(
+            "{}<{}, {range}>",
+            surface.type_surface(policy_word_binding(policy)),
+            width.faber_marker()
         )
     }
 

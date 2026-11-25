@@ -3,7 +3,7 @@
 //! These gates read the complete analyzed `TypeTable`, including unused entries, and return the
 //! first rejection as `CodegenError`. They do not inspect HIR uses or prove range bounds. Type
 //! construction and semantic analysis own valid arena references and range well-formedness;
-//! `Target::lowers_ranged_int` and `Target::lowers_ranged_list` own the admission policy.
+//! `Target::lowers_ranged_int`, `Target::lowers_ranged_float` and `Target::lowers_ranged_list` own the admission policy.
 //!
 //! Admission prevents a source emitter from silently treating a refinement as its bare integer
 //! width or plain list. `radix-module` codegen dispatch calls the gates before selecting a leaf;
@@ -66,6 +66,44 @@ pub fn reject_ranged_int_type(types: &TypeTable, target: Target) -> Result<(), C
         vec![
             DiagnosticArg::new("issue", ISSUE),
             DiagnosticArg::new("type", format!("{policy}<{width}, lo ‥ hi>")),
+            DiagnosticArg::new("target", format!("{target:?}")),
+        ],
+    ))
+}
+
+/// Reject a ranged float policy cell unless the target preserves it in Faber source.
+pub fn reject_ranged_float_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
+    if target.lowers_ranged_float() {
+        return Ok(());
+    }
+    let first = (0..types.type_count()).find_map(|index| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
+        )]
+        let ty = radix_types::TypeId(index as u32);
+        match types.get(ty) {
+            Type::RangedFloat {
+                policy,
+                width,
+                lo,
+                hi,
+                hi_inclusive,
+            } => Some((*policy, *width, *lo, *hi, *hi_inclusive)),
+            _ => None,
+        }
+    });
+    let Some((policy, width, lo, hi, hi_inclusive)) = first else {
+        return Ok(());
+    };
+    let display = radix_types::ranged_float_display(policy, width, lo, hi, hi_inclusive);
+    Err(CodegenError::not_yet(
+        format!(
+            "the ranged float policy `{display}` is not supported on the {target:?} target yet"
+        ),
+        vec![
+            DiagnosticArg::new("issue", ISSUE),
+            DiagnosticArg::new("type", display),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
     ))
@@ -142,7 +180,7 @@ pub fn reject_ranged_list_type(types: &TypeTable, target: Target) -> Result<(), 
 #[path = "ranged_list_gate_test.rs"]
 mod tests;
 
-/// Run the shared bits, ledger, ranged integer and ranged list admission checks in that order.
+/// Run the shared bits, ledger, ranged integer, ranged float and ranged list admission checks in that order.
 ///
 /// CLI emission adapters use this sequence to report a named unsupported value type before a
 /// leaf's generic type rejection. It stops at the first error; success covers only these four
@@ -151,11 +189,12 @@ mod tests;
 /// # Errors
 ///
 /// Returns the first [`CodegenError`] of [`crate::reject_bits_type`],
-/// [`crate::reject_ledger_type`], [`reject_ranged_int_type`] and
-/// [`reject_ranged_list_type`].
+/// [`crate::reject_ledger_type`], [`reject_ranged_int_type`],
+/// [`reject_ranged_float_type`] and [`reject_ranged_list_type`].
 pub fn reject_unlowered_value_types(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     crate::reject_bits_type(types, target)?;
     crate::reject_ledger_type(types, target)?;
     reject_ranged_int_type(types, target)?;
+    reject_ranged_float_type(types, target)?;
     reject_ranged_list_type(types, target)
 }

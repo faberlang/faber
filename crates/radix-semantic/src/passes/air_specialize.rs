@@ -691,6 +691,7 @@ fn contains_unresolved_type(
         | Type::RangedInt { .. }
         | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
+        | Type::RangedFloat { .. }
         | Type::TensorEdgePolicy(_)
         | Type::SizedInstans(_)
         | Type::Struct(_)
