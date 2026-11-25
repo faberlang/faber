@@ -726,6 +726,21 @@ pub(super) fn check_intrinsic_method_call(
         return Some(check_sort_by_key(checker, entry, ctx.inner, args, span));
     }
 
+    if matches!(entry.receiver, IntrinsicReceiver::Lista)
+        && matches!(entry.faber_name, "ordina" | "ordinata")
+        && let Some(inner) = ctx.inner
+    {
+        let element = checker.resolve_inferred_type(inner);
+        if element != checker.error_type && !super::sort_expr::is_sort_orderable(checker, element) {
+            checker.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                super::sort_expr::ISSUE_SORT_SOURCE_UNORDERED,
+                span,
+            );
+            return Some(checker.error_type);
+        }
+    }
+
     if matches!(entry.mir_kind, IntrinsicMirKind::ListExtend) {
         return Some(check_list_extend(checker, ctx.inner, args, span));
     }

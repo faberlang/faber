@@ -31,7 +31,7 @@ const ISSUE_SORT_REF_REQUIRES_MAP: &str = "sort_ref_requires_map";
 /// flattened.
 const ISSUE_SORT_TENSOR_UNSUPPORTED: &str = "sort_tensor_unsupported";
 /// Without a body, the ordered terms themselves must be orderable.
-const ISSUE_SORT_SOURCE_UNORDERED: &str = "sort_source_unordered";
+pub(super) const ISSUE_SORT_SOURCE_UNORDERED: &str = "sort_source_unordered";
 /// With a body, the key it returns must be orderable.
 const ISSUE_SORT_KEY_UNORDERED: &str = "sort_key_unordered";
 /// The source is not one of the admitted collections.
@@ -199,6 +199,6 @@ pub(super) fn check_sort_expr(
 /// This predicate does not consult the general `Orderable` contract, unwrap optional keys,
 /// or synthesize a comparison function. Composite and user-defined keys do not pass merely
 /// because another ordering operation can compare them.
-fn is_sort_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
+pub(super) fn is_sort_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
     checker.is_numeric(ty) || checker.is_text(ty) || checker.is_bool(ty)
 }

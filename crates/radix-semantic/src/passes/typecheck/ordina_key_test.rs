@@ -91,3 +91,38 @@ fn sort_record_key_rejects() {
         "ordina_key_not_ordered",
     );
 }
+
+#[test]
+fn nested_list_sort_and_sorted_without_key_are_refused_by_name() {
+    rejects_with_issue(
+        &compile(
+            "incipit {\n    varia lista<lista<numerus>> xss ← [[2, 1], [1]]\n    xss.ordina()\n}\n",
+        ),
+        "sort_source_unordered",
+    );
+    rejects_with_issue(
+        &compile(
+            "incipit {\n    sit lista<lista<numerus>> xss ← [[2, 1], [1]]\n    sit lista<lista<numerus>> o ← xss.ordinata()\n    nota o.longitudo()\n}\n",
+        ),
+        "sort_source_unordered",
+    );
+    rejects_with_issue(
+        &compile(&with_persona(
+            "    varia lista<Persona> m ← copy ps\n    m.ordina()",
+        )),
+        "sort_source_unordered",
+    );
+    rejects_with_issue(
+        &compile(&with_persona(
+            "    sit lista<Persona> o ← ps.ordinata()\n    nota o.longitudo()",
+        )),
+        "sort_source_unordered",
+    );
+}
+
+#[test]
+fn orderable_list_sort_and_sorted_still_accept() {
+    accepts(&compile(
+        "incipit {\n    varia lista<numerus> xs ← [3, 1, 2]\n    xs.ordina()\n    sit lista<numerus> ys ← xs.ordinata()\n    varia lista<textus> ts ← [\"b\", \"a\"]\n    ts.ordina()\n    sit lista<textus> us ← ts.ordinata()\n    nota ys.longitudo()\n    nota us.longitudo()\n}\n",
+    ));
+}
