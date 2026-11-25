@@ -2532,7 +2532,7 @@ alone also accepts the raw-bits widths `b8`, `b16`, `b32`, and `b64`:
 | `lb8`, `lb16`, `lb32`, `lb64` | `lista<b8>`, `lista<b16>`, `lista<b32>`, `lista<b64>` | none |
 | `tf32`, `tf32[2, 3]`, `ti64[N]` | `tensor<f32, _>`, `tensor<f32, [2, 3]>`, `tensor<i64, [N]>` | optional `Figura` |
 | `sf32`, `sf32[2, 3]`, `si64[N]` | `sparsa<f32, _>`, `sparsa<f32, [2, 3]>`, `sparsa<i64, [N]>` | optional `Figura` |
-| `vf32`, `vf32[4]`, `vu32[3]` | `vector<f32, size _>`, `vector<f32, 维度 4>`, `vector<u32, 维度 3>` | optional single width |
+| `vf32`, `vf32[4]`, `vu32[3]` | `vector<f32, 维度 _>`, `vector<f32, 维度 4>`, `vector<u32, 维度 3>` | optional single width |
 | `mf32[4, 4]`, `mf16[2, 2]`, `mu32[3, 3]` | `matrix<f32, [4, 4]>`, `matrix<f16, [2, 2]>`, `matrix<u32, [3, 3]>` | **required**, two dimensions |
 
 Bracket shapes: `[]` is rank-0, `[2, 3]` is a fixed shape, and no bracket infers
@@ -2971,7 +2971,7 @@ The `↦` glyph (U+21A6, "rightwards arrow from bar") is the runtime value conve
 - `"bad" ↦ numerus ⊥ 0` → Rust: `"bad".parse::<i64>().unwrap_or(0)`
 - `42 ↦ textus` → Rust: `42.to_string()`
 - `n ↦ ascii<维度 N> 经由 hex|bin|oct` — shipped; fixed-width lowercase digits, zero-padded to `N`, with overflow and negative sources rejected.
-- `n ↦ ascii<size _> 经由 hex|bin|oct` — shipped for const-foldable numerus sources; the hole is solved to the source digit count. Runtime sources leave the hole unsolved and require explicit `N`.
+- `n ↦ ascii<维度 _> 经由 hex|bin|oct` — shipped for const-foldable numerus sources; the hole is solved to the source digit count. Runtime sources leave the hole unsolved and require explicit `N`.
 
 **The `经由` clause (D11.9).** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 经由 hex`, `65 ↦ littera 经由 code`, `lista<b8>[0 ‥ 2] ↦ u16 经由 le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := '经由' IDENTIFIER`.
 
