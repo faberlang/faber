@@ -545,6 +545,51 @@ pub enum MirRuntimeRecordValue {
     },
 }
 
+/// Pre-intern the f64 tensor work types used to keep host SiLU's composed f32 result single-rounded.
+fn ensure_silu_f64_tensor_types(hir: &radix_hir::HirModule, interner: &Interner, types: &mut TypeTable) {
+    struct SiluUse<'a> {
+        interner: &'a Interner,
+        found: bool,
+    }
+
+    impl HirVisitor for SiluUse<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::MethodCall(_, method, _, args, _) = &expr.kind
+                && args.is_empty()
+                && self.interner.resolve(*method) == "silu"
+            {
+                self.found = true;
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut visitor = SiluUse { interner, found: false };
+    visitor.visit_program(hir);
+    if !visitor.found {
+        return;
+    }
+    let shapes = types
+        .types()
+        .iter()
+        .filter_map(|ty| match ty {
+            Type::Tensor(element, shape)
+                if matches!(types.get(*element), Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)) =>
+            {
+                Some(*shape)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if shapes.is_empty() {
+        return;
+    }
+    let double = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    for shape in shapes {
+        types.intern(Type::Tensor(double, shape));
+    }
+}
+
 /// Lower a coherent, semantically analyzed module into validated MIR.
 ///
 /// All HIR IDs and side tables must come from the same analysis. Missing required types are errors,
@@ -581,6 +626,7 @@ pub fn lower_analyzed_unit(
     types.ordering_contract = unit.types.ordering_contract;
     bounded_byte_instantiation::ensure_byte_index_type(&mut types);
     scan::ensure_scan_types(unit.hir, &mut types);
+    ensure_silu_f64_tensor_types(unit.hir, unit.interner, &mut types);
     ensure_map_iteration_array_types(&mut types);
     ensure_itera_coordinate_array_types(unit.hir, &mut types);
     ensure_enum_iteration_array_types(unit.hir, &mut types);

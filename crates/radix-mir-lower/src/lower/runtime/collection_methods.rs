@@ -476,27 +476,88 @@ impl FunctionBuilder<'_> {
     /// Compose `x / (1 + exp(-x))` from existing tensor/unary intrinsics, evaluating `x` once.
     pub(super) fn lower_tensor_silu(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         let tensor_ty = self.expr_ty(expr)?;
-        let x = self.lower_expr_value(receiver)?;
+        let work_ty = self.tensor_silu_work_type(tensor_ty);
+        let input = self.lower_expr_value(receiver)?;
+        let x = if work_ty == tensor_ty {
+            input
+        } else {
+            self.tensor_silu_convert(input, tensor_ty, work_ty, expr.span)
+        };
         let negated = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::TensorNeg),
             vec![x.clone()],
-            tensor_ty,
+            work_ty,
             expr.span,
         );
-        let exponent =
-            self.assign_temp(MirValueKind::Unary { op: MirUnOp::Exp, operand: negated }, tensor_ty, expr.span);
+        let exponent = self.assign_temp(MirValueKind::Unary { op: MirUnOp::Exp, operand: negated }, work_ty, expr.span);
         let denominator = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::TensorAdd),
             vec![exponent, MirOperand::Constant(MirConstant::Float(1.0))],
-            tensor_ty,
+            work_ty,
             expr.span,
         );
-        Some(self.runtime_call_value(
+        let result = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::TensorDiv),
             vec![x, denominator],
-            tensor_ty,
+            work_ty,
             expr.span,
-        ))
+        );
+        Some(if work_ty == tensor_ty {
+            result
+        } else {
+            self.tensor_silu_convert(result, work_ty, tensor_ty, expr.span)
+        })
+    }
+
+    /// Keep the composed host activation in binary64 until its declared tensor result is stored.
+    /// Kernel/device bodies retain their per-operation element-width rounding contract.
+    fn tensor_silu_work_type(&self, tensor_ty: MirType) -> MirType {
+        if self.shader_stage.is_some() || self.device_role.is_some() {
+            return tensor_ty;
+        }
+        let Type::Tensor(element, shape) = self.types.get(tensor_ty.semantic_id()) else {
+            return tensor_ty;
+        };
+        if !matches!(
+            self.types.get(*element),
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+        ) {
+            return tensor_ty;
+        }
+        let Some(double) = self
+            .types
+            .find_equal(&Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64))
+        else {
+            return tensor_ty;
+        };
+        self.types
+            .find_equal(&Type::Tensor(double, *shape))
+            .map_or(tensor_ty, MirType::semantic)
+    }
+
+    /// Convert one SiLU operand between its declared tensor type and the host work type.
+    fn tensor_silu_convert(
+        &mut self,
+        value: MirOperand,
+        source_ty: MirType,
+        target_ty: MirType,
+        span: Span,
+    ) -> MirOperand {
+        self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty,
+                target_ty,
+                params: Vec::new(),
+                recovery: None,
+                recovery_block: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![value],
+            target_ty,
+            span,
+        )
     }
 
     /// Compose the logistic activation from `tanh`, evaluating `x` once.
@@ -587,3 +648,7 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 }
+
+#[cfg(test)]
+#[path = "collection_methods_test.rs"]
+mod collection_methods_test;

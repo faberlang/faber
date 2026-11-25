@@ -1842,6 +1842,21 @@ functio muta(tf32[2] input) → tf32[2] {
 }
 
 #[test]
+fn host_tensor_silu_keeps_f32_composition_wide_until_result_conversion() {
+    let dump = dump_source(
+        r"
+functio silu(tf32[4] input) → tf32[4] {
+    redde input.silu()
+}
+",
+    );
+    assert_eq!(dump.matches("runtime convert runtime ty#").count(), 2, "{dump}");
+    assert!(dump.contains("runtime collection tensor_neg"), "{dump}");
+    assert!(dump.contains("runtime collection tensor_add"), "{dump}");
+    assert!(dump.contains("runtime collection tensor_div"), "{dump}");
+}
+
+#[test]
 fn lowers_tensor_silu_to_gi3_composed_elementwise_ops() {
     let source = r"
 @ nucleum
@@ -1862,6 +1877,10 @@ functio silu(tf32[4] input) → tf32[4] {
         "missing denominator add: {dump}"
     );
     assert!(dump.contains("runtime collection tensor_div"), "missing SiLU division: {dump}");
+    assert!(
+        !dump.contains("runtime convert runtime ty#"),
+        "kernel SiLU must retain per-operation f32 width: {dump}"
+    );
     assert!(!dump.contains("method call before runtime/provider MIR lowering"), "{dump}");
     assert!(!dump.contains("tensor_silu"), "SiLU must not grow a dedicated MIR op: {dump}");
 }
