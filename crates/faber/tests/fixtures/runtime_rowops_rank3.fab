@@ -27,9 +27,9 @@ fn exercise(int batch, int rows, int cols) → void {
     # The row term varies with the column, so rows are different shapes, not
     # shifts of one another: softmax is shift invariant, so a linear ramp would
     # print identical rows.
-    for range 0 ‥ B let b {
-        for range 0 ‥ R let i {
-            for range 0 ‥ C let j {
+    for exclusive B let b {
+        for exclusive R let i {
+            for exclusive C let j {
                 x[[b, i, j]] ← ((j * j + i * j * 3 + b * j * 5) % 13 ↦ f32) / 13.0 - 0.5
             }
         }
@@ -42,9 +42,9 @@ fn exercise(int batch, int rows, int cols) → void {
     print rows
     print cols
 
-    for range 0 ‥ B let b {
-        for range 0 ‥ R let i {
-            for range 0 ‥ C let j {
+    for exclusive B let b {
+        for exclusive R let i {
+            for exclusive C let j {
                 print p[[b, i, j]]
             }
         }
@@ -57,9 +57,9 @@ fn exercise(int batch, int rows, int cols) → void {
     print rows
     print cols
 
-    for range 0 ‥ B let b {
-        for range 0 ‥ R let i {
-            for range 0 ‥ C let j {
+    for exclusive B let b {
+        for exclusive R let i {
+            for exclusive C let j {
                 print o[[b, i, j]]
             }
         }
