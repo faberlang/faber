@@ -160,10 +160,15 @@ incipit { tacet }
 //
 // The runner-side execution of the identical intrinsic is pinned by
 // `tensor_scatter_add_accumulates_repeated_ids_and_fails_closed_on_bad_id`
-// (`crates/radix-mir-interpreter/src/lib_test.rs:4464`), which runs the same
+// (`crates/radix-mir-interpreter/src/lib_test.rs`), which runs the same
 // two-operand call on the interpreter: repeated ids sum in source order into
 // their destination rows, untouched slots stay zero, and an out-of-range id
-// fails closed. That interpreter (`Runner`) is `pub(crate)` to
+// fails closed with the host gather's wording ("tensor gather id 9 is out of
+// range for table rows 4"), the text the JIT clif bridge's row gather also
+// reports. The primal source expectation is
+// `corpus/behavior/ad-gather/gather-out-of-range-run-time-id-stops-the-program/main.fab`;
+// its interpreter receipt is `tensor_gather_out_of_range_reports_host_gather_text`.
+// That interpreter (`Runner`) is `pub(crate)` to
 // `radix-mir-interpreter` (`src/lib.rs:613`), so the runner itself is not reachable
 // from this crate; the chain is asserted structurally here and the runner case
 // cited for the semantics.

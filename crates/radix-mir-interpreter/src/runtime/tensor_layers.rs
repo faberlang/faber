@@ -708,6 +708,10 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     /// cells; updates are rank two with one row per ID. Destination rows come from the result type;
     /// repeated IDs add in input order and untouched rows remain zero. Arithmetic width and initial
     /// zero follow update backing kind, not the declared result element type.
+    ///
+    /// ScatterAdd has no source spelling: the compiler produces it only as the Gather VJP, so its
+    /// destination rows are the gathered table's rows and an out-of-range id reports the host
+    /// gather's error text (`tensor gather id N is out of range for table rows V`).
     pub(super) fn tensor_scatter_add(
         &mut self,
         args: &[MirOperand],
@@ -757,7 +761,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 return Err(RunnerError::internal(
                     span,
                     format!(
-                        "tensor scatter-add id {id} is out of range for destination rows {destination_rows}"
+                        "tensor gather id {id} is out of range for table rows {destination_rows}"
                     ),
                 ));
             }
@@ -765,7 +769,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 RunnerError::internal(
                     span,
                     format!(
-                        "tensor scatter-add id {id} is out of range for destination rows {destination_rows}"
+                        "tensor gather id {id} is out of range for table rows {destination_rows}"
                     ),
                 )
             })?);

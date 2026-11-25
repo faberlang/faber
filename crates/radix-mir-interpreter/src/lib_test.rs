@@ -1670,6 +1670,123 @@ fn tensor_gather_rejects_a_table_above_rank_two() {
         .expect_err("a rank-3 gather table must fail closed");
 }
 
+#[test]
+fn tensor_gather_out_of_range_reports_host_gather_text() {
+    let table = tensor_value(vec![Value::Float(1.0); 8], vec![4, 2]);
+    let ids = tensor_value(vec![Value::Int(2), Value::Int(9), Value::Int(0)], vec![3]);
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorGather),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(1)),
+        ],
+        return_ty: MirType::semantic(TypeId(0)),
+    };
+    let error = evaluate_collection_call(&call, vec![(MirValueId(0), table), (MirValueId(1), ids)])
+        .expect_err("an out-of-range gather id must fail closed");
+    assert_eq!(
+        error.arg("detail").as_deref(),
+        Some("tensor gather id 9 is out of range for table rows 4")
+    );
+}
+
+/// ScatterAdd is the Gather VJP, so its destination rows are the gathered
+/// table's rows: repeated ids accumulate in source order, untouched rows stay
+/// zero, and an out-of-range id fails closed with the host gather's error text
+/// against the table rows the result type carries.
+#[test]
+fn tensor_scatter_add_accumulates_repeated_ids_and_fails_closed_on_bad_id() {
+    use crate::dense::DenseStorage;
+    use crate::host::BufferHost;
+    use crate::value::TensorValue;
+    use radix_lexer::Interner;
+    use radix_mir::MirValidationContext;
+    use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+
+    // Updates carry an f32 backing kind, as the MIR path materializes them, so
+    // the initial zero and the untouched rows follow that kind.
+    let updates = || {
+        Value::Tensor(Rc::new(RefCell::new(
+            TensorValue::try_contiguous_typed(DenseStorage::F32(vec![1.0; 6]), vec![3, 2])
+                .expect("a [3, 2] f32 updates tensor"),
+        )))
+    };
+
+    let mut types = TypeTable::new();
+    let element = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    let dims: Vec<_> = [4, 2]
+        .iter()
+        .map(|dim| types.intern_index(IndexExpr::Literal(*dim)))
+        .collect();
+    let shape = types.intern_index(IndexExpr::Tuple(dims));
+    let gradient_ty = MirType::semantic(types.tensor_with_shape(element, shape));
+
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorScatterAdd),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(1)),
+        ],
+        return_ty: gradient_ty,
+    };
+    let run = |ids: Value, updates: Value, types: &TypeTable| {
+        let mut host = BufferHost::default();
+        let interner = Interner::new();
+        let context = MirValidationContext::new(types);
+        let mut program = MirProgram::new();
+        program.functions.push(make_function());
+        let mut runner = Runner::new(&program, &context, types, &interner, &mut host);
+        let fn0 = program.functions.first().unwrap();
+        runner.push_frame(fn0.id, MirBlockId(0));
+        runner
+            .frames
+            .last_mut()
+            .unwrap()
+            .values
+            .insert(MirValueId(0), ids);
+        runner
+            .frames
+            .last_mut()
+            .unwrap()
+            .values
+            .insert(MirValueId(1), updates);
+        runner.eval_runtime_call(&call, Span::default())
+    };
+
+    // ids [2, 0, 2] into the [4, 2] table gradient with 1.0 update rows:
+    // row 2 accumulates twice, row 0 once, untouched rows 1 and 3 stay zero.
+    let ids = tensor_value(vec![Value::Int(2), Value::Int(0), Value::Int(2)], vec![3]);
+    let accumulated = run(ids, updates(), &types).expect("repeated ids accumulate");
+    let Value::Tensor(accumulated) = accumulated else {
+        panic!("scatter-add must produce a tensor, got {accumulated:?}");
+    };
+    assert_eq!(accumulated.borrow().shape, vec![4, 2]);
+    assert_eq!(
+        accumulated.borrow().logical_values(),
+        Some(vec![
+            Value::Float(1.0),
+            Value::Float(1.0),
+            Value::Float(0.0),
+            Value::Float(0.0),
+            Value::Float(2.0),
+            Value::Float(2.0),
+            Value::Float(0.0),
+            Value::Float(0.0),
+        ])
+    );
+
+    // An id at or past the table rows fails closed with the host gather's text.
+    let ids = tensor_value(vec![Value::Int(2), Value::Int(9), Value::Int(0)], vec![3]);
+    let error =
+        run(ids, updates(), &types).expect_err("an out-of-range scatter-add id must fail closed");
+    // The wording travels as the constructor's structured `detail` fact, so the
+    // assertion pins the identity fact, not the rendered message field.
+    assert_eq!(
+        error.arg("detail").as_deref(),
+        Some("tensor gather id 9 is out of range for table rows 4")
+    );
+}
+
 // ---------------------------------------------------------------------------
 // `est <type>` variant-tag dispatch (S5-U3): positive/negative type checks
 // ---------------------------------------------------------------------------
