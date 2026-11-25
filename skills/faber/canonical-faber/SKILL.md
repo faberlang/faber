@@ -508,6 +508,11 @@ Aligned collections are no longer keep-class: the lockstep walk
 parallel-list comparisons once marked with a `legacy-L2` comment.
 Flag a hand-indexed zip over two lists whose lengths are equal by contract.
 
+A record or class field walk names the field with one `at` binding:
+`for from obj at [name] let value` (`corpus/reference/keyword/itera/campi-record.fab`).
+Its steps are unrolled per immediate instance field at compile time. No field order is
+promised, so a review flags code that assumes one; sum, count, or match on the name instead.
+
 The cleanup finished when no *convert-class* sites remained, not when no
 `.length()` hits remained. Report a range-plus-`get` walk only when the index re-indexes that one
 same collection.
