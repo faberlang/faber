@@ -15,7 +15,7 @@ check_only = true
 
 +++ faber
 
-# R1: both sides have the same shape; a static shape mismatch is a compile error. Extents known only at run time are a recoverable runtime error value instead.
+# R1: both sides have the same shape; a static shape mismatch is a compile error. Extents known only at run time trap at run time instead.
 
 fn fill(mut tf32[2, 3] target, tf32[3, 2] source) → void {
     target ⇇ source

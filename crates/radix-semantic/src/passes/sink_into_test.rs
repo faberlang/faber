@@ -184,6 +184,9 @@ main {}"#,
     );
 }
 
+// `list<T>` is neither `Sink<T>` nor writable tensor storage, so `⇇` rejects
+// the `(value, target)` pair with `into_pair_undefined` (per #2073 / #2030 / #2343)
+// rather than `sink_into_item_type_mismatch`.
 #[test]
 fn rule8_a_list_receiver_rejects_a_wider_item() {
     assert_rejects(
