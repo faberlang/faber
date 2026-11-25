@@ -261,7 +261,7 @@ fn tensor_shape_preflight_preserves_the_closed_carrier_gate() {
                     .iter()
                     .filter(|error| error.issue() == Some("itera_lockstep_source_requires_lista"))
                     .count(),
-                2
+                if extent == 4 { 0 } else { 2 }
             );
             assert_eq!(
                 checker

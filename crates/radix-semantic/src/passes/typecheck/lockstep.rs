@@ -4,23 +4,24 @@
 //! `expr.rs` dispatches here with the mutable source expressions and body.
 //! Definition IDs, types, and symbols must belong to the checker's current HIR,
 //! arena, and interner. Sources are checked before the binder scope is installed.
-//! Tensor sources receive an evidence-only equal-shape preflight; they still
-//! retain the carrier refusal until storage and lowering obligations are met.
+//! Tensor sources are admitted only when every source is a tensor, the shape
+//! preflight proves equal rank and every extent, and storage independence is
+//! proved separately; equal shape is never a storage-identity certificate.
 //!
 //! Admission requires one binder per source, at most one shared coordinate, and
-//! list carriers after access-marker peeling. Lockstep lists are admitted only
+//! either all list carriers (after access-marker peeling) or all proved-equal,
+//! storage-independent tensor carriers. Lockstep lists are admitted only
 //! when exact lengths agree, a dominating flow fact equates immutable source
 //! lengths, the sources are one immutable binding, or adjacent half-open
 //! windows partition a common immutable list as `[0 ‥ n - 1]` and `[1 ‥ n]`.
 //! Exact evidence comes from expression-only array literals and immutable paths
 //! with a recorded initializer length; bounded capacity is only an upper bound.
-//! Tensor shapes receive a separate evidence-only equal-shape preflight, but
-//! tensors still receive the list-carrier refusal.
 //!
 //! Diagnostics accumulate while source and body checking continue, and the
 //! expression returns `vacuum` even on error. Scope and coordinate range facts
 //! are removed on normal return; source/body typing, inference changes, and
-//! diagnostics remain. `lockstep_shape.rs` owns the tensor evidence comparison;
+//! diagnostics remain. `lockstep_shape.rs` owns the tensor evidence comparison
+//! and `lockstep_independence.rs` owns storage separation and body accesses;
 //! `loop_shape.rs` protects named iterated collections in the body. Neither
 //! successful type recovery nor equal tensor shapes authorize emission of a
 //! program with errors.
@@ -87,6 +88,7 @@ pub(super) fn check_lockstep_expr(
     let mut element_tys = Vec::with_capacity(bindings.len());
     let mut lengths = Vec::with_capacity(sources.len());
     let mut tensor_shapes = Vec::new();
+    let mut all_tensor_sources = true;
     let mut all_length_sources = true;
     // Source expressions see only the surrounding scope, never the binders
     // introduced by this head. Keep all element types, including error sentinels,
@@ -99,23 +101,19 @@ pub(super) fn check_lockstep_expr(
             .1;
         let source_kind = checker.types.get(dispatch_ty).clone();
         let (element, length) = match source_kind {
-            Type::Array(inner) => (inner, source_length(checker, source)),
+            Type::Array(inner) => {
+                all_tensor_sources = false;
+                (inner, source_length(checker, source))
+            }
             Type::BoundedArray { element, .. } | Type::RangedArray { element, .. } => {
+                all_tensor_sources = false;
                 (element, source_length(checker, source))
             }
-            Type::Tensor(_, shape) => {
+            Type::Tensor(elem, shape) => {
                 tensor_shapes.push((shape, source.span));
-                // Shape evidence alone cannot admit tensor walks. Keep the
-                // carrier refusal until storage independence and tensor
-                // lockstep lowering are available together. Concrete tensor
-                // extents also contribute an element-count witness to the
-                // independent equal-length check below.
-                checker.error_issue(
-                    SemanticErrorKind::TypeMismatch,
-                    ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST,
-                    source.span,
-                );
-                (checker.error_type, tensor_static_length(checker, shape))
+                // Concrete tensor extents also contribute an element-count
+                // witness to the independent equal-length check below.
+                (elem, tensor_static_length(checker, shape))
             }
             // A record or genus subject is walked with one `apud` name, never
             // joined; refuse the comma/`et` head by name instead of asking for
@@ -126,6 +124,7 @@ pub(super) fn check_lockstep_expr(
                 (checker.error_type, None)
             }
             Type::Map(..) | Type::Ledger(..) | Type::Set(_) => {
+                all_tensor_sources = false;
                 all_length_sources = false;
                 checker.error_issue(
                     SemanticErrorKind::TypeMismatch,
@@ -135,10 +134,12 @@ pub(super) fn check_lockstep_expr(
                 (checker.error_type, None)
             }
             Type::Error => {
+                all_tensor_sources = false;
                 all_length_sources = false;
                 (checker.error_type, None)
             }
             _ => {
+                all_tensor_sources = false;
                 // Preserve the ordinary not-iterable/cursor diagnostic for
                 // sources with no iteration surface. Other iterable carriers
                 // receive the lockstep-specific list requirement.
@@ -158,14 +159,38 @@ pub(super) fn check_lockstep_expr(
         lengths.push(length);
     }
 
-    // Non-tensor sources have their own carrier diagnostics; only tensor terms
-    // participate in shape comparison, even when the head mixes carrier kinds.
+    // Only tensor terms participate in shape comparison, even when the head
+    // mixes carrier kinds. Equal shapes are necessary evidence; independence
+    // below is the separate storage proof, so equal shape never certifies
+    // distinct storage. Mixed carrier heads or unproved tensor shapes keep
+    // the list-carrier refusal.
+    let shape_errors_before = checker.errors.len();
     super::lockstep_shape::check_tensor_shapes(checker, &tensor_shapes);
+    let tensor_shapes_proven = all_tensor_sources
+        && !tensor_shapes.is_empty()
+        && tensor_shapes.len() == sources.len()
+        && checker.errors.len() == shape_errors_before;
+    if tensor_shapes_proven {
+        super::lockstep_independence::prove_tensor_independence(
+            checker,
+            sources,
+            coordinates,
+            body,
+        );
+    } else {
+        for (_, span) in &tensor_shapes {
+            checker.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST,
+                *span,
+            );
+        }
+    }
 
     // Equality is a checker admission law, not a runtime truncation/zip guard.
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
-    if all_length_sources && sources.len() > 1 {
+    if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
         let expected_length = lengths.iter().flatten().copied().next();
         if let Some(expected) = expected_length
             && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)

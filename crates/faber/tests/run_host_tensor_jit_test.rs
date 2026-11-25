@@ -380,3 +380,35 @@ fn explicit_numeric_tensor_conversions_widen_convert_float_int_and_trap_on_narro
         String::from_utf8_lossy(&fail.stderr)
     );
 }
+
+#[test]
+fn lockstep_equal_shape_independent_tensors_run_on_clif_jit() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("lockstep-tensors.fab");
+    fs::write(
+        &path,
+        r#"main {
+    let tensor<int, [3]> xs ← [10, 20, 30] ↦ tensor<int, [3]>
+    let tensor<int, [3]> ys ← [1, 2, 3] ↦ tensor<int, [3]>
+    mut int total ← 0
+    for from xs and ys at [i] let x and y {
+        total ← total + i * 100 + x + y
+    }
+    print total
+}
+"#,
+    )
+    .expect("write lockstep-tensors");
+    let output = faber()
+        .args(["run", "--target", "clif-jit", "--device", "cpu"])
+        .arg(&path)
+        .output()
+        .expect("run lockstep-tensors");
+    assert!(
+        output.status.success(),
+        "clif-jit failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // (0*100 + 10 + 1) + (1*100 + 20 + 2) + (2*100 + 30 + 3) = 11 + 122 + 233 = 366
+    assert_eq!(output.stdout, b"366\n");
+}

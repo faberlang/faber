@@ -848,10 +848,16 @@ impl FunctionBuilder<'_> {
                 Type::Ref(_, inner) => *inner,
                 _ => source_ty,
             };
-            let element = match self.types.get(semantic) {
+            let (element, needs_flatten) = match self.types.get(semantic) {
                 Type::Array(inner)
                 | Type::BoundedArray { element: inner, .. }
-                | Type::RangedArray { element: inner, .. } => *inner,
+                | Type::RangedArray { element: inner, .. } => (*inner, false),
+                Type::Tensor(inner, shape) => {
+                    let rank = i64s_from_literal_index(*shape, self.types)
+                        .map(|dims| dims.len())
+                        .or_else(|| self.tensor_shape_rank(*shape));
+                    (*inner, rank != Some(1))
+                }
                 _ => {
                     self.errors.push(MirError::not_yet(
                         source.span,
@@ -861,7 +867,25 @@ impl FunctionBuilder<'_> {
                 }
             };
             let collection = self.lower_expr_value(source)?;
-            let collection_ty = MirType::semantic(semantic);
+            let (collection, collection_ty) = if needs_flatten {
+                let Some(flat_ty) = self.types.find_array(element) else {
+                    self.errors.push(MirError::not_yet(
+                        source.span,
+                        "itera lockstep tensor flatten requires interned list element type",
+                    ));
+                    return None;
+                };
+                let flat_ty = MirType::semantic(flat_ty);
+                let flat = self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorFlatten),
+                    vec![collection],
+                    flat_ty,
+                    source.span,
+                );
+                (flat, flat_ty)
+            } else {
+                (collection, MirType::semantic(semantic))
+            };
             let place = self.materialize_operand_place(collection, collection_ty, source.span);
             collections.push((place, MirType::semantic(element)));
         }

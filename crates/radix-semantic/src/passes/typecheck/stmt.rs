@@ -69,6 +69,23 @@ fn is_untyped_int_literal_expr(expr: &HirExpression) -> bool {
     }
 }
 
+/// Unwrap transparent wrappers (`NonNull`, `Deref`, `Ref`, entry-less `Verte`) to find the
+/// binding an initializer aliases for lockstep storage-independence tracking.
+fn lockstep_alias_source(expr: &HirExpression) -> Option<DefId> {
+    match &expr.kind {
+        HirExpressionKind::Path(def) => Some(*def),
+        HirExpressionKind::NonNull(inner, _)
+        | HirExpressionKind::Deref(inner)
+        | HirExpressionKind::Ref(_, inner)
+        | HirExpressionKind::Verte {
+            source: inner,
+            entries: None,
+            ..
+        } => lockstep_alias_source(inner),
+        _ => None,
+    }
+}
+
 impl TypeChecker<'_> {
     /// Validate a `redde` statement against the current normal return contract.
     ///
@@ -214,6 +231,16 @@ impl TypeChecker<'_> {
     ///
     /// Panics if a type ID inspected while checking belongs outside this checker's type table.
     pub fn check_local(&mut self, local: &mut HirLocal) {
+        if let Some(init) = &local.init
+            && let Some(source) = lockstep_alias_source(init)
+        {
+            if local.mutable {
+                self.lockstep_alias_unknown.insert(local.def_id);
+            } else {
+                self.lockstep_path_aliases.insert(local.def_id, source);
+            }
+        }
+
         // Preserve namespace identity across a direct local alias. Namespace
         // paths intentionally type as `ignotum`, which would otherwise let an
         // alias reach the dynamic-call hatch after its source name is gone.

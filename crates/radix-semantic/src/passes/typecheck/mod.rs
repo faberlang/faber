@@ -238,6 +238,8 @@ pub mod json_genus;
 pub mod littera_conversion;
 /// Binder, source-family, and static-length checks for lockstep iteration.
 pub mod lockstep;
+/// Storage separation and own-coordinate access proof for tensor lockstep sources.
+mod lockstep_independence;
 /// Evidence-only shape comparison for tensor lockstep heads, without solving new equalities.
 mod lockstep_shape;
 #[cfg(test)]
@@ -889,6 +891,12 @@ pub(crate) struct TypeChecker<'a> {
     /// shape-hole inference. Only immutable bindings' entries are read: a mutable
     /// binding's entry is its initializer count, not its live length.
     pub static_collection_lengths: FxHashMap<DefId, u64>,
+    /// Immutable local bindings initialized directly from a path, used to
+    /// resolve lockstep tensor source storage through an alias chain.
+    lockstep_path_aliases: FxHashMap<DefId, DefId>,
+    /// Local bindings whose storage identity is not stable through a path
+    /// initializer (a mutable alias can be rebound), so lockstep refuses them.
+    lockstep_alias_unknown: FxHashSet<DefId>,
 
     /// Loop coordinate binders (`apud [i, j]`) of a tensor iteration, mapped
     /// to the extent of the axis each one walks. A binder is in range of any
@@ -1271,6 +1279,8 @@ impl<'a> TypeChecker<'a> {
             kernel_slice_bindings: FxHashSet::default(),
             allow_kernel_slice_receiver: false,
             static_collection_lengths: FxHashMap::default(),
+            lockstep_path_aliases: FxHashMap::default(),
+            lockstep_alias_unknown: FxHashSet::default(),
             coordinate_binder_extents: FxHashMap::default(),
             errored_exprs: FxHashSet::default(),
             error_type,

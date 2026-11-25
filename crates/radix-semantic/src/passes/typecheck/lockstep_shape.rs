@@ -9,9 +9,9 @@
 //! Pairwise comparison returns a reason; `check_tensor_shapes` appends one type
 //! diagnostic at each later source whose shape cannot be proved equal to the
 //! first. Failure does not roll back canonicalization or stop later comparisons.
-//! No HIR is rewritten and no I/O occurs. Success is only shape evidence, not
-//! admission: `lockstep.rs` still refuses tensor carriers, and storage
-//! independence and executable lowering remain separate obligations.
+//! No HIR is rewritten and no I/O occurs. Success is only shape evidence; the
+//! caller also requires storage independence before admitting a tensor carrier,
+//! and executable lowering remains a separate obligation.
 
 use super::{IndexExpr, IndexId, SemanticErrorKind, TypeChecker};
 use radix_lexer::Span;

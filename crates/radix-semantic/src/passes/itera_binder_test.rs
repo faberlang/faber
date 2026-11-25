@@ -256,6 +256,140 @@ functio tensors(tensor<numerus, [2]> xs, tensor<numerus, [3]> ys) → vacuum {
 }
 
 #[test]
+fn lockstep_equal_shape_independent_tensors_are_admitted() {
+    for source in [
+        r#"
+functio tensors(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+        r#"
+functio coordinated(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
+    itera ex xs et ys apud [i] sit x et y { nota i, x, y }
+}
+"#,
+        r#"
+functio generic<magnitudo N>(tensor<numerus, [N]> xs, tensor<numerus, [N]> ys) → vacuum {
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+    ] {
+        let _ = test_support::analyze_ok_la(source);
+    }
+}
+
+#[test]
+fn lockstep_mixing_a_tensor_with_a_list_keeps_the_carrier_refusal() {
+    let diagnostics = test_support::analyze_and_get_diagnostics_la(
+        r#"
+functio mixed(tensor<numerus, [2]> xs, lista<numerus> ys) → vacuum {
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("itera_lockstep_source_requires_lista")
+        }),
+        "a head must not mix tensor and list carriers: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn lockstep_admitted_tensor_binders_keep_their_element_type() {
+    let diagnostics = test_support::analyze_and_get_diagnostics_la(
+        r#"
+functio typed(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
+    itera ex xs et ys apud [i] sit x et y {
+        sit textus s ← x
+        nota s
+    }
+}
+"#,
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == crate::SemanticErrorKind::TypeMismatch),
+        "expected a type mismatch assigning a numerus tensor binder to textus: {diagnostics:?}"
+    );
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.issue() == Some("itera_lockstep_source_requires_lista")),
+        "admitted tensor walk must not emit the list-carrier refusal: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn lockstep_tensor_sources_need_independent_storage_not_equal_shape() {
+    let diagnostics = test_support::analyze_and_get_diagnostics_la(
+        r#"
+functio same_binding(tensor<numerus, [2]> xs) → vacuum {
+    itera ex xs et xs sit x et y { nota x, y }
+}
+"#,
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("filum_independence_unproven")
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "reason" && arg.value == "source_alias")
+        }),
+        "equal shape on one binding is not independence: {diagnostics:?}"
+    );
+    let diagnostics = test_support::analyze_and_get_diagnostics_la(
+        r#"
+functio local_alias(tensor<numerus, [2]> xs) → vacuum {
+    sit tensor<numerus, [2]> ys ← xs
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("filum_independence_unproven")
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "reason" && arg.value == "source_alias")
+        }),
+        "a local alias shares the source storage: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn lockstep_tensor_body_keeps_neighbour_reads_refused() {
+    let diagnostics = test_support::analyze_and_get_diagnostics_la(
+        r#"
+functio neighbour(in tensor<numerus, [4]> xs, tensor<numerus, [4]> ys) → vacuum {
+    itera ex xs et ys apud [i] sit x et y {
+        xs[i] ← x
+        sit numerus n ← xs[i - 1] + y
+        nota n
+    }
+}
+"#,
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("filum_independence_unproven")
+                && diagnostic
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "reason" && arg.value == "written_storage_neighbor_read")
+        }),
+        "a neighbour read of written source storage is refused: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn lockstep_unknown_lengths_need_proof_and_immutable_identity_is_proof() {
     assert_issue_kind(
         r#"
