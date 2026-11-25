@@ -108,6 +108,9 @@ mod host_execution_project_test;
 /// - `7 → 8` added the ordered `MirIntrinsic::Scan` payload to the
 ///   serialized MIR program; a version-7 decoder cannot interpret that enum
 ///   variant, so the bump makes the break explicit.
+/// - `12 → 13` added `MirVectorOp::Math` to the serialized MIR program; a
+///   version-12 decoder cannot interpret that enum variant, so the bump
+///   makes the break explicit.
 ///
 /// An image with any other version fails closed with
 /// [`UnsupportedVersion`](crate::error::FmirImageError::VersionMismatch).
@@ -116,7 +119,8 @@ mod host_execution_project_test;
 // Version 10 records mandatory compilation-mode identity in the toolchain.
 // Version 11 preserves complete compiled device-function provenance.
 // Version 12 carries the word-origin division/remainder operation tags.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 12;
+// Version 13 adds the MirVectorOp::Math lane-lifted math variant.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 13;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

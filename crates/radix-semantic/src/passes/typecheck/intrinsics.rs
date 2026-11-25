@@ -1050,7 +1050,12 @@ fn tensor_numeric_element_allowed(
 ) -> bool {
     let requires_numeric = matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Sparsa)
         || (matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
-            && crate::numeric_width::tensor_method_requires_numeric_element(entry.faber_name));
+            && crate::numeric_width::tensor_method_requires_numeric_element(entry.faber_name))
+        || (matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Vector)
+            && matches!(
+                entry.mir_kind,
+                radix_intrinsics::IntrinsicMirKind::RegisterMath(_)
+            ));
     if !requires_numeric {
         return true;
     }
@@ -1064,9 +1069,10 @@ fn tensor_numeric_element_allowed(
     false
 }
 
-/// Enforce float elements for catalog tensor operations marked float-only.
+/// Enforce float elements for catalog operations marked float-only.
 ///
-/// Other rows pass unchanged. A missing or non-float element emits the dedicated
+/// Covers tensor math rows and the lane-lifted vector math rows. Other rows
+/// pass unchanged. A missing or non-float element emits the dedicated
 /// tensor math issue and returns `false`, without introducing a conversion.
 fn tensor_float_element_allowed(
     checker: &mut TypeChecker<'_>,
@@ -1074,12 +1080,15 @@ fn tensor_float_element_allowed(
     inner: Option<TypeId>,
     span: radix_lexer::Span,
 ) -> bool {
-    let float_only = matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
-        && matches!(
-            entry.mir_kind,
-            IntrinsicMirKind::Collection(radix_types::MirCollectionOp::TensorMath(function))
-                if function.float_only()
-        );
+    let float_only = matches!(
+        entry.receiver,
+        radix_intrinsics::IntrinsicReceiver::Tensor | radix_intrinsics::IntrinsicReceiver::Vector
+    ) && matches!(
+        entry.mir_kind,
+        IntrinsicMirKind::Collection(radix_types::MirCollectionOp::TensorMath(function))
+            | IntrinsicMirKind::RegisterMath(function)
+            if function.float_only()
+    );
     if !float_only {
         return true;
     }

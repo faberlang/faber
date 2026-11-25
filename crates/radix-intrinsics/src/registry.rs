@@ -237,6 +237,10 @@ pub enum IntrinsicMirKind {
     /// The catalog retains both in-place and copy-result rows; current semantic checking
     /// accepts the in-place form and rejects keyed copy-sort as `sorted_key_retired`.
     HigherOrderSortBy,
+    /// A per-lane scalar math function lifted over vector lanes by MIR expansion.
+    /// The row carries the function itself; float-only classification follows
+    /// [`MirMathFunction::float_only`], so absolute value admits integer lanes.
+    RegisterMath(MirMathFunction),
     /// Seeded serial prefix scan, expanded by MIR lowering into collection operations.
     HigherOrderCumulata,
     /// No direct MIR operation recorded in this row.
@@ -437,6 +441,16 @@ macro_rules! intrinsic {
             $params,
             $ret,
             IntrinsicMirKind::Collection(MirCollectionOp::TensorMath(MirMathFunction::$function))
+        )
+    };
+    ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, register_math $function:ident) => {
+        intrinsic_row!(
+            $receiver,
+            $name,
+            $args,
+            $params,
+            $ret,
+            IntrinsicMirKind::RegisterMath(MirMathFunction::$function)
         )
     };
     ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, atomic $op:ident) => {
@@ -1565,6 +1579,27 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         CodegenOnly
     ),
     intrinsic!(Vector, "crea", 0, &[], SameAsReceiver, CodegenOnly),
+    // The cataloged unary scalar math functions lift over vector lanes lane by
+    // lane: MIR expansion reads each lane, applies the scalar operation, and
+    // assembles the result vector. `MirMathFunction` owns float-only classification.
+    intrinsic!(Vector, "absolutum", 0, &[], SameAsReceiver, register_math Abs),
+    intrinsic!(Vector, "radix", 0, &[], SameAsReceiver, register_math Sqrt),
+    intrinsic!(Vector, "radix_cubica", 0, &[], SameAsReceiver, register_math Cbrt),
+    intrinsic!(Vector, "exponentia", 0, &[], SameAsReceiver, register_math Exp),
+    intrinsic!(Vector, "logarithmus", 0, &[], SameAsReceiver, register_math Ln),
+    intrinsic!(Vector, "logarithmus_decimalis", 0, &[], SameAsReceiver, register_math Log10),
+    intrinsic!(Vector, "sin", 0, &[], SameAsReceiver, register_math Sin),
+    intrinsic!(Vector, "cos", 0, &[], SameAsReceiver, register_math Cos),
+    intrinsic!(Vector, "tan", 0, &[], SameAsReceiver, register_math Tan),
+    intrinsic!(Vector, "asin", 0, &[], SameAsReceiver, register_math Asin),
+    intrinsic!(Vector, "acos", 0, &[], SameAsReceiver, register_math Acos),
+    intrinsic!(Vector, "atan", 0, &[], SameAsReceiver, register_math Atan),
+    intrinsic!(Vector, "sinh", 0, &[], SameAsReceiver, register_math Sinh),
+    intrinsic!(Vector, "cosh", 0, &[], SameAsReceiver, register_math Cosh),
+    intrinsic!(Vector, "tanh", 0, &[], SameAsReceiver, register_math Tanh),
+    intrinsic!(Vector, "asinh", 0, &[], SameAsReceiver, register_math Asinh),
+    intrinsic!(Vector, "acosh", 0, &[], SameAsReceiver, register_math Acosh),
+    intrinsic!(Vector, "atanh", 0, &[], SameAsReceiver, register_math Atanh),
     // intervallum
     intrinsic!(Intervallum, "coercere", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, collection IntervalClamp),
     intrinsic!(Intervallum, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection IntervalContains),

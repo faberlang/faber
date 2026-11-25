@@ -29,6 +29,7 @@ use crate::{MirAtomicOp, MirCollectionOp, MirKernelBuiltin, MirKernelShaderStage
 use handroll::FxHashMap;
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
+use radix_types::MirMathFunction;
 use radix_types::{IndexId, NumericWidth, TypeId};
 use serde::{Deserialize, Serialize};
 
@@ -1684,6 +1685,11 @@ pub enum MirVectorOp {
     Crea,
     /// Result lane `i` reads source lane `lanes[i]`.
     Swizzle(Vec<u8>),
+    /// A cataloged unary scalar math function lifted over the lanes: lane `i`
+    /// is `f(lane[i])`. Expansion lowers each lane to its collection
+    /// operation (`Absolute` for [`MirMathFunction::Abs`], `ScalarMath`
+    /// otherwise) and assembles the result vector.
+    Math(MirMathFunction),
 }
 
 impl MirVectorOp {
@@ -1697,7 +1703,8 @@ impl MirVectorOp {
             | Self::Negate { .. }
             | Self::Not
             | Self::Crea
-            | Self::Swizzle(_) => 1,
+            | Self::Swizzle(_)
+            | Self::Math(_) => 1,
             Self::Elementwise { .. } | Self::ElementwiseScalar { .. } | Self::Dot | Self::Cross => {
                 2
             }
@@ -1721,6 +1728,7 @@ impl MirVectorOp {
             Self::Normalized => "normalized",
             Self::Crea => "crea",
             Self::Swizzle(_) => "swizzle",
+            Self::Math(_) => "math",
         }
     }
 

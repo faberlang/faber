@@ -423,6 +423,7 @@ pub fn mir_collection_op(entry: &MethodIntrinsic) -> Option<MirCollectionOp> {
         | IntrinsicMirKind::HigherOrderSortBy
         | IntrinsicMirKind::HigherOrderCumulata
         | IntrinsicMirKind::TensorLimes
+        | IntrinsicMirKind::RegisterMath(_)
         | IntrinsicMirKind::CodegenOnly => None,
     }
 }
@@ -446,6 +447,7 @@ pub fn mir_atomic_op(entry: &MethodIntrinsic) -> Option<MirAtomicOp> {
         | IntrinsicMirKind::HigherOrderSortBy
         | IntrinsicMirKind::HigherOrderCumulata
         | IntrinsicMirKind::TensorLimes
+        | IntrinsicMirKind::RegisterMath(_)
         | IntrinsicMirKind::CodegenOnly => None,
     }
 }
@@ -559,3 +561,7 @@ mod catalog_invariants_tests;
 #[cfg(test)]
 #[path = "tensor_math_test.rs"]
 mod tensor_math_tests;
+
+#[cfg(test)]
+#[path = "vector_math_test.rs"]
+mod vector_math_tests;

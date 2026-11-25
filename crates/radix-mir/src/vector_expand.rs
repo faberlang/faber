@@ -40,7 +40,7 @@ use crate::{
 };
 use radix_hir::HirStoreSite;
 use radix_lexer::Span;
-use radix_types::{Primitive, Type, TypeId, TypeTable};
+use radix_types::{MirCollectionOp, MirMathFunction, Primitive, Type, TypeId, TypeTable};
 
 /// Issue code for a receiver that is not a vector of evaluable width `1..=4`, or for
 /// a vector-producing operation whose declared result is not a vector.
@@ -306,6 +306,20 @@ fn expand_site(
             shape.element,
             site.return_ty,
         ),
+        MirVectorOp::Math(function) => {
+            let op = match function {
+                MirMathFunction::Abs => MirCollectionOp::Absolute,
+                other => MirCollectionOp::ScalarMath(*other),
+            };
+            math_lanes(
+                &mut head,
+                lhs,
+                shape.width,
+                op,
+                shape.element,
+                site.return_ty,
+            )
+        }
         MirVectorOp::Not => not_lanes(&mut head, lhs, shape.width, shape.element, site.return_ty),
         MirVectorOp::Select => {
             let split = SelectSplit {
@@ -736,6 +750,23 @@ fn negate(
             );
             stored_lane(b, value, element, checked)
         })
+        .collect();
+    b.construct_vector(fields, result)
+}
+
+/// Each lane through its cataloged scalar math collection call into fresh
+/// storage. `Abs` lifts as `Absolute` (integer lanes included); the other
+/// functions are float-only and lift as `ScalarMath` of the same function.
+fn math_lanes(
+    b: &mut Lanes<'_>,
+    vector: &MirPlace,
+    width: u8,
+    op: MirCollectionOp,
+    element: MirType,
+    result: MirType,
+) -> MirOperand {
+    let fields = (0..width)
+        .map(|i| b.lane_call(MirIntrinsic::Collection(op), vec![lane(vector, i)], element))
         .collect();
     b.construct_vector(fields, result)
 }

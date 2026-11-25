@@ -17,58 +17,71 @@ impl FunctionBuilder<'_> {
         args: &[HirCallArg],
         expr: &HirExpression,
     ) -> LoweringProbe<MirOperand> {
-        let method = vector_method_kind(method_name)?;
         let receiver_ty = receiver.ty?;
         let Type::Vector(element_ty, _) = self.normalized_type(receiver_ty).clone() else {
             return None;
         };
         let vector_ty = MirType::semantic(receiver_ty);
-        let (op, peer_args): (MirVectorOp, &[HirCallArg]) = match method {
-            VectorMethodKind::Crea
-            | VectorMethodKind::Longitudo
-            | VectorMethodKind::Norm
-            | VectorMethodKind::Normalizata => {
-                if !args.is_empty() {
-                    return None;
-                }
-                let op = match method {
-                    VectorMethodKind::Crea => MirVectorOp::Crea,
-                    VectorMethodKind::Longitudo => MirVectorOp::Count,
-                    VectorMethodKind::Norm => MirVectorOp::Norm,
-                    _ => MirVectorOp::Normalized,
-                };
-                (op, &[])
-            }
-            VectorMethodKind::Swizzle => {
-                let [arg] = args else {
-                    return None;
-                };
-                let Some(lanes) = self.vector_swizzle_pattern(&arg.expr, expr) else {
-                    return Some(Err(LoweringFailure));
-                };
-                (MirVectorOp::Swizzle(lanes), &[])
-            }
-            VectorMethodKind::Elementwise(_) | VectorMethodKind::Cross | VectorMethodKind::Dot => {
-                if args.len() != 1 {
-                    return None;
-                }
-                let op = match method {
-                    VectorMethodKind::Elementwise(op) => {
-                        // Apply the store policy per lane, not once to the aggregate carrier.
-                        let checked = self.register_lanes_are_checked(expr);
-                        let peer_is_vector = args[0].expr.ty.is_some_and(|ty| {
-                            matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Vector(..))
-                        });
-                        if peer_is_vector {
-                            MirVectorOp::Elementwise { op, checked }
-                        } else {
-                            MirVectorOp::ElementwiseScalar { op, scalar_first: false, checked }
-                        }
+        // A cataloged `RegisterMath` row names its per-lane function directly:
+        // look it up by receiver type, not a name table, and map it here so it
+        // never reaches the generic collection-method fallthrough, which has
+        // no direct operation for it.
+        let catalog_math = if args.is_empty() {
+            self.vector_register_math(receiver_ty, method_name)
+        } else {
+            None
+        };
+        let (op, peer_args): (MirVectorOp, &[HirCallArg]) = if let Some(function) = catalog_math {
+            (MirVectorOp::Math(function), &[])
+        } else {
+            let method = vector_method_kind(method_name)?;
+            match method {
+                VectorMethodKind::Crea
+                | VectorMethodKind::Longitudo
+                | VectorMethodKind::Norm
+                | VectorMethodKind::Normalizata => {
+                    if !args.is_empty() {
+                        return None;
                     }
-                    VectorMethodKind::Cross => MirVectorOp::Cross,
-                    _ => MirVectorOp::Dot,
-                };
-                (op, args)
+                    let op = match method {
+                        VectorMethodKind::Crea => MirVectorOp::Crea,
+                        VectorMethodKind::Longitudo => MirVectorOp::Count,
+                        VectorMethodKind::Norm => MirVectorOp::Norm,
+                        _ => MirVectorOp::Normalized,
+                    };
+                    (op, &[])
+                }
+                VectorMethodKind::Swizzle => {
+                    let [arg] = args else {
+                        return None;
+                    };
+                    let Some(lanes) = self.vector_swizzle_pattern(&arg.expr, expr) else {
+                        return Some(Err(LoweringFailure));
+                    };
+                    (MirVectorOp::Swizzle(lanes), &[])
+                }
+                VectorMethodKind::Elementwise(_) | VectorMethodKind::Cross | VectorMethodKind::Dot => {
+                    if args.len() != 1 {
+                        return None;
+                    }
+                    let op = match method {
+                        VectorMethodKind::Elementwise(op) => {
+                            // Apply the store policy per lane, not once to the aggregate carrier.
+                            let checked = self.register_lanes_are_checked(expr);
+                            let peer_is_vector = args[0].expr.ty.is_some_and(|ty| {
+                                matches!(self.normalized_type(self.types.peel_access_marker(ty).1), Type::Vector(..))
+                            });
+                            if peer_is_vector {
+                                MirVectorOp::Elementwise { op, checked }
+                            } else {
+                                MirVectorOp::ElementwiseScalar { op, scalar_first: false, checked }
+                            }
+                        }
+                        VectorMethodKind::Cross => MirVectorOp::Cross,
+                        _ => MirVectorOp::Dot,
+                    };
+                    (op, args)
+                }
             }
         };
 
@@ -97,6 +110,17 @@ impl FunctionBuilder<'_> {
             result_ty,
             expr.span,
         )))
+    }
+
+    /// The cataloged lane-lift math function of a zero-argument vector method,
+    /// or `None` when the method has no `RegisterMath` row on this receiver.
+    fn vector_register_math(&self, receiver_ty: TypeId, method_name: &str) -> Option<MirMathFunction> {
+        let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
+        let entry = radix_intrinsics::lookup_method_for_type(payload, method_name, 0)?;
+        match entry.mir_kind {
+            radix_intrinsics::IntrinsicMirKind::RegisterMath(function) => Some(function),
+            _ => None,
+        }
     }
 
     /// Provide an unprojected temp/local operand from which the vector expander can read lanes.

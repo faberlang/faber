@@ -1981,6 +1981,10 @@ mod float_literal_receiver_test;
 mod tensor_math_test;
 
 #[cfg(test)]
+#[path = "register_math_test.rs"]
+mod register_math_test;
+
+#[cfg(test)]
 #[path = "aggregate_compare_test.rs"]
 mod aggregate_compare_test;
 

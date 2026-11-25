@@ -17,7 +17,9 @@ use crate::{
     validate_program,
 };
 use radix_lexer::Span;
-use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
+use radix_types::{
+    IndexExpr, MirCollectionOp, MirMathFunction, NumericWidth, Primitive, TypeTable,
+};
 
 struct Fixture {
     types: TypeTable,
@@ -259,6 +261,48 @@ fn every_op_expands_validates_and_leaves_no_vector_op() {
                 "w{width} {op:?}"
             );
         }
+    }
+}
+
+/// The per-lane collection call of a lane-lifted math function: absolute
+/// value lifts as `Absolute` (integer lanes included), every other member as
+/// `ScalarMath` of the same function.
+fn math_lane_op(function: MirMathFunction) -> MirCollectionOp {
+    match function {
+        MirMathFunction::Abs => MirCollectionOp::Absolute,
+        other => MirCollectionOp::ScalarMath(other),
+    }
+}
+
+#[test]
+fn math_expands_to_one_lane_call_per_lane() {
+    let fixture = fixture(3);
+    for function in MirMathFunction::ALL {
+        let op = MirVectorOp::Math(function);
+        let mut expanded = function_for(&fixture, &op);
+        let errors = expand(&fixture, &mut expanded);
+        assert!(errors.is_empty(), "{function:?}: {errors:?}");
+        assert!(!has_vector_op(&expanded), "{function:?}");
+        assert_eq!(
+            issues(&program(expanded.clone()), &fixture.types),
+            Vec::<String>::new(),
+            "{function:?}"
+        );
+        let calls: Vec<MirCollectionOp> = all_statements(&expanded)
+            .filter_map(|statement| match &statement.kind {
+                MirStatementKind::RuntimeCall { call, .. } => match call.intrinsic {
+                    MirIntrinsic::Collection(op) => Some(op),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            vec![math_lane_op(function); 3],
+            "{function:?} must call its scalar operation once per lane"
+        );
+        assert_eq!(constructs(&expanded), vec![3], "{function:?}");
     }
 }
 

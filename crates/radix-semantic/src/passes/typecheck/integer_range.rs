@@ -879,7 +879,12 @@ impl TypeChecker<'_> {
         result: TypeId,
     ) -> TypeId {
         if entry.faber_name == "absolutum"
-            && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
+            && matches!(
+                entry.receiver,
+                radix_intrinsics::IntrinsicReceiver::Tensor
+                    | radix_intrinsics::IntrinsicReceiver::Vector
+                    | radix_intrinsics::IntrinsicReceiver::Matrix
+            )
             && !self.current_device_function
         {
             return self.tensor_abs_range_type(receiver_ty, result);
@@ -910,30 +915,46 @@ impl TypeChecker<'_> {
         self.width_type(range::smallest_width(range))
     }
 
-    /// Refine a tensor absolute value by the scalar bounded-integer element interval.
+    /// Refine an absolute value by the scalar bounded-integer element interval.
     ///
-    /// Preserves shape identity and selects the smallest width for `abs(element)`;
-    /// policy, float, decimal, unbounded, and non-tensor carriers retain `result`.
-    /// The caller excludes device functions before entering this host-only refinement.
+    /// Preserves shape identity across tensor, vector and matrix carriers and
+    /// selects the smallest width for `abs(element)`; policy, float, decimal,
+    /// unbounded, and unrelated carriers retain `result`. The caller excludes
+    /// device functions before entering this host-only refinement.
     fn tensor_abs_range_type(&mut self, receiver_ty: TypeId, result: TypeId) -> TypeId {
         let carrier = self.value_carrier_type(receiver_ty);
         let (_, mut payload) = self.types.peel_access_marker(carrier);
         while let Type::Alias(_, inner) = self.types.get(payload) {
             payload = *inner;
         }
-        let Type::Tensor(element, shape) = self.types.get(payload) else {
-            return result;
+        let element = match self.types.get(payload) {
+            Type::Tensor(element, shape) => {
+                let shape = *shape;
+                self.abs_element_type(*element)
+                    .map(|element| self.types.tensor_with_shape(element, shape))
+            }
+            Type::Vector(element, width) => {
+                let width = *width;
+                self.abs_element_type(*element)
+                    .map(|element| self.types.vector_with_width(element, width))
+            }
+            Type::Matrix(element, shape) => {
+                let shape = *shape;
+                self.abs_element_type(*element)
+                    .map(|element| self.types.matrix_with_shape(element, shape))
+            }
+            _ => None,
         };
-        let (element, shape) = (*element, *shape);
-        let Some(base) = self
+        element.unwrap_or(result)
+    }
+
+    /// The smallest-width carrier of `abs(element)`, or `None` when the element
+    /// is not a plain bounded integer (float, decimal, policy, unbounded).
+    fn abs_element_type(&mut self, element: TypeId) -> Option<TypeId> {
+        let base = self
             .plain_int_width(element)
-            .and_then(NumericWidth::integer_range)
-        else {
-            return result;
-        };
-        let width = range::smallest_width(range::abs(base));
-        let element = self.width_type(width);
-        self.types.tensor_with_shape(element, shape)
+            .and_then(NumericWidth::integer_range)?;
+        Some(self.width_type(range::smallest_width(range::abs(base))))
     }
 
     /// Test whether a nonconstant host expression's interval reaches above `i64::MAX`.
