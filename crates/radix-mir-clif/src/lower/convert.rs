@@ -5083,6 +5083,13 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("type check target"))?;
         if matches!(rep, Rep::Opt | Rep::Record)
             && tests.iter().any(|test| matches!(test, MemberTest::Never))
+            && !matches!(
+                resolve(
+                    self.state.input.types,
+                    self.operand_type(operand)?.semantic_id(),
+                ),
+                Type::Primitive(Primitive::Valor)
+            )
         {
             return Err(Decline::new(
                 "type check includes an untagged tensor family",

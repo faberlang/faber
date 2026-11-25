@@ -19,8 +19,8 @@ use radix_runtime_contract::trap::text::{
     MUT_UNION_MEMBER_CHANGED, NEGATIVE_INDEX,
 };
 use radix_types::{
-    FuncSig, InstansPrecision, NumericWidth, ParamType, Primitive, SemanticParamMode, Type,
-    TypeTable,
+    FuncSig, IndexExpr, InstansPrecision, NumericWidth, ParamType, Primitive, SemanticParamMode,
+    Type, TypeTable,
 };
 
 /// The four tests in this executable run concurrently, and each one builds the
@@ -1578,6 +1578,138 @@ fn instant_type_check_answers_for_boxed_members() {
         String::from_utf8_lossy(&run.stdout),
         "3628800\n1.5\ntrue\ntrue\nfalse\ntrue\n",
         "the instant tag is tested: an instant box matches, a text box does not, and precision is erased"
+    );
+}
+
+/// An untagged tensor-family target is always false for boxed values, but must not hide a
+/// neighboring tagged member when a union target also includes one.
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn boxed_type_check_keeps_tagged_members_alongside_untagged_tensor_family() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let float = types.primitive(Primitive::Fractus);
+    let array = MirType::semantic(types.array(float));
+    let extent = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(float, shape)));
+    let mixed = MirType::semantic(
+        types.intern(Type::Union(vec![text.semantic_id(), tensor.semantic_id()])),
+    );
+    let value = MirType::semantic(types.primitive(Primitive::Valor));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let message = interner.intern("boxed text");
+
+    let entry = &mut program.functions[1];
+    entry.locals = [
+        array, tensor, value, boolean, boolean, boolean, boolean, value, boolean,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(id, ty)| MirLocal {
+        id: MirLocalId(u32::try_from(id).expect("nine local ids fit")),
+        name: None,
+        ty,
+        mutable: false,
+        span: span(),
+    })
+    .collect();
+    let convert = |source_ty, target_ty, argument, destination| {
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(destination))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty,
+                    target_ty,
+                    params: Vec::new(),
+                    recovery: None,
+                    recovery_block: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![argument],
+                return_ty: target_ty,
+            },
+        })
+    };
+    let tensor_value = || MirOperand::Place(MirPlace::local(MirLocalId(2)));
+    let text_value = || MirOperand::Place(MirPlace::local(MirLocalId(7)));
+    let type_check = |target, positive, operand, into| {
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(into))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::TypeCheck(MirTypeCheckOp {
+                    positive,
+                    ty: target,
+                }),
+                args: vec![operand],
+                return_ty: boolean,
+            },
+        })
+    };
+    let report = |id| nota(MirOperand::Place(MirPlace::local(MirLocalId(id))), vacuum);
+    entry.blocks[0].statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(0)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: array,
+                fields: MirAggregateFields::Ordered(vec![
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(1.5))),
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(2.5))),
+                ]),
+            },
+        }),
+        convert(
+            array,
+            tensor,
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            1,
+        ),
+        convert(
+            tensor,
+            value,
+            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            2,
+        ),
+        convert(
+            text,
+            value,
+            MirOperand::Constant(MirConstant::String(message)),
+            7,
+        ),
+        type_check(tensor, true, tensor_value(), 3),
+        report(3),
+        type_check(tensor, false, tensor_value(), 4),
+        report(4),
+        type_check(mixed, true, tensor_value(), 5),
+        report(5),
+        type_check(mixed, false, tensor_value(), 6),
+        report(6),
+        type_check(mixed, true, text_value(), 8),
+        report(8),
+    ]);
+
+    let run = build_and_run_emitter(
+        "boxed-tensor-family-type-check",
+        &program,
+        &types,
+        &mut interner,
+        true,
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\n",
+        "tensor is never a boxed value tag, while the text member of the mixed target still matches"
     );
 }
 
