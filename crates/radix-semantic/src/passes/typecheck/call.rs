@@ -812,13 +812,25 @@ impl TypeChecker<'_> {
             .resolver
             .namespace_file_is_field_walk_template_canonical(namespace, name)
         {
-            self.error_issue(
-                SemanticErrorKind::TypeMismatch,
-                super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
-                receiver.span,
-            );
-            self.typecheck_call_arg_exprs(args);
-            return Some(self.error_type);
+            if self
+                .resolver
+                .namespace_file_field_walk_template_canonical(namespace, name)
+                .is_none()
+            {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                    receiver.span,
+                );
+                self.typecheck_call_arg_exprs(args);
+                return Some(self.error_type);
+            }
+            self.imported_field_walk_calls.push(ImportedFieldWalkCall {
+                call_span: receiver.span,
+                namespace,
+                member: name,
+                is_selective: false,
+            });
         }
         if let Some(gates) = self
             .resolver
@@ -2038,6 +2050,30 @@ impl TypeChecker<'_> {
             // it as `ignotum` only so qualified lookup keeps progressing).
             // Without this refusal the ignotum call hatch admits the call and
             // lowering emits the package-provider fetch the backends refuse.
+            if let Some((namespace, exported)) =
+                self.resolver.selective_field_walk_template(*def_id)
+            {
+                if self
+                    .resolver
+                    .namespace_file_field_walk_template(namespace, exported)
+                    .is_none()
+                {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        super::itera_campi::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                        callee.span,
+                    );
+                    self.typecheck_call_arg_exprs(args);
+                    return self.error_type;
+                }
+                self.imported_field_walk_calls.push(ImportedFieldWalkCall {
+                    call_span: callee.span,
+                    namespace,
+                    member: exported,
+                    is_selective: true,
+                });
+            }
+
             if self.is_namespace_binding(*def_id) {
                 self.typecheck_call_arg_exprs(args);
                 self.not_callable(ISSUE_NAMESPACE_NOT_CALLABLE, callee.span);

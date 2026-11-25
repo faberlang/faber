@@ -1221,6 +1221,7 @@ fn cached_import_target(
     // unit supplies the static-field defaults a consumer's `module.Tab.Z`
     // read inlines.
     apply_static_field_defaults(&mut interface, &provider_unit);
+    apply_field_walk_templates(&mut interface, &provider_unit);
     {
         let mut cache = session.memos.import_targets.borrow_mut();
         for key in std::iter::once(raw_key).chain(canonical_key) {
@@ -1310,6 +1311,35 @@ fn apply_static_field_defaults(interface: &mut FileInterface, provider: &crate::
                 .ok();
             }
         }
+    }
+}
+
+/// Snapshot analyzed `field_walk_template` functions into the provider's file interface.
+fn apply_field_walk_templates(interface: &mut FileInterface, provider: &crate::driver::CarriedProviderUnit) {
+    let Some(unit) = provider.lock_unit() else {
+        return;
+    };
+    for item in &unit.hir.items {
+        let HirItemKind::Function(func) = &item.kind else {
+            continue;
+        };
+        if !func.field_walk_template {
+            continue;
+        }
+        let name = unit.interner.resolve(func.name).to_owned();
+        if !interface.exports.contains_key(&name) {
+            continue;
+        }
+        let template = crate::file_interface::InterfaceFieldWalkTemplate::snapshot(
+            func,
+            &item.annotations,
+            &unit.types,
+            &unit.interner,
+            &unit.resolver,
+            interface.identity.as_ref(),
+        )
+        .ok();
+        interface.field_walk_templates.insert(name, template);
     }
 }
 

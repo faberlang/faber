@@ -26,6 +26,8 @@
 
 /// Portable field-default HIR with snapshot-local type and text slots.
 pub use crate::file_interface_default::InterfaceFieldDefault;
+/// Portable `field_walk_template` HIR with snapshot-local type and text slots.
+pub use crate::file_interface_field_walk::InterfaceFieldWalkTemplate;
 use crate::{
     FuncSig, GenericParamDescriptor, GenericParamSort, IndexExpr, IndexId, InstansPrecision,
     NumericWidth, ParamType, Primitive, Resolver, SemanticGenericParamDefault, SemanticMutability,
@@ -64,9 +66,12 @@ pub struct FileInterface {
     /// exact route. Routes are program-wide facts independent of export
     /// visibility: a private handler still serves its route.
     pub routes: BTreeMap<String, RouteExport>,
-    /// Exported generic functions flagged `field_walk_template` (cannot be instantiated
-    /// across package boundaries yet).
-    pub field_walk_templates: std::collections::BTreeSet<String>,
+    /// Exported generic functions flagged `field_walk_template`, keyed by export name.
+    ///
+    /// `Some(template)` carries the portable HIR body for per-concrete-type instantiation at
+    /// cross-package call sites; `None` marks a template whose body was not transported, which
+    /// remains refused at cross-package call sites with `itera_campi_template_call_unresolved`.
+    pub field_walk_templates: BTreeMap<String, Option<InterfaceFieldWalkTemplate>>,
 }
 
 impl FileInterface {
@@ -1035,6 +1040,10 @@ pub enum FileInterfaceError {
     FieldDefaultUnsupported,
     /// A field-default snapshot has more local type/text entries than its `u32` slot namespace.
     FieldDefaultSlotOverflow,
+    /// A `field_walk_template` contains external definition references or unsupported HIR/type forms.
+    FieldWalkTemplateUnsupported,
+    /// A `field_walk_template` snapshot has more local type/text entries than its `u32` slot namespace.
+    FieldWalkTemplateSlotOverflow,
     /// An index is still inferring or has a runtime origin local to its producer HIR.
     IndexInferenceUnsupported,
     /// An export builder cannot express a tensor edge-policy requirement; type conversion here

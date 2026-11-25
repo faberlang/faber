@@ -1566,3 +1566,102 @@ shr_neg_mut
     );
     assert!(!op_shl_jit.stdout.contains("caught"));
 }
+
+#[test]
+fn clif_cross_package_field_walk_template_instantiates_two_record_shapes() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let library_home = dir.path().join("libs");
+    fs::create_dir_all(library_home.join("campi/src")).expect("create campi src");
+    fs::write(
+        library_home.join("campi/faber.toml"),
+        r#"
+[package]
+name = "campi"
+version = "0.1.0"
+edition = "2026"
+
+[library]
+provider = "campi"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["rust"]
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write campi manifest");
+    fs::write(
+        library_home.join("campi/src/walk.fab"),
+        r#"+++
+locale = "en"
++++
+@ public { }
+fn sum_ints<T>(T value) → int {
+    mut int total ← 0
+    for from value at [k] let v {
+        match v {
+            case int as n {
+                total ← total + n
+            }
+            default { }
+        }
+    }
+    return total
+}
+"#,
+    )
+    .expect("write campi walk.fab");
+
+    let app = dir.path().join("app");
+    fs::create_dir_all(app.join("src")).expect("create app src");
+    fs::write(
+        app.join("faber.toml"),
+        r#"
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write app manifest");
+    fs::write(
+        app.join("src/main.fab"),
+        r#"+++
+locale = "en"
++++
+import from "campi:walk" walk
+
+main {
+    let record<a: int, b: int> r1 ← record<a: int, b: int> { a = 10, b = 20 }
+    let record<x: int, label: string, y: int> r2 ← record<x: int, label: string, y: int> { x = 5, label = "ok", y = 7 }
+    print walk.sum_ints(r1)
+    print walk.sum_ints(r2)
+}
+"#,
+    )
+    .expect("write app main.fab");
+
+    let jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--library-home"])
+            .arg(&library_home)
+            .arg(&app),
+    );
+    assert_eq!(jit.status, Some(0), "{}", jit.stderr);
+    assert_eq!(jit.stdout, "30\n12\n");
+}

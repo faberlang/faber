@@ -119,6 +119,7 @@ pub mod coverage;
 /// Portable file export snapshots remapped into each importer's arenas.
 pub mod file_interface;
 mod file_interface_default;
+mod file_interface_field_walk;
 /// Residual `faber:` import recognition and fail-closed module resolution.
 pub mod kernel;
 /// Direct cursor-call/local provenance shared with escape checking.

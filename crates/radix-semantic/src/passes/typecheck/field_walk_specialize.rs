@@ -122,8 +122,22 @@ fn is_exact_type_param(ty: TypeId, typus_params: &FxHashSet<Symbol>, types: &Typ
     matches!(types.get(peeled), Type::Param(sym) if typus_params.contains(sym))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum TemplateKey {
+    Local(DefId),
+    Imported { namespace: Symbol, member: Symbol },
+}
+
+#[derive(Clone, Copy)]
+enum RetargetKind {
+    Local(DefId),
+    Selective,
+    NamespaceMethod,
+}
+
 impl TypeChecker<'_> {
-    /// Materialize and check concrete instances for every in-module call to a `field_walk_template`.
+    /// Materialize and check concrete instances for every call to a `field_walk_template`
+    /// (both in-module and cross-package).
     pub(super) fn specialize_field_walk_templates(&mut self, hir: &mut HirModule) {
         let mut templates: FxHashMap<DefId, HirItem> = FxHashMap::default();
         for item in &hir.items {
@@ -133,7 +147,7 @@ impl TypeChecker<'_> {
                 templates.insert(item.def_id, item.clone());
             }
         }
-        if templates.is_empty() {
+        if templates.is_empty() && self.imported_field_walk_calls.is_empty() {
             return;
         }
 
@@ -144,7 +158,7 @@ impl TypeChecker<'_> {
             .cloned()
             .map(|call| (None, call))
             .collect();
-        let mut instances: FxHashMap<(DefId, Vec<crate::GenericWitness>), DefId> =
+        let mut instances: FxHashMap<(TemplateKey, Vec<crate::GenericWitness>), DefId> =
             FxHashMap::default();
         let mut used_names: FxHashSet<String> = hir
             .items
@@ -156,16 +170,88 @@ impl TypeChecker<'_> {
                 _ => None,
             })
             .collect();
-        let mut retargets: Vec<(Option<DefId>, Span, DefId, DefId)> = Vec::new();
+        let mut retargets: Vec<(Option<DefId>, Span, RetargetKind, DefId)> = Vec::new();
         let mut new_items: Vec<HirItem> = Vec::new();
 
         while let Some((caller_owner, call)) = work.pop_front() {
-            let Some(template_def_id) = call.callee else {
-                continue;
-            };
-            let Some(template_item) = templates.get(&template_def_id) else {
-                continue;
-            };
+            let (template_key, template_item, template_sig, template_axis, retarget_kind) =
+                if let Some(template_def_id) = call.callee {
+                    let Some(template_item) = templates.get(&template_def_id).cloned() else {
+                        continue;
+                    };
+                    (
+                        TemplateKey::Local(template_def_id),
+                        template_item,
+                        self.functions.get(&template_def_id).cloned(),
+                        self.axis_params.get(&template_def_id).cloned(),
+                        RetargetKind::Local(template_def_id),
+                    )
+                } else {
+                    let Some(imported_call) = self
+                        .imported_field_walk_calls
+                        .iter()
+                        .find(|entry| entry.call_span == call.call_span)
+                        .copied()
+                    else {
+                        continue;
+                    };
+                    let imported_template = if imported_call.is_selective {
+                        self.resolver.namespace_file_field_walk_template(
+                            imported_call.namespace,
+                            imported_call.member,
+                        )
+                    } else {
+                        self.resolver.namespace_file_field_walk_template_canonical(
+                            imported_call.namespace,
+                            imported_call.member,
+                        )
+                    };
+                    let Some(imported_template) = imported_template else {
+                        continue;
+                    };
+                    let sig = if imported_call.is_selective {
+                        self.resolver
+                            .namespace_file_function(imported_call.namespace, imported_call.member)
+                            .cloned()
+                    } else {
+                        self.resolver
+                            .namespace_file_function_canonical(
+                                imported_call.namespace,
+                                imported_call.member,
+                            )
+                            .cloned()
+                    };
+                    let axis = self
+                        .resolver
+                        .namespace_file_axis_params_canonical(
+                            imported_call.namespace,
+                            imported_call.member,
+                        )
+                        .map(<[_]>::to_vec);
+                    let item = HirItem {
+                        id: HirId(0),
+                        def_id: DefId(0),
+                        annotations: imported_template.annotations.clone(),
+                        kind: HirItemKind::Function(Box::new(imported_template.function.clone())),
+                        span: call.call_span,
+                    };
+                    let retarget_kind = if imported_call.is_selective {
+                        RetargetKind::Selective
+                    } else {
+                        RetargetKind::NamespaceMethod
+                    };
+                    (
+                        TemplateKey::Imported {
+                            namespace: imported_call.namespace,
+                            member: imported_call.member,
+                        },
+                        item,
+                        sig,
+                        axis,
+                        retarget_kind,
+                    )
+                };
+
             let HirItemKind::Function(template_func) = &template_item.kind else {
                 continue;
             };
@@ -174,14 +260,9 @@ impl TypeChecker<'_> {
                 continue;
             };
 
-            let key = (template_def_id, witnesses);
+            let key = (template_key, witnesses);
             if let Some(&instance_def_id) = instances.get(&key) {
-                retargets.push((
-                    caller_owner,
-                    call.call_span,
-                    template_def_id,
-                    instance_def_id,
-                ));
+                retargets.push((caller_owner, call.call_span, retarget_kind, instance_def_id));
                 continue;
             }
 
@@ -204,16 +285,13 @@ impl TypeChecker<'_> {
             self.types
                 .field_walk_instance_names
                 .insert(instance_def_id, mangled_name);
-            self.types
-                .field_walk_instance_templates
-                .insert(instance_def_id, template_def_id);
+            if let TemplateKey::Local(template_def_id) = template_key {
+                self.types
+                    .field_walk_instance_templates
+                    .insert(instance_def_id, template_def_id);
+            }
             instances.insert(key, instance_def_id);
-            retargets.push((
-                caller_owner,
-                call.call_span,
-                template_def_id,
-                instance_def_id,
-            ));
+            retargets.push((caller_owner, call.call_span, retarget_kind, instance_def_id));
 
             let mut instance_item = template_item.clone();
             instance_item.id = instance_hir_id;
@@ -243,7 +321,7 @@ impl TypeChecker<'_> {
                 func.field_walk_template = false;
                 func.field_walk_instance = true;
 
-                if let Some(template_sig) = self.functions.get(&template_def_id).cloned() {
+                if let Some(template_sig) = template_sig {
                     let mut sig = self.substitute_func_sig(
                         &template_sig,
                         &mut param_vars,
@@ -252,7 +330,7 @@ impl TypeChecker<'_> {
                     sig.type_params.clear();
                     self.functions.insert(instance_def_id, sig);
                 }
-                if let Some(axis) = self.axis_params.get(&template_def_id).cloned() {
+                if let Some(axis) = template_axis {
                     self.axis_params.insert(instance_def_id, axis);
                 }
 
@@ -269,7 +347,8 @@ impl TypeChecker<'_> {
 
         hir.items.extend(new_items);
 
-        for (caller_owner, call_span, old_callee, new_callee) in retargets {
+        for (caller_owner, call_span, retarget_kind, new_callee) in retargets {
+            let next_hir_id = &mut self.next_hir_id;
             match caller_owner {
                 None => {
                     for item in &mut hir.items {
@@ -278,10 +357,22 @@ impl TypeChecker<'_> {
                         {
                             continue;
                         }
-                        retarget_calls_in_item(item, call_span, old_callee, new_callee);
+                        retarget_calls_in_item(
+                            item,
+                            call_span,
+                            retarget_kind,
+                            new_callee,
+                            next_hir_id,
+                        );
                     }
                     if let Some(entry) = &mut hir.entry {
-                        retarget_calls_in_block(entry, call_span, old_callee, new_callee);
+                        retarget_calls_in_block(
+                            entry,
+                            call_span,
+                            retarget_kind,
+                            new_callee,
+                            next_hir_id,
+                        );
                     }
                 }
                 Some(owner_def_id) => {
@@ -290,7 +381,13 @@ impl TypeChecker<'_> {
                         .iter_mut()
                         .find(|item| item.def_id == owner_def_id)
                     {
-                        retarget_calls_in_item(item, call_span, old_callee, new_callee);
+                        retarget_calls_in_item(
+                            item,
+                            call_span,
+                            retarget_kind,
+                            new_callee,
+                            next_hir_id,
+                        );
                     }
                 }
             }
@@ -572,36 +669,68 @@ impl TypeChecker<'_> {
     }
 }
 
+struct Retarget<'a> {
+    call_span: Span,
+    retarget_kind: RetargetKind,
+    new_callee: DefId,
+    next_hir_id: &'a mut u32,
+}
+
+impl HirVisitorMut for Retarget<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        match (&mut expr.kind, self.retarget_kind) {
+            (HirExpressionKind::Call(callee, type_args, _, _), RetargetKind::Local(old_callee))
+                if matches!(callee.kind, HirExpressionKind::Path(def_id) if def_id == old_callee)
+                    && (expr.span == self.call_span || callee.span == self.call_span) =>
+            {
+                if let HirExpressionKind::Path(def_id) = &mut callee.kind {
+                    *def_id = self.new_callee;
+                }
+                type_args.clear();
+            }
+            (HirExpressionKind::Call(callee, type_args, _, _), RetargetKind::Selective)
+                if matches!(callee.kind, HirExpressionKind::Path(_))
+                    && (expr.span == self.call_span || callee.span == self.call_span) =>
+            {
+                if let HirExpressionKind::Path(def_id) = &mut callee.kind {
+                    *def_id = self.new_callee;
+                }
+                type_args.clear();
+            }
+            (
+                HirExpressionKind::MethodCall(receiver, _, _, args, err_arm),
+                RetargetKind::NamespaceMethod,
+            ) if receiver.span == self.call_span => {
+                let callee_id = HirId(*self.next_hir_id);
+                *self.next_hir_id += 1;
+                let callee = Box::new(HirExpression {
+                    id: callee_id,
+                    kind: HirExpressionKind::Path(self.new_callee),
+                    ty: None,
+                    span: receiver.span,
+                });
+                let moved_args = std::mem::take(args);
+                let moved_err_arm = *err_arm;
+                expr.kind = HirExpressionKind::Call(callee, Vec::new(), moved_args, moved_err_arm);
+            }
+            _ => {}
+        }
+        walk_expr_mut(self, expr);
+    }
+}
+
 fn retarget_calls_in_item(
     item: &mut HirItem,
     call_span: Span,
-    old_callee: DefId,
+    retarget_kind: RetargetKind,
     new_callee: DefId,
+    next_hir_id: &mut u32,
 ) {
-    struct Retarget {
-        call_span: Span,
-        old_callee: DefId,
-        new_callee: DefId,
-    }
-
-    impl HirVisitorMut for Retarget {
-        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
-            if let HirExpressionKind::Call(callee, type_args, _, _) = &mut expr.kind
-                && let HirExpressionKind::Path(def_id) = &mut callee.kind
-                && *def_id == self.old_callee
-                && (expr.span == self.call_span || callee.span == self.call_span)
-            {
-                *def_id = self.new_callee;
-                type_args.clear();
-            }
-            walk_expr_mut(self, expr);
-        }
-    }
-
     Retarget {
         call_span,
-        old_callee,
+        retarget_kind,
         new_callee,
+        next_hir_id,
     }
     .visit_item_mut(item);
 }
@@ -609,33 +738,15 @@ fn retarget_calls_in_item(
 fn retarget_calls_in_block(
     block: &mut HirBlock,
     call_span: Span,
-    old_callee: DefId,
+    retarget_kind: RetargetKind,
     new_callee: DefId,
+    next_hir_id: &mut u32,
 ) {
-    struct Retarget {
-        call_span: Span,
-        old_callee: DefId,
-        new_callee: DefId,
-    }
-
-    impl HirVisitorMut for Retarget {
-        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
-            if let HirExpressionKind::Call(callee, type_args, _, _) = &mut expr.kind
-                && let HirExpressionKind::Path(def_id) = &mut callee.kind
-                && *def_id == self.old_callee
-                && (expr.span == self.call_span || callee.span == self.call_span)
-            {
-                *def_id = self.new_callee;
-                type_args.clear();
-            }
-            walk_expr_mut(self, expr);
-        }
-    }
-
     Retarget {
         call_span,
-        old_callee,
+        retarget_kind,
         new_callee,
+        next_hir_id,
     }
     .visit_block_mut(block);
 }

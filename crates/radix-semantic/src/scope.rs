@@ -323,6 +323,15 @@ pub struct ImportedSpellings {
     pub by_def_pattern: FxHashMap<DefId, String>,
 }
 
+/// Imported `field_walk_template` HIR remapped into the consumer's symbol and type arenas.
+#[derive(Debug, Clone)]
+pub struct ImportedFieldWalkTemplate {
+    /// Cloned HIR function with consumer-local symbols and types.
+    pub function: radix_hir::HirFunction,
+    /// Cloned item annotations with consumer-local symbols and types.
+    pub annotations: Vec<radix_hir::HirAnnotation>,
+}
+
 /// One imported file namespace after its portable interface has been remapped
 /// into this analysis unit's symbol and type tables.
 ///
@@ -363,8 +372,8 @@ pub struct ImportedFileInterface {
     device_contracts: FxHashMap<LexSymbol, InterfaceDeviceContract>,
     /// Ordinary-callable eligibility assertions, keyed by the same consumer surfaces as exports.
     /// Kept separate from device roles: an eligible helper is not thereby a kernel or fragment.
-    /// Exported functions flagged `field_walk_template`.
-    field_walk_templates: FxHashSet<LexSymbol>,
+    /// Exported functions flagged `field_walk_template`, with optional imported HIR body.
+    field_walk_templates: FxHashMap<LexSymbol, Option<ImportedFieldWalkTemplate>>,
     eligibility_contracts: FxHashMap<LexSymbol, InterfaceEligibilityContract>,
 }
 
@@ -1097,6 +1106,7 @@ pub struct Resolver {
     /// the same `TypeId` as the qualified path. Runtime-only; excluded from
     /// snapshots (type positions are resolved before the artifact is cut).
     selective_type_imports: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
+    selective_field_walk_templates: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
     /// Selective-import bindings that name an exported function marked
     /// `@ nondum`, keyed by the caller-owned binding `DefId`. The checker refuses
     /// uses when a stored gate applies to the target. Runtime-only; excluded from snapshots.
@@ -1176,6 +1186,7 @@ impl Resolver {
             tuple_element_labels: FxHashMap::default(),
             subject_member_sets: FxHashMap::default(),
             selective_type_imports: FxHashMap::default(),
+            selective_field_walk_templates: FxHashMap::default(),
             unavailable_bindings: FxHashMap::default(),
             imported_contract_type_params: FxHashMap::default(),
             imported_enum_type_params: FxHashMap::default(),
@@ -3019,7 +3030,11 @@ impl Resolver {
                                 (member, interface_eligibility_from_wire(contract))
                             })
                             .collect(),
-                        field_walk_templates: FxHashSet::default(),
+                        field_walk_templates: iface
+                            .field_walk_templates
+                            .into_iter()
+                            .map(|sym| (sym, None))
+                            .collect(),
                         device_contracts: device_contracts
                             .into_iter()
                             .map(|(member, contract)| {
@@ -3288,6 +3303,9 @@ impl Resolver {
                         module_path: identity.module_path.clone(),
                     }
                 });
+                let mut field_walk_templates: Vec<_> =
+                    imported.field_walk_templates.keys().copied().collect();
+                field_walk_templates.sort_by_key(|member| member.0);
                 (
                     ns,
                     FileInterfaceSnapshot {
@@ -3298,6 +3316,7 @@ impl Resolver {
                         const_values,
                         const_members,
                         canonical_exports,
+                        field_walk_templates,
                         identity,
                     },
                 )

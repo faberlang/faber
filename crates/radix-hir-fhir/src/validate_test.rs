@@ -53,6 +53,7 @@ fn file_interface_identity_rejects_empty_provider_and_module_path() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                field_walk_templates: Vec::new(),
                 identity: Some(identity),
             },
         ));
@@ -1966,6 +1967,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                field_walk_templates: Vec::new(),
                 identity: None,
             },
         )],
@@ -2026,6 +2028,7 @@ fn function_export_valid_generic_param_name_loads() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                field_walk_templates: Vec::new(),
                 identity: None,
             },
         )],
@@ -2630,6 +2633,7 @@ fn artifact_with_compiled_device_contract(
             identity: None,
             const_members: Vec::new(),
             canonical_exports: Vec::new(),
+            field_walk_templates: Vec::new(),
             exports: vec![(
                 Symbol(1),
                 FileExportSnapshot::Function(radix_types::FuncSig {

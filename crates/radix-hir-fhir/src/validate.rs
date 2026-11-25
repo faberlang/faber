@@ -3299,6 +3299,20 @@ pub(crate) fn validate_referential_integrity(
                 });
             }
         }
+        let mut field_walk_members = std::collections::BTreeSet::new();
+        for member in &iface.field_walk_templates {
+            checks.check_symbol(*member)?;
+            if !field_walk_members.insert(member.0)
+                || !iface.exports.iter().any(|(name, export)| {
+                    name == member && matches!(export, FileExportSnapshot::Function(_))
+                })
+            {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "FieldWalkTemplate",
+                    detail: "field-walk template must name one exported function".to_owned(),
+                });
+            }
+        }
         for member in &iface.const_members {
             checks.check_symbol(*member)?;
         }

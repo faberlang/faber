@@ -244,11 +244,7 @@ impl Resolver {
                     unavailable: FxHashMap::default(),
                     device_contracts: FxHashMap::default(),
                     eligibility_contracts: FxHashMap::default(),
-                    field_walk_templates: interface
-                        .field_walk_templates
-                        .iter()
-                        .map(|name| interner.intern(name))
-                        .collect(),
+                    field_walk_templates: FxHashMap::default(),
                 },
             );
         }
@@ -477,9 +473,25 @@ impl Resolver {
                         let policy_def =
                             (!requirements.is_empty()).then(|| self.fresh_builtin_def_id());
                         let gates = interface.unavailable.get(member);
+                        let field_walk_template =
+                            interface.field_walk_templates.get(member).map(|opt| {
+                                opt.as_ref()
+                                    .and_then(|template| {
+                                        template.import(types, interner, self).ok()
+                                    })
+                                    .map(|(function, annotations)| ImportedFieldWalkTemplate {
+                                        function,
+                                        annotations,
+                                    })
+                            });
                         for projected_member in projected_members {
                             let member = interner.intern(&projected_member);
                             imported.exports.insert(member, exported.clone());
+                            if let Some(template_entry) = &field_walk_template {
+                                imported
+                                    .field_walk_templates
+                                    .insert(member, template_entry.clone());
+                            }
                             if let Some(gates) = gates {
                                 imported.unavailable.insert(member, gates.clone());
                             }
@@ -1143,6 +1155,23 @@ impl Resolver {
             .and_then(|interface| interface.identity.as_ref())
     }
 
+    /// Record that a selective import binding names a `field_walk_template` function.
+    pub fn bind_selective_field_walk_template(
+        &mut self,
+        binding: DefId,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) {
+        self.selective_field_walk_templates
+            .insert(binding, (namespace, member));
+    }
+
+    /// The `(namespace, exported_member)` pair for a selectively imported `field_walk_template`.
+    #[must_use]
+    pub fn selective_field_walk_template(&self, binding: DefId) -> Option<(LexSymbol, LexSymbol)> {
+        self.selective_field_walk_templates.get(&binding).copied()
+    }
+
     /// Record that a selective import binding names an imported type export.
     ///
     /// Replaces any previous route for `binding`; does not bind a lexical name or validate the
@@ -1358,8 +1387,38 @@ impl Resolver {
         interface.unavailable.get(&key).map(Vec::as_slice)
     }
 
+    /// Whether the imported function a source-spelled member name resolves to is a
+    /// `field_walk_template`.
+    #[must_use]
+    pub fn namespace_file_is_field_walk_template(
+        &self,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) -> bool {
+        let Some(interface) = self.file_interfaces.get(&namespace) else {
+            return false;
+        };
+        let Some(key) = Self::file_interface_export_key(interface, member) else {
+            return false;
+        };
+        interface.field_walk_templates.contains_key(&key)
+    }
+
+    /// Imported `field_walk_template` HIR for a source-spelled member name, if portable HIR was
+    /// transported.
+    #[must_use]
+    pub fn namespace_file_field_walk_template(
+        &self,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) -> Option<&ImportedFieldWalkTemplate> {
+        let interface = self.file_interfaces.get(&namespace)?;
+        let key = Self::file_interface_export_key(interface, member)?;
+        interface.field_walk_templates.get(&key)?.as_ref()
+    }
+
     /// Whether the imported function a post-HIR canonical member name resolves to
-    /// is a `field_walk_template` that cannot be instantiated across packages.
+    /// is a `field_walk_template`.
     #[must_use]
     pub fn namespace_file_is_field_walk_template_canonical(
         &self,
@@ -1378,7 +1437,26 @@ impl Resolver {
         let Some(key) = Self::file_interface_export_key_for_canonical(interface, canonical) else {
             return false;
         };
-        interface.field_walk_templates.contains(&key)
+        interface.field_walk_templates.contains_key(&key)
+    }
+
+    /// Imported `field_walk_template` HIR for a post-HIR canonical member name, if portable HIR
+    /// was transported.
+    #[must_use]
+    pub fn namespace_file_field_walk_template_canonical(
+        &self,
+        namespace: LexSymbol,
+        canonical: LexSymbol,
+    ) -> Option<&ImportedFieldWalkTemplate> {
+        if self
+            .namespace_member_rejection_issue(namespace, canonical)
+            .is_some()
+        {
+            return None;
+        }
+        let interface = self.file_interfaces.get(&namespace)?;
+        let key = Self::file_interface_export_key_for_canonical(interface, canonical)?;
+        interface.field_walk_templates.get(&key)?.as_ref()
     }
 
     /// Device (`@ nucleum`) contract of the imported function a post-HIR

@@ -809,6 +809,7 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
                 (LexSymbol(60), LexSymbol(20)),
                 (LexSymbol(61), LexSymbol(21)),
             ],
+            field_walk_templates: Vec::new(),
             identity: Some(InterfaceLibraryIdentityWire {
                 provider: "provider".to_owned(),
                 package: Some("package".to_owned()),
@@ -1066,6 +1067,7 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                field_walk_templates: Vec::new(),
                 identity: None,
             },
         )],
@@ -1142,6 +1144,7 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                field_walk_templates: Vec::new(),
                 identity: None,
             },
         )],
@@ -1235,6 +1238,7 @@ fn resolver_snapshot_round_trips_const_values() {
                 const_values: values.clone(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                field_walk_templates: Vec::new(),
                 identity: None,
             },
         )],
@@ -1304,6 +1308,7 @@ fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
                 const_values: Vec::new(),
                 const_members: vec![base],
                 canonical_exports: vec![(write_partial, scribe)],
+                field_walk_templates: Vec::new(),
                 identity: None,
             },
         )],
@@ -1387,6 +1392,7 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
                 const_values: Vec::new(),
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                field_walk_templates: Vec::new(),
                 identity: None,
             },
         )],
@@ -1751,6 +1757,7 @@ fn resolver_snapshot_round_trips_complete_library_identity() {
             const_values: Vec::new(),
             const_members: Vec::new(),
             canonical_exports: Vec::new(),
+            field_walk_templates: Vec::new(),
             identity: Some(identity.clone()),
         },
     ));
@@ -1786,6 +1793,7 @@ fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
         snapshot.file_interfaces.push((
             LexSymbol(2),
             FileInterfaceSnapshot {
+                field_walk_templates: Vec::new(),
                 identity: None,
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
@@ -1846,6 +1854,7 @@ fn ordinary_eligibility_contract_survives_resolver_snapshot() {
     snapshot.file_interfaces.push((
         LexSymbol(2),
         FileInterfaceSnapshot {
+            field_walk_templates: Vec::new(),
             identity: None,
             const_members: Vec::new(),
             canonical_exports: Vec::new(),

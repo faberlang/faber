@@ -31,9 +31,10 @@ use radix_module::file_interface::{
     InterfaceAnnotationContract, InterfaceAnnotationContractField, InterfaceBodyChannel,
     InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
     InterfaceEligibilityContract, InterfaceEligibilityProof, InterfaceEnumVariant,
-    InterfaceFieldDefault, InterfaceGenericParam, InterfaceLibraryIdentity, InterfaceMethodExport,
-    InterfaceNominalExport, InterfaceQualifiedIdentity, InterfaceStructExport,
-    InterfaceStructField, InterfaceTensorEdgePolicyRequirement, InterfaceUnavailable,
+    InterfaceFieldDefault, InterfaceFieldWalkTemplate, InterfaceGenericParam,
+    InterfaceLibraryIdentity, InterfaceMethodExport, InterfaceNominalExport,
+    InterfaceQualifiedIdentity, InterfaceStructExport, InterfaceStructField,
+    InterfaceTensorEdgePolicyRequirement, InterfaceUnavailable,
     snapshot_interface_callable_with_identity, snapshot_interface_type_with_identity,
 };
 use radix_module::hir::{
@@ -354,7 +355,18 @@ fn insert_file_export_items(
         // a refused use, rather than treating the declaration as an unknown name.
         if let HirItemKind::Function(func) = &item.kind {
             if func.field_walk_template {
-                interface.field_walk_templates.insert(name.clone());
+                let template = InterfaceFieldWalkTemplate::snapshot(
+                    func,
+                    &item.annotations,
+                    &analysis.types,
+                    &analysis.interner,
+                    &analysis.resolver,
+                    export_identity.map(identity_for).as_ref(),
+                )
+                .ok();
+                interface
+                    .field_walk_templates
+                    .insert(name.clone(), template);
             }
             let availability: Vec<_> = item
                 .annotations

@@ -623,6 +623,9 @@ pub(crate) struct TypeChecker<'a> {
     pub(crate) twin_probed_receiver: Option<(HirId, TypeId)>,
     /// Returned expression whose runtime shape is checked against the result contract.
     pub(crate) current_shape_return_expr: Option<HirId>,
+    /// Cross-module/cross-package calls to imported `field_walk_template`s recorded for
+    /// per-concrete-type instantiation at the end of typechecking.
+    pub(super) imported_field_walk_calls: Vec<ImportedFieldWalkCall>,
     /// Zero-based value-argument ordinal currently being checked.
     pub(crate) current_shape_argument: Option<u32>,
     /// Field path while recursively checking a record-valued call argument.
@@ -1195,6 +1198,7 @@ impl<'a> TypeChecker<'a> {
             current_shape_call: None,
             twin_probed_receiver: None,
             current_shape_return_expr: None,
+            imported_field_walk_calls: Vec::new(),
             current_shape_argument: None,
             current_shape_fields: Vec::new(),
             current_shape_element: false,
@@ -1521,6 +1525,15 @@ impl<'a> TypeChecker<'a> {
         // All body constraints must exist before canonicalization memoizes their solutions.
         self.finalize_hir(hir);
     }
+}
+
+/// Cross-module call site targeting an imported `field_walk_template`.
+#[derive(Clone, Copy)]
+pub(super) struct ImportedFieldWalkCall {
+    pub(super) call_span: Span,
+    pub(super) namespace: Symbol,
+    pub(super) member: Symbol,
+    pub(super) is_selective: bool,
 }
 
 /// Complete per-body checking context swapped atomically at every body boundary

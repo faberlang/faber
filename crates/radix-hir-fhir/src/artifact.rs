@@ -110,6 +110,8 @@ pub struct FileInterfaceSnapshot {
     pub const_members: Vec<Symbol>,
     /// Sorted `(canonical name, consumer-visible export key)` rows for locale-projected interfaces.
     pub canonical_exports: Vec<(Symbol, Symbol)>,
+    /// Sorted consumer-visible symbols of exported functions flagged `field_walk_template`.
+    pub field_walk_templates: Vec<Symbol>,
     /// Stable library identity, or `None` if the exporter recorded none. Matching member names
     /// alone do not establish library identity.
     pub identity: Option<InterfaceLibraryIdentityWire>,
@@ -899,7 +901,7 @@ pub struct FunctionProvenanceTableWire {
 /// presentation witnesses, and family predicate HIR patterns (`Record`/`Tensor`, optional binding
 /// and resolved member), float generic constraints, and lockstep reduction sources and binders and
 /// synthetic walk-coordinate bindings.
-pub const SCHEMA_VERSION: u32 = 81;
+pub const SCHEMA_VERSION: u32 = 82;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

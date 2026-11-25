@@ -829,7 +829,159 @@ functio caller<U>(U u) → vacuum {
 }
 
 #[test]
-fn cross_package_template_call_reports_template_call_unresolved() {
+fn cross_package_template_call_instantiates_for_two_record_shapes() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceCallableParam,
+        InterfaceFieldWalkTemplate, InterfaceParam, InterfaceTypeSnapshot,
+    };
+    use crate::{PassConfig, Primitive, SemanticParamMode};
+    use radix_syntax::GenericParamKind;
+    use std::collections::BTreeMap;
+
+    let provider = test_support::analyze_source_la(
+        r#"
+functio count_fields<T>(T res) → numerus {
+    varia numerus n ← 0
+    itera ex res apud [k] sit v {
+        n ← n + 1
+    }
+    redde n
+}
+"#,
+    );
+    assert!(
+        provider.is_ok(),
+        "provider diagnostics: {:?}",
+        provider.result.diagnostics
+    );
+    let template_item = provider
+        .result
+        .hir
+        .as_ref()
+        .expect("provider hir")
+        .items
+        .iter()
+        .find(|item| {
+            matches!(
+                &item.kind,
+                radix_hir::HirItemKind::Function(func) if func.field_walk_template
+            )
+        })
+        .expect("provider must flag count_fields as field_walk_template");
+    let radix_hir::HirItemKind::Function(template_func) = &template_item.kind else {
+        unreachable!();
+    };
+    let template = InterfaceFieldWalkTemplate::snapshot(
+        template_func,
+        &template_item.annotations,
+        &provider.result.types,
+        &provider.interner,
+        &provider.result.resolver,
+        None,
+    )
+    .expect("field_walk_template must snapshot");
+
+    let mut iface = FileInterface::new();
+    iface
+        .field_walk_templates
+        .insert("count_fields".to_owned(), Some(template));
+    iface.insert(FileExport {
+        name: "count_fields".to_owned(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            type_params: vec![InterfaceCallableParam {
+                name: "T".to_owned(),
+                kind: GenericParamKind::Typus,
+                constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
+                default: None,
+            }],
+            tensor_edge_policy_requirements: Vec::new(),
+            params: vec![InterfaceParam {
+                ty: InterfaceTypeSnapshot::Param("T".to_owned()),
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+                axis: false,
+            }],
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            eligibility: None,
+            device: None,
+        }),
+    });
+
+    let mut file_interfaces = BTreeMap::new();
+    file_interfaces.insert("pkg".to_owned(), iface.clone());
+    file_interfaces.insert("./pkg".to_owned(), iface);
+    let mut config = PassConfig::for_checking();
+    config.file_interfaces = file_interfaces.clone();
+
+    let result = test_support::analyze_source_with_config_la(
+        r#"
+importa ex "./pkg" pkg
+
+incipit {
+    sit ratio<a: numerus> r1 ← ratio<a: numerus> { a = 1 }
+    sit ratio<x: textus, y: bivalens> r2 ← ratio<x: textus, y: bivalens> { x = "hi", y = verum }
+    sit numerus n1 ← pkg.count_fields(r1)
+    sit numerus n2 ← pkg.count_fields(r2)
+    nota n1, n2
+}
+"#,
+        config,
+    );
+    assert!(
+        result.is_ok(),
+        "expected cross-package template calls to instantiate, got: {:?}",
+        result.result.diagnostics
+    );
+    let instance_count = result
+        .result
+        .hir
+        .as_ref()
+        .expect("consumer hir")
+        .items
+        .iter()
+        .filter(|item| {
+            matches!(
+                &item.kind,
+                radix_hir::HirItemKind::Function(func) if func.field_walk_instance
+            )
+        })
+        .count();
+    assert_eq!(
+        instance_count, 2,
+        "expected 2 cross-package field_walk_instance functions"
+    );
+
+    let mut unresolved_config = PassConfig::for_checking();
+    unresolved_config.file_interfaces = file_interfaces;
+    let unresolved = test_support::analyze_source_with_config_la(
+        r#"
+importa ex "./pkg" pkg
+
+functio caller<U>(U u) → numerus {
+    redde pkg.count_fields(u)
+}
+"#,
+        unresolved_config,
+    );
+    assert!(
+        !unresolved.is_ok(),
+        "expected cross-package call without concrete witnesses to reject"
+    );
+    assert!(
+        unresolved.result.diagnostics.iter().any(|diag| {
+            diag.is_error() && diag.issue() == Some("itera_campi_template_call_unresolved")
+        }),
+        "expected itera_campi_template_call_unresolved, got: {:?}",
+        unresolved.result.diagnostics
+    );
+}
+
+#[test]
+fn cross_package_template_call_without_body_reports_template_call_unresolved() {
     use crate::file_interface::{
         FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceCallableParam,
         InterfaceParam, InterfaceTypeSnapshot,
@@ -839,7 +991,7 @@ fn cross_package_template_call_reports_template_call_unresolved() {
     use std::collections::BTreeMap;
 
     let mut iface = FileInterface::new();
-    iface.field_walk_templates.insert("walk".to_owned());
+    iface.field_walk_templates.insert("walk".to_owned(), None);
     iface.insert(FileExport {
         name: "walk".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
@@ -894,4 +1046,290 @@ incipit {
         "expected itera_campi_template_call_unresolved, got: {:?}",
         result.result.diagnostics
     );
+}
+
+#[test]
+fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
+    use crate::file_interface::InterfaceFieldWalkTemplate;
+    use radix_hir::{
+        DefId, HirBlock, HirCallArg, HirCasuArm, HirConversioTarget, HirExpression,
+        HirExpressionKind, HirFunction, HirId, HirLiteral, HirNonNullKind, HirOptionalChainKind,
+        HirPattern, HirStatement, HirStatementKind,
+    };
+    use radix_lexer::{Interner, Span, Symbol};
+
+    let mut producer_interner = Interner::new();
+    // Pre-populate producer interner so its Symbol IDs do NOT match a fresh consumer interner.
+    let _pad_a = producer_interner.intern("pad_a");
+    let _pad_b = producer_interner.intern("pad_b");
+    let _pad_c = producer_interner.intern("pad_c");
+
+    let sym_fn = producer_interner.intern("tmpl");
+    let sym_param = producer_interner.intern("x");
+    let sym_k = producer_interner.intern("k");
+    let sym_v = producer_interner.intern("v");
+    let sym_spec = producer_interner.intern("04d");
+    let sym_hint = producer_interner.intern("hex");
+    let sym_assign_hint = producer_interner.intern("trim");
+    let sym_named_opt = producer_interner.intern("opt_arg");
+    let sym_named_nn = producer_interner.intern("nn_arg");
+    let sym_abs = producer_interner.intern("abs");
+    let sym_route = producer_interner.intern("/route");
+    let sym_neg_float = producer_interner.intern("1.25");
+
+    let mut types = crate::TypeTable::new();
+    let num_ty = types.intern(crate::Type::Primitive(crate::Primitive::Numerus));
+    let txt_ty = types.intern(crate::Type::Primitive(crate::Primitive::Textus));
+    let vac_ty = types.intern(crate::Type::Primitive(crate::Primitive::Vacuum));
+    let span = Span::new(0, 0);
+
+    let expr = |kind| HirExpression {
+        id: HirId(0),
+        kind,
+        ty: Some(num_ty),
+        span,
+    };
+    let pat_expr = expr(HirExpressionKind::Discerne {
+        scrutinees: vec![expr(HirExpressionKind::Path(DefId(1)))],
+        arms: vec![HirCasuArm {
+            patterns: vec![HirPattern::NegatedLiteral(HirLiteral::FloatText {
+                text: sym_neg_float,
+                value: 1.25,
+            })],
+            body: expr(HirExpressionKind::Vacua),
+            span,
+        }],
+        exhaustive: false,
+    });
+    let body = HirBlock {
+        statements: vec![
+            HirStatement {
+                id: HirId(1),
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::Format {
+                    value: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
+                    spec: sym_spec,
+                })),
+                span,
+            },
+            HirStatement {
+                id: HirId(2),
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::Conversio {
+                    source: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
+                    target: HirConversioTarget::Type(txt_ty),
+                    params: vec![sym_hint],
+                    recovery: None,
+                    route: None,
+                    implicit: None,
+                })),
+                span,
+            },
+            HirStatement {
+                id: HirId(3),
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::ConversioAssign {
+                    target: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
+                    source: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
+                    recovery: None,
+                    params: vec![sym_assign_hint],
+                })),
+                span,
+            },
+            HirStatement {
+                id: HirId(4),
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::OptionalChain(
+                    Box::new(expr(HirExpressionKind::Path(DefId(1)))),
+                    HirOptionalChainKind::Call(vec![HirCallArg {
+                        name: Some(sym_named_opt),
+                        spread: false,
+                        marker: None,
+                        expr: expr(HirExpressionKind::Path(DefId(1))),
+                        span,
+                    }]),
+                ))),
+                span,
+            },
+            HirStatement {
+                id: HirId(5),
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::NonNull(
+                    Box::new(expr(HirExpressionKind::Path(DefId(1)))),
+                    HirNonNullKind::Call(vec![HirCallArg {
+                        name: Some(sym_named_nn),
+                        spread: false,
+                        marker: None,
+                        expr: expr(HirExpressionKind::Path(DefId(1))),
+                        span,
+                    }]),
+                ))),
+                span,
+            },
+            HirStatement {
+                id: HirId(6),
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::TypeCheck {
+                    positive: true,
+                    expr: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
+                    ty: num_ty,
+                    finite_abs: Some(sym_abs),
+                })),
+                span,
+            },
+            HirStatement {
+                id: HirId(7),
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::Ad {
+                    route: sym_route,
+                    opener: None,
+                })),
+                span,
+            },
+            HirStatement {
+                id: HirId(8),
+                kind: HirStatementKind::Expr(pat_expr),
+                span,
+            },
+            HirStatement {
+                id: HirId(9),
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::IteraCampi {
+                    source: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
+                    name_binding: DefId(2),
+                    name_binding_name: sym_k,
+                    value_binding: DefId(3),
+                    value_binding_name: sym_v,
+                    authored_body: Box::new(HirBlock {
+                        statements: Vec::new(),
+                        expr: None,
+                        end: None,
+                        breakable: None,
+                        span,
+                    }),
+                    steps: Vec::new(),
+                })),
+                span,
+            },
+        ],
+        expr: None,
+        end: None,
+        breakable: None,
+        span,
+    };
+
+    let func = HirFunction {
+        name: sym_fn,
+        type_params: Vec::new(),
+        params: vec![radix_hir::HirParam {
+            def_id: DefId(1),
+            name: sym_param,
+            ty: num_ty,
+            mode: radix_hir::HirParamMode::Owned,
+            optional: false,
+            sponte: false,
+            default: None,
+            span,
+        }],
+        cli_args: None,
+        ret_ty: Some(vac_ty),
+        err_ty: None,
+        body: Some(body),
+        posture: radix_syntax::CallablePosture::default(),
+        is_async: false,
+        is_generator: false,
+        is_kernel: false,
+        nucleum_fragment: false,
+        test: None,
+        field_walk_template: true,
+        field_walk_instance: false,
+    };
+
+    let resolver = crate::Resolver::new();
+    let template = InterfaceFieldWalkTemplate::snapshot(
+        &func,
+        &[],
+        &types,
+        &producer_interner,
+        &resolver,
+        None,
+    )
+    .expect("snapshot must succeed");
+
+    // Import into a consumer interner with completely different pre-existing symbols.
+    let mut consumer_interner = Interner::new();
+    for i in 0..20 {
+        consumer_interner.intern(&format!("consumer_noise_{i}"));
+    }
+    let consumer_resolver = crate::Resolver::new();
+    let (imported, _) = template
+        .import(&mut types, &mut consumer_interner, &consumer_resolver)
+        .expect("import must succeed");
+
+    let stmts = &imported.body.expect("body").statements;
+    let resolve = |s: Symbol| consumer_interner.resolve(s);
+    assert_eq!(resolve(imported.name), "tmpl");
+    match &stmts[0].kind {
+        HirStatementKind::Expr(e) => match &e.kind {
+            HirExpressionKind::Format { spec, .. } => assert_eq!(resolve(*spec), "04d"),
+            other => panic!("unexpected {other:?}"),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
+    match &stmts[1].kind {
+        HirStatementKind::Expr(e) => match &e.kind {
+            HirExpressionKind::Conversio { params, .. } => {
+                assert_eq!(resolve(params[0]), "hex");
+            }
+            other => panic!("unexpected {other:?}"),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
+    match &stmts[2].kind {
+        HirStatementKind::Expr(e) => match &e.kind {
+            HirExpressionKind::ConversioAssign { params, .. } => {
+                assert_eq!(resolve(params[0]), "trim");
+            }
+            other => panic!("unexpected {other:?}"),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
+    match &stmts[3].kind {
+        HirStatementKind::Expr(e) => match &e.kind {
+            HirExpressionKind::OptionalChain(_, HirOptionalChainKind::Call(args)) => {
+                assert_eq!(resolve(args[0].name.expect("opt arg name")), "opt_arg");
+            }
+            other => panic!("unexpected {other:?}"),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
+    match &stmts[4].kind {
+        HirStatementKind::Expr(e) => match &e.kind {
+            HirExpressionKind::NonNull(_, HirNonNullKind::Call(args)) => {
+                assert_eq!(resolve(args[0].name.expect("nn arg name")), "nn_arg");
+            }
+            other => panic!("unexpected {other:?}"),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
+    match &stmts[5].kind {
+        HirStatementKind::Expr(e) => match &e.kind {
+            HirExpressionKind::TypeCheck { finite_abs, .. } => {
+                assert_eq!(resolve(finite_abs.expect("finite_abs")), "abs");
+            }
+            other => panic!("unexpected {other:?}"),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
+    match &stmts[6].kind {
+        HirStatementKind::Expr(e) => match &e.kind {
+            HirExpressionKind::Ad { route, .. } => assert_eq!(resolve(*route), "/route"),
+            other => panic!("unexpected {other:?}"),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
+    match &stmts[7].kind {
+        HirStatementKind::Expr(e) => match &e.kind {
+            HirExpressionKind::Discerne { arms, .. } => match &arms[0].patterns[0] {
+                HirPattern::NegatedLiteral(HirLiteral::FloatText { text, .. }) => {
+                    assert_eq!(resolve(*text), "1.25");
+                }
+                other => panic!("unexpected {other:?}"),
+            },
+            other => panic!("unexpected {other:?}"),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
 }

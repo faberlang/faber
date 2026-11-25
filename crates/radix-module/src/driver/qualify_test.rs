@@ -171,6 +171,7 @@ fn imported_compiled_device_mode_is_checked_before_any_target_output() {
                 identity: None,
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
+                field_walk_templates: Vec::new(),
                 exports: Vec::new(),
                 unavailable: Vec::new(),
                 const_values: Vec::new(),
