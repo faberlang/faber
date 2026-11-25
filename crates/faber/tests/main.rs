@@ -43,6 +43,7 @@ mod kernel_complexity_test;
 mod kernel_head_equivalence_test;
 #[cfg(feature = "hir-faber")]
 mod kernel_tier_test;
+mod kir_integer_envelope_test;
 mod library_home_dispatch_test;
 mod locale_lanes_test;
 mod manifest_check_test;
