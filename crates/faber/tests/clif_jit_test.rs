@@ -1426,3 +1426,143 @@ fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
     assert_eq!(default.status, Some(0), "{default:?}");
     assert_eq!(default.stdout, runner.stdout);
 }
+
+#[test]
+fn failable_scalar_arithmetic_methods_report_on_error_channel_while_operators_die() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let caught_and_propagated = write(
+        dir.path(),
+        "failable_scalar_arith",
+        r#"+++
+locale = "en"
++++
+fn prop_div(int a, int b) → int ⇥ string {
+    return a.divided(b)
+}
+fn prop_mod(int a, int b) → int ⇥ string {
+    return a.modulo(b)
+}
+fn prop_pow(int a, int b) → int ⇥ string {
+    return a.power(b)
+}
+fn prop_shl(int a, int b) → int ⇥ string {
+    return a.shifted_left(b)
+}
+fn prop_shr(int a, int b) → int ⇥ string {
+    return a.shifted_right(b)
+}
+main {
+    do { let int ? ← prop_div(10, 0) } catch e { print "div_prop" }
+    do { let int ? ← prop_mod(10, 0) } catch e { print "mod_prop" }
+    do {
+        let int n ← -1
+        let int ? ← prop_pow(2, n)
+    } catch e { print "pow_neg_prop" }
+    do { let int ? ← prop_pow(2, 63) } catch e { print "pow_over_prop" }
+    do {
+        let int n ← -1
+        let int ? ← prop_shl(1, n)
+    } catch e { print "shl_neg_prop" }
+    do { let int ? ← prop_shl(1, 63) } catch e { print "shl_over_prop" }
+    do {
+        let int n ← -1
+        let int ? ← prop_shr(8, n)
+    } catch e { print "shr_neg_prop" }
+
+    mut int x ← 10
+    do { x.divide(0) } catch e { print "div_mut" }
+    print x
+    do { x.modulo_assign(0) } catch e { print "mod_mut" }
+    print x
+    do {
+        let int n ← -1
+        x.shift_left(n)
+    } catch e { print "shl_neg_mut" }
+    print x
+    do { x.shift_left(63) } catch e { print "shl_over_mut" }
+    print x
+    do {
+        let int n ← -1
+        x.shift_right(n)
+    } catch e { print "shr_neg_mut" }
+    print x
+}
+"#,
+    );
+    let expected = "\
+div_prop
+mod_prop
+pow_neg_prop
+pow_over_prop
+shl_neg_prop
+shl_over_prop
+shr_neg_prop
+div_mut
+10
+mod_mut
+10
+shl_neg_mut
+10
+shl_over_mut
+10
+shr_neg_mut
+10
+";
+    let jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit"])
+            .arg(&caught_and_propagated),
+    );
+    assert_eq!(jit.status, Some(0), "{}", jit.stderr);
+    assert_eq!(jit.stdout, expected);
+
+    let unhandled = write(
+        dir.path(),
+        "failable_scalar_unhandled",
+        "+++\nlocale = \"en\"\n+++\nmain {\n    print 10.divided(0)\n}\n",
+    );
+    let unhandled_jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit"])
+            .arg(&unhandled),
+    );
+    assert_ne!(
+        unhandled_jit.status,
+        Some(0),
+        "unhandled divided(0) must trap"
+    );
+
+    let operator_div = write(
+        dir.path(),
+        "operator_div_dies",
+        "+++\nlocale = \"en\"\n+++\nmain {\n    do { print (10 / 0) } catch e { print \"caught\" }\n}\n",
+    );
+    let op_div_jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit"])
+            .arg(&operator_div),
+    );
+    assert_ne!(
+        op_div_jit.status,
+        Some(0),
+        "glyph `/` must still die even inside do/catch"
+    );
+    assert!(!op_div_jit.stdout.contains("caught"));
+
+    let operator_shl = write(
+        dir.path(),
+        "operator_shl_dies",
+        "+++\nlocale = \"en\"\n+++\nmain {\n    let int n ← -1\n    do { print (1 ⇐ n) } catch e { print \"caught\" }\n}\n",
+    );
+    let op_shl_jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit"])
+            .arg(&operator_shl),
+    );
+    assert_ne!(
+        op_shl_jit.status,
+        Some(0),
+        "glyph `⇐` must still die even inside do/catch"
+    );
+    assert!(!op_shl_jit.stdout.contains("caught"));
+}

@@ -4,6 +4,77 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::lower) enum ScalarArithOp {
+    Div,
+    Mod,
+    Pow,
+    Shl,
+    Shr,
+}
+
+#[derive(Clone, Copy)]
+enum IntFamily {
+    Signed { bits: u8, min: i64, max: i64 },
+    Unsigned { bits: u8, max: u64 },
+}
+
+impl IntFamily {
+    fn from_type(ty: &Type) -> Option<Self> {
+        match ty {
+            Type::Primitive(Primitive::Numerus) | Type::RangedInt { .. } | Type::WitnessRangedInt { .. } => {
+                Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX })
+            }
+            Type::SizedNumeric(Primitive::Numerus, width) | Type::SaturatingWord(width) => Some(match width {
+                NumericWidth::I8 => Self::Signed { bits: 8, min: i64::from(i8::MIN), max: i64::from(i8::MAX) },
+                NumericWidth::I16 => Self::Signed { bits: 16, min: i64::from(i16::MIN), max: i64::from(i16::MAX) },
+                NumericWidth::I32 => Self::Signed { bits: 32, min: i64::from(i32::MIN), max: i64::from(i32::MAX) },
+                NumericWidth::I64 => Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX },
+                NumericWidth::U8 => Self::Unsigned { bits: 8, max: u64::from(u8::MAX) },
+                NumericWidth::U16 => Self::Unsigned { bits: 16, max: u64::from(u16::MAX) },
+                NumericWidth::U32 => Self::Unsigned { bits: 32, max: u64::from(u32::MAX) },
+                NumericWidth::U64 => Self::Unsigned { bits: 64, max: u64::MAX },
+                NumericWidth::D64 | NumericWidth::Inf => return None,
+                NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64 => return None,
+            }),
+            _ => None,
+        }
+    }
+
+    fn max_constant(self) -> MirOperand {
+        match self {
+            Self::Signed { max, .. } => MirOperand::Constant(MirConstant::Int(max)),
+            Self::Unsigned { max, .. } => {
+                if let Ok(signed) = i64::try_from(max) {
+                    MirOperand::Constant(MirConstant::Int(signed))
+                } else {
+                    MirOperand::Constant(MirConstant::UInt(max))
+                }
+            }
+        }
+    }
+}
+
+fn modular_bits(width: NumericWidth) -> i64 {
+    match width {
+        NumericWidth::I8 | NumericWidth::U8 => 8,
+        NumericWidth::I16 | NumericWidth::U16 => 16,
+        NumericWidth::I32 | NumericWidth::U32 => 32,
+        NumericWidth::I64 | NumericWidth::U64 => 64,
+        _ => 64,
+    }
+}
+
+fn modular_min_signed(width: NumericWidth) -> Option<i64> {
+    match width {
+        NumericWidth::I8 => Some(i64::from(i8::MIN)),
+        NumericWidth::I16 => Some(i64::from(i16::MIN)),
+        NumericWidth::I32 => Some(i64::from(i32::MIN)),
+        NumericWidth::I64 => Some(i64::MIN),
+        _ => None,
+    }
+}
+
 /// Whether an integer type's values can be negative.
 ///
 /// Bare `numerus` is the signed 64-bit carrier; sized widths decide by their
@@ -59,11 +130,9 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::Atomic(op), lowered_args, ty, expr.span))
     }
 
-    /// Recognize the numeric `potentia` row, which needs an expansion rather than a late method
-    /// call.
-    ///
-    /// Other numeric method twins normally arrive as operator HIR; no matching numeric row is a
-    /// no-op.
+    /// Recognize the 9 failable numeric scalar arithmetic methods (`divisa`/`divida`,
+    /// `modulata`/`modula`, `potentia`, `sinistrata`/`sinistra`, `dextrata`/`dextra`)
+    /// and lower them through failable helpers so error cases route to the error channel.
     pub(super) fn lower_numeric_operator_method(
         &mut self,
         receiver: &HirExpression,
@@ -71,16 +140,57 @@ impl FunctionBuilder<'_> {
         args: &[HirCallArg],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        if method_name != "potentia" {
-            return None;
-        }
+        let (op, in_place) = match method_name {
+            "divisa" => (ScalarArithOp::Div, false),
+            "divida" => (ScalarArithOp::Div, true),
+            "modulata" => (ScalarArithOp::Mod, false),
+            "modula" => (ScalarArithOp::Mod, true),
+            "potentia" => (ScalarArithOp::Pow, false),
+            "sinistrata" => (ScalarArithOp::Shl, false),
+            "sinistra" => (ScalarArithOp::Shl, true),
+            "dextrata" => (ScalarArithOp::Shr, false),
+            "dextra" => (ScalarArithOp::Shr, true),
+            _ => return None,
+        };
         let receiver_ty = receiver.ty?;
-        let normalized = self.normalized_type(receiver_ty);
+        let payload_ty = self.method_receiver_payload_id(receiver_ty);
+        let normalized = self.normalized_type(payload_ty);
         let entry = radix_intrinsics::lookup_method_for_type(normalized, method_name, args.len())?;
         if !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric) {
             return None;
         }
-        self.lower_potentia(receiver, receiver_ty, args, expr)
+        if op == ScalarArithOp::Pow {
+            return self.lower_potentia(receiver, payload_ty, args, expr);
+        }
+        let [arg] = args else {
+            return None;
+        };
+        if self.device_role.is_some() {
+            return None;
+        }
+        let op_ty = if in_place {
+            MirType::semantic(payload_ty)
+        } else {
+            self.expr_ty(expr)?
+        };
+        let arg_ty = self.expr_ty(&arg.expr)?;
+        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        if in_place {
+            let place = self.lower_projectable_place(receiver)?;
+            let lhs = MirOperand::Place(place.clone());
+            let rhs = self.lower_expr_value(&arg.expr)?;
+            let helper = self.push_scalar_arith_helper(op, op_ty, arg_ty, op_ty, textus, expr.span);
+            let value =
+                self.lower_failable_call(MirCallee::Function(helper), vec![lhs, rhs], op_ty, textus, None, expr.span);
+            self.assign(place, value, op_ty, expr.span);
+            Some(MirOperand::Constant(MirConstant::Unit))
+        } else {
+            let lhs = self.lower_expr_value(receiver)?;
+            let rhs = self.lower_expr_value(&arg.expr)?;
+            let helper =
+                self.push_scalar_arith_helper(op, MirType::semantic(payload_ty), arg_ty, op_ty, textus, expr.span);
+            Some(self.lower_failable_call(MirCallee::Function(helper), vec![lhs, rhs], op_ty, textus, None, expr.span))
+        }
     }
 
     /// Dispatch integer and float exponentiation; other receiver families return `None`.
@@ -92,8 +202,55 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         match self.normalized_type(receiver_ty) {
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
-                self.lower_integer_potentia(receiver, receiver_ty, args, expr)
+            Type::Primitive(Primitive::Numerus)
+            | Type::SizedNumeric(Primitive::Numerus, _)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. } => {
+                if self.device_role.is_some() {
+                    return self.lower_integer_potentia(receiver, receiver_ty, args, expr);
+                }
+                let ty = self.expr_ty(expr)?;
+                let [arg] = args else {
+                    return None;
+                };
+                let decimal = self.is_decimal_receiver(receiver_ty);
+                let numerus_ty = MirType::semantic(self.types.primitive(Primitive::Numerus));
+                let base = self.lower_expr_value(receiver)?;
+                let argument = self.lower_expr_value(&arg.expr)?;
+                let argument_ty = self.expr_ty(&arg.expr)?;
+                let (exponent_ty, exponent) = if decimal {
+                    let argument_temp = self.assign_new_temp(MirValueKind::Operand(argument), argument_ty, expr.span);
+                    let converted = self.runtime_call_value(
+                        MirIntrinsic::Convert(MirConversion {
+                            store: None,
+                            flavor: MirConversionFlavor::Runtime,
+                            source_ty: argument_ty,
+                            target_ty: numerus_ty,
+                            params: Vec::new(),
+                            recovery: None,
+                            recovery_block: None,
+                            struct_defaults: Vec::new(),
+                        }),
+                        vec![MirOperand::Temp(argument_temp)],
+                        numerus_ty,
+                        expr.span,
+                    );
+                    (numerus_ty, converted)
+                } else {
+                    (argument_ty, argument)
+                };
+                let (base_start, exponent_start) =
+                    self.integer_potentia_starts(base, exponent, receiver_ty, ty, &arg.expr, expr.span);
+                let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+                let helper = self.push_scalar_arith_helper(ScalarArithOp::Pow, ty, exponent_ty, ty, textus, expr.span);
+                Some(self.lower_failable_call(
+                    MirCallee::Function(helper),
+                    vec![base_start, exponent_start],
+                    ty,
+                    textus,
+                    None,
+                    expr.span,
+                ))
             }
             Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
                 self.lower_fractus_potentia(receiver, args, expr)
@@ -324,13 +481,9 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(multiply);
-        let product = self.binary_temp(
-            MirBinOp::Mul,
-            MirOperand::Place(accumulator_place.clone()),
-            MirOperand::Place(base_place.clone()),
-            ty,
-            span,
-        );
+        let acc_val = MirOperand::Place(accumulator_place.clone());
+        let base_val = MirOperand::Place(base_place.clone());
+        let product = self.checked_potentia_mul(acc_val, base_val, ty, span);
         self.assign(accumulator_place.clone(), product, ty, span);
         self.terminate_current(MirTerminatorKind::Goto(shift), span);
 
@@ -356,20 +509,15 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(square);
-        let squared = self.binary_temp(
-            MirBinOp::Mul,
-            MirOperand::Place(base_place.clone()),
-            MirOperand::Place(base_place.clone()),
-            ty,
-            span,
-        );
+        let base_sq = MirOperand::Place(base_place.clone());
+        let squared = self.checked_potentia_mul(base_sq.clone(), base_sq, ty, span);
         self.assign(base_place.clone(), squared, ty, span);
         self.terminate_current(MirTerminatorKind::Goto(loop_check), span);
         done
     }
 
-    /// Branch nonnegative exponents to `proceed`; negative counts panic rather than take an error
-    /// channel.
+    /// Branch nonnegative exponents to `proceed`; negative counts return on the error channel when
+    /// `self.error_ty` is set, or panic otherwise.
     pub(super) fn trap_negative_potentia_exponent(&mut self, exponent: &MirPlace, proceed: MirBlockId, span: Span) {
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
         let negative = self.binary_temp(
@@ -386,6 +534,10 @@ impl FunctionBuilder<'_> {
         );
         self.switch_to(trap);
         let message = MirOperand::Constant(MirConstant::String(self.context.diagnostic_potentia_negative_exponent));
+        if self.error_ty.is_some() {
+            self.terminate_current(MirTerminatorKind::ReturnError(message), span);
+            return;
+        }
         let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
         self.append_stmt(MirStatement {
             kind: MirStatementKind::RuntimeCall {
@@ -395,6 +547,531 @@ impl FunctionBuilder<'_> {
             span,
         });
         self.terminate_current(MirTerminatorKind::Unreachable, span);
+    }
+
+    /// Multiply `a * b` inside `emit_potentia_loop`, returning an overflow error on the error
+    /// channel when `self.error_ty` is set and `ty` is a bounded integer family.
+    fn checked_potentia_mul(&mut self, a: MirOperand, b: MirOperand, ty: MirType, span: Span) -> MirOperand {
+        let int_family = self
+            .error_ty
+            .is_some()
+            .then(|| IntFamily::from_type(self.normalized_type(ty.semantic_id())))
+            .flatten();
+        let Some(family) = int_family else {
+            return self.binary_temp(MirBinOp::Mul, a, b, ty, span);
+        };
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let overflow_msg = MirOperand::Constant(MirConstant::String(self.context.diagnostic_numerus_overflow));
+        let ok_block = self.fresh_block(span);
+        let err_block = self.fresh_block(span);
+        let a_zero = self.binary_temp(
+            MirBinOp::Eq,
+            a.clone(),
+            MirOperand::Constant(MirConstant::Int(0)),
+            bool_ty,
+            span,
+        );
+        let b_zero = self.binary_temp(
+            MirBinOp::Eq,
+            b.clone(),
+            MirOperand::Constant(MirConstant::Int(0)),
+            bool_ty,
+            span,
+        );
+        let any_zero = self.binary_temp(MirBinOp::Or, a_zero, b_zero, bool_ty, span);
+        let check_nonzero = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: any_zero, then_block: ok_block, else_block: check_nonzero },
+            span,
+        );
+
+        self.switch_to(check_nonzero);
+        match family {
+            IntFamily::Unsigned { .. } => {
+                let max_op = family.max_constant();
+                let limit = self.binary_temp(MirBinOp::Div, max_op, b.clone(), ty, span);
+                let too_big = self.binary_temp(MirBinOp::Gt, a.clone(), limit, bool_ty, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: too_big, then_block: err_block, else_block: ok_block },
+                    span,
+                );
+            }
+            IntFamily::Signed { min, max, .. } => {
+                let min_op = MirOperand::Constant(MirConstant::Int(min));
+                let max_op = MirOperand::Constant(MirConstant::Int(max));
+                let zero = MirOperand::Constant(MirConstant::Int(0));
+                let one = MirOperand::Constant(MirConstant::Int(1));
+
+                // Guard `min` operands before negating or dividing.
+                let a_is_min = self.binary_temp(MirBinOp::Eq, a.clone(), min_op.clone(), bool_ty, span);
+                let b_is_one = self.binary_temp(MirBinOp::Eq, b.clone(), one.clone(), bool_ty, span);
+                let a_min_ok = self.binary_temp(
+                    MirBinOp::NotEq,
+                    b_is_one,
+                    MirOperand::Constant(MirConstant::Bool(true)),
+                    bool_ty,
+                    span,
+                );
+                let a_min_fail = self.binary_temp(MirBinOp::And, a_is_min, a_min_ok, bool_ty, span);
+
+                let b_is_min = self.binary_temp(MirBinOp::Eq, b.clone(), min_op.clone(), bool_ty, span);
+                let a_is_one = self.binary_temp(MirBinOp::Eq, a.clone(), one, bool_ty, span);
+                let b_min_ok = self.binary_temp(
+                    MirBinOp::NotEq,
+                    a_is_one,
+                    MirOperand::Constant(MirConstant::Bool(true)),
+                    bool_ty,
+                    span,
+                );
+                let b_min_fail = self.binary_temp(MirBinOp::And, b_is_min, b_min_ok, bool_ty, span);
+
+                let min_fail = self.binary_temp(MirBinOp::Or, a_min_fail, b_min_fail, bool_ty, span);
+                let sign_check = self.fresh_block(span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: min_fail, then_block: err_block, else_block: sign_check },
+                    span,
+                );
+
+                self.switch_to(sign_check);
+                let a_pos = self.binary_temp(MirBinOp::Gt, a.clone(), zero.clone(), bool_ty, span);
+                let pos_a_block = self.fresh_block(span);
+                let neg_a_block = self.fresh_block(span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: a_pos, then_block: pos_a_block, else_block: neg_a_block },
+                    span,
+                );
+
+                // a > 0
+                self.switch_to(pos_a_block);
+                let b_pos = self.binary_temp(MirBinOp::Gt, b.clone(), zero.clone(), bool_ty, span);
+                let pp = self.fresh_block(span);
+                let pn = self.fresh_block(span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: b_pos, then_block: pp, else_block: pn },
+                    span,
+                );
+                self.switch_to(pp);
+                let lim_pp = self.binary_temp(MirBinOp::Div, max_op.clone(), b.clone(), ty, span);
+                let over_pp = self.binary_temp(MirBinOp::Gt, a.clone(), lim_pp, bool_ty, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: over_pp, then_block: err_block, else_block: ok_block },
+                    span,
+                );
+                self.switch_to(pn);
+                let lim_pn = self.binary_temp(MirBinOp::Div, min_op.clone(), a.clone(), ty, span);
+                let rem_pn = self.binary_temp(MirBinOp::Mod, min_op.clone(), a.clone(), ty, span);
+                let rem_zero_pn = self.binary_temp(MirBinOp::Eq, rem_pn, zero.clone(), bool_ty, span);
+                let exact_over_pn = self.binary_temp(MirBinOp::Lt, b.clone(), lim_pn.clone(), bool_ty, span);
+                let inexact_over_pn = self.binary_temp(MirBinOp::LtEq, b.clone(), lim_pn, bool_ty, span);
+                let pn_exact = self.binary_temp(MirBinOp::And, rem_zero_pn.clone(), exact_over_pn, bool_ty, span);
+                let not_rem_zero_pn = self.binary_temp(
+                    MirBinOp::NotEq,
+                    rem_zero_pn,
+                    MirOperand::Constant(MirConstant::Bool(true)),
+                    bool_ty,
+                    span,
+                );
+                let pn_inexact = self.binary_temp(MirBinOp::And, not_rem_zero_pn, inexact_over_pn, bool_ty, span);
+                let over_pn = self.binary_temp(MirBinOp::Or, pn_exact, pn_inexact, bool_ty, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: over_pn, then_block: err_block, else_block: ok_block },
+                    span,
+                );
+
+                // a < 0
+                self.switch_to(neg_a_block);
+                let b_pos2 = self.binary_temp(MirBinOp::Gt, b.clone(), zero.clone(), bool_ty, span);
+                let np = self.fresh_block(span);
+                let nn = self.fresh_block(span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: b_pos2, then_block: np, else_block: nn },
+                    span,
+                );
+                self.switch_to(np);
+                let lim_np = self.binary_temp(MirBinOp::Div, min_op.clone(), b.clone(), ty, span);
+                let rem_np = self.binary_temp(MirBinOp::Mod, min_op, b.clone(), ty, span);
+                let rem_zero_np = self.binary_temp(MirBinOp::Eq, rem_np, zero, bool_ty, span);
+                let exact_over_np = self.binary_temp(MirBinOp::Lt, a.clone(), lim_np.clone(), bool_ty, span);
+                let inexact_over_np = self.binary_temp(MirBinOp::LtEq, a.clone(), lim_np, bool_ty, span);
+                let np_exact = self.binary_temp(MirBinOp::And, rem_zero_np.clone(), exact_over_np, bool_ty, span);
+                let not_rem_zero_np = self.binary_temp(
+                    MirBinOp::NotEq,
+                    rem_zero_np,
+                    MirOperand::Constant(MirConstant::Bool(true)),
+                    bool_ty,
+                    span,
+                );
+                let np_inexact = self.binary_temp(MirBinOp::And, not_rem_zero_np, inexact_over_np, bool_ty, span);
+                let over_np = self.binary_temp(MirBinOp::Or, np_exact, np_inexact, bool_ty, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: over_np, then_block: err_block, else_block: ok_block },
+                    span,
+                );
+                self.switch_to(nn);
+                let neg_a = MirOperand::Temp(self.assign_new_temp(
+                    MirValueKind::Unary { op: MirUnOp::Neg, operand: a.clone() },
+                    ty,
+                    span,
+                ));
+                let neg_b = MirOperand::Temp(self.assign_new_temp(
+                    MirValueKind::Unary { op: MirUnOp::Neg, operand: b.clone() },
+                    ty,
+                    span,
+                ));
+                let lim_nn = self.binary_temp(MirBinOp::Div, max_op, neg_b, ty, span);
+                let over_nn = self.binary_temp(MirBinOp::Gt, neg_a, lim_nn, bool_ty, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: over_nn, then_block: err_block, else_block: ok_block },
+                    span,
+                );
+            }
+        }
+
+        self.switch_to(err_block);
+        self.terminate_current(MirTerminatorKind::ReturnError(overflow_msg), span);
+
+        self.switch_to(ok_block);
+        self.binary_temp(MirBinOp::Mul, a, b, ty, span)
+    }
+
+    /// Cache a failable scalar arithmetic helper for `divisa`/`divida`, `modulata`/`modula`,
+    /// `potentia`, `sinistrata`/`sinistra`, or `dextrata`/`dextra`.
+    pub(super) fn push_scalar_arith_helper(
+        &mut self,
+        op: ScalarArithOp,
+        receiver_ty: MirType,
+        arg_ty: MirType,
+        return_ty: MirType,
+        error_ty: MirType,
+        span: Span,
+    ) -> MirFunctionId {
+        let key = super::SyntheticHelperKey::ScalarArith { op, receiver_ty, arg_ty, return_ty, error_ty };
+        if let Some(&id) = self.synthetic_helpers.get(&key) {
+            return id;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
+        )]
+        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let mut nested = FunctionBuilder::for_function(
+            self.types,
+            Some(error_ty),
+            Self::clone_context(&self.context),
+            id,
+            self.device_role,
+            None,
+        );
+        let lhs_local = nested.next_local_id();
+        nested
+            .params
+            .push(MirParam { local: lhs_local, name: None, ty: receiver_ty, mode: MirParamMode::Owned, span });
+        nested
+            .locals
+            .push(MirLocalDecl { id: lhs_local, name: None, ty: receiver_ty, mutable: false, span });
+        let rhs_local = nested.next_local_id();
+        nested
+            .params
+            .push(MirParam { local: rhs_local, name: None, ty: arg_ty, mode: MirParamMode::Owned, span });
+        nested
+            .locals
+            .push(MirLocalDecl { id: rhs_local, name: None, ty: arg_ty, mutable: false, span });
+        let lhs = MirOperand::Place(MirPlace::local(lhs_local));
+        let rhs = MirOperand::Place(MirPlace::local(rhs_local));
+
+        let entry = nested.fresh_block(span);
+        nested.switch_to(entry);
+
+        match op {
+            ScalarArithOp::Div | ScalarArithOp::Mod => {
+                nested.emit_checked_scalar_div_mod(op == ScalarArithOp::Mod, lhs, rhs, receiver_ty, return_ty, span);
+            }
+            ScalarArithOp::Shl | ScalarArithOp::Shr => {
+                nested.emit_checked_scalar_shift(op == ScalarArithOp::Shr, lhs, rhs, receiver_ty, return_ty, span);
+            }
+            ScalarArithOp::Pow => {
+                let acc_local = nested.next_local_id();
+                nested
+                    .locals
+                    .push(MirLocalDecl { id: acc_local, name: None, ty: return_ty, mutable: true, span });
+                let base_local = nested.next_local_id();
+                nested
+                    .locals
+                    .push(MirLocalDecl { id: base_local, name: None, ty: return_ty, mutable: true, span });
+                let exp_local = nested.next_local_id();
+                nested
+                    .locals
+                    .push(MirLocalDecl { id: exp_local, name: None, ty: arg_ty, mutable: true, span });
+                let acc_place = MirPlace::local(acc_local);
+                let base_place = MirPlace::local(base_local);
+                let exp_place = MirPlace::local(exp_local);
+                let decimal = nested.is_decimal_receiver(receiver_ty.semantic_id());
+                let numerus_ty = MirType::semantic(nested.types.primitive(Primitive::Numerus));
+                let acc_start = if decimal {
+                    nested.lower_decimal_one(return_ty, numerus_ty, span)
+                } else {
+                    MirOperand::Constant(MirConstant::Int(1))
+                };
+                nested.assign(acc_place.clone(), acc_start, return_ty, span);
+                nested.assign(base_place.clone(), lhs, return_ty, span);
+                nested.assign(exp_place.clone(), rhs, arg_ty, span);
+                let done = nested.emit_potentia_loop(&acc_place, &base_place, &exp_place, arg_ty, return_ty, span);
+                nested.switch_to(done);
+                nested.terminate_current(MirTerminatorKind::Return(Some(MirOperand::Place(acc_place))), span);
+            }
+        }
+
+        let id = Self::finish_synthetic_function(
+            &mut self.errors,
+            &mut self.synthetic_functions,
+            id,
+            nested,
+            return_ty,
+            error_ty,
+            span,
+        );
+        self.synthetic_helpers.insert(key, id);
+        id
+    }
+
+    fn emit_checked_scalar_div_mod(
+        &mut self,
+        is_mod: bool,
+        lhs: MirOperand,
+        rhs: MirOperand,
+        receiver_ty: MirType,
+        return_ty: MirType,
+        span: Span,
+    ) {
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let normalized = self.normalized_type(receiver_ty.semantic_id()).clone();
+        let mir_op = if is_mod { MirBinOp::Mod } else { MirBinOp::Div };
+        let (zero_const, div_err_sym) = match &normalized {
+            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => (
+                MirOperand::Constant(MirConstant::Float(0.0)),
+                self.context.diagnostic_numerus_division_failed,
+            ),
+            Type::ModularWord(_) => (
+                MirOperand::Constant(MirConstant::Int(0)),
+                self.context.diagnostic_modulus_division_failed,
+            ),
+            _ => (
+                MirOperand::Constant(MirConstant::Int(0)),
+                self.context.diagnostic_numerus_division_failed,
+            ),
+        };
+        let div_zero = self.binary_temp(MirBinOp::Eq, rhs.clone(), zero_const, bool_ty, span);
+        let err_zero = self.fresh_block(span);
+        let after_zero = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: div_zero, then_block: err_zero, else_block: after_zero },
+            span,
+        );
+        self.switch_to(err_zero);
+        self.terminate_current(
+            MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(div_err_sym))),
+            span,
+        );
+
+        self.switch_to(after_zero);
+        let signed_min = match &normalized {
+            Type::ModularWord(width) => modular_min_signed(*width).map(|min| (min, true)),
+            _ => match IntFamily::from_type(&normalized) {
+                Some(IntFamily::Signed { min, .. }) => Some((min, false)),
+                _ => None,
+            },
+        };
+        if let Some((min, is_modular)) = signed_min {
+            let is_min = self.binary_temp(
+                MirBinOp::Eq,
+                lhs.clone(),
+                MirOperand::Constant(MirConstant::Int(min)),
+                bool_ty,
+                span,
+            );
+            let is_neg_one = self.binary_temp(
+                MirBinOp::Eq,
+                rhs.clone(),
+                MirOperand::Constant(MirConstant::Int(-1)),
+                bool_ty,
+                span,
+            );
+            let min_neg_one = self.binary_temp(MirBinOp::And, is_min, is_neg_one, bool_ty, span);
+            let min_neg_one_block = self.fresh_block(span);
+            let do_op = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: min_neg_one, then_block: min_neg_one_block, else_block: do_op },
+                span,
+            );
+            self.switch_to(min_neg_one_block);
+            if is_mod && !is_modular {
+                self.terminate_current(
+                    MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(0)))),
+                    span,
+                );
+            } else {
+                let sym = if is_modular {
+                    self.context.diagnostic_modulus_division_failed
+                } else {
+                    self.context.diagnostic_numerus_overflow
+                };
+                self.terminate_current(
+                    MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(sym))),
+                    span,
+                );
+            }
+            self.switch_to(do_op);
+        }
+        let result = self.binary_temp(mir_op, lhs, rhs, return_ty, span);
+        self.terminate_current(MirTerminatorKind::Return(Some(result)), span);
+    }
+
+    fn emit_checked_scalar_shift(
+        &mut self,
+        is_shr: bool,
+        lhs: MirOperand,
+        rhs: MirOperand,
+        receiver_ty: MirType,
+        return_ty: MirType,
+        span: Span,
+    ) {
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let normalized = self.normalized_type(receiver_ty.semantic_id()).clone();
+        let mir_op = if is_shr { MirBinOp::Shr } else { MirBinOp::Shl };
+
+        let negative = self.binary_temp(
+            MirBinOp::Lt,
+            rhs.clone(),
+            MirOperand::Constant(MirConstant::Int(0)),
+            bool_ty,
+            span,
+        );
+        let err_neg = self.fresh_block(span);
+        let non_neg = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: negative, then_block: err_neg, else_block: non_neg },
+            span,
+        );
+        self.switch_to(err_neg);
+        self.terminate_current(
+            MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
+                self.context.diagnostic_negative_shift_count,
+            ))),
+            span,
+        );
+
+        self.switch_to(non_neg);
+        if let Type::ModularWord(width) = normalized {
+            let limit = modular_bits(width);
+            let too_far = self.binary_temp(
+                MirBinOp::GtEq,
+                rhs.clone(),
+                MirOperand::Constant(MirConstant::Int(limit)),
+                bool_ty,
+                span,
+            );
+            let err_over = self.fresh_block(span);
+            let do_op = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: too_far, then_block: err_over, else_block: do_op },
+                span,
+            );
+            self.switch_to(err_over);
+            self.terminate_current(
+                MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
+                    self.context.diagnostic_numerus_overflow,
+                ))),
+                span,
+            );
+            self.switch_to(do_op);
+            let result = self.binary_temp(mir_op, lhs, rhs, return_ty, span);
+            self.terminate_current(MirTerminatorKind::Return(Some(result)), span);
+            return;
+        }
+
+        if is_shr {
+            let result = self.binary_temp(mir_op, lhs, rhs, return_ty, span);
+            self.terminate_current(MirTerminatorKind::Return(Some(result)), span);
+            return;
+        }
+
+        let Some(family) = IntFamily::from_type(&normalized) else {
+            let result = self.binary_temp(mir_op, lhs, rhs, return_ty, span);
+            self.terminate_current(MirTerminatorKind::Return(Some(result)), span);
+            return;
+        };
+
+        // `0 << count` is `0` for any nonnegative count.
+        let lhs_zero = self.binary_temp(
+            MirBinOp::Eq,
+            lhs.clone(),
+            MirOperand::Constant(MirConstant::Int(0)),
+            bool_ty,
+            span,
+        );
+        let ret_zero = self.fresh_block(span);
+        let check_limit = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: lhs_zero, then_block: ret_zero, else_block: check_limit },
+            span,
+        );
+        self.switch_to(ret_zero);
+        self.terminate_current(MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(0)))), span);
+
+        self.switch_to(check_limit);
+        let limit = match family {
+            IntFamily::Signed { bits, .. } => i64::from(bits - 1),
+            IntFamily::Unsigned { bits, .. } => i64::from(bits),
+        };
+        let too_far = self.binary_temp(
+            MirBinOp::GtEq,
+            rhs.clone(),
+            MirOperand::Constant(MirConstant::Int(limit)),
+            bool_ty,
+            span,
+        );
+        let err_over = self.fresh_block(span);
+        let check_range = self.fresh_block(span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: too_far, then_block: err_over, else_block: check_range },
+            span,
+        );
+
+        self.switch_to(check_range);
+        let hi = self.binary_temp(MirBinOp::Shr, family.max_constant(), rhs.clone(), return_ty, span);
+        let above_hi = self.binary_temp(MirBinOp::Gt, lhs.clone(), hi, bool_ty, span);
+        let do_op = self.fresh_block(span);
+        if let IntFamily::Signed { min, .. } = family {
+            let lo = self.binary_temp(
+                MirBinOp::Shr,
+                MirOperand::Constant(MirConstant::Int(min)),
+                rhs.clone(),
+                return_ty,
+                span,
+            );
+            let below_lo = self.binary_temp(MirBinOp::Lt, lhs.clone(), lo, bool_ty, span);
+            let out_of_range = self.binary_temp(MirBinOp::Or, above_hi, below_lo, bool_ty, span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: out_of_range, then_block: err_over, else_block: do_op },
+                span,
+            );
+        } else {
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: above_hi, then_block: err_over, else_block: do_op },
+                span,
+            );
+        }
+
+        self.switch_to(err_over);
+        self.terminate_current(
+            MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
+                self.context.diagnostic_numerus_overflow,
+            ))),
+            span,
+        );
+        self.switch_to(do_op);
+        let result = self.binary_temp(MirBinOp::Shl, lhs, rhs, return_ty, span);
+        self.terminate_current(MirTerminatorKind::Return(Some(result)), span);
     }
 }
 

@@ -2944,7 +2944,7 @@ fn lowers_power_to_exponentiation_identity() {
     // `_exponens` (`(2.718281828459045 ∷ f32).potentia(x)`) tripped on the
     // PML4 FMIR lane (fails on revert of the `lower_potentia` arm).
     let source = r"
-functio _exponens(f32 x) → f32 {
+functio _exponens(f32 x) → f32 ⇥ textus {
     redde (2.718281828459045 ∷ f32).potentia(x)
 }
 ";

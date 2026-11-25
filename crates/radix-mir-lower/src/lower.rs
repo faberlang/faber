@@ -654,6 +654,10 @@ pub fn lower_analyzed_unit(
         lockstep_length_mismatch: interner.intern("itera lockstep sources must have equal length"),
         ordo_no_member: interner.intern("no ordo member has this value"),
         potentia_negative_exponent: interner.intern(radix_runtime_contract::trap::text::NEGATIVE_EXPONENT),
+        numerus_division_failed: interner.intern(radix_runtime_contract::trap::text::NUMERUS_DIVISION_FAILED),
+        modulus_division_failed: interner.intern(radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED),
+        numerus_overflow: interner.intern(radix_runtime_contract::trap::text::NUMERUS_OVERFLOW),
+        negative_shift_count: interner.intern(radix_runtime_contract::trap::text::NEGATIVE_SHIFT_COUNT),
         range_step_not_positive: interner.intern(radix_runtime_contract::trap::text::RANGE_STEP),
         map_changed_size: interner.intern(radix_runtime_contract::trap::text::MAP_CHANGED_DURING_ITERATION),
         ponde_invalid_index: interner.intern(radix_runtime_contract::tensor::ERR_PONDE_INVALID_INDEX),
@@ -1585,6 +1589,14 @@ struct DiagnosticSymbols {
     ordo_no_member: Symbol,
     /// Integer `potentia` with a negative exponent: the arithmetic trap's panic text.
     potentia_negative_exponent: Symbol,
+    /// Scalar division/remainder by zero: error channel / trap text.
+    numerus_division_failed: Symbol,
+    /// Modular-word division/remainder by zero or signed overflow: error channel / trap text.
+    modulus_division_failed: Symbol,
+    /// Scalar arithmetic overflow (power, shift): error channel / trap text.
+    numerus_overflow: Symbol,
+    /// Negative shift count: error channel / trap text.
+    negative_shift_count: Symbol,
     /// A range step that is zero or negative at run time: the stride guard's panic text.
     range_step_not_positive: Symbol,
     /// Bracket store added a key to a map while a loop over it ran.
@@ -2686,6 +2698,10 @@ pub struct FunctionBuilderContext<'a> {
     /// Failed `numerus ↦ Ordo` payload text.
     diagnostic_ordo_no_member: Symbol,
     diagnostic_potentia_negative_exponent: Symbol,
+    diagnostic_numerus_division_failed: Symbol,
+    diagnostic_modulus_division_failed: Symbol,
+    diagnostic_numerus_overflow: Symbol,
+    diagnostic_negative_shift_count: Symbol,
     diagnostic_range_step_not_positive: Symbol,
     diagnostic_map_changed_size: Symbol,
     diagnostic_ponde_invalid_index: Symbol,
@@ -2811,6 +2827,10 @@ impl<'a> FunctionBuilderContext<'a> {
             diagnostic_lockstep_length_mismatch: Symbol(0),
             diagnostic_ordo_no_member: Symbol(0),
             diagnostic_potentia_negative_exponent: Symbol(0),
+            diagnostic_numerus_division_failed: Symbol(0),
+            diagnostic_modulus_division_failed: Symbol(0),
+            diagnostic_numerus_overflow: Symbol(0),
+            diagnostic_negative_shift_count: Symbol(0),
             diagnostic_range_step_not_positive: Symbol(0),
             diagnostic_map_changed_size: Symbol(0),
             diagnostic_ponde_invalid_index: Symbol(0),

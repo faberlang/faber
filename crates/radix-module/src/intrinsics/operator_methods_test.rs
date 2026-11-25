@@ -243,13 +243,13 @@ incipit {
 ";
 
     let code = compile_rust("shift-operator-methods.fab", source);
-    // The exact shifts are `faber::exact::shl` / `shr` (their bodies live in
-    // the runtime crate); `sinistrata`/`sinistra` and `dextrata`/`dextra` each
-    // emit one call.
-    // ss1: `acc.sinistra(1)` is the assignment `acc ← acc ⇐ 1`.
-    assert!(code.contains("acc = "), "{code}");
-    assert!(code.matches("faber::exact::shl(").count() >= 2, "{code}");
-    assert!(code.matches("faber::exact::shr(").count() >= 2, "{code}");
+    // The 4 shift methods are failable (#2451 / #605), so they emit checked
+    // shifts rather than desugaring to the trapping `faber::exact::shl`/`shr`
+    // glyph operations.
+    assert!(code.contains("= &mut l_acc;"), "{code}");
+    assert!(code.matches("::MAX >> c").count() >= 2, "{code}");
+    assert!(code.matches("<< c").count() >= 2, "{code}");
+    assert!(code.matches("checked_shr(").count() >= 2, "{code}");
     assert!(!code.contains(".sinistrata("));
     assert!(!code.contains(".sinistra("));
 }

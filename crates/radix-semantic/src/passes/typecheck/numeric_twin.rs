@@ -94,17 +94,13 @@ enum Twin {
 
 /// Value-producing binary spellings, including comparisons that have no in-place twin.
 /// The same rows drive recognition and reverse-name lookup to keep the two directions aligned.
-const BINARY_TWINS: [(&str, HirBinOp); 14] = [
+const BINARY_TWINS: [(&str, HirBinOp); 10] = [
     ("addita", HirBinOp::Add),
     ("subtracta", HirBinOp::Sub),
     ("multiplicata", HirBinOp::Mul),
-    ("divisa", HirBinOp::Div),
-    ("modulata", HirBinOp::Mod),
     ("coniuncta", HirBinOp::BitAnd),
     ("disiuncta", HirBinOp::BitOr),
     ("alternata", HirBinOp::BitXor),
-    ("sinistrata", HirBinOp::Shl),
-    ("dextrata", HirBinOp::Shr),
     ("minor", HirBinOp::Lt),
     ("maior", HirBinOp::Gt),
     ("minime", HirBinOp::LtEq),
@@ -119,17 +115,13 @@ const UNARY_TWINS: [(&str, HirUnOp); 2] = [
 
 /// Canonical one-argument mutators, represented as read/operate/store sequences.
 /// Modular-word subtraction overrides this default interpretation in `numeric_twin_of`.
-const IN_PLACE_BINARY_TWINS: [(&str, HirBinOp); 10] = [
+const IN_PLACE_BINARY_TWINS: [(&str, HirBinOp); 6] = [
     ("adde", HirBinOp::Add),
     ("subtrahe", HirBinOp::Sub),
     ("multiplica", HirBinOp::Mul),
-    ("divida", HirBinOp::Div),
-    ("modula", HirBinOp::Mod),
     ("coniunge", HirBinOp::BitAnd),
     ("disiunge", HirBinOp::BitOr),
     ("alterna", HirBinOp::BitXor),
-    ("sinistra", HirBinOp::Shl),
-    ("dextra", HirBinOp::Shr),
 ];
 
 /// Canonical zero-argument mutators, represented as unary read/operate/store sequences.

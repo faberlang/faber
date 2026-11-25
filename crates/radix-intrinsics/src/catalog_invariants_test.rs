@@ -61,6 +61,15 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::Tensor, "limes", 0),
         (IntrinsicReceiver::Matrix, "apud", 1),
         (IntrinsicReceiver::Matrix, "ponde", 2),
+        (IntrinsicReceiver::Numeric, "dextra", 1),
+        (IntrinsicReceiver::Numeric, "dextrata", 1),
+        (IntrinsicReceiver::Numeric, "divida", 1),
+        (IntrinsicReceiver::Numeric, "divisa", 1),
+        (IntrinsicReceiver::Numeric, "modula", 1),
+        (IntrinsicReceiver::Numeric, "modulata", 1),
+        (IntrinsicReceiver::Numeric, "potentia", 1),
+        (IntrinsicReceiver::Numeric, "sinistra", 1),
+        (IntrinsicReceiver::Numeric, "sinistrata", 1),
     ]
     .into_iter()
     .collect();
@@ -966,4 +975,35 @@ fn text_slice_row_is_infallible() {
     let row = lookup_method(IntrinsicReceiver::Textus, "sectio", 2).expect("textus sectio");
     assert!(!row.failable);
     assert_eq!(mir_collection_op(row), Some(MirCollectionOp::Slice));
+}
+
+#[test]
+fn failable_scalar_arithmetic_rows_report_on_error_channel_while_add_sub_mul_do_not() {
+    for name in [
+        "dextra",
+        "dextrata",
+        "divida",
+        "divisa",
+        "modula",
+        "modulata",
+        "potentia",
+        "sinistra",
+        "sinistrata",
+    ] {
+        let row = lookup_method(IntrinsicReceiver::Numeric, name, 1)
+            .unwrap_or_else(|| panic!("Numeric {name}/1 row"));
+        assert!(row.failable, "Numeric {name}/1 must be failable");
+    }
+    for name in [
+        "adde",
+        "addita",
+        "subtrahe",
+        "subtracta",
+        "multiplica",
+        "multiplicata",
+    ] {
+        let row = lookup_method(IntrinsicReceiver::Numeric, name, 1)
+            .unwrap_or_else(|| panic!("Numeric {name}/1 row"));
+        assert!(!row.failable, "Numeric {name}/1 must not be failable");
+    }
 }

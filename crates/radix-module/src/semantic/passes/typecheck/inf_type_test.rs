@@ -162,7 +162,7 @@ fn inf_operations_lower_to_mir_with_no_gate() {
         INF_BIG_LITERAL,
         "functio f(inf a) → i32 { redde a ↦ i32 ⊥ 0 }\nincipit { nota f(3) }\n",
         "functio f(inf a) → inf { redde -a }\nincipit { nota f(3) }\n",
-        "functio f(inf a) → inf { redde a.potentia(2) }\nincipit { nota f(3) }\n",
+        "functio f(inf a) → inf ⇥ textus { redde a.potentia(2) }\nincipit { nota f(3) }\n",
     ] {
         let session = crate::driver::Session::new(
             Config::default()

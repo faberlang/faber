@@ -835,38 +835,50 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         Vacuum,
         CodegenOnly
     ),
-    intrinsic!(
-        Numeric,
-        "dextra",
-        1,
-        &[IntrinsicParamKind::Inner],
-        Vacuum,
-        CodegenOnly
-    ),
-    intrinsic!(
-        Numeric,
-        "dextrata",
-        1,
-        &[IntrinsicParamKind::Inner],
-        SameAsReceiver,
-        CodegenOnly
-    ),
-    intrinsic!(
-        Numeric,
-        "divida",
-        1,
-        &[IntrinsicParamKind::Inner],
-        Vacuum,
-        CodegenOnly
-    ),
-    intrinsic!(
-        Numeric,
-        "divisa",
-        1,
-        &[IntrinsicParamKind::Inner],
-        SameAsReceiver,
-        CodegenOnly
-    ),
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Numeric,
+            "dextra",
+            1,
+            &[IntrinsicParamKind::Inner],
+            Vacuum,
+            CodegenOnly
+        )
+    },
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Numeric,
+            "dextrata",
+            1,
+            &[IntrinsicParamKind::Inner],
+            SameAsReceiver,
+            CodegenOnly
+        )
+    },
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Numeric,
+            "divida",
+            1,
+            &[IntrinsicParamKind::Inner],
+            Vacuum,
+            CodegenOnly
+        )
+    },
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Numeric,
+            "divisa",
+            1,
+            &[IntrinsicParamKind::Inner],
+            SameAsReceiver,
+            CodegenOnly
+        )
+    },
     intrinsic!(
         Numeric,
         "maior",
@@ -901,22 +913,28 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         Bool,
         CodegenOnly
     ),
-    intrinsic!(
-        Numeric,
-        "modula",
-        1,
-        &[IntrinsicParamKind::Inner],
-        Vacuum,
-        CodegenOnly
-    ),
-    intrinsic!(
-        Numeric,
-        "modulata",
-        1,
-        &[IntrinsicParamKind::Inner],
-        SameAsReceiver,
-        CodegenOnly
-    ),
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Numeric,
+            "modula",
+            1,
+            &[IntrinsicParamKind::Inner],
+            Vacuum,
+            CodegenOnly
+        )
+    },
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Numeric,
+            "modulata",
+            1,
+            &[IntrinsicParamKind::Inner],
+            SameAsReceiver,
+            CodegenOnly
+        )
+    },
     intrinsic!(
         Numeric,
         "multiplica",
@@ -935,31 +953,40 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     intrinsic!(Numeric, "nega", 0, &[], Vacuum, CodegenOnly),
     intrinsic!(Numeric, "negativa", 0, &[], SameAsReceiver, CodegenOnly),
-    intrinsic!(
-        Numeric,
-        "potentia",
-        1,
-        &[IntrinsicParamKind::Inner],
-        SameAsReceiver,
-        CodegenOnly
-    ),
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Numeric,
+            "potentia",
+            1,
+            &[IntrinsicParamKind::Inner],
+            SameAsReceiver,
+            CodegenOnly
+        )
+    },
     intrinsic!(Numeric, "signum", 0, &[], SameAsReceiver, collection Signum),
-    intrinsic!(
-        Numeric,
-        "sinistra",
-        1,
-        &[IntrinsicParamKind::Inner],
-        Vacuum,
-        CodegenOnly
-    ),
-    intrinsic!(
-        Numeric,
-        "sinistrata",
-        1,
-        &[IntrinsicParamKind::Inner],
-        SameAsReceiver,
-        CodegenOnly
-    ),
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Numeric,
+            "sinistra",
+            1,
+            &[IntrinsicParamKind::Inner],
+            Vacuum,
+            CodegenOnly
+        )
+    },
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Numeric,
+            "sinistrata",
+            1,
+            &[IntrinsicParamKind::Inner],
+            SameAsReceiver,
+            CodegenOnly
+        )
+    },
     intrinsic!(
         Numeric,
         "subtrahe",

@@ -195,6 +195,20 @@ pub(super) enum SyntheticHelperKey {
         /// Formatted requested-bounds/axis-length payload.
         error_ty: MirType,
     },
+    /// Checked scalar arithmetic method (`divisa`, `modulata`, `potentia`, `sinistrata`, `dextrata`,
+    /// and their in-place twins) returning failure on the error channel.
+    ScalarArith {
+        /// Scalar arithmetic operation.
+        op: numeric::ScalarArithOp,
+        /// Access-peeled receiver type.
+        receiver_ty: MirType,
+        /// Argument type (divisor, exponent, or shift count).
+        arg_ty: MirType,
+        /// Operation result type.
+        return_ty: MirType,
+        /// Error payload type (`textus`).
+        error_ty: MirType,
+    },
     /// Slice/prefix whose bounds are checked before a trimming runtime op.
     CheckedTrim {
         /// `Slice` or `Take`.

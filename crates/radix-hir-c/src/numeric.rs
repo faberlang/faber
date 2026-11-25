@@ -76,8 +76,9 @@ impl Emitter<'_> {
                     entry.mir_kind == IntrinsicMirKind::Collection(MirCollectionOp::Minimum);
                 self.int_binary_method(receiver, effect, minimum, args)
             }
-            _ if name == "potentia" => self.int_power(receiver, effect, args),
-            _ => Err(not_yet("integer method outside the subset")),
+            _ => Err(not_yet(
+                "failable scalar arithmetic or unsupported integer method",
+            )),
         }
     }
 
@@ -131,6 +132,10 @@ impl Emitter<'_> {
     /// exponents, and traps with `integer overflow` if a checked multiplication leaves the
     /// representation window. Repeated squaring is implemented in the runtime rather than emitted
     /// here, and the final unused square is skipped so it cannot introduce an unnecessary trap.
+    #[expect(
+        dead_code,
+        reason = "failable scalar arithmetic fails closed until error-channel lowering"
+    )]
     fn int_power(
         &mut self,
         receiver: Operand,

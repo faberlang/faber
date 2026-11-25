@@ -54,3 +54,43 @@ fn modular_zero_divisors_keep_their_failure_in_printed_and_compared_expressions(
         "{code}"
     );
 }
+
+#[test]
+fn failable_scalar_arithmetic_methods_fail_closed_with_not_yet() {
+    for (file, src) in [
+        (
+            "divide.fab",
+            "main {\n    let int a ← 10\n    print a.divided(2)\n}",
+        ),
+        (
+            "modulo.fab",
+            "main {\n    let int a ← 10\n    print a.modulo(2)\n}",
+        ),
+        (
+            "pow.fab",
+            "main {\n    let int a ← 10\n    print a.power(2)\n}",
+        ),
+        (
+            "shl.fab",
+            "main {\n    let int a ← 10\n    print a.shifted_left(2)\n}",
+        ),
+        (
+            "shr.fab",
+            "main {\n    let int a ← 10\n    print a.shifted_right(2)\n}",
+        ),
+        (
+            "fpow.fab",
+            "main {\n    let float a ← 10.0\n    print a.power(2.0)\n}",
+        ),
+    ] {
+        assert_eq!(
+            rejected_construct(file, src),
+            if file == "fpow.fab" {
+                "failable scalar arithmetic method"
+            } else {
+                "failable scalar arithmetic or unsupported integer method"
+            },
+            "{file}"
+        );
+    }
+}

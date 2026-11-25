@@ -166,7 +166,7 @@ fn convert_rename_method_receiver_parenthesizes() {
     let source = r#"+++
 locale = "la"
 +++
-functio expo(f32 x) → f32 {
+functio expo(f32 x) → f32 ⇥ textus {
     redde (2.718281828459045 ∷ f32).potentia(x)
 }
 "#;

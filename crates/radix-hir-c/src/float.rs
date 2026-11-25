@@ -257,7 +257,7 @@ impl Emitter<'_> {
         let suffix = if is32 { "f32" } else { "f64" };
         let float_value = if is32 { Value::Float32 } else { Value::Float };
         if name == "potentia" {
-            return self.float_power(receiver, suffix, float_value, args);
+            return Err(not_yet("failable scalar arithmetic method"));
         }
         let helper = match entry.mir_kind {
             IntrinsicMirKind::Collection(MirCollectionOp::Floor) => "faber_floor_i64",
@@ -380,6 +380,10 @@ impl Emitter<'_> {
     /// # Errors
     /// Rejects arity other than one and non-float exponents; propagates expression and sequencing
     /// errors. A mismatched float width is not rejected here.
+    #[expect(
+        dead_code,
+        reason = "failable scalar arithmetic fails closed until error-channel lowering"
+    )]
     fn float_power(
         &mut self,
         receiver: Operand,
