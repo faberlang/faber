@@ -37,6 +37,7 @@
 //! lowering and `radix-semantic/src/passes/typecheck/` for checks required before MIR
 //! lowering or backend consumption.
 
+use super::stmt::LoopClauses;
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::{KeywordOwner, KeywordScope, Span, Symbol, TokenKind, lookup_keyword_spec};
 #[allow(clippy::wildcard_imports)]
@@ -2273,7 +2274,11 @@ impl Parser {
     fn parse_carried_reducta_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
-        let (clauses, apud, de_mode) = self.parse_loop_clauses()?;
+        let LoopClauses {
+            clauses,
+            apud,
+            de_mode,
+        } = self.parse_loop_clauses()?;
         if self.is_keyword_key("pro") {
             return Err(self.reducta_named_error("reducta_carry_group_refused"));
         }

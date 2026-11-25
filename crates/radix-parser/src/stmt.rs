@@ -38,6 +38,20 @@ pub(super) const RETIRED_CURA: &str = "cura";
 /// The function declaration parser recognizes its old post-parameter shape.
 pub(super) const RETIRED_CURATA: &str = "curata";
 
+/// The parsed head of an `itera` loop or carried `reducta`: its source
+/// clauses, the binder groups shaped from the optional coordinate clause,
+/// and whether the head was written in `de` (ownership) mode.
+pub(super) struct LoopClauses {
+    /// The loop's comma-separated source clauses; each carries its mode and
+    /// its `et`/`and`-joined sources.
+    pub(super) clauses: Vec<IteraClause>,
+    /// One binder-name group per clause, reshaped from the optional `apud`
+    /// coordinate clause.
+    pub(super) apud: Vec<Vec<Ident>>,
+    /// Whether the head was written in `de` (ownership) mode.
+    pub(super) de_mode: bool,
+}
+
 // CONDITIONAL STATEMENTS
 
 impl Parser {
@@ -196,7 +210,11 @@ impl Parser {
     pub(super) fn parse_itera_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Itera)?;
 
-        let (clauses, apud, de_mode) = self.parse_loop_clauses()?;
+        let LoopClauses {
+            clauses,
+            apud,
+            de_mode,
+        } = self.parse_loop_clauses()?;
         // Lane identity remains locale-aware; semantic lowering owns its meaning.
         let thread = if matches!(
             self.peek().kind,
@@ -255,9 +273,7 @@ impl Parser {
     }
 
     /// Parse the loop's comma-separated source clauses and optional coordinate clause.
-    pub(super) fn parse_loop_clauses(
-        &mut self,
-    ) -> Result<(Vec<IteraClause>, Vec<Vec<Ident>>, bool), ParseError> {
+    pub(super) fn parse_loop_clauses(&mut self) -> Result<LoopClauses, ParseError> {
         let mut clauses = Vec::new();
         let de_mode = self.check_keyword_ident(TokenKind::De);
         if de_mode {
@@ -346,7 +362,11 @@ impl Parser {
             groups[0] = apud_flat;
             groups
         };
-        Ok((clauses, apud, de_mode))
+        Ok(LoopClauses {
+            clauses,
+            apud,
+            de_mode,
+        })
     }
 
     /// Parse the binder series after the optional `filum` marker.
