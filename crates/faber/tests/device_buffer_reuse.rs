@@ -370,3 +370,129 @@ fn metal_transposed_local_product_survives_a_later_launch() {
     );
     assert_eq!(stdout(&result), expected, "metal: corpus stdout oracle");
 }
+
+const GENERIC_HOST_MUT_TENSOR_REUSE: &str = r#"+++ toml
+locale = "en"
+
++++ faber
+enum RopeKind {
+    None,
+    Half
+}
+
+class LayerWeights<size D> {
+    let tensor<f32, [D]> bias
+    let bool use_bias
+}
+
+class SlotView<size C, size D> {
+    mut tensor<f32, [C, D]> kin
+    mut i32 pos
+}
+
+class LayerParams {
+    let RopeKind prope
+}
+
+class Workspace<size D, size C> {
+    mut tensor<f32, [D]> xn
+    mut tensor<f32, [D]> h1
+    mut tensor<f32, [C, D]> sc
+}
+
+@ public
+@ kernel
+fn add_bias<size D>(tensor<f32, [D]> b, mut tensor<f32, [D]> x) → void {
+    for from x at [i] thread lane let v {
+        x[[i]] ← v + b[[i]]
+    }
+}
+
+@ public
+@ kernel
+fn write_slot<size C, size D>(tensor<f32, [D]> x, mut tensor<f32, [C, D]> k, i32 pos) → void {
+    for from x at [i] thread lane let v {
+        k[[pos, i]] ← v
+    }
+}
+
+@ public
+@ kernel
+fn score_slot<size C, size D>(tensor<f32, [C, D]> k, mut tensor<f32, [C, D]> sc, i32 pos) → void {
+    for from sc at [r, c] thread lane let ignored {
+        if r ≤ pos {
+            sc[[r, c]] ← k[[r, c]] + (pos ↦ f32)
+        } else {
+            sc[[r, c]] ← -1.0
+        }
+    }
+}
+
+@ public
+@ kernel
+fn residual_add<size D>(tensor<f32, [D]> rea, tensor<f32, [D]> reb, mut tensor<f32, [D]> reo) → void {
+    for from rea at [i] thread lane let a {
+        reo[[i]] ← a + reb[[i]]
+    }
+}
+
+fn layer_step<size D, size C>(tensor<f32, [D]> hin, mut tensor<f32, [D]> hout, LayerWeights<D> lw, mut SlotView<C, D> sv, LayerParams lp, mut Workspace<D, C> ws) → void {
+    let i32 tpos ← sv.pos
+    residual_add(hin, hin, mut ws.xn)
+    if lw.use_bias {
+        add_bias(lw.bias, mut ws.xn)
+    }
+    match lp.prope {
+        case RopeKind.None {
+            write_slot(ws.xn, mut sv.kin, tpos)
+        }
+        case RopeKind.Half {
+            write_slot(ws.xn, mut sv.kin, tpos)
+        }
+    }
+    score_slot(sv.kin, mut ws.sc, tpos)
+    residual_add(hin, ws.xn, mut ws.h1)
+    residual_add(ws.h1, ws.xn, mut hout)
+}
+
+main {
+    let tensor<f32, [4]> hin ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> b0 ← tf32[4] {}
+    let tensor<f32, [4]> b1 ← [0.5, 0.5, 0.5, 0.5] ↦ tensor<f32, [4]>
+    let LayerWeights<size 4> lw0 ← LayerWeights<size 4> { bias = b0, use_bias = false }
+    let LayerWeights<size 4> lw1 ← LayerWeights<size 4> { bias = b1, use_bias = true }
+    let LayerParams lp ← LayerParams { prope = variant RopeKind.Half }
+
+    mut tensor<f32, [4, 4]> kin ← tf32[4, 4] {}
+    mut SlotView<size 4, size 4> sv ← SlotView<size 4, size 4> { kin = kin, pos = 0 ∷ i32 }
+
+    mut tensor<f32, [4]> xn ← tf32[4] {}
+    mut tensor<f32, [4]> h1 ← tf32[4] {}
+    mut tensor<f32, [4, 4]> sc ← tf32[4, 4] {}
+    mut Workspace<size 4, size 4> ws ← Workspace<size 4, size 4> { xn = xn, h1 = h1, sc = sc }
+
+    mut tensor<f32, [4]> outA ← tf32[4] {}
+    mut tensor<f32, [4]> outB ← tf32[4] {}
+
+    layer_step(hin, mut outA, lw0, mut sv, lp, mut ws)
+    print "A=" + (outA[[0]] ↦ string) + " " + (outA[[1]] ↦ string) + " " + (outA[[2]] ↦ string) + " " + (outA[[3]] ↦ string)
+
+    sv.pos ← 1 ∷ i32
+    layer_step(hin, mut outB, lw1, mut sv, lp, mut ws)
+    print "B=" + (outB[[0]] ↦ string) + " " + (outB[[1]] ↦ string) + " " + (outB[[2]] ↦ string) + " " + (outB[[3]] ↦ string)
+    print "sc-after-B=" + (sc[[0, 0]] ↦ string) + " " + (sc[[1, 0]] ↦ string)
+
+    sv.pos ← 2 ∷ i32
+    layer_step(hin, mut outA, lw1, mut sv, lp, mut ws)
+    print "A2=" + (outA[[0]] ↦ string) + " " + (outA[[1]] ↦ string) + " " + (outA[[2]] ↦ string) + " " + (outA[[3]] ↦ string)
+}
+"#;
+
+#[test]
+fn cpu_device_generic_host_function_mut_tensor_readback_stays_fresh() {
+    assert_cpu_matches_expected(
+        "generic-host-mut-tensor-reuse",
+        GENERIC_HOST_MUT_TENSOR_REUSE,
+        "A=5.0 10.0 15.0 20.0\nB=6.0 11.0 16.0 21.0\nsc-after-B=3.0 3.5\nA2=6.0 11.0 16.0 21.0\n",
+    );
+}
