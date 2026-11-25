@@ -1387,6 +1387,12 @@ itera_binding := array_pattern | object_pattern | name_slot (('et' name_slot) | 
 # no `valor`/`json`/regex; `iuncta`/`genus`/`discretio` keys are hashable when
 # every part is (`tabula_key_not_hashable`, `copia_element_not_hashable`).
 # Map/set iteration order is unspecified.
+# One `apud` name over a `ratio` record or a `genus` instance walks its
+# immediate instance fields, excluding `fixum` fields. The walk is unrolled at
+# compile time, with the name bound as `textus` and the value at each field's
+# own type. `varia` binders (`itera_campi_binder_requires_let`), lockstep or
+# comma heads (`itera_campi_lockstep_unsupported`) and two or more names
+# (`itera_campi_requires_single_apud`) are refused. No field order is promised.
 apud_clause := 'apud' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 
 elige_stmt    := 'elige' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
