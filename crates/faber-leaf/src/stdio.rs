@@ -66,9 +66,9 @@ pub fn is_route(route: &str) -> bool {
 /// `hauri` takes a byte count and returns one possibly short `Reply::Bytes` read; empty bytes
 /// indicate EOF or a zero request. `lege` takes no arguments and returns a line without its LF
 /// or CRLF ending. `funde` accepts a single `Arg::Bytes` or flattened byte-valued integers.
-/// `scribe` and `dic` take text for stdout, with and without a newline; `mone` and `vide` both
-/// write a text line to stderr without extra formatting. Text is written as UTF-8; line writes
-/// add exactly one LF without platform newline translation. Successful writes return `Reply::Unit`.
+/// `dic` and `mone` take text and write it raw: `dic` to stdout and `mone` to stderr, neither
+/// adding a newline. Text is written as UTF-8 with no platform newline translation. Successful
+/// writes return `Reply::Unit`.
 ///
 /// No-argument predicates `audit`, `loquitur`, and `admonet` test stdin, stdout, and stderr for
 /// terminal status. `desinit` blocks until stdin has data or ends, consuming nothing; `metire` reports
