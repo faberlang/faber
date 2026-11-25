@@ -608,6 +608,17 @@ fn a_rank_one_tensor_converts_to_a_vector_and_reads_a_lane() {
 }
 
 #[test]
+fn an_effectful_tensor_source_is_evaluated_once_when_converted_to_a_vector() {
+    let code = crate::test_support::program(
+        "effectful_tensor_to_vector.fab",
+        &crate::test_support::inline(
+            "fn mark(tensor<f32, [3]> value) → tensor<f32, [3]> {\n    print \"made\"\n    return value\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0, 3.0]\n    let tensor<f32, [3]> t ← flat ↦ tensor<f32, [3]>\n    let vector<f32, size 3> v ← mark(t) ↦ vector<f32, size 3>\n    print v[1]\n}",
+        ),
+    );
+    assert_eq!(run_c_code(&code), "made\n2.0\n");
+}
+
+#[test]
 fn a_tensor_converts_to_a_list_of_its_element_class() {
     let code = crate::test_support::program(
         "tensor_to_list.fab",
