@@ -2712,10 +2712,10 @@ fn validate_unique_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackIssue
     // cell: a pack spells both with one word, so the shared spelling is the
     // single sanctioned duplicate.
     let mut sanctioned_shared_spellings = BTreeSet::new();
-    if let (Some(local), Some(parameter)) = (pack.keywords.get("varia"), pack.keywords.get("in")) {
-        if local.canonical == parameter.canonical {
-            sanctioned_shared_spellings.insert("in");
-        }
+    if let (Some(local), Some(parameter)) = (pack.keywords.get("varia"), pack.keywords.get("in"))
+        && local.canonical == parameter.canonical
+    {
+        sanctioned_shared_spellings.insert("in");
     }
     // `ante` / `usque` and the scan-total modes may share their surface words
     // (`0 exclusive 3` and `scan via sum total exclusive from xs`). The scan
@@ -2723,10 +2723,9 @@ fn validate_unique_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackIssue
     for (range_key, scan_key) in [("ante", "scan_exclusive"), ("usque", "scan_inclusive")] {
         if let (Some(range), Some(scan)) =
             (pack.keywords.get(range_key), pack.keywords.get(scan_key))
+            && range.canonical == scan.canonical
         {
-            if range.canonical == scan.canonical {
-                sanctioned_shared_spellings.insert(scan_key);
-            }
+            sanctioned_shared_spellings.insert(scan_key);
         }
     }
     for (latin, binding) in &pack.keywords {

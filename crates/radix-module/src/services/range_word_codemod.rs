@@ -235,28 +235,20 @@ impl<'a> RangeVisitor<'a> {
         if !matches!(&range.start.kind, ExprKind::Literal(Literal::Int(0))) {
             return None;
         }
-        let Some(start_token) = self
+        let start_token = self
             .tokens
             .iter()
-            .position(|token| !token.kind.is_trivia() && token.span.start == range.start.span.start)
-        else {
-            return None;
-        };
+            .position(|token| !token.kind.is_trivia() && token.span.start == range.start.span.start)?;
         if self.text(self.tokens[start_token].span.start, self.tokens[start_token].span.end) != "0" {
             return None;
         }
-        let Some(separator) = self.tokens[start_token + 1..]
+        let separator = self.tokens[start_token + 1..]
             .iter()
-            .find(|token| !token.kind.is_trivia())
-        else {
-            return None;
-        };
+            .find(|token| !token.kind.is_trivia())?;
         if !matches!(separator.kind, TokenKind::DotDot | TokenKind::Ellipsis) {
             return None;
         }
-        let Some(keyword) = self.previous_nontrivia(source.span.start) else {
-            return None;
-        };
+        let keyword = self.previous_nontrivia(source.span.start)?;
         let expected = if clause_index == 0 { "ab" } else { "et" };
         if self.keyword(&self.tokens[keyword]) != Some(expected) {
             return None;
@@ -298,10 +290,8 @@ impl Visitor for RangeVisitor<'_> {
                     if index == 0 {
                         head_qualified = site.is_some();
                     }
-                    if head_qualified {
-                        if let Some(site) = site {
-                            self.sites.push(site);
-                        }
+                    if head_qualified && let Some(site) = site {
+                        self.sites.push(site);
                     }
                 }
             }

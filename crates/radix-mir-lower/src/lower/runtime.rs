@@ -688,7 +688,7 @@ impl FunctionBuilder<'_> {
                 lowered_args.push(flat.clone());
                 continue;
             }
-            let mut lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
+            let lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
             lowered_args.push(lowered_arg);
         }
         // Intrinsic contracts stay strict even if contextual typing made the HIR result nullable.

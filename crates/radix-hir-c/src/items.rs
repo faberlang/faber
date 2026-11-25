@@ -739,7 +739,7 @@ impl Emitter<'_> {
                 // tensor arguments, so the declaration is emitted like any other.
                 HirItemKind::Function(function) if !function.type_params.is_empty() => {
                     if all_size_params(function) {
-                        self.signature(item.def_id, function, None, None, true, false)?;;
+                        self.signature(item.def_id, function, None, None, true, false)?;
                         self.size_param_axes.insert(
                             item.def_id,
                             size_param_axes(function, self.types),

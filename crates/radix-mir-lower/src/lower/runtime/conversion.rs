@@ -208,9 +208,7 @@ impl FunctionBuilder<'_> {
             && self.active_witness_call_frame().is_some()
             && self.witness_store_target_needs_call_witness(target)
         {
-            let Some(frame) = self.active_witness_call_frame() else {
-                return None;
-            };
+            let frame = self.active_witness_call_frame()?;
             let ordinal = self.witness_call_frames[frame].current;
             self.witness_call_frames[frame]
                 .pending

@@ -407,11 +407,11 @@ impl HirVisitor for LaneFacts<'_> {
                 self.refuse(LANE_EXIT_REFUSAL);
                 return;
             }
-            HirStatementKind::IncDec(inc) => {
-                if !matches!(inc.target.kind, HirExpressionKind::Path(_)) {
-                    self.refuse(LANE_BODY_REFUSAL);
-                    return;
-                }
+            HirStatementKind::IncDec(inc)
+                if !matches!(inc.target.kind, HirExpressionKind::Path(_)) =>
+            {
+                self.refuse(LANE_BODY_REFUSAL);
+                return;
             }
             _ => {}
         }
@@ -792,7 +792,7 @@ pub(crate) fn lane_launch_plan(
     emitter: &Emitter,
     function: &HirFunction,
 ) -> Result<Result<(), &'static str>, CodegenError> {
-    let shape = lane_shape(function).map_err(|reason| not_yet(reason))?;
+    let shape = lane_shape(function).map_err(not_yet)?;
     let Some(ret_ty) = function.ret_ty else {
         return Ok(Err(GRID_PLAN_REFUSAL));
     };

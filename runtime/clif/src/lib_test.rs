@@ -732,7 +732,7 @@ fn text_concat_and_integer_text_keep_exact_bytes() {
         (i64::MIN, "-9223372036854775808"),
         (i64::MAX, "9223372036854775807"),
     ] {
-        let text = __faber_clif_v1_text_from_i64(crate::test_arena_ptr(), value);
+        let text = unsafe { __faber_clif_v1_text_from_i64(crate::test_arena_ptr(), value) };
         assert_eq!(unsafe { text_bytes(text) }, expected.as_bytes());
     }
 }

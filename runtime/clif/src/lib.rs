@@ -860,13 +860,10 @@ fn map_hash_mix(mut value: u64) -> u64 {
 /// Mix a text key's bytes eight at a time, so a long key costs a few multiplies per word.
 fn map_bytes_hash(bytes: &[u8]) -> u64 {
     let mut hash = 0x517c_c1b7_2722_0a95u64 ^ (bytes.len() as u64);
-    let mut words = bytes.chunks_exact(8);
-    for word in words.by_ref() {
-        let mut cell = [0u8; 8];
-        cell.copy_from_slice(word);
-        hash = map_hash_mix(hash ^ u64::from_ne_bytes(cell));
+    let (words, tail) = bytes.as_chunks::<8>();
+    for word in words {
+        hash = map_hash_mix(hash ^ u64::from_ne_bytes(*word));
     }
-    let tail = words.remainder();
     let mut cell = [0u8; 8];
     cell[..tail.len()].copy_from_slice(tail);
     map_hash_mix(hash ^ u64::from_ne_bytes(cell))
@@ -2078,8 +2075,15 @@ pub unsafe extern "C" fn __faber_clif_v1_text_join(
 }
 
 /// Render an integer as text, writing its digits straight into the arena slot.
+///
+/// # Safety
+///
+/// `arena` must point to a live runtime arena.
 #[unsafe(no_mangle)]
-pub extern "C" fn __faber_clif_v1_text_from_i64(arena: *const Arena, value: i64) -> *const u8 {
+pub unsafe extern "C" fn __faber_clif_v1_text_from_i64(
+    arena: *const Arena,
+    value: i64,
+) -> *const u8 {
     let mut digits = [0u8; 20];
     let mut cursor = digits.len();
     let mut magnitude = value.unsigned_abs();
