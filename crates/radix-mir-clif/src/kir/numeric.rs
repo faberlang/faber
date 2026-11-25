@@ -8,7 +8,7 @@ use super::values::{Val, bits_mask, is_bits, is_integer, is_u64, scalar_carrier}
 use super::{internal, not_yet};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
-use radix_kir::ir::{Rounding, StorePolicy};
+use radix_kir::ir::{Rounding, StorePolicy, StorePolicyKind};
 use radix_kir::printer::PrintError;
 use radix_kir::semantics::integer_range;
 use radix_kir::types::ScalarType;
@@ -34,46 +34,52 @@ impl Lane<'_, '_> {
         let Some((low, high)) = integer_range(to) else {
             return x;
         };
+        let (low, high) = match policy.bounds() {
+            Some((lo, hi)) => (low.max(lo), high.min(hi)),
+            None => (low, high),
+        };
         if is_u64(from) && to != ScalarType::U64 {
             // A top-bit pattern is at least 2^63: out of every other range.
             let zero = self.b.ins().iconst(types::I64, 0);
             let huge = self.b.ins().icmp(IntCC::SignedLessThan, x, zero);
-            return match policy {
+            return match policy.kind() {
                 // The low bits are the residue, whatever the width.
-                StorePolicy::Wrapping => self.fit_from(x, ScalarType::I64, to, policy),
-                StorePolicy::Saturating => {
+                radix_kir::ir::StorePolicyKind::Wrapping => {
+                    self.fit_from(x, ScalarType::I64, to, policy)
+                }
+                radix_kir::ir::StorePolicyKind::Saturating => {
                     let clamped = self.fit_from(x, ScalarType::I64, to, policy);
                     let top = i64::try_from(high).unwrap_or(i64::MAX);
                     let top = self.b.ins().iconst(types::I64, top);
                     self.b.ins().select(huge, top, clamped)
                 }
-                StorePolicy::Plain | StorePolicy::Trapping => {
+                radix_kir::ir::StorePolicyKind::Plain
+                | radix_kir::ir::StorePolicyKind::Trapping => {
                     self.fatal_if(huge, self.fatal_arith);
                     self.fit_from(x, ScalarType::I64, to, policy)
                 }
             };
         }
-        if to == ScalarType::I64 {
+        if to == ScalarType::I64 && policy.bounds().is_none() {
             return x;
         }
         if to == ScalarType::U64 {
-            return if is_u64(from) {
-                x
-            } else {
-                self.fit_u64(x, policy)
-            };
+            return self.fit_u64(x, from, policy, low, high);
         }
         let (Ok(low), Ok(high)) = (i64::try_from(low), i64::try_from(high)) else {
             return x;
         };
-        match policy {
-            StorePolicy::Saturating => {
+        match policy.kind() {
+            StorePolicyKind::Saturating => {
                 let low_value = self.b.ins().iconst(types::I64, low);
                 let high_value = self.b.ins().iconst(types::I64, high);
                 let clamped = self.b.ins().smin(x, high_value);
                 self.b.ins().smax(clamped, low_value)
             }
-            StorePolicy::Wrapping => {
+            StorePolicyKind::Wrapping => {
+                if policy.bounds().is_some() {
+                    return self.wrap_ranged_signed(x, low, high);
+                }
                 let narrow = match to.size_bytes() {
                     1 => types::I8,
                     2 => types::I16,
@@ -86,7 +92,7 @@ impl Lane<'_, '_> {
                     self.b.ins().uextend(types::I64, reduced)
                 }
             }
-            StorePolicy::Plain | StorePolicy::Trapping => {
+            StorePolicyKind::Plain | StorePolicyKind::Trapping => {
                 let low_value = self.b.ins().iconst(types::I64, low);
                 let high_value = self.b.ins().iconst(types::I64, high);
                 let under = self.b.ins().icmp(IntCC::SignedLessThan, x, low_value);
@@ -98,19 +104,127 @@ impl Lane<'_, '_> {
         }
     }
 
-    /// The exact signed integer `x` as a `u64`: a negative value is clamped
-    /// (saturating), reduced to its residue (wrapping) or a fatal status.
-    fn fit_u64(&mut self, x: Value, policy: StorePolicy) -> Value {
-        let zero = self.b.ins().iconst(types::I64, 0);
-        if policy == StorePolicy::Saturating {
-            return self.b.ins().smax(x, zero);
-        }
-        if policy == StorePolicy::Wrapping {
+    /// Wrap signed `x` into `[low, high]` using Euclidean remainder without
+    /// overflowing `i64` when `high - low + 1` fits in `i64`.
+    fn wrap_ranged_signed(&mut self, x: Value, low: i64, high: i64) -> Value {
+        let Some(span) = high.checked_sub(low).and_then(|d| d.checked_add(1)) else {
+            return x;
+        };
+        if span <= 0 {
             return x;
         }
-        let negative = self.b.ins().icmp(IntCC::SignedLessThan, x, zero);
-        self.fatal_if(negative, self.fatal_arith);
-        x
+        let span_val = self.b.ins().iconst(types::I64, span);
+        let x_mod = self.b.ins().srem(x, span_val);
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let x_neg = self.b.ins().icmp(IntCC::SignedLessThan, x_mod, zero);
+        let x_pos = self.b.ins().iadd(x_mod, span_val);
+        let x_euclid = self.b.ins().select(x_neg, x_pos, x_mod);
+        let lo_mod = self.b.ins().iconst(types::I64, low.rem_euclid(span));
+        let diff = self.b.ins().isub(x_euclid, lo_mod);
+        let diff_neg = self.b.ins().icmp(IntCC::SignedLessThan, diff, zero);
+        let diff_pos = self.b.ins().iadd(diff, span_val);
+        let wrapped = self.b.ins().select(diff_neg, diff_pos, diff);
+        let low_val = self.b.ins().iconst(types::I64, low);
+        self.b.ins().iadd(wrapped, low_val)
+    }
+
+    /// The exact integer `x` of type `from` as a `u64` under `policy` and
+    /// effective bounds `[low, high]`.
+    fn fit_u64(
+        &mut self,
+        x: Value,
+        from: ScalarType,
+        policy: StorePolicy,
+        low: i128,
+        high: i128,
+    ) -> Value {
+        if policy.bounds().is_none() {
+            if is_u64(from) {
+                return x;
+            }
+            let zero = self.b.ins().iconst(types::I64, 0);
+            return match policy.kind() {
+                StorePolicyKind::Saturating => self.b.ins().smax(x, zero),
+                StorePolicyKind::Wrapping => x,
+                StorePolicyKind::Plain | StorePolicyKind::Trapping => {
+                    let negative = self.b.ins().icmp(IntCC::SignedLessThan, x, zero);
+                    self.fatal_if(negative, self.fatal_arith);
+                    x
+                }
+            };
+        }
+        let lo_u64 = u64::try_from(low).unwrap_or(0);
+        let hi_u64 = u64::try_from(high).unwrap_or(u64::MAX);
+        let lo_val = self.b.ins().iconst(types::I64, lo_u64.cast_signed());
+        let hi_val = self.b.ins().iconst(types::I64, hi_u64.cast_signed());
+        if is_u64(from) {
+            return match policy.kind() {
+                StorePolicyKind::Saturating => {
+                    let clamped = self.b.ins().umin(x, hi_val);
+                    self.b.ins().umax(clamped, lo_val)
+                }
+                StorePolicyKind::Wrapping => {
+                    if lo_u64 == 0 && hi_u64 == u64::MAX {
+                        return x;
+                    }
+                    let span = hi_u64 - lo_u64 + 1;
+                    let span_val = self.b.ins().iconst(types::I64, span.cast_signed());
+                    let x_mod = self.b.ins().urem(x, span_val);
+                    let lo_mod = self
+                        .b
+                        .ins()
+                        .iconst(types::I64, (lo_u64 % span).cast_signed());
+                    let under = self.b.ins().icmp(IntCC::UnsignedLessThan, x_mod, lo_mod);
+                    let diff = self.b.ins().isub(x_mod, lo_mod);
+                    let diff_pos = self.b.ins().iadd(diff, span_val);
+                    let wrapped = self.b.ins().select(under, diff_pos, diff);
+                    self.b.ins().iadd(wrapped, lo_val)
+                }
+                StorePolicyKind::Plain | StorePolicyKind::Trapping => {
+                    let under = self.b.ins().icmp(IntCC::UnsignedLessThan, x, lo_val);
+                    let over = self.b.ins().icmp(IntCC::UnsignedGreaterThan, x, hi_val);
+                    let out = self.b.ins().bor(under, over);
+                    self.fatal_if(out, self.fatal_arith);
+                    x
+                }
+            };
+        }
+        if let (Ok(lo_i64), Ok(hi_i64)) = (i64::try_from(low), i64::try_from(high)) {
+            return match policy.kind() {
+                StorePolicyKind::Saturating => {
+                    let clamped = self.b.ins().smin(x, hi_val);
+                    self.b.ins().smax(clamped, lo_val)
+                }
+                StorePolicyKind::Wrapping => self.wrap_ranged_signed(x, lo_i64, hi_i64),
+                StorePolicyKind::Plain | StorePolicyKind::Trapping => {
+                    let under = self.b.ins().icmp(IntCC::SignedLessThan, x, lo_val);
+                    let over = self.b.ins().icmp(IntCC::SignedGreaterThan, x, hi_val);
+                    let out = self.b.ins().bor(under, over);
+                    self.fatal_if(out, self.fatal_arith);
+                    x
+                }
+            };
+        }
+        if low > i128::from(i64::MAX) {
+            return match policy.kind() {
+                StorePolicyKind::Saturating => lo_val,
+                StorePolicyKind::Wrapping => x,
+                StorePolicyKind::Plain | StorePolicyKind::Trapping => {
+                    let always = self.b.ins().iconst(types::I8, 1);
+                    self.fatal_if(always, self.fatal_arith);
+                    x
+                }
+            };
+        }
+        match policy.kind() {
+            StorePolicyKind::Saturating => self.b.ins().smax(x, lo_val),
+            StorePolicyKind::Wrapping => x,
+            StorePolicyKind::Plain | StorePolicyKind::Trapping => {
+                let under = self.b.ins().icmp(IntCC::SignedLessThan, x, lo_val);
+                self.fatal_if(under, self.fatal_arith);
+                x
+            }
+        }
     }
 
     /// A float of precision `from` as precision `to` (nearest even).
@@ -177,7 +291,7 @@ impl Lane<'_, '_> {
                 ))
             };
         }
-        if policy == StorePolicy::Wrapping && to.is_float() {
+        if policy.kind() == StorePolicyKind::Wrapping && to.is_float() {
             return Err(internal("a wrapping conversion to a float"));
         }
         if is_integer(to) {
@@ -202,7 +316,7 @@ impl Lane<'_, '_> {
         } else {
             return Err(not_yet("a conversion of this type to a float"));
         };
-        if policy == StorePolicy::Trapping {
+        if policy.kind() == StorePolicyKind::Trapping {
             self.require_finite(landed, to);
         }
         Ok(Val::scalar(to, landed))
@@ -217,12 +331,19 @@ impl Lane<'_, '_> {
         policy: StorePolicy,
     ) -> Result<Val, PrintError> {
         let wide = self.float_as(x, from, ScalarType::F64);
-        if policy == StorePolicy::Saturating {
+        if policy.kind() == StorePolicyKind::Saturating {
             // NaN converts to zero and an infinity to the bound.
-            if is_u64(to) {
+            if is_u64(to) && policy.bounds().is_none() {
                 return Ok(Val::int(
                     to,
                     self.b.ins().fcvt_to_uint_sat(types::I64, wide),
+                ));
+            }
+            if is_u64(to) {
+                let saturated = self.b.ins().fcvt_to_uint_sat(types::I64, wide);
+                return Ok(Val::int(
+                    to,
+                    self.fit_from(saturated, ScalarType::U64, to, policy),
                 ));
             }
             let saturated = self.b.ins().fcvt_to_sint_sat(types::I64, wide);
@@ -230,7 +351,8 @@ impl Lane<'_, '_> {
         }
         // Wrapping reduces the exact truncated value, which must be exact in
         // the 64-bit carrier; every other policy bounds it by the type.
-        let Some((low, above)) = float_range(to, policy == StorePolicy::Wrapping) else {
+        let is_wrapping = policy.kind() == StorePolicyKind::Wrapping;
+        let Some((low, above)) = float_range(to, is_wrapping) else {
             return Err(internal("a conversion to a non-integer"));
         };
         let truncated = self.b.ins().trunc(wide);
@@ -244,9 +366,9 @@ impl Lane<'_, '_> {
         let fits = self.b.ins().band(at_least, below);
         let out = self.b.ins().bxor_imm_s(fits, 1);
         self.fatal_if(out, self.fatal_arith);
-        let exact = if is_u64(to) && policy != StorePolicy::Wrapping {
+        let exact = if is_u64(to) && !is_wrapping {
             self.b.ins().fcvt_to_uint_sat(types::I64, truncated)
-        } else if policy == StorePolicy::Wrapping {
+        } else if is_wrapping {
             // From 2^63 up to 2^64 the word is the unsigned conversion's: the
             // same 64 bits two's complement reads as the wrapped value.
             let high = self.b.ins().fcvt_to_uint_sat(types::I64, truncated);
@@ -260,8 +382,13 @@ impl Lane<'_, '_> {
         } else {
             self.b.ins().fcvt_to_sint_sat(types::I64, truncated)
         };
-        let landed = if policy == StorePolicy::Wrapping {
-            self.fit_integer(exact, to, policy)
+        let landed = if is_wrapping || policy.bounds().is_some() {
+            let from_ty = if is_u64(to) && !is_wrapping {
+                ScalarType::U64
+            } else {
+                ScalarType::I64
+            };
+            self.fit_from(exact, from_ty, to, policy)
         } else {
             exact
         };
@@ -301,7 +428,7 @@ pub(super) fn cell_float(
     let Some(source) = value.scalar_type().filter(|ty| ty.is_float()) else {
         return Err(internal("a store that crosses number families"));
     };
-    if policy == StorePolicy::Wrapping {
+    if policy.kind() == StorePolicyKind::Wrapping {
         return Err(internal("a wrapping store into a float cell"));
     }
     let x = value.one();
@@ -312,7 +439,7 @@ pub(super) fn cell_float(
             ));
         }
         let bits = lane.bf16_bits(x, Rounding::NearestEven);
-        if policy == StorePolicy::Trapping {
+        if policy.kind() == StorePolicyKind::Trapping {
             let widened = lane.b.ins().ishl_imm_u(bits, 16);
             let widened = lane
                 .b
@@ -323,7 +450,7 @@ pub(super) fn cell_float(
         return Ok(lane.b.ins().ireduce(types::I16, bits));
     }
     let landed = lane.float_as(x, source, cell);
-    if policy == StorePolicy::Trapping {
+    if policy.kind() == StorePolicyKind::Trapping {
         lane.require_finite(landed, cell);
     }
     Ok(landed)

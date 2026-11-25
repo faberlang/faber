@@ -4425,6 +4425,26 @@ fn proven_fits(value: &KernelValueRange, slot: &KernelValueRange) -> bool {
         && maximum.maximum.is_some_and(|maximum| maximum <= slot_max)
 }
 
+fn witness_index_range_expr(index: IndexId, types: &TypeTable) -> Option<KernelRangeExpr> {
+    match evaluate_index_dimension(index, types) {
+        Ok(Some(value)) => i128::try_from(value).ok().map(KernelRangeExpr::Constant),
+        Err(_) => None,
+        Ok(None) => match types.get_index(index) {
+            IndexExpr::Param(_) | IndexExpr::Runtime(_) => Some(KernelRangeExpr::Shape(index)),
+            IndexExpr::Affine { base, offset } => {
+                let base_expr = witness_index_range_expr(*base, types)?;
+                if *offset < 0 {
+                    let sub = (*offset).checked_neg()?;
+                    Some(subtract(base_expr, KernelRangeExpr::Constant(sub)))
+                } else {
+                    Some(add(base_expr, KernelRangeExpr::Constant(*offset)))
+                }
+            }
+            _ => None,
+        },
+    }
+}
+
 /// The constant range of an integer type: unsized `numerus` is the 64-bit
 /// exact carrier, aliases resolve, and non-integer types have no range.
 fn type_range(ty: TypeId, types: &TypeTable) -> Option<KernelValueRange> {
@@ -4433,8 +4453,16 @@ fn type_range(ty: TypeId, types: &TypeTable) -> Option<KernelValueRange> {
         Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
         Type::SizedNumeric(Primitive::Numerus, width)
         | Type::ModularWord(width)
-        | Type::SaturatingWord(width)
-        | Type::WitnessRangedInt { width, .. } => *width,
+        | Type::SaturatingWord(width) => *width,
+        Type::WitnessRangedInt { width, lo, hi, .. } => {
+            if let (Some(minimum), Some(maximum)) = (
+                witness_index_range_expr(*lo, types),
+                witness_index_range_expr(*hi, types),
+            ) {
+                return Some(KernelValueRange { minimum, maximum });
+            }
+            *width
+        }
         Type::RangedInt { lo, hi, .. } => {
             return Some(KernelValueRange {
                 minimum: KernelRangeExpr::Constant(*lo),

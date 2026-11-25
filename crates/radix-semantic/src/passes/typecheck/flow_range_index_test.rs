@@ -872,3 +872,60 @@ functio walk_list(lista<numerus> xs) → numerus {
         );
     }
 }
+
+#[test]
+fn a_kernel_apud_binder_is_trapping_i32_ranged_and_allows_signed_offsets() {
+    let source = r"
+@ nucleum
+@ publica
+functio stencil(tensor<f32, [8]> src, varia tensor<f32, [8]> dst) → vacuum {
+    itera ex src apud [i] filum lane sit x {
+        si i ≻ 0 {
+            dst[[i]] ← x + src[[i - 1]]
+        } secus {
+            dst[[i]] ← x
+        }
+    }
+}
+";
+    let result = test_support::analyze_ok_la(source);
+    let mut ids = IndexIds::default();
+    ids.visit_program(result.hir.as_ref().expect("hir"));
+    let proven: Vec<bool> = ids
+        .0
+        .into_iter()
+        .map(|id| result.shape_obligations.proven_indexes.contains(&id))
+        .collect();
+    // `dst[[i]]` (twice) is proven by `i: trapping<i32, 0 ‥ 8>`; `src[[i - 1]]` keeps its check
+    // unless `i > 0` flow-proves `i - 1 >= 0`. Either way `dst[[i]]` is proven and `i - 1` is valid.
+    assert!(proven[0], "first dst[[i]] is proven: {proven:?}");
+    assert!(proven[2], "second dst[[i]] is proven: {proven:?}");
+}
+
+#[test]
+fn a_contained_ranged_kernel_index_is_in_proven_indexes() {
+    let source = r"
+@ nucleum
+@ publica
+functio read_ranged(tensor<f32, [8]> table, exactus<i32, 0 ‥ 8> idx, varia tensor<f32, [1]> out) → vacuum {
+    out[[0]] ← table[[idx]]
+}
+";
+    let result = test_support::analyze_ok_la(source);
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("unproven_kernel_index")),
+        "contained ranged kernel index must not emit WARN033: {:?}",
+        result.diagnostics
+    );
+    let mut ids = IndexIds::default();
+    ids.visit_program(result.hir.as_ref().expect("hir"));
+    let proven: Vec<bool> = ids
+        .0
+        .into_iter()
+        .map(|id| result.shape_obligations.proven_indexes.contains(&id))
+        .collect();
+    assert_eq!(proven, vec![false, true]);
+}

@@ -624,10 +624,14 @@ impl TypeChecker<'_> {
             return rhs;
         }
         // A ranged cell computes as the plain form it refines.
-        if self.types.ranged_int_parts(lhs).is_some() {
+        if self.types.ranged_int_parts(lhs).is_some()
+            || self.types.witness_ranged_parts(lhs).is_some()
+        {
             return self.types.ranged_int_base(lhs);
         }
-        if self.types.ranged_int_parts(rhs).is_some() {
+        if self.types.ranged_int_parts(rhs).is_some()
+            || self.types.witness_ranged_parts(rhs).is_some()
+        {
             return self.types.ranged_int_base(rhs);
         }
         if matches!(shape.family, IntFamily::FloatParam(_)) {
@@ -878,6 +882,8 @@ impl TypeChecker<'_> {
         let rhs = self.equality_field_read_carrier(rhs_expr, rhs);
         let lhs = self.equality_value_marker_carrier(lhs);
         let rhs = self.equality_value_marker_carrier(rhs);
+        let lhs = self.types.ranged_int_base_existing(lhs);
+        let rhs = self.types.ranged_int_base_existing(rhs);
         self.exact_equality_types(lhs, rhs, span);
     }
 
@@ -1033,6 +1039,11 @@ impl TypeChecker<'_> {
         {
             // A branch join must hold either interval, rather than the arithmetic result range.
             return joined;
+        }
+        let left_base = self.types.ranged_int_base_existing(left);
+        let right_base = self.types.ranged_int_base_existing(right);
+        if (left_base != left || right_base != right) && self.types.equals(left_base, right_base) {
+            return left_base;
         }
         if self.is_numeric(left) && self.is_numeric(right) {
             return self.numeric_bin(left, right, span);

@@ -425,3 +425,41 @@ main {
     // `Index`; the write still ends at its own axis and stays proven.
     assert_eq!(index_projections(source), (1, 1));
 }
+
+#[test]
+fn a_contained_ranged_kernel_index_lowers_to_proven_index_with_no_guard() {
+    let source = r#"
+@ kernel
+@ public
+fn pick(tensor<f32, [8]> table, trapping<i32, 0 ‥ 8> idx, mut tensor<f32, [1]> out) → void {
+    out[[0]] ← table[[idx]]
+}
+
+main {
+    let tensor<f32, [8]> table ← empty
+    let trapping<i32, 0 ‥ 8> idx ← 3
+    mut tensor<f32, [1]> out ← empty
+    pick(table, idx, mut out)
+    print out[[0]]
+}
+"#;
+    assert_eq!(checker_proofs(source), vec![false, true, false]);
+    let unit = analyze(source);
+    let lowered =
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("MIR lowering validates");
+    let mut seen = Projections::default();
+    let mut unproven = 0usize;
+    for function in &lowered.validated.program().functions {
+        seen.visit_function(function);
+        unproven += radix_mir::abi::unproven_indexes(function, lowered.validated.validation()).len();
+    }
+    // `out[[0]]` is an all-literal access (excluded from `proven_indexes`, proven statically by
+    // `abi/lane_index.rs`); `table[[idx]]` is proven by `idx: trapping<i32, 0 ‥ 8>` and lowers
+    // to `ProvenIndex`. Neither produces an unproven index guard.
+    assert_eq!(
+        (seen.checked, seen.proven),
+        (1, 1),
+        "out[[0]] stays literal Index and table[[idx]] lowers to ProvenIndex"
+    );
+    assert_eq!(unproven, 0, "contained ranged kernel index must require no runtime guard");
+}

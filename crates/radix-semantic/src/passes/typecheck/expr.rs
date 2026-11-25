@@ -268,40 +268,81 @@ impl TypeChecker<'_> {
         )))
     }
 
-    /// Narrow tensor coordinate carriers from literal extents in AIR checking.
-    ///
-    /// The caller gates AIR context and supplies one entry per coordinate.
-    /// Only scalar literal or all-literal tuple shapes with matching arity
-    /// are considered; a symbolic dimension leaves the whole slice unchanged.
-    /// Positive dimensions use the smallest width covering `0..dim - 1`;
-    /// zero dimensions leave their coordinate entry alone. Matrices and other
-    /// source types are not narrowed here. New numeric types may be interned.
-    fn narrow_apud_coordinates(&mut self, dispatch_ty: TypeId, coordinate_types: &mut [TypeId]) {
-        let Type::Tensor(_, shape) = self.types.get(dispatch_ty) else {
-            return;
-        };
-        let dims: Vec<u64> = match self.types.get_index(*shape) {
-            IndexExpr::Literal(n) => vec![*n],
-            IndexExpr::Tuple(parts) => {
-                let mut dims = Vec::with_capacity(parts.len());
-                for part in parts {
-                    let IndexExpr::Literal(n) = self.types.get_index(*part) else {
-                        return;
-                    };
-                    dims.push(*n);
-                }
-                dims
-            }
+    /// Type kernel and AIR `apud` tensor/matrix coordinate binders as
+    /// `trapping<i32, 0 ‥ E>`, keeping the signed 32-bit device coordinate
+    /// carrier so signed offsets like `i - 1` stay valid while carrying each
+    /// axis's `0 ‥ E` range.
+    fn kernel_apud_coordinates(&mut self, dispatch_ty: TypeId, coordinate_types: &mut [TypeId]) {
+        let peeled = self.types.peel_access_marker(dispatch_ty).1;
+        let shape = match self.types.get(peeled) {
+            Type::Tensor(_, shape) | Type::Matrix(_, shape) => *shape,
             _ => return,
+        };
+        let dims: Vec<IndexId> = match self.types.get_index(shape) {
+            IndexExpr::Tuple(parts) => parts.clone(),
+            IndexExpr::Infer(_) | IndexExpr::Unspecified => return,
+            _ => vec![shape],
         };
         if dims.len() != coordinate_types.len() {
             return;
         }
         for (slot, dim) in coordinate_types.iter_mut().zip(dims) {
-            let Some(last) = dim.checked_sub(1).map(i128::from) else {
-                continue;
+            let ty = match self.types.get_index(dim).clone() {
+                IndexExpr::Literal(n) => {
+                    if let Some(last) = n.checked_sub(1).and_then(|v| i128::try_from(v).ok())
+                        && last <= i128::from(i32::MAX)
+                    {
+                        self.types.ranged_int(
+                            radix_types::IntPolicy::Trapping,
+                            radix_types::NumericWidth::I32,
+                            0,
+                            last,
+                        )
+                    } else {
+                        self.width_type(radix_types::NumericWidth::I32)
+                    }
+                }
+                IndexExpr::Infer(_) | IndexExpr::Unspecified => {
+                    self.width_type(radix_types::NumericWidth::I32)
+                }
+                IndexExpr::Affine { base, offset } => {
+                    let lo = self.types.intern_index(IndexExpr::Literal(0));
+                    let hi = match offset.checked_sub(1) {
+                        Some(0) => base,
+                        Some(new_offset) => self.types.intern_index(IndexExpr::Affine {
+                            base,
+                            offset: new_offset,
+                        }),
+                        None => {
+                            let ty = self.width_type(radix_types::NumericWidth::I32);
+                            self.types.array(ty);
+                            *slot = ty;
+                            continue;
+                        }
+                    };
+                    self.types.witness_ranged_int(
+                        radix_types::IntPolicy::Trapping,
+                        radix_types::NumericWidth::I32,
+                        lo,
+                        hi,
+                    )
+                }
+                _ => {
+                    let lo = self.types.intern_index(IndexExpr::Literal(0));
+                    let hi = self.types.intern_index(IndexExpr::Affine {
+                        base: dim,
+                        offset: -1,
+                    });
+                    self.types.witness_ranged_int(
+                        radix_types::IntPolicy::Trapping,
+                        radix_types::NumericWidth::I32,
+                        lo,
+                        hi,
+                    )
+                }
             };
-            *slot = self.width_type(radix_types::numeric_range::smallest_width((0, last)));
+            self.types.array(ty);
+            *slot = ty;
         }
     }
 
@@ -1854,19 +1895,8 @@ impl TypeChecker<'_> {
             }
         }
 
-        if self.current_air_function {
-            self.narrow_apud_coordinates(dispatch_ty, &mut coordinate_types);
-        } else if self.current_nucleum_entry
-            && matches!(
-                self.types.get(dispatch_ty),
-                Type::Tensor(..) | Type::Matrix(..)
-            )
-        {
-            // Device coordinate cells use the portable signed carrier. Launch
-            // requirements still prove that each extent fits that carrier.
-            let coordinate = self.width_type(radix_types::NumericWidth::I32);
-            self.types.array(coordinate);
-            coordinate_types.fill(coordinate);
+        if self.current_air_function || self.current_nucleum_entry {
+            self.kernel_apud_coordinates(dispatch_ty, &mut coordinate_types);
         } else if matches!(mode, radix_hir::HirIteraMode::Ex)
             && has_coordinates
             && let Some(types) = super::tensor_index::host_coordinate_types(

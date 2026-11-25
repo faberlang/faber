@@ -2484,6 +2484,7 @@ impl TypeChecker<'_> {
                 | Type::Tuple(_)
                 | Type::ModularWord(_)
                 | Type::RangedInt { .. }
+                | Type::WitnessRangedInt { .. }
         )
     }
 
@@ -2511,6 +2512,10 @@ impl TypeChecker<'_> {
             Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt {
+                    policy: radix_types::IntPolicy::Wrapping | radix_types::IntPolicy::Saturating,
+                    ..
+                }
+                | Type::WitnessRangedInt {
                     policy: radix_types::IntPolicy::Wrapping | radix_types::IntPolicy::Saturating,
                     ..
                 }
@@ -2549,6 +2554,10 @@ impl TypeChecker<'_> {
                     policy: radix_types::IntPolicy::Saturating,
                     ..
                 }
+                | Type::WitnessRangedInt {
+                    policy: radix_types::IntPolicy::Saturating,
+                    ..
+                }
         )
     }
 
@@ -2559,7 +2568,8 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Numerus)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
-            | Type::RangedInt { .. } => true,
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. } => true,
             Type::SizedNumeric(Primitive::Numerus, width) => !width.is_decimal(),
             _ => false,
         }

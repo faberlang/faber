@@ -861,7 +861,10 @@ impl Validator<'_, '_> {
     /// Both plain and sized `number` are accepted; no width or bounds proof is made.
     pub(crate) fn require_device_view_index(&mut self, index_ty: MirType, span: Span) {
         match self.type_kind(index_ty) {
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {}
+            Type::Primitive(Primitive::Numerus)
+            | Type::SizedNumeric(Primitive::Numerus, _)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. } => {}
             _ => self.error(span, "device view index is not integer"),
         }
     }

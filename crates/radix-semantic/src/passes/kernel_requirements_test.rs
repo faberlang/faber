@@ -2659,3 +2659,39 @@ fn pick(tensor<f32, [2, 8]> src, mut tensor<f32, [1]> out) → void {
 ";
     assert!(kernel_slice_issues(mutable) > 0);
 }
+
+#[test]
+fn witness_ranged_apud_binder_propagates_symbolic_range_to_extent_conditions() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn shift<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let value {
+        let i32 next ← i + 1
+        if next ≺ N {
+            dst[[i]] ← src[[next]]
+        } else {
+            dst[[i]] ← value
+        }
+    }
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let row = target_row(&fixture, "shift", Target::MirMetal);
+    assert!(row.admitted, "{:?}", row.failures);
+    assert!(
+        row.extent_conditions.iter().any(|condition| {
+            condition.range.minimum == KernelRangeExpr::Constant(0)
+                && matches!(
+                    &condition.range.maximum,
+                    KernelRangeExpr::Subtract(lhs, rhs)
+                        if matches!(lhs.as_ref(), KernelRangeExpr::Shape(_))
+                            && **rhs == KernelRangeExpr::Constant(1)
+                )
+        }),
+        "witness-ranged apud binder `i: trapping<i32, 0 ‥ N>` must propagate symbolic bounds `0 .. N - 1` into KernelExtentCondition: {row:?}"
+    );
+}

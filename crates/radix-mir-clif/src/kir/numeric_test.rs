@@ -166,3 +166,135 @@ fn every_libm_function_a_kernel_can_call_is_in_the_symbol_table() {
         assert!(names.contains(&needed), "{needed}");
     }
 }
+
+#[test]
+fn ranged_store_policy_clamps_wraps_and_traps_across_i64_and_u64() {
+    use radix_kir::ir::RangeStorePolicy;
+
+    let ranged = |policy, lo, hi, val, to| {
+        convert_with(
+            val,
+            to,
+            StorePolicy::Ranged { policy, lo, hi },
+            Rounding::NearestEven,
+        )
+    };
+    // Saturating on i64 and u64 respects [lo, hi].
+    assert_eq!(
+        agreed(
+            ScalarType::I64,
+            ranged(
+                RangeStorePolicy::Saturating,
+                2,
+                7,
+                lit_int(ScalarType::I64, 15),
+                ScalarType::I64
+            )
+        ),
+        7
+    );
+    assert_eq!(
+        agreed(
+            ScalarType::U64,
+            ranged(
+                RangeStorePolicy::Saturating,
+                2,
+                7,
+                lit_int(ScalarType::I64, -3),
+                ScalarType::U64
+            )
+        ),
+        2
+    );
+    assert_eq!(
+        agreed(
+            ScalarType::U64,
+            ranged(
+                RangeStorePolicy::Saturating,
+                2,
+                7,
+                lit_u64(99),
+                ScalarType::U64
+            )
+        ),
+        7
+    );
+    // Wrapping on i64 and u64 reduces into [lo, hi].
+    assert_eq!(
+        agreed(
+            ScalarType::I64,
+            ranged(
+                RangeStorePolicy::Wrapping,
+                2,
+                7,
+                lit_int(ScalarType::I64, 9),
+                ScalarType::I64
+            )
+        ),
+        3
+    );
+    assert_eq!(
+        agreed(
+            ScalarType::U64,
+            ranged(
+                RangeStorePolicy::Wrapping,
+                2,
+                7,
+                lit_u64(1),
+                ScalarType::U64
+            )
+        ),
+        7
+    );
+    // Trapping on i64 and u64 faults when outside [lo, hi], and succeeds inside [lo, hi].
+    assert_eq!(
+        agreed(
+            ScalarType::I64,
+            ranged(
+                RangeStorePolicy::Trapping,
+                2,
+                7,
+                lit_int(ScalarType::I64, 5),
+                ScalarType::I64
+            )
+        ),
+        5
+    );
+    assert_eq!(
+        agreed(
+            ScalarType::U64,
+            ranged(
+                RangeStorePolicy::Trapping,
+                2,
+                7,
+                lit_u64(5),
+                ScalarType::U64
+            )
+        ),
+        5
+    );
+    for (to, val) in [
+        (ScalarType::I64, lit_int(ScalarType::I64, 8)),
+        (ScalarType::U64, lit_u64(1)),
+        (ScalarType::U64, lit_u64(8)),
+    ] {
+        let (program, memory) = one_cell(to, ranged(RangeStorePolicy::Trapping, 2, 7, val, to));
+        let report = radix_kir_oracle::run(&program, &mut memory.clone())
+            .expect("oracle should report lane fault, not run error");
+        assert!(
+            matches!(
+                report.fault,
+                Some(radix_kir_oracle::FaultReport {
+                    lane: 0,
+                    kind: radix_kir_oracle::FaultKind::Trap(
+                        radix_kir::semantics::NumericError::OutOfRange { .. }
+                    ),
+                })
+            ),
+            "expected oracle lane Fault(Trap(OutOfRange)) for {to:?}, got {:?}",
+            report.fault
+        );
+        let got = native(&program, &memory, &[(0, 1)]);
+        assert_ne!(got.status[0], 0, "expected trap for out-of-range {to:?}");
+    }
+}

@@ -1443,6 +1443,11 @@ impl TypeTable {
         {
             return self.ranged_int(policy, width, i128::from(*lo_value), i128::from(*hi_value));
         }
+        // The plain form the cell refines is interned with it, so a read-only
+        // checker can find it again (`ranged_int_base_existing`).
+        if let Some((width_lo, width_hi)) = width.integer_range() {
+            self.ranged_int(policy, width, width_lo, width_hi);
+        }
         self.intern(Type::WitnessRangedInt {
             policy,
             width,
@@ -1493,8 +1498,15 @@ impl TypeTable {
     /// WHY: arithmetic is exact and a range applies only at a store, so a value
     /// read from a ranged cell computes as its width.
     pub fn ranged_int_base(&mut self, ty: TypeId) -> TypeId {
-        match self.ranged_int_parts(ty) {
-            Some((policy, width, _, _)) => {
+        let parts = self
+            .ranged_int_parts(ty)
+            .map(|(policy, width, _, _)| (policy, width))
+            .or_else(|| {
+                self.witness_ranged_parts(ty)
+                    .map(|(policy, width, _, _)| (policy, width))
+            });
+        match parts {
+            Some((policy, width)) => {
                 let (lo, hi) = width.integer_range().unwrap_or((0, 0));
                 self.ranged_int(policy, width, lo, hi)
             }
@@ -1507,7 +1519,14 @@ impl TypeTable {
     /// it; a type that is not a ranged cell is itself.
     #[must_use]
     pub fn ranged_int_base_existing(&self, ty: TypeId) -> TypeId {
-        let Some((policy, width, _, _)) = self.ranged_int_parts(ty) else {
+        let Some((policy, width)) = self
+            .ranged_int_parts(ty)
+            .map(|(policy, width, _, _)| (policy, width))
+            .or_else(|| {
+                self.witness_ranged_parts(ty)
+                    .map(|(policy, width, _, _)| (policy, width))
+            })
+        else {
             return ty;
         };
         let candidate = match policy {
@@ -3370,6 +3389,14 @@ pub fn is_intervallum_bound_type(types: &TypeTable, ty: TypeId) -> bool {
         types.get(ty),
         Type::Primitive(Primitive::Numerus | Primitive::Instans)
             | Type::SizedNumeric(Primitive::Numerus, _)
+            | Type::RangedInt {
+                policy: IntPolicy::Trapping,
+                ..
+            }
+            | Type::WitnessRangedInt {
+                policy: IntPolicy::Trapping,
+                ..
+            }
             | Type::SizedInstans(_)
     )
 }

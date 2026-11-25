@@ -1,0 +1,46 @@
++++ toml
+term = "ranged-apud-proven-index"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "annotation_sugar", "kernel_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_bound", "width_type_sugar", "shape_suffix", "figura", "figura_list", "spelled_lift", "lift_extent", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "additive_expr", "array_literal", "array_element_list", "array_element", "call_expr", "call_suffix", "argument_list", "argument", "typed_constructor", "literal", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "Kernel apud binders carry trapping<i32, 0 ‥ E> (allowing signed offsets like i - 1) and contained ranged scalar indexes prove tensor reads without runtime guards."
+related = ["nucleum", "itera", "tensor", "trapping"]
+locale = "en"
+
++++ faber
+@ public
+kernel stencil_pick(
+    tensor<f32, [4]> src,
+    trapping<i32, 0 ‥ 4> pick,
+    mut tensor<f32, [4]> out
+) → void {
+    for from src at [i] thread lane let value {
+        if i ≻ 0 {
+            out[[i]] ← value + src[[i - 1]] + src[[pick]]
+        } else {
+            out[[i]] ← value + src[[pick]]
+        }
+    }
+}
+
+main {
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+
+    for exclusive 4 let i {
+        src[[i]] ← (i + 1) ↦ f32
+    }
+
+    let trapping<i32, 0 ‥ 4> pick ← 2
+    stencil_pick(src, pick, mut out)
+
+    for exclusive 4 let i {
+        print "§"(out[[i]])
+    }
+}
+
++++ text stdout
+4.0
+6.0
+8.0
+10.0
