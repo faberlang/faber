@@ -792,7 +792,7 @@ pub enum MirMathFunction {
     Log10,
     /// `sin`: sine of an angle in radians. The trigonometric family keeps the
     /// standard math names as its canonical keys, as `matmul` and `norm` do;
-    /// packs may still translate them.
+    /// every locale pack uses the standard spelling (operator ruling).
     Sin,
     /// `cos`: cosine of an angle in radians.
     Cos,
