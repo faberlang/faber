@@ -540,7 +540,13 @@ pub fn generate_from_analyzed_with_host(
                     r#gen.set_host_worker_count(count);
                 }
                 r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
-                register_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
+                register_cross_file_defids(
+                    &mut r#gen,
+                    hir,
+                    analysis.types(),
+                    analysis.resolver(),
+                    analysis.libraries(),
+                );
                 let output = r#gen.generate(hir, analysis.types(), &module_interner)?;
                 Ok(crate::Output::TypeScript(crate::TypeScriptOutput { code: output.code }))
             }
@@ -736,6 +742,7 @@ mod cross_locale_import_names_test;
 fn register_cross_file_defids(
     r#gen: &mut ts::TsCodegen<'_>,
     hir: &HirModule,
+    types: &radix_types::TypeTable,
     resolver: &crate::semantic::Resolver,
     libraries: &crate::hir::LibraryRegistry,
 ) {
@@ -800,9 +807,56 @@ fn register_cross_file_defids(
                 if sig.err.is_some() {
                     r#gen.register_external_failable_fn(import_item.def_id, member);
                 }
+                let unbound_sizes = count_unbound_return_shape_sizes(sig, types);
+                if unbound_sizes > 0 {
+                    r#gen.register_external_size_params(import_item.def_id, member, unbound_sizes);
+                }
             }
         }
     }
+}
+
+#[cfg(feature = "hir-ts")]
+fn count_unbound_return_shape_sizes(sig: &crate::semantic::types::FuncSig, types: &radix_types::TypeTable) -> usize {
+    fn index_mentions(
+        index: radix_types::IndexId,
+        target: crate::lexer::Symbol,
+        types: &radix_types::TypeTable,
+    ) -> bool {
+        match types.get_index(index) {
+            radix_types::IndexExpr::Param(name) => *name == target,
+            radix_types::IndexExpr::Tuple(dims) => dims.iter().any(|d| index_mentions(*d, target, types)),
+            radix_types::IndexExpr::Affine { base, .. } => index_mentions(*base, target, types),
+            radix_types::IndexExpr::Divide { numerator, .. } => index_mentions(*numerator, target, types),
+            _ => false,
+        }
+    }
+    fn ty_shape_mentions(
+        mut ty: radix_types::TypeId,
+        target: crate::lexer::Symbol,
+        types: &radix_types::TypeTable,
+    ) -> bool {
+        while let radix_types::Type::Ref(_, inner) | radix_types::Type::Alias(_, inner) = types.get(ty) {
+            ty = *inner;
+        }
+        match types.get(ty) {
+            radix_types::Type::Tensor(_, shape)
+            | radix_types::Type::Vector(_, shape)
+            | radix_types::Type::Matrix(_, shape)
+            | radix_types::Type::Sparsa(_, shape) => index_mentions(*shape, target, types),
+            _ => false,
+        }
+    }
+    sig.type_params
+        .iter()
+        .filter(|param| param.sort == crate::semantic::types::GenericParamSort::Magnitudo)
+        .filter(|param| {
+            !sig.params
+                .iter()
+                .any(|p| ty_shape_mentions(p.ty, param.name, types))
+        })
+        .filter(|param| ty_shape_mentions(sig.ret, param.name, types))
+        .count()
 }
 
 /// Map compiler-owned GPU builtin `DefId`s to their TypeScript spellings.

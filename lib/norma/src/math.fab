@@ -332,7 +332,7 @@ fn sqrt(float x) → float {
 # exponent, NaN otherwise; exact for small integral exponents (2^3 = 8).
 @ public
 fn pow(float base, float exponent) → float {
-    return base.power(exponent)
+    return base.power(exponent) ⊥ nan
 }
 
 # -------------------------------------------------------------------------
