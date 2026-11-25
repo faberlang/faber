@@ -593,6 +593,41 @@ fn union_targets_test_each_member_and_reject_unlowered_members() {
     let tests = member_tests(&f.types, with_instant).expect("an instant union member tests by tag");
     assert!(tests.contains(&MemberTest::Tag(abi::TAG_INS)));
     assert!(tests.contains(&MemberTest::Tag(abi::TAG_TEXT)));
+
+    let record = f.types.intern(Type::Record(Default::default()));
+    assert_eq!(
+        member_tests(&f.types, record),
+        Some(vec![MemberTest::Record])
+    );
+    let with_record = f.types.intern(Type::Union(vec![int, record]));
+    assert!(rep_of(&f.types, MirType::semantic(with_record)).is_ok());
+    let tests = member_tests(&f.types, with_record).expect("record unions test their member");
+    assert!(tests.contains(&MemberTest::Tag(abi::TAG_INT)));
+    assert!(tests.contains(&MemberTest::Record));
+    // A nominal struct member shares the structural payload tag with an anonymous record,
+    // so a mixed union must keep two distinct tests: the tag alone cannot tell them apart.
+    let def = radix_hir::DefId(7);
+    let named = f.types.intern(Type::Struct(def));
+    let mixed_kinds = f.types.intern(Type::Union(vec![record, named]));
+    let tests =
+        member_tests(&f.types, mixed_kinds).expect("a record/struct union tests both members");
+    assert!(tests.contains(&MemberTest::Record));
+    assert!(tests.contains(&MemberTest::Struct(def)));
+
+    let shape = f.types.intern_index(radix_types::IndexExpr::Literal(2));
+    let tensor = f
+        .types
+        .intern(Type::Tensor(f.primitive(Primitive::Fractus), shape));
+    assert_eq!(
+        member_tests(&f.types, tensor),
+        Some(vec![MemberTest::Tag(abi::TAG_TENSOR)])
+    );
+    let with_tensor = f.types.intern(Type::Union(vec![int, tensor]));
+    assert!(rep_of(&f.types, MirType::semantic(with_tensor)).is_ok());
+    let tests = member_tests(&f.types, with_tensor).expect("tensor unions use their payload tag");
+    assert!(tests.contains(&MemberTest::Tag(abi::TAG_INT)));
+    assert!(tests.contains(&MemberTest::Tag(abi::TAG_TENSOR)));
+
     // A boxed union lowers. `T ∪ nihil` lowers as its optional — the none member is the
     // box's null — while a wider none mix and a member outside the subset are refused.
     assert!(rep_of(&f.types, MirType::semantic(mixed)).is_ok());

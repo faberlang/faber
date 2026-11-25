@@ -1181,11 +1181,6 @@ impl<'a> ClifCapability<'a> {
                     )
                     .is_some()
         );
-        let type_check = matches!(
-            intrinsic,
-            MirIntrinsic::TypeCheck(op)
-                if crate::lower::member_tests(self.types, op.ty.semantic_id()).is_some()
-        );
         let tensor_bytes = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
@@ -1237,7 +1232,6 @@ impl<'a> ClifCapability<'a> {
             || dynamic_collection
             || sequence
             || tensor_bytes
-            || type_check
             || set_to_list
             || struct_identity
     }
@@ -2196,6 +2190,11 @@ impl MirVisitor for ClifCapability<'_> {
         // The conversion predicate recognizes only reply shapes with a lowering path; other
         // operations can pass this family-level gate and still be refused by the emitter.
         if self.supported_conversion(&call.intrinsic)
+            || matches!(
+                &call.intrinsic,
+                MirIntrinsic::TypeCheck(op)
+                    if crate::lower::member_tests(self.types, op.ty.semantic_id()).is_some()
+            )
             || matches!(
                 call.intrinsic,
                 MirIntrinsic::FormatString { .. }

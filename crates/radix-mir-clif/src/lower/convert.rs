@@ -4957,8 +4957,10 @@ pub(crate) enum MemberTest {
     /// A record definition from the matching program metadata, tested using its display name.
     /// Direct record tests also distinguish variant records; boxed tests use `UNION_IS_STRUCT`.
     Struct(radix_hir::DefId),
-    /// The test is defined but always false for a target with no open-data representation.
-    Never,
+    /// An anonymous (structural) record. Nominal structs box with the same `TAG_STRUCT` tag,
+    /// so the test reads the record's empty display name and non-variant posture instead:
+    /// the payload is a record only when no nominal name is carried.
+    Record,
     /// The absence of a value, represented by a null optional/open-data handle, not a payload tag.
     Nil,
 }
@@ -4970,9 +4972,11 @@ pub(crate) enum MemberTest {
 /// dynamic test emitter refuses rather than inventing a matching payload.
 /// `None` means a target/member has no implemented tag/definition test, and makes a containing
 /// union untestable too. Integer/float widths, instant precisions and collection element types are
-/// deliberately erased.
-/// Unbounded integers accept both ordinary integer and unbounded-integer tags; decimals have no
-/// supported boxed-membership test. This constructs data only, with no CLIF or runtime effects.
+/// deliberately erased. Anonymous records test their empty structural name, which keeps them
+/// distinct from nominal structs sharing the `TAG_STRUCT` payload tag; tensor payloads use their
+/// aggregate-cell tag. Unbounded integers accept both ordinary integer and unbounded-integer
+/// tags; decimals have no supported boxed-membership test. This constructs data only, with no CLIF
+/// or runtime effects.
 pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<MemberTest>> {
     Some(vec![match resolve(table, target) {
         Type::Union(members) => {
@@ -5010,7 +5014,8 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
         Type::Array(_) | Type::BoundedArray { .. } => MemberTest::Tag(abi::TAG_LIST),
         Type::Map(..) => MemberTest::Tag(abi::TAG_MAP),
         Type::Struct(def) => MemberTest::Struct(*def),
-        Type::Tensor(..) => MemberTest::Never,
+        Type::Record(_) => MemberTest::Record,
+        Type::Tensor(..) => MemberTest::Tag(abi::TAG_TENSOR),
         Type::Primitive(Primitive::Nihil) => MemberTest::Nil,
         _ => return None,
     }])
@@ -5064,8 +5069,10 @@ impl FunctionLower<'_, '_> {
     /// Emit a positive or negated runtime type test using `op.ty` in the input type table.
     ///
     /// Optional/union handles are tested by null, payload tag, or carried struct name; direct
-    /// records are tested by name and variant posture. Other scalar reps use their statically
-    /// known member tests, as can occur after monomorphization. The result is an `i8` boolean.
+    /// nominal records use their name and variant posture, while anonymous records use their
+    /// empty structural name so a nominal struct payload never satisfies the record test.
+    /// Other scalar reps use their statically known member tests, as can occur after
+    /// monomorphization. The result is an `i8` boolean.
     /// Definition display names must be supplied in `StructMeta::names` when needed.
     ///
     /// # Errors
@@ -5081,20 +5088,6 @@ impl FunctionLower<'_, '_> {
         let (handle, rep) = self.scalar(operand)?;
         let tests = member_tests(self.state.input.types, op.ty.semantic_id())
             .ok_or_else(|| Decline::new("type check target"))?;
-        if matches!(rep, Rep::Opt | Rep::Record)
-            && tests.iter().any(|test| matches!(test, MemberTest::Never))
-            && !matches!(
-                resolve(
-                    self.state.input.types,
-                    self.operand_type(operand)?.semantic_id(),
-                ),
-                Type::Primitive(Primitive::Valor)
-            )
-        {
-            return Err(Decline::new(
-                "type check includes an untagged tensor family",
-            ));
-        }
         if !matches!(rep, Rep::Opt | Rep::Record) {
             // A monomorphized generic can leave a plain scalar operand: its
             // one type is known, so the test is decided here.
@@ -5109,8 +5102,8 @@ impl FunctionLower<'_, '_> {
         let mut found: Option<Value> = None;
         for test in tests {
             let hit = match test {
-                MemberTest::Never => Some(self.builder.ins().iconst(types::I8, 0)),
-                // A genus or interface value is never none and has no tag.
+                // A genus or interface value is never none; a direct record carries no
+                // payload tag, so every tag test is statically false for it.
                 MemberTest::Nil | MemberTest::Tag(_) if rep == Rep::Record => {
                     Some(self.builder.ins().iconst(types::I8, 0))
                 }
@@ -5133,6 +5126,17 @@ impl FunctionLower<'_, '_> {
                         .any(|variants| variants.contains(&def));
                     let variant = self.builder.ins().iconst(types::I32, i64::from(is_variant));
                     self.call_runtime(&abi::RECORD_IS_NAMED, &[handle, name, variant])?
+                }
+                // An anonymous record is the empty-named non-variant record; a nominal genus
+                // shares the structural tag, so the empty name is what separates them.
+                MemberTest::Record if rep == Rep::Record => {
+                    let name = self.text_literal(b"")?;
+                    let variant = self.builder.ins().iconst(types::I32, 0);
+                    self.call_runtime(&abi::RECORD_IS_NAMED, &[handle, name, variant])?
+                }
+                MemberTest::Record => {
+                    let name = self.text_literal(b"")?;
+                    self.call_runtime(&abi::UNION_IS_STRUCT, &[handle, name])?
                 }
                 MemberTest::Nil => {
                     let zero = self.builder.ins().iconst(types::I64, 0);

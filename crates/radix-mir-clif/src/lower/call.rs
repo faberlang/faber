@@ -2363,8 +2363,14 @@ impl FunctionLower<'_, '_> {
                             let name = self.text_literal(name.as_bytes())?;
                             self.call_runtime(&abi::UNION_IS_STRUCT, &[value, name])?
                         }
-                        // The plan builder classifies these members as unprovable.
-                        MemberTest::Never | MemberTest::Nil => {
+                        // The anonymous record's empty name separates it from nominal genus
+                        // payloads sharing the structural tag.
+                        MemberTest::Record => {
+                            let name = self.text_literal(b"")?;
+                            self.call_runtime(&abi::UNION_IS_STRUCT, &[value, name])?
+                        }
+                        // Absence has no payload to unbox into a concrete member carrier.
+                        MemberTest::Nil => {
                             return Err(Decline::new("union member without a runtime test"));
                         }
                     }
@@ -2439,11 +2445,11 @@ impl FunctionLower<'_, '_> {
             return Ok(CopyOut::Direct);
         }
         // The tests the argument's own static type admits; a boxed variant record never
-        // matches `UNION_IS_STRUCT`, and no payload tag distinguishes a tensor, so those
-        // members cannot be proven at runtime.
+        // matches `UNION_IS_STRUCT`, while scalar and tensor payload tags and the anonymous
+        // record's empty structural name prove their members.
         let tests = member_tests(self.state.input.types, arg_ty.semantic_id()).filter(|tests| {
             tests.iter().all(|test| match test {
-                MemberTest::Tag(_) => true,
+                MemberTest::Tag(_) | MemberTest::Record => true,
                 MemberTest::Struct(def) => !self
                     .state
                     .input
@@ -2451,7 +2457,7 @@ impl FunctionLower<'_, '_> {
                     .enum_variants
                     .values()
                     .any(|variants| variants.contains(def)),
-                MemberTest::Never | MemberTest::Nil => false,
+                MemberTest::Nil => false,
             })
         });
         match tests {

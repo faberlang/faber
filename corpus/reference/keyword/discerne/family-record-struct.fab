@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+term = "discerne family record and struct"
+kind = "keyword"
+category = "branch"
+grammar = ["discerne_stmt", "pattern", "type_pattern"]
+summary = "A record family arm selects the record member even when a named struct shares the closed set."
+syntax = "case record as <binding> { ... }"
+
++++ faber
+class Point {
+    mut int x
+}
+
+fn read_member(record<y: int> ∪ Point ∪ int value) → int {
+    match value {
+        case record as r { return r.y }
+        case Point let p { return p.x }
+        case int { return value }
+    }
+}
+
+main {
+    let record<y: int> anon ← record<y: int> { y = 7 }
+    let Point point ← Point { x = 3 }
+    print read_member(anon)
+    print read_member(point)
+    print read_member(11)
+}
+
++++ text stdout
+7
+3
+11
