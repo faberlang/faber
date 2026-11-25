@@ -240,7 +240,7 @@ fn exp_impl(float x) → float {
 
     if x ≺ -745.1332191019412 then return 0.0
 
-    let int k ← (x * 1.4426950408889634).round()
+    let int k ← ⌊x * 1.4426950408889634⌉
     let float kf ← k ↦ float
     let float r ← x - kf * LN2_HI() - kf * LN2_LO()
     return scale2(exp_series(r), k)

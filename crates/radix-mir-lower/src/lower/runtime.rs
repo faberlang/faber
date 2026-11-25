@@ -864,6 +864,42 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
+        let rounding_hint_index = match op {
+            MirCollectionOp::Floor => Some(0),
+            MirCollectionOp::Ceiling => Some(1),
+            MirCollectionOp::Round => Some(2),
+            MirCollectionOp::Truncate => Some(3),
+            _ => None,
+        };
+        if let Some(hint_index) = rounding_hint_index
+            && !method_name.starts_with("__faber_glyph_round:")
+            && self.device_role.is_none()
+            && let Some(receiver_ty) = self.expr_ty(receiver)
+            && matches!(
+                self.normalized_type(receiver_ty.semantic_id()),
+                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+            )
+        {
+            let hint_sym = self.context.diagnostic_rounding_hints[hint_index];
+            let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+            let (helper, _) = self.push_conversio_helper(
+                &[receiver_ty],
+                call_ty.semantic_id(),
+                &[hint_sym],
+                call_ty,
+                textus,
+                &[],
+                expr.span,
+            )?;
+            return Some(self.lower_failable_call(
+                MirCallee::Function(helper),
+                lowered_args,
+                call_ty,
+                textus,
+                None,
+                expr.span,
+            ));
+        }
         let value = self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, call_ty, expr.span);
         if call_ty != expr_ty && self.types.nullable_inner(expr_ty.semantic_id()) == Some(call_ty.semantic_id()) {
             return Some(self.assign_temp(MirValueKind::Option(MirOptionOp::Some(value)), expr_ty, expr.span));
@@ -1149,6 +1185,9 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let method_name = self.resolve_method_name(method)?;
+        let method_name = method_name
+            .strip_prefix("__faber_glyph_round:")
+            .unwrap_or(method_name);
         if matches!(receiver.kind, HirExpressionKind::Vacua) && method_name == "crea" && args.len() == 2 {
             return Some(MirCollectionOp::TensorCreate);
         }

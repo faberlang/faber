@@ -51,6 +51,11 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::Lista, "sectio", 2),
         (IntrinsicReceiver::Tabula, "apud", 1),
         (IntrinsicReceiver::Textus, "apud", 1),
+        // Issue #2453: Fractus rounding methods report NaN, ±∞, and out-of-i64-range on `⇥ textus`.
+        (IntrinsicReceiver::Fractus, "pavimentum", 0),
+        (IntrinsicReceiver::Fractus, "rotunda", 0),
+        (IntrinsicReceiver::Fractus, "tectum", 0),
+        (IntrinsicReceiver::Fractus, "trunca", 0),
         (IntrinsicReceiver::Tensor, "accipe", 1),
         (IntrinsicReceiver::Tensor, "sectio", 2),
         (IntrinsicReceiver::Tensor, "sectio", 3),

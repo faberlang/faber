@@ -101,6 +101,28 @@ kernel floor_glyph<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> out) → vo
 }
 
 @ public
+kernel round_glyphs<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> out) → void {
+    for from qs at [i] thread lane let q {
+        let f32 w ← (⌈q⌉ ↦ f32) + (⌊q⌉ ↦ f32)
+        out[[i]] ← w
+    }
+}
+";
+    let unit = analyze_for_target(source, Target::MirStepper);
+    assert!(
+        unit.is_ok(),
+        "rounding glyphs ↦ f32 should not produce SEM008 or other errors: {:?}",
+        unit.diagnostics
+    );
+}
+
+#[test]
+fn floor_method_is_rejected_inside_kernel() {
+    // Per #2453 ruling, Fractus rounding methods (e.g. `.floor()`) are failable
+    // (`→ integer ⇥ string`), and `@ kernel` legality follows the kernel fault
+    // rule without local handlers or error channels, so `.floor()` is rejected.
+    let source = r"
+@ public
 kernel floor_method<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> out) → void {
     for from qs at [i] thread lane let q {
         let f32 w ← q.floor() ↦ f32
@@ -109,11 +131,21 @@ kernel floor_method<size N>(tensor<f32, [N]> qs, mut tensor<f32, [N]> out) → v
 }
 ";
     let unit = analyze_for_target(source, Target::MirStepper);
-    assert!(
-        unit.is_ok(),
-        "⌊f⌋ ↦ f32 and f.floor() ↦ f32 should not produce SEM008 or other errors: {:?}",
-        unit.diagnostics
-    );
+    let err = unit
+        .diagnostics
+        .iter()
+        .find(|err| {
+            err.is_error()
+                && crate::catalog_semantic::semantic_spec(err.kind).code == "SEM011"
+                && test_support::issue(err) == Some("failable_call_requires_handler")
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "expected SEM011/failable_call_requires_handler for q.floor() inside @ kernel, got: {:?}",
+                unit.diagnostics
+            )
+        });
+    assert_eq!(err.kind, crate::SemanticErrorKind::OperandTypesInvalid);
 }
 
 #[test]

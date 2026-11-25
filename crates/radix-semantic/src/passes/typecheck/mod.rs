@@ -102,6 +102,9 @@ mod enum_access_honesty_test;
 /// Expression dispatch and propagation of expected types into child expressions.
 pub mod expr;
 #[cfg(test)]
+#[path = "failable_float_round_test.rs"]
+mod failable_float_round_test;
+#[cfg(test)]
 #[path = "failable_intrinsic_typed_error_test.rs"]
 mod failable_intrinsic_typed_error_test;
 #[cfg(test)]

@@ -265,6 +265,9 @@ impl TypeChecker<'_> {
             IntrinsicName::Canonical(name) => (name, None),
         };
         let spelling = interner.resolve(name);
+        let spelling = spelling
+            .strip_prefix("__faber_glyph_round:")
+            .unwrap_or(spelling);
         self.builtin_families(receiver)?
             .into_iter()
             .find_map(|family| {

@@ -495,56 +495,63 @@ pub(super) fn check_intrinsic_method_call(
         || "method".to_owned(),
         |interner| interner.resolve(*name).to_owned(),
     );
-    let mut effective_name = method_name.as_str();
+    let glyph_canonical = method_name.strip_prefix("__faber_glyph_round:");
+    let is_rounding_glyph = glyph_canonical.is_some();
+    let mut effective_name = glyph_canonical.unwrap_or(method_name.as_str());
     let mut entry = None;
     let is_modular = matches!(checker.types.get(payload_ty), Type::ModularWord(_));
     {
         let resolved = checker.types.get(payload_ty);
-        match checker.locale_pack {
-            Some(pack) if pack.metadata.id != "la" => {
-                if let Some(canonical) = receiver_families_for_id(checker, payload_ty, resolved)
-                    .iter()
-                    .find_map(|family| pack.intrinsic_canonical(*family, method_name.as_str()))
-                    && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
-                        checker,
-                        payload_ty,
-                        resolved,
-                        canonical,
-                        args.len(),
-                    )
-                {
-                    entry = Some(canonical_entry);
-                    effective_name = canonical;
+        if let Some(canonical) = glyph_canonical {
+            entry =
+                lookup_intrinsic_row_for_id(checker, payload_ty, resolved, canonical, args.len());
+        } else {
+            match checker.locale_pack {
+                Some(pack) if pack.metadata.id != "la" => {
+                    if let Some(canonical) = receiver_families_for_id(checker, payload_ty, resolved)
+                        .iter()
+                        .find_map(|family| pack.intrinsic_canonical(*family, method_name.as_str()))
+                        && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
+                            checker,
+                            payload_ty,
+                            resolved,
+                            canonical,
+                            args.len(),
+                        )
+                    {
+                        entry = Some(canonical_entry);
+                        effective_name = canonical;
+                    }
+                    // WHY: under a non-la pack a spelling that resolves in the registry
+                    // but is not a declared pack surface is the canonical Latin name
+                    // used in the wrong locale — a compile error, not a Latin
+                    // fallback. Genuinely unknown methods (no pack row, no registry
+                    // entry) keep today's silent miss so unknown-method diagnostics
+                    // stay pack-agnostic.
+                    if entry.is_none()
+                        && lookup_intrinsic_row_for_id(
+                            checker,
+                            payload_ty,
+                            resolved,
+                            method_name.as_str(),
+                            args.len(),
+                        )
+                        .is_some()
+                    {
+                        checker.undefined_member("unknown_method", span);
+                        return Some(checker.error_type);
+                    }
                 }
-                // WHY: under a non-la pack a spelling that resolves in the registry
-                // but is not a declared pack surface is the canonical Latin name
-                // used in the wrong locale — a compile error, not a Latin
-                // fallback. Genuinely unknown methods (no pack row, no registry
-                // entry) keep today's silent miss so unknown-method diagnostics
-                // stay pack-agnostic.
-                if entry.is_none()
-                    && lookup_intrinsic_row_for_id(
+                // la pack or no pack: registry-direct lookup (canonical Latin identity).
+                _ => {
+                    entry = lookup_intrinsic_row_for_id(
                         checker,
                         payload_ty,
                         resolved,
                         method_name.as_str(),
                         args.len(),
-                    )
-                    .is_some()
-                {
-                    checker.undefined_member("unknown_method", span);
-                    return Some(checker.error_type);
+                    );
                 }
-            }
-            // la pack or no pack: registry-direct lookup (canonical Latin identity).
-            _ => {
-                entry = lookup_intrinsic_row_for_id(
-                    checker,
-                    payload_ty,
-                    resolved,
-                    method_name.as_str(),
-                    args.len(),
-                );
             }
         }
     }
@@ -554,8 +561,10 @@ pub(super) fn check_intrinsic_method_call(
     // unresolvable surface keeps its spelling and today's miss behavior. The
     // canonical spelling was pre-interned by the pack-spelling registration
     // pass, so its symbol is recovered from the intern table (no mutable
-    // interner needed here).
-    if effective_name != method_name.as_str()
+    // interner needed here). Rounding glyphs keep their marker prefix so
+    // downstream targets distinguish them from failable rounding methods.
+    if !is_rounding_glyph
+        && effective_name != method_name.as_str()
         && let Some(interner) = checker.interner
         && let Some(canonical_symbol) = interner.lookup(effective_name)
     {
@@ -842,6 +851,7 @@ pub(super) fn check_intrinsic_method_call(
             entry,
             ctx,
             bounded_appende,
+            is_rounding_glyph,
             receiver,
             receiver_ty,
             explicit_type_args,
@@ -871,6 +881,7 @@ fn check_registered_intrinsic(
     entry: &MethodIntrinsic,
     ctx: IntrinsicTypeContext,
     bounded_appende: bool,
+    is_rounding_glyph: bool,
     receiver: &HirExpression,
     receiver_ty: TypeId,
     explicit_type_args: &[TypeId],
@@ -963,7 +974,7 @@ fn check_registered_intrinsic(
             }
         }
         value_ty
-    } else if entry.failable {
+    } else if entry.failable && !is_rounding_glyph {
         // Bounds/key failure uses a text error channel. A proven list/text read
         // or slice can omit a sink, but an explicitly written local handler must
         // still receive its error type: stronger compiler proofs must not make

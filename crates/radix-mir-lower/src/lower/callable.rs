@@ -673,6 +673,7 @@ impl FunctionBuilder<'_> {
             diagnostic_ranged_push_past_maximum: context.diagnostic_ranged_push_past_maximum,
             diagnostic_ranged_remove_below_minimum: context.diagnostic_ranged_remove_below_minimum,
             diagnostic_bounded_push_past_capacity: context.diagnostic_bounded_push_past_capacity,
+            diagnostic_rounding_hints: context.diagnostic_rounding_hints,
             fault_delivery: context.fault_delivery,
             function_errors: Arc::clone(&context.function_errors),
             function_params: Arc::clone(&context.function_params),

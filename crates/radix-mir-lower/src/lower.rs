@@ -671,6 +671,12 @@ pub fn lower_analyzed_unit(
         ranged_remove_below_minimum: interner.intern("list length range: removal below the minimum"),
         bounded_push_past_capacity: interner
             .intern(radix_runtime_contract::trap::text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY),
+        rounding_hints: [
+            interner.intern("floor"),
+            interner.intern("ceil"),
+            interner.intern("half_even"),
+            interner.intern("trunc"),
+        ],
     };
     let kernel_lowering = options.kernel_lowering;
     let infer_kernel_helpers = options.infer_kernel_helpers;
@@ -1624,6 +1630,8 @@ struct DiagnosticSymbols {
     ranged_remove_below_minimum: Symbol,
     /// A push at the fixed capacity of a bounded collection.
     bounded_push_past_capacity: Symbol,
+    /// Pre-interned rounding hints `[floor, ceil, half_even, trunc]` for failable float rounding.
+    rounding_hints: [Symbol; 4],
 }
 
 /// Whole-module coordinator; owns emitted functions/errors while borrowing lowering-owned arenas.
@@ -2721,6 +2729,7 @@ pub struct FunctionBuilderContext<'a> {
     diagnostic_ranged_push_past_maximum: Symbol,
     diagnostic_ranged_remove_below_minimum: Symbol,
     diagnostic_bounded_push_past_capacity: Symbol,
+    diagnostic_rounding_hints: [Symbol; 4],
     /// A `⇥` kernel exists in the unit: handled blocks emit the device fault-delivery markers.
     fault_delivery: bool,
     function_errors: Arc<FxHashMap<DefId, MirType>>,
@@ -2846,6 +2855,7 @@ impl<'a> FunctionBuilderContext<'a> {
             diagnostic_ranged_push_past_maximum: Symbol(0),
             diagnostic_ranged_remove_below_minimum: Symbol(0),
             diagnostic_bounded_push_past_capacity: Symbol(0),
+            diagnostic_rounding_hints: [Symbol(0); 4],
             fault_delivery: false,
             function_errors: Arc::new(FxHashMap::default()),
             function_async: Arc::new(FxHashMap::default()),

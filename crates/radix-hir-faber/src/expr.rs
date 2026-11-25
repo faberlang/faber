@@ -2920,6 +2920,9 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
     ) -> Option<(&'static str, &'static str)> {
         let spelling = self.symbol_to_string(name);
+        let spelling = spelling
+            .strip_prefix("__faber_glyph_round:")
+            .unwrap_or(&spelling);
         let delimiters = [
             ("pavimentum", "⌊", "⌋"),
             ("tectum", "⌈", "⌉"),
@@ -2927,7 +2930,7 @@ impl super::FaberCodegen<'_> {
         ];
         delimiters.into_iter().find_map(|(canonical, open, close)| {
             let localized = surface.intrinsic_surface(canonical);
-            (spelling == canonical || localized.as_deref() == Some(spelling.as_str()))
+            (spelling == canonical || localized.as_deref() == Some(spelling))
                 .then_some((open, close))
         })
     }

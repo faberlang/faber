@@ -652,9 +652,12 @@ fn is_access_intrinsic(
     types: &TypeTable,
     interner: &Interner,
 ) -> bool {
+    let raw_name = interner.resolve(name);
+    let lookup_name = raw_name
+        .strip_prefix("__faber_glyph_round:")
+        .unwrap_or(raw_name);
     receiver.ty.is_some_and(|ty| {
-        radix_intrinsics::lookup_method_for_type_id(ty, types, interner.resolve(name), argc)
-            .is_some()
+        radix_intrinsics::lookup_method_for_type_id(ty, types, lookup_name, argc).is_some()
     })
 }
 
@@ -685,20 +688,25 @@ fn is_pure_value_method(
     types: &TypeTable,
     interner: &Interner,
 ) -> bool {
+    let raw_name = interner.resolve(name);
+    let is_rounding_glyph = raw_name.starts_with("__faber_glyph_round:");
+    let lookup_name = raw_name
+        .strip_prefix("__faber_glyph_round:")
+        .unwrap_or(raw_name);
     receiver
         .ty
-        .and_then(|ty| {
-            radix_intrinsics::lookup_method_for_type_id(ty, types, interner.resolve(name), argc)
-        })
+        .and_then(|ty| radix_intrinsics::lookup_method_for_type_id(ty, types, lookup_name, argc))
         .is_some_and(|entry| {
-            matches!(
-                entry.receiver,
-                IntrinsicReceiver::Numeric
-                    | IntrinsicReceiver::Fractus
-                    | IntrinsicReceiver::Vector
-                    | IntrinsicReceiver::Matrix
-                    | IntrinsicReceiver::Intervallum
-            ) && entry.return_kind != IntrinsicReturnKind::Vacuum
+            (!entry.failable || is_rounding_glyph)
+                && matches!(
+                    entry.receiver,
+                    IntrinsicReceiver::Numeric
+                        | IntrinsicReceiver::Fractus
+                        | IntrinsicReceiver::Vector
+                        | IntrinsicReceiver::Matrix
+                        | IntrinsicReceiver::Intervallum
+                )
+                && entry.return_kind != IntrinsicReturnKind::Vacuum
         })
 }
 

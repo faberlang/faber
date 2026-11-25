@@ -6,10 +6,17 @@ locale = "en"
 # and ties-to-even) and the float-valued absolute, sign, minimum and maximum.
 main {
     let float value ← -3.75
-    print value.truncate()
-    print value.floor()
-    print value.ceiling()
-    print value.round()
+
+    do {
+        print value.truncate()
+        print value.floor()
+        print value.ceiling()
+        print value.round()
+    }
+    catch err {
+        print "caught: §"(err)
+    }
+
     print value.abs()
     print value.sign()
     print value.minimum(2.5)

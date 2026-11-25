@@ -88,6 +88,9 @@ mod empty_dense_tests;
 #[path = "lower/entry_args_test.rs"]
 mod entry_args_tests;
 #[cfg(test)]
+#[path = "lower/failable_float_round_test.rs"]
+mod failable_float_round_tests;
+#[cfg(test)]
 #[path = "lower_glyph_test.rs"]
 mod glyph_tests;
 #[cfg(test)]

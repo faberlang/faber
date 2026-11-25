@@ -480,6 +480,7 @@ impl<'a> LoweringContextMaps<'a> {
             diagnostic_ranged_push_past_maximum: diagnostics.ranged_push_past_maximum,
             diagnostic_ranged_remove_below_minimum: diagnostics.ranged_remove_below_minimum,
             diagnostic_bounded_push_past_capacity: diagnostics.bounded_push_past_capacity,
+            diagnostic_rounding_hints: diagnostics.rounding_hints,
             fault_delivery: self.frozen.fault_delivery,
             function_errors: Arc::clone(&self.frozen.function_errors),
             function_async: Arc::clone(&self.frozen.function_async),

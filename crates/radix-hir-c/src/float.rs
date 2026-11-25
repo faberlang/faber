@@ -248,22 +248,27 @@ impl Emitter<'_> {
         args: &[HirCallArg],
     ) -> Result<Operand, CodegenError> {
         let name = self.names.resolve_symbol(method).to_owned();
-        let Some(entry) =
-            radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
-        else {
+        let is_rounding_glyph = name.starts_with("__faber_glyph_round:");
+        let lookup_name = name.strip_prefix("__faber_glyph_round:").unwrap_or(&name);
+        let Some(entry) = radix_intrinsics::lookup_method_for_type_id(
+            receiver_ty,
+            self.types,
+            lookup_name,
+            args.len(),
+        ) else {
             return Err(not_yet("method call"));
         };
         let is32 = receiver.value == Value::Float32;
         let suffix = if is32 { "f32" } else { "f64" };
         let float_value = if is32 { Value::Float32 } else { Value::Float };
-        if name == "potentia" {
+        if lookup_name == "potentia" {
             return Err(not_yet("failable scalar arithmetic method"));
         }
-        let helper = match entry.mir_kind {
-            IntrinsicMirKind::Collection(MirCollectionOp::Floor) => "faber_floor_i64",
-            IntrinsicMirKind::Collection(MirCollectionOp::Ceiling) => "faber_ceil_i64",
-            IntrinsicMirKind::Collection(MirCollectionOp::Round) => "faber_nearest_i64",
-            IntrinsicMirKind::Collection(MirCollectionOp::Truncate) => "faber_trunc_i64",
+        let mode_and_helper = match entry.mir_kind {
+            IntrinsicMirKind::Collection(MirCollectionOp::Floor) => (0, "faber_floor_i64"),
+            IntrinsicMirKind::Collection(MirCollectionOp::Ceiling) => (1, "faber_ceil_i64"),
+            IntrinsicMirKind::Collection(MirCollectionOp::Round) => (3, "faber_nearest_i64"),
+            IntrinsicMirKind::Collection(MirCollectionOp::Truncate) => (2, "faber_trunc_i64"),
             IntrinsicMirKind::Collection(MirCollectionOp::ScalarMath(function)) => {
                 return Ok(self.float_math(function, &receiver, is32, float_value));
             }
@@ -280,10 +285,35 @@ impl Emitter<'_> {
                 );
             }
         };
-        self.support.need(Helper::Float);
-        self.support.need_ints();
-        let effect = receiver.effect;
-        Ok(Operand::new(format!("{helper}({})", receiver.text), Value::Int).with_effect(effect))
+        if is_rounding_glyph {
+            self.support.need(Helper::Float);
+            self.support.need_ints();
+            let effect = receiver.effect;
+            Ok(Operand::new(
+                format!("{}({})", mode_and_helper.1, receiver.text),
+                Value::Int,
+            )
+            .with_effect(effect))
+        } else {
+            self.support.need(Helper::Conv);
+            self.support.need(Helper::Types);
+            self.support.need_ints();
+            let slot = format!("faber_r{}", self.temps);
+            self.temps += 1;
+            let exact = format!("faber_v{}", self.temps);
+            self.temps += 1;
+            let payload =
+                self.text_literal(radix_types::numeric_width::FLOAT_INTEGER_CONVERSIO_MESSAGE)?;
+            let route =
+                self.fault_route_kind(&payload, radix_runtime_contract::trap::TrapKind::Conversion);
+            let text = format!(
+                "(__extension__ ({{ faber_i128 {exact} = 0; int64_t {slot} = 0; \
+                 if (!faber_try_float_int((double)({}), {}, INT64_MIN, INT64_MAX, &{exact})) {{ {route} }} \
+                 else {{ {slot} = (int64_t){exact}; }} {slot}; }}))",
+                receiver.text, mode_and_helper.0
+            );
+            Ok(Operand::new(text, Value::Int).with_effect(true))
+        }
     }
 
     /// Map a scalar math operation to libm at the receiver's declared width.

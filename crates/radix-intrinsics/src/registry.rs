@@ -1012,10 +1012,24 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         Bool,
         collection Approximate
     ),
-    intrinsic!(Fractus, "pavimentum", 0, &[], NumerusFromFractus, collection Floor),
-    intrinsic!(Fractus, "rotunda", 0, &[], NumerusFromFractus, collection Round),
-    intrinsic!(Fractus, "tectum", 0, &[], NumerusFromFractus, collection Ceiling),
-    intrinsic!(Fractus, "trunca", 0, &[], NumerusFromFractus, collection Truncate),
+    // Rounding methods report NaN, ±∞, and out-of-i64-range inputs on `⇥ textus`,
+    // while the glyph twins (`⌊x⌋`, `⌈x⌉`, `⌊x⌉`) keep trapping.
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(Fractus, "pavimentum", 0, &[], NumerusFromFractus, collection Floor)
+    },
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(Fractus, "rotunda", 0, &[], NumerusFromFractus, collection Round)
+    },
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(Fractus, "tectum", 0, &[], NumerusFromFractus, collection Ceiling)
+    },
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(Fractus, "trunca", 0, &[], NumerusFromFractus, collection Truncate)
+    },
     // Scalar float and lifted tensor math share function identities, but use distinct MIR
     // wrappers so a consumer can distinguish scalar evaluation from elementwise lifting.
     // Scalar absolute value already belongs to the shared Numeric family.
