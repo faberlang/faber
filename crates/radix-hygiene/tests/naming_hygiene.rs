@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -153,6 +153,379 @@ fn en_pack_messages_follow_latin_placeholder_ratchet() {
         observed >= budget,
         "en pack message/help count fell to {observed} from budget {budget}; lower en_message_strings in crates/radix-hygiene/tests/naming_budgets.toml"
     );
+}
+
+#[test]
+fn rust_built_catalog_syntax_strings_follow_latin_placeholder_ratchet() {
+    let root = workspace_root();
+    let pairs = construct_spelling_pairs(&root);
+    let spellings: Vec<String> = pairs
+        .iter()
+        .map(|(la, _)| la.clone())
+        // The same conservative inventory as the pack scan: unambiguous Latin
+        // spellings of five or more letters, whole-word boundaries.
+        .filter(|spelling| spelling.chars().count() >= 5)
+        .collect();
+    let source = fs::read_to_string(root.join("crates/radix-semantic/src/catalog_syntax.rs"))
+        .expect("catalog_syntax.rs is readable");
+
+    let mut contaminated = Vec::new();
+    for (line_number, literal) in rust_string_literals(&source) {
+        // Issue ids and argument names are identifiers, not prose; every
+        // user-visible message or help fragment contains a space.
+        if !literal.contains(' ') {
+            continue;
+        }
+        let outside_placeholders = without_placeholders(&literal);
+        let matched = spellings
+            .iter()
+            .filter(|spelling| contains_words(&outside_placeholders, spelling))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        if !matched.is_empty() {
+            contaminated.push((line_number, matched));
+        }
+    }
+
+    let observed = contaminated.len();
+    println!("rust_catalog_syntax_strings baseline: {observed}");
+    let budget = budget("rust_catalog_syntax_strings");
+    assert!(
+        observed <= budget,
+        "Rust-built parser/lexer message text ratchet exceeded: found {observed} strings, budget {budget}; read the text as English and use plain words or pack placeholders. Lines and spellings: {contaminated:?}"
+    );
+    assert!(
+        observed >= budget,
+        "Rust-built parser/lexer message text count fell to {observed} from budget {budget}; lower rust_catalog_syntax_strings in crates/radix-hygiene/tests/naming_budgets.toml"
+    );
+}
+
+#[test]
+fn en_explain_text_follows_latin_placeholder_ratchet() {
+    let root = workspace_root();
+    let pairs = construct_spelling_pairs(&root);
+    let spellings: Vec<String> = pairs
+        .iter()
+        .map(|(la, _)| la.clone())
+        // The same conservative inventory as the pack scan: unambiguous Latin
+        // spellings of five or more letters, whole-word boundaries.
+        .filter(|spelling| spelling.chars().count() >= 5)
+        .collect();
+    let words = pack_words_map(&root);
+    let reference = root.join("corpus/reference");
+
+    let mut contaminated = Vec::new();
+    for (path, fields, prose) in explaining_reference_entries(&reference) {
+        // The explain projection rewrites every identifier word in syntax and
+        // only backtick spans in summary/prose (`explain_locale`), so the en
+        // surface is the projected text; bare Latin there is what renders.
+        let mut scanned = Vec::new();
+        if let Some(syntax) = fields.get("syntax") {
+            scanned.push(("syntax".to_owned(), rewrite_words(syntax, &words)));
+        }
+        if let Some(summary) = fields.get("summary") {
+            scanned.push(("summary".to_owned(), rewrite_prose(summary, &words)));
+        }
+        for line in &prose {
+            scanned.push(("prose".to_owned(), rewrite_prose(line, &words)));
+        }
+        for (label, projected) in scanned {
+            let matched = spellings
+                .iter()
+                .filter(|spelling| contains_words(&projected, spelling))
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            if !matched.is_empty() {
+                contaminated.push((format!("{} {label}", path.display()), matched));
+            }
+        }
+    }
+    for (term, message) in redirect_messages(&reference.join("legacy-redirects.toml")) {
+        let projected = rewrite_prose(&message, &words);
+        let matched = spellings
+            .iter()
+            .filter(|spelling| contains_words(&projected, spelling))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        if !matched.is_empty() {
+            contaminated.push((format!("legacy redirect {term}"), matched));
+        }
+    }
+
+    let observed = contaminated.len();
+    println!("en_explain_strings baseline: {observed}");
+    let budget = budget("en_explain_strings");
+    assert!(
+        observed <= budget,
+        "en explain text ratchet exceeded: found {observed} strings, budget {budget}; read the text as English and backtick identity words the reader projection spells. Entries and spellings: {contaminated:?}"
+    );
+    assert!(
+        observed >= budget,
+        "en explain text count fell to {observed} from budget {budget}; lower en_explain_strings in crates/radix-hygiene/tests/naming_budgets.toml"
+    );
+}
+
+/// The identity-word to reader-spelling map the explain projection builds from
+/// the en pack: keyword then type rows whose spelling differs from the
+/// identity, restricted to ASCII identifier-like keys (types last so they win;
+/// intrinsic-only rows are deliberately excluded from running-text edits).
+fn pack_words_map(root: &Path) -> BTreeMap<String, String> {
+    let rows = pack_rows(&root.join("locale/en/pack.toml"));
+    let mut words = BTreeMap::new();
+    for section in ["keywords", "types"] {
+        for (row_section, key, spelling) in &rows {
+            if row_section != section || key == spelling {
+                continue;
+            }
+            if key.is_empty()
+                || !key
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            {
+                continue;
+            }
+            words.insert(key.clone(), spelling.clone());
+        }
+    }
+    words
+}
+
+/// Port of `explain_locale::rewrite_words`: replace each maximal ASCII
+/// alphanumeric/underscore word found in the map. Replacement text is appended
+/// once, not rescanned.
+fn rewrite_words(text: &str, words: &BTreeMap<String, String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            word.push(ch);
+        } else {
+            flush_word(&word, words, &mut out);
+            word.clear();
+            out.push(ch);
+        }
+    }
+    flush_word(&word, words, &mut out);
+    out
+}
+
+fn flush_word(word: &str, words: &BTreeMap<String, String>, out: &mut String) {
+    if word.is_empty() {
+        return;
+    }
+    match words.get(word) {
+        Some(spelling) => out.push_str(spelling),
+        None => out.push_str(word),
+    }
+}
+
+/// Port of `explain_locale::rewrite_prose`: rewrite only the words inside
+/// paired backtick spans; bare prose words render exactly as written. Article
+/// agreement is presentation-only and does not affect word identity.
+fn rewrite_prose(text: &str, words: &BTreeMap<String, String>) -> String {
+    let mut segments = text.split('`');
+    let mut out = String::with_capacity(text.len());
+    if let Some(first) = segments.next() {
+        out.push_str(first);
+    }
+    let rest: Vec<&str> = segments.collect();
+    for (index, segment) in rest.iter().enumerate() {
+        let is_span = index % 2 == 0 && index + 1 < rest.len();
+        if is_span {
+            out.push('`');
+            out.push_str(&rewrite_words(segment, words));
+            out.push('`');
+        } else if index % 2 == 0 {
+            out.push('`');
+            out.push_str(segment);
+        } else {
+            out.push_str(segment);
+        }
+    }
+    out
+}
+
+/// Every embedded reference exemplum, in directory order: `.fab` files under
+/// `corpus/reference` whose frontmatter declares `explains = [...]` (the build
+/// script's embedding rule), with their frontmatter string fields and the
+/// leading blank/`#` prose lines of the `fab` fence.
+fn explaining_reference_entries(
+    dir: &Path,
+) -> Vec<(PathBuf, BTreeMap<String, String>, Vec<String>)> {
+    let mut list: Vec<_> = fs::read_dir(dir)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()))
+        .map(|entry| entry.expect("readable directory entry").path())
+        .collect();
+    list.sort();
+    let mut entries = Vec::new();
+    for path in list {
+        if path.is_dir() {
+            entries.extend(explaining_reference_entries(&path));
+            continue;
+        }
+        if path.extension().is_none_or(|ext| ext != "fab") {
+            continue;
+        }
+        let content = fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let mut lines = content.lines();
+        if !matches!(lines.next(), Some("+++" | "+++ toml")) {
+            continue;
+        }
+        let mut fields = BTreeMap::new();
+        let mut explains = false;
+        let mut frontmatter_end = None;
+        for (offset, line) in lines.by_ref().enumerate() {
+            if line.starts_with("+++") {
+                frontmatter_end = Some(offset);
+                break;
+            }
+            if line.starts_with("explains =") {
+                explains = true;
+            }
+            if let Some((key, value)) = line.split_once('=')
+                && let Some(value) = parse_toml_string(value.trim())
+            {
+                fields.insert(key.trim().to_owned(), value);
+            }
+        }
+        if !explains {
+            continue;
+        }
+        // Leading blank/`#` lines after the fab fence are the prose the
+        // renderer shows as DESCRIPTION; everything after them is source.
+        let mut prose = Vec::new();
+        if let Some(start) = frontmatter_end {
+            for line in content.lines().skip(start + 1) {
+                let trimmed = line.trim();
+                if trimmed.is_empty() || trimmed.starts_with('#') {
+                    prose.push(line.to_owned());
+                } else {
+                    break;
+                }
+            }
+        }
+        entries.push((path, fields, prose));
+    }
+    entries
+}
+
+/// The `(term, message)` rows of `legacy-redirects.toml`. A message becomes the
+/// legacy entry's summary prose, so the projection and this scan treat it like
+/// a summary.
+fn redirect_messages(path: &Path) -> Vec<(String, String)> {
+    let content = fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+    let mut term = String::new();
+    let mut messages = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("term = ") {
+            if let Some(value) = parse_toml_string(rest.trim()) {
+                term = value;
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("message = ")
+            && let Some(value) = parse_toml_string(rest.trim())
+        {
+            messages.push((term.clone(), value));
+        }
+    }
+    messages
+}
+
+/// Extract the contents of ordinary `"…"` string literals with their line numbers.
+///
+/// `"…"` literals with `\\` escapes are the only form the diagnostic catalogs
+/// use; raw strings, byte strings, and `char` literals yield nothing here.
+fn rust_string_literals(source: &str) -> Vec<(usize, String)> {
+    let mut literals = Vec::new();
+    let mut line = 1;
+    let mut chars = source.chars().peekable();
+    let mut in_string = false;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+    let mut current = String::new();
+    let mut start_line = 1;
+    while let Some(ch) = chars.next() {
+        if ch == '\n' {
+            line += 1;
+            in_line_comment = false;
+        }
+        if in_line_comment {
+            continue;
+        }
+        if in_block_comment {
+            if ch == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                in_block_comment = false;
+            }
+            continue;
+        }
+        if in_string {
+            match ch {
+                '"' => {
+                    literals.push((start_line, std::mem::take(&mut current)));
+                    in_string = false;
+                }
+                '\\' => {
+                    if let Some(escaped) = chars.next() {
+                        if escaped == '\n' {
+                            line += 1;
+                        }
+                        current.push('\\');
+                        current.push(escaped);
+                    }
+                }
+                _ => current.push(ch),
+            }
+            continue;
+        }
+        match ch {
+            '/' if chars.peek() == Some(&'/') => {
+                chars.next();
+                in_line_comment = true;
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                in_block_comment = true;
+            }
+            '"' => {
+                in_string = true;
+                start_line = line;
+            }
+            'r' if chars.peek() == Some(&'"') || chars.peek() == Some(&'#') => {
+                // A raw string: skip it whole so its quotes never open a scan.
+                let mut hashes = 0;
+                while chars.peek() == Some(&'#') {
+                    chars.next();
+                    hashes += 1;
+                }
+                if chars.peek() != Some(&'"') {
+                    continue;
+                }
+                chars.next();
+                let mut closing = String::from("\"");
+                for _ in 0..hashes {
+                    closing.push('#');
+                }
+                let mut pending = String::new();
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        line += 1;
+                    }
+                    pending.push(c);
+                    if pending.ends_with(&closing) {
+                        break;
+                    }
+                    if pending.len() > closing.len() {
+                        pending.remove(0);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    literals
 }
 
 fn workspace_root() -> PathBuf {

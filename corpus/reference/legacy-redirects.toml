@@ -59,12 +59,12 @@ message = "Retired prefix predicate; use value > 0."
 [[redirects]]
 term = "nonnihil"
 canonical = "≢"
-message = "Retired prefix predicate; use value ≢ nulla (D23.4)."
+message = "Retired prefix predicate; use value ≢ `nulla` (D23.4)."
 
 [[redirects]]
 term = "nonnulla"
 canonical = "≢"
-message = "Retired prefix predicate; use value ≢ nulla (D23.4)."
+message = "Retired prefix predicate; use value ≢ `nulla` (D23.4)."
 
 [[redirects]]
 term = "generis"

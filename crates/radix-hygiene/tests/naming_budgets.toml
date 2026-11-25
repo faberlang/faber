@@ -6,4 +6,11 @@ mixed_pair_identifiers_public_floor = 110
 # declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
 rowless_latin_identifiers = 255
 rowless_latin_identifiers_public_floor = 218
-en_message_strings = 47
+en_message_strings = 0
+# Rust-built lexer/parser message text (catalog_syntax.rs, NAMING R3.4) is held
+# to the same rule: no hard-coded la spelling in user-visible strings.
+rust_catalog_syntax_strings = 0
+# The en explain text (corpus/reference exempla summary/syntax/prose and legacy
+# redirect messages) is scanned after the reader projection, so bare Latin that
+# `faber explain` would render is what counts.
+en_explain_strings = 0

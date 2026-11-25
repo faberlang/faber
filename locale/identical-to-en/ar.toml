@@ -25,4 +25,5 @@
 
 entry = [
     { pack = "ar", code = "SEM006", issue = "kernel_invalid_path", field = "message", reason = "language-neutral" },
+    { pack = "ar", code = "WARN010", field = "message", reason = "untranslated-debt: placeholder spelling is shared with the English pack" },
 ]

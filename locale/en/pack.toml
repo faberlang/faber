@@ -5013,8 +5013,8 @@ message = "duplicate type pattern"
 help = "remove the repeated type arm or merge its work into the first one"
 
 [diagnostics.SEM043]
-message = "omnia requires an enum scrutinee"
-help = "use `omnia` only with a single enum scrutinee"
+message = "{omnia} requires an enum scrutinee"
+help = "use `{omnia}` only with a single enum scrutinee"
 
 [diagnostics.SEM043.issues.enum_scrutinee]
 message = "'{keyword}' requires an enum scrutinee"
@@ -5025,7 +5025,7 @@ message = "'{keyword}' requires a single enum scrutinee"
 help = "use `{discerne} {omnia}` with exactly one enum scrutinee"
 
 [diagnostics.SEM044]
-message = "omnia forbids catchall arms"
+message = "{omnia} forbids catchall arms"
 help = "list every variant explicitly instead of using `{casu} _` or `{ceterum}`"
 
 [diagnostics.SEM044.issues.catchall_arm]
@@ -5202,7 +5202,7 @@ help = "remove the repeated axis; each axis may appear once"
 
 [diagnostics.SEM010.issues.axis_reduction_rank_unsupported]
 message = "an axis reduction is built for tensors of rank 2 to 8 only"
-help = "reduce a tensor of rank 2 to 8 with literal dimensions, or write the explicit reduction with `reducta ... per [...]`"
+help = "reduce a tensor of rank 2 to 8 with literal dimensions, or write the explicit reduction with `{reducta} ... {per} [...]`"
 
 [diagnostics.SEM010.issues.expanded_axis_out_of_range]
 message = "the axis is outside the range of the expanded tensor"
@@ -5290,7 +5290,7 @@ help = "fill the buffer with 'target ⇇ value'"
 
 [diagnostics.SEM058]
 message = "use before initialization"
-help = "assign the binding before reading it, or declare the slot `sponte`"
+help = "assign the binding before reading it, or declare the slot `{sponte}`"
 
 [diagnostics.SEM058.issues.possibly_uninitialized]
 message = "use of possibly uninitialized binding"
@@ -5389,7 +5389,7 @@ message = "@ radix lane \"{lane}\" rejects this function body: input reads are h
 help = "read input in the caller and pass the value as an AIR-function argument"
 
 [diagnostics.SEM059.issues.itera_loop]
-message = "@ radix lane \"{lane}\" rejects this function body: `itera` loops are outside the v1 AIR subset"
+message = "@ radix lane \"{lane}\" rejects this function body: `{itera}` loops are outside the v1 AIR subset"
 help = "use a single {itera} {ab} loop with a concrete bound and an unrollable body; move unsupported iteration outside AIR"
 
 [diagnostics.SEM059.issues.kernel_device_function]
@@ -5477,7 +5477,7 @@ message = "@ radix lane \"{lane}\" rejects this function body: spread call argum
 help = "Pass each argument explicitly to the AIR function instead of spreading a collection"
 
 [diagnostics.SEM059.issues.tacet]
-message = "@ radix lane \"{lane}\" rejects this function body: `tacet` is outside the v1 AIR subset"
+message = "@ radix lane \"{lane}\" rejects this function body: `{tacet}` is outside the v1 AIR subset"
 help = "Remove `{tacet}`; leave the block empty if it has no work to do"
 
 [diagnostics.SEM059.issues.tensor_method_receiver]
@@ -5518,7 +5518,7 @@ help = "depend only on other constants"
 
 [diagnostics.SEM061]
 message = "invalid build-time embed"
-help = "embed a package-relative file that exists, as `textus` (UTF-8) or `{lista}<b8>`"
+help = "embed a package-relative file that exists, as `{textus}` (UTF-8) or `{lista}<b8>`"
 
 [diagnostics.SEM061.issues.insere_file_missing]
 message = "embedded file `{path}` does not exist"
@@ -5545,16 +5545,16 @@ message = "embedded file `{path}` is not valid UTF-8"
 help = "declare the constant as `{lista}<b8>` to embed raw bytes"
 
 [diagnostics.SEM061.issues.insere_type_invalid]
-message = "an `{insere}` initializer must declare `textus` or `{lista}<b8>`"
-help = "declare `textus` for UTF-8 text or `{lista}<b8>` for raw bytes"
+message = "an `{insere}` initializer must declare `{textus}` or `{lista}<b8>`"
+help = "declare `{textus}` for UTF-8 text or `{lista}<b8>` for raw bytes"
 
 [diagnostics.SEM061.issues.insere_type_required]
-message = "an `{insere}` initializer has no `textus` or `{lista}<b8>` slot to take its type from"
-help = "bind it to a typed constant: `{fixum} textus NAME = {insere} \"path\"` for UTF-8 text or `{fixum} {lista}<b8> NAME = {insere} \"path\"` for raw bytes"
+message = "an `{insere}` initializer has no `{textus}` or `{lista}<b8>` slot to take its type from"
+help = "bind it to a typed constant: `{fixum} {textus} NAME = {insere} \"path\"` for UTF-8 text or `{fixum} {lista}<b8> NAME = {insere} \"path\"` for raw bytes"
 
 [diagnostics.SEM061.issues.insere_outside_constant]
 message = "`{insere}` is allowed only in the initializer of a `=` constant or field default"
-help = "read the file into a constant (`{fixum} textus NAME = {insere} \"path\"`) and use that constant here"
+help = "read the file into a constant (`{fixum} {textus} NAME = {insere} \"path\"`) and use that constant here"
 
 [diagnostics.SEM062]
 message = "top-level binding"
@@ -5601,7 +5601,7 @@ message = "invalid `{praefixum}` initializer"
 help = "keep a `{praefixum}` body to pure computation that yields a literal value"
 
 [diagnostics.SEM064.issues.praefixum_outside_constant]
-message = "`{praefixum}` is allowed only as the initializer of a `=` constant: a module-level constant, a block-level constant, or a genus field default"
+message = "`{praefixum}` is allowed only as the initializer of a `=` constant: a module-level constant, a block-level constant, or a {genus} field default"
 help = "move the computation into a constant initializer: `{fixum} T NAME = {praefixum}` followed by a block"
 
 [diagnostics.SEM064.issues.praefixum_captures_local]
@@ -5721,11 +5721,11 @@ message = "owned parameter is never consumed"
 help = "remove `{own}` if ownership transfer is unnecessary, or consume the parameter"
 
 [diagnostics.WARN010]
-message = "explicit ignotum annotation"
+message = "explicit {ignotum} annotation"
 help = "prefer a concrete type annotation to keep type-checking precise"
 
 [diagnostics.WARN010.issues.explicit_ignotum_annotation]
-message = "explicit ignotum annotation disables precise type-checking"
+message = "explicit {ignotum} annotation disables precise type-checking"
 help = "prefer a concrete type annotation to keep type-checking precise"
 
 [diagnostics.WARN011]
@@ -5801,11 +5801,11 @@ message = "`{word}` shadows the built-in word"
 help = "reach it as `x.{word}()`"
 
 [diagnostics.WARN022]
-message = "unbounded textus scalar index walks UTF-8 and traps on non-ASCII scalars"
-help = "convert to textus<{magnitudo} N> for O(1) indexing or iterate scalars"
+message = "unbounded {textus} scalar index walks UTF-8 and traps on non-ASCII scalars"
+help = "convert to {textus}<{magnitudo} N> for O(1) indexing or iterate scalars"
 
 [diagnostics.WARN022.issues.unbounded_textus_index]
-message = "unbounded textus scalar index walks UTF-8 and traps on non-ASCII scalars"
+message = "unbounded {textus} scalar index walks UTF-8 and traps on non-ASCII scalars"
 help = "convert to `string<{magnitudo} N>` for O(1) indexing, or use `{itera} {ex}` to visit Unicode scalars"
 
 [diagnostics.WARN023]
@@ -5818,7 +5818,7 @@ help = "narrow with a member the union declares, or fix the tested type"
 
 [diagnostics.WARN025]
 message = "union shares no members; store-only until narrowed"
-help = "narrow with `est`/`discerne` before any member access; the union itself is store-only"
+help = "narrow with `{est}`/`{discerne}` before any member access; the union itself is store-only"
 
 [diagnostics.WARN025.issues.union_no_common_members]
 message = "union `{union}` shares no members; it is store-only until narrowed"
@@ -6009,7 +6009,7 @@ message = "reddet requires an async function"
 help = "Use the async return form in a `{fiet}` function to await a promise and return its value"
 
 [diagnostics.SEM010.issues.tacebit_requires_async_context]
-message = "tacebit requires an async context"
+message = "{tacebit} requires an async context"
 help = "Use `{tacebit}` in an `async` or `async generator` function, or in `main async`"
 
 [diagnostics.SEM010.issues.intervallum_value_step_unsupported]
@@ -6073,15 +6073,15 @@ message = "reduction body may not contain iace"
 help = "Remove `{iace}`; a reduction body must compute a value for each element"
 
 [diagnostics.SEM010.issues.reducta_body_forbids_rumpe]
-message = "reduction body may not contain rumpe"
+message = "reduction body may not contain {rumpe}"
 help = "Remove `{rumpe}` from the reduction body"
 
 [diagnostics.SEM010.issues.reducta_body_requires_single_redde]
-message = "reduction body must be a single redde"
+message = "reduction body must be a single {redde}"
 help = "Return exactly one value with `{redde}`; you may compute it with local statements first"
 
 [diagnostics.SEM010.issues.reducta_filum_requires_nucleum_kernel]
-message = "filum reduction requires a nucleum kernel"
+message = "{filum} reduction requires a kernel"
 help = "Use `{filum}` reductions only inside a `{nucleum}` kernel"
 
 [diagnostics.SEM010.issues.reducta_first_requires_body]
@@ -6149,7 +6149,7 @@ message = "scan term type is not bool"
 help = "Return `{bivalens}` from the body for all, any, and count"
 
 [diagnostics.SEM010.issues.scan_thread_requires_nucleum_kernel]
-message = "thread scan requires a nucleum kernel"
+message = "thread scan requires a kernel"
 help = "Use `{filum}` scans only inside a `{nucleum}` kernel"
 
 [diagnostics.PARSE001.issues.type_arguments_end]
@@ -6177,7 +6177,7 @@ message = "expected ':' after the tuple element label"
 help = "Separate a tuple type label from its type with `:`, as in `tuple<name: string>`."
 
 [diagnostics.PARSE001.issues.ratio_type_label_separator]
-message = "expected ':' after the ratio element label"
+message = "expected ':' after the {ratio} element label"
 help = "Separate a record field label from its type with `:`, as in `record<name: string>`."
 
 [diagnostics.PARSE001.issues.shape_dimensions_end]
@@ -6281,11 +6281,11 @@ message = "expected a closing brace after the import record fields"
 help = "Close the import record after its fields, as in `{importa} {{ {ex} = \"norma:console\" }`."
 
 [diagnostics.PARSE001.issues.probandum_body_start]
-message = "expected an opening brace for the probandum body"
+message = "expected an opening brace for the {probandum} body"
 help = "Start a test suite body with `{{`, as in `{probandum} \"suite\" {{`."
 
 [diagnostics.PARSE001.issues.probandum_body_end]
-message = "expected a closing brace after the probandum body"
+message = "expected a closing brace after the {probandum} body"
 help = "Close the test suite with `}` after its tests and setup hooks."
 
 [diagnostics.PARSE001.issues.annotation_fields_start]
@@ -6301,15 +6301,15 @@ message = "expected a closing brace after the annotation fields"
 help = "Close a braced annotation after its fields, as in `@{cli} {{ name = \"runner\" }`."
 
 [diagnostics.PARSE001.issues.nucleum_annotation_fields_start]
-message = "expected an opening brace for the nucleum annotation fields"
+message = "expected an opening brace for the {nucleum} annotation fields"
 help = "Use braced kernel options, such as `@{nucleum} {{ {fragment} = {verum} }`."
 
 [diagnostics.PARSE001.issues.nucleum_annotation_field_value_separator]
-message = "expected '=' after the nucleum annotation field name"
+message = "expected '=' after the {nucleum} annotation field name"
 help = "Separate the kernel option from its value with `=`, as in `@{nucleum} {{ {fragment} = {verum} }`."
 
 [diagnostics.PARSE001.issues.nucleum_annotation_fields_end]
-message = "expected a closing brace after the nucleum annotation fields"
+message = "expected a closing brace after the {nucleum} annotation fields"
 help = "Close the braced kernel options after their fields, as in `@{nucleum} {{ {fragment} = {verum} }`."
 
 [diagnostics.PARSE001.issues.block_start]
@@ -6401,27 +6401,27 @@ message = "expected '{lege}' or '{lineam}'"
 help = "Use `{lege}` to read all input, or `{lineam}` to read one line."
 
 [diagnostics.PARSE001.issues.elige_body_start]
-message = "expected an opening brace for the elige body"
+message = "expected an opening brace for the {elige} body"
 help = "Write `{elige} value {{ ... }` with `{casu}` cases inside."
 
 [diagnostics.PARSE001.issues.elige_body_end]
-message = "expected a closing brace after the elige cases"
+message = "expected a closing brace after the {elige} cases"
 help = "Close the `{elige}` body after its `{casu}` cases and optional `{ceterum}` arm."
 
 [diagnostics.PARSE001.issues.discerne_body_start]
-message = "expected an opening brace for the discerne body"
+message = "expected an opening brace for the {discerne} body"
 help = "Write `{discerne} value {{ ... }` with `{casu}` pattern arms inside."
 
 [diagnostics.PARSE001.issues.discerne_body_end]
-message = "expected a closing brace after the discerne arms"
+message = "expected a closing brace after the {discerne} arms"
 help = "Close the `{discerne}` body after its `{casu}` arms and optional `{ceterum}` arm."
 
 [diagnostics.PARSE001.issues.custodi_body_start]
-message = "expected an opening brace for the custodi body"
+message = "expected an opening brace for the {custodi} body"
 help = "Start the body with `{custodi} {{` and add one or more `{si}` clauses."
 
 [diagnostics.PARSE001.issues.custodi_body_end]
-message = "expected a closing brace after the custodi clauses"
+message = "expected a closing brace after the {custodi} clauses"
 help = "Close the `{custodi}` body after its `{si}` clauses."
 
 [diagnostics.PARSE001.issues.conditional_else_marker]
@@ -6477,19 +6477,19 @@ message = "expected ')' after the parenthesized expression"
 help = "Close the parenthesized expression with `)`."
 
 [diagnostics.PARSE001.issues.ratio_type_arguments_start]
-message = "expected '<' after 'ratio'"
+message = "expected '<' after '{ratio}'"
 help = "Write labeled type arguments after `record`, as in `record<label: Type>`."
 
 [diagnostics.PARSE001.issues.ratio_type_arguments_end]
-message = "expected '>' after the ratio type arguments"
+message = "expected '>' after the {ratio} type arguments"
 help = "Close the record type arguments with `>` before its fields."
 
 [diagnostics.PARSE001.issues.ratio_fields_start]
-message = "expected an opening brace after the ratio type arguments"
+message = "expected an opening brace after the {ratio} type arguments"
 help = "After the record type arguments, start its fields with `{{`."
 
 [diagnostics.PARSE001.issues.ratio_fields_end]
-message = "expected a closing brace after the ratio fields"
+message = "expected a closing brace after the {ratio} fields"
 help = "Close the record fields with `}` after the last field."
 
 [diagnostics.PARSE001.issues.type_constructor_fields_end]
@@ -6497,19 +6497,19 @@ message = "expected a closing brace after the typed constructor fields"
 help = "Close the typed constructor fields with `}` after the last field."
 
 [diagnostics.PARSE001.issues.finge_fields_end]
-message = "expected a closing brace after the finge fields"
+message = "expected a closing brace after the {finge} fields"
 help = "Close the variant fields with `}` after the last field."
 
 [diagnostics.PARSE001.issues.iuncta_type_arguments_start]
-message = "expected '<' after 'iuncta'"
+message = "expected '<' after '{iuncta}'"
 help = "Write tuple type arguments after `{iuncta}`, as in `{iuncta}<T, U>`."
 
 [diagnostics.PARSE001.issues.iuncta_elements_start]
-message = "expected '[' after the iuncta type arguments"
+message = "expected '[' after the {iuncta} type arguments"
 help = "After its type arguments, write a bracketed list of tuple values."
 
 [diagnostics.PARSE001.issues.iuncta_elements_end]
-message = "expected ']' after the iuncta elements"
+message = "expected ']' after the {iuncta} elements"
 help = "Close the tuple value list with `]` after its elements."
 
 [diagnostics.PARSE001.issues.closure_parameters_end]
@@ -6561,11 +6561,11 @@ message = "expected '>' after the constructor type arguments"
 help = "Close the constructor's type-argument list with '>'."
 
 [diagnostics.PARSE001.issues.scriptum_start]
-message = "expected '(' after 'scriptum'"
+message = "expected '(' after '{scriptum}'"
 help = "Start the `{scriptum}` call with '('."
 
 [diagnostics.PARSE001.issues.scriptum_end]
-message = "expected ')' after the scriptum arguments"
+message = "expected ')' after the {scriptum} arguments"
 help = "Close the `{scriptum}` call with ')' after its arguments."
 
 [diagnostics.PARSE001.issues.expected_identifier]

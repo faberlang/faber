@@ -69,9 +69,16 @@ existing `production_hygiene_budgets` pattern.
    messages the compiler emits into generated code (`"fractus to numerus conversion out
    of range"` becomes `"{fractus} to {numerus} …"` rendered in the program's locale, or
    neutral English type names if the runtime cannot know the locale).
-5. **Check:** a pack test fails if an `en` message or help string contains a word from the
-   `la` spelling column outside a placeholder (about 142 strings today), and the reverse
-   for `la` once its translation is complete (about 1,540 `la` strings are still English).
+5. **Check:** the naming-hygiene test fails if an `en` message or help string contains a word
+   from the `la` spelling column outside a placeholder, and so does the Rust-built message
+   text in `catalog_syntax.rs` (`rust_catalog_syntax_strings`) and the `en` explain text
+   `faber explain` renders from the reference exempla and legacy redirects
+   (`en_explain_strings`, scanned after the reader projection so bare Latin that would
+   render is what counts). All three budgets sit at 0 (`en_message_strings`,
+   `rust_catalog_syntax_strings`, `en_explain_strings`), and the reverse check for `la`
+   follows once its translation is complete (about 1,540 `la` strings are still English).
+   In the explain text an identity word is spelled for the reader by backticking it
+   (`` `itera` `` renders `for`); plain English is used where no identity applies.
 
 ## R4. Comments and docs
 

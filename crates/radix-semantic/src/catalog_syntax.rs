@@ -446,9 +446,9 @@ pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<Str
         ParseErrorKind::ThereforeWrongContext => {
             Some("∴ is only for compact clausurae; use ergo for a single-statement body".to_owned())
         }
-        ParseErrorKind::ErgoWrongContext => Some(
-            "ergo is only for single-statement bodies; use ∴ for a compact clausura".to_owned(),
-        ),
+        ParseErrorKind::ErgoWrongContext => {
+            Some("then is only for single-statement bodies; use ∴ for a compact lambda".to_owned())
+        }
         ParseErrorKind::PatternInvalid => invalid_pattern_message(args),
         ParseErrorKind::CasuArmInvalid => quote_arg(args, "casu").and_then(|casu| {
             quote_arg(args, "ceterum")
@@ -580,11 +580,11 @@ fn invalid_statement_message(args: &[DiagnosticArg]) -> Option<String> {
 /// Unknown issues return `None`; the caller decides whether generic context is applicable.
 fn statement_issue_message(issue: &str) -> Option<String> {
     match issue {
-        "discerne_subject_comma_retired" => Some(
-            "a comma no longer separates discerne subjects; separate them with 'et'".to_owned(),
-        ),
+        "discerne_subject_comma_retired" => {
+            Some("a comma no longer separates match subjects; separate them with 'and'".to_owned())
+        }
         "discerne_subject_not_path" => {
-            Some("a discerne subject is a name or a member path, not an expression".to_owned())
+            Some("a match subject is a name or a member path, not an expression".to_owned())
         }
         _ => None,
     }
@@ -607,10 +607,10 @@ fn invalid_statement_help(args: &[DiagnosticArg]) -> Option<String> {
 fn statement_issue_help(issue: &str) -> Option<String> {
     match issue {
         "discerne_subject_comma_retired" => {
-            Some("write 'discerne a et b { … }'; 'et' is the only subject separator".to_owned())
+            Some("write 'match a and b { … }'; 'and' is the only subject separator".to_owned())
         }
         "discerne_subject_not_path" => {
-            Some("bind the value to a name first, then discerne on that name".to_owned())
+            Some("bind the value to a name first, then match on that name".to_owned())
         }
         _ => None,
     }
@@ -712,20 +712,20 @@ fn expected_message(args: &[DiagnosticArg]) -> Option<String> {
         match issue {
             "secus_si_else_if" => return Some("use 'sin' for else-if".to_owned()),
             "requirit_iace" => {
-                return Some("expected 'iace' after the requirit condition".to_owned());
+                return Some("expected 'throw' after the require condition".to_owned());
             }
             "requirit_else_rejected" => {
-                return Some("'secus' is not the particle on requirit".to_owned());
+                return Some("'else' is not the particle on require".to_owned());
             }
-            "reice_iace" => return Some("expected 'iace' after the reice condition".to_owned()),
+            "reice_iace" => return Some("expected 'throw' after the reject condition".to_owned()),
             "reice_else_rejected" => {
-                return Some("'secus' is not the particle on reice".to_owned());
+                return Some("'else' is not the particle on reject".to_owned());
             }
             "adfirma_else_rejected" => {
-                return Some("'secus' is not the particle on adfirma".to_owned());
+                return Some("'else' is not the particle on assert".to_owned());
             }
             "adfirma_message_particle" => {
-                return Some("expected 'mori' before the adfirma message".to_owned());
+                return Some("expected 'panic' before the assert message".to_owned());
             }
             "expected_keyword" => {
                 let keyword = quote_arg(args, "keyword")?;
@@ -788,7 +788,7 @@ fn expected_message(args: &[DiagnosticArg]) -> Option<String> {
                 return Some("tensor requires a Figura shape after element type".to_owned());
             }
             "sparsa_figura_after_element" => {
-                return Some("sparsa requires a Figura shape after element type".to_owned());
+                return Some("sparse requires a Figura shape after element type".to_owned());
             }
             "vector_width_after_element" => {
                 return Some("vector requires a width after element type".to_owned());
@@ -859,14 +859,14 @@ fn expected_help(args: &[DiagnosticArg]) -> Option<String> {
 /// This is the first part of one help lookup, not a second diagnostic or parser-recovery pass.
 fn expected_help_issue(issue: &str, args: &[DiagnosticArg]) -> Option<String> {
     match issue {
-        "secus_si_else_if" => Some("replace secus si with sin".to_owned()),
-        "requirit_iace" => Some("write requirit cond iace err".to_owned()),
+        "secus_si_else_if" => Some("replace else if with elif".to_owned()),
+        "requirit_iace" => Some("write require cond throw err".to_owned()),
         "requirit_else_rejected" | "reice_else_rejected" => {
             Some("use 'iace' for the recoverable payload".to_owned())
         }
-        "reice_iace" => Some("write reice cond iace err".to_owned()),
+        "reice_iace" => Some("write reject cond throw err".to_owned()),
         "adfirma_else_rejected" => Some("use 'mori' for the optional panic message".to_owned()),
-        "adfirma_message_particle" => Some("write adfirma cond mori message".to_owned()),
+        "adfirma_message_particle" => Some("write assert cond panic message".to_owned()),
         "itera_mode" => Some("choose one iteration mode before the iterable expression".to_owned()),
         "annotation_name" => Some("add an annotation name after @".to_owned()),
         other => expected_help_issue_late(other, args),
@@ -884,7 +884,7 @@ fn expected_help_issue_late(issue: &str, args: &[DiagnosticArg]) -> Option<Strin
             return Some(format!("keep only one {keyword} rest binding"));
         }
         "mutability_marker" => {
-            return Some("add sit or varia before the binding name".to_owned());
+            return Some("add let or mut before the binding name".to_owned());
         }
         "test_case_or_setup" => {
             let proba = quote_arg(args, "proba")?;
@@ -902,7 +902,7 @@ fn expected_help_issue_late(issue: &str, args: &[DiagnosticArg]) -> Option<Strin
             return Some("add a comma and Figura shape, such as tensor<T, []>".to_owned());
         }
         "sparsa_figura_after_element" => {
-            return Some("add a comma and Figura shape, such as sparsa<T, []>".to_owned());
+            return Some("add a comma and Figura shape, such as sparse<T, []>".to_owned());
         }
         "vector_width_after_element" => {
             return Some("add a comma and vector width, such as vector<T, [4]>".to_owned());
@@ -976,7 +976,7 @@ fn unexpected_message(args: &[DiagnosticArg]) -> Option<String> {
         }
         "json_faber_keyword_value" => Some("Faber keywords are not valid JSON values".to_owned()),
         "expected_json_value" => Some("expected JSON value".to_owned()),
-        "json_integer_underflow" => Some("JSON integer literal underflows numerus".to_owned()),
+        "json_integer_underflow" => Some("JSON integer literal underflows int".to_owned()),
         "expected_json_number_after_minus" => Some("expected number after '-' in JSON".to_owned()),
         "conversio_assign_requires_concrete_type" => Some(
             "conversion-directed assignment '↤' requires a concrete destination type".to_owned(),
@@ -993,7 +993,7 @@ fn unexpected_message(args: &[DiagnosticArg]) -> Option<String> {
             "'nexum' was removed; change notification is a library pattern over 'ad'".to_owned(),
         ),
         "construction_spread_removed" => {
-            Some("'sparge' is not valid in a construction literal".to_owned())
+            Some("'spread' is not valid in a construction literal".to_owned())
         }
         "construction_source_repeated" => {
             Some("a construction literal takes exactly one 'ex' source".to_owned())
@@ -1013,10 +1013,10 @@ fn unexpected_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("use true, false, null, a string, a number, an object, or an array".to_owned())
         }
         "expected_json_value" => Some("provide a JSON value".to_owned()),
-        "json_integer_underflow" => Some("use a numerus value within range".to_owned()),
+        "json_integer_underflow" => Some("use an int value within range".to_owned()),
         "expected_json_number_after_minus" => Some("put a number after '-' in JSON".to_owned()),
         "conversio_assign_requires_concrete_type" => {
-            Some("write a concrete type for the binding, e.g. 'sit numerus x ↤ value'".to_owned())
+            Some("write a concrete type for the binding, e.g. 'let int x ↤ value'".to_owned())
         }
         "conversio_assign_await_unsupported" => {
             Some("keep '←' for 'figendum'/'variandum' awaited bindings".to_owned())
@@ -1027,13 +1027,13 @@ fn unexpected_help(args: &[DiagnosticArg]) -> Option<String> {
             )
         }),
         "inheritance_removed" => Some(
-            "inheritance was removed; use a contract (`implet`) or composition".to_owned(),
+            "inheritance was removed; use a contract (`implements`) or composition".to_owned(),
         ),
         "nexum_removed" => {
             Some("delete 'nexum' and declare an ordinary field: '<type> <name>'".to_owned())
         }
         "construction_spread_removed" => Some(
-            "name each field; copy-with-changes is 'Genus { field = value } ex source'".to_owned(),
+            "name each field; copy-with-changes is 'class { field = value } from source'".to_owned(),
         ),
         "construction_source_repeated" => Some(
             "copy from one value; set the other changes as braced fields".to_owned(),
@@ -1056,7 +1056,7 @@ fn invalid_annotation_message(args: &[DiagnosticArg]) -> Option<String> {
             Some(format!("invalid @ {annotation} modifier"))
         }
         "empty_radix_typus_domain" => {
-            Some("@ radix typus domain requires at least one allowed type".to_owned())
+            Some("@ radix type domain requires at least one allowed type".to_owned())
         }
         "expected_annotation_ident" => {
             let context = arg_value(args, "context")?;
@@ -1069,7 +1069,7 @@ fn invalid_annotation_message(args: &[DiagnosticArg]) -> Option<String> {
         "nucleum_lane_removed" => {
             let name = arg_value(args, "name")?;
             Some(format!(
-                "the @ nucleum lane binding '{name}' was removed; a kernel never names its lane"
+                "the @ kernel lane binding '{name}' was removed; a kernel never names its lane"
             ))
         }
         "wrong_locale_annotation" => {
@@ -1100,7 +1100,7 @@ fn invalid_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
         }
         "unexpected_annotation_token" => Some("remove the trailing annotation token".to_owned()),
         "nucleum_lane_removed" => Some(
-            "bind the iteration coordinate with `apud` on a `filum` loop: `itera ex t apud [i] filum f sit v`"
+            "bind the iteration coordinate with `at` on a `thread` loop: `for from t at [i] thread f let v`"
                 .to_owned(),
         ),
         "wrong_locale_annotation" => {
@@ -1135,11 +1135,11 @@ fn invalid_type_message(args: &[DiagnosticArg]) -> Option<String> {
             let value = arg_value(args, "value")?;
             Some(format!("`est` tests types; `{value}` is a value"))
         }
-        "lista_sugar_bracket_form" => Some("lista sugar has no bracket form".to_owned()),
+        "lista_sugar_bracket_form" => Some("list sugar has no bracket form".to_owned()),
         "matrix_sugar_missing_shape" => {
             Some("matrix sugar requires a two-dimensional bracket shape".to_owned())
         }
-        "lista_sugar_angle_bracket_form" => Some("lista sugar is bare l+width only".to_owned()),
+        "lista_sugar_angle_bracket_form" => Some("list sugar is bare l+width only".to_owned()),
         "vector_sugar_angle_bracket_form" => Some("vector sugar uses bracket width".to_owned()),
         "type_sugar_angle_bracket_form" => {
             let sugar = arg_value(args, "sugar")?;
@@ -1187,9 +1187,7 @@ fn invalid_type_help(args: &[DiagnosticArg]) -> Option<String> {
         }
         "lista_sugar_bracket_form" => Some("use tensor sugar for shaped buffers".to_owned()),
         "matrix_sugar_missing_shape" => Some("write matrix sugar as mf32[4, 4]".to_owned()),
-        "lista_sugar_angle_bracket_form" => {
-            Some("use lista<...> for angle-bracket form".to_owned())
-        }
+        "lista_sugar_angle_bracket_form" => Some("use list<...> for angle-bracket form".to_owned()),
         "vector_sugar_angle_bracket_form" => {
             Some("write the width with vector sugar brackets".to_owned())
         }
@@ -1249,7 +1247,7 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
             Some("'c ? a : b' was removed; write 'c ✓ a ✗ b'".to_owned())
         }
         "conditional_sic_removed" => {
-            Some("'c sic a secus b' was removed; write 'c ✓ a ✗ b'".to_owned())
+            Some("'c sic a else b' was removed; write 'c ✓ a ✗ b'".to_owned())
         }
         "recovery_uses_exit_arrow" => {
             Some("'⇥' names an error type; use '⊥' for a default".to_owned())
@@ -1273,7 +1271,7 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
         "retired_null_value_spelling" => {
             let replacement = arg_value(args, "replacement")?;
             Some(format!(
-                "`nihil` is not the null value; the null value is `{replacement}`"
+                "`none` is not the null value; the null value is `{replacement}`"
             ))
         }
         _ => None,
@@ -1292,7 +1290,7 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
             "name the hint right after via, as in `x ↦ u32 via Hex`; the hints are Hex, Bin, Oct, Be, Le, and Code".to_owned(),
         ),
         "conversio_hint_type_argument" => Some(
-            "write the hint as a via clause after the target: `u32 via Le`, `ascii<size 8> via Hex`, `littera via Code`".to_owned(),
+            "write the hint as a via clause after the target: `u32 via Le`, `ascii<size 8> via Hex`, `char via Code`".to_owned(),
         ),
         "conversio_hint_tail_argument" => Some(
             "write the hint as a via clause after the target: `octeti<16> via Le`".to_owned(),
@@ -1302,7 +1300,7 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
                 .to_owned(),
         ),
         "conditional_nested" => {
-            Some("use 'si'/'sin', 'discerne', or a function that 'redde's each case".to_owned())
+            Some("use 'if'/'elif', 'match', or a function that 'return's each case".to_owned())
         }
         "format_spec_not_literal" => Some(
             "write the spec in quotes, like 'x ¶ \".2\"'; a computed spec is not allowed"
@@ -1323,7 +1321,7 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("keep the '⊥' default, or drop it and let the error propagate".to_owned())
         }
         "default_requires_failable" => Some(
-            "put '⊥' right after the call or conversion it defaults; use 'capta' to inspect the error"
+            "put '⊥' right after the call or conversion it defaults; use 'trap' to inspect the error"
                 .to_owned(),
         ),
         "wrong_locale_keyword" => {
@@ -1344,7 +1342,7 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
         "retired_null_value_spelling" => {
             let replacement = arg_value(args, "replacement")?;
             Some(format!(
-                "write `{replacement}` for the null value; `nihil` names only the null type"
+                "write `{replacement}` for the null value; `none` names only the null type"
             ))
         }
         _ => None,
@@ -1377,7 +1375,7 @@ fn invalid_import_message(args: &[DiagnosticArg]) -> Option<String> {
         }
         "invalid_import_visibility" => Some("invalid import visibility".to_owned()),
         "import_privata_removed" => {
-            Some("`privata` on imports was removed; imports do not re-export by default".to_owned())
+            Some("`private` on imports was removed; imports do not re-export by default".to_owned())
         }
         "import_name_inference_failed" => {
             let path = arg_value(args, "path")?;
@@ -1401,7 +1399,7 @@ fn invalid_import_message(args: &[DiagnosticArg]) -> Option<String> {
 fn invalid_import_help(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
-        "unknown_import_field" => Some("use ex, visibilitas, nomen, ut, or omnia".to_owned()),
+        "unknown_import_field" => Some("use from, visibility, name, as, or all".to_owned()),
         "wrong_locale_import_field" => {
             let expected = arg_value(args, "expected")?;
             Some(format!("use `{expected}` for this file's reader locale"))
@@ -1411,13 +1409,13 @@ fn invalid_import_help(args: &[DiagnosticArg]) -> Option<String> {
         }
         "missing_import_source" => Some("add ex = \"path\" to the import record".to_owned()),
         "mixed_wildcard_and_named_import" => {
-            Some("use omnia by itself, or use nomen/ut for a named import".to_owned())
+            Some("use all by itself, or use name/as for a named import".to_owned())
         }
-        "invalid_import_visibility" => Some("use publica".to_owned()),
-        "import_privata_removed" => Some("drop the marker, or use publica to re-export".to_owned()),
+        "invalid_import_visibility" => Some("use public".to_owned()),
+        "import_privata_removed" => Some("drop the marker, or use public to re-export".to_owned()),
         "import_name_inference_failed" => {
             let path = arg_value(args, "path")?;
-            Some(format!("spell nomen or an explicit alias for {path}"))
+            Some(format!("spell name or an explicit alias for {path}"))
         }
         "import_target_unknown" => match arg_value(args, "suggestion") {
             Some(suggestion) => Some(format!("did you mean `{suggestion}`?")),
