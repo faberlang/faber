@@ -5885,6 +5885,14 @@ help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with 
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
 help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
+[diagnostics.WARN039]
+message = "an explicit {width} local needs a run-time guard when a proven {natural} value narrows"
+help = "declare the local in the value's own width or omit the annotation; narrow only where the proven interval fits"
+
+[diagnostics.WARN039.issues.narrowing_annotation_guard]
+message = "an explicit {width} local needs a run-time guard when a proven {natural} value narrows"
+help = "declare the local in the value's own width or omit the annotation; narrow only where the proven interval fits"
+
 [diagnostics.WARN034]
 message = "this string escapes `\\\"`; write it with «…», which needs no escapes"
 help = "use «...» for text that contains quote characters"

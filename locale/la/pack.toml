@@ -5364,6 +5364,14 @@ help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with 
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
 help = "convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"
 
+[diagnostics.WARN039]
+message = "localis explicitus {width} custodem temporis cursus requirit cum valor demonstratus {natural} angustatur"
+help = "localem in latitudine valoris declara aut annotationem omitte; angustam declarationem tantum scribe ubi intervallum demonstratum convenit"
+
+[diagnostics.WARN039.issues.narrowing_annotation_guard]
+message = "localis explicitus {width} custodem temporis cursus requirit cum valor demonstratus {natural} angustatur"
+help = "localem in latitudine valoris declara aut annotationem omitte; angustam declarationem tantum scribe ubi intervallum demonstratum convenit"
+
 [diagnostics.WARN034]
 message = "this string escapes `\\\"`; write it with «…», which needs no escapes"
 help = "use «...» for text that contains quote characters"

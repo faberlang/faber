@@ -344,6 +344,8 @@ pub enum WarningKind {
     /// The warning recommends a range-carrying index or `get`; it does not
     /// authorize unchecked access or prove a particular backend's check shape.
     UnprovenKernelIndex,
+    /// An explicit narrow scalar annotation stores a proven fitting value from a wider integer slot.
+    NarrowingAnnotationGuard,
     /// A quoted string literal escapes a quote; a guillemet block can express
     /// that text without escaping either quote character.
     PreferGuillemetQuote,

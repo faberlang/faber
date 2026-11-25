@@ -69,6 +69,8 @@ const SUPPLIED: &[(&str, &[&str])] = &[
     // radix-semantic lower/expr.rs: lower_template_application passes the
     // plain holes' `<hole>=§<position>` list on every WARN035 row.
     ("WARN035", &["reads"]),
+    // kernel_requirements::performance_warnings supplies the narrowed and natural widths.
+    ("WARN039", &["width", "natural"]),
 ];
 
 /// Known mismatches that are not fixable inside this unit's write scope.

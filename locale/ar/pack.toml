@@ -4129,6 +4129,15 @@ help = "حوّل الفهرس إلى `x ↦ 0 ‥ N` لإثبات نطاقه أ�
 message = "تعذر إثبات أن فهرس النواة ضمن النطاق، لذلك يبقى مفحوصًا"
 help = "حوّل الفهرس إلى `x ↦ 0 ‥ N` لإثبات نطاقه أو اقرأ باستخدام `get`."
 
+# K8-I: translated diagnostic proposal.
+[diagnostics.WARN039]
+message = "يحتاج المتغير المحلي الصريح {width} إلى فحص وقت التشغيل عند تضييق قيمة مثبتة بعرض {natural}"
+help = "صرّح بالمتغير المحلي بعرض القيمة نفسها أو احذف التعليق؛ ضيّق فقط حين يلائم المجال المثبت"
+
+[diagnostics.WARN039.issues.narrowing_annotation_guard]
+message = "يحتاج المتغير المحلي الصريح {width} إلى فحص وقت التشغيل عند تضييق قيمة مثبتة بعرض {natural}"
+help = "صرّح بالمتغير المحلي بعرض القيمة نفسها أو احذف التعليق؛ ضيّق فقط حين يلائم المجال المثبت"
+
 [llm]
 system_prompt_snippet = "Emit Arabic reader-locale Faber using Arabic keywords for declarations, control flow, loops, returns, booleans, common primitive types, and list/map collections. Keep Faber glyph syntax unchanged and keep source in logical order. عندما يحتوي النص على علامة اقتباس (\" أو ')، اكتبه باستخدام «…»: لا تحتاج علامات الاقتباس المعقوفة إلى أي تهريب."
 exemplars = ["./exemplars/salve-munde.ar.fab"]

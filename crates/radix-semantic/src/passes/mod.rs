@@ -344,6 +344,14 @@ mod device_region_test;
 mod kernel_requirements_test;
 
 #[cfg(test)]
+#[path = "kernel_narrowing_warning_test.rs"]
+mod kernel_narrowing_warning_test;
+
+#[cfg(test)]
+#[path = "perf_family_scope_test.rs"]
+mod perf_family_scope_test;
+
+#[cfg(test)]
 #[path = "kernel_tier_test.rs"]
 mod kernel_tier_test;
 

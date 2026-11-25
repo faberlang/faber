@@ -28,6 +28,9 @@ mod check_library;
 #[cfg(test)]
 #[path = "check_library_test.rs"]
 mod check_library_test;
+#[cfg(test)]
+#[path = "check_perf_lints_test.rs"]
+mod check_perf_lints_test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_test.rs"]
 mod check_test;

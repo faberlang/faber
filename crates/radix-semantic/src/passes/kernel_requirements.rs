@@ -35,14 +35,14 @@
 
 use crate::{
     NumericWidth, Primitive, ResolvedTensorEdgePolicy, Resolver, SemanticError, SemanticErrorKind,
-    SymbolKind, TensorEdgePolicyTable, Type, TypeId, TypeTable,
+    SymbolKind, TensorEdgePolicyTable, Type, TypeId, TypeTable, WarningKind,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
     DefId, HirAnnotation, HirArrayElement, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
-    HirFunction, HirId, HirIncDecOp, HirItemKind, HirLocal, HirStatement, HirStatementKind,
-    HirUnOp, KernelTier,
+    HirFunction, HirId, HirIncDecOp, HirItemKind, HirLocal, HirModule, HirStatement,
+    HirStatementKind, HirUnOp, KernelTier,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_target::Target;
@@ -97,6 +97,8 @@ pub struct DeviceRegionRequirement {
     /// This pass does not count synchronizations or certify the absence of
     /// device reads; the separate region-legality walk diagnoses those reads.
     pub host_syncs: u32,
+    /// Explicit narrow annotations found in this region's own body walk.
+    pub narrowing_guards: Vec<KernelNarrowingGuard>,
 }
 
 /// One kernel's inferred requirements and admission verdict for every device
@@ -123,6 +125,8 @@ pub struct KernelRequirement {
     /// checks its store; a target with wide values admits them on that basis.
     /// Spans may originate in a transitive callee's body.
     pub carried_intermediates: Vec<Span>,
+    /// Explicit narrow annotations found in this kernel's own body walk.
+    pub narrowing_guards: Vec<KernelNarrowingGuard>,
 }
 
 /// Target-local numeric and call-graph facts used by reporting and admission.
@@ -164,6 +168,21 @@ pub struct KernelTargetRequirement {
     /// Distinct recorded refusal reasons. Empty makes this row admitted;
     /// it does not imply that other compiler phases accepted the body.
     pub failures: Vec<KernelRequirementFailure>,
+}
+
+/// An explicitly annotated narrow scalar store that needs a run-time guard
+/// despite its source interval being proven to fit the wider exact type.
+///
+/// WHY: these report-only facts are deliberately absent from the FHIR wire
+/// format; artifact loading reconstructs the guard lists as empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KernelNarrowingGuard {
+    /// The implicit narrowing conversion's source span.
+    pub span: Span,
+    /// The annotated destination width.
+    pub declared: NumericWidth,
+    /// The natural width of the exact source value.
+    pub natural: NumericWidth,
 }
 
 /// A numeric carrier used by the body or signature.
@@ -392,6 +411,59 @@ pub const ISSUE_EXTENT_UNPROVEN: &str = "nucleum_extent_unproven";
 /// Diagnostic issue for a rejected or unproven exact store.
 /// `language_errors` supplies the destination's Faber width marker as `width`.
 pub const ISSUE_TRAPPING_STORE: &str = "nucleum_trapping_store";
+
+/// Project guarded narrowing candidates into the performance-warning family.
+///
+/// Only authored kernels from the original HIR and all device-region rows are
+/// considered; eligible helpers promoted in the proof HIR remain silent.
+/// Guards are deduplicated by source span in first-seen order. The report is
+/// not mutated, and this function performs no I/O.
+#[must_use]
+pub fn performance_warnings(
+    report: &KernelRequirementsReport,
+    hir: &HirModule,
+) -> Vec<SemanticError> {
+    let mut warnings = Vec::new();
+    let mut seen = FxHashSet::default();
+    for guard in report
+        .kernels
+        .iter()
+        .filter(|kernel| authored_kernel(hir, kernel.def_id))
+        .flat_map(|kernel| &kernel.narrowing_guards)
+        .chain(
+            report
+                .regions
+                .iter()
+                .flat_map(|region| &region.narrowing_guards),
+        )
+    {
+        if !seen.insert((guard.span.start, guard.span.end)) {
+            continue;
+        }
+        warnings.push(
+            SemanticError::structured(
+                SemanticErrorKind::Warning(WarningKind::NarrowingAnnotationGuard),
+                guard.span,
+            )
+            .with_arg("issue", "narrowing_annotation_guard")
+            .with_arg("width", guard.declared.faber_marker())
+            .with_arg("natural", guard.natural.faber_marker()),
+        );
+    }
+    warnings
+}
+
+/// Whether the original, authored HIR declares this definition as a kernel.
+fn authored_kernel(hir: &HirModule, def_id: DefId) -> bool {
+    hir.items.iter().any(|item| match &item.kind {
+        HirItemKind::Function(function) => item.def_id == def_id && function.is_kernel,
+        HirItemKind::Struct(strukt) => strukt
+            .methods
+            .iter()
+            .any(|method| method.def_id == def_id && method.func.is_kernel),
+        _ => false,
+    })
+}
 
 /// Project selected requirement failures into structured semantic errors.
 ///
@@ -1179,11 +1251,14 @@ fn analyze_kernel(
         coordinate_ranges: FxHashMap::default(),
         expression_vectors: FxHashMap::default(),
         lane_positive_extents: FxHashSet::default(),
+        annotated_local_slots: FxHashSet::default(),
+        narrowing_guard_slot: None,
         has_signed_coordinate_input: coordinate_ranges.is_some(),
         failures: Vec::new(),
         wide_intermediates: Vec::new(),
         conditions: Vec::new(),
         trapping_stores: Vec::new(),
+        narrowing_guards: Vec::new(),
         widths: Vec::new(),
         return_type: function.ret_ty,
     };
@@ -1231,6 +1306,7 @@ fn analyze_kernel(
     let widths = dedupe(base.widths);
     let conditions = dedupe(base.conditions);
     let trapping_stores = dedupe(base.trapping_stores);
+    let narrowing_guards = dedupe(base.narrowing_guards);
     let failures = dedupe(base.failures);
     let wide_intermediates = dedupe(base.wide_intermediates);
 
@@ -1251,6 +1327,7 @@ fn analyze_kernel(
             .filter(|(_, range, native)| !*native && wide_lane_width(range) == NumericWidth::I64)
             .map(|(span, _, _)| *span)
             .collect(),
+        narrowing_guards,
     }
 }
 
@@ -1356,11 +1433,14 @@ fn analyze_region(
         coordinate_ranges: FxHashMap::default(),
         expression_vectors: FxHashMap::default(),
         lane_positive_extents: FxHashSet::default(),
+        annotated_local_slots: FxHashSet::default(),
+        narrowing_guard_slot: None,
         has_signed_coordinate_input: false,
         failures: Vec::new(),
         wide_intermediates: Vec::new(),
         conditions: Vec::new(),
         trapping_stores: Vec::new(),
+        narrowing_guards: Vec::new(),
         widths: Vec::new(),
         return_type: None,
     };
@@ -1375,6 +1455,7 @@ fn analyze_region(
     let widths = dedupe(base.widths);
     let conditions = dedupe(base.conditions);
     let trapping_stores = dedupe(base.trapping_stores);
+    let narrowing_guards = dedupe(base.narrowing_guards);
     let failures = dedupe(base.failures);
     let wide_intermediates = dedupe(base.wide_intermediates);
     DeviceRegionRequirement {
@@ -1389,6 +1470,7 @@ fn analyze_region(
         ),
         facts: region_facts,
         host_syncs: 0,
+        narrowing_guards,
     }
 }
 
@@ -2027,6 +2109,10 @@ struct BodyFacts<'a> {
     /// Extents whose positivity follows from executing inside a nonempty
     /// tensor lane domain. These facts are scoped to that lane body's walk.
     lane_positive_extents: FxHashSet<IndexId>,
+    /// Explicitly annotated scalar locals that can receive later path stores.
+    annotated_local_slots: FxHashSet<DefId>,
+    /// Set only around the root implicit conversion for an annotated local store.
+    narrowing_guard_slot: Option<TypeId>,
     /// Set while analyzing a `limes` callback seeded with signed lane
     /// coordinates: intermediates are then checked against the signed 32-bit
     /// envelope instead of the portable 32-bit one.
@@ -2046,6 +2132,8 @@ struct BodyFacts<'a> {
     conditions: Vec<KernelExtentCondition>,
     /// Unproven trapping stores, one row each.
     trapping_stores: Vec<KernelTrappingStore>,
+    /// Explicit narrowing guards owned by this body's walk only.
+    narrowing_guards: Vec<KernelNarrowingGuard>,
     /// Every numeric carrier the body names, one row each.
     widths: Vec<KernelWidthRequirement>,
     /// The kernel's declared return type, so `redde` values are store-checked
@@ -2154,10 +2242,16 @@ impl BodyFacts<'_> {
         if let Some(ty) = declared.filter(|_| !range_only_init) {
             self.record_type(ty, local.init.as_ref().map_or(Span::default(), |e| e.span));
         }
-        let value = local
-            .init
-            .as_ref()
-            .map_or_else(AbstractRange::unknown, |init| self.evaluate(init));
+        if local.ty.is_some() {
+            self.annotated_local_slots.insert(local.def_id);
+        }
+        let value = match &local.init {
+            None => AbstractRange::unknown(),
+            Some(init) => match local.ty {
+                Some(slot) => self.evaluate_annotated_store(init, slot),
+                None => self.evaluate(init),
+            },
+        };
         if let Some(init) = &local.init {
             let vector_ranges =
                 self.expression_vectors
@@ -2197,6 +2291,73 @@ impl BodyFacts<'_> {
             value
         };
         self.ranges.insert(local.def_id, stored);
+    }
+
+    /// Evaluate an annotated local initializer or path assignment while
+    /// marking only its root implicit conversion as a narrowing candidate.
+    fn evaluate_annotated_store(&mut self, expr: &HirExpression, slot: TypeId) -> AbstractRange {
+        let is_store_conversion = matches!(
+            &expr.kind,
+            HirExpressionKind::Conversio {
+                target: radix_hir::HirConversioTarget::Type(target),
+                implicit: Some(_),
+                ..
+            } if *target == slot
+        );
+        if !is_store_conversion {
+            return self.evaluate(expr);
+        }
+        let previous = self.narrowing_guard_slot.replace(slot);
+        let value = self.evaluate(expr);
+        self.narrowing_guard_slot = previous;
+        value
+    }
+
+    /// Record a warning candidate only when the root conversion really
+    /// installed a trapping store and the value fits its own exact carrier.
+    fn record_narrowing_guard(
+        &mut self,
+        span: Span,
+        source_ty: Option<TypeId>,
+        declared_ty: TypeId,
+        value: &AbstractRange,
+        trapping_before: usize,
+    ) {
+        let Some(source_ty) = source_ty else {
+            return;
+        };
+        let Some((natural, source_range, source_wrapping, source_saturating)) =
+            integer_slot(source_ty, self.types)
+        else {
+            return;
+        };
+        let Some((declared, _, declared_wrapping, declared_saturating)) =
+            integer_slot(declared_ty, self.types)
+        else {
+            return;
+        };
+        if source_wrapping
+            || source_saturating
+            || declared_wrapping
+            || declared_saturating
+            || !integer_width_bits(natural)
+                .zip(integer_width_bits(declared))
+                .is_some_and(|(natural_bits, declared_bits)| natural_bits > declared_bits)
+            || !self.trapping_stores[trapping_before..]
+                .iter()
+                .any(|store| store.span == span)
+            || !value
+                .0
+                .as_ref()
+                .is_some_and(|range| proven_fits(range, &source_range))
+        {
+            return;
+        }
+        self.narrowing_guards.push(KernelNarrowingGuard {
+            span,
+            declared,
+            natural,
+        });
     }
 
     /// Evaluate one expression: recurse over its operands, compute its
@@ -2437,7 +2598,18 @@ impl BodyFacts<'_> {
                 output
             }
             HirExpressionKind::Assign(lhs, rhs) => {
-                let value = self.evaluate(rhs);
+                let annotated_slot = match lhs.kind {
+                    HirExpressionKind::Path(def_id)
+                        if self.annotated_local_slots.contains(&def_id) =>
+                    {
+                        lhs.ty
+                    }
+                    _ => None,
+                };
+                let value = match annotated_slot {
+                    Some(slot) => self.evaluate_annotated_store(rhs, slot),
+                    None => self.evaluate(rhs),
+                };
                 // The store address of a bounded N-D tensor place is device
                 // address arithmetic too (a lane-loop write `dst[[i, j]]`).
                 if let HirExpressionKind::Index(base, index) = &lhs.kind
@@ -2487,13 +2659,25 @@ impl BodyFacts<'_> {
                 implicit,
                 ..
             } => {
+                let guard_slot = self.narrowing_guard_slot.take();
                 let value = self.evaluate(source);
                 // An implicit conversion is a store into the target slot: it
                 // applies the slot's policy and keeps the proven sub-range.
                 if implicit.is_some()
                     && let radix_hir::HirConversioTarget::Type(slot) = target
                 {
-                    return self.check_store(expr.span, *slot, value);
+                    let trapping_before = self.trapping_stores.len();
+                    let stored = self.check_store(expr.span, *slot, value.clone());
+                    if guard_slot == Some(*slot) {
+                        self.record_narrowing_guard(
+                            expr.span,
+                            source.ty,
+                            *slot,
+                            &value,
+                            trapping_before,
+                        );
+                    }
+                    return stored;
                 }
                 expr.ty
                     .map_or(value, |ty| AbstractRange::from_type(ty, self.types))
@@ -3812,8 +3996,7 @@ impl BodyFacts<'_> {
             || constant(&value_range.maximum).is_some_and(|maximum| maximum > slot_max);
         let impossible = minimum.minimum.is_some_and(|minimum| minimum > slot_max)
             || maximum.maximum.is_some_and(|maximum| maximum < slot_min);
-        let proven = minimum.minimum.is_some_and(|minimum| minimum >= slot_min)
-            && maximum.maximum.is_some_and(|maximum| maximum <= slot_max);
+        let proven = proven_fits(value_range, &slot_range);
         if impossible {
             self.failures
                 .push(KernelRequirementFailure::StoreOutOfRange {
@@ -4203,6 +4386,18 @@ impl HirVisitor for BodyFacts<'_> {
     }
 }
 
+/// Whether an abstract interval is proven to fit a constant integer slot.
+fn proven_fits(value: &KernelValueRange, slot: &KernelValueRange) -> bool {
+    let (Some(slot_min), Some(slot_max)) = (constant(&slot.minimum), constant(&slot.maximum))
+    else {
+        return false;
+    };
+    let minimum = symbolic_bounds(&value.minimum);
+    let maximum = symbolic_bounds(&value.maximum);
+    minimum.minimum.is_some_and(|minimum| minimum >= slot_min)
+        && maximum.maximum.is_some_and(|maximum| maximum <= slot_max)
+}
+
 /// The constant range of an integer type: unsized `numerus` is the 64-bit
 /// exact carrier, aliases resolve, and non-integer types have no range.
 fn type_range(ty: TypeId, types: &TypeTable) -> Option<KernelValueRange> {
@@ -4249,6 +4444,22 @@ fn integer_slot(
         wrapping,
         saturating,
     ))
+}
+
+/// The fixed integer carrier width in bits, excluding non-integer and unbounded formats.
+fn integer_width_bits(width: NumericWidth) -> Option<u32> {
+    match width {
+        NumericWidth::I8 | NumericWidth::U8 => Some(8),
+        NumericWidth::I16 | NumericWidth::U16 => Some(16),
+        NumericWidth::I32 | NumericWidth::U32 => Some(32),
+        NumericWidth::I64 | NumericWidth::U64 => Some(64),
+        NumericWidth::F16
+        | NumericWidth::BF16
+        | NumericWidth::F32
+        | NumericWidth::F64
+        | NumericWidth::D64
+        | NumericWidth::Inf => None,
+    }
 }
 
 /// Whether a type is an integer value cell of any policy (exact, wrapping,

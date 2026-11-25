@@ -1,0 +1,19 @@
++++ toml
+term = "kernel-index-unproven"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "expression"]
+category = "kernel"
+summary = "WARN033 marks a kernel tensor index that has no bounds proof."
+syntax = "@ kernel fn read(tensor<i32, [8]> values, u8 index) { values[index] }"
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+# WARN033 — unproven_kernel_index stays checked inside a kernel.
+@ kernel
+fn read(tensor<i32, [8]> values, u8 index) → void {
+    let i32 value ← values[index]
+}

@@ -4138,6 +4138,15 @@ help = "将索引转换为 `x ↦ 0 ‥ N` 以携带范围，或使用 `get` 读
 message = "无法证明内核索引在范围内，因此仍会执行检查"
 help = "将索引转换为 `x ↦ 0 ‥ N` 以携带范围，或使用 `get` 读取。"
 
+# K8-I: translated diagnostic proposal.
+[diagnostics.WARN039]
+message = "已显式标注的 {width} 局部变量在缩窄已证明为 {natural} 的值时需要运行时检查"
+help = "将局部变量声明为值本身的宽度或省略标注；仅在已证明的区间适配时缩窄"
+
+[diagnostics.WARN039.issues.narrowing_annotation_guard]
+message = "已显式标注的 {width} 局部变量在缩窄已证明为 {natural} 的值时需要运行时检查"
+help = "将局部变量声明为值本身的宽度或省略标注；仅在已证明的区间适配时缩窄"
+
 [llm]
 system_prompt_snippet = "Emit Simplified Chinese reader-locale Faber using Chinese keywords for declarations, control flow, loops, returns, booleans, common primitive types, and list/map collections. Keep Faber glyph syntax unchanged. 当字符串包含引号字符（\" 或 '）时，请用 «…» 书写：法式引号无需任何转义。"
 exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]

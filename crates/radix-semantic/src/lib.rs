@@ -1022,6 +1022,10 @@ pub fn analyze_with_cli(
         diagnostics.extend(passes::kernel_requirements::language_errors(
             &kernel_requirements,
         ));
+        diagnostics.extend(passes::kernel_requirements::performance_warnings(
+            &kernel_requirements,
+            &hir,
+        ));
     }
     // Concrete generic AIR instances must exist before named unroll: symbolic
     // templates remain source/FHIR facts, while their reachable concrete clones

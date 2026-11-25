@@ -560,6 +560,7 @@ fn map_kernel_requirements(
                 name: kernel.name,
                 tier: radix_hir::KernelTier::Default,
                 carried_intermediates: kernel.carried_intermediates,
+                narrowing_guards: Vec::new(),
                 target_reports: kernel
                     .target_reports
                     .into_iter()

@@ -125,10 +125,20 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::ClosableInCycle,
     WarningKind::PositionalLaneParam,
     WarningKind::UnprovenKernelIndex,
+    WarningKind::NarrowingAnnotationGuard,
     WarningKind::PreferGuillemetQuote,
     WarningKind::MixedTemplateHoles,
     WarningKind::TrapErrorChannelEmpty,
     WarningKind::ImportBindingRetired,
+];
+
+/// Performance warnings whose noise is confined to device-intent code.
+///
+/// WHY: the 2026-11-25 ruling keeps this family loud only in kernels and
+/// `do device` / `do batch` blocks; A1 is documentation-only, not a diagnostic.
+pub const PERFORMANCE_WARNINGS: &[WarningKind] = &[
+    WarningKind::UnprovenKernelIndex,
+    WarningKind::NarrowingAnnotationGuard,
 ];
 
 // STABLE CODES
@@ -1705,6 +1715,12 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         WarningKind::UnprovenKernelIndex => DiagnosticSpec {
             code: "WARN033",
             help: Some("convert the index with `x ↦ 0 ‥ N` to carry its range, or read with `get`"),
+        },
+        WarningKind::NarrowingAnnotationGuard => DiagnosticSpec {
+            code: "WARN039",
+            help: Some(
+                "declare the local in the value's own width or omit the annotation; narrow only where the proven interval fits",
+            ),
         },
         WarningKind::PreferGuillemetQuote => DiagnosticSpec {
             code: "WARN034",

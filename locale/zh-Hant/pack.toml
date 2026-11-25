@@ -4130,6 +4130,15 @@ help = "將索引轉換為 `x ↦ 0 ‥ N` 以攜帶範圍，或使用 `get` 讀
 message = "無法證明核心索引在範圍內，因此仍會執行檢查"
 help = "將索引轉換為 `x ↦ 0 ‥ N` 以攜帶範圍，或使用 `get` 讀取。"
 
+# K8-I: translated diagnostic proposal.
+[diagnostics.WARN039]
+message = "明確標註的 {width} 區域變數在縮窄已證明為 {natural} 的值時需要執行期檢查"
+help = "將區域變數宣告為值本身的寬度或省略標註；僅在已證明的區間容納時縮窄"
+
+[diagnostics.WARN039.issues.narrowing_annotation_guard]
+message = "明確標註的 {width} 區域變數在縮窄已證明為 {natural} 的值時需要執行期檢查"
+help = "將區域變數宣告為值本身的寬度或省略標註；僅在已證明的區間容納時縮窄"
+
 [llm]
 system_prompt_snippet = "Emit Traditional Chinese reader-locale Faber using Traditional Chinese keywords where the pack overrides Simplified Chinese rows, while preserving universal Faber glyph syntax. 當字串包含引號字元（\" 或 '）時，請用 «…» 書寫：法式引號無需任何轉義。"
 exemplars = ["./exemplars/salve-munde.zh-Hant.fab"]

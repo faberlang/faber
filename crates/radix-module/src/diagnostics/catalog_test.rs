@@ -33,6 +33,10 @@ fn representative_codes_remain_stable() {
         "WARN002"
     );
     assert_eq!(locale_suggestion_spec().code, "LOCALE002");
+    assert_eq!(
+        semantic_spec(SemanticErrorKind::Warning(WarningKind::NarrowingAnnotationGuard)).code,
+        "WARN039"
+    );
 }
 
 #[test]
@@ -254,6 +258,7 @@ fn warning_codes_are_stable() {
         (WarningKind::PreferGuillemetQuote, "WARN034"),
         (WarningKind::MixedTemplateHoles, "WARN035"),
         (WarningKind::TrapErrorChannelEmpty, "WARN036"),
+        (WarningKind::NarrowingAnnotationGuard, "WARN039"),
     ];
     for (kind, expected_code) in &cases {
         let spec = semantic_spec(SemanticErrorKind::Warning(*kind));
