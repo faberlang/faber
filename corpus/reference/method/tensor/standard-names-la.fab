@@ -31,6 +31,8 @@ locale = "la"
 incipit {
     sit f64 x ← 4.0
     nota x.sqrt()
+    nota x.exp()
+    nota x.ln()
     nota x.abs()
     nota exp x
     nota exp 1.0 ≡ 2.718281828459045
@@ -48,6 +50,8 @@ incipit {
 
 +++ text stdout
 2.0
+54.598150033144236
+1.3862943611198906
 4.0
 54.598150033144236
 verum
