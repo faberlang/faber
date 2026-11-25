@@ -4123,7 +4123,7 @@ impl BodyFacts<'_> {
     /// Whether an expression denotes a launch extent, lane coordinate, or
     /// compile-time number rather than a device value cell, so storing it
     /// into a wide-enough slot adds no width requirement: range-only bindings
-    /// and arithmetic over them, integer literals, coordinate projections,
+    /// arithmetic and extrema over them, integer literals, coordinate projections,
     /// tensor shape metadata (`magnitudines`), range-proven reductions and
     /// scans, and imported constants folded from their file interface.
     fn range_only_expression(&self, expr: &HirExpression) -> bool {
@@ -4150,9 +4150,17 @@ impl BodyFacts<'_> {
             // Shape metadata passed to a tensor recipe is not an i64 value
             // cell. The receiver's extents carry its launch requirements.
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
-                args.is_empty()
-                    && self.interner.resolve(*method) == "magnitudines"
-                    && receiver.ty.is_some_and(|ty| is_tensor_type(ty, self.types))
+                let name = self.interner.resolve(*method);
+                // Extrema join their operands' endpoints, so a `minimus` /
+                // `maximus` over launch extents stays a range-only value.
+                (matches!(name, "minimus" | "maximus")
+                    && self.range_only_expression(receiver)
+                    && args
+                        .iter()
+                        .all(|argument| self.range_only_expression(&argument.expr)))
+                    || (args.is_empty()
+                        && name == "magnitudines"
+                        && receiver.ty.is_some_and(|ty| is_tensor_type(ty, self.types)))
             }
             HirExpressionKind::Reduction { .. } => self.range_proven_reduction(expr),
             HirExpressionKind::Scan { .. } => self.range_proven_scan(expr),

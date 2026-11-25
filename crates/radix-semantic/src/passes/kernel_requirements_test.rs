@@ -1849,7 +1849,8 @@ fn lane_quotient_by_a_positive_size_class_parameter_is_provable() {
 fn base_of<size H>(tensor<f32, [H]> dom, mut tensor<i32, [H]> out, i32 group) → void {
     for from dom at [h] thread lane let e {
         let i32 g ← group
-        let i32 b ← h / g
+        let i32 hi ← h
+        let i32 b ← hi / g
         out[[h]] ← b
     }
 }
@@ -2261,10 +2262,11 @@ fn caller_dynamic(tensor<f32, [24]> clock, i32 base) → vector<f32, size 3> {
 }
 
 #[test]
-fn size_name_read_in_a_kernel_is_an_i32_extent_not_a_wide_integer() {
-    // A size name read in a kernel body is in the lane-coordinate carrier
-    // (`i32`), bounded by the launch extent: it composes with the lane
-    // binders in a guard, in arithmetic stored to an `i32`, and as a float.
+fn size_name_read_in_a_kernel_is_an_extent_bounded_int() {
+    // A size name read in a kernel body keeps the program's `int` type,
+    // bounded by the launch extent: it composes with the lane binders in a
+    // guard, in arithmetic stored to an `i32`, and as a float. The device
+    // carries the extent in 32 bits under the launch proof.
     let fixture = analyze_en(
         r"
 @ kernel
@@ -2287,6 +2289,139 @@ main {}
         row.admitted,
         "a size read is no 64-bit value, so even a 32-bit target admits it: {:?}",
         row.failures
+    );
+}
+
+#[test]
+fn int_kernel_coordinates_and_size_reads_are_admitted_on_wgsl() {
+    // Kernel coordinates and size reads are `int`, so the 32-bit target has
+    // to prove each value from the launch contract rather than from a
+    // narrower source type. These are the shapes the widened type reaches.
+    let sequential = analyze_en(
+        r"
+@ kernel
+@ public
+fn seq<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [H, W]> dst) → void {
+    for from src at [i, j] let cell {
+        dst[[i, j]] ← i * W + j
+    }
+}
+main {}
+",
+    );
+    assert!(sequential.is_ok(), "{:?}", sequential.diagnostics);
+    let row = target_row(&sequential, "seq", Target::MirWgsl);
+    assert!(
+        row.admitted,
+        "a sequential kernel loop over `int` coordinates is launch-bounded: {:?}",
+        row.failures
+    );
+
+    let lane_helper = analyze_en(
+        r"
+@ kernel
+fn helper(i32 base) → i32 {
+    return base
+}
+
+@ kernel
+@ public
+fn lane_call<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← helper(i)
+    }
+}
+main {}
+",
+    );
+    assert!(lane_helper.is_ok(), "{:?}", lane_helper.diagnostics);
+    for kernel in ["helper", "lane_call"] {
+        let row = target_row(&lane_helper, kernel, Target::MirWgsl);
+        assert!(
+            row.admitted,
+            "{kernel}: an `int` coordinate into an `i32` parameter is a checked store: {:?}",
+            row.failures
+        );
+    }
+
+    let generic_helper = analyze_en(
+        r"
+@ kernel
+fn pick<T>(T value) → i32 {
+    return 7
+}
+
+@ kernel
+@ public
+fn lane_generic<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← pick(i)
+    }
+}
+main {}
+",
+    );
+    assert!(generic_helper.is_ok(), "{:?}", generic_helper.diagnostics);
+    for kernel in ["pick", "lane_generic"] {
+        let row = target_row(&generic_helper, kernel, Target::MirWgsl);
+        assert!(
+            row.admitted,
+            "{kernel}: a generic type parameter binds `int`, which the launch proof bounds: {:?}",
+            row.failures
+        );
+    }
+
+    let extrema = analyze_en(
+        r"
+@ kernel
+@ public
+fn clamped<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← i.minimum(W - 1)
+    }
+}
+main {}
+",
+    );
+    assert!(extrema.is_ok(), "{:?}", extrema.diagnostics);
+    let row = target_row(&extrema, "clamped", Target::MirWgsl);
+    assert!(
+        row.admitted,
+        "extrema of launch extents stay launch-bounded: {:?}",
+        row.failures
+    );
+
+    // A size parameter that no shape names has no launch extent to bound it:
+    // its `int` read is a 64-bit device value, so only a target with wide
+    // values carries it and the 32-bit rows refuse it by name.
+    let unnamed = analyze_en(
+        r"
+@ kernel
+@ public
+fn unnamed<size P>(mut tensor<i32, [4]> out) → void {
+    out[[0]] ← P
+}
+main {}
+",
+    );
+    assert!(unnamed.is_ok(), "{:?}", unnamed.diagnostics);
+    let metal = target_row(&unnamed, "unnamed", Target::MirMetal);
+    assert!(
+        metal.admitted,
+        "a wide-value target carries the read: {:?}",
+        metal.failures
+    );
+    let wgsl = target_row(&unnamed, "unnamed", Target::MirWgsl);
+    assert!(
+        wgsl.failures.iter().any(|failure| matches!(
+            failure,
+            KernelRequirementFailure::UnsupportedIntegerWidth {
+                width: NumericWidth::I64,
+                ..
+            }
+        )),
+        "without a launch extent the 32-bit row refuses the `int` read: {:?}",
+        wgsl.failures
     );
 }
 
@@ -2531,7 +2666,8 @@ fn bad_end<size K>(tensor<f32, [K]> input, i32 p) → void {
 @ kernel
 @ public
 fn bad_divisor<size H>(tensor<f32, [H]> input, i32 qd) → i32 {
-    let i32 result ← qd % H
+    let i32 extent ← H
+    let i32 result ← qd % extent
     return result
 }
 main {}

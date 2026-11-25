@@ -606,9 +606,6 @@ impl FunctionBuilder<'_> {
         }
 
         let mut lowered_receiver = self.lower_expr_value(receiver)?;
-        if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
-            lowered_receiver = self.adapt_lane_coordinate_operand(lowered_receiver, receiver);
-        }
         let expr_ty = self.expr_ty(expr)?;
         if matches!(
             op,
@@ -692,9 +689,6 @@ impl FunctionBuilder<'_> {
                 continue;
             }
             let mut lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
-            if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
-                lowered_arg = self.adapt_lane_coordinate_operand(lowered_arg, &arg.expr);
-            }
             lowered_args.push(lowered_arg);
         }
         // Intrinsic contracts stay strict even if contextual typing made the HIR result nullable.
@@ -1397,7 +1391,3 @@ mod omitted_optional_test;
 #[cfg(test)]
 #[path = "scriptum_optional_test.rs"]
 mod scriptum_optional_test;
-
-#[cfg(test)]
-#[path = "lane_coordinate_test.rs"]
-mod lane_coordinate_test;

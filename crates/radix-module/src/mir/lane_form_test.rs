@@ -310,9 +310,9 @@ fn lane_id_and_grid_arithmetic_are_u32_while_binders_stay_int() {
 }
 
 #[test]
-fn coordinate_float_conversions_use_checked_views_of_int_binders() {
-    use radix_mir::{MirIntrinsic, MirStatementKind};
-    use radix_types::{NumericWidth, Primitive};
+fn coordinate_float_conversions_take_the_int_binder_directly() {
+    use radix_mir::{MirIntrinsic, MirOperand, MirPlaceBase, MirStatementKind};
+    use radix_types::{NumericWidth, Primitive, Type};
     let source = COPY.replace("dst[[i, j]] ← v", "dst[[i, j]] ← (i ↦ f32) + (j ↦ f32)");
     let unit = analyze(&source);
     let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
@@ -321,9 +321,6 @@ fn coordinate_float_conversions_use_checked_views_of_int_binders() {
     let types = &lowered.validated.validation().types;
     let function = &lowered.validated.program().functions[0];
     let int_ty = types.primitive(Primitive::Numerus);
-    let i32_ty = types
-        .find_sized_numeric(Primitive::Numerus, NumericWidth::I32)
-        .expect("checked i32 coordinate");
     assert_eq!(
         function
             .locals
@@ -332,23 +329,43 @@ fn coordinate_float_conversions_use_checked_views_of_int_binders() {
             .count(),
         2
     );
-    let conversions: Vec<_> = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.statements)
-        .filter_map(|statement| match &statement.kind {
-            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
-                MirIntrinsic::Convert(conversion) => Some(conversion),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
-    assert_eq!(conversions.len(), 2);
+    let mut sources = Vec::new();
+    for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+        let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+            continue;
+        };
+        let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+            continue;
+        };
+        assert_eq!(conversion.source_ty.semantic_id(), int_ty);
+        sources.push(call.args[0].clone());
+    }
+    assert_eq!(sources.len(), 2);
+    for source in &sources {
+        let MirOperand::Place(place) = source else {
+            panic!("a coordinate conversion reads the binder place: {source:?}");
+        };
+        let MirPlaceBase::Local(local) = place.base else {
+            panic!("a coordinate conversion reads a local binder: {place:?}");
+        };
+        assert!(place.projections.is_empty(), "no i32 view temp: {place:?}");
+        assert_eq!(
+            function.locals[local.0 as usize].ty.semantic_id(),
+            int_ty,
+            "the conversion source is the int binder local"
+        );
+    }
     assert!(
-        conversions
+        !function
+            .locals
             .iter()
-            .all(|conversion| conversion.source_ty.semantic_id() == i32_ty)
+            .map(|local| local.ty)
+            .chain(function.temps.iter().map(|temp| temp.ty))
+            .any(|ty| matches!(
+                types.get(ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32)
+            )),
+        "no i32 coordinate carrier is materialized"
     );
 }
 

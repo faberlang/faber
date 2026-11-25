@@ -82,7 +82,7 @@ functio matmul<magnitudo M, magnitudo K, magnitudo N>(tensor<f32, [M, K]> left, 
 fn a_kernel_keeps_mismatched_or_mutated_generic_range_indexes_checked() {
     let different_extent = r"
 @ nucleum
-functio k<magnitudo N, magnitudo K>(tensor<f32, [N]> src) → vacuum {
+functio k<magnitudo N, magnitudo K>(tensor<f32, [N]> src, tensor<f32, [K]> other) → vacuum {
     itera ab 0‥K sit i {
         sit f32 value ← src[i]
     }

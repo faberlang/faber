@@ -1687,15 +1687,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Use the kernel coordinate carrier (`numerus<i32>`) for size-name reads
-    /// inside kernels, and ordinary `numerus` elsewhere. This selects a value
-    /// type only; the separate lvalue rule refuses writes to size parameters.
+    /// Size-name reads have the ordinary `int` type, kernels included: the device
+    /// carries a proven extent in 32 bits under the launch proof, which is a target
+    /// requirement rather than a different source type (ruling 27). This selects a
+    /// value type only; the separate lvalue rule refuses writes to size parameters.
     fn size_value_type(&mut self) -> TypeId {
-        if self.current_nucleum_entry {
-            self.width_type(radix_types::NumericWidth::I32)
-        } else {
-            self.types.primitive(Primitive::Numerus)
-        }
+        self.types.primitive(Primitive::Numerus)
     }
 
     /// Converts a resolved definition path into the value type visible at an
@@ -1709,8 +1706,7 @@ impl TypeChecker<'_> {
     ///
     /// Module namespaces and imported receivers deliberately produce `ignotum`
     /// for qualified lookup, not a certificate that a module is a runtime value.
-    /// Size parameters produce read-only integer values, using the kernel
-    /// coordinate carrier inside kernels. Resolver-provided value types may be
+    /// Size parameters produce read-only integer values. Resolver-provided value types may be
     /// cached as bindings, and function/nominal types may be interned.
     ///
     /// # Diagnostics

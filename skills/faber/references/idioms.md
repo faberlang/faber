@@ -633,8 +633,9 @@ place of one of these is non-idiomatic.
   (likewise `⊗` `⊙` `×` and `ᵀ`). Kernel bodies are checked at
   `faber check` time for the host-free subset with named `nucleum_*`
   diagnostics (`corpus/reference/reject/nucleum/legality-reject.fab`). Tensor/matrix iteration
-  coordinates in a kernel use `i32`; host iteration coordinates remain `int`
-  (AIR retains its constant-extent narrowing). Kernel reduction coordinates,
+  coordinates and tensor/matrix size-name reads are `int` in a kernel too, the same as on the
+  host; the device carries them in 32 bits under the launch proof, which must show the extent
+  and exact index arithmetic fit (AIR retains its constant-extent narrowing). Kernel reduction coordinates,
   `count` results and `argmax`/`argmin` coordinates use the same `i32` carrier
   (including tuple, optional and grouped results); host reductions keep `int`. Kernel launch requirements
   prove the coordinate extent and exact index arithmetic fit; an unproven

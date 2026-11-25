@@ -1,0 +1,63 @@
++++ toml
+term = "coordinate-int"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "kernel_decl", "generic_params", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "itera_stmt", "apud_clause", "filum_clause", "itera_binding", "expression", "multiplicative_expr", "additive_expr", "call_expr", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "Kernel lane coordinates and size reads are `int`: a lane kernel writes `i * W + j` and an `i32`-parameter helper applied to `i` into a `tensor<i32>`, and the device carries both in 32 bits under the launch proof."
+related = ["nucleum", "tensor", "i32", "apud", "filum"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# coordinate-int — coordinates and size reads are `int` inside a kernel
+# =============================================================================
+#
+# What this teaches:
+#   • A lane coordinate binder (`i`, `j`) and a `size` name read (`W`) have
+#     the same `int` type they have on the host; the kernel does not retype
+#     them to `i32`
+#   • The device carries those `int` values in 32 bits because the launch
+#     requirement proves each extent fits: `i * W + j` stays in the 32-bit
+#     envelope and stores into `tensor<i32, [H, W]>`
+#   • A coordinate passed to a helper declared with an `i32` parameter is a
+#     checked store at the call, so `bump(i)` needs no view or cast in the
+#     body
+#
+# Verify on the devices:
+#   faber run --device cpu corpus/reference/kernel/coordinate-int/coordinate-int.fab
+#
+# See also: nucleum, tensor, i32, apud, filum
+# =============================================================================
+
+@ kernel
+fn bump(i32 at) → i32 {
+    return at * 10
+}
+
+@ public
+kernel grid<size H, size W>(tensor<i32, [H, W]> cells, mut tensor<i32, [H, W]> out) → void {
+    for from cells at [i, j] thread lane let cell {
+        out[[i, j]] ← i * W + j + (bump(i) ↦ int)
+    }
+}
+
+main {
+    let list<i32> values ← [1, 2, 3, 4, 5, 6]
+    let tensor<i32, [2, 3]> cells ← values ↦ tensor<i32, [2, 3]>
+    mut tensor<i32, [2, 3]> out ← ti32[2, 3] {}
+    grid(cells, mut out)
+
+    for exclusive 2 let r {
+        for exclusive 3 let c {
+            print out[[r, c]]
+        }
+    }
+}
+
++++ text stdout
+0
+1
+2
+13
+14
+15

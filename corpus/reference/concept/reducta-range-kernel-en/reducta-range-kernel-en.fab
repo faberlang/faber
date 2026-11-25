@@ -37,8 +37,9 @@ related = ["reduce", "range", "kernel", "thread"]
 @ public
 kernel matmul<size T, size K, size N>(tensor<f32, [T, K]> x, tensor<f32, [K, N]> w, mut tensor<f32, [T, N]> y) → void {
     for from y at [t, c] thread lane let old {
+        let i32 lane_row ← t
         y[[t, c]] ← reduce via sum from 0 ‥ K let k {
-            return x[[t, k]] * w[[k, c]]
+            return x[[lane_row, k]] * w[[k, c]]
         }
     }
 }
@@ -46,7 +47,8 @@ kernel matmul<size T, size K, size N>(tensor<f32, [T, K]> x, tensor<f32, [K, N]>
 @ public
 kernel fill<size R, size C>(mut tensor<f32, [R, C]> a, i32 seed) → void {
     for from a at [r, c] thread lane let old {
-        a[[r, c]] ← ((r * 3 + c * 5 + seed) % 7 ↦ f32) * 0.5 - 1.0
+        let int bias ← seed
+        a[[r, c]] ← ((r * 3 + c * 5 + bias) % 7 ↦ f32) * 0.5 - 1.0
     }
 }
 
