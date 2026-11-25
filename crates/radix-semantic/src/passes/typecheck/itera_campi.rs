@@ -28,6 +28,7 @@ use radix_hir::visit::{
 const ISSUE_ITERA_CAMPI_BINDER_REQUIRES_LET: &str = "itera_campi_binder_requires_let";
 const ISSUE_ITERA_CAMPI_REQUIRES_SINGLE_APUD: &str = "itera_campi_requires_single_apud";
 const ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED: &str = "itera_campi_lockstep_unsupported";
+const ISSUE_ITERA_CAMPI_FIELD_UNMATCHED: &str = "itera_campi_field_unmatched";
 pub(super) const ISSUE_ITERA_CAMPI_REQUIRES_RECORD_OR_GENUS: &str =
     "itera_campi_requires_record_or_genus";
 
@@ -130,6 +131,7 @@ pub(super) fn check_field_walk(
             &mut checker.next_hir_id,
             &mut step_body,
         );
+        prune_field_walk_matches(checker, name, ty, binding, &mut step_body);
         checker.push_scope();
         checker.insert_binding_with_scalar(coordinate_bindings[0].0, text, false, false);
         checker.insert_binding_with_scalar(binding, ty, false, false);
@@ -194,6 +196,198 @@ impl TypeChecker<'_> {
     /// Resolve one interned spelling for deterministic ordering.
     fn spelling_of(&self, name: Symbol) -> &str {
         self.interner.map_or("", |interner| interner.resolve(name))
+    }
+}
+
+/// Drop impossible `discerne` arms over `value_binding` before checking a field step.
+///
+/// Each field step binds `value_binding` to one concrete `field_ty`. Any
+/// `discerne` expression in the step body whose single scrutinee is
+/// `value_binding` has its incompatible arms removed prior to typechecking so
+/// those arms are not checked against `field_ty`. If no arm (and no catchall)
+/// survives, `itera_campi_field_unmatched` is emitted and the `discerne` is
+/// replaced with an empty block so `SEM040` does not fire on top of it.
+fn prune_field_walk_matches(
+    checker: &mut TypeChecker<'_>,
+    field_name: Symbol,
+    field_ty: TypeId,
+    value_binding: DefId,
+    block: &mut HirBlock,
+) {
+    struct MatchPruner<'a, 'tcx> {
+        checker: &'a mut TypeChecker<'tcx>,
+        field_name: Symbol,
+        field_ty: TypeId,
+        value_binding: DefId,
+    }
+
+    impl HirVisitorMut for MatchPruner<'_, '_> {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if let HirExpressionKind::Discerne {
+                scrutinees, arms, ..
+            } = &mut expr.kind
+                && scrutinees.len() == 1
+                && matches!(scrutinees[0].kind, HirExpressionKind::Path(def_id) if def_id == self.value_binding)
+            {
+                arms.retain_mut(|arm| {
+                    let Some(pattern) = arm.patterns.first_mut() else {
+                        return true;
+                    };
+                    pattern_matches_field_type(self.checker, pattern, self.field_ty)
+                });
+                if arms.is_empty() {
+                    let field = self.checker.spelling_of(self.field_name).to_owned();
+                    let ty = self.checker.format_type_for_diagnostic(self.field_ty);
+                    self.checker.error_issue_with_args(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_ITERA_CAMPI_FIELD_UNMATCHED,
+                        expr.span,
+                        &[("field", field), ("type", ty)],
+                    );
+                    expr.kind =
+                        HirExpressionKind::Block(HirBlock::simple(Vec::new(), None, expr.span));
+                    return;
+                }
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+
+    let mut pruner = MatchPruner {
+        checker,
+        field_name,
+        field_ty,
+        value_binding,
+    };
+    pruner.visit_block_mut(block);
+}
+
+fn pattern_matches_field_type(
+    checker: &mut TypeChecker<'_>,
+    pattern: &mut HirPattern,
+    field_ty: TypeId,
+) -> bool {
+    match pattern {
+        HirPattern::Wildcard | HirPattern::Binding(_, _) => true,
+        HirPattern::Alias(_, _, inner) => pattern_matches_field_type(checker, inner, field_ty),
+        HirPattern::Or(alternatives) => {
+            alternatives.retain_mut(|alt| pattern_matches_field_type(checker, alt, field_ty));
+            if alternatives.len() == 1 {
+                *pattern = alternatives.pop().expect("single alternative");
+                return true;
+            }
+            !alternatives.is_empty()
+        }
+        HirPattern::TypeTest { ty, candidate, .. } => {
+            let resolved_field = checker.resolve_inferred_type(field_ty);
+            if resolved_field == checker.error_type
+                || matches!(
+                    checker.types.get(resolved_field),
+                    Type::Infer(_) | Type::Primitive(Primitive::Ignotum)
+                )
+            {
+                return true;
+            }
+            let named_ty = checker.resolve_inferred_type(*ty);
+            let target = if let Some(candidate_def) = *candidate {
+                let candidate_ty = checker.types.intern(Type::Struct(candidate_def));
+                let candidate_is_member =
+                    checker.union_members_of(field_ty).is_some_and(|members| {
+                        members
+                            .iter()
+                            .copied()
+                            .any(|member| checker.member_type_equals(member, candidate_ty))
+                    });
+                if candidate_is_member {
+                    candidate_ty
+                } else {
+                    named_ty
+                }
+            } else {
+                named_ty
+            };
+            checker.type_pattern_in_closed_set(field_ty, target)
+        }
+        HirPattern::Family { family, .. } => {
+            let resolved_field = checker.resolve_inferred_type(field_ty);
+            if resolved_field == checker.error_type
+                || matches!(
+                    checker.types.get(resolved_field),
+                    Type::Infer(_) | Type::Primitive(Primitive::Ignotum)
+                )
+            {
+                return true;
+            }
+            match checker.union_members_of(resolved_field) {
+                Some(members) => members.into_iter().any(|member| {
+                    super::pattern::family_matches_type(checker.types, member, *family)
+                }),
+                None => super::pattern::family_matches_type(checker.types, resolved_field, *family),
+            }
+        }
+        HirPattern::Variant(variant_def, _) => {
+            let Some(parent) = checker.variant_parent.get(variant_def).copied() else {
+                return true;
+            };
+            if let Some(expected_parent) = checker.enum_def_from_type(field_ty) {
+                return expected_parent == parent;
+            }
+            checker.union_members_of(field_ty).is_some_and(|members| {
+                members
+                    .into_iter()
+                    .any(|member| checker.enum_def_from_type(member) == Some(parent))
+            })
+        }
+        HirPattern::Literal(lit) | HirPattern::NegatedLiteral(lit) => {
+            literal_matches_type(checker, lit, field_ty)
+        }
+    }
+}
+
+fn literal_matches_type(
+    checker: &TypeChecker<'_>,
+    lit: &radix_hir::HirLiteral,
+    field_ty: TypeId,
+) -> bool {
+    let resolved = checker.resolve_inferred_type(field_ty);
+    match checker.types.get(resolved) {
+        Type::Alias(_, inner) | Type::Ref(_, inner) => literal_matches_type(checker, lit, *inner),
+        Type::Union(members) => members
+            .iter()
+            .copied()
+            .any(|member| literal_matches_type(checker, lit, member)),
+        Type::Option(inner) => {
+            matches!(lit, radix_hir::HirLiteral::Nil) || literal_matches_type(checker, lit, *inner)
+        }
+        Type::Primitive(Primitive::Ignotum) | Type::Infer(_) => true,
+        Type::Primitive(Primitive::Nihil) => matches!(lit, radix_hir::HirLiteral::Nil),
+        Type::Primitive(Primitive::Bivalens) => matches!(lit, radix_hir::HirLiteral::Bool(_)),
+        Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. } => {
+            matches!(lit, radix_hir::HirLiteral::String(_))
+        }
+        Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. } => {
+            matches!(lit, radix_hir::HirLiteral::Ascii(_))
+        }
+        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
+            matches!(lit, radix_hir::HirLiteral::Octeti(_))
+        }
+        Type::Primitive(Primitive::Regex) => matches!(lit, radix_hir::HirLiteral::Regex(..)),
+        Type::Primitive(Primitive::Json) | Type::Primitive(Primitive::Valor) => {
+            matches!(lit, radix_hir::HirLiteral::JsonValor(_))
+        }
+        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+        | Type::SizedNumeric(..)
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_)
+        | Type::RangedInt { .. }
+        | Type::PolicyFloat(..) => matches!(
+            lit,
+            radix_hir::HirLiteral::Int(_)
+                | radix_hir::HirLiteral::BigInt(_)
+                | radix_hir::HirLiteral::Float(_)
+                | radix_hir::HirLiteral::FloatText { .. }
+        ),
+        _ => false,
     }
 }
 
@@ -352,7 +546,7 @@ impl HirVisitorMut for DefRewriter<'_> {
 
     fn visit_pattern_mut(&mut self, pattern: &mut HirPattern) {
         match pattern {
-            HirPattern::TypeTest { binding, .. } => {
+            HirPattern::TypeTest { binding, .. } | HirPattern::Family { binding, .. } => {
                 if let Some((def_id, _)) = binding {
                     self.def(def_id);
                 }

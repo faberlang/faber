@@ -2234,6 +2234,10 @@ help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
 message = "`discerne` يميّز مجموعة مغلقة فقط؛ نوع pattern '{pattern}' ليس عضوا في '{scrutinee}'"
 help = "اسأل عن عرض العدد الصحيح أو نطاقه باختبار `est`، وعن الطول بـ `.longitudo()` داخل `si`؛ يقبل `discerne` أعضاء union أو variants الخاصة بـ enum أو أنواع variant فقط"
 
+[diagnostics.SEM010.issues.itera_campi_field_unmatched]
+message = "لا يطابق أي فرع في {discerne} الحقل '{field}' من النوع '{type}'"
+help = "أضف فرعًا للنوع '{type}' أو فرع `{ceterum}` / `_`"
+
 [diagnostics.SEM010.issues.parameter_default_type_mismatch]
 message = "عدم تطابق في parameter default type"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"

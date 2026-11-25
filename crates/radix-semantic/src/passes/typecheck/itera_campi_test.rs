@@ -361,3 +361,217 @@ genus Arca {
         inside.result.diagnostics
     );
 }
+
+#[test]
+fn unmatched_field_in_field_walk_match_emits_structured_diagnostic() {
+    let result = test_support::analyze_source_la(
+        r#"
+genus Mixtura {
+    sit textus nomen
+    sit numerus quantitas
+}
+
+functio mostra(Mixtura m) → vacuum {
+    itera ex m apud [k] sit v {
+        discerne v {
+            casu textus ut s { nota s }
+        }
+    }
+}
+"#,
+    );
+    let err = result
+        .diagnostics
+        .iter()
+        .find(|diag| diag.is_error() && diag.issue() == Some("itera_campi_field_unmatched"))
+        .unwrap_or_else(|| {
+            panic!(
+                "expected itera_campi_field_unmatched, got: {:?}",
+                result.result.diagnostics
+            )
+        });
+    assert_eq!(crate::semantic_spec(err.kind).code, "SEM010");
+    assert!(
+        err.args
+            .iter()
+            .any(|arg| arg.name == "field" && arg.value == "quantitas"),
+        "expected field=quantitas arg, got: {:?}",
+        err.args
+    );
+    assert!(
+        err.args
+            .iter()
+            .any(|arg| arg.name == "type" && arg.value == "numerus"),
+        "expected type=numerus arg, got: {:?}",
+        err.args
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|diag| crate::semantic_spec(diag.kind).code == "SEM040"),
+        "unmatched field should not also emit SEM040: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn remaining_arms_after_field_walk_pruning_run_sem040_exhaustiveness() {
+    let result = test_support::analyze_source_la(
+        r#"
+genus Mixtura {
+    sit textus ∪ numerus val
+}
+
+functio mostra(Mixtura m) → vacuum {
+    itera ex m apud [k] sit v {
+        discerne v {
+            casu textus ut s { nota s }
+            casu bivalens ut b { nota b }
+        }
+    }
+}
+"#,
+    );
+    let err = result
+        .diagnostics
+        .iter()
+        .find(|diag| crate::semantic_spec(diag.kind).code == "SEM040")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected SEM040 on remaining arms, got: {:?}",
+                result.result.diagnostics
+            )
+        });
+    assert_eq!(err.issue(), Some("missing_union_members"));
+    assert!(
+        !find_issue(&result, "discerne_pattern_not_in_closed_set"),
+        "impossible bivalens arm should have been skipped: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn impossible_arm_outside_field_walk_still_reports_closed_set_error() {
+    let result = test_support::analyze_source_la(
+        r#"
+functio mostra(numerus n) → vacuum {
+    discerne n {
+        casu textus { tacet }
+        casu _ { tacet }
+    }
+}
+"#,
+    );
+    assert!(
+        find_issue(&result, "discerne_pattern_not_in_closed_set"),
+        "expected discerne_pattern_not_in_closed_set outside field walk: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn heterogeneous_field_walk_with_type_switching_match_succeeds() {
+    let result = test_support::analyze_source_la(
+        r#"
+discretio Color { Ruber, Caeruleus }
+
+genus Mixtura {
+    sit textus nomen
+    sit numerus quantitas
+    sit Color color
+}
+
+functio mostra(Mixtura m) → vacuum {
+    itera ex m apud [k] sit v {
+        discerne v {
+            casu textus ut s { nota k, s }
+            casu numerus ut n { nota k, n + 1 }
+            casu Ruber { nota k, "ruber" }
+            casu Caeruleus { nota k, "caeruleus" }
+        }
+    }
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "expected heterogeneous field walk match to succeed: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn family_pattern_on_non_union_record_and_tensor_fields_succeeds() {
+    let result = test_support::analyze_source_la(
+        r#"
+genus Mixtura {
+    sit ratio<x: numerus> r
+    sit tensor<f32, [2]> t
+}
+
+functio mostra(Mixtura m) → vacuum {
+    itera ex m apud [k] sit v {
+        discerne v {
+            casu ratio ut rec { nota k, rec.x }
+            casu tensor ut ten { nota k, ten.rank() }
+        }
+    }
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "expected non-union record and tensor family arms to succeed: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn non_matching_family_arm_is_pruned_in_field_walk() {
+    let result = test_support::analyze_source_la(
+        r#"
+genus ScalarOnly {
+    sit numerus n
+}
+
+functio mostra(ScalarOnly s) → vacuum {
+    itera ex s apud [k] sit v {
+        discerne v {
+            casu ratio ut rec { nota k, rec.x }
+            casu numerus ut x { nota k, x }
+        }
+    }
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "expected non-matching family arm to be pruned cleanly: {:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn partial_pruning_of_or_alternatives_in_field_walk() {
+    let result = test_support::analyze_source_la(
+        r#"
+genus Mixtura {
+    sit textus nomen
+}
+
+functio mostra(Mixtura m) → vacuum {
+    itera ex m apud [k] sit v {
+        discerne v {
+            casu textus aut numerus { nota k }
+        }
+    }
+}
+"#,
+    );
+    assert!(
+        result.is_ok(),
+        "expected Or pattern with one matching alternative to succeed: {:?}",
+        result.result.diagnostics
+    );
+}

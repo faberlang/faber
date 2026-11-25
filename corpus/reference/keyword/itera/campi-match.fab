@@ -1,0 +1,40 @@
++++ toml
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "genus_decl", "genus_member", "field_decl", "typed_constructor", "field_list", "field_init", "field_key", "itera_stmt", "apud_clause", "itera_binding", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "ut_pattern", "pattern_binding", "additive_expr", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A field walk dispatches on each field's concrete type using match, skipping incompatible arms per field."
+syntax = "for from <genus> at [name] let value { match value { ... } }"
+related = ["apud", "discerne", "genus", "itera"]
+locale = "en"
+
++++ faber
+class Exhibit {
+    let string title
+    let int rank
+    let bool active
+}
+
+main {
+    let Exhibit display ← Exhibit { title = "field walk", rank = 7, active = true }
+
+    for from display at [name] let value {
+        match value {
+            case string as s {
+                print "§=text:§"(name, s)
+            }
+            case int as n {
+                print "§=num:§"(name, n + 1)
+            }
+            case bool as b {
+                print "§=bool:§"(name, b)
+            }
+        }
+    }
+}
+
++++ text stdout
+title=text:field walk
+rank=num:8
+active=bool:true

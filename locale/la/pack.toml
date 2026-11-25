@@ -2730,6 +2730,10 @@ help = "{ratio} aut {genus} uno fonte et uno nomine {apud} perambula"
 message = "{apud} super hoc fonte {ratio} aut instantiam {genus} requirit"
 help = "campos {ratio} aut instantiae {genus} perambula cum {itera} {ex} fonte {apud} [nomen]"
 
+[diagnostics.SEM010.issues.itera_campi_field_unmatched]
+message = "nullum bracchium {discerne} cum campo '{field}' generis '{type}' congruit"
+help = "adde bracchium pro '{type}' aut bracchium {ceterum} / `_`"
+
 [diagnostics.SEM010.issues.tabula_key_not_hashable]
 message = "clavis {tabula} digeri non potest"
 help = "clavem sine valoribus {fractus} aut collectionibus mutabilibus adhibe: {textus}, {numerus}, {iuncta}, aut {genus} eorum"

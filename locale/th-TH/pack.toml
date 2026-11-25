@@ -2249,6 +2249,10 @@ help = "ทำให้ชนิดของนิพจน์ตรงกับ
 message = "`discerne` แยกแยะได้เฉพาะเซตปิด ชนิดแพตเทิร์น '{pattern}' ไม่ใช่สมาชิกของ '{scrutinee}'"
 help = "ถามความกว้างหรือช่วงของจำนวนเต็มด้วยการทดสอบ `est` และถามความยาวด้วย `.longitudo()` ภายใน `si`; `discerne` รับเฉพาะสมาชิกของ union, variants ของ enum หรือชนิด variant"
 
+[diagnostics.SEM010.issues.itera_campi_field_unmatched]
+message = "ไม่มีแขนง {discerne} ใดตรงกับฟิลด์ '{field}' ชนิด '{type}'"
+help = "เพิ่มแขนงสำหรับ '{type}' หรือแขนง `{ceterum}` / `_`"
+
 [diagnostics.SEM010.issues.parameter_default_type_mismatch]
 message = "ชนิดค่าเริ่มต้นของพารามิเตอร์ไม่ตรงกัน"
 help = "ทำให้ชนิดของนิพจน์ตรงกับชนิดที่คาดไว้"

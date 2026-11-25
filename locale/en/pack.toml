@@ -3160,6 +3160,10 @@ help = "walk a {ratio} or {genus} with a single source and one {apud} name"
 message = "{apud} over this source needs a {ratio} or a {genus} instance"
 help = "walk a {ratio} or a {genus} instance's fields with {itera} {ex} source {apud} [name]"
 
+[diagnostics.SEM010.issues.itera_campi_field_unmatched]
+message = "no {discerne} arm matches field '{field}' of type '{type}'"
+help = "add an arm for '{type}' or a `{ceterum}` / `_` catchall arm"
+
 [diagnostics.SEM010.issues.tabula_key_not_hashable]
 message = "{tabula} key type is not hashable"
 help = "use hashable keys such as {textus}, {numerus}, or {iuncta} with hashable parts; avoid {fractus}, {json}, regexes, and mutable collections"

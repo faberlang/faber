@@ -2249,6 +2249,10 @@ help = "अभिव्यक्ति का प्रकार अपेक्
 message = "`discerne` केवल बंद समुच्चय में भेद करता है; pattern का प्रकार '{pattern}' '{scrutinee}' का सदस्य नहीं है"
 help = "पूर्णांक की चौड़ाई या सीमा `est` परीक्षण से पूछें, और लंबाई `si` के भीतर `.longitudo()` से पूछें; `discerne` केवल union के सदस्य, enum के variants या variant प्रकार स्वीकार करता है"
 
+[diagnostics.SEM010.issues.itera_campi_field_unmatched]
+message = "{discerne} की कोई भी शाखा '{type}' प्रकार के फ़ील्ड '{field}' से मेल नहीं खाती"
+help = "'{type}' के लिए एक शाखा या `{ceterum}` / `_` शाखा जोड़ें"
+
 [diagnostics.SEM010.issues.parameter_default_type_mismatch]
 message = "पैरामीटर के डिफ़ॉल्ट प्रकार का मिलान नहीं होता"
 help = "अभिव्यक्ति का प्रकार अपेक्षित प्रकार से मिलाएँ"

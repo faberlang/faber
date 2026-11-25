@@ -65,21 +65,17 @@ pub fn resolve_type_test_target(
         resolved,
     } = pattern
     {
-        let Some(members) = checker.union_members_of(expected) else {
-            let pattern = family_pattern_name(*family).to_owned();
-            let scrutinee = checker.format_type_for_diagnostic(expected);
-            checker.error_issue_with_args(
-                SemanticErrorKind::TypeMismatch,
-                ISSUE_DISCERNE_PATTERN_NOT_IN_CLOSED_SET,
-                span,
-                &[("pattern", pattern), ("scrutinee", scrutinee)],
-            );
-            return None;
+        let resolved_expected = checker.resolve_inferred_type(expected);
+        let matching: Vec<_> = match checker.union_members_of(resolved_expected) {
+            Some(members) => members
+                .into_iter()
+                .filter(|member| family_matches_type(checker.types, *member, *family))
+                .collect(),
+            None if family_matches_type(checker.types, resolved_expected, *family) => {
+                vec![resolved_expected]
+            }
+            None => Vec::new(),
         };
-        let matching: Vec<_> = members
-            .into_iter()
-            .filter(|member| family_matches_type(checker.types, *member, *family))
-            .collect();
         match matching.as_slice() {
             [member] => {
                 *resolved = Some(*member);
@@ -147,7 +143,7 @@ fn family_pattern_name(family: HirPatternFamily) -> &'static str {
     }
 }
 
-fn family_matches_type(types: &TypeTable, ty: TypeId, family: HirPatternFamily) -> bool {
+pub(super) fn family_matches_type(types: &TypeTable, ty: TypeId, family: HirPatternFamily) -> bool {
     match types.get(ty) {
         Type::Record(_) => family == HirPatternFamily::Record,
         Type::Tensor(_, _) => family == HirPatternFamily::Tensor,
@@ -207,7 +203,7 @@ impl TypeChecker<'_> {
     /// Whether a type-pattern target belongs to the scrutinee's closed set:
     /// a member of its union (looking through option and alias), or the
     /// scrutinee's own type when it is not a union.
-    fn type_pattern_in_closed_set(&mut self, expected: TypeId, target: TypeId) -> bool {
+    pub(super) fn type_pattern_in_closed_set(&mut self, expected: TypeId, target: TypeId) -> bool {
         match self.union_members_of(expected) {
             Some(members) => members
                 .into_iter()
