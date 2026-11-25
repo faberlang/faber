@@ -1066,11 +1066,12 @@ fn collect_library_consts(analysis: &radix_module::driver::AnalyzedModule) -> Ve
 /// Check the symbol and primal prerequisites for linking a reverse-AD companion.
 ///
 /// Requires a typed resolver symbol for the companion and a top-level HIR function for the primal,
-/// with a return type and at least one parameter accepted by `companion_abi::differentiates` (a
-/// tensor after access/alias peeling). A failed prerequisite returns false so collection can emit a
-/// named refusal instead of installing a target whose generated body would be missing. This checks
-/// presence of a symbol type, not that it is a particular function signature or a generated MIR
-/// body.
+/// with a return type and at least one parameter the shared `companion_abi::gradient_slot` plan
+/// gives a slot (a tensor after access/alias peeling, or a record whose floating leaves plan a
+/// `gradient_type`). A failed prerequisite returns false so collection can emit a named refusal
+/// instead of installing a target whose generated body would be missing. This checks presence of a
+/// symbol type, not that it is a particular function signature or a generated MIR body,
+/// and a refused or unplanned record slot counts as absent.
 fn companion_resolves(
     analysis: &radix_module::driver::AnalyzedModule,
     primal_def_id: DefId,
@@ -1097,7 +1098,12 @@ fn companion_resolves(
         return false;
     }
     function.params.iter().any(|param| {
-        radix_module::semantic::companion_abi::differentiates(param.ty, &analysis.types)
+        radix_module::semantic::companion_abi::gradient_slot_type_existing(
+            param.ty,
+            &analysis.types,
+            &analysis.interner,
+        )
+        .is_ok_and(|slot| slot.is_some())
     })
 }
 

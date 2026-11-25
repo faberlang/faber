@@ -645,3 +645,70 @@ fn companion_gradient_slot_refuses_sparse_leaves_before_unsupported_type() {
         "record_gradient_sparse_unsettled"
     );
 }
+
+#[test]
+fn companion_abi_describe_plans_one_slot_per_differentiable_parameter() {
+    use crate::BackwardCompanionAbi;
+    let mut f = Fixture::new();
+    let shape = f.types.intern_index(IndexExpr::Literal(2));
+    let tensor = f.types.tensor_with_shape(f.f32_ty, shape);
+    let scalar = f.types.primitive(Primitive::Numerus);
+    let ret = f.types.unit();
+    let abi =
+        BackwardCompanionAbi::describe(&[tensor, scalar, f.model], ret, &mut f.types, &f.names)
+            .expect("abi description");
+    assert_eq!(abi.primal_params, vec![tensor, scalar, f.model]);
+    // The tensor slot, then the record slot in declaration order; the scalar is
+    // forwarded and contributes none.
+    assert_eq!(abi.gradient_slots.len(), 2);
+    assert_eq!(abi.gradient_slots[0], tensor);
+    let slot = gradient_slot(f.model, &mut f.types, &f.names)
+        .expect("model slot")
+        .expect("record slot");
+    let GradientSlot::Record { gradient, .. } = slot else {
+        panic!("model parameter must plan a record gradient slot")
+    };
+    assert!(f.types.equals(abi.gradient_slots[1], gradient));
+}
+
+#[test]
+fn companion_gradient_slot_existing_reads_the_planned_slot() -> Result<(), ProjectionError> {
+    use crate::companion_abi::gradient_slot_type_existing;
+    let mut f = Fixture::new();
+    let shape = f.types.intern_index(IndexExpr::Literal(2));
+    let tensor = f.types.tensor_with_shape(f.f32_ty, shape);
+    assert_eq!(
+        gradient_slot_type_existing(tensor, &f.types, &f.names)?,
+        Some(tensor)
+    );
+    let scalar = f.types.primitive(Primitive::Numerus);
+    assert_eq!(
+        gradient_slot_type_existing(scalar, &f.types, &f.names)?,
+        None
+    );
+    // The read-only form reports the default-selection slot the planning form
+    // interned, so a phase holding an immutable table cannot disagree with the
+    // semantic signature. An explicit selection freezes leaves and is a
+    // different record type, read back through `gradient_slot_for_projection`.
+    let planned = gradient_slot(f.model, &mut f.types, &f.names)
+        .expect("model slot")
+        .expect("record slot");
+    let GradientSlot::Record { gradient, .. } = planned else {
+        panic!("model parameter must plan a record gradient slot")
+    };
+    assert_eq!(
+        gradient_slot_type_existing(f.model, &f.types, &f.names)?,
+        Some(gradient)
+    );
+    // A sparse leaf keeps the planning identity through the read-only query.
+    let sparse = f.types.intern(Type::Sparsa(f.f32_ty, shape));
+    let block = f.types.record([(f.weight, sparse)]);
+    let model = f.types.record([(f.encoder, block)]);
+    assert_eq!(
+        gradient_slot_type_existing(model, &f.types, &f.names),
+        Err(ProjectionError::SparseGradientUnsettled {
+            path: vec![f.encoder, f.weight]
+        })
+    );
+    Ok(())
+}

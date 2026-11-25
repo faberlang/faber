@@ -53,9 +53,11 @@ pub struct CompanionSignatures {
 ///
 /// Missing primal functions are skipped without a diagnostic. A missing companion resolver symbol
 /// is left absent while its signature still enters the returned map. The type table interns tuple
-/// and function types; HIR is borrowed unchanged. `_interner` is currently unused. There is no
-/// fallible result for missing entries and no validation that companion IDs are unique across
-/// metadata rows; callers must maintain that identity invariant.
+/// and function types; HIR is borrowed unchanged. `interner` resolves the record gradient schema
+/// behind [`radix_types::companion_abi::gradient_slot`]. A record parameter whose gradient plan is
+/// refused contributes no signature: the companion is skipped, not given a slot the AIR transform
+/// cannot generate. There is no fallible result for missing entries and no validation that
+/// companion IDs are unique across metadata rows; callers must maintain that identity invariant.
 ///
 /// # Panics
 ///
@@ -67,7 +69,7 @@ pub fn attach_signatures(
     radix_lanes: &RadixLaneMetadata,
     resolver: &mut Resolver,
     types: &mut TypeTable,
-    _interner: &mut Interner,
+    interner: &mut Interner,
 ) -> CompanionSignatures {
     let mut companions = CompanionSignatures::default();
 
@@ -91,13 +93,20 @@ pub fn attach_signatures(
         };
 
         // One ABI description for the semantic signature and the generated
-        // companion: all primal params forward, tensor params take slots.
+        // companion: all primal params forward, tensor params and record
+        // params take slots. A record slot is `gradient_slot`'s planned
+        // `gradient_type`, the same plan the AIR transform builds, and a
+        // record whose shape cannot be planned is refused here rather than
+        // given a slot the transform cannot produce.
         let ret = primal.ret_ty.unwrap_or_else(|| types.unit());
-        let abi = BackwardCompanionAbi::describe(
+        let Ok(abi) = BackwardCompanionAbi::describe(
             &primal.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
             ret,
             types,
-        );
+            interner,
+        ) else {
+            continue;
+        };
 
         // Use a tuple result at every arity, including zero or one; callers share this ABI.
         let gradient_tuple_ty = types.tuple(abi.gradient_slots.clone());

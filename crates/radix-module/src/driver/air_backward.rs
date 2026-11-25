@@ -56,7 +56,7 @@ pub(super) struct AirBackwardPrimal {
 pub(super) fn backward_primal_metadata(
     analysis: &AnalyzedModule,
     air_program: &crate::air::AirProgram,
-) -> Vec<AirBackwardPrimal> {
+) -> Result<Vec<AirBackwardPrimal>, SpannedCodegenError> {
     use crate::hir::HirItemKind;
 
     let mut primals = Vec::new();
@@ -99,15 +99,36 @@ pub(super) fn backward_primal_metadata(
             continue;
         }
 
-        // Collect differentiable tensor params dynamically. The filter is
-        // the shared companion-ABI predicate, the one the semantic signature
-        // and the AIR transform lay gradient slots out with.
+        // Collect differentiable params dynamically. The plan is the shared
+        // companion-ABI `gradient_slot`, the one the semantic signature and
+        // the AIR transform lay gradient slots out with, so a record
+        // parameter's slot type is its planned `gradient_type`. A refused
+        // plan (e.g. a sparse record leaf) contributes no slot.
         let mut selected_input_types = Vec::new();
         let mut selected_param_sources = Vec::new();
         for param in &hir_function.params {
-            if crate::semantic::companion_abi::differentiates(param.ty, &analysis.types) {
-                selected_input_types.push(param.ty);
-                selected_param_sources.push(param.def_id);
+            let slot = crate::semantic::companion_abi::gradient_slot_type_existing(
+                param.ty,
+                &analysis.types,
+                &analysis.interner,
+            );
+            match slot {
+                Ok(Some(slot_ty)) => {
+                    selected_input_types.push(slot_ty);
+                    selected_param_sources.push(param.def_id);
+                }
+                Ok(None) => {}
+                Err(radix_types::record_projection::ProjectionError::SparseGradientUnsettled { .. }) => {
+                    return Err(SpannedCodegenError {
+                        message: format!(
+                            "PKG001:record_gradient_sparse_unsettled: record gradient slot for parameter DefId({}) has a sparse leaf, whose gradient shape is unsettled",
+                            param.def_id.0
+                        ),
+                        args: vec![DiagnosticArg::new("issue", "record_gradient_sparse_unsettled")],
+                        span: Some(param.span),
+                    });
+                }
+                Err(_) => {}
             }
         }
         if selected_input_types.is_empty() {
@@ -125,7 +146,7 @@ pub(super) fn backward_primal_metadata(
         });
     }
 
-    primals
+    Ok(primals)
 }
 
 /// Prepare AIR backward companion data *before* HIR→MIR lowering.
@@ -267,11 +288,25 @@ pub fn prepare_air_backward_bundle(
     // clones this table into its lowering-owned extension arena, keeping the
     // interned shapes visible along the whole lowering path.
     analysis.types.unit();
-    for primal in backward_primal_metadata(analysis, &air_program) {
+    for primal in backward_primal_metadata(analysis, &air_program)? {
         analysis.types.tuple(primal.selected_input_types.clone());
     }
 
     Ok(Some(AirBackwardBundle { air_mir, air_program, matmul_transpose_types }))
+}
+
+/// Keep the record-slot refusal identifiable across the driver boundary.
+pub(super) fn call_graph_generation_issue(
+    errors: &[crate::air::reverse_ad_callgraph::CallGraphCycleError],
+) -> &'static str {
+    if errors
+        .iter()
+        .any(|error| error.issue == "air_call_graph_record_gradient_slot_not_yet")
+    {
+        "air_call_graph_record_gradient_slot_not_yet"
+    } else {
+        "air_companion_generation_failed"
+    }
 }
 
 /// Install AIR replacements and backward companions into a lowered MIR carrier.
@@ -314,7 +349,7 @@ pub fn apply_air_backward_bundle<'a>(
     );
 
     // Build maps for bottom-up companion generation from the derived primals.
-    let primals = backward_primal_metadata(analysis, &bundle.air_program);
+    let primals = backward_primal_metadata(analysis, &bundle.air_program)?;
     let backward_def_ids: Vec<crate::hir::DefId> = primals.iter().map(|s| s.primal_def_id).collect();
 
     let companion_names: FxHashMap<crate::hir::DefId, crate::lexer::Symbol> = primals
@@ -343,9 +378,10 @@ pub fn apply_air_backward_bundle<'a>(
     )
     .map_err(|errors| {
         let messages: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
+        let issue = call_graph_generation_issue(&errors);
         SpannedCodegenError {
             message: format!("call-graph companion generation failed: {}", messages.join("; ")),
-            args: vec![DiagnosticArg::new("issue", "air_companion_generation_failed")],
+            args: vec![DiagnosticArg::new("issue", issue)],
             span: None,
         }
     })?;

@@ -939,3 +939,38 @@ fn assert_no_dangling_definition_callees(program: &crate::mir::MirProgram) {
         }
     }
 }
+
+#[test]
+fn record_slot_call_graph_issue_is_preserved_by_the_driver() {
+    use crate::air::reverse_ad_callgraph::CallGraphCycleError;
+    use crate::driver::air_backward::call_graph_generation_issue;
+    use crate::hir::DefId;
+    use crate::lexer::Span;
+
+    let errors = [CallGraphCycleError {
+        functions: vec![(DefId(7), Span::default())],
+        issue: "air_call_graph_record_gradient_slot_not_yet".to_owned(),
+        message: String::new(),
+    }];
+
+    assert_eq!(
+        call_graph_generation_issue(&errors),
+        "air_call_graph_record_gradient_slot_not_yet"
+    );
+}
+
+#[test]
+fn other_call_graph_issues_keep_the_existing_driver_identity() {
+    use crate::air::reverse_ad_callgraph::CallGraphCycleError;
+    use crate::driver::air_backward::call_graph_generation_issue;
+    use crate::hir::DefId;
+    use crate::lexer::Span;
+
+    let errors = [CallGraphCycleError {
+        functions: vec![(DefId(7), Span::default())],
+        issue: "air_call_graph_cycle".to_owned(),
+        message: String::new(),
+    }];
+
+    assert_eq!(call_graph_generation_issue(&errors), "air_companion_generation_failed");
+}

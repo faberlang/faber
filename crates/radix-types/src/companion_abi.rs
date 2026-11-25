@@ -5,13 +5,14 @@
 //!
 //! ```text
 //! companion(all primal parameters, residual: vacuum, upstream: primal return type)
-//!   -> (one gradient slot per tensor parameter, in declaration order)
+//!   -> (one gradient slot per differentiable parameter, in declaration order)
 //! ```
 //!
 //! Inputs are types from one [`TypeTable`]; output retains those handles and the table's
-//! vacuum handle. Parameter types are forwarded unchanged, including non-tensors. Gradient
-//! slots retain the original tensor parameter type, even when tensor recognition peels an
-//! alias or access marker. Consumers construct the result tuple, including zero/one arity,
+//! vacuum handle. Parameter types are forwarded unchanged, including non-tensors. A tensor
+//! parameter's slot retains its own type, even when tensor recognition peels an alias or access
+//! marker; a record parameter's slot is the record [`RecordLeafSchema::gradient_type`] builds for
+//! its selection. Consumers construct the result tuple, including zero/one arity,
 //! and choose parameter modes; this module does not construct a function or prove that its
 //! body can be differentiated. Invalid handles can panic; no diagnostics or I/O occur here.
 //! See `radix-semantic`'s companion-signature pass for signature assembly.
@@ -44,27 +45,36 @@ pub struct BackwardCompanionAbi {
 impl BackwardCompanionAbi {
     /// Describe a companion from declaration-ordered primal parameters and return type.
     ///
-    /// Copies `params`, selects slots with [`differentiates`], and uses the table's vacuum
-    /// primitive for the residual. `ret` is forwarded as upstream without inspecting it.
-    /// No types are interned and the input table is unchanged.
+    /// Copies `params`, plans one slot per parameter with [`gradient_slot`], and uses the
+    /// table's vacuum primitive for the residual. `ret` is forwarded as upstream without
+    /// inspecting it. A record parameter's slot is its planned `gradient_type`, interned into
+    /// `types` when absent.
+    ///
+    /// # Errors
+    /// Returns the [`gradient_slot`] refusal for a record whose shape cannot be planned.
     ///
     /// # Panics
     /// Panics if a parameter or a traversed alias/access payload is outside `types`.
     /// Alias chains used for tensor recognition must terminate.
-    #[must_use]
-    pub fn describe(params: &[TypeId], ret: TypeId, types: &TypeTable) -> Self {
-        let gradient_slots = params
-            .iter()
-            .copied()
-            .filter(|ty| differentiates(*ty, types))
-            .collect();
+    pub fn describe(
+        params: &[TypeId],
+        ret: TypeId,
+        types: &mut TypeTable,
+        interner: &Interner,
+    ) -> Result<Self, ProjectionError> {
+        let mut gradient_slots = Vec::with_capacity(params.len());
+        for &param in params {
+            if let Some(slot) = gradient_slot_type(param, types, interner)? {
+                gradient_slots.push(slot);
+            }
+        }
         let (residual, upstream) = Self::residual_and_upstream(ret, types);
-        Self {
+        Ok(Self {
             primal_params: params.to_vec(),
             gradient_slots,
             residual,
             upstream,
-        }
+        })
     }
 
     /// The companion's residual bundle type (the vacuum primitive) and
@@ -163,6 +173,61 @@ pub fn gradient_slot_with_selection(
     interner: &Interner,
 ) -> Result<Option<GradientSlot>, ProjectionError> {
     plan_gradient_slot(ty, Some(paths), types, interner)
+}
+
+/// The slot type one primal parameter contributes, planning the default selection.
+///
+/// `Ok(None)` for a parameter with no slot, `Ok(Some(ty))` for a tensor parameter and for a
+/// record parameter's planned `gradient_type`.
+///
+/// # Errors
+/// Returns the [`gradient_slot`] refusal, including `record_gradient_sparse_unsettled`.
+///
+/// # Panics
+/// Panics for a handle outside `types`; alias chains must terminate.
+pub fn gradient_slot_type(
+    ty: TypeId,
+    types: &mut TypeTable,
+    interner: &Interner,
+) -> Result<Option<TypeId>, ProjectionError> {
+    Ok(gradient_slot(ty, types, interner)?.map(|slot| match slot {
+        GradientSlot::Tensor(ty) => ty,
+        GradientSlot::Record { gradient, .. } => gradient,
+    }))
+}
+
+/// [`gradient_slot_type`] without interning the planned record gradient.
+///
+/// For phases that hold an immutable type table, after the signature planner interned the
+/// record gradient: a record slot reports its existing `gradient_type`, and `Ok(None)` means
+/// either no slot or a record gradient the planner has not interned.
+///
+/// # Errors
+/// Returns the planning refusal, including `record_gradient_sparse_unsettled`.
+///
+/// # Panics
+/// Panics for a handle outside `types`; alias chains must terminate.
+pub fn gradient_slot_type_existing(
+    ty: TypeId,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Result<Option<TypeId>, ProjectionError> {
+    let (_, payload) = types.peel_access_marker(ty);
+    if matches!(types.get(payload), Type::Tensor(_, _)) {
+        return Ok(Some(ty));
+    }
+    if !matches!(types.get(payload), Type::Record(_)) {
+        return Ok(None);
+    }
+    refuse_sparse_leaf(payload, types, interner)?;
+    let schema = RecordLeafSchema::extract(DefId::INVALID, payload, types, interner)?;
+    let selected = match schema.select(&[Vec::new()], types) {
+        Ok(all) => all,
+        // A record with no floating leaf selects nothing at all.
+        Err(ProjectionError::NonDifferentiable { .. }) => schema.select(&[], types)?,
+        Err(other) => return Err(other),
+    };
+    selected.find_gradient_type(types)
 }
 
 /// Classify a record slot from the explicit projection that selected its leaves.
