@@ -285,6 +285,38 @@ fn list_sum_wide_preserves_unsigned_payloads_above_i64() {
 }
 
 #[test]
+fn list_with_capacity_honors_the_hint_and_survives_bad_counts() {
+    let arena = Arena::new();
+    let arena = std::ptr::from_ref(&arena);
+
+    let empty = __faber_clif_v1_list_with_capacity(arena, 0);
+    assert_eq!(unsafe { list_ref(empty) }.items.capacity(), 0);
+    unsafe { __faber_clif_v1_list_push(arena, empty, TAG_INT, 1) };
+    assert_eq!(unsafe { __faber_clif_v1_list_len(arena, empty) }, 1);
+
+    let hinted = __faber_clif_v1_list_with_capacity(arena, 64);
+    assert_eq!(unsafe { list_ref(hinted) }.items.capacity(), 64);
+    assert_eq!(unsafe { __faber_clif_v1_list_len(arena, hinted) }, 0);
+    for value in 0..64_i64 {
+        unsafe { __faber_clif_v1_list_push(arena, hinted, TAG_INT, value) };
+    }
+    assert_eq!(unsafe { __faber_clif_v1_list_len(arena, hinted) }, 64);
+    assert_eq!(unsafe { __faber_clif_v1_list_get(arena, hinted, 63) }, 63);
+
+    // A negative or absurd count clamps instead of failing: capacity is only a hint.
+    let negative = __faber_clif_v1_list_with_capacity(arena, -3);
+    assert_eq!(unsafe { list_ref(negative) }.items.capacity(), 0);
+    let absurd = __faber_clif_v1_list_with_capacity(arena, i64::MAX);
+    let capacity = unsafe { list_ref(absurd) }.items.capacity();
+    assert!(
+        capacity > 0 && capacity <= LIST_CAPACITY_HINT_MAX,
+        "clamped hint, got {capacity}"
+    );
+    unsafe { __faber_clif_v1_list_push(arena, absurd, TAG_INT, 7) };
+    assert_eq!(unsafe { __faber_clif_v1_list_len(arena, absurd) }, 1);
+}
+
+#[test]
 fn anonymous_record_display_tracks_first_write_order() {
     let arena = crate::test_arena_ptr();
     let empty_name = text_new(arena, b"");

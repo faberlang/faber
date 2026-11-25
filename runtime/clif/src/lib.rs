@@ -1480,6 +1480,27 @@ pub extern "C" fn __faber_clif_v1_list_new(arena: *const Arena) -> *mut List {
     list_new_from(arena, &[])
 }
 
+/// Largest capacity a [`__faber_clif_v1_list_with_capacity`] hint reserves.
+/// A list can exceed it: the hint clamps, pushes still grow on demand.
+const LIST_CAPACITY_HINT_MAX: usize = 1 << 20;
+
+/// New empty list with room hinted for `capacity` elements.
+///
+/// The hint is advisory: a negative count reserves nothing and a count above
+/// [`LIST_CAPACITY_HINT_MAX`] clamps to it, so a bad hint never fails a run
+/// that [`__faber_clif_v1_list_new`] would survive.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_list_with_capacity(
+    arena: *const Arena,
+    capacity: i64,
+) -> *mut List {
+    let capacity = usize::try_from(capacity)
+        .unwrap_or(0)
+        .min(LIST_CAPACITY_HINT_MAX);
+    let items = ArenaBuf::with_capacity(arena, capacity);
+    arena.put(List { items })
+}
+
 /// Append one element.
 ///
 /// # Safety

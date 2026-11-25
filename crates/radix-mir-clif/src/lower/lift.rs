@@ -205,8 +205,8 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("list lift without a list operand"));
         };
         let result = self
-            .call_runtime(&abi::LIST_NEW, &[])?
-            .ok_or_else(|| Decline::new("list new result"))?;
+            .call_runtime(&abi::LIST_WITH_CAPACITY, &[length])?
+            .ok_or_else(|| Decline::new("list with-capacity result"))?;
         // The index is the only loop-carried block argument; the result handle is stable and
         // input handles are read-only. A zero live length branches straight to the exit.
         let header = self.builder.create_block();

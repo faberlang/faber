@@ -507,6 +507,13 @@ pub const LIST_NEW: RuntimeSymbol = RuntimeSymbol {
     params: &[],
     ret: Some(Ptr),
 };
+/// New empty list with a capacity hint: (element count). The hint is advisory;
+/// the runtime clamps a negative or absurd count instead of failing the run.
+pub const LIST_WITH_CAPACITY: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_with_capacity",
+    params: &[I64],
+    ret: Some(Ptr),
+};
 /// Append one element: (list, tag, bits).
 pub const LIST_PUSH: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_push",
@@ -2951,6 +2958,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PRINT_F64,
     PRINT_BOOL,
     LIST_NEW,
+    LIST_WITH_CAPACITY,
     LIST_PUSH,
     LIST_EXTEND,
     LIST_LEN,
