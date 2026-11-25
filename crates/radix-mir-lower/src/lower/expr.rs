@@ -169,6 +169,9 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::IteraRange { ranges, bindings, body, mutable } => {
                 self.visit_itera_range_expr(ranges, bindings, *mutable, body, expr)
             }
+            HirExpressionKind::IteraCampi { source, name_binding, value_binding, steps, .. } => {
+                self.visit_itera_campi_expr(source, *name_binding, *value_binding, steps, expr)
+            }
             HirExpressionKind::Reduction { op, source, coordinates, group, filum, binding, body, identity, .. } => self
                 .visit_reduction_expr(
                     *op,
@@ -559,6 +562,19 @@ pub trait HirExpressionLoweringVisitor {
         coordinates: &[(DefId, Symbol)],
         bindings: &[(DefId, Symbol)],
         body: &HirBlock,
+        expr: &HirExpression,
+    ) -> Option<MirOperand>;
+
+    /// Lower a concrete field walk whose bodies typecheck already unrolled.
+    ///
+    /// `steps` carry one checked body clone per immediate instance field in the
+    /// producer's order; the subject is evaluated once.
+    fn visit_itera_campi_expr(
+        &mut self,
+        source: &HirExpression,
+        name_binding: DefId,
+        value_binding: DefId,
+        steps: &[radix_hir::HirFieldStep],
         expr: &HirExpression,
     ) -> Option<MirOperand>;
 
@@ -1110,6 +1126,17 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         self.lower_itera_range_expr(ranges, bindings, mutable, body, expr)
+    }
+
+    fn visit_itera_campi_expr(
+        &mut self,
+        source: &HirExpression,
+        name_binding: DefId,
+        value_binding: DefId,
+        steps: &[radix_hir::HirFieldStep],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        self.lower_itera_campi_expr(source, name_binding, value_binding, steps, expr)
     }
 
     fn visit_handled_expr(&mut self, body: &HirBlock, catch: &HirCape, expr: &HirExpression) -> Option<MirOperand> {

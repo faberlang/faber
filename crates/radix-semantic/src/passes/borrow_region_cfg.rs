@@ -726,6 +726,21 @@ impl Builder {
                 fragment.normal = vec![node];
                 Ok(fragment)
             }
+            // A concrete field walk runs one checked step body per field after the
+            // subject is evaluated. Each step is its own component; the walk never
+            // contributes its authored body, which is re-emission data only.
+            HirExpressionKind::IteraCampi { source, steps, .. } => {
+                let operands = [Some(&**source)];
+                let mut fragment = self.build_operand_chain(&operands)?;
+                for step in steps {
+                    self.add_block_component(&step.body)?;
+                }
+                let node = self.leaf_node(expression);
+                self.connect_normals(&fragment, node, CfgEdgeKind::Next);
+                fragment.entry.get_or_insert(node);
+                fragment.normal = vec![node];
+                Ok(fragment)
+            }
             // The fallback treats the expression itself as one value-evaluation site;
             // control flow recognized in its value children is built separately below.
             // Inner uses without their own nodes key to the ambient location. A closure or
@@ -1399,6 +1414,7 @@ fn is_control_expression(expression: &HirExpression) -> bool {
             | HirExpressionKind::Loop(_)
             | HirExpressionKind::Itera { .. }
             | HirExpressionKind::IteraLockstep { .. }
+            | HirExpressionKind::IteraCampi { .. }
             | HirExpressionKind::IteraRange { .. }
             | HirExpressionKind::Discerne { .. }
             | HirExpressionKind::Handled { .. }

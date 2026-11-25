@@ -42,10 +42,12 @@
 # them, translated packs budget the absent translation.
 # 2026-11-25: +2 each for PARSE022.issues.itera_binder_type_before_name
 # (message + help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-25: +8 each for the four SEM010 field-walk refusal rows (message + help
+# each); en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 831
-hi = 832
-"th-TH" = 832
-vi = 833
-"zh-Hans" = 838
-"zh-Hant" = 840
+ar = 839
+hi = 840
+"th-TH" = 840
+vi = 841
+"zh-Hans" = 846
+"zh-Hant" = 848

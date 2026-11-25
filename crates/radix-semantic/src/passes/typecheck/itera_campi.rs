@@ -1,0 +1,352 @@
+//! Typecheck a concrete field walk: `itera ex <subject> apud [name] sit value`.
+//!
+//! `check_itera_expr` sends a walk here when the mode is `ex`, the head carries
+//! at least one `apud` name, and the source peels to a structural record or a
+//! nominal `genus`. The walk is unrolled at typecheck: one checked body clone
+//! per immediate instance field, each with `name` bound as text and `value`
+//! bound to that field's own concrete type. Static (`fixum`) class fields are
+//! excluded, and no union or erased carrier is introduced.
+//!
+//! Field order is decided here for determinism only; a program may not depend
+//! on it. Class fields follow the declaration's source order; record fields are
+//! sorted by spelling.
+//!
+//! Each step body clone has every definition bound inside it remapped to a
+//! fresh identity, so the steps are independently typed and lowered. The
+//! authored body stays in the HIR node untyped for re-emission.
+
+#[allow(clippy::wildcard_imports)]
+// parent module provides shared imports for typechecking
+use super::member_privacy::MemberAccess;
+use super::*;
+use radix_hir::HirFieldStep;
+use radix_hir::visit::{HirVisitor, HirVisitorMut};
+use radix_hir::visit::{
+    walk_block, walk_expr_mut, walk_local_mut, walk_pattern_mut, walk_stmt_mut,
+};
+
+const ISSUE_ITERA_CAMPI_BINDER_REQUIRES_LET: &str = "itera_campi_binder_requires_let";
+const ISSUE_ITERA_CAMPI_REQUIRES_SINGLE_APUD: &str = "itera_campi_requires_single_apud";
+const ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED: &str = "itera_campi_lockstep_unsupported";
+pub(super) const ISSUE_ITERA_CAMPI_REQUIRES_RECORD_OR_GENUS: &str =
+    "itera_campi_requires_record_or_genus";
+
+/// Checked field-walk pieces handed back to expression dispatch.
+///
+/// Expression dispatch owns the authored body's move into the new node; this
+/// carries only the binders and the checked step clones.
+pub(super) struct FieldWalk {
+    /// `apud` binder receiving each field's spelling as text.
+    pub(super) name_binding: DefId,
+    /// Element binder receiving each field's value at its own type.
+    pub(super) value_binding: DefId,
+    /// One checked clone per immediate instance field.
+    pub(super) steps: Vec<HirFieldStep>,
+}
+
+/// Refuse a lockstep/comma walk whose source is a record or class.
+///
+/// The caller has already checked the source. A field walk is a single-subject
+/// `apud` form, so a joined or comma-separated head is refused by name rather
+/// than reported as a missing list carrier. Returns whether it refused.
+pub(super) fn refuse_joined_field_walk(
+    checker: &mut TypeChecker<'_>,
+    dispatch_ty: TypeId,
+    span: Span,
+) -> bool {
+    let peeled = checker
+        .types
+        .peel_access_marker(checker.resolve_inferred_type(dispatch_ty))
+        .1;
+    if !matches!(checker.types.get(peeled), Type::Record(_) | Type::Struct(_)) {
+        return false;
+    }
+    checker.error_issue(
+        SemanticErrorKind::TypeMismatch,
+        ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED,
+        span,
+    );
+    true
+}
+
+/// Unroll a field walk over `dispatch_ty` into one checked body clone per field.
+///
+/// `source` is already checked; `body` is the authored body and is never
+/// checked here. The two binders are installed in a temporary scope around each
+/// step, and every definition inside the clone is remapped first. Returns the
+/// binders and steps for expression dispatch, or `None` after a named refusal.
+pub(super) fn check_field_walk(
+    checker: &mut TypeChecker<'_>,
+    dispatch_ty: TypeId,
+    coordinate_bindings: &[(DefId, Symbol)],
+    binding: DefId,
+    mutable: bool,
+    source: &HirExpression,
+    body: &HirBlock,
+    span: Span,
+) -> Option<FieldWalk> {
+    // The two-or-more `apud` names are the shape that would need one position
+    // per name; a field walk names the field with exactly one.
+    if coordinate_bindings.len() != 1 {
+        checker.error_issue(
+            SemanticErrorKind::TypeMismatch,
+            ISSUE_ITERA_CAMPI_REQUIRES_SINGLE_APUD,
+            span,
+        );
+        return None;
+    }
+    // A field value is a read of an immutable member, so a writable element
+    // binder has nothing to write.
+    if mutable {
+        checker.error_issue(
+            SemanticErrorKind::TypeMismatch,
+            ISSUE_ITERA_CAMPI_BINDER_REQUIRES_LET,
+            span,
+        );
+        return None;
+    }
+    let fields = match field_slots(checker, dispatch_ty, source.span) {
+        Some(fields) => fields,
+        None => {
+            checker.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_ITERA_CAMPI_REQUIRES_RECORD_OR_GENUS,
+                source.span,
+            );
+            return None;
+        }
+    };
+    let text = checker.text_type();
+    let mut steps = Vec::with_capacity(fields.len());
+    for (name, ty) in fields {
+        let mut step_body = body.clone();
+        freshen_defs(
+            &mut checker.next_synthetic_def,
+            &mut checker.next_hir_id,
+            &mut step_body,
+        );
+        checker.push_scope();
+        checker.insert_binding_with_scalar(coordinate_bindings[0].0, text, false, false);
+        checker.insert_binding_with_scalar(binding, ty, false, false);
+        checker.check_loop_block_over(std::iter::empty(), &mut step_body);
+        checker.release_range_binders([coordinate_bindings[0].0, binding]);
+        checker.pop_scope();
+        steps.push(HirFieldStep {
+            name,
+            body: Box::new(step_body),
+        });
+    }
+    Some(FieldWalk {
+        name_binding: coordinate_bindings[0].0,
+        value_binding: binding,
+        steps,
+    })
+}
+
+/// Immediate instance fields of a record or genus, in the producer's order.
+///
+/// Class fields come from the declaration in source order with static fields
+/// skipped; record fields are sorted by spelling. Both orders exist for
+/// determinism only and are not promised to a program.
+fn field_slots(
+    checker: &mut TypeChecker<'_>,
+    dispatch_ty: TypeId,
+    span: Span,
+) -> Option<Vec<(Symbol, TypeId)>> {
+    match checker.types.get(dispatch_ty).clone() {
+        // WHY: a record's field map has no order; sorting by spelling makes the
+        // unrolled steps reproducible. No field order is promised to a program.
+        Type::Record(fields) => {
+            let mut slots: Vec<(Symbol, TypeId)> = fields.into_iter().collect();
+            slots.sort_by(|left, right| {
+                checker
+                    .spelling_of(left.0)
+                    .cmp(&checker.spelling_of(right.0))
+            });
+            Some(slots)
+        }
+        // WHY: declaration order is the stable order here; no field order is
+        // promised to a program, so a walk may not depend on it.
+        Type::Struct(def_id) => {
+            let order = checker.struct_field_order.get(&def_id)?.clone();
+            let mut slots = Vec::with_capacity(order.len());
+            for name in order {
+                let ty = checker.structs.get(&def_id)?.fields.get(&name)?.ty;
+                // The field read is an ordinary member read: a private field
+                // outside its genus is denied exactly as `x.name` would be.
+                checker.check_field_visibility(dispatch_ty, name, MemberAccess::Read, span);
+                slots.push((name, ty));
+            }
+            Some(slots)
+        }
+        _ => None,
+    }
+}
+
+impl TypeChecker<'_> {
+    /// Resolve one interned spelling for deterministic ordering.
+    fn spelling_of(&self, name: Symbol) -> &str {
+        self.interner.map_or("", |interner| interner.resolve(name))
+    }
+}
+
+/// Give every definition bound inside `block` a fresh identity from `next`.
+///
+/// The collector observes the same definition events as the immutable walker,
+/// so every binder a path inside the clone can read is remapped with it.
+fn freshen_defs(next_def: &mut u32, next_hir: &mut u32, block: &mut HirBlock) {
+    let mut defined = Vec::new();
+    walk_block(&mut DefCollector(&mut defined), block);
+    let mut map: FxHashMap<DefId, DefId> = FxHashMap::default();
+    for def_id in defined {
+        if map.contains_key(&def_id) {
+            continue;
+        }
+        map.insert(def_id, DefId(*next_def));
+        *next_def += 1;
+    }
+    let mut rewriter = DefRewriter {
+        map: &map,
+        next_hir,
+    };
+    rewriter.visit_block_mut(block);
+}
+
+/// Collect every definition identity bound inside a block.
+struct DefCollector<'a>(&'a mut Vec<DefId>);
+
+impl HirVisitor for DefCollector<'_> {
+    fn visit_def(&mut self, def_id: DefId, _name: Symbol) {
+        self.0.push(def_id);
+    }
+}
+
+/// Rewrite definition sites and the paths that read them.
+struct DefRewriter<'a> {
+    map: &'a FxHashMap<DefId, DefId>,
+    next_hir: &'a mut u32,
+}
+
+impl DefRewriter<'_> {
+    fn next_id(&mut self) -> HirId {
+        let id = HirId(*self.next_hir);
+        *self.next_hir += 1;
+        id
+    }
+
+    fn def(&self, def_id: &mut DefId) {
+        if let Some(mapped) = self.map.get(def_id) {
+            *def_id = *mapped;
+        }
+    }
+
+    fn defs(&self, defs: &mut [(DefId, Symbol)]) {
+        for (def_id, _) in defs {
+            self.def(def_id);
+        }
+    }
+}
+
+impl HirVisitorMut for DefRewriter<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        expr.id = self.next_id();
+        match &mut expr.kind {
+            HirExpressionKind::Path(def_id) => self.def(def_id),
+            HirExpressionKind::Itera {
+                coordinates,
+                binding,
+                filum,
+                ..
+            } => {
+                self.defs(coordinates);
+                if let Some((def_id, _)) = filum {
+                    self.def(def_id);
+                }
+                self.def(binding);
+            }
+            HirExpressionKind::IteraLockstep {
+                coordinates,
+                bindings,
+                ..
+            } => {
+                self.defs(coordinates);
+                self.defs(bindings);
+            }
+            HirExpressionKind::IteraRange { bindings, .. } => self.defs(bindings),
+            HirExpressionKind::IteraCampi {
+                name_binding,
+                value_binding,
+                ..
+            } => {
+                self.def(name_binding);
+                self.def(value_binding);
+            }
+            HirExpressionKind::Reduction {
+                coordinates,
+                filum,
+                binding,
+                ..
+            } => {
+                self.defs(coordinates);
+                if let Some((def_id, _)) = filum {
+                    self.def(def_id);
+                }
+                if let Some((def_id, _)) = binding {
+                    self.def(def_id);
+                }
+            }
+            HirExpressionKind::Scan {
+                coordinates,
+                filum,
+                binding,
+                ..
+            } => {
+                self.defs(coordinates);
+                self.def(&mut filum.0);
+                self.def(&mut binding.0);
+            }
+            HirExpressionKind::Sort { binding, .. } => {
+                if let Some((def_id, _)) = binding {
+                    self.def(def_id);
+                }
+            }
+            _ => {}
+        }
+        walk_expr_mut(self, expr);
+    }
+
+    fn visit_stmt_mut(&mut self, stmt: &mut HirStatement) {
+        stmt.id = self.next_id();
+        walk_stmt_mut(self, stmt);
+    }
+
+    fn visit_local_mut(&mut self, local: &mut HirLocal) {
+        self.def(&mut local.def_id);
+        walk_local_mut(self, local);
+    }
+
+    fn visit_param_mut(&mut self, param: &mut HirParam) {
+        self.def(&mut param.def_id);
+        if let Some(default) = &mut param.default {
+            self.visit_expr_mut(default);
+        }
+    }
+
+    fn visit_cape_mut(&mut self, cape: &mut HirCape) {
+        self.def(&mut cape.binding_def_id);
+        self.visit_block_mut(&mut cape.body);
+    }
+
+    fn visit_pattern_mut(&mut self, pattern: &mut HirPattern) {
+        match pattern {
+            HirPattern::TypeTest { binding, .. } => {
+                if let Some((def_id, _)) = binding {
+                    self.def(def_id);
+                }
+            }
+            HirPattern::Binding(def_id, _) | HirPattern::Alias(def_id, _, _) => self.def(def_id),
+            _ => {}
+        }
+        walk_pattern_mut(self, pattern);
+    }
+}

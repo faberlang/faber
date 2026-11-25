@@ -222,6 +222,8 @@ pub mod intervallum;
 pub mod intrinsics;
 /// Declaration bodies and their return, error, device, and generic contexts.
 pub mod item;
+/// Concrete field walk (`itera ex` over a record or genus) unrolling.
+pub mod itera_campi;
 /// Element types and access posture for collection iteration.
 pub mod itera_element;
 /// Validation of the compiler-owned JSON struct contract.
@@ -515,6 +517,11 @@ pub(crate) struct TypeChecker<'a> {
     /// Number of per-instance fields on each struct. Static `generis` fields
     /// do not occupy the runtime policy value selected by `tensor.limes`.
     pub instance_field_counts: FxHashMap<DefId, usize>,
+
+    /// Per-instance field names of each struct in declaration source order,
+    /// with static (`fixum`) fields excluded. A concrete field walk unrolls in
+    /// this order for determinism only; no field order is promised.
+    pub struct_field_order: FxHashMap<DefId, Vec<Symbol>>,
 
     /// Constant declaration types available to path lookup.
     pub consts: FxHashMap<DefId, TypeId>,
@@ -1153,6 +1160,7 @@ impl<'a> TypeChecker<'a> {
             method_defs: FxHashMap::default(),
             instance_method_defs: FxHashSet::default(),
             instance_field_counts: FxHashMap::default(),
+            struct_field_order: FxHashMap::default(),
             consts: FxHashMap::default(),
             structs: FxHashMap::default(),
             json_structs: FxHashSet::default(),
@@ -1307,6 +1315,16 @@ impl<'a> TypeChecker<'a> {
             if !type_params.is_empty() {
                 self.type_params_by_def.insert(def_id, type_params);
             }
+            // A concrete field walk over an imported genus unrolls in the
+            // interface's declaration order, skipping static constants.
+            self.struct_field_order.insert(
+                def_id,
+                fields
+                    .iter()
+                    .filter(|field| field.modifier != Some(radix_syntax::FieldModifier::Const))
+                    .map(|field| field.name)
+                    .collect(),
+            );
             let fields = fields
                 .into_iter()
                 .map(|field| {
@@ -1765,6 +1783,9 @@ mod infer_test;
 #[cfg(test)]
 #[path = "itera_apud_test.rs"]
 mod itera_apud_test;
+#[cfg(test)]
+#[path = "itera_campi_test.rs"]
+mod itera_campi_test;
 
 #[cfg(test)]
 #[path = "hashable_key_test.rs"]

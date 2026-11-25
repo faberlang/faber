@@ -1898,7 +1898,7 @@ impl HirVisitor for BodyProof<'_> {
                 self.bounds(ranges.iter());
                 self.visit_block(body);
             }
-            HirExpressionKind::IteraLockstep { .. } => {
+            HirExpressionKind::IteraLockstep { .. } | HirExpressionKind::IteraCampi { .. } => {
                 self.decline(expr.span, "unproved_loop_form");
             }
             HirExpressionKind::Clausura(..)

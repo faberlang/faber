@@ -126,6 +126,7 @@ impl HirVisitor for Ends {
             // in one of them leaves only that loop.
             HirExpressionKind::Itera { .. }
             | HirExpressionKind::IteraLockstep { .. }
+            | HirExpressionKind::IteraCampi { .. }
             | HirExpressionKind::IteraRange { .. }
             | HirExpressionKind::Loop(_)
             | HirExpressionKind::Dum(..) => {

@@ -2479,20 +2479,16 @@ pub(crate) fn validate_referential_integrity(
                 }
                 validate_block(body, checks)?;
             }
-            HirExpressionKind::IteraCampi {
-                source,
-                name_binding,
-                value_binding,
-                authored_body,
-                steps,
-            } => {
-                checks.check_def(*name_binding)?;
-                checks.check_def(*value_binding)?;
-                validate_expr(source, checks)?;
-                validate_block(authored_body, checks)?;
-                for step in steps {
-                    validate_block(&step.body, checks)?;
-                }
+            // A concrete field walk is unrolled at typecheck into step bodies;
+            // it has no artifact-carried form, so refuse it by name rather than
+            // accept one step list as the analyzed program.
+            HirExpressionKind::IteraCampi { .. } => {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "hir",
+                    detail: "concrete field walk (`itera` over a record or class subject) \
+                             is not carried in an analyzed-HIR artifact"
+                        .to_owned(),
+                });
             }
             // Product binders are declared by this expression rather than local
             // statements, but their names still belong to the same interner.

@@ -656,6 +656,25 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 }
                 self.visit_block(body);
             }
+            HirExpressionKind::IteraCampi {
+                source,
+                name_binding,
+                value_binding,
+                steps,
+                ..
+            } => {
+                self.visit_expr(source);
+                // Both binders are written by the walk head; a field walk never
+                // carries a writable value binder.
+                for binding in [*name_binding, *value_binding] {
+                    self.track_binding(binding);
+                    self.write_once.insert(binding);
+                    self.mark_assigned(binding);
+                }
+                for step in steps {
+                    self.visit_block(&step.body);
+                }
+            }
             HirExpressionKind::IteraRange {
                 ranges,
                 bindings,

@@ -2697,8 +2697,24 @@ message = "{apud} coordinates require {ex} iteration"
 help = "make the expression type match the expected type"
 
 [diagnostics.SEM010.issues.itera_apud_requires_indexed_iterable]
-message = "{apud} iterabile indicatum requirit: {lista}, {tabula}, tensor, aut matrix"
-help = "hunc fontem sine {apud} itera; valores eius indicem nominandum non habent"
+message = "{apud} iterabile indicatum requirit: {lista}, {tabula}, tensor, matrix, {ratio}, aut instantia {genus}"
+help = "hunc fontem sine {apud} itera; valores eius indicem nominandum non habent. {ratio} aut instantia {genus} uno nomine {apud} et sine indice perambulatur"
+
+[diagnostics.SEM010.issues.itera_campi_binder_requires_let]
+message = "ambulatio campi valorem campi immutabilem alligat"
+help = "`{sit}` ante nomen valoris scribe; campus perambulatus lectio est, ergo `{varia}` nihil habet quod scribat"
+
+[diagnostics.SEM010.issues.itera_campi_requires_single_apud]
+message = "ambulatio campi unum nomen {apud} exacte requirit"
+help = "campus perambulatus uno nomine {apud} nominatur; capita virgulis iuncta aut lockstep ambulationes campi non sunt"
+
+[diagnostics.SEM010.issues.itera_campi_lockstep_unsupported]
+message = "ambulatio lockstep aut virgulis iuncta fontem {ratio} aut {genus} capere non potest"
+help = "{ratio} aut {genus} uno fonte et uno nomine {apud} perambula"
+
+[diagnostics.SEM010.issues.itera_campi_requires_record_or_genus]
+message = "{apud} super hoc fonte {ratio} aut instantiam {genus} requirit"
+help = "campos {ratio} aut instantiae {genus} perambula cum {itera} {ex} fonte {apud} [nomen]"
 
 [diagnostics.SEM010.issues.tabula_key_not_hashable]
 message = "clavis {tabula} digeri non potest"

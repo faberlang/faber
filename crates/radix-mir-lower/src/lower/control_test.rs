@@ -1412,3 +1412,45 @@ fn host_kernel_bodyless_matrix_sum_uses_sequential_fold() {
     assert!(lowered.is_some(), "matrix sum should lower through the sequential fold");
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
 }
+
+/// A field walk over a record with no instance fields unrolls to zero steps.
+/// The entry block must still reach the shared exit instead of being abandoned
+/// open when the frontier switches to it.
+#[test]
+fn empty_field_walk_terminates_its_entry_into_the_exit() {
+    let mut types = TypeTable::new();
+    let empty = types.record(Vec::new());
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let source_def = DefId(401);
+    let name_binding = DefId(402);
+    let value_binding = DefId(403);
+    let source = HirExpression {
+        id: HirId(401),
+        kind: HirExpressionKind::Path(source_def),
+        ty: Some(empty),
+        span: Span::default(),
+    };
+    let result =
+        HirExpression { id: HirId(402), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    builder.add_test_binding(source_def, MirType::semantic(empty), false);
+
+    let lowered = builder.lower_itera_campi_expr(&source, name_binding, value_binding, &[], &result);
+
+    assert!(lowered.is_some(), "an empty field walk lowers to the shared exit");
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    let terminator = builder.blocks[entry.0 as usize]
+        .terminator
+        .as_ref()
+        .expect("the stepping entry block is terminated even with no steps");
+    let MirTerminatorKind::Goto(target) = &terminator.kind else {
+        panic!("an empty walk jumps to the exit: {:?}", terminator.kind);
+    };
+    assert_eq!(
+        Some(*target),
+        builder.current,
+        "the empty walk jumps to the open exit block the continuation uses"
+    );
+}

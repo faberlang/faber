@@ -957,6 +957,9 @@ impl TypeChecker<'_> {
             return settled;
         }
         let mut rewrite_copy_into_to_sink = false;
+        // A concrete field walk is unrolled at typecheck; the checked pieces
+        // replace the authored `Itera` node after dispatch releases the borrow.
+        let mut field_walk: Option<super::itera_campi::FieldWalk> = None;
         let ty = match &mut expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path(*def_id, expr.span),
             // A math atom is an exact real: a decimal slot rounds its digits
@@ -1127,6 +1130,7 @@ impl TypeChecker<'_> {
                 binding_ty,
                 iter,
                 block,
+                &mut field_walk,
             ),
             HirExpressionKind::IteraLockstep {
                 sources,
@@ -1522,6 +1526,18 @@ impl TypeChecker<'_> {
             }
         };
 
+        if let Some(field_walk) = field_walk {
+            expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Vacua) {
+                HirExpressionKind::Itera { iter, body, .. } => HirExpressionKind::IteraCampi {
+                    source: iter,
+                    name_binding: field_walk.name_binding,
+                    value_binding: field_walk.value_binding,
+                    authored_body: Box::new(body),
+                    steps: field_walk.steps,
+                },
+                other => other,
+            };
+        }
         if rewrite_copy_into_to_sink {
             expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Error) {
                 HirExpressionKind::CopyInto { target, value } => HirExpressionKind::SinkInto {
@@ -1700,6 +1716,7 @@ impl TypeChecker<'_> {
         binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
         block: &mut HirBlock,
+        field_walk: &mut Option<super::itera_campi::FieldWalk>,
     ) -> TypeId {
         // An `ordo` name in `itera ex` source position names the enum's own
         // member series, which the ordinary expression checker rejects as a
@@ -1733,6 +1750,29 @@ impl TypeChecker<'_> {
                 .1
         };
         let has_coordinates = !coordinate_bindings.is_empty();
+
+        // A single `apud` name over a record or genus walks that value's
+        // immediate instance fields. Typecheck unrolls the walk into one checked
+        // step per field, so no per-field union or erased carrier is introduced.
+        if matches!(mode, radix_hir::HirIteraMode::Ex)
+            && has_coordinates
+            && matches!(
+                self.types.get(dispatch_ty),
+                Type::Record(_) | Type::Struct(_)
+            )
+        {
+            *field_walk = super::itera_campi::check_field_walk(
+                self,
+                dispatch_ty,
+                coordinate_bindings,
+                binding,
+                mutable,
+                iter,
+                block,
+                iter.span,
+            );
+            return self.vacuum_type();
+        }
 
         // Mode checking is independent of source/arity checking so a bad
         // coordinate clause does not prevent binding and checking the body.

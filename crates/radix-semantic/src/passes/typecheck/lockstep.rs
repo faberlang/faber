@@ -117,6 +117,14 @@ pub(super) fn check_lockstep_expr(
                 );
                 (checker.error_type, tensor_static_length(checker, shape))
             }
+            // A record or genus subject is walked with one `apud` name, never
+            // joined; refuse the comma/`et` head by name instead of asking for
+            // a list carrier the source never claimed to be.
+            Type::Record(_) | Type::Struct(_) => {
+                all_length_sources = false;
+                super::itera_campi::refuse_joined_field_walk(checker, dispatch_ty, source.span);
+                (checker.error_type, None)
+            }
             Type::Map(..) | Type::Ledger(..) | Type::Set(_) => {
                 all_length_sources = false;
                 checker.error_issue(

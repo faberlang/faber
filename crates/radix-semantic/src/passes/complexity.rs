@@ -86,6 +86,7 @@ impl HirVisitor for DecisionPointCounter {
             | HirExpressionKind::Dum(..)
             | HirExpressionKind::Itera { .. }
             | HirExpressionKind::IteraLockstep { .. }
+            | HirExpressionKind::IteraCampi { .. }
             | HirExpressionKind::IteraRange { .. }
             | HirExpressionKind::Handled { .. }
             | HirExpressionKind::Trap(_)

@@ -247,6 +247,7 @@ fn perge_sites(statements: &[HirStatement], tail: Option<&HirExpression>) -> Vec
                     | HirExpressionKind::Dum(..)
                     | HirExpressionKind::Itera { .. }
                     | HirExpressionKind::IteraLockstep { .. }
+                    | HirExpressionKind::IteraCampi { .. }
                     | HirExpressionKind::IteraRange { .. }
                     | HirExpressionKind::Reduction { .. }
                     | HirExpressionKind::Scan { .. }

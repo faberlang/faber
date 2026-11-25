@@ -1,6 +1,8 @@
 //! Collection loops: iteration classification, arrays, lockstep iteration, bounded
 //! kernel reductions and splits, enum members, cursor walks, and map and set snapshots.
 
+use handroll::FxHashMap;
+
 use super::{
     ArrayIteraLowering, BreakableContext, CollectionIteraKind, DefId, FunctionBuilder, HirBlock, HirExpression,
     HirExpressionKind, HirExpressionLoweringVisitor, HirIteraMode, HirVisitor, IndexId, LocalBinding,
@@ -995,6 +997,123 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(cond_id), expr.span);
 
         self.switch_to(after_id);
+        Some(MirOperand::Constant(MirConstant::Unit))
+    }
+
+    /// Lower a concrete field walk as one straight-line step per unrolled field.
+    ///
+    /// The subject is evaluated once to a projectable place. Each step binds the
+    /// field's spelling as text and that field's own value type, then runs its
+    /// body; `continue` (perge) goes to the next step and `break` (rumpe) to the
+    /// shared exit. Step order comes from typecheck and is not promised.
+    pub(in crate::lower) fn lower_itera_campi_expr(
+        &mut self,
+        source: &HirExpression,
+        name_binding: DefId,
+        value_binding: DefId,
+        steps: &[radix_hir::HirFieldStep],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let ty = self.expr_ty(expr)?;
+        if !self.is_vacuum(ty) {
+            self.errors
+                .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
+            return None;
+        }
+        let Some(source_ty) = source.ty else {
+            self.errors
+                .push(MirError::missing_type(source.span, "itera field-walk subject"));
+            return None;
+        };
+        let semantic = match self.normalized_type(source_ty) {
+            Type::Ref(_, inner) => *inner,
+            _ => source_ty,
+        };
+        let mut fields: FxHashMap<Symbol, TypeId> = FxHashMap::default();
+        match self.types.get(semantic) {
+            Type::Record(members) => {
+                fields.extend(members.iter().map(|(name, field)| (*name, *field)));
+            }
+            Type::Struct(def_id) => {
+                let def_id = *def_id;
+                if let Some(declared) = self.context.structs.get(&def_id) {
+                    fields.extend(declared.iter().map(|field| (field.name, field.ty)));
+                } else if let Some(declared) = self.context.struct_field_types.get(&def_id) {
+                    fields.extend(
+                        declared
+                            .iter()
+                            .map(|(name, field)| (*name, field.semantic_id())),
+                    );
+                }
+            }
+            _ => {}
+        }
+        if fields.is_empty() && !steps.is_empty() {
+            self.errors.push(MirError::not_yet(
+                source.span,
+                "itera field-walk subject before record or genus MIR lowering",
+            ));
+            return None;
+        }
+        let value = self.lower_expr_value(source)?;
+        let subject = self.materialize_operand_place(value, MirType::semantic(semantic), source.span);
+        let text = MirType::semantic(self.types.primitive(Primitive::Textus));
+
+        let after = self.fresh_block(expr.span);
+        let mut entries: Vec<_> = steps.iter().map(|_| self.fresh_block(expr.span)).collect();
+        // A walk with no instance fields has no step to enter: jump straight to
+        // the shared exit so the entry block is still terminated.
+        let first = entries.first().copied().unwrap_or(after);
+        self.terminate_current(MirTerminatorKind::Goto(first), expr.span);
+        for (index, step) in steps.iter().enumerate() {
+            let entry = entries[index];
+            let next = entries.get(index + 1).copied().unwrap_or(after);
+            let Some(field_ty) = fields.get(&step.name).copied() else {
+                self.errors
+                    .push(MirError::missing_type(step.body.span, "itera field-walk step field type"));
+                return None;
+            };
+            let value_ty = MirType::semantic(field_ty);
+            self.switch_to(entry);
+            let name_local = self.next_local_id();
+            self.locals
+                .push(MirLocalDecl { id: name_local, name: None, ty: text, mutable: false, span: expr.span });
+            self.bindings
+                .insert(name_binding, LocalBinding { local: name_local, ty: text });
+            self.assign(
+                MirPlace::local(name_local),
+                MirOperand::Constant(MirConstant::String(step.name)),
+                text,
+                expr.span,
+            );
+            let value_local = self.next_local_id();
+            self.locals.push(MirLocalDecl {
+                id: value_local,
+                name: Some(step.name),
+                ty: value_ty,
+                mutable: false,
+                span: expr.span,
+            });
+            self.bindings
+                .insert(value_binding, LocalBinding { local: value_local, ty: value_ty });
+            let mut field = subject.clone();
+            field.projections.push(MirProjection::Field(step.name));
+            self.assign(MirPlace::local(value_local), MirOperand::Place(field), value_ty, expr.span);
+            self.breakables.push(BreakableContext {
+                perge_target: Some(next),
+                rumpe_target: after,
+                rumpe_used: false,
+                resource_depth: self.resource_scopes.len(),
+            });
+            self.visit_block(&step.body);
+            self.breakables.pop();
+            self.terminate_open_current(MirTerminatorKind::Goto(next), expr.span);
+            if index + 1 < entries.len() {
+                self.switch_to(next);
+            }
+        }
+        entries.clear();
+        self.switch_to(after);
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 

@@ -245,6 +245,17 @@ impl TypeChecker<'_> {
                 .filter(|field| !field.is_static())
                 .count(),
         );
+        // A concrete field walk unrolls in declaration source order, skipping
+        // the static type-level constants. Order is for determinism only.
+        self.struct_field_order.insert(
+            def_id,
+            struct_item
+                .fields
+                .iter()
+                .filter(|field| !field.is_static())
+                .map(|field| field.name)
+                .collect(),
+        );
 
         self.struct_implements
             .push((def_id, span, struct_item.implements.clone()));

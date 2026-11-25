@@ -411,6 +411,7 @@ impl HirVisitor for LeaveFinder {
             | HirExpressionKind::Dum(..)
             | HirExpressionKind::Itera { .. }
             | HirExpressionKind::IteraLockstep { .. }
+            | HirExpressionKind::IteraCampi { .. }
             | HirExpressionKind::IteraRange { .. } => {
                 self.loop_depth += 1;
                 walk_expr(self, expr);

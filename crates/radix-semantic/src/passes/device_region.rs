@@ -284,6 +284,7 @@ impl HirVisitor for ExitScan<'_> {
             | HirExpressionKind::Dum(..)
             | HirExpressionKind::Itera { .. }
             | HirExpressionKind::IteraLockstep { .. }
+            | HirExpressionKind::IteraCampi { .. }
             | HirExpressionKind::IteraRange { .. } => {
                 self.loops += 1;
                 walk_expr(self, expr);
