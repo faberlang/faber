@@ -93,6 +93,9 @@ functio grouped(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<n
 functio filled(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
     redde reducta via argminima ex xs apud [i] pro [keys[i]] vel singula -1
 }
+functio grouped_rank_three(tensor<numerus, [2, 2, 3]> xs) → tensor<numerus ∪ nihil, [2, 2]> {
+    redde reducta via argmaxima ex xs apud [i, j, k] pro [i, j]
+}
 "#,
     );
     assert_rejects_with_issue_la(
@@ -105,6 +108,12 @@ functio grouped(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<n
     assert_rejects_with_issue_la(
         r"functio grouped(matrix<numerus, [2, 3]> xs, tensor<numerus, [6]> keys) → tensor<iuncta<numerus, numerus> ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i, j] pro [keys[i]]
+}",
+        "reducta_group_op_unsupported",
+    );
+    assert_rejects_with_issue_la(
+        r"functio grouped(tensor<numerus, [2, 2, 3]> xs) → tensor<numerus ∪ nihil, [2]> {
+    redde reducta via argmaxima ex xs apud [i, j, k] pro [i]
 }",
         "reducta_group_op_unsupported",
     );

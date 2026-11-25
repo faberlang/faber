@@ -5733,6 +5733,36 @@ functio filled(tensor<numerus, [3]> values, tensor<numerus, [3]> keys) → tenso
 }
 
 #[test]
+fn grouped_arg_extrema_corpus_case_runs_on_the_mir_runner() {
+    let source =
+        include_str!("../../../../corpus/behavior/reduction/grouped-arg-extrema-return-coordinate-per-bucket/main.fab");
+    let session = Session::new(la_config().with_target(Target::HirTypeScript));
+    let mut host = crate::mir::BufferHost::default();
+    crate::mir::run_source(&session, "grouped-arg-extrema.fab", source, &mut host)
+        .unwrap_or_else(|error| panic!("grouped arg-extrema corpus case must run: {error:?}"));
+    assert_eq!(host.stdout_lines, ["[0, nihil, 2]", "[0, -1, 2]"]);
+}
+
+#[test]
+fn grouped_arg_extrema_keep_the_single_unkeyed_axis_at_rank_three() {
+    let source = r#"+++ toml
+locale = "la"
+
++++ faber
+incipit {
+    sit lista<numerus> flat ← [1, 5, 5, 4, 2, 9, 1, 3, 3, 6, 6, 6]
+    sit tensor<numerus, [2, 2, 3]> xs ← flat ↦ tensor<numerus, [2, 2, 3]>
+    sit tensor<numerus ∪ nihil, [2, 2]> winners ← reducta via argmaxima ex xs apud [i, j, k] pro [i, j]
+    nota winners
+}"#;
+    let session = Session::new(la_config().with_target(Target::HirTypeScript));
+    let mut host = crate::mir::BufferHost::default();
+    crate::mir::run_source(&session, "grouped-arg-extrema-rank-three.fab", source, &mut host)
+        .unwrap_or_else(|error| panic!("rank-three grouped arg-extrema must run: {error:?}"));
+    assert_eq!(host.stdout_lines, ["[1, 2, 1, 0]"]);
+}
+
+#[test]
 fn ungrouped_float_host_sum_uses_the_portable_sequential_fold() {
     let dump = dump_source(
         r"functio total(tensor<f32, [4]> values) → f32 {
