@@ -3366,6 +3366,10 @@ help = "طابق parameter modes بين caller و callee"
 message = "لا يمكن أن يشارك kernel argument {position}{?binding| (`|`)} القابل للكتابة التخزين مع argument {overlap}"
 help = "يكتب kernel وسائطه `{in}` و`{own}` بينما تبقى كل وسيطة حية طوال مدة التشغيل، فلا يجوز أن تسمّي وسيطتان تخزينًا واحدًا؛ مرّر tensors منفصلة، أو اربط نسخة مستقلة بـ `← {copy}` / `materialize()` أولا"
 
+[diagnostics.SEM057.issues.record_field_overlap]
+message = "record field {field} is writable and shares storage with sibling field {sibling}"
+help = "two sibling tensor fields of one record must name disjoint storage; bind an independent copy with `← {copy}` or `materialize()`, or pass them as `mut` parameters"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "لا يمكن تمرير قيمة `ref` إلى موضع `mut` أو `own`"
 help = "مرر قيمة `mut` أو `own`، أو اربط عبر `copy`"

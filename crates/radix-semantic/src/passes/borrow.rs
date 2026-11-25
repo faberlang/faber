@@ -91,6 +91,8 @@ const ISSUE_IMMUTABLE_SECOND_ASSIGNMENT: &str = "immutable_second_assignment";
 const ISSUE_MUT_ARGUMENT_NOT_WRITABLE: &str = "mut_argument_not_writable";
 /// A writable kernel argument overlaps another argument of the same call.
 const ISSUE_KERNEL_ARGUMENT_OVERLAP: &str = "kernel_argument_overlap";
+/// Two sibling tensor fields of one record share storage with a writable one.
+const ISSUE_RECORD_FIELD_OVERLAP: &str = "record_field_overlap";
 const ISSUE_MUTATING_METHOD_ON_IMMUTABLE: &str =
     "imperativus_operator_method_requires_varia_receiver";
 
@@ -98,8 +100,32 @@ const ISSUE_MUTATING_METHOD_ON_IMMUTABLE: &str =
 ///
 /// The field path is ordered from the root outward; an empty path names the
 /// whole binding. Unlike borrow roots, these keys distinguish sibling fields
-/// for `CopyInto` overlap checks. Indexes and dereferences have no key.
+/// for `CopyInto` and record-field overlap checks. Indexes and dereferences
+/// have no key, so a projection through them names its whole root.
 type PlaceKey = (DefId, Vec<radix_lexer::Symbol>);
+
+/// A record root's row for one field: the field path and the places naming
+/// the storage that field currently holds.
+type FieldRow = (Vec<radix_lexer::Symbol>, Vec<PlaceKey>);
+
+/// One declared field of an indexed record.
+///
+/// `mutable` reads the authored field modifier: source `varia` (en `mut`)
+/// lowers to `FieldModifier::Varia`, while `sit` and `fixum` are read-only
+/// after construction and an unmarked field has no modifier. A `mut` access
+/// marker on the field type also makes the field writable.
+#[derive(Clone)]
+struct RecordField {
+    /// Field name used by struct literals and field paths.
+    name: radix_lexer::Symbol,
+    /// Declared type after access-marker peeling; used for tensor and
+    /// storage-sharing classification at a divergence point.
+    ty: TypeId,
+    /// The field is a tensor, so a sibling tensor field may not share it.
+    tensor: bool,
+    /// The field is writable (`varia` or a `mut` view).
+    mutable: bool,
+}
 
 /// Check declared access rules without the legacy Rust lifetime approximation.
 ///
@@ -399,7 +425,29 @@ struct BorrowChecker<'a> {
     /// optional carriers preserve them. Roots are expanded when recorded, and
     /// `storage_names` also follows reverse edges to recover the alias group.
     /// Exclusive destinations and value types do not add source edges.
+    ///
+    /// Parameter trust: two distinct parameters count as disjoint only when at
+    /// least one is exclusive (`mut`/`in`, a mut view, or `ex` = Move). A local
+    /// whose storage resolves to a shared parameter inherits that parameter's
+    /// status, because the caller cannot prove the two storages apart.
     bind_alias_roots: FxHashMap<DefId, FxHashSet<DefId>>,
+    /// Declared record fields keyed by struct `DefId`: `(name, ty, tensor,
+    /// mutable)` in declaration order. Generic records are referenced by
+    /// applied types, so a divergence point resolves its applied type back to
+    /// this index. Module-wide; `reset` does not clear it.
+    record_fields: FxHashMap<DefId, Vec<RecordField>>,
+    /// Per record root, the places each field currently holds: field path and
+    /// the places naming that field's storage. Literal initialization and
+    /// whole-root rebinds replace rows on a must-rebind and union them on a
+    /// may-rebind; a field write replaces (must) or unions (may) its own row.
+    /// An absent row means the field's storage is unknown, not fresh. Cleared
+    /// by `reset`; a scope exit leaves it alone, like `bind_alias_roots`.
+    field_storage: FxHashMap<DefId, Vec<FieldRow>>,
+    /// The declared record type of roots whose projections appear in field
+    /// provenance. Divergent paths must be classified by this root type, never
+    /// by the destination record whose field check caused the comparison.
+    /// Cleared by `reset` alongside field provenance.
+    record_root_types: FxHashMap<DefId, DefId>,
     /// Containers initialized from list or tuple literals, mapped to storage
     /// shared by their elements. Reads conservatively union all listed roots;
     /// this table does not distinguish element positions. Spread literals can
@@ -663,6 +711,9 @@ impl<'a> BorrowChecker<'a> {
             de_aliases: FxHashSet::default(),
             tensor_view_roots: FxHashMap::default(),
             bind_alias_roots: FxHashMap::default(),
+            record_fields: FxHashMap::default(),
+            field_storage: FxHashMap::default(),
+            record_root_types: FxHashMap::default(),
             element_alias_roots: FxHashMap::default(),
             flow_depth: 0,
             mut_params: FxHashSet::default(),
@@ -712,6 +763,20 @@ impl<'a> BorrowChecker<'a> {
         match &item.kind {
             HirItemKind::Function(func) => self.index_function(item.def_id, func),
             HirItemKind::Struct(strukt) => {
+                self.record_fields.insert(
+                    item.def_id,
+                    strukt
+                        .fields
+                        .iter()
+                        .map(|field| RecordField {
+                            name: field.name,
+                            ty: field.ty,
+                            tensor: matches!(self.types.get(field.ty), Type::Tensor(_, _)),
+                            mutable: field.modifier == Some(radix_syntax::FieldModifier::Varia)
+                                || self.types.is_mut_view(field.ty),
+                        })
+                        .collect(),
+                );
                 for method in &strukt.methods {
                     self.index_function(method.def_id, &method.func);
                     if let Some(sources) = returned_parameter_indexes(&method.func) {
@@ -870,6 +935,8 @@ impl<'a> BorrowChecker<'a> {
         self.de_aliases.clear();
         self.tensor_view_roots.clear();
         self.bind_alias_roots.clear();
+        self.field_storage.clear();
+        self.record_root_types.clear();
         self.element_alias_roots.clear();
         self.flow_depth = 0;
         self.mut_params.clear();
@@ -1808,8 +1875,25 @@ impl<'a> BorrowChecker<'a> {
         if must {
             self.bind_alias_roots.remove(&local);
             self.element_alias_roots.remove(&local);
+            self.field_storage.remove(&local);
             if rebind == Rebind::Must {
                 self.detach_storage_name(local);
+            }
+        }
+        if let Some((_, fields)) = self.record_literal(init) {
+            let mut rows = Vec::new();
+            for (name, value) in fields {
+                if let Some(places) = self.record_value_places(value) {
+                    rows.push((vec![name], places));
+                }
+            }
+            let entry = self.field_storage.entry(local).or_default();
+            for (path, places) in rows {
+                if let Some(row) = entry.iter_mut().find(|(existing, _)| *existing == path) {
+                    row.1.extend(places);
+                } else {
+                    entry.push((path, places));
+                }
             }
         }
         let elements = self.element_sources(init);
@@ -2145,6 +2229,19 @@ impl<'a> BorrowChecker<'a> {
                 roots.insert(rep);
             }
         }
+        for rows in self.field_storage.values_mut() {
+            for (_, places) in rows.iter_mut() {
+                if let Some(rep) = rep {
+                    for place in places.iter_mut() {
+                        if place.0 == name {
+                            place.0 = rep;
+                        }
+                    }
+                } else {
+                    places.retain(|place| place.0 != name);
+                }
+            }
+        }
         let Some(rep) = rep else {
             return;
         };
@@ -2318,6 +2415,375 @@ impl<'a> BorrowChecker<'a> {
             }
             !self.storage_names(*root).is_disjoint(&target_names)
         })
+    }
+
+    /// The struct `DefId` a record-shaped type names, following applied type
+    /// arguments, aliases, access markers, and option wrappers.
+    fn record_def_id(&self, ty: TypeId) -> Option<DefId> {
+        let (_, mut inner) = self.types.peel_access_marker(ty);
+        loop {
+            match self.types.get(inner) {
+                Type::Struct(def_id) => return Some(*def_id),
+                Type::Applied(base, _) => inner = *base,
+                Type::Alias(_, next) => inner = *next,
+                Type::Option(next) => inner = self.types.peel_access_marker(*next).1,
+                _ => return None,
+            }
+        }
+    }
+
+    /// The indexed declaration of one record field.
+    fn record_field(&self, record: DefId, name: radix_lexer::Symbol) -> Option<&RecordField> {
+        self.record_fields
+            .get(&record)
+            .and_then(|fields| fields.iter().find(|field| field.name == name))
+    }
+
+    /// The indexed record type of a named place's root, resolved from the
+    /// root expression rather than from the record receiving the value.
+    fn place_root_record(&self, place: &HirExpression) -> Option<(DefId, DefId)> {
+        let (root, _) = Self::place_key(place)?;
+        let mut root_expr = place;
+        while let HirExpressionKind::Field(object, _) = &root_expr.kind {
+            root_expr = object;
+        }
+        Some((root, self.record_def_id(root_expr.ty?)?))
+    }
+
+    /// The record and `(field, value)` entries of a construction literal.
+    /// Lowering keeps an authored constructor as a `Verte` with extracted
+    /// field entries; a `Struct` node arrives through imported or serialized
+    /// HIR. Entries without a value (shorthand) and copy-with-changes sources
+    /// contribute no checkable field here.
+    fn record_literal<'e>(
+        &self,
+        expr: &'e HirExpression,
+    ) -> Option<(DefId, Vec<(radix_lexer::Symbol, &'e HirExpression)>)> {
+        match &expr.kind {
+            HirExpressionKind::Struct(record, fields) => Some((
+                *record,
+                fields.iter().map(|(name, value)| (*name, value)).collect(),
+            )),
+            HirExpressionKind::Verte {
+                target,
+                entries: Some(entries),
+                ..
+            } => {
+                let record = self.record_def_id(*target)?;
+                let fields = entries
+                    .iter()
+                    .filter_map(|entry| match (&entry.key, entry.value.as_ref()) {
+                        (radix_hir::HirObjectKey::Ident(name), Some(value)) => Some((*name, value)),
+                        _ => None,
+                    })
+                    .collect();
+                Some((record, fields))
+            }
+            _ => None,
+        }
+    }
+
+    /// The record reached by walking `path` from `record`'s fields. `None`
+    /// leaves a projection through an unindexed or non-record field unresolved.
+    fn record_at_path(&self, record: DefId, path: &[radix_lexer::Symbol]) -> Option<DefId> {
+        let mut current = record;
+        for name in path {
+            let field = self.record_field(current, *name)?;
+            current = self.record_def_id(field.ty)?;
+        }
+        Some(current)
+    }
+
+    /// The parameter whose storage `def_id` names, directly or through an
+    /// ordinary alias. Locals inherit their source parameter's shared status.
+    fn named_parameter(&self, def_id: DefId) -> Option<DefId> {
+        if self.param_usage.contains_key(&def_id) {
+            return Some(def_id);
+        }
+        let mut params: Vec<DefId> = self
+            .storage_names(def_id)
+            .into_iter()
+            .filter(|name| self.param_usage.contains_key(name))
+            .collect();
+        params.sort_by_key(|name| name.0);
+        params.first().copied()
+    }
+
+    /// Whether a parameter is exclusive: `mut`/`in` (a mut view) or `ex`.
+    /// Two distinct parameters are disjoint only when at least one is.
+    fn parameter_is_exclusive(&self, def_id: DefId) -> bool {
+        self.mut_params.contains(&def_id)
+            || self
+                .param_usage
+                .get(&def_id)
+                .is_some_and(|usage| matches!(usage.mode, HirParamMode::Ex))
+    }
+
+    /// Parameter-trust overlap for two roots: two distinct parameters overlap
+    /// unless at least one is exclusive, and a local alias takes on the status
+    /// of the parameter it resolves to.
+    fn shared_parameter_overlap(&self, a: DefId, b: DefId) -> bool {
+        let (Some(pa), Some(pb)) = (self.named_parameter(a), self.named_parameter(b)) else {
+            return false;
+        };
+        pa == pb || !(self.parameter_is_exclusive(pa) || self.parameter_is_exclusive(pb))
+    }
+
+    /// Whether two storage places can name overlapping storage.
+    ///
+    /// Different roots overlap when their storage aliases intersect, or when
+    /// both resolve to parameters with no exclusivity proof between them. On
+    /// one root, a path prefix of the other overlaps as in
+    /// [`Self::copy_into_overlaps`]. Paths that diverge at sibling fields are
+    /// classified by the root's own indexed record type, not the destination
+    /// record being checked; unresolved root types stay conservative. A
+    /// struct-typed divergence such as `p.inner.a` against `p.other.a` also
+    /// stays conservative.
+    fn places_overlap(&self, a: &PlaceKey, b: &PlaceKey) -> bool {
+        if a.0 != b.0 {
+            if !self
+                .storage_names(a.0)
+                .is_disjoint(&self.storage_names(b.0))
+            {
+                return true;
+            }
+            return self.shared_parameter_overlap(a.0, b.0);
+        }
+        let shared = a.1.len().min(b.1.len());
+        if a.1[..shared] == b.1[..shared] {
+            return true;
+        }
+        let Some(record) = self.record_root_types.get(&a.0).copied() else {
+            return true;
+        };
+        let diverge =
+            a.1.iter()
+                .zip(&b.1)
+                .position(|(x, y)| x != y)
+                .unwrap_or(shared);
+        let Some(container) = self.record_at_path(record, &a.1[..diverge]) else {
+            return true;
+        };
+        let (Some(left), Some(right)) = (
+            self.record_field(container, a.1[diverge]),
+            self.record_field(container, b.1[diverge]),
+        ) else {
+            return true;
+        };
+        if left.tensor && right.tensor {
+            return !(left.mutable || right.mutable);
+        }
+        if !left.tensor
+            && !right.tensor
+            && !self.is_aliasing_type(left.ty)
+            && !self.is_aliasing_type(right.ty)
+        {
+            return false;
+        }
+        true
+    }
+
+    /// Storage places a value can hand to a record field. A named place keeps
+    /// its field path; index/deref projections name their whole root. Call
+    /// results, tensor-view origins, and record-typed call arguments add their
+    /// roots. `None` means no recognized source, which must be treated as
+    /// aliasing every checked sibling; an empty vector is a known-fresh value
+    /// (a literal, `copy`, `materialize()`, or a call with no aliasing source).
+    fn record_value_places(&mut self, value: &HirExpression) -> Option<Vec<PlaceKey>> {
+        if let Some((root, record)) = self.place_root_record(value) {
+            self.record_root_types.entry(root).or_insert(record);
+        }
+        let mut places = Vec::new();
+        if let Some(key) = Self::place_key(value) {
+            places.push(key);
+        } else if let Some(root) = Self::root_def_id(value) {
+            places.push((root, Vec::new()));
+        }
+        for root in self.call_result_sources(value) {
+            places.push((root, Vec::new()));
+        }
+        for root in self.tensor_view_origins(value) {
+            places.push((root, Vec::new()));
+        }
+        let args: &[HirCallArg] = match &value.kind {
+            HirExpressionKind::Call(_, _, args, _)
+            | HirExpressionKind::MethodCall(_, _, _, args, _) => args,
+            _ => &[],
+        };
+        for arg in args {
+            if !arg
+                .expr
+                .ty
+                .is_some_and(|ty| self.record_def_id(ty).is_some())
+            {
+                continue;
+            }
+            if let Some(root) = Self::root_def_id(&arg.expr) {
+                places.push((root, Vec::new()));
+            }
+        }
+        if !places.is_empty() {
+            return Some(places);
+        }
+        match &value.kind {
+            HirExpressionKind::Struct(..)
+            | HirExpressionKind::Verte { .. }
+            | HirExpressionKind::Array(_)
+            | HirExpressionKind::Tuple(_, _)
+            | HirExpressionKind::Marked {
+                marker: radix_hir::HirArgMarker::Copy,
+                ..
+            }
+            | HirExpressionKind::Call(..)
+            | HirExpressionKind::MethodCall(..) => Some(Vec::new()),
+            _ => None,
+        }
+    }
+
+    /// The row a record root currently has for one top-level field, when known.
+    fn field_row(&self, root: DefId, field: radix_lexer::Symbol) -> Option<&Vec<PlaceKey>> {
+        self.field_storage.get(&root).and_then(|rows| {
+            rows.iter()
+                .find(|(path, _)| path.as_slice() == [field])
+                .map(|(_, places)| places)
+        })
+    }
+
+    /// A record field whose storage may overlap a writable sibling: `field` is
+    /// the field the diagnostic names and `sibling` the one sharing storage.
+    fn record_field_overlap_error(
+        &mut self,
+        span: radix_lexer::Span,
+        field: radix_lexer::Symbol,
+        sibling: radix_lexer::Symbol,
+    ) {
+        let mut error = SemanticError::structured(SemanticErrorKind::ModeMismatch, span)
+            .with_arg("issue", ISSUE_RECORD_FIELD_OVERLAP);
+        if let Some(name) = self.interner.strings().get(field.0 as usize) {
+            error = error.with_arg("field", name.clone());
+        }
+        if let Some(name) = self.interner.strings().get(sibling.0 as usize) {
+            error = error.with_arg("sibling", name.clone());
+        }
+        self.errors.push(error);
+    }
+
+    /// Check the sibling tensor fields of `name` in a struct literal. Each
+    /// earlier field's value supplies that sibling's row; an unknown earlier
+    /// value overlaps every checked field. Reports at most one pair.
+    fn check_record_literal_field(
+        &mut self,
+        record: DefId,
+        name: radix_lexer::Symbol,
+        value: &HirExpression,
+        earlier: &[(radix_lexer::Symbol, Option<Vec<PlaceKey>>)],
+    ) {
+        let Some(fields) = self.record_fields.get(&record).cloned() else {
+            return;
+        };
+        let Some(written) = fields.iter().find(|field| field.name == name) else {
+            return;
+        };
+        if !written.tensor {
+            return;
+        }
+        let places = self.record_value_places(value);
+        for sibling in &fields {
+            if sibling.name == name || !sibling.tensor || !(written.mutable || sibling.mutable) {
+                continue;
+            }
+            let Some((_, row)) = earlier.iter().find(|(earlier, _)| *earlier == sibling.name)
+            else {
+                continue;
+            };
+            let overlap = match (&places, row) {
+                (Some(places), Some(row)) => places
+                    .iter()
+                    .any(|place| row.iter().any(|other| self.places_overlap(place, other))),
+                _ => true,
+            };
+            if overlap {
+                self.record_field_overlap_error(value.span, name, sibling.name);
+                return;
+            }
+        }
+    }
+
+    /// Check a record field write against every sibling tensor field. A known
+    /// sibling row compares place by place; an unknown one is compared against
+    /// the whole sibling path, so a write of the root or another field name is
+    /// conservative. Reports at most one pair.
+    fn check_record_field_write(
+        &mut self,
+        record: DefId,
+        root: DefId,
+        name: radix_lexer::Symbol,
+        value: &HirExpression,
+    ) {
+        let Some(fields) = self.record_fields.get(&record).cloned() else {
+            return;
+        };
+        let Some(written) = fields.iter().find(|field| field.name == name) else {
+            return;
+        };
+        if !written.tensor {
+            return;
+        }
+        let places = self.record_value_places(value);
+        for sibling in &fields {
+            if sibling.name == name || !sibling.tensor || !(written.mutable || sibling.mutable) {
+                continue;
+            }
+            let row = self.field_row(root, sibling.name).cloned();
+            let overlap = match (&places, &row) {
+                (None, _) => true,
+                (Some(places), Some(row)) => places
+                    .iter()
+                    .any(|place| row.iter().any(|other| self.places_overlap(place, other))),
+                (Some(places), None) => {
+                    let whole = (root, vec![sibling.name]);
+                    places
+                        .iter()
+                        .any(|place| self.places_overlap(place, &whole))
+                }
+            };
+            if overlap {
+                self.record_field_overlap_error(value.span, name, sibling.name);
+                return;
+            }
+        }
+    }
+
+    /// Record the places a field write leaves in a field row. A must-rebind
+    /// replaces that row; a may-rebind unions into it.
+    fn note_field_write(
+        &mut self,
+        root: DefId,
+        path: &[radix_lexer::Symbol],
+        value: &HirExpression,
+        rebind: Rebind,
+    ) {
+        let Some(places) = self.record_value_places(value) else {
+            return;
+        };
+        let must = match rebind {
+            Rebind::Fresh => true,
+            Rebind::Must => !self.mut_params.contains(&root),
+            Rebind::May => false,
+        };
+        let rows = self.field_storage.entry(root).or_default();
+        if let Some(row) = rows
+            .iter_mut()
+            .find(|(existing, _)| existing.as_slice() == path)
+        {
+            if must {
+                row.1 = places;
+            } else {
+                row.1.extend(places);
+            }
+        } else {
+            rows.push((path.to_vec(), places));
+        }
     }
 
     /// `target ⇇ value`: copy the values of `value` into the existing storage
@@ -3348,6 +3814,26 @@ impl HirVisitor for BorrowChecker<'_> {
                 self.check_call_args(callee, args);
                 self.check_closure_call(callee, expr.span);
             }
+            HirExpressionKind::Struct(record, fields) => {
+                let mut earlier: Vec<(radix_lexer::Symbol, Option<Vec<PlaceKey>>)> = Vec::new();
+                for (name, value) in fields {
+                    self.check_record_literal_field(*record, *name, value, &earlier);
+                    earlier.push((*name, self.record_value_places(value)));
+                    self.visit_expr(value);
+                }
+            }
+            HirExpressionKind::Verte {
+                entries: Some(_), ..
+            } => {
+                if let Some((record, fields)) = self.record_literal(expr) {
+                    let mut earlier: Vec<(radix_lexer::Symbol, Option<Vec<PlaceKey>>)> = Vec::new();
+                    for (name, value) in fields {
+                        self.check_record_literal_field(record, name, value, &earlier);
+                        earlier.push((name, self.record_value_places(value)));
+                    }
+                }
+                walk_expr(self, expr);
+            }
             HirExpressionKind::OptionalChain(_, radix_hir::HirOptionalChainKind::Call(args))
             | HirExpressionKind::NonNull(_, radix_hir::HirNonNullKind::Call(args)) => {
                 self.note_mut_forwarding(args);
@@ -3487,6 +3973,18 @@ impl HirVisitor for BorrowChecker<'_> {
                     );
                 } else {
                     self.check_mut_tensor_param_rebind(target);
+                }
+                if let HirExpressionKind::Field(object, name) = &target.kind
+                    && let Some((root, path)) = Self::place_key(target)
+                    && !path.is_empty()
+                {
+                    if let Some(record) = object.ty.and_then(|ty| self.record_def_id(ty)) {
+                        if let Some((root, root_record)) = self.place_root_record(target) {
+                            self.record_root_types.entry(root).or_insert(root_record);
+                        }
+                        self.check_record_field_write(record, root, *name, value);
+                    }
+                    self.note_field_write(root, &path, value, rebind);
                 }
                 if let HirExpressionKind::Path(def_id) = &target.kind {
                     self.note_bind_alias(*def_id, target.ty, value, rebind);

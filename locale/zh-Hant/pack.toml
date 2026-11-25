@@ -3406,6 +3406,10 @@ help = "使呼叫端與被呼叫端的參數模式一致"
 message = "kernel argument {position}{?binding| (`|`)} 可寫，且與 argument {overlap} 共用儲存區"
 help = "kernel 會寫入它的 `{in}` 與 `{own}` argument，而每個 argument 在整個 launch 期間都保持存活，因此任兩個 argument 不得指向同一儲存區；請傳入互不重疊的 tensor，或先以 `← {copy}` / `materialize()` 繫結一份獨立複本"
 
+[diagnostics.SEM057.issues.record_field_overlap]
+message = "record field {field} is writable and shares storage with sibling field {sibling}"
+help = "two sibling tensor fields of one record must name disjoint storage; bind an independent copy with `← {copy}` or `materialize()`, or pass them as `mut` parameters"
+
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "無法將 `ref` 值傳入 `mut` 或 `own` 位置"
 help = "傳遞 `mut` 或 `own` 值，或透過 `copy` 繫結"

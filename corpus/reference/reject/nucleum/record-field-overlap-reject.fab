@@ -1,0 +1,50 @@
++++ toml
+term = "record-field-overlap-reject"
+kind = "reject"
+grammar = ["genus_decl", "genus_member", "field_decl", "incipit_stmt", "statement", "statement_core", "fixum_decl", "expression", "assignment", "call_expr", "functio_decl", "return_clause", "transfer"]
+category = "kernel"
+canonical = false
+summary = "Two sibling tensor fields of one record may not share storage while one of them is writable, in a literal or through a constructor."
+syntax = "Pair { a = t, b = t }"
+related = ["nucleum", "mutabilitas", "tensor"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM057:record_field_overlap"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# nucleum — record field overlap rejects shared sibling storage
+# =============================================================================
+#
+# What this teaches:
+#   • Two sibling tensor fields of one record, at least one `mut`, name
+#     disjoint storage: `p.a` and `p.b` are two writable names otherwise.
+#   • The rule applies to a construction literal and to a constructor whose
+#     parameters still name the caller's storage.
+#   • Bind an independent copy (`← copy t`) or call `materialize()` first.
+#
+# See also: nucleum, mutabilitas, tensor
+# =============================================================================
+
+class Pair {
+    mut tf32[3] a
+    mut tf32[3] b
+}
+
+fn mk(tf32[3] a, tf32[3] b) → Pair {
+    return Pair { a = a, b = b }
+}
+
+main {
+    mut tf32[3] t ← [1.0, 2.0, 3.0] ↦ tf32[3]
+    mut tf32[3] u ← [4.0, 5.0, 6.0] ↦ tf32[3]
+
+    # 1. literal shape: one tensor in both writable fields
+    let Pair p ← Pair { a = t, b = t }
+
+    # 2. constructor shape: two shared tensor parameters
+    mk(t, u)
+}

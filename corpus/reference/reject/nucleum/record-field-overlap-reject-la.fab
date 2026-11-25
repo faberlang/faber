@@ -1,0 +1,50 @@
++++ toml
+term = "record-field-overlap-reject"
+kind = "reject"
+grammar = ["genus_decl", "genus_member", "field_decl", "incipit_stmt", "statement", "statement_core", "sit_decl", "expression", "assignment", "call_expr", "functio_decl", "return_clause", "transfer"]
+category = "kernel"
+canonical = false
+summary = "Duo campi fratres tensorii unius generis eandem cellam habere non possunt, cum alter eorum scribi possit, neque in litterali neque per constructorem."
+syntax = "Pair { a = t, b = t }"
+related = ["nucleum", "mutabilitas", "tensor"]
+locale = "la"
+no_expected = "rejects"
+diagnostic = "SEM057:record_field_overlap"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# nucleum — campi generis exklusivitas (la)
+# =============================================================================
+#
+# Quid docet:
+#   • Duo campi fratres tensorii unius generis, saltem alter `varia`, cellas
+#     disiunctas nominant: aliter `p.a` et `p.b` duo nomina scribenda sunt.
+#   • Regula valet in litterali constructionis et in constructore cuius
+#     parametri adhuc cellam vocantis nominant.
+#   • Exemplum independens (`← exemplum t`) aut `materialize()` primum cape.
+#
+# Vide etiam: nucleum, mutabilitas, tensor
+# =============================================================================
+
+genus Pair {
+    varia tf32[3] a
+    varia tf32[3] b
+}
+
+functio mk(tf32[3] a, tf32[3] b) → Pair {
+    redde Pair { a = a, b = b }
+}
+
+incipit {
+    varia tf32[3] t ← [1.0, 2.0, 3.0] ↦ tf32[3]
+    varia tf32[3] u ← [4.0, 5.0, 6.0] ↦ tf32[3]
+
+    # 1. litterale: idem tensor in ambobus campis scribendis
+    sit Pair p ← Pair { a = t, b = t }
+
+    # 2. constructor: duo parametri tensori communes
+    mk(t, u)
+}
