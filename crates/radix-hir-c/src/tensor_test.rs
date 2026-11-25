@@ -322,6 +322,22 @@ fn tensor_rank_reads_the_carrier_stored_rank() {
 }
 
 #[test]
+fn tensor_rank_and_shape_read_across_carrier_families() {
+    let body = "main {\n    let tensor<i64, [2, 3]> value ← empty\n    print value.rank()\n    print value.shape()\n}";
+    assert_eq!(crate::test_support::run_c(body), "2\n[2, 3]\n");
+    let body = "main {\n    let tensor<f64, [4]> value ← empty\n    print value.shape()\n    print value.rank()\n    let int r ← value.rank()\n    print r + 1\n}";
+    assert_eq!(crate::test_support::run_c(body), "[4]\n1\n2\n");
+    let body = "main {\n    let tensor<f32, []> value ← empty\n    print value.shape()\n}";
+    assert_eq!(crate::test_support::run_c(body), "[]\n");
+}
+
+#[test]
+fn tensor_rank_and_shape_read_a_borrowed_parameter_tensor() {
+    let body = "fn axes(tensor<f32, [2, 3]> value) → int {\n    return value.rank()\n}\nmain {\n    let tensor<f32, [2, 3]> grid ← empty\n    print axes(grid)\n    print grid.shape()[0]\n}";
+    assert_eq!(crate::test_support::run_c(body), "2\n2\n");
+}
+
+#[test]
 fn tensor_methods_outside_the_carrier_subset_remain_named_refusals() {
     let issue = rejected_construct(
         "tensor_norm.corpus.fab",
