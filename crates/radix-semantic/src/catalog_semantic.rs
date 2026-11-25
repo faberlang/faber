@@ -826,7 +826,10 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "write the range on the list, such as list<int, size 1 … 8>; it always traps, and saturating, trapping and wrapping take a number width".to_owned(),
         ),
         WidthLowerIssue::RANGED_WIDTH_UNSUPPORTED => Some(
-            "use an integer width such as u8 or i32; float, decimal and inf widths take no range yet".to_owned(),
+            "use an integer width such as u8 or i32, or a float width such as f32 or f64".to_owned(),
+        ),
+        WidthLowerIssue::RANGED_FLOAT_BOUND_ON_INTEGER => Some(
+            "write integer bounds for an integer width, or a float width such as f32 or f64 for float bounds".to_owned(),
         ),
         WidthLowerIssue::LIST_COUNT_NEEDS_SIZE => Some(
             "write list<int, size 4> for at most 4 elements, or list<int, size 1 … 8> for a range; a bare range bounds a value, not a count".to_owned(),

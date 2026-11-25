@@ -185,6 +185,8 @@ pub enum WidthLowerIssue {
     /// `inf` also rejects finite refinements; the full `-∞…∞` spelling is admitted by
     /// `lower_ranged_word` as bare `inf`.
     RangedWidthUnsupported,
+    /// A bound is a float literal but the refined width is an integer.
+    RangedFloatBoundOnInteger,
     /// A list length range (`list<T, size lo‥hi>`) has an end that is a name or a
     /// size; only integer literals and `∞` fold at compile time.
     RangedListBoundNotConstant,
@@ -243,6 +245,8 @@ impl WidthLowerIssue {
     pub const RANGED_UNSIGNED_NEGATIVE: &str = "ranged_policy_unsigned_negative_bound";
     /// Diagnostic key for a width that cannot carry the requested value range.
     pub const RANGED_WIDTH_UNSUPPORTED: &str = "ranged_policy_width_unsupported";
+    /// Diagnostic key for a float bound written on an integer width.
+    pub const RANGED_FLOAT_BOUND_ON_INTEGER: &str = "ranged_policy_float_bound_integer_width";
     /// Diagnostic key for a nonliteral list-length endpoint.
     pub const RANGED_LIST_BOUND_NOT_CONSTANT: &str = "ranged_list_bound_not_constant";
     /// Diagnostic key for an empty or unrepresentable list-length range.
@@ -289,6 +293,7 @@ impl WidthLowerIssue {
             Self::RangedOutsideWidth => Self::RANGED_OUTSIDE_WIDTH,
             Self::RangedUnsignedNegative => Self::RANGED_UNSIGNED_NEGATIVE,
             Self::RangedWidthUnsupported => Self::RANGED_WIDTH_UNSUPPORTED,
+            Self::RangedFloatBoundOnInteger => Self::RANGED_FLOAT_BOUND_ON_INTEGER,
             Self::RangedListBoundNotConstant => Self::RANGED_LIST_BOUND_NOT_CONSTANT,
             Self::RangedListEmpty => Self::RANGED_LIST_EMPTY,
             Self::RangedListBoundNegative => Self::RANGED_LIST_BOUND_NEGATIVE,
@@ -1026,6 +1031,18 @@ pub fn lower_ranged_word_with_sizes(
             types,
         ));
     };
+    // A float marker takes no value range yet. A wrapping word stays an
+    // unsigned-integer form, so it reports the same issue as the plain word.
+    if NumericWidth::from_marker(marker, Primitive::Fractus).is_ok() {
+        return Some(fail(
+            if matches!(policy, IntPolicy::Wrapping) {
+                WidthLowerIssue::ModularWordUnsignedRequired
+            } else {
+                WidthLowerIssue::RangedWidthUnsupported
+            },
+            types,
+        ));
+    }
     let width = match NumericWidth::from_marker(marker, Primitive::Numerus) {
         Ok(width) => width,
         Err(WidthError::FloatOnNumerus) => {
@@ -1036,6 +1053,7 @@ pub fn lower_ranged_word_with_sizes(
     let mut end = |bound: &RangeBoundExpr| -> Result<End, WidthLowerIssue> {
         match bound {
             RangeBoundExpr::Literal { value, .. } => Ok(End::Literal(RangeEnd::Value(*value))),
+            RangeBoundExpr::Float { .. } => Err(WidthLowerIssue::RangedFloatBoundOnInteger),
             RangeBoundExpr::Unbounded { negative: true, .. } => Ok(End::Literal(RangeEnd::NegInf)),
             RangeBoundExpr::Unbounded {
                 negative: false, ..
@@ -1066,6 +1084,11 @@ pub fn lower_ranged_word_with_sizes(
             }
         }
     };
+    // A decimal width takes no range at all, so it is refused before the bound
+    // kind is inspected.
+    if width.is_decimal() {
+        return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
+    }
     let (mut lo, mut hi) = match end(&range.lo).and_then(|lo| end(&range.hi).map(|hi| (lo, hi))) {
         Ok(ends) => ends,
         Err(issue) => return Some(fail(issue, types)),
@@ -1077,9 +1100,6 @@ pub fn lower_ranged_word_with_sizes(
         {
             return Some(types.sized_numeric(Primitive::Numerus, NumericWidth::Inf));
         }
-        return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
-    }
-    if width.is_decimal() {
         return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
     }
     let Some((width_lo, width_hi)) = width.integer_range() else {
@@ -1298,7 +1318,9 @@ pub fn lower_ranged_list(
         RangeBoundExpr::Unbounded {
             negative: false, ..
         } => Some(RangeEnd::PosInf),
-        RangeBoundExpr::Name { .. } | RangeBoundExpr::Affine { .. } => None,
+        RangeBoundExpr::Name { .. }
+        | RangeBoundExpr::Affine { .. }
+        | RangeBoundExpr::Float { .. } => None,
     };
     let (Some(lo), Some(hi)) = (end(&range.lo), end(&range.hi)) else {
         report(WidthLowerIssue::RangedListBoundNotConstant);

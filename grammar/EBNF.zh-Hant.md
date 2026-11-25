@@ -263,7 +263,7 @@ sized_range_argument ::= '尺寸' range_argument
 # [126] range_glyph
 range_glyph ::= '‥' | '…'
 # [127] range_bound
-range_bound ::= '-'? NATURAL | '-'? '∞' | '尺寸'? IDENTIFIER (('+' | '-') NATURAL)?
+range_bound ::= '-'? NATURAL | '-'? NUMBER | '-'? '∞' | '尺寸'? IDENTIFIER (('+' | '-') NATURAL)?
 # [128] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
 # [129] shape_suffix

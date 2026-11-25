@@ -1698,7 +1698,11 @@ help = "ambitum a 0 incipe, aut latitudine cum signo utere, ut i32"
 
 [diagnostics.SEM008.issues.ranged_policy_width_unsupported]
 message = "modus condendi cum ambitu latitudinem integram finitam requirit"
-help = "latitudine integra utere, ut u8 aut i32; latitudines fractae, decimales et inf nondum ambitum accipiunt"
+help = "latitudine integra utere, ut u8 aut i32, aut latitudine fracta, ut f32 aut f64"
+
+[diagnostics.SEM008.issues.ranged_policy_float_bound_integer_width]
+message = "finis fractus latitudinem fractam requirit"
+help = "finis fractus latitudinem fractam finit, ut f32 aut f64; pro latitudine integra fines integros scribe"
 
 [diagnostics.SEM008.issues.nucleum_ranged_policy_not_built]
 message = "nucleum modum condendi cum ambitu nondum adhibere potest ({site}); nucleum nullum ambitum applicat"

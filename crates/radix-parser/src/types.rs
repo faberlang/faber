@@ -1023,6 +1023,7 @@ impl Parser {
         let at = offset + usize::from(negative);
         match &self.peek_at(at).kind {
             TokenKind::Integer(_) => Some(at + 1 - offset),
+            TokenKind::FloatText { .. } => Some(at + 1 - offset),
             TokenKind::Float(value) if value.is_infinite() => Some(at + 1 - offset),
             TokenKind::Ident(_) if !negative => {
                 let name_at = if self.keyword_ident_at(at) == Some(TokenKind::Magnitudo) {
@@ -1127,6 +1128,20 @@ impl Parser {
                 self.advance();
                 Ok(RangeBoundExpr::Unbounded {
                     negative,
+                    span: start.merge(self.previous_span()),
+                })
+            }
+            TokenKind::FloatText { value, text } => {
+                self.advance();
+                let text = if negative {
+                    let signed = format!("-{}", self.interner.resolve(text));
+                    self.interner.intern(&signed)
+                } else {
+                    text
+                };
+                Ok(RangeBoundExpr::Float {
+                    value: if negative { -value } else { value },
+                    text,
                     span: start.merge(self.previous_span()),
                 })
             }

@@ -97,7 +97,9 @@ pub(crate) fn resolve_shape_length_range(
         RangeBoundExpr::Unbounded {
             negative: false, ..
         } => Some(radix_types::RangeEnd::PosInf),
-        RangeBoundExpr::Name { .. } | RangeBoundExpr::Affine { .. } => None,
+        RangeBoundExpr::Name { .. }
+        | RangeBoundExpr::Affine { .. }
+        | RangeBoundExpr::Float { .. } => None,
     };
     let (Some(low), Some(high)) = (end(&range.lo), end(&range.hi)) else {
         return Err(radix_types::WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT);

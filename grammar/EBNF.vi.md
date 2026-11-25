@@ -263,7 +263,7 @@ sized_range_argument ::= 'kích_thước' range_argument
 # [126] range_glyph
 range_glyph ::= '‥' | '…'
 # [127] range_bound
-range_bound ::= '-'? NATURAL | '-'? '∞' | 'kích_thước'? IDENTIFIER (('+' | '-') NATURAL)?
+range_bound ::= '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'kích_thước'? IDENTIFIER (('+' | '-') NATURAL)?
 # [128] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
 # [129] shape_suffix

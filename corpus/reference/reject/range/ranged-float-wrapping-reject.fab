@@ -1,0 +1,33 @@
++++ toml
+term = "‥"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "A wrapping word is an unsigned integer width, so a float width is refused: `wrapping<f32, 0.0 … 1.0>`."
+syntax = "wrapping<f32, 0.0 … 1.0> — rejected"
+related = ["trapping<f32, lo … hi>", "saturating<f32, lo … hi>", "wrapping<W, lo ‥ hi>"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM008:modular_word_unsigned_width_required"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ‥ — a wrapping range needs an unsigned integer width
+# =============================================================================
+# This exemplum intentionally fails to compile.
+#
+# What this teaches:
+#   • Wrapping reduces modulo `hi - lo` offset by `lo`, which is defined for
+#     integer widths only; a float width has no wrapping form.
+#
+# Common mistakes:
+#   • Writing `wrapping<f32, …>`; use `trapping<f32, …>` or an integer width.
+
+main {
+    let wrapping<f32, 0.0 … 1.0> x ← 0.0
+    print x
+}

@@ -1298,7 +1298,11 @@ help = "ابدأ النطاق من 0، أو استخدم عرضًا مُوقَّ
 
 [diagnostics.SEM008.issues.ranged_policy_width_unsupported]
 message = "تحتاج سياسة التخزين ذات النطاق إلى عرض عدد صحيح محدود"
-help = "استخدم عرض عدد صحيح مثل u8 أو i32؛ عروض float وdecimal وinf لا تقبل نطاقًا بعد"
+help = "استخدم عرض عدد صحيح مثل u8 أو i32، أو عرض عائم مثل f32 أو f64"
+
+[diagnostics.SEM008.issues.ranged_policy_float_bound_integer_width]
+message = "الحد العشري يحتاج إلى عرض عائم"
+help = "الحد العشري يحدد عرضًا عائمًا مثل f32 أو f64؛ اكتب حدودًا صحيحة لعرض صحيح"
 
 [diagnostics.SEM008.issues.nucleum_ranged_policy_not_built]
 message = "لا يستطيع kernel استخدام سياسة تخزين ذات نطاق بعد ({site}); لا يطبّق kernel النطاقات"

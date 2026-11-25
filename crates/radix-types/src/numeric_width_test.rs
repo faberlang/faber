@@ -1212,3 +1212,91 @@ fn float_integer_fit_checks_each_precision_edge_and_signed_zero() {
     assert!(holds(F64, 1 << 100));
     assert!(!holds(F64, i128::MAX));
 }
+
+fn float_bound_range(lo: f64, lo_text: &str, interner: &mut Interner) -> GenericArgExpr {
+    let span = Span { start: 0, end: 0 };
+    GenericArgExpr::Range(radix_syntax::RangeArgExpr {
+        lo: radix_syntax::RangeBoundExpr::Float {
+            value: lo,
+            text: interner.intern(lo_text),
+            span,
+        },
+        hi: radix_syntax::RangeBoundExpr::Float {
+            value: 1.0,
+            text: interner.intern("1.0"),
+            span,
+        },
+        kind: radix_syntax::RangeKind::Inclusive,
+        sized: false,
+        span,
+    })
+}
+
+#[test]
+fn a_float_width_range_refuses_wrapping_and_names_the_integer_form() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut reported = Vec::new();
+    let params = [
+        GenericArgExpr::Type(marker_expr("f32", &mut interner)),
+        float_bound_range(0.0, "0.0", &mut interner),
+    ];
+    crate::numeric_width::lower_ranged_word_with_sizes(
+        crate::IntPolicy::Wrapping,
+        &params,
+        &interner,
+        &mut types,
+        &mut |_| None,
+        &mut |_| None,
+        &mut |issue| reported.push(issue),
+    );
+    assert_eq!(reported, vec![WidthLowerIssue::ModularWordUnsignedRequired]);
+    assert_eq!(reported[0].issue(), "modular_word_unsigned_width_required");
+}
+
+#[test]
+fn a_float_bound_on_an_integer_width_reports_its_own_issue() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut reported = Vec::new();
+    let params = [
+        GenericArgExpr::Type(marker_expr("u8", &mut interner)),
+        float_bound_range(0.0, "0.0", &mut interner),
+    ];
+    crate::numeric_width::lower_ranged_word_with_sizes(
+        crate::IntPolicy::Trapping,
+        &params,
+        &interner,
+        &mut types,
+        &mut |_| None,
+        &mut |_| None,
+        &mut |issue| reported.push(issue),
+    );
+    assert_eq!(reported, vec![WidthLowerIssue::RangedFloatBoundOnInteger]);
+    assert_eq!(
+        reported[0].issue(),
+        "ranged_policy_float_bound_integer_width"
+    );
+}
+
+#[test]
+fn a_decimal_width_range_stays_unsupported() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut reported = Vec::new();
+    let params = [
+        GenericArgExpr::Type(marker_expr("d64", &mut interner)),
+        float_bound_range(0.0, "0.0", &mut interner),
+    ];
+    crate::numeric_width::lower_ranged_word_with_sizes(
+        crate::IntPolicy::Trapping,
+        &params,
+        &interner,
+        &mut types,
+        &mut |_| None,
+        &mut |_| None,
+        &mut |issue| reported.push(issue),
+    );
+    assert_eq!(reported, vec![WidthLowerIssue::RangedWidthUnsupported]);
+    assert_eq!(reported[0].issue(), "ranged_policy_width_unsupported");
+}

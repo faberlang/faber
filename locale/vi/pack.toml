@@ -1334,7 +1334,11 @@ help = "bắt đầu phạm vi từ 0, hoặc dùng chiều rộng có dấu nh�
 
 [diagnostics.SEM008.issues.ranged_policy_width_unsupported]
 message = "chính sách lưu có phạm vi cần chiều rộng số nguyên có giới hạn"
-help = "dùng chiều rộng số nguyên như u8 hoặc i32; chiều rộng float, decimal và inf chưa nhận phạm vi"
+help = "dùng chiều rộng số nguyên như u8 hoặc i32, hoặc chiều rộng số thực như f32 hoặc f64"
+
+[diagnostics.SEM008.issues.ranged_policy_float_bound_integer_width]
+message = "giới hạn số thực cần chiều rộng số thực"
+help = "một số thực giới hạn chiều rộng số thực như f32 hoặc f64; hãy viết giới hạn số nguyên cho chiều rộng số nguyên"
 
 [diagnostics.SEM008.issues.nucleum_ranged_policy_not_built]
 message = "kernel chưa dùng được chính sách lưu có phạm vi ({site}); kernel không áp dụng phạm vi"

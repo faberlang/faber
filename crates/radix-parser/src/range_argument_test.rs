@@ -453,3 +453,47 @@ fn size_witness_range_parsed_affine_ends_lower_with_resolved_snapshots() {
         ))
     );
 }
+
+#[test]
+fn a_float_bound_parses_in_a_ranged_policy() {
+    let (lo, hi, kind) = policy_range(
+        parse_en("let trapping<f32, 0.0…1.0> x ← 0.0\n"),
+        "trapping<f32, 0.0…1.0>",
+    );
+    assert!(matches!(lo, RangeBoundExpr::Float { value, .. } if value == 0.0));
+    assert!(matches!(hi, RangeBoundExpr::Float { value, .. } if value == 1.0));
+    assert!(matches!(kind, RangeKind::Inclusive));
+}
+
+#[test]
+fn a_negative_float_bound_keeps_its_sign() {
+    let result = parse_en("let saturating<f64, -1.5‥∞> x ← 0.0\n");
+    assert!(result.success(), "parse errors: {:?}", result.errors);
+    let text = {
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Var(decl) = &program.statements[0].kind else {
+            panic!("expected a binding: {:?}", program.statements[0].kind);
+        };
+        let ty = decl.ty.as_ref().expect("annotation");
+        let TypeExprKind::Named(_, args) = &ty.kind else {
+            panic!("expected a named type: {:?}", ty.kind);
+        };
+        let GenericArgExpr::Range(range) = &args[1] else {
+            panic!("expected a range slot: {:?}", args[1]);
+        };
+        let RangeBoundExpr::Float { value, text, .. } = range.lo else {
+            panic!("expected a float bound: {:?}", range.lo);
+        };
+        assert_eq!(value, -1.5);
+        assert!(matches!(
+            range.hi,
+            RangeBoundExpr::Unbounded {
+                negative: false,
+                ..
+            }
+        ));
+        assert!(matches!(range.kind, RangeKind::Exclusive));
+        text
+    };
+    assert_eq!(result.interner.resolve(text), "-1.5");
+}

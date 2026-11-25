@@ -1342,7 +1342,11 @@ help = "讓範圍從 0 開始，或使用有號寬度，例如 i32"
 
 [diagnostics.SEM008.issues.ranged_policy_width_unsupported]
 message = "帶範圍的儲存策略需要有界的整數寬度"
-help = "使用 u8 或 i32 這樣的整數寬度；浮點、十進位和 inf 寬度暫不支援範圍"
+help = "使用 u8 或 i32 這樣的整數寬度，或 f32 或 f64 這樣的浮點寬度"
+
+[diagnostics.SEM008.issues.ranged_policy_float_bound_integer_width]
+message = "浮點邊界需要浮點寬度"
+help = "浮點字面量限定 f32 或 f64 這樣的浮點寬度；整數寬度請寫整數邊界"
 
 [diagnostics.SEM008.issues.nucleum_ranged_policy_not_built]
 message = "kernel 中暫不支援帶範圍的儲存策略 ({site})；kernel 不套用範圍"

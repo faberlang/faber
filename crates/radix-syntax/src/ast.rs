@@ -2565,6 +2565,17 @@ pub enum RangeBoundExpr {
     /// Integer literal, optionally negated: `8`, `-2`. `value` includes the sign;
     /// `span` covers the written bound.
     Literal { value: i128, span: Span },
+    /// Float literal, optionally negated: `0.0`, `-1.5`. `value` includes the
+    /// sign; `text` is the authored literal including any leading `-` and
+    /// `span` covers the written bound.
+    Float {
+        /// Signed value of the written literal.
+        value: f64,
+        /// Authored literal text, including a leading `-`.
+        text: Symbol,
+        /// Source byte span covering the written bound.
+        span: Span,
+    },
     /// `∞` or `-∞`: no bound on this side. `negative` retains the written sign
     /// and `span` covers that spelling; it is not a finite numeric sentinel.
     Unbounded { negative: bool, span: Span },
@@ -2600,6 +2611,7 @@ impl RangeBoundExpr {
     pub fn span(&self) -> Span {
         match self {
             Self::Literal { span, .. }
+            | Self::Float { span, .. }
             | Self::Unbounded { span, .. }
             | Self::Name { span, .. }
             | Self::Affine { span, .. } => *span,

@@ -1,0 +1,34 @@
++++ toml
+term = "‥"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "A float bound refines a float width: `trapping<u8, 0.0 … 1.0>` is refused."
+syntax = "trapping<u8, 0.0 … 1.0> — rejected"
+related = ["trapping<f32, lo … hi>", "trapping<u8, lo ‥ hi>", "saturating<f64, lo … hi>"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM008:ranged_policy_float_bound_integer_width"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ‥ — a float bound needs a float width
+# =============================================================================
+# This exemplum intentionally fails to compile.
+#
+# What this teaches:
+#   • A bound's kind matches the width it refines: an integer width takes
+#     integer bounds and a float width takes float bounds.
+#
+# Common mistakes:
+#   • Mixing a float bound with an integer width; write `0 … 1`, or widen the
+#     width to `f32` or `f64`.
+
+main {
+    let trapping<u8, 0.0 … 1.0> x ← 1
+    print x
+}

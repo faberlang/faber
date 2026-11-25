@@ -359,7 +359,8 @@ impl Lowerer<'_> {
         } else {
             None
         };
-        let mut form = Self::complete_type_form(ty, base_ty, frame, union_form_children);
+        let mut form =
+            Self::complete_type_form(ty, base_ty, frame, union_form_children, self.interner);
         // Access and nullable modifiers wrap the authored carrier. Keep
         // its name and generic children beneath each semantic wrapper.
         for wrapper_ty in [marked_ty, ty_id] {
@@ -397,6 +398,7 @@ impl Lowerer<'_> {
         ty: TypeId,
         frame: super::TypeFormFrame,
         union_form_children: Option<Vec<radix_hir::HirTypeFormArg>>,
+        interner: &radix_lexer::Interner,
     ) -> radix_hir::HirTypeForm {
         let head = match &expr.kind {
             TypeExprKind::Infer | TypeExprKind::FieldListHole => radix_hir::HirTypeFormHead::Infer,
@@ -425,6 +427,9 @@ impl Lowerer<'_> {
                 let bound = |bound: &RangeBoundExpr| match bound {
                     RangeBoundExpr::Literal { value, .. } => {
                         radix_hir::HirRangeBound::Literal(value.to_string())
+                    }
+                    RangeBoundExpr::Float { text, .. } => {
+                        radix_hir::HirRangeBound::Literal(interner.resolve(*text).to_owned())
                     }
                     RangeBoundExpr::Unbounded { negative, .. } => {
                         radix_hir::HirRangeBound::Unbounded {

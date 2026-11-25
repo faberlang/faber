@@ -1334,7 +1334,8 @@ labeled_type_argument := IDENTIFIER ':' type_annotation
 # bound. Both ends are always written: `0 …` alone is a parse error
 # (`range_bound_required`). The half-open `‥` holds the low end up to, not
 # including, the high end; the inclusive `…` holds both. `∞` and `-∞` mean no
-# bound on that side. The policy word is mandatory: `u8<0 ‥ 8>` is
+# bound on that side. A bound may also be a float literal (`trapping<f32, 0.0…1.0>`),
+# which refines a float width. The policy word is mandatory: `u8<0 ‥ 8>` is
 # `ranged_policy_word_required`. The same slot is the second argument of `lista`
 # (`lista<T, magnitudo 1 … ∞>`): a list size range, trapping only, with no
 # policy word; there the range follows the `magnitudo` marker (`sized_range_argument`),
@@ -1345,7 +1346,7 @@ labeled_type_argument := IDENTIFIER ':' type_annotation
 range_argument  := range_bound range_glyph range_bound
 sized_range_argument := 'magnitudo' range_argument
 range_glyph     := '‥' | '…'
-range_bound     := '-'? NATURAL | '-'? '∞' | 'magnitudo'? IDENTIFIER (('+' | '-') NATURAL)?
+range_bound     := '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'magnitudo'? IDENTIFIER (('+' | '-') NATURAL)?
 width_type_sugar := WIDTH_MARKER | LISTA_WIDTH_SUGAR
                 | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix?
                 | MATRIX_WIDTH_SUGAR shape_suffix

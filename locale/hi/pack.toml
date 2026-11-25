@@ -1313,7 +1313,11 @@ help = "रेंज 0 से शुरू करें, या i32 जैसी
 
 [diagnostics.SEM008.issues.ranged_policy_width_unsupported]
 message = "रेंज वाली स्टोर नीति को सीमित पूर्णांक चौड़ाई चाहिए"
-help = "u8 या i32 जैसी पूर्णांक चौड़ाई इस्तेमाल करें; float, decimal और inf चौड़ाई अभी रेंज नहीं लेतीं"
+help = "u8 या i32 जैसी पूर्णांक चौड़ाई, या f32 या f64 जैसी फ़्लोट चौड़ाई इस्तेमाल करें"
+
+[diagnostics.SEM008.issues.ranged_policy_float_bound_integer_width]
+message = "फ़्लोट सीमा के लिए फ़्लोट चौड़ाई चाहिए"
+help = "फ़्लोट शाब्दिक f32 या f64 जैसी फ़्लोट चौड़ाई को सीमित करता है; पूर्णांक चौड़ाई के लिए पूर्णांक सीमाएँ लिखें"
 
 [diagnostics.SEM008.issues.nucleum_ranged_policy_not_built]
 message = "kernel अभी रेंज वाली स्टोर नीति इस्तेमाल नहीं कर सकता ({site}); kernel रेंज लागू नहीं करता"

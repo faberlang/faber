@@ -3394,7 +3394,9 @@ fn interface_index_snapshot(figura: &FiguraExpr, interner: &crate::lexer::Intern
                 crate::syntax::RangeBoundExpr::Literal { value, .. } => Some(radix_types::RangeEnd::Value(*value)),
                 crate::syntax::RangeBoundExpr::Unbounded { negative: true, .. } => Some(radix_types::RangeEnd::NegInf),
                 crate::syntax::RangeBoundExpr::Unbounded { negative: false, .. } => Some(radix_types::RangeEnd::PosInf),
-                crate::syntax::RangeBoundExpr::Name { .. } | crate::syntax::RangeBoundExpr::Affine { .. } => None,
+                crate::syntax::RangeBoundExpr::Name { .. }
+                | crate::syntax::RangeBoundExpr::Affine { .. }
+                | crate::syntax::RangeBoundExpr::Float { .. } => None,
             };
             let low = to_end(&range.lo)?;
             let high = to_end(&range.hi)?;

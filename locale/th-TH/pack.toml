@@ -1313,7 +1313,11 @@ help = "เริ่มช่วงที่ 0 หรือใช้ความ
 
 [diagnostics.SEM008.issues.ranged_policy_width_unsupported]
 message = "นโยบายการจัดเก็บแบบมีช่วงต้องใช้ความกว้างจำนวนเต็มที่มีขอบเขต"
-help = "ใช้ความกว้างจำนวนเต็ม เช่น u8 หรือ i32; ความกว้างแบบ float, decimal และ inf ยังไม่รับช่วง"
+help = "ใช้ความกว้างจำนวนเต็ม เช่น u8 หรือ i32 หรือความกว้างทศนิยม เช่น f32 หรือ f64"
+
+[diagnostics.SEM008.issues.ranged_policy_float_bound_integer_width]
+message = "ขอบเขตทศนิยมต้องใช้ความกว้างทศนิยม"
+help = "ค่าคงที่ทศนิยมจำกัดความกว้างทศนิยม เช่น f32 หรือ f64; เขียนขอบเขตจำนวนเต็มสำหรับความกว้างจำนวนเต็ม"
 
 [diagnostics.SEM008.issues.nucleum_ranged_policy_not_built]
 message = "kernel ยังใช้นโยบายการจัดเก็บแบบมีช่วงไม่ได้ ({site}); kernel ไม่ใช้ช่วง"
