@@ -11,7 +11,7 @@ use radix_kir::ir::{
 };
 use radix_kir::printer::PrintError;
 use radix_kir::types::{AccessWidth, ScalarType, Type};
-use radix_kir::{FAULT_FATAL_ARITHMETIC, FAULT_FATAL_BOUNDS};
+use radix_kir::{FAULT_FATAL_ARITHMETIC, FAULT_FATAL_BOUNDS, FAULT_FATAL_GATHER_BOUNDS};
 
 impl Lane<'_, '_> {
     pub fn block(&mut self, block: &KirBlock) -> Result<(), PrintError> {
@@ -213,7 +213,10 @@ impl Lane<'_, '_> {
     /// implicit bounds or arithmetic check does; a recoverable site reports
     /// its code in the detail word of a recoverable status.
     fn fault(&mut self, record: &FaultRecord) -> Result<(), PrintError> {
-        let fatal = matches!(record.code, FAULT_FATAL_BOUNDS | FAULT_FATAL_ARITHMETIC);
+        let fatal = matches!(
+            record.code,
+            FAULT_FATAL_BOUNDS | FAULT_FATAL_ARITHMETIC | FAULT_FATAL_GATHER_BOUNDS
+        );
         // A fatal class names its reason and its lane in the status; the detail a device
         // record adds (the offending index) has no word here and is not delivered. A
         // recoverable site's detail would be lost the same way, so it is refused.
@@ -229,6 +232,9 @@ impl Lane<'_, '_> {
             }
             FAULT_FATAL_ARITHMETIC => {
                 self.b.ins().jump(self.fatal_arith, &[]);
+            }
+            FAULT_FATAL_GATHER_BOUNDS => {
+                self.b.ins().jump(self.fatal_gather, &[]);
             }
             _ => {
                 let code = self.b.ins().iconst(types::I64, i64::from(record.code));

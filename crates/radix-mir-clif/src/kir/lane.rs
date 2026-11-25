@@ -71,6 +71,7 @@ pub(super) struct Lane<'a, 'm> {
     pub recoverable: Block,
     pub fatal_bounds: Block,
     pub fatal_arith: Block,
+    pub fatal_gather: Block,
     pub fatal_prologue: Block,
     pub status: Value,
     pub buffers: BTreeMap<String, Row>,
@@ -294,6 +295,7 @@ impl<'a, 'm> Lane<'a, 'm> {
         let recoverable = b.create_block();
         let fatal_bounds = b.create_block();
         let fatal_arith = b.create_block();
+        let fatal_gather = b.create_block();
         let fatal_prologue = b.create_block();
         let zero = Value::from_u32(0);
         Self {
@@ -309,6 +311,7 @@ impl<'a, 'm> Lane<'a, 'm> {
             recoverable,
             fatal_bounds,
             fatal_arith,
+            fatal_gather,
             fatal_prologue,
             status: zero,
             buffers: BTreeMap::new(),
@@ -773,6 +776,7 @@ impl<'a, 'm> Lane<'a, 'm> {
         for (block, reason) in [
             (self.fatal_bounds, abi::FATAL_BOUNDS),
             (self.fatal_arith, abi::FATAL_ARITHMETIC),
+            (self.fatal_gather, abi::FATAL_GATHER_BOUNDS),
         ] {
             self.b.switch_to_block(block);
             let lane = self.b.use_var(self.position);
