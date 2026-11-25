@@ -212,7 +212,10 @@ impl Parser {
 
         for clause in &clauses {
             for source in &clause.sources {
-                if matches!(source.kind, ExprKind::Sort(_) | ExprKind::Reducta(_)) {
+                if matches!(
+                    source.kind,
+                    ExprKind::Sort(_) | ExprKind::Reducta(_) | ExprKind::CarriedReducta(_)
+                ) {
                     self.errors.push(
                         ParseError::structured(ParseErrorKind::ExpressionInvalid, source.span)
                             .with_arg("issue", "itera_source_sort_reduce_unbound"),
@@ -252,7 +255,7 @@ impl Parser {
     }
 
     /// Parse the loop's comma-separated source clauses and optional coordinate clause.
-    fn parse_loop_clauses(
+    pub(super) fn parse_loop_clauses(
         &mut self,
     ) -> Result<(Vec<IteraClause>, Vec<Vec<Ident>>, bool), ParseError> {
         let mut clauses = Vec::new();
@@ -347,7 +350,7 @@ impl Parser {
     }
 
     /// Parse the binder series after the optional `filum` marker.
-    fn parse_loop_binders(
+    pub(super) fn parse_loop_binders(
         &mut self,
         clauses: &[IteraClause],
         de_mode: bool,

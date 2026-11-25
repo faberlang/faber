@@ -195,6 +195,8 @@ pub struct Parser {
     /// Range-bound and construction-source entries suppress it until their nested
     /// `parse_expression` calls begin a new expression context.
     conversion_postfix_enabled: bool,
+    /// Nesting depth of a carried-reduction body, where statement-final `siste` is contextual.
+    carried_body_depth: u32,
     /// Expression-context depth at which loop-head `and` is a source separator.
     /// Parenthesized expressions enter a deeper context and keep logical `and`.
     itera_source_and_barred_at: Option<u32>,
@@ -479,6 +481,7 @@ impl Parser {
             nesting_depth: 0,
             folded_operators: 0,
             expression_contexts: 0,
+            carried_body_depth: 0,
             conversion_postfix_enabled: true,
             itera_source_and_barred_at: None,
             sort_body_barred_at: None,
@@ -1170,6 +1173,31 @@ impl Parser {
         }
     }
 
+    /// Whether the contextual `siste` token is followed by a statement terminator.
+    fn carried_stop_ends_statement(&self) -> bool {
+        self.raw_newline_after_current_word()
+            || matches!(
+                self.peek_at(1).kind,
+                TokenKind::RBrace | TokenKind::Semicolon | TokenKind::Eof
+            )
+    }
+
+    /// Whether a raw `Newline` token occurs after the current grammar token and before the next.
+    fn raw_newline_after_current_word(&self) -> bool {
+        let current_word = self.non_trivia_indices.partition_point(|&i| i < self.pos);
+        let Some(&current_index) = self.non_trivia_indices.get(current_word) else {
+            return false;
+        };
+        let end = self
+            .non_trivia_indices
+            .get(current_word + 1)
+            .copied()
+            .unwrap_or(self.tokens.len());
+        self.tokens[current_index + 1..end]
+            .iter()
+            .any(|token| token.kind == TokenKind::Newline)
+    }
+
     /// Whether a raw `Newline` token occurs between the current raw position
     /// and the next non-trivia token.
     ///
@@ -1830,6 +1858,12 @@ impl Parser {
     /// gate. Tokenless statement keywords such as `figendum`, `variandum`, `reddet`, `tacebit`,
     /// `nota`, `mone`, and `vide` are not included; recovery may skip them too.
     fn is_recovery_boundary(&self, kind: &TokenKind) -> bool {
+        if self.carried_body_depth > 0
+            && matches!(kind, TokenKind::Ident(sym) if self.keyword_claim_key(*sym) == Some("siste"))
+            && self.carried_stop_ends_statement()
+        {
+            return true;
+        }
         if let TokenKind::Ident(sym) = kind {
             let Some(latin) = self.keyword_claim_key(*sym) else {
                 // Undeclared under a pack-authoritative surface: an ordinary

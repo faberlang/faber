@@ -2282,6 +2282,60 @@ impl Parser {
         matches!(self.peek().kind, TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some(key))
     }
 
+    /// Parse `reducta ex … cum init ut carry …` without lowering its carried state.
+    fn parse_carried_reducta_expr(&mut self) -> Result<Expr, ParseError> {
+        let start = self.current_span();
+        self.advance();
+        let (clauses, apud, de_mode) = self.parse_loop_clauses()?;
+        if self.is_keyword_key("pro") {
+            return Err(self.reducta_named_error("reducta_carry_group_refused"));
+        }
+        if self.is_keyword_key("filum") {
+            return Err(self.reducta_named_error("reducta_carry_filum_refused"));
+        }
+        if !self.is_keyword_key("cum") {
+            return Err(self.reducta_operator_error("reducta_requires_via"));
+        }
+        self.advance();
+        let init = Box::new(self.parse_expression()?);
+        self.expect_keyword_issue(TokenKind::Ut, "reducta_carry_requires_as")?;
+        if !matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag) {
+            return Err(self.reducta_named_error("reducta_carry_requires_as"));
+        }
+        let carry = self.parse_ident()?;
+        let (mutability, bindings) = self.parse_loop_binders(&clauses, de_mode)?;
+        let mirrors_head = bindings.len() == clauses.len()
+            && bindings
+                .iter()
+                .zip(&clauses)
+                .all(|(bindings, clause)| bindings.len() == clause.sources.len());
+        if !mirrors_head {
+            return Err(self.reducta_named_error("reducta_carry_binder_arity"));
+        }
+        let previous_depth = self.carried_body_depth;
+        self.carried_body_depth = previous_depth.saturating_add(1);
+        let body_result = self.parse_block();
+        self.carried_body_depth = previous_depth;
+        let body = body_result?;
+        if self.is_keyword_key("vel") {
+            return Err(self.reducta_named_error("reducta_carry_coalesce_refused"));
+        }
+        let span = start.merge(self.previous_span());
+        Ok(Expr {
+            id: self.next_id(),
+            kind: ExprKind::CarriedReducta(Box::new(CarriedReductaExpr {
+                clauses,
+                apud,
+                init,
+                carry,
+                mutability,
+                bindings,
+                body,
+            })),
+            span,
+        })
+    }
+
     /// Parse `reducta via Op ex source` and its remaining optional clauses.
     ///
     /// coordinate binders, group key, `thread` name, and binder/body are retained for
@@ -2318,6 +2372,9 @@ impl Parser {
         // a written range with operand bounds. A following operator, including `vel`, applies to
         // the reduction's result, so `reducta via summa ex xs + 1` is `(… ex xs) + 1`.
         let source = self.parse_reducta_source(true)?;
+        if self.is_keyword_key("cum") {
+            return Err(self.reducta_named_error("reducta_carry_via_exclusive"));
+        }
         // `et` joins lockstep sources, except at a loop-head depth where the
         // enclosing clause owns it.
         let joins_allowed = self.itera_source_and_barred_at != Some(self.expression_contexts);
@@ -2820,13 +2877,22 @@ impl Parser {
         {
             return self.parse_scan_expr();
         }
+        if self.is_keyword_key("reducta") && self.keyword_ident_at(1) == Some(TokenKind::Via) {
+            return self.parse_reducta_expr();
+        }
         if self.is_keyword_key("reducta")
             && matches!(
                 self.keyword_ident_at(1),
-                Some(TokenKind::Via | TokenKind::Ex)
+                Some(
+                    TokenKind::Ex
+                        | TokenKind::De
+                        | TokenKind::Ante
+                        | TokenKind::Usque
+                        | TokenKind::Ab
+                )
             )
         {
-            return self.parse_reducta_expr();
+            return self.parse_carried_reducta_expr();
         }
         if self.is_keyword_key("ordinata")
             && matches!(

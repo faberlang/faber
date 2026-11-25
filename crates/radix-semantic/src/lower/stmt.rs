@@ -206,6 +206,10 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
         StmtKind::Iace(iace_stmt) => lowerer.lower_iace(iace_stmt),
         StmtKind::Mori(mori_stmt) => lowerer.lower_mori(mori_stmt),
         StmtKind::Tacet(_) => HirStatementKind::Tacet,
+        StmtKind::Siste => {
+            lowerer.error("reducta_carry_not_lowered");
+            HirStatementKind::Tacet
+        }
         // `reddet f` returns the awaited future; `tacebit f` awaits it to
         // completion and discards the value, so it stays a plain expression.
         StmtKind::Reddet(stmt) => {

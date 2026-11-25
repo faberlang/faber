@@ -160,6 +160,8 @@ pub enum StmtKind {
     Dum(DumStmt),
     /// `itera` loop.
     Itera(IteraStmt),
+    /// Contextual `siste` transfer from a carried-reduction body.
+    Siste,
     /// `elige` switch.
     Elige(EligeStmt),
     /// `discerne` pattern match.
@@ -1599,6 +1601,8 @@ pub enum ExprKind {
     Construct(TypeExpr),
     /// Owned reduction expression: `reducta via Op ex source ...`.
     Reducta(Box<ReductaExpr>),
+    /// Carried-state reduction expression: `reducta ex source cum init ut carry ...`.
+    CarriedReducta(Box<CarriedReductaExpr>),
     /// Ordered prefix expression: `scan via Op [total inclusive|exclusive] ...`.
     Scan(Box<ScanExpr>),
     /// Owned sort expression: `ordinata via ascendens ex source [fixum x { key }]`.
@@ -1707,6 +1711,25 @@ pub struct ReductaExpr {
     pub body: Option<BlockStmt>,
     /// Explicit `vel` identity expression, or `None` when none was supplied.
     pub identity: Option<Box<Expr>>,
+}
+
+/// Source-owned shape for a carried-state reduction, not yet executable in HIR.
+#[derive(Debug)]
+pub struct CarriedReductaExpr {
+    /// Loop clauses in source order; modes and source grouping are retained.
+    pub clauses: Vec<IteraClause>,
+    /// Coordinates grouped by clause, outermost first.
+    pub apud: Vec<Vec<Ident>>,
+    /// Initial accumulator value, evaluated before the reduction begins.
+    pub init: Box<Expr>,
+    /// Name receiving the accumulator in each iteration.
+    pub carry: Ident,
+    /// Mutability selected for the per-source binders.
+    pub mutability: AstMutability,
+    /// Per-clause binders mirroring the source layout; omitted slots are NameHoles.
+    pub bindings: Vec<Vec<BindingPattern>>,
+    /// Reduction body, parsed while carried-stop syntax is enabled.
+    pub body: BlockStmt,
 }
 
 /// Source-owned clauses for the ordered prefix family. The final `vel` tail

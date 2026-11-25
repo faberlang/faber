@@ -224,6 +224,10 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Iuncta(iuncta) => lowerer.lower_iuncta(iuncta, id),
         ExprKind::Construct(ty) => lowerer.lower_construct(ty, id, expr.span),
         ExprKind::Reducta(reduction) => lower_reducta(lowerer, reduction),
+        ExprKind::CarriedReducta(_) => {
+            lowerer.error("reducta_carry_not_lowered");
+            HirExpressionKind::Error
+        }
         ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr),
         ExprKind::Sort(sort) => lower_sort(lowerer, sort),
         // `⇇` copy-into lowers to the typed HIR node; typecheck owns the

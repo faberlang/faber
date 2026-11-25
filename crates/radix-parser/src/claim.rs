@@ -259,7 +259,8 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
         | StmtKind::Reject(_)
         | StmtKind::Scribe(_)
         | StmtKind::Reddet(_)
-        | StmtKind::Tacebit(_) => {}
+        | StmtKind::Tacebit(_)
+        | StmtKind::Siste => {}
         StmtKind::Probandum(probandum) => claim_probandum(probandum, claimed),
         StmtKind::Proba(proba) => claim_block(&proba.body, claimed),
         StmtKind::Block(block) => claim_block(block, claimed),

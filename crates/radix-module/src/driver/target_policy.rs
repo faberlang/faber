@@ -170,7 +170,8 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
         | StmtKind::Schema(_)
         | StmtKind::Rumpe(_)
         | StmtKind::Perge(_)
-        | StmtKind::Tacet(_) => {}
+        | StmtKind::Tacet(_)
+        | StmtKind::Siste => {}
         StmtKind::Reddet(stmt) => scan_rust_expr(&stmt.future, file, diagnostics),
         StmtKind::SizeDecl(decl) => scan_rust_expr(&decl.init, file, diagnostics),
         StmtKind::Tacebit(stmt) => scan_rust_expr(&stmt.future, file, diagnostics),
@@ -387,6 +388,15 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             if let Some(identity) = &reduction.identity {
                 scan_rust_expr(identity, file, diagnostics);
             }
+        }
+        ExprKind::CarriedReducta(reduction) => {
+            for clause in &reduction.clauses {
+                for source in &clause.sources {
+                    scan_rust_expr(source, file, diagnostics);
+                }
+            }
+            scan_rust_expr(&reduction.init, file, diagnostics);
+            scan_rust_block(&reduction.body, file, diagnostics);
         }
         ExprKind::Scan(scan) => {
             scan_rust_expr(&scan.source, file, diagnostics);

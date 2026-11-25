@@ -136,6 +136,13 @@ impl Parser {
             // Keyword identity is locale-independent and claimed only in
             // statement-initial position.
             TokenKind::Ident(_) => match self.current_keyword_ident() {
+                None if self.carried_body_depth > 0
+                    && matches!(self.peek().kind, TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("siste"))
+                    && self.carried_stop_ends_statement() =>
+                {
+                    self.advance();
+                    StmtKind::Siste
+                }
                 Some(TokenKind::Discretio) => self.parse_union_decl()?,
                 Some(TokenKind::Fixum | TokenKind::Varia) => self.parse_var_decl()?,
                 // The retired spelling of the writable local (en `var`, and each

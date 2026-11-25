@@ -1,0 +1,19 @@
++++ toml
+term = "reducta-carry-requires-with-la"
+kind = "reject"
+category = "reduce"
+grammar = ["carried_reducta_expr", "itera_clause"]
+canonical = false
+summary = "Caput reductionis translatae clausulam cum requirit."
+syntax = "reducta ex fons"
+no_expected = "rejects"
+diagnostic = "PARSE001:reducta_requires_via"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    reducta ex [1, 2]
+}

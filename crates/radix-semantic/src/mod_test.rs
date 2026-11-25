@@ -293,6 +293,13 @@ fn locale_pack_type_spellings_skip_edge_policy_rows() {
 }
 
 #[test]
+fn carried_reduction_is_refused_at_lowering_by_name() {
+    let issues =
+        lowering_issues("incipit { redde reducta ex [1, 2] cum 0 ut total sit item { siste } }");
+    assert_eq!(issues, vec![("reducta_carry_not_lowered".to_string(), 1)]);
+}
+
+#[test]
 fn lockstep_reduction_is_refused_at_lowering_by_name() {
     // The parser admits a lockstep head; lowering must never drop the joined
     // sources and lower a single-source reduction.

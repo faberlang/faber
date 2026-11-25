@@ -2228,6 +2228,10 @@ help = "utere constante aut nomine magnitudinis aut valore `magnitudo w` scripto
 message = "demissio reductionis lockstep nondum effecta est"
 help = "Unum fontem nunc reduc; caput quod fontes `{et}` iungit demissionem nondum habet."
 
+[diagnostics.SEM008.issues.reducta_carry_not_lowered]
+message = "demissio reductionis cum statu translato nondum effecta est"
+help = "Reductio translata parse potest, sed in HIR demitti nondum potest; utere reductionis forma iam sustenta."
+
 [diagnostics.SEM008.issues.unknown_type_name]
 message = "unknown type name"
 help = "fix the AST construct for lowering"
@@ -5629,6 +5633,34 @@ help = "scribe '{keyword}' hic"
 [diagnostics.PARSE001.issues.reducta_source]
 message = "expected a reduction source after the reduction operator"
 help = "Post operatorium reductionis scribe `{ex} source`."
+
+[diagnostics.PARSE001.issues.reducta_requires_via]
+message = "caput reductionis `{via}` aut clausulam status translati `{cum}` requirit"
+help = "Scribe `{reducta} {via} operatorium ...` aut post caput reductionis translatae adde `{cum} initialisatio {ut} nomen`."
+
+[diagnostics.PARSE001.issues.reducta_carry_group_refused]
+message = "reductio translata clausulam gregis `{pro}` non accipit"
+help = "Clausulam `{pro}` e capite reductionis translatae tolle."
+
+[diagnostics.PARSE001.issues.reducta_carry_filum_refused]
+message = "reductio translata clausulam `{filum}` non accipit"
+help = "Clausulam `{filum}` e capite reductionis translatae tolle."
+
+[diagnostics.PARSE001.issues.reducta_carry_requires_as]
+message = "reductio translata `{ut}` et nomen accumulantis requirit"
+help = "Post `{cum} initialisatio` scribe `{ut} nomen` ante nomina et corpus."
+
+[diagnostics.PARSE001.issues.reducta_carry_binder_arity]
+message = "nomina reductionis translatae formam fontium imitari debent"
+help = "Pro fonte quoque intra clausulam unum nomen scribe, iuncturas `{et}` et commata capitis servans."
+
+[diagnostics.PARSE001.issues.reducta_carry_coalesce_refused]
+message = "reductio translata conflationem finalem non parenthesizatam accipere non potest"
+help = "Reductionem translata uncis claude ante `{vel}` ut eam coniungas, aut conflationem tolle."
+
+[diagnostics.PARSE001.issues.reducta_carry_via_exclusive]
+message = "reductio `{via}` clausula status translati `{cum}` simul uti non potest"
+help = "Elige `{via}` cum operatorio aut `{cum}` cum initialisatione, non utrumque."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_requires_body]
 message = "reductio lockstep corpore eget"

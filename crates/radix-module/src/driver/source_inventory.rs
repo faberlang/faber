@@ -180,6 +180,7 @@ fn kind_name(kind: &StmtKind) -> &'static str {
         StmtKind::Si(_) => "si",
         StmtKind::Dum(_) => "dum",
         StmtKind::Itera(_) => "itera",
+        StmtKind::Siste => "siste",
         StmtKind::Elige(_) => "elige",
         StmtKind::Discerne(_) => "discerne",
         StmtKind::Custodi(_) => "custodi",

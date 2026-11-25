@@ -35,7 +35,7 @@ ad_handler_decl ::= annotation* ad_annotation annotation* functio_decl
 # [012] nondum_functio_decl
 nondum_functio_decl ::= annotation* nondum_annotation annotation* '函数' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
 # [013] statement_core
-statement_core ::= importa_decl | binding_decl | functio_decl | genus_decl | implendum_decl | typus_decl | ordo_decl | discretio_decl | schema_decl | si_stmt | dum_stmt | itera_stmt | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt | redde_stmt | reddet_stmt | tacebit_stmt | cede_stmt | rumpe_stmt | perge_stmt | tacet_stmt | iace_stmt | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt | incipiet_stmt | ex_stmt | probandum_decl | proba_stmt | block_stmt | inc_dec_stmt | expr_stmt
+statement_core ::= importa_decl | binding_decl | functio_decl | genus_decl | implendum_decl | typus_decl | ordo_decl | discretio_decl | schema_decl | si_stmt | dum_stmt | itera_stmt | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt | redde_stmt | reddet_stmt | tacebit_stmt | cede_stmt | rumpe_stmt | perge_stmt | tacet_stmt | siste_stmt | iace_stmt | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt | incipiet_stmt | ex_stmt | probandum_decl | proba_stmt | block_stmt | inc_dec_stmt | expr_stmt
 # [014] binding_decl
 binding_decl ::= fixum_decl | varia_decl | sit_decl | ref_decl | array_destruct | object_destruct | figendum_decl
 # [015] expr_stmt
@@ -360,279 +360,283 @@ rumpe_stmt ::= '中断'
 perge_stmt ::= '继续'
 # [175] tacet_stmt
 tacet_stmt ::= '静默'
-# [176] iace_stmt
+# [176] siste_stmt
+siste_stmt ::= '停止'
+# [177] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [177] iace_expr
+# [178] iace_expr
 iace_expr ::= ('抛错' | '崩溃') expression
-# [178] iace_guarded_expr
+# [179] iace_guarded_expr
 iace_guarded_expr ::= ('抛错' | '崩溃') expression NO_NEWLINE '如果' expression
-# [179] cape_clause
+# [180] cape_clause
 cape_clause ::= '捕获' IDENTIFIER block_stmt
-# [180] adfirma_stmt
+# [181] adfirma_stmt
 adfirma_stmt ::= '断言' expression ('崩溃' expression)?
-# [181] requirit_stmt
+# [182] requirit_stmt
 requirit_stmt ::= '需求' expression '抛错' expression
-# [182] reice_stmt
+# [183] reice_stmt
 reice_stmt ::= '拒绝' expression '抛错' expression
-# [183] expression
+# [184] expression
 expression ::= assignment
-# [184] transfer
+# [185] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [185] sink_into
+# [186] sink_into
 sink_into ::= transfer ('⇜' ternary)?
-# [186] value_marker
+# [187] value_marker
 value_marker ::= '拥有' | '拷贝'
-# [187] assignment
+# [188] assignment
 assignment ::= sink_into ('←' '拷贝'? assignment | '↤' assignment via_clause? inline_default?)?
-# [188] inc_dec_stmt
+# [189] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [189] place
+# [190] place
 place ::= call_expr
-# [190] ternary
+# [191] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [191] aut_expr
+# [192] aut_expr
 aut_expr ::= et_expr (('或') et_expr)*
-# [192] et_expr
+# [193] et_expr
 et_expr ::= equality (('且') equality)*
-# [193] equality
+# [194] equality
 equality ::= comparison equality_tail*
-# [194] equality_tail
+# [195] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('是' | '非' '是') type_annotation
-# [195] comparison
+# [196] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [196] format_expr
+# [197] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [197] bitwise_or_expr
+# [198] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [198] bitwise_xor_expr
+# [199] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [199] bitwise_and_expr
+# [200] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [200] shift_expr
+# [201] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [201] range_expr
+# [202] range_expr
 range_expr ::= additive_expr range_tail?
-# [202] range_tail
+# [203] range_tail
 range_tail ::= ('‥' | '…' | '迄' | '到') additive_expr ('步' additive_expr)?
-# [203] additive_expr
+# [204] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [204] multiplicative_expr
+# [205] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [205] vel_expr
+# [206] vel_expr
 vel_expr ::= unary_expr ('兜底' '逐项'? vel_rhs)*
-# [206] vel_rhs
+# [207] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [207] vel_range_tail
+# [208] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | '迄' | '到') unary_expr ('步' unary_expr)?
-# [208] unary_expr
+# [209] unary_expr
 unary_expr ::= ('-' | '¬' | '非' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [209] rounding_expr
+# [210] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [210] gradient_expr
+# [211] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [211] gradient_selection
+# [212] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [212] gradient_place
+# [213] gradient_place
 gradient_place ::= expression
-# [213] cast_expr
+# [214] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [214] conversio_expr
+# [215] conversio_expr
 conversio_expr ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [215] interval_target
+# [216] interval_target
 interval_target ::= range_expr
-# [216] via_clause
+# [217] via_clause
 via_clause ::= '经由' IDENTIFIER
-# [217] inline_default
+# [218] inline_default
 inline_default ::= '⊥' unary_expr
-# [218] call_expr
+# [219] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [219] call_suffix
+# [220] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [220] member_suffix
+# [221] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [221] transpose_suffix
+# [222] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [222] optional_suffix
+# [223] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [223] non_null_suffix
+# [224] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [224] argument_list
+# [225] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [225] argument
+# [226] argument
 argument ::= template_argument | (call_marker | '轴')? '展开'? expression
-# [226] call_marker
+# [227] call_marker
 call_marker ::= '借自' | '变量' | '拥有' | '拷贝'
-# [227] template_argument
+# [228] template_argument
 template_argument ::= '展开'? IDENTIFIER ':' expression
-# [228] literal
+# [229] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | '真' | '假' | '缺失' | '∞' | 'nan' | 'π' | 'ℯ'
-# [229] regex_literal
+# [230] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [230] primary
-primary ::= IDENTIFIER | literal | regex_literal | '自身' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [231] ad_expr
+# [231] primary
+primary ::= IDENTIFIER | literal | regex_literal | '自身' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
+# [232] ad_expr
 ad_expr ::= '调用' ASCII_STRING ad_opener?
-# [232] ad_opener
+# [233] ad_opener
 ad_opener ::= '(' expression ')'
-# [233] array_literal
+# [234] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [234] array_element_list
+# [235] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [235] array_element
+# [236] array_element
 array_element ::= argument | '_'
-# [236] iuncta_expr
+# [237] iuncta_expr
 iuncta_expr ::= '元组' type_arguments '[' argument_list? ']'
-# [237] json_literal
+# [238] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [238] json_member
+# [239] json_member
 json_member ::= STRING ':' json_value
-# [239] typed_constructor
+# [240] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [240] field_list
+# [241] field_list
 field_list ::= field_init (',' field_init)*
-# [241] field_init
+# [242] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [242] field_key
+# [243] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [243] construction_source
+# [244] construction_source
 construction_source ::= '取自' call_expr
-# [244] json_value
+# [245] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [245] json_object
+# [246] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [246] json_array
+# [247] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [247] json_string
+# [248] json_string
 json_string ::= STRING
-# [248] json_number
+# [249] json_number
 json_number ::= NUMBER
-# [249] finge_expr
+# [250] finge_expr
 finge_expr ::= '构造' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [250] qualified_ident
+# [251] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [251] praefixum_expr
+# [252] praefixum_expr
 praefixum_expr ::= '前缀' block_stmt
-# [252] scriptum_expr
+# [253] scriptum_expr
 scriptum_expr ::= '格式化' '(' STRING (',' expression)* ')'
-# [253] lege_expr
+# [254] lege_expr
 lege_expr ::= '读取' '行'?
-# [254] reducta_expr
+# [255] reducta_expr
 reducta_expr ::= '归约' '经由' reducta_op ('取自' reducta_source | implied_range_tight) ('且' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [255] reducta_op
+# [256] reducta_op
 reducta_op ::= '求和' | '求积' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '计数' | '第一个'
-# [256] reducta_source
+# [257] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [257] implied_range_tight
+# [258] implied_range_tight
 implied_range_tight ::= ('迄' | '到') unary_expr ('步' unary_expr)?
-# [258] reducta_group
+# [259] reducta_group
 reducta_group ::= '按' (group_key | '[' expression (',' expression)* ']')
-# [259] group_key
+# [260] group_key
 group_key ::= unary_expr
-# [260] reducta_body
+# [261] reducta_body
 reducta_body ::= ('设' | '变量') IDENTIFIER ('且' IDENTIFIER)* block_stmt
-# [261] scan_expr
+# [262] carried_reducta_expr
+carried_reducta_expr ::= '归约' (itera_clause (',' itera_clause)* | '借自' expression) apud_clause? '携带' expression '作为' IDENTIFIER ('变量' itera_binding | '设'? itera_binding)? block_stmt
+# [263] scan_expr
 scan_expr ::= 'scan' '经由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '设' IDENTIFIER block_stmt
-# [262] scan_op
+# [264] scan_op
 scan_op ::= '求和' | '求积' | '最大' | '最小' | '全部' | '任一' | '计数'
-# [263] scan_group
+# [265] scan_group
 scan_group ::= '按' expression
-# [264] scan_order_clause
+# [266] scan_order_clause
 scan_order_clause ::= 'order' ('升序' | '降序')
-# [265] sort_expr
+# [267] sort_expr
 sort_expr ::= '排序' '经由' sort_direction ('取自' | '借自') expression sort_body?
-# [266] sort_direction
+# [268] sort_direction
 sort_direction ::= '升序' | '降序'
-# [267] sort_body
+# [269] sort_body
 sort_body ::= ('设' | '变量') IDENTIFIER block_stmt
-# [268] filum_clause
+# [270] filum_clause
 filum_clause ::= '线程' IDENTIFIER
-# [269] capta_expr
+# [271] capta_expr
 capta_expr ::= '陷阱' block_stmt
-# [270] object_pattern
+# [272] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [271] pattern_property
+# [273] pattern_property
 pattern_property ::= '其余'? IDENTIFIER ('作为' IDENTIFIER)?
-# [272] array_pattern
+# [274] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [273] array_pattern_element
+# [275] array_pattern_element
 array_pattern_element ::= '?' | '其余'? name_slot
-# [274] nota_stmt
+# [276] nota_stmt
 nota_stmt ::= ('显示' | '查看' | '警告' | '写入') expression (',' expression)*
-# [275] entry_header
+# [277] entry_header
 entry_header ::= ('参数' IDENTIFIER)? '异步'? ('退出' expression)?
-# [276] incipit_stmt
+# [278] incipit_stmt
 incipit_stmt ::= '入口' entry_header block_stmt
-# [277] incipiet_stmt
+# [279] incipiet_stmt
 incipiet_stmt ::= '异步入口' entry_header block_stmt
-# [278] probandum_decl
+# [280] probandum_decl
 probandum_decl ::= '验题' STRING proba_modifier* '{' probandum_body '}'
-# [279] probandum_body
+# [281] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [280] proba_stmt
+# [282] proba_stmt
 proba_stmt ::= '测试' STRING proba_modifier* block_stmt
-# [281] proba_modifier
+# [283] proba_modifier
 proba_modifier ::= '预期失败' | '跳过' STRING | '预期' STRING | '仅' | '标签' STRING | '时限' NATURAL | '计量' | '重复' NATURAL | '易碎' NATURAL | '仅于' STRING
-# [282] praepara_block
+# [284] praepara_block
 praepara_block ::= ('备置' | '异步备置' | '收尾' | '异步收尾') '全部'? '异步'? block_stmt
-# [283] fac_stmt
+# [285] fac_stmt
 fac_stmt ::= '执行' fac_modifier? block_stmt cape_clause? ('当' expression)?
-# [284] fac_modifier
+# [286] fac_modifier
 fac_modifier ::= '全部' | 'gregatim' | '设备' | '合格'
-# [285] IDENTIFIER
+# [287] IDENTIFIER
 IDENTIFIER ::=
-# [286] MATH_WORD
+# [288] MATH_WORD
 MATH_WORD ::=
-# [287] NUMBER
+# [289] NUMBER
 NUMBER ::=
-# [288] NATURAL
+# [290] NATURAL
 NATURAL ::=
-# [289] STRING
+# [291] STRING
 STRING ::=
-# [290] ASCII_STRING
+# [292] ASCII_STRING
 ASCII_STRING ::=
-# [291] BACKTICK_STRING
+# [293] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [292] OCTETI_STRING
+# [294] OCTETI_STRING
 OCTETI_STRING ::=
-# [293] REGEX_TYPE_WORD
+# [295] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [294] REGEX_BODY
+# [296] REGEX_BODY
 REGEX_BODY ::=
-# [295] NEWLINE
+# [297] NEWLINE
 NEWLINE ::=
-# [296] WIDTH_MARKER
+# [298] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [297] LISTA_WIDTH_SUGAR
+# [299] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [298] TENSOR_WIDTH_SUGAR
+# [300] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [299] SPARSA_WIDTH_SUGAR
+# [301] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [300] VECTOR_WIDTH_SUGAR
+# [302] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [301] MATRIX_WIDTH_SUGAR
+# [303] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [302] FRONTMATTER_DELIMITER
+# [304] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [303] TOML_LINES
+# [305] TOML_LINES
 TOML_LINES ::=
-# [304] TOML_MARKER
+# [306] TOML_MARKER
 TOML_MARKER ::=
-# [305] FABER_MARKER
+# [307] FABER_MARKER
 FABER_MARKER ::=
-# [306] FABER_TEST_MARKER
+# [308] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [307] STREAM_MARKER
+# [309] STREAM_MARKER
 STREAM_MARKER ::=
-# [308] STREAM_LINES
+# [310] STREAM_LINES
 STREAM_LINES ::=
-# [309] ANNOTATION_NAME
+# [311] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [310] ANNOTATION_FIELD_NAME
+# [312] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [311] NON_NEWLINE_TOKEN
+# [313] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [312] NO_NEWLINE
+# [314] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -843,6 +847,7 @@ NO_NEWLINE ::=
 | [`rumpe_stmt`](#rumpe-stmt) | `#中断-stmt` | live |
 | [`perge_stmt`](#perge-stmt) | `#继续-stmt` | live |
 | [`tacet_stmt`](#tacet-stmt) | `#静默-stmt` | live |
+| [`siste_stmt`](#siste-stmt) | `#停止-stmt` | live |
 | [`iace_stmt`](#iace-stmt) | `#抛错-stmt` | live |
 | [`iace_expr`](#iace-expr) | `#抛错-expr` | live |
 | [`iace_guarded_expr`](#iace-guarded-expr) | `#抛错-guarded-expr` | live |
@@ -928,6 +933,7 @@ NO_NEWLINE ::=
 | [`reducta_group`](#reducta-group) | `#归约-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
 | [`reducta_body`](#reducta-body) | `#归约-body` | live |
+| [`carried_reducta_expr`](#carried-reducta-expr) | `#carried-归约-expr` | live |
 | [`scan_expr`](#scan-expr) | `#scan-expr` | live |
 | [`scan_op`](#scan-op) | `#scan-op` | live |
 | [`scan_group`](#scan-group) | `#scan-group` | live |
@@ -1018,6 +1024,7 @@ productions. It is not a second keyword authority.
 | Declarations | `列` | relational column (experimental; census-types) |
 | Annotation | `contract` | `@ radix` contract-role mark |
 | Type | `拷贝` | copy ownership |
+| Expression | `携带` | carried-reduction initializer introducer (en `with`; contextual) |
 | Control | `守护` | guard |
 | Type | `借自` | borrow / for-in keys |
 | Expression | `降序` | descending sort direction (en `desc`; contextual) |
@@ -1126,6 +1133,7 @@ productions. It is not a second keyword authority.
 | Control | `如果` | if |
 | Control | `否则如果` | else-if |
 | Boolean | `逐项` | element-wise `兜底` modifier: fill each nihil cell (en `each`; contextual) |
+| Statement | `停止` | carried-reduction stop statement (en `stop`; contextual) |
 | Declarations | `设` | write-once local |
 | Testing | `仅` | only |
 | Testing | `仅于` | only-in |
@@ -3305,6 +3313,8 @@ call arguments. Copy-with-changes uses `Genus { … } 取自 source`, and labell
 `归约 经由 <op> 取自 source [在 [coords]] [按 key | 按 [key, …]] ([线程 f] (常量 | 变量) x { 返回 term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `归约 经由 求和 取自 xs + 1` is `(归约 经由 求和 取自 xs) + 1`, and a compound source is parenthesized, `归约 经由 求和 取自 (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`兜底`) fallback clause on a reduction. A grouped `最大` / `最小` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `兜底 逐项 v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `最大值索引` / `最小值索引` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `兜底 逐项 v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `兜底 v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `归约 经由 最大 取自 xs 兜底 0.0`. `经由` is mandatory and selects exactly one of `求和`, `求积`, `最大`, `最小`, `最大值索引`, `最小值索引`, `全部`, `任一`, `计数`, or `第一个`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `经由` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.归约(f)` (en `xs.reduce(f)`).
 
 A head may join several sources in lockstep with `and` (la `且`): `reduce 经由 sum from a and b let x and y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `and` joins sources only; every other operator applies to the reduction's result, so a logical AND on a result needs parentheses, `(reduce 经由 all from f) and r`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. A written range joined in a lockstep head is refused (`reducta_lockstep_range_source`), as in a `for` head; lockstep with `步` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
+
+Carried-state reduction is a separate form: `reduce from xs at [i] with initial as total let item { … }`. It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `and`, nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. `let` may be omitted (all source values are discarded), and `?` discards a single slot. `步` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `停止`) is a statement only at a statement boundary inside the carried body, including an `则` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `在 [coords]` binds one integer coordinate per source axis. A body is claimed only when `(常量 | 变量) IDENTIFIER '{'` follows, so a declaration such as `常量 numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `返回` term per element. Without a body, each source element is the term. `线程 f` requires a body and a kernel context; it retains the existing sum path, while other `线程` operators fail closed by name until their lowering is implemented. Without `线程`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

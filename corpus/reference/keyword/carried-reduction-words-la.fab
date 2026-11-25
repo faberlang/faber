@@ -1,0 +1,20 @@
++++ toml
+term = "carried reduction contextual words la"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "incipit_stmt", "binding_decl", "sit_decl", "expr_stmt"]
+category = "keyword"
+canonical = false
+summary = "cum and siste remain ordinary names outside carried-reduction slots."
+syntax = "sit numerus cum ← 1; sit numerus siste ← cum"
+related = ["reducta"]
+locale = "la"
+
++++ faber
+incipit {
+    sit numerus cum ← 1
+    sit numerus siste ← cum
+    nota siste
+}
+
++++ text stdout
+1

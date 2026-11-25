@@ -296,6 +296,7 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 walk_catch(visitor, catch);
             }
         }
+        StmtKind::Siste => {}
         StmtKind::Ex(extract_stmt) => {
             visitor.visit_expr(&extract_stmt.source);
             for field in &extract_stmt.fields {
@@ -603,6 +604,26 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
             if let Some(identity) = &reduction.identity {
                 visitor.visit_expr(identity);
             }
+        }
+        ExprKind::CarriedReducta(reduction) => {
+            for clause in &reduction.clauses {
+                for source in &clause.sources {
+                    visitor.visit_expr(source);
+                }
+            }
+            for coordinates in &reduction.apud {
+                for coordinate in coordinates {
+                    visitor.visit_ident(coordinate);
+                }
+            }
+            visitor.visit_expr(&reduction.init);
+            visitor.visit_ident(&reduction.carry);
+            for group in &reduction.bindings {
+                for binding in group {
+                    walk_binding_pattern(visitor, binding);
+                }
+            }
+            visitor.visit_block(&reduction.body);
         }
         ExprKind::Scan(scan) => {
             visitor.visit_expr(&scan.source);

@@ -511,7 +511,7 @@ fn resolve_stmt(
         // schema introduces no value bindings or local scopes for this pass,
         // and its ordered column metadata is type-level only.
         StmtKind::Schema(_decl) => {}
-        StmtKind::Enum(_) | StmtKind::Tacet(_) => {}
+        StmtKind::Enum(_) | StmtKind::Tacet(_) | StmtKind::Siste => {}
         StmtKind::Union(decl) => {
             resolver.enter_scope(ScopeKind::Module);
             for param in &decl.type_params {
@@ -1834,6 +1834,43 @@ fn resolve_expr(
             if let Some(body) = &expr.body {
                 resolve_block(resolver, interner, body, errors);
             }
+            resolver.exit_scope();
+        }
+        ExprKind::CarriedReducta(expr) => {
+            for clause in &expr.clauses {
+                for source in &clause.sources {
+                    resolve_expr(resolver, interner, source, errors);
+                }
+            }
+            resolve_expr(resolver, interner, &expr.init, errors);
+            resolver.enter_scope(ScopeKind::Block);
+            for coordinate in expr.apud.iter().flatten() {
+                define_symbol(
+                    resolver,
+                    coordinate.name,
+                    coordinate.span,
+                    SymbolKind::Local,
+                    false,
+                    errors,
+                );
+            }
+            define_symbol(
+                resolver,
+                expr.carry.name,
+                expr.carry.span,
+                SymbolKind::Local,
+                expr.mutability == radix_syntax::AstMutability::Mutable,
+                errors,
+            );
+            for binding in expr.bindings.iter().flatten() {
+                define_binding_pattern(
+                    resolver,
+                    binding,
+                    expr.mutability == radix_syntax::AstMutability::Mutable,
+                    errors,
+                );
+            }
+            resolve_block(resolver, interner, &expr.body, errors);
             resolver.exit_scope();
         }
         ExprKind::Scan(expr) => {

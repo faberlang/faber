@@ -2596,6 +2596,10 @@ help = "Pass a literal or a size name, or a shape of natural numbers, after `{ma
 message = "lockstep reduction lowering is not implemented"
 help = "Reduce one source for now; a head that joins sources with `{et}` has no lowering yet."
 
+[diagnostics.SEM008.issues.reducta_carry_not_lowered]
+message = "carried-state reduction lowering is not implemented"
+help = "The carried reduction parses but cannot yet lower to HIR; use a supported reduction form."
+
 [diagnostics.SEM008.issues.unknown_type_name]
 message = "unknown type name"
 help = "Use a declared or imported type name, and check its spelling"
@@ -6312,6 +6316,34 @@ help = "add '{keyword}' here"
 [diagnostics.PARSE001.issues.reducta_source]
 message = "expected a reduction source after the reduction operator"
 help = "Write `{ex} source` after the reduction operator."
+
+[diagnostics.PARSE001.issues.reducta_requires_via]
+message = "a reduction requires either `via` or a carried-state `with` clause"
+help = "Use `{reducta} {via} operator ...`, or add `{cum} initializer {ut} carry` after a carried-reduction head."
+
+[diagnostics.PARSE001.issues.reducta_carry_group_refused]
+message = "a carried reduction does not accept a `per` grouping clause"
+help = "Remove `{pro}` from the carried-reduction head."
+
+[diagnostics.PARSE001.issues.reducta_carry_filum_refused]
+message = "a carried reduction does not accept a `thread` clause"
+help = "Remove `{filum}` from the carried-reduction head."
+
+[diagnostics.PARSE001.issues.reducta_carry_requires_as]
+message = "a carried reduction requires `as` and an accumulator name"
+help = "After `{cum} initializer`, write `{ut} carry` before the binders and body."
+
+[diagnostics.PARSE001.issues.reducta_carry_binder_arity]
+message = "carried-reduction binders must mirror the source layout"
+help = "Write one binder for each source in its clause, preserving the head's `and` and comma groups."
+
+[diagnostics.PARSE001.issues.reducta_carry_coalesce_refused]
+message = "a carried reduction cannot have an unparenthesized trailing coalesce"
+help = "Put the carried reduction in parentheses before applying `{vel}`, or remove the coalesce."
+
+[diagnostics.PARSE001.issues.reducta_carry_via_exclusive]
+message = "a `via` reduction cannot also use the carried-state `with` clause"
+help = "Choose either `{via}` with an operator or `{cum}` with an initializer, not both."
 
 [diagnostics.PARSE001.issues.reducta_lockstep_requires_body]
 message = "a lockstep reduction needs a body"

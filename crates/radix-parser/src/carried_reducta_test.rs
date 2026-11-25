@@ -17,8 +17,25 @@ impl KeywordPack for CarriedReductionEnPack {
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
         match text {
             "main" => Some("incipit"),
+            "reduce" => Some("reducta"),
+            "via" => Some("via"),
+            "sum" => Some("summa"),
+            "from" => Some("ex"),
+            "and" => Some("et"),
+            "at" => Some("apud"),
             "let" => Some("sit"),
             "with" => Some("cum"),
+            "as" => Some("ut"),
+            "per" => Some("pro"),
+            "thread" => Some("filum"),
+            "ref" => Some("de"),
+            "range" => Some("ab"),
+            "exclusive" => Some("ante"),
+            "inclusive" => Some("usque"),
+            "if" => Some("si"),
+            "then" => Some("ergo"),
+            "or" => Some("aut"),
+            "coalesce" => Some("vel"),
             "stop" => Some("siste"),
             _ => None,
         }
@@ -39,8 +56,25 @@ impl KeywordPack for CarriedReductionEnPack {
     fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
         match latin_key {
             "incipit" => Some("main"),
+            "reducta" => Some("reduce"),
+            "via" => Some("via"),
+            "summa" => Some("sum"),
+            "ex" => Some("from"),
+            "et" => Some("and"),
+            "apud" => Some("at"),
             "sit" => Some("let"),
             "cum" => Some("with"),
+            "ut" => Some("as"),
+            "pro" => Some("per"),
+            "filum" => Some("thread"),
+            "de" => Some("ref"),
+            "ab" => Some("range"),
+            "ante" => Some("exclusive"),
+            "usque" => Some("inclusive"),
+            "si" => Some("if"),
+            "ergo" => Some("then"),
+            "aut" => Some("or"),
+            "vel" => Some("coalesce"),
             "siste" => Some("stop"),
             _ => None,
         }
@@ -49,6 +83,125 @@ impl KeywordPack for CarriedReductionEnPack {
 
 fn parse_en(source: &str) -> ParseResult {
     parse(lex_with_locale_pack(source, &CarriedReductionEnPack))
+}
+
+#[test]
+fn carried_reduction_head_shapes_and_stop_statement_parse() {
+    use radix_syntax::{ExprKind, IfBody, StmtKind};
+
+    for source in [
+        "reduce from a and b with 0 as total let x and y { stop }",
+        "reduce from a, from b with 0 as total let x, y { stop }",
+        "reduce range 4 with 0 as total let i { stop }",
+        "reduce ref map with 0 as total let key { stop }",
+        "reduce exclusive 4 with 0 as total let i { stop }",
+        "reduce from xs at [i] with 0 as total let ? { if condition then stop }",
+        "reduce from xs with 0 as total { stop }",
+    ] {
+        let result = parse_en(source);
+        assert!(result.success(), "{source}: {:?}", result.errors);
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Expr(stmt) = &program.statements[0].kind else {
+            panic!(
+                "expected expression statement for {source}: {:?}",
+                result.errors
+            );
+        };
+        let ExprKind::CarriedReducta(reduction) = &stmt.expr.kind else {
+            panic!(
+                "expected carried reduction for {source}: {:?}",
+                stmt.expr.kind
+            );
+        };
+        assert_eq!(
+            reduction.clauses.len(),
+            if source.contains(", from") { 2 } else { 1 }
+        );
+        assert_eq!(reduction.bindings.len(), reduction.clauses.len());
+        if source.contains("if condition") {
+            let StmtKind::Si(if_stmt) = &reduction.body.statements[0].kind else {
+                panic!("expected conditional carrying stop");
+            };
+            assert!(
+                matches!(if_stmt.then, IfBody::Ergo(ref nested) if matches!(nested.kind, StmtKind::Siste))
+            );
+        } else {
+            assert!(matches!(reduction.body.statements[0].kind, StmtKind::Siste));
+        }
+    }
+}
+
+#[test]
+fn carried_reduction_parser_refusals_have_named_issues() {
+    for (source, expected) in [
+        ("reduce from xs", "reducta_requires_via"),
+        (
+            "reduce from xs per key with 0 as total {}",
+            "reducta_carry_group_refused",
+        ),
+        (
+            "reduce from xs thread lane with 0 as total {}",
+            "reducta_carry_filum_refused",
+        ),
+        (
+            "reduce from xs with 0 let x {}",
+            "reducta_carry_requires_as",
+        ),
+        ("reduce from xs with 0 as {}", "reducta_carry_requires_as"),
+        (
+            "reduce from xs and ys with 0 as total let x {}",
+            "reducta_carry_binder_arity",
+        ),
+        (
+            "reduce from xs with 0 as total let x {} coalesce 1",
+            "reducta_carry_coalesce_refused",
+        ),
+        (
+            "reduce via sum from xs with 0 as total",
+            "reducta_carry_via_exclusive",
+        ),
+    ] {
+        let result = parse_en(source);
+        assert!(
+            result.errors.iter().any(|error| {
+                error.kind == crate::ParseErrorKind::Expected
+                    && error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "issue" && arg.value == expected)
+            }),
+            "expected issue {expected} for {source}, got {:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
+fn stop_call_on_its_own_line_stays_an_expression_in_carried_body() {
+    use radix_syntax::{ExprKind, StmtKind};
+
+    let result = parse_en("reduce from xs with 0 as total {\n    stop()\n    let int after ← 1\n}");
+    assert!(
+        result.success(),
+        "ordinary stop call must parse: {:?}",
+        result.errors
+    );
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Expr(stmt) = &program.statements[0].kind else {
+        panic!("expected carried-reduction expression");
+    };
+    let ExprKind::CarriedReducta(reduction) = &stmt.expr.kind else {
+        panic!("expected carried reduction");
+    };
+    assert_eq!(reduction.body.statements.len(), 2);
+    assert!(matches!(
+        reduction.body.statements[0].kind,
+        StmtKind::Expr(_)
+    ));
+    assert!(matches!(
+        reduction.body.statements[1].kind,
+        StmtKind::Var(_)
+    ));
 }
 
 #[test]

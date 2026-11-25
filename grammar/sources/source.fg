@@ -713,6 +713,8 @@ tree_sitter_missing = []
 # | Expression | `pro` | grouped reduction clause (en `per`; contextual) |
 # | Expression | `quilibet` | any reduction operator (en `any`; contextual) |
 # | Expression | `reducta` | reduction expression head (en `reduce`; contextual) |
+# | Expression | `cum` | carried-reduction initializer introducer (en `with`; contextual) |
+# | Statement | `siste` | carried-reduction stop statement (en `stop`; contextual) |
 # | Expression | `summa` | sum reduction operator (en `sum`) |
 # | Expression | `scan` | ordered prefix-scan head (shared source spelling; contextual) |
 # | Expression | `scan_total` | prefix-scan total-mode introducer (shared source spelling; contextual) |
@@ -980,7 +982,7 @@ statement_core := importa_decl | binding_decl | functio_decl | genus_decl | impl
                | si_stmt | dum_stmt | itera_stmt
                | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt
                | redde_stmt | reddet_stmt | tacebit_stmt | cede_stmt
-               | rumpe_stmt | perge_stmt | tacet_stmt | iace_stmt
+               | rumpe_stmt | perge_stmt | tacet_stmt | siste_stmt | iace_stmt
                | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt | incipiet_stmt
                | ex_stmt | probandum_decl | proba_stmt | block_stmt
                | inc_dec_stmt | expr_stmt
@@ -1443,6 +1445,7 @@ cede_stmt    := 'cede' expression
 rumpe_stmt    := 'rumpe'
 perge_stmt := 'perge'
 tacet_stmt     := 'tacet'
+siste_stmt     := 'siste'
 
 iace_stmt         := iace_expr | iace_guarded_expr
 iace_expr         := ('iace' | 'mori') expression
@@ -1611,7 +1614,7 @@ regex_literal := REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
 primary := IDENTIFIER | literal | regex_literal | 'ego'
          | array_literal | json_literal | typed_constructor | iuncta_expr
          | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr
-         | reducta_expr
+         | reducta_expr | carried_reducta_expr
          | scan_expr
          | sort_expr
          | capta_expr
@@ -1721,6 +1724,9 @@ implied_range_tight := ('ante' | 'usque') unary_expr ('per' unary_expr)?
 reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key := unary_expr
 reducta_body := ('sit' | 'varia') IDENTIFIER ('et' IDENTIFIER)* block_stmt
+# A carried reduction folds each term into an explicit accumulator initialized
+# before the walk. `siste` is a contextual statement only inside its block.
+carried_reducta_expr := 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'cum' expression 'ut' IDENTIFIER ('varia' itera_binding | 'sit'? itera_binding)? block_stmt
 # Ordered prefix scan. `vel` is parsed at the ordinary outer expression level,
 # so a trailing coalesce wraps the complete source-shaped scan result and is
 # never captured as an accumulator seed. The total mode defaults to inclusive;
