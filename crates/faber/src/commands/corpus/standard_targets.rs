@@ -110,7 +110,14 @@ pub(super) fn default_recipe_in(
             )),
         },
         "python" => Ok(Some(python_recipe())),
-        "wasm" => Ok(Some(wasm_recipe())),
+        "wasm" => match base("runtime/wasm") {
+            Some(runtime) => Ok(Some(wasm_recipe(runtime))),
+            None => Err(
+                "standard target wasm needs the wasm host runtime (runtime/wasm/host.mjs is not \
+                 embedded); pin [targets.wasm] in corpus.toml"
+                    .to_owned(),
+            ),
+        },
         "llvm" => Ok(Some(llvm_recipe())),
         "sexp" => Ok(Some(sexp_recipe())),
         "roundtrip" => Ok(Some(shell(None).with_mode("roundtrip"))),
@@ -355,13 +362,17 @@ fn python_recipe() -> SuiteTarget {
 }
 
 /// WebAssembly: assemble WAT and invoke the exported Faber entry through wasmtime.
-fn wasm_recipe() -> SuiteTarget {
-    let mut recipe = shell(None);
-    recipe.runtime_tool = Some("wasmtime".to_owned());
+fn wasm_recipe(runtime: PathBuf) -> SuiteTarget {
+    let mut recipe = shell(Some(runtime));
+    recipe.runtime_tool = Some("node".to_owned());
     recipe.emit = Some("wasm-text".to_owned());
     recipe.extension = Some("wat".to_owned());
     recipe.build = args(&["wat2wasm", "{source}", "-o", "{artifact}"]);
-    recipe.run = args(&["wasmtime", "run", "--invoke", "incipit", "{artifact}"]);
+    // `wasmtime run` cannot define the closed `faber_rt_v1` import surface, so
+    // the run goes through the repository's Node host (`runtime/wasm/host.mjs`),
+    // which interns the module's declared literal table and implements the v1
+    // rows the corpus cases import.
+    recipe.run = args(&["node", "{runtime}/host.mjs", "{artifact}"]);
     recipe
 }
 

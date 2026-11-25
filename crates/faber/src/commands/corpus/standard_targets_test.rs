@@ -35,12 +35,21 @@ fn emitted_host_default_recipes_fix_the_worker_count_at_emit() {
             "{target} must sweep by emitting per worker count"
         );
     }
-    let wasm = default_recipe_in("wasm", None, None)
+    let wasm_embedded = embedded_with("wasm");
+    let wasm = default_recipe_in("wasm", None, Some(wasm_embedded.path()))
         .expect("no error")
         .expect("wasm default");
     assert!(
         !wasm.emit_threads,
         "a recipe whose artifact does not bake the count keeps the run argv flag"
+    );
+    let message = match default_recipe_in("wasm", None, None) {
+        Err(message) => message,
+        Ok(_) => panic!("wasm without its host runtime must refuse by name"),
+    };
+    assert!(
+        message.contains("runtime/wasm"),
+        "the refusal names the missing tree: {message}"
     );
 }
 
@@ -68,17 +77,15 @@ fn standard_mode_targets_carry_only_their_mode() {
 }
 
 #[test]
-fn wasm_default_recipe_assembles_then_runs_with_named_wasmtime_runtime() {
-    let recipe = default_recipe_in("wasm", None, None)
+fn wasm_default_recipe_assembles_then_runs_on_the_repository_node_host() {
+    let embedded = embedded_with("wasm");
+    let recipe = default_recipe_in("wasm", None, Some(embedded.path()))
         .expect("no error")
         .expect("wasm default");
-    assert_eq!(recipe.runtime_tool.as_deref(), Some("wasmtime"));
+    assert_eq!(recipe.runtime_tool.as_deref(), Some("node"));
     assert_eq!(recipe.emit.as_deref(), Some("wasm-text"));
     assert_eq!(recipe.build, ["wat2wasm", "{source}", "-o", "{artifact}"]);
-    assert_eq!(
-        recipe.run,
-        ["wasmtime", "run", "--invoke", "incipit", "{artifact}"]
-    );
+    assert_eq!(recipe.run, ["node", "{runtime}/host.mjs", "{artifact}"]);
     assert!(
         recipe.mode.is_none(),
         "wasm cases must execute, not stop at build"
