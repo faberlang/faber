@@ -1,11 +1,16 @@
-//! Byte layout of plain `genus` records shared by device admission, the kernel ABI,
-//! record projections, and the runner's record-row codec. General semantic-to-layout
-//! classification lives in `layout`; it cannot resolve fields without validation metadata.
+//! Byte layout of plain `genus` records and structural records shared by device
+//! admission, the kernel ABI, record projections, and the runner's record-row codec.
+//! General semantic-to-layout classification lives in `layout`; it cannot resolve
+//! fields without validation metadata.
 //!
 //! `resolve_struct_layout` reads a direct struct type and the matching type/layout tables,
 //! declaration-order list, field-type map, generic parameters, and optional/opaque flags in
 //! `MirValidationContext`. Field symbols belong to the accompanying interner. The order list,
-//! not map iteration or symbol order, determines offsets; callers must supply coherent facts.
+//! not map iteration or symbol order, determines a genus's offsets; callers must supply
+//! coherent facts. A structural `Type::Record` is laid out from its `RecordLeafSchema`
+//! instead, in lexical label order per level, which requires the context's interner. Field
+//! order in a resolved layout is declaration order for genus, lexical label order for
+//! records; an internal ABI fact, not a language promise.
 //!
 //! Admitted scalars and literal-capacity scalar arrays use their byte alignment. Vectors with
 //! four-byte elements admit widths two and four, aligned to their size. Width three is refused:
@@ -26,7 +31,8 @@ use crate::{
     MirDeviceVectorLayout, MirDeviceViewElement, MirLayoutKind, MirScalarLayout, MirType,
     MirValidationContext,
 };
-use radix_lexer::Symbol;
+use radix_lexer::{Interner, Symbol};
+use radix_types::record_projection::{RecordLeaf, RecordLeafSchema};
 use radix_types::{IndexExpr, IndexId, Primitive, Type, TypeId};
 use serde::{Deserialize, Serialize};
 
@@ -56,14 +62,17 @@ pub struct MirStructField {
 
 /// Owned layout of a plain record, usable for parameters and record-valued buffer cells.
 ///
-/// Resolver-produced layouts retain declaration order and round the total size to `align`.
-/// They contain at least one field, although zero-capacity array fields can have zero size.
+/// Resolver-produced layouts retain their field order — declaration order for genus,
+/// lexical label order for records — and round the total size to `align`. They contain
+/// at least one field, although zero-capacity array fields can have zero size.
 /// A record consisting solely of zero-capacity arrays can therefore have size zero and a
 /// nonzero alignment. This is a storage description, not proof that every ABI accepts it by value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirStructLayout {
-    /// Instance fields in the order supplied by `struct_field_order`, never symbol order.
-    /// Extra field-map entries absent from that order list do not appear in the layout.
+    /// Genus fields in the order supplied by `struct_field_order`, never symbol order;
+    /// structural-record fields in lexical label order. Field order is an internal ABI
+    /// fact, not a language promise. Extra field-map entries absent from the order list
+    /// do not appear in the layout.
     pub fields: Vec<MirStructField>,
     /// Padded record size in bytes; at most `MAX_STRUCT_LAYOUT_BYTES` on successful resolution.
     pub size: u32,
@@ -84,7 +93,7 @@ pub enum StructLayoutRefusal {
     UnknownFields,
     /// The genus is opaque (runtime-owned), not a plain data record.
     OpaqueGenus,
-    /// A genus with no instance fields.
+    /// A genus with no instance fields, or a structural record with no leaves.
     EmptyGenus,
     /// A scalar boolean has no admitted record-field encoding here.
     Bool,
@@ -96,8 +105,14 @@ pub enum StructLayoutRefusal {
     Generic,
     /// A positional tuple field has no record-field layout here.
     Tuple,
-    /// A structural record field has no record-field layout here.
+    /// Retained consumer-facing category for a structural record field; the resolver
+    /// itself now lays records out and no longer produces this refusal.
     Record,
+    /// A structural record needs the context's interner to order its labels lexically.
+    RecordNeedsInterner,
+    /// The record's leaf schema cannot be established from the type arena (an
+    /// unsupported leaf such as a tensor, an unresolved shape, or a cycle).
+    RecordSchema,
     /// An unbounded or ranged array field is not a fixed scalar row.
     List,
     /// A map or ledger requires runtime-owned storage.
@@ -135,6 +150,8 @@ impl StructLayoutRefusal {
             Self::Generic => "generic",
             Self::Tuple => "tuple",
             Self::Record => "record",
+            Self::RecordNeedsInterner => "record_needs_interner",
+            Self::RecordSchema => "record_schema",
             Self::List => "list",
             Self::Map => "map",
             Self::Set => "set",
@@ -162,6 +179,8 @@ impl StructLayoutRefusal {
             Self::Generic => "generic field or genus",
             Self::Tuple => "tuple field",
             Self::Record => "record field",
+            Self::RecordNeedsInterner => "record requires an interner",
+            Self::RecordSchema => "record schema unavailable",
             Self::List => "list field",
             Self::Map => "map field",
             Self::Set => "set field",
@@ -192,23 +211,28 @@ struct FieldSpec {
     element: MirDeviceViewElement,
 }
 
-/// Resolve a direct `Type::Struct` using the context's declaration-ordered field facts.
+/// Resolve a direct `Type::Struct` or `Type::Record` into its byte layout.
 ///
 /// The top-level type is not alias-unwrapped; field types and bounded-array element types
 /// are. Field `MirType` layout hints are ignored in favor of semantic type classification.
-/// The result owns its rows and borrows nothing from `ctx`; the context is unchanged.
+/// A genus resolves from the context's declaration-ordered field facts; a structural
+/// record resolves from its `RecordLeafSchema` and needs the context's interner. The
+/// result owns its rows and borrows nothing from `ctx`; the context is unchanged.
 /// Callers must keep cumulative padded field arithmetic within `u32`; this is not checked
 /// incrementally by the packer, even though the final size has a much smaller ceiling.
-/// `struct_field_order` must list each instance field exactly once, with matching map entries;
-/// duplicate names are packed repeatedly and extra map entries are ignored rather than
-/// diagnosed. An absent generic-parameter row is treated like an empty one. The resolver does
-/// not require an interner lookup or attach the returned layout to the context's layout table.
+/// `struct_field_order` must list each genus instance field exactly once, with matching map
+/// entries; duplicate names are packed repeatedly and extra map entries are ignored rather
+/// than diagnosed. An absent generic-parameter row is treated like an empty one. The genus
+/// path requires no interner lookup and does not attach the returned layout to the context's
+/// layout table.
 ///
 /// # Errors
 /// Returns a whole-record refusal for a non-struct, opaque/generic/empty record, or missing
-/// field facts. Otherwise returns the first field refusal in declaration order. Optional or
-/// nullable field flags take precedence over field classification. Packing can return
-/// `TooLarge`; an oversized individual bounded array instead returns `UnsupportedField`.
+/// genus field facts. A structural record without an interner is refused `RecordNeedsInterner`;
+/// one whose schema cannot be established is refused `RecordSchema`. Otherwise returns the
+/// first field refusal in field order. Optional or nullable genus field flags take precedence
+/// over field classification. Packing can return `TooLarge`; an oversized individual bounded
+/// array instead returns `UnsupportedField`.
 ///
 /// # Panics
 /// Panics if a referenced type or index ID is outside the context's arenas. Padding/offset
@@ -221,6 +245,7 @@ pub fn resolve_struct_layout(
     let types = ctx.types.as_table();
     let def_id = match types.get(ty.semantic_id()) {
         Type::Struct(def_id) => *def_id,
+        Type::Record(_) => return resolve_record_layout(ty, ctx),
         Type::Applied(_, _) | Type::Param(_) => return Err(StructLayoutRefusal::Generic),
         _ => return Err(StructLayoutRefusal::NotAGenus),
     };
@@ -244,9 +269,9 @@ pub fn resolve_struct_layout(
         return Err(StructLayoutRefusal::EmptyGenus);
     }
     let mut specs = Vec::with_capacity(order.len());
-    // Declaration order is part of the ABI: map iteration could silently change both field
-    // offsets and the layout used by host codecs. Nullable flags must be checked before the
-    // base field type, which otherwise looks like an ordinary admitted scalar.
+    // Declaration order is part of the genus ABI: map iteration could silently change both
+    // field offsets and the layout used by host codecs. Nullable flags must be checked before
+    // the base field type, which otherwise looks like an ordinary admitted scalar.
     for name in order {
         let Some(field_ty) = fields.get(name) else {
             return Err(StructLayoutRefusal::UnknownFields);
@@ -267,6 +292,107 @@ pub fn resolve_struct_layout(
     pack_fields(&specs)
 }
 
+/// Resolve a structural record (`Type::Record`) into its byte layout.
+///
+/// Records carry no declaration-order facts in the validation context, so their layout
+/// follows [`RecordLeafSchema`]'s lexical label order at every level, making it independent
+/// of the order labels were interned in. Two structurally identical records interned in
+/// opposite label orders resolve to identical offsets. This is an internal ABI fact for
+/// device admission and codecs, not a language promise about source field order.
+fn resolve_record_layout(
+    ty: MirType,
+    ctx: &MirValidationContext<'_>,
+) -> Result<MirStructLayout, StructLayoutRefusal> {
+    record_layout_for(ty.semantic_id(), ctx)
+}
+
+/// Layout a record type (possibly under aliases) from its leaf schema. Nested record
+/// groups resolve recursively into one [`MirDeviceViewElement::Record`] field carrying
+/// the nested size and alignment; scalar leaves classify through [`field_spec`], which
+/// keeps the named per-leaf refusals.
+fn record_layout_for(
+    raw_ty: TypeId,
+    ctx: &MirValidationContext<'_>,
+) -> Result<MirStructLayout, StructLayoutRefusal> {
+    let Some(interner) = ctx.interner.as_interner() else {
+        return Err(StructLayoutRefusal::RecordNeedsInterner);
+    };
+    let types = ctx.types.as_table();
+    let mut record_ty = raw_ty;
+    while let Type::Alias(_, target) = types.get(record_ty) {
+        record_ty = *target;
+    }
+    let schema = RecordLeafSchema::extract_shape(record_ty, types, interner)
+        .map_err(|_| StructLayoutRefusal::RecordSchema)?;
+    let specs = record_field_specs(ctx, schema.leaves(), 0, record_ty, interner)?;
+    pack_fields(&specs)
+}
+
+/// Group lexically ordered leaves per level under `record_ty`, the way a record's own
+/// leaf schema groups (`radix_types::record_projection`'s `build_record`). `depth` is
+/// this level's index into each leaf's path; the leaf slice contains exactly the leaves
+/// beneath `record_ty`. A field whose group is empty is an empty nested record and is
+/// refused; a scalar leaf classifies through `field_spec`; a deeper group resolves its
+/// nested record type recursively into one field.
+fn record_field_specs(
+    ctx: &MirValidationContext<'_>,
+    leaves: &[RecordLeaf],
+    depth: usize,
+    record_ty: TypeId,
+    interner: &Interner,
+) -> Result<Vec<FieldSpec>, StructLayoutRefusal> {
+    let types = ctx.types.as_table();
+    let Type::Record(fields) = types.get(record_ty) else {
+        return Err(StructLayoutRefusal::RecordSchema);
+    };
+    if fields.is_empty() {
+        return Err(StructLayoutRefusal::EmptyGenus);
+    }
+    let mut ordered: Vec<_> = fields.iter().collect();
+    ordered.sort_by_key(|(label, _)| interner.resolve(**label));
+    let mut specs = Vec::with_capacity(ordered.len());
+    // The schema's lexical order makes each label's leaves one contiguous run.
+    let mut start = 0usize;
+    for (label, field_ty) in ordered {
+        let Some(begin) = leaves[start..]
+            .iter()
+            .position(|leaf| leaf.key.path[depth] == *label)
+            .map(|at| start + at)
+        else {
+            // Only an empty nested record produces no leaves.
+            return Err(StructLayoutRefusal::EmptyGenus);
+        };
+        let mut end = begin + 1;
+        while end < leaves.len() && leaves[end].key.path[depth] == *label {
+            end += 1;
+        }
+        let group = &leaves[begin..end];
+        start = end;
+        if group[0].key.path.len() == depth + 1 {
+            specs.push(field_spec(ctx, *label, group[0].ty)?);
+            continue;
+        }
+        // Nested record: resolve its own type, normalizing aliases the way the
+        // schema's visit did, then lay the group out one level deeper.
+        let mut nested = *field_ty;
+        while let Type::Alias(_, target) = types.get(nested) {
+            nested = *target;
+        }
+        if !matches!(types.get(nested), Type::Record(_)) {
+            return Err(StructLayoutRefusal::RecordSchema);
+        }
+        let nested_layout = record_field_specs(ctx, group, depth + 1, nested, interner)
+            .and_then(|nested| pack_fields(&nested))?;
+        specs.push(FieldSpec {
+            name: *label,
+            size: nested_layout.size,
+            align: nested_layout.align,
+            element: MirDeviceViewElement::Record(nested),
+        });
+    }
+    Ok(specs)
+}
+
 /// Classify aliases before layout lookup so unsupported aggregate families retain named
 /// refusals rather than collapsing into a generic layout-table error.
 fn field_spec(
@@ -283,7 +409,18 @@ fn field_spec(
         Type::Struct(_) => return Err(StructLayoutRefusal::NestedGenus),
         Type::Applied(_, _) | Type::Param(_) => return Err(StructLayoutRefusal::Generic),
         Type::Tuple(_) => return Err(StructLayoutRefusal::Tuple),
-        Type::Record(_) => return Err(StructLayoutRefusal::Record),
+        Type::Record(_) => {
+            // A structural record field inlines its own lexically ordered layout as
+            // one `Record`-element field; record needs an interner, hence these named
+            // refusals instead of the retired `Record` category.
+            let layout = record_layout_for(ty, ctx)?;
+            return Ok(FieldSpec {
+                name,
+                size: layout.size,
+                align: layout.align,
+                element: MirDeviceViewElement::Record(ty),
+            });
+        }
         Type::Array(_) | Type::RangedArray { .. } => return Err(StructLayoutRefusal::List),
         Type::BoundedArray { element, capacity } => {
             return bounded_array_spec(ctx, name, *element, *capacity);

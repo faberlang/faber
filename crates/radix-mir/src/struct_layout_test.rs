@@ -8,12 +8,13 @@
 
 use crate::struct_layout::pack_table_with_packed_vec3;
 use crate::{
-    MAX_STRUCT_LAYOUT_BYTES, MirDeviceVectorLayout, MirDeviceViewElement, MirScalarLayout,
-    MirStructLayout, MirType, MirValidationContext, StructLayoutRefusal, resolve_struct_layout,
+    MAX_STRUCT_LAYOUT_BYTES, MirDeviceVectorLayout, MirDeviceViewElement, MirInterner,
+    MirScalarLayout, MirStructLayout, MirType, MirValidationContext, StructLayoutRefusal,
+    resolve_struct_layout,
 };
 use handroll::FxHashMap;
 use radix_hir::DefId;
-use radix_lexer::Symbol;
+use radix_lexer::{Interner, Symbol};
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 const DEF: DefId = DefId(7);
@@ -385,11 +386,10 @@ fn refuses_generics() {
 }
 
 #[test]
-fn refuses_tuple_record_list_map_set_tensor() {
+fn refuses_tuple_list_map_set_tensor() {
     let mut t = Types::new();
     let f = t.f32();
     let tuple = t.table.intern(Type::Tuple(vec![f, f]));
-    let record = t.table.intern(Type::Record(FxHashMap::default()));
     let list = t.table.intern(Type::Array(f));
     let map = t.table.intern(Type::Map(f, f));
     let set = t.table.intern(Type::Set(f));
@@ -397,7 +397,6 @@ fn refuses_tuple_record_list_map_set_tensor() {
     let shape = t.table.intern_index(IndexExpr::Tuple(vec![dim]));
     let tensor = t.table.tensor_with_shape(f, shape);
     assert_eq!(refusal(&t, &[tuple]), StructLayoutRefusal::Tuple);
-    assert_eq!(refusal(&t, &[record]), StructLayoutRefusal::Record);
     assert_eq!(refusal(&t, &[list]), StructLayoutRefusal::List);
     assert_eq!(refusal(&t, &[map]), StructLayoutRefusal::Map);
     assert_eq!(refusal(&t, &[set]), StructLayoutRefusal::Set);
@@ -485,6 +484,8 @@ fn refusal_reasons_are_lowercase_and_distinct() {
         R::Generic,
         R::Tuple,
         R::Record,
+        R::RecordNeedsInterner,
+        R::RecordSchema,
         R::List,
         R::Map,
         R::Set,
@@ -514,4 +515,184 @@ fn layout_table_serialization_round_trips() {
     let back: MirStructLayout = serde_json::from_str(&json).expect("deserializes");
     assert_eq!(back, layout);
     assert_eq!(back.fields[2].element, layout.fields[2].element);
+}
+
+// --- Structural records -------------------------------------------------------
+
+/// Build a record type from `(text, type)` pairs, interning labels in the given order.
+fn record_of(table: &mut TypeTable, interner: &mut Interner, fields: &[(&str, TypeId)]) -> TypeId {
+    let fields: Vec<(Symbol, TypeId)> = fields
+        .iter()
+        .map(|(name, ty)| (interner.intern(name), *ty))
+        .collect();
+    table.record(fields)
+}
+
+/// Resolve a record type with an interner-carrying context.
+fn resolve_record(
+    table: &TypeTable,
+    interner: &Interner,
+    record: TypeId,
+) -> Result<MirStructLayout, StructLayoutRefusal> {
+    let mut ctx = MirValidationContext::new(table);
+    ctx.interner = MirInterner::Borrowed(interner);
+    resolve_struct_layout(MirType::semantic(record), &ctx)
+}
+
+fn record_refusal(table: &TypeTable, interner: &Interner, record: TypeId) -> StructLayoutRefusal {
+    resolve_record(table, interner, record).expect_err("must be refused")
+}
+
+#[test]
+fn record_layout_is_lexical_and_interning_order_independent() {
+    // { a: i32, b: f32 }: one record's labels are interned in lexical order, the
+    // other's in the opposite order. Layout order is lexical label order at every
+    // level, so both resolve to identical offsets.
+    let mut interner = Interner::new();
+    let mut t = TypeTable::new();
+    let f = t.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i = t.primitive(Primitive::Numerus);
+    let first = record_of(&mut t, &mut interner, &[("a", i), ("b", f)]);
+    let first = resolve_record(&t, &interner, first).expect("first layout");
+    assert_eq!(rows(&first), vec![(0, 8, 8), (8, 4, 4)]);
+    assert_eq!((first.size, first.align), (16, 8));
+
+    let mut opposite = Interner::new();
+    let mut other = TypeTable::new();
+    let f = other.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i = other.primitive(Primitive::Numerus);
+    let second = record_of(&mut other, &mut opposite, &[("b", f), ("a", i)]);
+    let second = resolve_record(&other, &opposite, second).expect("second layout");
+    assert_eq!(rows(&second), rows(&first));
+    let a_symbol = opposite.intern("a");
+    assert_eq!(second.fields[0].name, a_symbol);
+    assert_eq!(second.fields[1].name, opposite.intern("b"));
+}
+
+#[test]
+fn nested_record_fields_carry_nested_size_and_alignment() {
+    // { z: f32, inner: { x: f32, y: i32 } }: inner is 16/8, so it sits at 8;
+    // the whole record is 24/8. The nested field is one Record-element row.
+    let mut interner = Interner::new();
+    let mut t = TypeTable::new();
+    let f = t.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i = t.primitive(Primitive::Numerus);
+    let inner = record_of(&mut t, &mut interner, &[("x", f), ("y", i)]);
+    let inner_layout = resolve_record(&t, &interner, inner).expect("inner layout");
+    assert_eq!(rows(&inner_layout), vec![(0, 4, 4), (8, 8, 8)]);
+    assert_eq!((inner_layout.size, inner_layout.align), (16, 8));
+
+    let outer = record_of(&mut t, &mut interner, &[("z", f), ("inner", inner)]);
+    let outer_layout = resolve_record(&t, &interner, outer).expect("outer layout");
+    // Lexical label order: "inner" precedes "z". The nested row carries the
+    // nested size (16) and alignment (8), so z lands after the inner payload.
+    assert_eq!(rows(&outer_layout), vec![(0, 16, 8), (16, 4, 4)]);
+    assert_eq!((outer_layout.size, outer_layout.align), (24, 8));
+    assert_eq!(
+        outer_layout.fields[0].element,
+        MirDeviceViewElement::Record(inner)
+    );
+
+    // A third level: { inner: { deep: { one: f32 } } } lays out to 4/4 with the
+    // chain outer -> inner -> deep all carrying Record elements.
+    let deep = record_of(&mut t, &mut interner, &[("one", f)]);
+    let middle = record_of(&mut t, &mut interner, &[("deep", deep)]);
+    let root = record_of(&mut t, &mut interner, &[("inner", middle)]);
+    let root_layout = resolve_record(&t, &interner, root).expect("root layout");
+    assert_eq!(rows(&root_layout), vec![(0, 4, 4)]);
+    assert_eq!(
+        root_layout.fields[0].element,
+        MirDeviceViewElement::Record(middle)
+    );
+}
+
+#[test]
+fn genus_record_field_inlines_the_record_layout() {
+    // A genus with a structural record field: { a: f32, rec: { x: f32, y: i32 } }
+    // packs a (4/4) then rec (16/8) at offset 8; total 24/8. The nested field is
+    // one Record-element row, not a refusal.
+    let mut interner = Interner::new();
+    let mut t = Types::new();
+    let f = t.f32();
+    let i = t.int();
+    let rec = record_of(&mut t.table, &mut interner, &[("x", f), ("y", i)]);
+    let mut ctx = MirValidationContext::new(&t.table);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let order = names(2);
+    let map: FxHashMap<Symbol, MirType> = [(order[0], f), (order[1], rec)]
+        .into_iter()
+        .map(|(name, ty)| (name, MirType::semantic(ty)))
+        .collect();
+    ctx.struct_fields.insert(DEF, map);
+    ctx.struct_field_order.insert(DEF, order);
+    let layout =
+        resolve_struct_layout(MirType::semantic(t.genus), &ctx).expect("genus with record field");
+    assert_eq!(rows(&layout), vec![(0, 4, 4), (8, 16, 8)]);
+    assert_eq!((layout.size, layout.align), (24, 8));
+    assert_eq!(layout.fields[1].element, MirDeviceViewElement::Record(rec));
+}
+
+#[test]
+fn record_leaves_keep_named_refusals() {
+    let mut interner = Interner::new();
+    let mut t = TypeTable::new();
+    let f = t.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let d = t.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let b = t.primitive(Primitive::Bivalens);
+    let text = t.primitive(Primitive::Textus);
+    let dim = t.intern_index(IndexExpr::Literal(8));
+    let shape = t.intern_index(IndexExpr::Tuple(vec![dim]));
+    let tensor = t.tensor_with_shape(f, shape);
+    for (name, ty, expected) in [
+        ("t", tensor, StructLayoutRefusal::Tensor),
+        ("flag", b, StructLayoutRefusal::Bool),
+        ("wide", d, StructLayoutRefusal::F64),
+        ("note", text, StructLayoutRefusal::Text),
+    ] {
+        let record = record_of(&mut t, &mut interner, &[(name, ty)]);
+        assert_eq!(record_refusal(&t, &interner, record), expected);
+    }
+}
+
+#[test]
+fn record_without_interner_is_refused_by_name() {
+    let mut interner = Interner::new();
+    let mut t = TypeTable::new();
+    let f = t.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let record = record_of(&mut t, &mut interner, &[("x", f)]);
+    let ctx = MirValidationContext::new(&t);
+    assert_eq!(
+        resolve_struct_layout(MirType::semantic(record), &ctx),
+        Err(StructLayoutRefusal::RecordNeedsInterner)
+    );
+}
+
+#[test]
+fn empty_and_schema_broken_records_are_refused() {
+    let mut interner = Interner::new();
+    let mut t = TypeTable::new();
+    let f = t.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    // A record with no fields has no layout.
+    let empty = record_of(&mut t, &mut interner, &[]);
+    assert_eq!(
+        record_refusal(&t, &interner, empty),
+        StructLayoutRefusal::EmptyGenus
+    );
+    // An empty nested record field is refused too.
+    let outer = record_of(&mut t, &mut interner, &[("hole", empty), ("x", f)]);
+    assert_eq!(
+        record_refusal(&t, &interner, outer),
+        StructLayoutRefusal::EmptyGenus
+    );
+    // A record leaf the schema cannot establish (an unresolved tensor shape) is
+    // refused as a schema failure.
+    let hole = t.fresh_index_infer_var();
+    let axis = t.intern_index(IndexExpr::Infer(hole));
+    let shape = t.intern_index(IndexExpr::Tuple(vec![axis]));
+    let unresolved = t.tensor_with_shape(f, shape);
+    let broken = record_of(&mut t, &mut interner, &[("t", unresolved)]);
+    assert_eq!(
+        record_refusal(&t, &interner, broken),
+        StructLayoutRefusal::RecordSchema
+    );
 }

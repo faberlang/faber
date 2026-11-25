@@ -226,6 +226,23 @@ impl RecordLeafSchema {
         &self.leaves
     }
 
+    /// Extract the lexically ordered leaf shape of a record type for byte layout.
+    ///
+    /// The root is [`DefId::INVALID`]: the schema's keys name layout paths only and
+    /// carry no source-parameter identity, so this is a layout fact and never a
+    /// projection selection key. Layout consumers such as MIR's struct resolver use
+    /// this entry point; it reuses `extract` and `visit`, and no second walker exists.
+    ///
+    /// # Errors
+    /// Refuses non-record roots and carriers whose structure cannot be established.
+    pub fn extract_shape(
+        root_type: TypeId,
+        types: &TypeTable,
+        interner: &Interner,
+    ) -> Result<Self, ProjectionError> {
+        Self::extract(DefId::INVALID, root_type, types, interner)
+    }
+
     /// Select exact leaves or complete record subtrees; an empty path names the root.
     ///
     /// # Errors

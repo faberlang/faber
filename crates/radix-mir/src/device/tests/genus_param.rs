@@ -414,8 +414,7 @@ fn gate_refuses_a_whole_genus_parameter_copy_by_name() {
     let run = run(&PARAMS_LIKE, "gim", Body::WholeCopy, true);
     assert!(
         shapes(&run.gate).contains(
-            &"device genus parameter: only a direct scalar or vector field read is admitted"
-                .to_owned()
+            &"device genus parameter: only a named field-chain read is admitted".to_owned()
         ),
         "got {:?}",
         shapes(&run.gate)

@@ -42,7 +42,7 @@ use crate::{
     MirStatementKind, MirTemp, MirTensorLocusLayout, MirTensorStorageLayout, MirTerminator,
     MirTerminatorKind, MirType, MirValidationContext, MirValue, MirValueKind, ValidatedMir,
 };
-use crate::{MirLocalId, MirStructLayout, resolve_struct_layout};
+use crate::{MirLocalId, MirStructField, MirStructLayout, resolve_struct_layout};
 use handroll::FxHashMap;
 use radix_types::MirMathFunction;
 use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
@@ -73,7 +73,7 @@ const SHAPE_GENUS_PARAM: &str = "device genus parameter";
 const SHAPE_GENUS_PARAM_MUTABLE: &str = "device genus parameter: mutable (read-only only)";
 const SHAPE_GENUS_PARAM_WRITE: &str = "device genus parameter: field write";
 const SHAPE_GENUS_PARAM_PROJECTION: &str =
-    "device genus parameter: only a direct scalar or vector field read is admitted";
+    "device genus parameter: only a named field-chain read is admitted";
 const SHAPE_GENUS_LOCAL_GENERIC: &str = "device genus local: generic";
 const SHAPE_GENUS_LOCAL_OPAQUE: &str = "device genus local: opaque";
 const SHAPE_GENUS_LOCAL_UNKNOWN_FIELDS: &str = "device genus local: unknown fields";
@@ -320,6 +320,10 @@ struct DeviceSafeClassifier<'a> {
     /// Resolved, non-`MutRef` struct parameters keyed by this function's local IDs. Their layout
     /// permits direct field reads, not whole-struct reads or writes.
     genus_params: FxHashMap<MirLocalId, MirStructLayout>,
+    /// Resolved, non-`MutRef` structural-record parameters keyed by local IDs, mirroring
+    /// `genus_params`. Their layout permits named field-chain reads through nested records;
+    /// missing rows mean the parameter was refused or is `MutRef`, not admission.
+    record_params: FxHashMap<MirLocalId, MirStructLayout>,
     /// Non-`MutRef` record-element view parameters with resolved record layouts. Used to admit
     /// indexed field projections and identify narrow field operands.
     record_view_params: FxHashMap<MirLocalId, MirStructLayout>,
@@ -368,6 +372,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             in_single_lane_function: false,
             reduction_terms: handroll::FxHashSet::default(),
             genus_params: FxHashMap::default(),
+            record_params: FxHashMap::default(),
             record_view_params: FxHashMap::default(),
             narrow_locals: handroll::FxHashSet::default(),
             narrow_temps: handroll::FxHashSet::default(),
@@ -540,6 +545,15 @@ impl<'a> DeviceSafeClassifier<'a> {
             // Local structs are scalarized values; ABI parameter layout restrictions do not apply.
             Type::Struct(_) if self.in_lane_form_function => {
                 self.check_genus_local_type(ty);
+            }
+            // Structural records are lane-form aggregates too: the shared resolver is the
+            // whole check, and a refusal keeps its named reason. Outside lane form the
+            // aggregate refusal below still applies, and record returns are refused by name
+            // before this arm is ever reached.
+            Type::Record(_) if self.in_lane_form_function => {
+                if let Err(refusal) = resolve_struct_layout(ty, self.validation) {
+                    self.record_layout(format!("kernel record layout: {}", refusal.reason()));
+                }
             }
             Type::Array(_)
             | Type::Tuple(_)
@@ -742,29 +756,42 @@ impl<'a> DeviceSafeClassifier<'a> {
                 MirPlaceBase::Temp(temp) => self.narrow_temps.contains(&temp),
             },
             MirOperand::Place(place) => {
-                let layout = self
-                    .record_view_base(place)
-                    .or_else(|| self.genus_param_base(place));
-                let field = place
-                    .projections
-                    .iter()
-                    .find_map(|projection| match projection {
-                        MirProjection::Field(name) => Some(*name),
-                        _ => None,
+                // Record-element views read `[index, field]`; the first named field
+                // names the row's leaf.
+                if let Some(layout) = self.record_view_base(place) {
+                    let field = place
+                        .projections
+                        .iter()
+                        .find_map(|projection| match projection {
+                            MirProjection::Field(name) => Some(*name),
+                            _ => None,
+                        });
+                    return field.is_some_and(|name| {
+                        layout.fields.iter().any(|candidate| {
+                            candidate.name == name && is_narrow_field_element(candidate)
+                        })
                     });
-                layout.zip(field).is_some_and(|(layout, name)| {
-                    layout.fields.iter().any(|candidate| {
-                        candidate.name == name
-                            && matches!(
-                                candidate.element,
+                }
+                // Genus and record parameters read named field chains; a chain's leaf
+                // can sit inside a nested record layout.
+                let param_layout = self
+                    .genus_param_base(place)
+                    .or_else(|| self.record_param_base(place));
+                if let Some(layout) = param_layout {
+                    return self
+                        .parameter_chain_leaf(&layout.fields, &place.projections)
+                        .is_some_and(|element| {
+                            matches!(
+                                element,
                                 MirDeviceViewElement::Scalar(
                                     MirScalarLayout::F16
                                         | MirScalarLayout::I8
                                         | MirScalarLayout::U8
                                 )
                             )
-                    })
-                })
+                        });
+                }
+                false
             }
             MirOperand::Value(_) | MirOperand::Constant(_) => false,
         }
@@ -823,6 +850,29 @@ impl<'a> DeviceSafeClassifier<'a> {
             .collect()
     }
 
+    /// Cache lane-form, non-`MutRef` structural-record parameters whose layouts resolve,
+    /// alongside `genus_params`. Missing rows carry no admission; the parameter's own
+    /// checks report the refusal reason.
+    fn resolved_record_params(
+        &self,
+        function: &MirFunction,
+    ) -> FxHashMap<MirLocalId, MirStructLayout> {
+        if !self.in_lane_form_function {
+            return FxHashMap::default();
+        }
+        function
+            .params
+            .iter()
+            .filter(|param| param.mode != crate::MirParamMode::MutRef)
+            .filter(|param| matches!(self.types.get(param.ty.semantic_id()), Type::Record(_)))
+            .filter_map(|param| {
+                resolve_struct_layout(param.ty, self.validation)
+                    .ok()
+                    .map(|layout| (param.local, layout))
+            })
+            .collect()
+    }
+
     /// Cache lane-form, non-`MutRef` view parameters whose record elements resolve structurally.
     /// Missing view or record layouts leave no row; this helper itself records no gap.
     fn resolved_record_view_params(
@@ -860,8 +910,8 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
-    /// Require read-only struct parameters and a usable memory layout. Mutable references produce a
-    /// policy gap; other resolver failures retain the layout refusal reason.
+    /// Require read-only struct or record parameters and a usable memory layout. Mutable
+    /// references produce a policy gap; other resolver failures retain the layout refusal reason.
     fn check_genus_param(&mut self, param: &MirParam) {
         if param.mode == crate::MirParamMode::MutRef {
             self.record_policy(SHAPE_GENUS_PARAM_MUTABLE);
@@ -924,7 +974,9 @@ impl<'a> DeviceSafeClassifier<'a> {
             | MirStatementKind::RuntimeCall { destination, .. } => destination.as_ref(),
             MirStatementKind::Construct { destination, .. } => Some(destination),
         };
-        if destination.is_some_and(|place| self.genus_param_base(place).is_some()) {
+        if destination.is_some_and(|place| {
+            self.genus_param_base(place).is_some() || self.record_param_base(place).is_some()
+        }) {
             self.record_policy(SHAPE_GENUS_PARAM_WRITE);
         }
     }
@@ -937,18 +989,78 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
+    /// Borrow a cached record-parameter layout by local base; `None` grants no special handling.
+    fn record_param_base(&self, place: &MirPlace) -> Option<&MirStructLayout> {
+        match place.base {
+            MirPlaceBase::Local(local) => self.record_params.get(&local),
+            MirPlaceBase::Temp(_) => None,
+        }
+    }
+
+    /// Walk a named field chain through nested `Record`-element layouts, returning the
+    /// final field's element when every step names a declared field. A chain that steps
+    /// past a leaf, names an unknown field, takes a non-field projection, or is empty
+    /// yields `None`. Ending on a nested record yields that record element.
+    fn parameter_chain_leaf(
+        &self,
+        root_fields: &[MirStructField],
+        projections: &[MirProjection],
+    ) -> Option<MirDeviceViewElement> {
+        if projections.is_empty() {
+            return None;
+        }
+        let mut nested: Option<MirStructLayout> = None;
+        for (depth, projection) in projections.iter().enumerate() {
+            let MirProjection::Field(name) = projection else {
+                return None;
+            };
+            let fields = nested.as_ref().map_or(root_fields, |layout| &layout.fields);
+            let field = fields.iter().find(|field| field.name == *name)?;
+            match field.element {
+                MirDeviceViewElement::Record(record_ty) if depth + 1 == projections.len() => {
+                    return Some(MirDeviceViewElement::Record(record_ty));
+                }
+                MirDeviceViewElement::Record(record_ty) => {
+                    nested = Some(
+                        resolve_struct_layout(MirType::semantic(record_ty), self.validation)
+                            .ok()?,
+                    );
+                }
+                element if depth + 1 == projections.len() => return Some(element),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Whether a parameter place reads an admitted named field chain: the chain walk
+    /// must end on a real field, and parameters take no index or lane projections and
+    /// no whole-parameter reads.
+    fn parameter_field_chain_admitted(
+        &self,
+        root_fields: &[MirStructField],
+        projections: &[MirProjection],
+    ) -> bool {
+        self.parameter_chain_leaf(root_fields, projections)
+            .is_some()
+    }
+
     /// Apply parameter-specific projection rules before the generic device projection set. Cached
-    /// structs permit a direct named field; record views permit an index plus field and optional
-    /// index/lane suffix. Lane field places also have a scalarization allowance. Otherwise only
-    /// index, proven index, vector lane, and matrix cell projections pass. Prior validation owns
-    /// projection typing.
+    /// structs and records permit named field-chain reads that walk nested record layouts;
+    /// record views permit an index plus field and optional index/lane suffix. Lane field places
+    /// also have a scalarization allowance. Otherwise only index, proven index, vector lane, and
+    /// matrix cell projections pass. Prior validation owns projection typing.
     fn check_place(&mut self, place: &MirPlace) {
         if let Some(layout) = self.genus_param_base(place) {
-            let admitted = matches!(
-                place.projections.as_slice(),
-                [MirProjection::Field(name)] if layout.fields.iter().any(|field| field.name == *name)
-            );
-            if !admitted {
+            if !self.parameter_field_chain_admitted(&layout.fields, &place.projections) {
+                self.record_policy(SHAPE_GENUS_PARAM_PROJECTION);
+            }
+            return;
+        }
+        // Structural-record parameters follow the same read-only named-field rules, with
+        // chains walking nested record layouts.
+        if let Some(layout) = self.record_param_base(place) {
+            if !self.parameter_field_chain_admitted(&layout.fields, &place.projections) {
                 self.record_policy(SHAPE_GENUS_PARAM_PROJECTION);
             }
             return;
@@ -1039,11 +1151,16 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
         }
     }
 
-    /// Apply struct-parameter memory rules only in lane form; other parameters use value-type
-    /// rules.
+    /// Apply struct/record-parameter memory rules only in lane form; other parameters use
+    /// value-type rules.
     fn visit_param(&mut self, param: &MirParam) {
         if self.in_device_function {
-            if self.is_genus_type(param.ty) && self.in_lane_form_function {
+            if self.in_lane_form_function
+                && matches!(
+                    self.types.get(param.ty.semantic_id()),
+                    Type::Struct(_) | Type::Record(_)
+                )
+            {
                 self.check_genus_param(param);
             } else {
                 self.check_device_type(param.ty);
@@ -1057,6 +1174,7 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
     fn visit_local(&mut self, local: &MirLocal) {
         if self.in_device_function
             && !self.genus_params.contains_key(&local.id)
+            && !self.record_params.contains_key(&local.id)
             && !self
                 .result_aggregation_slots
                 .contains(&MirPlaceBase::Local(local.id))
@@ -1475,6 +1593,7 @@ fn classify_structured_allowances(
     classifier.in_lane_form_function = is_structurizable_lane_form(function)
         || (classifier.reduction_terms.contains(&function.id) && classifier.structurized_cfg);
     classifier.genus_params = classifier.resolved_genus_params(function);
+    classifier.record_params = classifier.resolved_record_params(function);
     classifier.record_view_params = classifier.resolved_record_view_params(function);
     classifier.narrow_locals = function
         .locals
@@ -1525,7 +1644,7 @@ fn classify_device_function_slots(
                 classifier.check_device_type(MirType::semantic(*element));
             }
         }
-        Type::Struct(_) => classifier.record_policy(format!(
+        Type::Struct(_) | Type::Record(_) => classifier.record_policy(format!(
             "device aggregate value type {:?}",
             classifier.types.get(function.return_ty.semantic_id())
         )),
@@ -1554,6 +1673,16 @@ fn classify_device_function_slots(
 /// separately restricts width three to four-byte lanes.
 fn is_device_view_vector(vector: crate::MirDeviceVectorLayout) -> bool {
     matches!(vector.width, 2..=4) && (vector.width != 3 || vector.element.size_bits() == 32)
+}
+
+/// Whether a struct-field element is a narrow scalar carrier (`f16`, `i8`, `u8`).
+fn is_narrow_field_element(field: &MirStructField) -> bool {
+    matches!(
+        field.element,
+        MirDeviceViewElement::Scalar(
+            MirScalarLayout::F16 | MirScalarLayout::I8 | MirScalarLayout::U8
+        )
+    )
 }
 
 /// Scalar element set for explicit register vectors, distinct from standalone scalar admission.
