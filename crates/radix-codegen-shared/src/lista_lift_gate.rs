@@ -6,7 +6,7 @@
 //! the first list operand's element type. It handles unbounded, bounded, and ranged
 //! arrays behind aliases/access markers. It does not lower or evaluate operators.
 //!
-//! The Faber and Python target identities bypass this gate. Other targets are
+//! The Faber, Go, and Python target identities bypass this gate. Other targets are
 //! checked without consulting availability or whether they are HIR/MIR consumers;
 //! callers must choose the appropriate route. Missing types can prevent a match
 //! and must be diagnosed upstream. Success proves only absence of a gated shape,
@@ -25,7 +25,7 @@ const ISSUE: &str = "lista_lift_unsupported_on_target";
 /// Refuse a selected elementwise list shape unless the target bypasses the gate.
 ///
 /// Requires coherent analyzed HIR and types. Empty or unmatched HIR succeeds;
-/// Faber and Python return success without visiting expressions. The visitor
+/// Faber, Go, Python, and TypeScript return success without visiting expressions. The visitor
 /// preserves encounter order when selecting the first offending operator.
 ///
 /// # Errors
@@ -52,12 +52,9 @@ pub fn reject_lista_lift(
             }
         }
     }
-    if matches!(target, Target::HirFaber) {
-        return Ok(());
-    }
-    // Python and TypeScript carry their own admission exemptions; do not
-    // infer support for other target identities from this shape check.
-    if matches!(target, Target::HirPython | Target::HirTypeScript) {
+    // These emitters own their list-lift admission; do not infer support for
+    // other target identities from this shape check.
+    if matches!(target.as_str(), "faber" | "go" | "python" | "ts") {
         return Ok(());
     }
     let mut gate = Gate { types, found: None };

@@ -56,6 +56,20 @@ fn rejected_with(target: Target, body: &str, issue: &str) -> bool {
     issues(target, body).iter().any(|found| found == issue)
 }
 
+#[cfg(feature = "hir-go")]
+fn emits_go(body: &str) -> bool {
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::HirGo)
+            .with_dev_locale_root(),
+    );
+    let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
+    crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default())
+        .output
+        .is_some()
+}
+
 #[cfg(feature = "hir-ts")]
 fn emits_typescript(body: &str) -> bool {
     let session = Session::new(
@@ -159,10 +173,16 @@ fn typescript_rejects_register_logic_and_select_by_name() {
 
 #[cfg(feature = "hir-go")]
 #[test]
-fn go_rejects_register_logic_and_select_by_name() {
+fn go_emits_vector_logic_and_select_but_keeps_matrix_refusals() {
     for (body, issue) in MASKED {
-        let (found, _) = masked_issues(Target::HirGo, body);
-        assert!(found.iter().any(|found| found == issue), "`{body}`: {found:?}");
+        let (found, emitted) = masked_issues(Target::HirGo, body);
+        if *issue == VECTOR_ISSUE {
+            assert!(emitted, "`{body}`: {found:?}");
+            assert!(!found.iter().any(|found| found == issue), "`{body}`: {found:?}");
+        } else {
+            assert!(found.iter().any(|found| found == issue), "`{body}`: {found:?}");
+            assert!(!emitted, "matrix form unexpectedly emitted: `{body}`");
+        }
     }
 }
 
@@ -278,13 +298,12 @@ fn shared_gate_defers_register_policy_to_typescript_but_keeps_other_targets_gate
     assert_eq!(issue, Some(VECTOR_ISSUE));
 }
 
-/// The Go carrier supports float matrix arithmetic, negation and extrema; lane
-/// comparisons and fuzzy tests stay gated by name. Vector comparisons and
-/// fuzzy tests are likewise gated, while vector scalar arithmetic, `÷` and
-/// extrema have their own supported emitters.
+/// Go owns vector comparisons and boolean logic/select, while matrix
+/// comparisons remain refused. Existing vector arithmetic and matrix arithmetic
+/// admission stays unchanged.
 #[cfg(feature = "hir-go")]
 #[test]
-fn go_rejects_the_lifted_register_forms() {
+fn go_emits_vector_comparisons_and_keeps_matrix_refusals() {
     let comparisons = LIFTED
         .iter()
         .position(|body| body.contains("vector<bivalens"))
@@ -294,7 +313,8 @@ fn go_rejects_the_lifted_register_forms() {
         assert!(!rejected_with(Target::HirGo, body, VECTOR_ISSUE), "`{body}` is gated");
     }
     for body in gated {
-        assert!(rejected_with(Target::HirGo, body, VECTOR_ISSUE), "`{body}`");
+        assert!(emits_go(body), "`{body}` did not emit");
+        assert!(!rejected_with(Target::HirGo, body, VECTOR_ISSUE), "`{body}` is gated");
     }
     let matrix_comparisons = LIFTED_MATRIX
         .iter()

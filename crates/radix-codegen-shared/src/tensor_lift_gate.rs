@@ -171,21 +171,7 @@ fn reject_emitter_owned_tensor_lift_forms(
                 return;
             }
             let register = register_form(self.types, self.interner, expr);
-            let target_rejects_register = match self.target.as_str() {
-                // Go's current carrier tests pin register comparisons, boolean logic and
-                // mask selection as fail-closed. Some lower-level emission helpers can
-                // spell these forms, but the compiler route must not expose them yet.
-                "go" => register.as_ref().is_some_and(|(_, label, _)| {
-                    matches!(
-                        label.as_str(),
-                        "<" | ">" | "≤" | "≥" | "≅" | "≇" | "et" | "aut" | "non" | "✓ ✗"
-                    )
-                }),
-                _ => false,
-            };
-            let form = if target_rejects_register {
-                register
-            } else if self.defer_owned && emitter_owns_shaped_lift_policy(self.target) {
+            let form = if self.defer_owned && emitter_owns_shaped_lift_policy(self.target) {
                 None
             } else {
                 lifted_form(self.types, self.interner, self.target, expr)
@@ -193,7 +179,7 @@ fn reject_emitter_owned_tensor_lift_forms(
                     .or(register)
             };
             if let Some((family, label, operands)) = form
-                && (target_rejects_register || !(self.supports)(expr))
+                && !(self.supports)(expr)
             {
                 self.found = Some((family, label, operands));
             }

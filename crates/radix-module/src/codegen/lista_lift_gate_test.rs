@@ -1,13 +1,7 @@
-//! The elementwise list forms added with the 2026-10-04 aggregate operator
-//! rulings (`%` and `÷` over a list, unary `-`, the glyph forms `⊙ ⊘`, and a
-//! list against a scalar that joins to a wider element) have only the MIR
-//! runner as their executor — except on the Python target, which lowers them
-//! as comprehensions with the runner's equal-length trap, and the TypeScript
-//! target, which lifts them per element on the Array carrier. Every other
-//! HIR-backed source target rejects them with the named
-//! `lista_lift_unsupported_on_target_not_yet` diagnostic instead of printing the
-//! scalar operator between a list and a number. `+ -` between two lists and
-//! `+ - * /` against a scalar of the element type keep their own emitters.
+//! Elementwise list forms have target-specific HIR emitters: Go, Python, and
+//! TypeScript lower the runner-only rows per element; other HIR-backed targets
+//! retain the named `lista_lift_unsupported_on_target_not_yet` refusal. The
+//! shared gate leaves the forms available only to targets that own lowering.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
@@ -95,9 +89,18 @@ fn typescript_lowers_the_runner_only_list_forms() {
 
 #[cfg(feature = "hir-go")]
 #[test]
-fn go_rejects_the_runner_only_list_forms() {
+fn go_lowers_the_runner_only_list_forms() {
     for body in RUNNER_ONLY {
-        assert!(rejected_with(Target::HirGo, body), "`{body}`");
+        let session = Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_target(Target::HirGo)
+                .with_dev_locale_root(),
+        );
+        let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
+        let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
+        assert!(result.output.is_some(), "`{body}` refused: {:?}", result.diagnostics);
+        assert!(!rejected_with(Target::HirGo, body), "`{body}` reached the list gate");
     }
 }
 
