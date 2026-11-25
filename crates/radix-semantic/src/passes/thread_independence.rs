@@ -16,7 +16,13 @@
 //!
 //! `calls.rs` owns the module-local helper index, argument/receiver substitution, bounded call-body
 //! analysis, and reduction/scan helper-effect checks. `ends.rs` rejects whole-loop exits from a
-//! lane. This file also checks `redde filum` placement across the module, including outside lanes.
+//! lane; it does not refuse `iace`, because an error that escapes a lane is admitted. Escaping
+//! lane errors follow the kernel fault rule instead — the lowest failing lane's first throw site
+//! in program order wins, identical at every thread count, delivered at loop completion to the
+//! enclosing handler or caller, or inside `fac gregatim` at the next host read or its handler;
+//! writes from other lanes on a failing loop are unspecified. This pass states no part of that
+//! rule; the corpus reference and behavior cases pin it for every backend.
+//! This file also checks `redde filum` placement across the module, including outside lanes.
 //! Typechecking, the later borrow checks, and `kernel_legality` retain their own obligations;
 //! parameter-root separation here relies on the call-site rules enforced by `borrow.rs`.
 //!

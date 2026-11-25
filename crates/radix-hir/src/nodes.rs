@@ -1969,6 +1969,10 @@ pub enum HirExpressionKind {
         coordinates: Vec<(DefId, Symbol)>,
         /// Optional lane binder from the `filum` clause. Declared metadata
         /// only: the runner lowers the plain loop and ignores the binder.
+        /// An error that escapes a lane is admitted and follows the kernel
+        /// fault rule: backends must deliver the lowest failing lane's first
+        /// throw site in program order, identical at every thread count, and
+        /// may commit any subset of the other lanes' writes on a failing loop.
         filum: Option<(DefId, Symbol)>,
         /// Element binding definition.
         binding: DefId,

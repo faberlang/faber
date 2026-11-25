@@ -5,6 +5,8 @@
 //! `redde` from the enclosing function. Sequential execution would end the loop
 //! or function for every later iteration, whereas parallel execution would stop
 //! only one lane. `perge` and breaks aimed at nested sequential scopes stay legal.
+//! `iace` is not an exit refused here: an error escaping the lane is admitted, and its
+//! selection and delivery follow the kernel fault rule, which this visitor does not state.
 //!
 //! The parent creates a fresh `Ends`, visits the lane's block after its independence
 //! proof, and appends `errors` to the pass diagnostics. The stack begins at that

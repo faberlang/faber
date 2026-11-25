@@ -1,0 +1,96 @@
++++ toml
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "itera_stmt", "apud_clause", "filum_clause", "fac_stmt", "cape_clause", "si_stmt", "iace_stmt", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "An error escaping a host `thread` lane follows the kernel fault rule: lowest failing lane, first throw site, same at every thread count."
+syntax = "for from xs at [i] thread lane let v { if i ≡ 2 { throw \"late\" } }"
+related = ["apud", "itera", "ex", "filum", "fac", "cape", "gregatim"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# filum-error — an error escaping a host `thread` lane follows the kernel
+# fault rule.
+# =============================================================================
+#
+# What this teaches:
+#   • a direct host effect (such as `print`) written in a lane body is refused
+#     with `unproved_call_effect`, the same refusal it gets inside a called
+#     helper — lanes publish through stores, not through host effects
+#   • an error (`throw`) that escapes the lane is admitted, and the winner is
+#     the LOWEST failing lane, then the FIRST throw site in program order
+#     within that lane
+#   • the delivered error is identical at every thread count, including 1:
+#     outside `do batch` it is delivered at loop completion to the enclosing
+#     catch or caller, inside `do batch` at the next host read or the
+#     `do batch` handler
+#   • writes from other lanes on a failing loop are unspecified (partial), so
+#     only the winning error is pinned here
+#
+# Common mistakes:
+#   • expecting the site that runs first in program order (lane 51) to win —
+#     lane 37 is lower in iteration order and wins over it
+#   • expecting a lane's later throw site to win — within the winning lane the
+#     first site in program order wins
+#
+# See also: apud, itera, ex, filum, fac, cape, gregatim
+# =============================================================================
+
+# Three throw sites sit in this program order: lane 51, lane 37 (first site),
+# lane 37 (second site), lane 52. The lowest failing lane is 37, and its first
+# site wins; lanes after 37 (including 51 and 52) never deliver.
+#
+# EXPECTED OUTPUT:
+#   the lane-37 first-site text twice — once delivered at loop completion to
+#   the plain catch, once delivered through the do batch handler.
+
+fn fill(tensor<i32, [64]> src, mut tensor<i32, [64]> out) → void ⇥ string {
+    for from src at [i] thread lane let v {
+        out[i] ← v
+
+        if i ≡ 51 {
+            throw "site at lane 51"
+        }
+
+        if i ≡ 37 {
+            throw "first site at lane 37"
+        }
+
+        if i ≡ 37 {
+            throw "second site at lane 37"
+        }
+
+        if i ≡ 52 {
+            throw "site at lane 52"
+        }
+    }
+}
+
+main {
+    mut tensor<i32, [64]> src ← ti32[64] {}
+    mut tensor<i32, [64]> out ← ti32[64] {}
+
+    for exclusive 64 let i {
+        src[i] ← (i + 1) * 10
+    }
+
+    do {
+        fill(src, mut out)
+    }
+    catch err {
+        print err
+    }
+
+    do batch {
+        fill(src, mut out)
+    }
+    catch err {
+        print err
+    }
+}
+
++++ text stdout
+first site at lane 37
+first site at lane 37

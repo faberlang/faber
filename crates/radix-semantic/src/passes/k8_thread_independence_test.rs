@@ -304,6 +304,38 @@ fn direct_print_in_filum_lane_is_refused() {
 }
 
 #[test]
+fn escaping_throw_in_filum_lane_is_admitted() {
+    // An error that leaves the lane is not an independence refusal: this pass
+    // does not judge error channels. Selection and delivery follow the kernel
+    // fault rule (lowest failing lane, then its first throw site in program
+    // order, delivered at loop completion, or at the next host read or the
+    // `fac gregatim` handler inside it); the corpus pins that rule, not this gate.
+    accepted(
+        r#"functio implere(tensor<numerus, [4]> fons, varia tensor<numerus, [4]> meta) → vacuum ⇥ textus {
+    itera ex fons apud [i] filum lane sit value {
+        meta[i] ← value
+        si i ≡ 2 { iace "cadit" }
+    }
+}"#,
+    );
+}
+
+#[test]
+fn escaping_error_from_failable_helper_is_admitted() {
+    // The same admission for an error raised in a helper the lane calls: the
+    // call's effect scan is clean, so nothing here refuses the escaping error.
+    accepted(
+        r#"functio iaculans() → vacuum ⇥ textus { iace "auxilium" }
+functio implere(tensor<numerus, [4]> fons, varia tensor<numerus, [4]> meta) → vacuum ⇥ textus {
+    itera ex fons apud [i] filum lane sit value {
+        meta[i] ← value
+        si i ≡ 2 { iaculans() }
+    }
+}"#,
+    );
+}
+
+#[test]
 fn print_after_filum_loop_and_in_plain_loop_is_admitted() {
     accepted(
         r"incipit {
