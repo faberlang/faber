@@ -42,6 +42,10 @@ use radix_types::{add_index_constant, divide_index_exact};
 
 /// Issue for an explicit type witness outside its parameter's finite domain.
 const ISSUE_GENERIC_TYPE_ARG_DOMAIN: &str = "generic_type_arg_domain";
+/// Issue for a type witness that is not a binary float for a `float` generic parameter.
+const ISSUE_FLOAT_PARAM_TYPE_ARG_NOT_FLOAT: &str = "float_param_type_arg_not_float";
+/// Issue for a default type that is not a binary float on a `float` generic parameter.
+const ISSUE_FLOAT_PARAM_DEFAULT_NOT_FLOAT: &str = "float_param_default_not_float";
 /// Issue used when the instantiated result cannot reach its expected carrier type.
 const ISSUE_EXPRESSION_TYPE_MISMATCH: &str = "expression_type_mismatch";
 /// Issue for an explicit generic argument of the wrong declared sort.
@@ -915,9 +919,63 @@ impl TypeChecker<'_> {
         rejected
     }
 
-    /// Diagnose a resolved witness not equal to any `OneOf` member.
-    /// Other constraints and unresolved ordinary/union holes are not rejected
-    /// here. The boolean reports a diagnostic, not general bound satisfaction.
+    fn param_name_for_diagnostic(&self, param: Symbol) -> String {
+        self.interner.map_or_else(
+            || "T".to_owned(),
+            |interner| interner.resolve(param).to_owned(),
+        )
+    }
+
+    /// Whether `ty` resolves to a binary float width (`f16`, `bf16`, `f32`, `f64`,
+    /// or bare `float`/`fractus`) or an active rigid `float`-constrained generic
+    /// parameter. Policy-wrapped floats (`trapping<f32>`, `saturating<f32>`),
+    /// decimals (`d64`), integers, and unbounded generic parameters return `false`.
+    pub(super) fn is_binary_float_type_witness(&self, ty: TypeId) -> bool {
+        let resolved = self.resolve_inferred_type(ty);
+        match self.types.get(resolved) {
+            Type::Primitive(Primitive::Fractus) => true,
+            Type::SizedNumeric(Primitive::Fractus, width) => matches!(
+                width,
+                NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64
+            ),
+            Type::Param(symbol) => self.current_float_type_params.contains(symbol),
+            _ => false,
+        }
+    }
+
+    /// Validate that any declared default on a `float`-constrained generic
+    /// parameter is itself a binary float witness.
+    pub(super) fn validate_float_type_param_defaults(
+        &mut self,
+        type_params: &[radix_hir::HirTypeParam],
+    ) {
+        for param in type_params {
+            if !matches!(param.constraint, radix_hir::HirTypeParamConstraint::Float) {
+                continue;
+            }
+            let Some(SemanticGenericParamDefault::Typus(default_ty)) = param.default else {
+                continue;
+            };
+            if matches!(
+                self.types.get(self.resolve_inferred_type(default_ty)),
+                Type::Error
+            ) || self.is_binary_float_type_witness(default_ty)
+            {
+                continue;
+            }
+            let rejected = self.format_type_for_diagnostic(default_ty);
+            let param_name = self.param_name_for_diagnostic(param.name);
+            self.invalid_operand_types_with_args(
+                ISSUE_FLOAT_PARAM_DEFAULT_NOT_FLOAT,
+                param.span,
+                &[("rejected", rejected), ("param", param_name)],
+            );
+        }
+    }
+
+    /// Diagnose a resolved witness that violates its `OneOf` or `Float` domain.
+    /// Other constraints and unresolved ordinary/union/error holes are not
+    /// rejected here. The boolean reports a diagnostic, not general bound satisfaction.
     fn type_arg_rejects_domain(
         &mut self,
         param: Symbol,
@@ -925,40 +983,55 @@ impl TypeChecker<'_> {
         witness: TypeId,
         span: radix_lexer::Span,
     ) -> bool {
-        let TypeParamConstraint::OneOf(allowed) = constraint else {
-            return false;
-        };
         let witness = self.resolve_inferred_type(witness);
-        if self.is_infer(witness) || self.infer_union_var_of(witness).is_some() {
-            return false;
-        }
-        if allowed
-            .iter()
-            .any(|allowed_ty| self.types.equals(*allowed_ty, witness))
+        if self.is_infer(witness)
+            || self.infer_union_var_of(witness).is_some()
+            || matches!(self.types.get(witness), Type::Error)
         {
             return false;
         }
+        match constraint {
+            TypeParamConstraint::Float => {
+                if self.is_binary_float_type_witness(witness) {
+                    return false;
+                }
+                let rejected = self.format_type_for_diagnostic(witness);
+                let param_name = self.param_name_for_diagnostic(param);
+                self.invalid_operand_types_with_args(
+                    ISSUE_FLOAT_PARAM_TYPE_ARG_NOT_FLOAT,
+                    span,
+                    &[("rejected", rejected), ("param", param_name)],
+                );
+                true
+            }
+            TypeParamConstraint::OneOf(allowed) => {
+                if allowed
+                    .iter()
+                    .any(|allowed_ty| self.types.equals(*allowed_ty, witness))
+                {
+                    return false;
+                }
 
-        let rejected = self.format_type_for_diagnostic(witness);
-        let accepted = allowed
-            .iter()
-            .map(|allowed_ty| self.format_type_for_diagnostic(*allowed_ty))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let param_name = self.interner.map_or_else(
-            || "T".to_owned(),
-            |interner| interner.resolve(param).to_owned(),
-        );
-        self.invalid_operand_types_with_args(
-            ISSUE_GENERIC_TYPE_ARG_DOMAIN,
-            span,
-            &[
-                ("rejected", rejected),
-                ("param", param_name),
-                ("accepted", accepted),
-            ],
-        );
-        true
+                let rejected = self.format_type_for_diagnostic(witness);
+                let accepted = allowed
+                    .iter()
+                    .map(|allowed_ty| self.format_type_for_diagnostic(*allowed_ty))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let param_name = self.param_name_for_diagnostic(param);
+                self.invalid_operand_types_with_args(
+                    ISSUE_GENERIC_TYPE_ARG_DOMAIN,
+                    span,
+                    &[
+                        ("rejected", rejected),
+                        ("param", param_name),
+                        ("accepted", accepted),
+                    ],
+                );
+                true
+            }
+            TypeParamConstraint::Any | TypeParamConstraint::Implet(_) => false,
+        }
     }
 
     /// Render a type for diagnostic arguments, using this analysis's interner.
@@ -1707,7 +1780,12 @@ impl TypeChecker<'_> {
                         } else if let Some(SemanticGenericParamDefault::Typus(default_ty)) =
                             param.default
                         {
-                            let bound = self.bind_type_param_default(var_ty, default_ty, span)?;
+                            let bound = self.bind_type_param_default(
+                                var_ty,
+                                &param.constraint,
+                                default_ty,
+                                span,
+                            )?;
                             (
                                 GenericBindingSource::Defaulted,
                                 GenericWitness::Typus(bound),
@@ -1769,13 +1847,24 @@ impl TypeChecker<'_> {
     }
 
     /// Solve one still-unsolved type infer var to its declared default.
-    /// Returns `None` when the bind failed and reported its own diagnostic.
+    /// Returns `None` when the bind failed and reported its own diagnostic,
+    /// or when a `Float` parameter's declaration default was already invalid
+    /// (suppressing a duplicate call-site diagnostic).
     fn bind_type_param_default(
         &mut self,
         var_ty: TypeId,
+        constraint: &TypeParamConstraint,
         default_ty: TypeId,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
+        if matches!(constraint, TypeParamConstraint::Float)
+            && !self.is_binary_float_type_witness(default_ty)
+        {
+            if let Some(var) = self.infer_var_of(var_ty) {
+                self.substitutions.borrow_mut().insert(var, self.error_type);
+            }
+            return None;
+        }
         if let Some(var) = self.infer_var_of(var_ty) {
             self.bind_infer_exact_issue(var, default_ty, span, ISSUE_GENERIC_TYPE_ARG_DOMAIN);
         }

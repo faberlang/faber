@@ -1,0 +1,23 @@
++++ toml
+term = "float-param-default-not-float"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "float_param", "generic_type_default", "param_list", "return_clause", "type_annotation", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a float-constrained generic parameter rejects a non-float default type with SEM011:float_param_default_not_float."
+syntax = "fn zero<float F = i32>()"
+related = ["float-param", "generic-defaults"]
+locale = "en"
+diagnostics = ["SEM011:float_param_default_not_float"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn zero<float F = i32>() → i32 {
+    return 0
+}
+
+main {
+    print zero()
+}

@@ -932,6 +932,14 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "generic_type_arg_domain" => {
             Some("choose one of the allowed type arguments for this generic parameter".to_owned())
         }
+        "float_param_type_arg_not_float" => Some(
+            "pass a binary float width (f16, bf16, f32, f64, or float) for this float-constrained generic parameter"
+                .to_owned(),
+        ),
+        "float_param_default_not_float" => Some(
+            "use a binary float width (f16, bf16, f32, f64, or float) as the default for a float-constrained generic parameter"
+                .to_owned(),
+        ),
         "size_slot_bare_value_name" => Some("write `size ` followed by the value name to use it as a size witness".to_owned()),
         "annotation_extent_bare_value_name" => Some(
             "write `size ` followed by the value name at this store, as in `tf32[2, size n]`"

@@ -2542,6 +2542,14 @@ help = "عالج الاستدعاء بـ {fac}/{cape} أو صرح عن function 
 message = "type argument {rejected} غير مسموح لـ {param}؛ متوقع واحد من {accepted}"
 help = "اختر أحد type arguments المسموحة لهذا generic parameter"
 
+[diagnostics.SEM011.issues.float_param_type_arg_not_float]
+message = "وسيط النوع {rejected} ليس عددًا عشريًا ثنائيًا للمعامل المقيد بالعدد العشري {param}"
+help = "مرّر عرض عدد عشري ثنائي (f16 أو bf16 أو f32 أو f64 أو float) لهذا المعامل العام المقيد بالعدد العشري"
+
+[diagnostics.SEM011.issues.float_param_default_not_float]
+message = "النوع الافتراضي {rejected} ليس عددًا عشريًا ثنائيًا للمعامل المقيد بالعدد العشري {param}"
+help = "استخدم عرض عدد عشري ثنائي (f16 أو bf16 أو f32 أو f64 أو float) كقيمة افتراضية للمعامل العام المقيد بالعدد العشري"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call صالح فقط داخل device functions"
 help = "استدع GPU builtins فقط داخل دوال @ nucleum أو @ nucleum fragment"

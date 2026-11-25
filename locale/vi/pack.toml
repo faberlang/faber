@@ -2578,6 +2578,14 @@ help = "xử lý lời gọi bằng fac/cape hoặc khai báo hàm ⇥"
 message = "đối số kiểu {rejected} không được phép cho {param}; cần một trong các giá trị {accepted}"
 help = "chọn một đối số kiểu được phép cho tham số generic này"
 
+[diagnostics.SEM011.issues.float_param_type_arg_not_float]
+message = "đối số kiểu {rejected} không phải là số thực nhị phân cho tham số ràng buộc số thực {param}"
+help = "truyền độ rộng số thực nhị phân (f16, bf16, f32, f64 hoặc float) cho tham số generic ràng buộc số thực này"
+
+[diagnostics.SEM011.issues.float_param_default_not_float]
+message = "kiểu mặc định {rejected} không phải là số thực nhị phân cho tham số ràng buộc số thực {param}"
+help = "dùng độ rộng số thực nhị phân (f16, bf16, f32, f64 hoặc float) làm mặc định cho tham số generic ràng buộc số thực"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "lời gọi builtin GPU chỉ hợp lệ bên trong các hàm thiết bị"
 help = "chỉ gọi builtin GPU bên trong các hàm @ nucleum hoặc @ nucleum fragment"

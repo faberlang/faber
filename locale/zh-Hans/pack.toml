@@ -2590,6 +2590,14 @@ help = "用 fac/cape 处理该 call，或声明一个函数 ⇥"
 message = "type argument {rejected} 不被 {param} 允许；期望 {accepted} 之一"
 help = "为此 generic parameter 选择一个允许的 type argument"
 
+[diagnostics.SEM011.issues.float_param_type_arg_not_float]
+message = "类型实参 {rejected} 不是受浮点约束的参数 {param} 所需的二进制浮点数"
+help = "为此受浮点约束的泛型参数传入二进制浮点宽度（f16、bf16、f32、f64 或 float）"
+
+[diagnostics.SEM011.issues.float_param_default_not_float]
+message = "默认类型 {rejected} 不是受浮点约束的参数 {param} 所需的二进制浮点数"
+help = "使用二进制浮点宽度（f16、bf16、f32、f64 或 float）作为受浮点约束的泛型参数的默认值"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin 调用仅在 device 函数内有效"
 help = "仅在 @ nucleum 或 @ nucleum fragment 函数内调用 GPU builtins"

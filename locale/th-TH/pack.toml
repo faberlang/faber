@@ -2557,6 +2557,14 @@ help = "จัดการการเรียกด้วย fac/cape หร�
 message = "อาร์กิวเมนต์ชนิดข้อมูล {rejected} ไม่อนุญาตสำหรับ {param}; ต้องเป็นหนึ่งใน {accepted}"
 help = "เลือกอาร์กิวเมนต์ชนิดข้อมูลที่อนุญาตสำหรับพารามิเตอร์ generic นี้"
 
+[diagnostics.SEM011.issues.float_param_type_arg_not_float]
+message = "อาร์กิวเมนต์ชนิดข้อมูล {rejected} ไม่ใช่จำนวนทศนิยมไบนารีสำหรับพารามิเตอร์ที่จำกัดด้วยทศนิยม {param}"
+help = "ส่งความกว้างทศนิยมไบนารี (f16, bf16, f32, f64 หรือ float) สำหรับพารามิเตอร์ generic ที่จำกัดด้วยทศนิยมนี้"
+
+[diagnostics.SEM011.issues.float_param_default_not_float]
+message = "ชนิดข้อมูลเริ่มต้น {rejected} ไม่ใช่จำนวนทศนิยมไบนารีสำหรับพารามิเตอร์ที่จำกัดด้วยทศนิยม {param}"
+help = "ใช้ความกว้างทศนิยมไบนารี (f16, bf16, f32, f64 หรือ float) เป็นค่าเริ่มต้นสำหรับพารามิเตอร์ generic ที่จำกัดด้วยทศนิยม"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "การเรียก GPU builtin ใช้ได้เฉพาะภายในฟังก์ชัน device"
 help = "เรียก GPU builtin เฉพาะภายในฟังก์ชัน @ nucleum หรือ @ nucleum fragment"

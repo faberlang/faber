@@ -1,0 +1,24 @@
++++ toml
+term = "float-param-type-arg-not-float"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "float_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "call_type_args", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a float-constrained generic parameter rejects an explicit non-float type argument with SEM011:float_param_type_arg_not_float."
+syntax = "id<i32>(x)"
+related = ["float-param"]
+locale = "en"
+diagnostics = ["SEM011:float_param_type_arg_not_float"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn id<float F>(F value) → F {
+    return value
+}
+
+main {
+    let i32 x ← 1
+    print id<i32>(x)
+}

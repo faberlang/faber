@@ -2582,6 +2582,14 @@ help = "使用 fac/cape 處理呼叫，或宣告函式 ⇥"
 message = "型別引數 {rejected} 不允許用於 {param}；預期為 {accepted} 其中之一"
 help = "為此泛型參數選擇允許的型別引數"
 
+[diagnostics.SEM011.issues.float_param_type_arg_not_float]
+message = "型別引數 {rejected} 不是受浮點約束的參數 {param} 所需的二進位浮點數"
+help = "為此受浮點約束的泛型參數傳入二進位浮點寬度（f16、bf16、f32、f64 或 float）"
+
+[diagnostics.SEM011.issues.float_param_default_not_float]
+message = "預設型別 {rejected} 不是受浮點約束的參數 {param} 所需的二進位浮點數"
+help = "使用二進位浮點寬度（f16、bf16、f32、f64 或 float）作為受浮點約束的泛型參數的預設值"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU 內建呼叫僅能在裝置函式內使用"
 help = "僅在 @ nucleum 或 @ nucleum fragment 函式內呼叫 GPU 內建項目"

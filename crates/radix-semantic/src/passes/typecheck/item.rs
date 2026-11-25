@@ -96,6 +96,22 @@ impl TypeChecker<'_> {
                 .map(|param| (param.name, param.def_id))
                 .collect(),
         );
+        let mut float_type_params: FxHashSet<Symbol> = genus_type_params
+            .iter()
+            .filter(|param| matches!(param.constraint, radix_hir::HirTypeParamConstraint::Float))
+            .map(|param| param.name)
+            .collect();
+        float_type_params.extend(
+            func.type_params
+                .iter()
+                .filter(|param| {
+                    matches!(param.constraint, radix_hir::HirTypeParamConstraint::Float)
+                })
+                .map(|param| param.name),
+        );
+        let previous_float_type_params =
+            std::mem::replace(&mut self.current_float_type_params, float_type_params);
+        self.validate_float_type_param_defaults(&func.type_params);
         let previous_generic_bounds = self.enter_generic_bounds(&func.type_params);
         self.push_scope();
         // Signature extents cannot depend on runtime value parameters. Keep
@@ -192,6 +208,7 @@ impl TypeChecker<'_> {
         self.current_size_param_defs = previous_size_param_defs;
         self.current_size_param_by_name = previous_size_param_names;
         self.current_generic_bounds = previous_generic_bounds;
+        self.current_float_type_params = previous_float_type_params;
         self.current_shape_param_sources = previous_shape_sources;
         self.current_shape_param_call_sources = previous_shape_call_sources;
         self.current_function_def = previous_function_def;
@@ -321,6 +338,17 @@ impl TypeChecker<'_> {
                 // Field defaults and methods execute within the type's access
                 // boundary, so its private members are visible while checking them.
                 let outer_owner = self.current_member_owner.replace(item.def_id);
+                let float_type_params: FxHashSet<Symbol> = struct_item
+                    .type_params
+                    .iter()
+                    .filter(|param| {
+                        matches!(param.constraint, radix_hir::HirTypeParamConstraint::Float)
+                    })
+                    .map(|param| param.name)
+                    .collect();
+                let previous_float_type_params =
+                    std::mem::replace(&mut self.current_float_type_params, float_type_params);
+                self.validate_float_type_param_defaults(&struct_item.type_params);
                 self.check_json_struct_contract(item.def_id, struct_item);
                 for field in &mut struct_item.fields {
                     self.reject_tensor_edge_policy_value_type(field.ty, item.span);
@@ -346,7 +374,17 @@ impl TypeChecker<'_> {
                         &struct_item.type_params,
                     );
                 }
+                self.current_float_type_params = previous_float_type_params;
                 self.current_member_owner = outer_owner;
+            }
+            HirItemKind::Enum(enum_item) => {
+                self.validate_float_type_param_defaults(&enum_item.type_params);
+            }
+            HirItemKind::Interface(interface_item) => {
+                self.validate_float_type_param_defaults(&interface_item.type_params);
+            }
+            HirItemKind::TypeAlias(alias_item) => {
+                self.validate_float_type_param_defaults(&alias_item.type_params);
             }
             _ => {}
         }

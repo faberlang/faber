@@ -2557,6 +2557,14 @@ help = "call को fac/cape से संभालें या ⇥ function �
 message = "type argument {rejected}, {param} के लिए अनुमत नहीं है; अपेक्षित विकल्पों में से एक: {accepted}"
 help = "इस generic parameter के लिए अनुमत type arguments में से एक चुनें"
 
+[diagnostics.SEM011.issues.float_param_type_arg_not_float]
+message = "प्रकार तर्क {rejected}, फ़्लोट-सीमित पैरामीटर {param} के लिए बाइनरी फ़्लोट नहीं है"
+help = "इस फ़्लोट-सीमित जेनेरिक पैरामीटर के लिए बाइनरी फ़्लोट चौड़ाई (f16, bf16, f32, f64, या float) पास करें"
+
+[diagnostics.SEM011.issues.float_param_default_not_float]
+message = "डिफ़ॉल्ट प्रकार {rejected}, फ़्लोट-सीमित पैरामीटर {param} के लिए बाइनरी फ़्लोट नहीं है"
+help = "फ़्लोट-सीमित जेनेरिक पैरामीटर के डिफ़ॉल्ट के रूप में बाइनरी फ़्लोट चौड़ाई (f16, bf16, f32, f64, या float) उपयोग करें"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call केवल device functions के भीतर मान्य है"
 help = "GPU builtins को केवल @ nucleum या @ nucleum fragment functions के भीतर call करें"
