@@ -108,6 +108,9 @@ mod failable_float_round_test;
 #[path = "failable_intrinsic_typed_error_test.rs"]
 mod failable_intrinsic_typed_error_test;
 #[cfg(test)]
+#[path = "failable_scalar_arith_test.rs"]
+mod failable_scalar_arith_test;
+#[cfg(test)]
 #[path = "field_modifier_write_test.rs"]
 mod field_modifier_write_test;
 #[cfg(test)]

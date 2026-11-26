@@ -178,17 +178,20 @@ impl FunctionBuilder<'_> {
         if in_place {
             let place = self.lower_projectable_place(receiver)?;
             let lhs = MirOperand::Place(place.clone());
-            let rhs = self.lower_expr_value(&arg.expr)?;
+            let rhs_raw = self.lower_expr_value(&arg.expr)?;
+            let rhs = MirOperand::Temp(self.assign_new_temp(MirValueKind::Operand(rhs_raw), arg_ty, expr.span));
             let helper = self.push_scalar_arith_helper(op, op_ty, arg_ty, op_ty, textus, expr.span);
             let value =
                 self.lower_failable_call(MirCallee::Function(helper), vec![lhs, rhs], op_ty, textus, None, expr.span);
             self.assign(place, value, op_ty, expr.span);
             Some(MirOperand::Constant(MirConstant::Unit))
         } else {
-            let lhs = self.lower_expr_value(receiver)?;
-            let rhs = self.lower_expr_value(&arg.expr)?;
-            let helper =
-                self.push_scalar_arith_helper(op, MirType::semantic(payload_ty), arg_ty, op_ty, textus, expr.span);
+            let lhs_ty = MirType::semantic(payload_ty);
+            let lhs_raw = self.lower_expr_value(receiver)?;
+            let lhs = MirOperand::Temp(self.assign_new_temp(MirValueKind::Operand(lhs_raw), lhs_ty, expr.span));
+            let rhs_raw = self.lower_expr_value(&arg.expr)?;
+            let rhs = MirOperand::Temp(self.assign_new_temp(MirValueKind::Operand(rhs_raw), arg_ty, expr.span));
+            let helper = self.push_scalar_arith_helper(op, lhs_ty, arg_ty, op_ty, textus, expr.span);
             Some(self.lower_failable_call(MirCallee::Function(helper), vec![lhs, rhs], op_ty, textus, None, expr.span))
         }
     }
@@ -241,11 +244,18 @@ impl FunctionBuilder<'_> {
                 };
                 let (base_start, exponent_start) =
                     self.integer_potentia_starts(base, exponent, receiver_ty, ty, &arg.expr, expr.span);
+                let base_arg =
+                    MirOperand::Temp(self.assign_new_temp(MirValueKind::Operand(base_start), ty, expr.span));
+                let exponent_arg = MirOperand::Temp(self.assign_new_temp(
+                    MirValueKind::Operand(exponent_start),
+                    exponent_ty,
+                    expr.span,
+                ));
                 let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
                 let helper = self.push_scalar_arith_helper(ScalarArithOp::Pow, ty, exponent_ty, ty, textus, expr.span);
                 Some(self.lower_failable_call(
                     MirCallee::Function(helper),
-                    vec![base_start, exponent_start],
+                    vec![base_arg, exponent_arg],
                     ty,
                     textus,
                     None,
