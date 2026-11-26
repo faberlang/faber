@@ -287,13 +287,15 @@ impl FunctionBuilder<'_> {
         }
         let result_integer = matches!(op, Op::Count | Op::ArgMax | Op::ArgMin).then_some(payload);
         let integer = MirType::semantic(
-            result_integer
-                .or_else(|| {
-                    coordinates
-                        .iter()
-                        .find_map(|(id, _)| reduction_coordinate_type(body, group, *id))
-                })
-                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
+            self.unwrap_ranged_int_carrier(
+                result_integer
+                    .or_else(|| {
+                        coordinates
+                            .iter()
+                            .find_map(|(id, _)| reduction_coordinate_type(body, group, *id))
+                    })
+                    .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
+            ),
         );
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
         let accumulator_ty = match op {
@@ -1103,6 +1105,7 @@ impl FunctionBuilder<'_> {
                 let Some(key_ty) = radix_hir::reduction_group_keys(group)
                     .first()
                     .and_then(|key| key.ty)
+                    .map(|ty| self.unwrap_ranged_int_carrier(ty))
                 else {
                     return;
                 };
@@ -1185,6 +1188,7 @@ impl FunctionBuilder<'_> {
             let Some(key_ty) = radix_hir::reduction_group_keys(group)
                 .first()
                 .and_then(|key| key.ty)
+                .map(|ty| self.unwrap_ranged_int_carrier(ty))
             else {
                 return;
             };

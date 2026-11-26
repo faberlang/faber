@@ -1909,6 +1909,7 @@ impl TypeChecker<'_> {
             for &coord_ty in &types {
                 self.types.array(coord_ty);
             }
+            self.types.array(number);
             coordinate_types = types;
         }
 

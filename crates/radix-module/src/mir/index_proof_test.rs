@@ -486,3 +486,67 @@ main {
     lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
         .expect("kernel with ranged apud 2D indexing and i32 cast must lower and validate");
 }
+
+#[test]
+fn host_ranged_coordinate_tensor_index_and_grouped_reduction_validate() {
+    let source = r"
+fn single_index(tf32[3] a, tf32[3] b, mut tf32[3] out) → f32 {
+    mut f32 total ← 0.0
+    for from a at [i] let x {
+        total ← total + x + b[i]
+        out[[i]] ← x * 2.0
+    }
+    return total
+}
+
+fn multi_index(tf32[2] rows, tf32[3] cols, mut tf32[2, 3] grid, mut tf32[2, 3] threaded) → void {
+    for from rows at [i] let r {
+        for from cols at [j] let c {
+            grid[[i, j]] ← r + c
+        }
+    }
+    for from rows at [i] thread outer let r {
+        for from cols at [j] thread inner let c {
+            threaded[[i, j]] ← r + c
+        }
+    }
+}
+
+fn grouped_keys(tf32[6] vals, tensor<int, [6]> keys, tf32[2, 2, 3] cube) → void {
+    let tensor<int, [3]> a ← reduce via count from vals at [i] per keys[i] let s {
+        return s ≻ 1.0
+    }
+    let tensor<int, [2, 2]> b ← reduce via count from cube at [i, j, k] per [i, j] let s {
+        return s ≻ 1.0
+    }
+    print a
+    print b
+}
+
+main {
+    let list<f32> a_vals ← [1.0, 2.0, 3.0]
+    let tf32[3] a ← a_vals ↦ tf32[3]
+    let list<f32> b_vals ← [4.0, 5.0, 6.0]
+    let tf32[3] b ← b_vals ↦ tf32[3]
+    mut tf32[3] out ← tf32[3] {}
+    let f32 s ← single_index(a, b, mut out)
+    print s
+    let list<f32> row_vals ← [1.0, 2.0]
+    let tf32[2] rows ← row_vals ↦ tf32[2]
+    let list<f32> col_vals ← [10.0, 20.0, 30.0]
+    let tf32[3] cols ← col_vals ↦ tf32[3]
+    mut tf32[2, 3] grid ← tf32[2, 3] {}
+    mut tf32[2, 3] threaded ← tf32[2, 3] {}
+    multi_index(rows, cols, mut grid, mut threaded)
+    let list<f32> flat_vals ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[6] vals ← flat_vals ↦ tf32[6]
+    let tensor<int, [6]> keys ← [0, 1, 2, 0, 1, 2] ↦ tensor<int, [6]>
+    let list<f32> cube_vals ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
+    let tf32[2, 2, 3] cube ← cube_vals ↦ tf32[2, 2, 3]
+    grouped_keys(vals, keys, cube)
+}
+";
+    let unit = analyze(source);
+    lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("host ranged apud coordinate tensor indices and grouped reduction keys must lower and validate");
+}

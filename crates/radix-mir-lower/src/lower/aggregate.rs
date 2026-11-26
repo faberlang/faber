@@ -258,6 +258,38 @@ impl FunctionBuilder<'_> {
     /// Leaving the aggregate typed as the whole destination would make an array
     /// construction claim to construct an option or union. The surrounding store
     /// owns widening; a non-unique carrier is left unchanged for later validation.
+    /// Widen `array<RangedInt>` / `array<WitnessRangedInt>` to `array<Numerus>` when any
+    /// lowered element operand was unwrapped to its plain integer carrier (such as an `apud`
+    /// coordinate binder in MIR locals/params).
+    pub(super) fn widen_ranged_array_for_operands(&self, array_ty: TypeId, items: &[MirAggregateItem]) -> TypeId {
+        let (elem_ty, bounded_cap) = match self.normalized_type(array_ty) {
+            Type::Array(elem_ty) | Type::RangedArray { element: elem_ty, .. } => (*elem_ty, None),
+            Type::BoundedArray { element: elem_ty, capacity } => (*elem_ty, Some(*capacity)),
+            _ => return array_ty,
+        };
+        let unwrapped = self.unwrap_ranged_int_carrier(elem_ty);
+        if unwrapped != elem_ty
+            && items.iter().any(|item| match item {
+                MirAggregateItem::Operand(op) => self
+                    .operand_carrier_ty(op)
+                    .is_some_and(|op_ty| !self.types.is_assignable(op_ty.semantic_id(), elem_ty)),
+                MirAggregateItem::Spread(_) => false,
+            })
+        {
+            if let Some(capacity) = bounded_cap
+                && let Some(widened) = self
+                    .types
+                    .find_equal(&Type::BoundedArray { element: unwrapped, capacity })
+            {
+                return widened;
+            }
+            if let Some(widened) = self.types.find_array(unwrapped) {
+                return widened;
+            }
+        }
+        array_ty
+    }
+
     fn construct_ordered(
         &mut self,
         kind: MirAggregateKind,
@@ -265,7 +297,11 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
-        let ty = MirType::semantic(self.ordered_literal_carrier(ty.semantic_id()));
+        let mut carrier = self.ordered_literal_carrier(ty.semantic_id());
+        if kind == MirAggregateKind::Array {
+            carrier = self.widen_ranged_array_for_operands(carrier, &fields);
+        }
+        let ty = MirType::semantic(carrier);
         Some(self.construct_temp(kind, MirAggregateFields::Ordered(fields), ty, expr.span))
     }
 

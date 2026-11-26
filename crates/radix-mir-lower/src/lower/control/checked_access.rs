@@ -367,8 +367,8 @@ impl FunctionBuilder<'_> {
             });
         }
 
-        let list_ty = MirType::semantic(args[0].expr.ty?);
-        let items = values.into_iter().map(MirAggregateItem::Operand).collect();
+        let items: Vec<MirAggregateItem> = values.into_iter().map(MirAggregateItem::Operand).collect();
+        let list_ty = MirType::semantic(self.widen_ranged_array_for_operands(args[0].expr.ty?, &items));
         let list = self.construct_temp(MirAggregateKind::Array, MirAggregateFields::Ordered(items), list_ty, span);
         let receiver = MirOperand::Place(tensor);
         Some(match stored {

@@ -402,7 +402,12 @@ impl FunctionBuilder<'_> {
             }
             MirOperand::Temp(temp) => self.temps.iter().find(|t| t.id == *temp).map(|t| t.ty),
             MirOperand::Place(place) if place.projections.is_empty() => match place.base {
-                MirPlaceBase::Local(local) => self.locals.iter().find(|l| l.id == local).map(|l| l.ty),
+                MirPlaceBase::Local(local) => self
+                    .locals
+                    .iter()
+                    .find(|l| l.id == local)
+                    .map(|l| l.ty)
+                    .or_else(|| self.params.iter().find(|p| p.local == local).map(|p| p.ty)),
                 MirPlaceBase::Temp(temp) => self.temps.iter().find(|t| t.id == temp).map(|t| t.ty),
             },
             _ => None,

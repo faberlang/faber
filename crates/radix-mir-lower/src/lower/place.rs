@@ -383,27 +383,31 @@ impl FunctionBuilder<'_> {
     /// # Panics
     ///
     /// Panics if `elements` is empty.
+    /// Unwrap a `RangedInt` or `WitnessRangedInt` type to its underlying plain integer carrier.
+    pub(super) fn unwrap_ranged_int_carrier(&self, ty: TypeId) -> TypeId {
+        match self.normalized_type(ty) {
+            Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => {
+                if *width == NumericWidth::I64 {
+                    self.types.primitive(Primitive::Numerus)
+                } else {
+                    self.types
+                        .find_sized_numeric(Primitive::Numerus, *width)
+                        .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+                }
+            }
+            _ => ty,
+        }
+    }
+
     /// Resolve the plain integer carrier for row-major linear index arithmetic.
     ///
     /// Coordinate expressions may carry `RangedInt` or `WitnessRangedInt` bounds for a single axis,
     /// but `TensorExtent` and the flattened linear offset `i * extent + j` require the underlying
     /// plain integer type rather than one axis's range cell.
     fn linear_index_arithmetic_ty(&self, ty: Option<TypeId>, fallback: MirType) -> MirType {
-        let Some(ty) = ty else {
-            return fallback;
-        };
-        match self.normalized_type(ty) {
-            Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => {
-                let carrier = if *width == NumericWidth::I64 {
-                    self.types.primitive(Primitive::Numerus)
-                } else {
-                    self.types
-                        .find_sized_numeric(Primitive::Numerus, *width)
-                        .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
-                };
-                MirType::semantic(carrier)
-            }
-            _ => MirType::semantic(ty),
+        match ty {
+            Some(ty) => MirType::semantic(self.unwrap_ranged_int_carrier(ty)),
+            None => fallback,
         }
     }
 
@@ -1062,7 +1066,13 @@ impl FunctionBuilder<'_> {
             }
             None => return None,
         };
-        let Some(list_ty) = self.types.find_array(elem_ty) else {
+        let carrier_ty = self.unwrap_ranged_int_carrier(elem_ty);
+        let list_ty = self
+            .operand_carrier_ty(&scalar)
+            .and_then(|mir_ty| self.types.find_array(mir_ty.semantic_id()))
+            .or_else(|| self.types.find_array(carrier_ty))
+            .or_else(|| self.types.find_array(elem_ty));
+        let Some(list_ty) = list_ty else {
             self.errors
                 .push(MirError::missing_type(index.span, "tensor scalar bracket index list wrapper"));
             return None;
