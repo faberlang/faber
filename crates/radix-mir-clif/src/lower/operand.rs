@@ -32,6 +32,52 @@ impl FunctionLower<'_, '_> {
         }
     }
 
+    /// Whether `operand` is a `u64` scalar index (unsigned 64-bit integer or `UInt` constant).
+    pub(super) fn is_u64_index_operand(&self, operand: &MirOperand) -> bool {
+        let ty = match operand {
+            MirOperand::Constant(super::MirConstant::UInt(_)) => return true,
+            MirOperand::Place(place) => self.place_type(place).ok(),
+            MirOperand::Temp(id) => self.slot_tys.get(&Slot::Temp(*id)).copied(),
+            MirOperand::Value(id) => self.value_tys.get(id).copied(),
+            _ => None,
+        };
+        ty.is_some_and(|ty| {
+            matches!(
+                resolve(self.state.input.types, ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    | Type::RangedInt {
+                        width: NumericWidth::U64,
+                        ..
+                    }
+                    | Type::WitnessRangedInt {
+                        width: NumericWidth::U64,
+                        ..
+                    }
+                    | Type::ModularWord(NumericWidth::U64)
+                    | Type::SaturatingWord(NumericWidth::U64)
+            )
+        })
+    }
+
+    /// Convert an integer index operand to the runtime's signed index carrier, clamping
+    /// `u64` values above `i64::MAX` to `i64::MAX` so bounds checks report out-of-bounds
+    /// instead of negative-index traps.
+    pub(super) fn integer_index_for_operand(
+        &mut self,
+        operand: &MirOperand,
+        value: Value,
+        rep: Rep,
+    ) -> Lowered<Value> {
+        let value = self.integer_index(value, rep)?;
+        if rep == Rep::Int && self.is_u64_index_operand(operand) {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let high_u64 = self.builder.ins().icmp(IntCC::SignedLessThan, value, zero);
+            let max_i64 = self.builder.ins().iconst(types::I64, i64::MAX);
+            return Ok(self.builder.ins().select(high_u64, max_i64, value));
+        }
+        Ok(value)
+    }
+
     /// Fit typed elements, retaining bits patterns and float rounding. An element of a
     /// register-class type (a vector or matrix) is stored by copy, so a list, map, genus or
     /// tuple literal built from one vector twice never shares its lanes.
@@ -136,16 +182,17 @@ impl FunctionLower<'_, '_> {
             if let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), Rep::Text) =
                 (projection, current_rep)
             {
-                let (index, index_rep) = self.scalar(index)?;
+                let (index_val, index_rep) = self.scalar(index)?;
                 if index_rep == Rep::Tuple {
                     current = self
-                        .call_runtime(&abi::TEXT_RANGE, &[current, index])?
+                        .call_runtime(&abi::TEXT_RANGE, &[current, index_val])?
                         .ok_or_else(|| Decline::new("text window result"))?;
                     continue;
                 }
                 if index_rep != Rep::Int {
                     return Err(Decline::new("text index representation"));
                 }
+                let index = self.integer_index_for_operand(index, index_val, index_rep)?;
                 current = self
                     .call_runtime(&abi::TEXT_INDEX, &[current, index])?
                     .ok_or_else(|| Decline::new("text index result"))?;

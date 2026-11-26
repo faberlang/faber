@@ -194,8 +194,8 @@ impl FunctionLower<'_, '_> {
                 if rep_of(self.state.input.types, element)? == Rep::Opt {
                     return Err(Decline::new("chain index of an optional element"));
                 }
-                let (index, index_rep) = self.scalar(index)?;
-                let index = self.integer_index(index, index_rep)?;
+                let (index_val, index_rep) = self.scalar(index)?;
+                let index = self.integer_index_for_operand(index, index_val, index_rep)?;
                 self.call_runtime(&abi::LIST_GET_OPT, &[payload, index])?
                     .ok_or_else(|| Decline::new("chain index result"))?
             }

@@ -843,6 +843,8 @@ struct FunctionLower<'f, 'a> {
     error_channel: Option<ErrorChannel>,
     /// Computed value IDs, recorded before destination-store fitting; unit uses `None`.
     values: FxHashMap<MirValueId, (Option<Value>, Rep)>,
+    /// Semantic types of defined MIR value IDs.
+    value_tys: FxHashMap<MirValueId, MirType>,
     refs: FxHashMap<&'static str, FuncRef>,
     function_refs: FxHashMap<MirFunctionId, FuncRef>,
     /// Hidden first argument; `None` only before entry binding, never a null-arena default.
@@ -980,6 +982,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             error_rep,
             error_channel,
             values: FxHashMap::default(),
+            value_tys: FxHashMap::default(),
             refs: FxHashMap::default(),
             function_refs: FxHashMap::default(),
             sermo_handlers: FxHashMap::default(),
@@ -1123,6 +1126,7 @@ impl FunctionLower<'_, '_> {
             let (variable, rep) = self.place_slot(place)?;
             let computed = self.builder.use_var(variable);
             self.values.insert(value.id, (Some(computed), rep));
+            self.value_tys.insert(value.id, value.ty);
             return Ok(());
         }
         let wrapping_reduction = match place.base {
@@ -1136,6 +1140,7 @@ impl FunctionLower<'_, '_> {
             _ => self.value(value, wrapping_reduction)?,
         };
         self.values.insert(value.id, (computed, rep));
+        self.value_tys.insert(value.id, value.ty);
         if rep == Rep::Tensor
             && let Some(handle) = computed
         {

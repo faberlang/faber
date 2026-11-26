@@ -470,8 +470,8 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Require an integer-assignable scalar index when its type is available.
-    /// Used by list, queue/stack, and vector reads; `None` avoids a secondary
+    /// Require an integer-assignable scalar index (including `u64`) when its type is available.
+    /// Used by list, queue/stack, buffer, text, and vector reads; `None` avoids a secondary
     /// diagnostic after operand validation failed. This is not a bounds check.
     fn require_numerus_index(
         &mut self,
@@ -480,8 +480,33 @@ impl Validator<'_, '_> {
         message: &str,
     ) {
         if let Some((_, index_ty)) = index {
-            self.require_assignable(index_ty, self.primitive(Primitive::Numerus), span, message);
+            if !self.assignable(index_ty, self.primitive(Primitive::Numerus))
+                && !self.is_u64_index_scalar(index_ty)
+            {
+                self.error(span, message);
+            }
         }
+    }
+
+    /// Recognize `u64` integer scalar index types through aliases.
+    fn is_u64_index_scalar(&self, ty: MirType) -> bool {
+        let types = self.context.types.as_table();
+        let mut current = ty.semantic_id();
+        while let Type::Alias(_, inner) = types.get(current) {
+            current = *inner;
+        }
+        matches!(
+            types.get(current),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                | Type::RangedInt {
+                    width: NumericWidth::U64,
+                    ..
+                }
+                | Type::WitnessRangedInt {
+                    width: NumericWidth::U64,
+                    ..
+                }
+        )
     }
 
     /// Keep text indexing and range windows in the `text` carrier.
@@ -504,12 +529,7 @@ impl Validator<'_, '_> {
                 );
                 return self.primitive(Primitive::Textus);
             }
-            self.require_assignable(
-                index_ty,
-                self.primitive(Primitive::Numerus),
-                span,
-                "textus index is not numerus",
-            );
+            self.require_numerus_index(index, span, "textus index is not numerus");
         }
         self.primitive(Primitive::Textus)
     }
@@ -532,12 +552,7 @@ impl Validator<'_, '_> {
                 );
                 return self.primitive(Primitive::Ascii);
             }
-            self.require_assignable(
-                index_ty,
-                self.primitive(Primitive::Numerus),
-                span,
-                "ascii index is not numerus",
-            );
+            self.require_numerus_index(index, span, "ascii index is not numerus");
         }
         self.primitive(Primitive::Littera)
     }
@@ -565,12 +580,7 @@ impl Validator<'_, '_> {
                 );
                 return Some(self.primitive(Primitive::Octeti));
             }
-            self.require_assignable(
-                index_ty,
-                self.primitive(Primitive::Numerus),
-                span,
-                "octeti index is not numerus",
-            );
+            self.require_numerus_index(index, span, "octeti index is not numerus");
         }
         match crate::ty::index_projection_result_ty(base_ty, self.context.types.as_table()) {
             Ok(ty) => Some(ty),

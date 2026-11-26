@@ -68,8 +68,8 @@ impl FunctionLower<'_, '_> {
             MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index)
                 if handle_rep == Rep::Tensor =>
             {
-                let (index, index_rep) = self.scalar(last_index)?;
-                let index = self.integer_index(index, index_rep)?;
+                let (index_val, index_rep) = self.scalar(last_index)?;
+                let index = self.integer_index_for_operand(last_index, index_val, index_rep)?;
                 let coordinates = self.tensor_coordinates(handle, container_ty, index)?;
                 self.call_runtime(&abi::device::TENSOR_SET, &[handle, coordinates, tag, bits])?;
             }
@@ -77,8 +77,8 @@ impl FunctionLower<'_, '_> {
                 if handle_rep != Rep::List {
                     return Err(Decline::new("index of a non-list"));
                 }
-                let (index, index_rep) = self.scalar(last_index)?;
-                let index = self.integer_index(index, index_rep)?;
+                let (index_val, index_rep) = self.scalar(last_index)?;
+                let index = self.integer_index_for_operand(last_index, index_val, index_rep)?;
                 if let Some(cell_abi) = self.direct_list_cell(last, handle_rep, container_ty) {
                     let cell = self
                         .call_runtime(cell_abi, &[handle, index])?

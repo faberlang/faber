@@ -1235,10 +1235,11 @@ impl FunctionLower<'_, '_> {
             let [_, index] = args else {
                 return Err(Decline::new("index arity"));
             };
-            let (index, index_rep) = self.scalar(index)?;
+            let (index_val, index_rep) = self.scalar(index)?;
             if index_rep != Rep::Int {
                 return Err(Decline::new("text index representation"));
             }
+            let index = self.integer_index_for_operand(index, index_val, index_rep)?;
             let optional = match destination {
                 Some(destination) => {
                     let ty = self.place_type(destination)?;
@@ -1470,17 +1471,17 @@ impl FunctionLower<'_, '_> {
             let [_, index] = args else {
                 return Err(Decline::new("index arity"));
             };
-            let (index, index_rep) = self.scalar(index)?;
+            let (index_val, index_rep) = self.scalar(index)?;
             if index_rep == Rep::Tuple {
                 let window = self
-                    .call_runtime(&abi::LIST_RANGE, &[handle, index])?
+                    .call_runtime(&abi::LIST_RANGE, &[handle, index_val])?
                     .ok_or_else(|| Decline::new("list window result"))?;
                 let Some(destination) = destination else {
                     return Ok(());
                 };
                 return self.define_result(destination, Some(window), Rep::List);
             }
-            let index = self.integer_index(index, index_rep)?;
+            let index = self.integer_index_for_operand(index, index_val, index_rep)?;
             let Some(destination) = destination else {
                 return Err(Decline::new("index without destination"));
             };
@@ -2637,10 +2638,11 @@ impl FunctionLower<'_, '_> {
                         "tensor index element representation"
                     ));
                 }
-                let (index, index_rep) = self.scalar(index)?;
+                let (index_val, index_rep) = self.scalar(index)?;
                 if index_rep != Rep::Int {
                     return Err(Decline::new("tensor index representation"));
                 }
+                let index = self.integer_index_for_operand(index, index_val, index_rep)?;
                 // A MIR index projection is a linear logical index, not a coordinate list.
                 // Keep residency/view handling in the bridge without allocating a list per lane.
                 let bits = self
@@ -2685,11 +2687,11 @@ impl FunctionLower<'_, '_> {
                 if current_rep != Rep::List && current_rep != Rep::Tuple {
                     return Err(Decline::new("index of a non-list"));
                 }
-                let (index, index_rep) = self.scalar(index)?;
+                let (index_val, index_rep) = self.scalar(index)?;
                 if index_rep == Rep::Tuple {
-                    self.call_runtime(&abi::LIST_RANGE, &[current, index])?
+                    self.call_runtime(&abi::LIST_RANGE, &[current, index_val])?
                 } else {
-                    let index = self.integer_index(index, index_rep)?;
+                    let index = self.integer_index_for_operand(index, index_val, index_rep)?;
                     if let Some(cell_abi) = self.direct_list_cell(projection, current_rep, ty) {
                         let cell = self
                             .call_runtime(cell_abi, &[current, index])?
