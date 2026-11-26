@@ -490,7 +490,7 @@ fn multiple_fields_through_a_direct_alias_share_the_owned_row() {
         alias[[i + 1, 1]] ← value + 1
     }
 }",
-        "write_not_own_coordinate",
+        "inconsistent_written_coordinate",
     );
 }
 

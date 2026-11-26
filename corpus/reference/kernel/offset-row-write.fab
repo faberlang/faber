@@ -1,0 +1,30 @@
++++ toml
+term = "offset-row-write"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "kernel_decl", "generic_params", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "varia_decl", "expression", "assignment", "place", "additive_expr", "array_literal", "array_element_list", "array_element", "call_expr", "call_suffix", "argument_list", "argument", "literal", "incipit_stmt"]
+category = "kernel"
+summary = "A kernel lane may write at its own coordinate plus a lane-independent offset when injectivity holds."
+related = ["nucleum", "itera", "tensor"]
+locale = "en"
+
++++ faber
+@ public
+kernel kv_write_rows<size C, size K, size N>(
+    tensor<f32, [N, K]> rows,
+    mut tensor<f32, [C, K]> cache,
+    i32 kwpos
+) → void {
+    for from rows at [n, j] thread lane let v {
+        cache[[kwpos + n, j]] ← v
+    }
+}
+
+main {
+    mut tensor<f32, [4, 3]> cache ← [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]] ↦ tensor<f32, [4, 3]>
+    let tensor<f32, [2, 3]> rows ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
+    kv_write_rows(rows, mut cache, 1)
+    print cache
+}
+
++++ text stdout
+[0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0.0, 0.0, 0.0]

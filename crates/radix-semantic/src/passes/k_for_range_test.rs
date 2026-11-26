@@ -237,7 +237,7 @@ fn shifted_row_write_is_still_rejected() {
             "scratch[[i, 0]] ← 1.0
             scratch[[i + 1, 1]] ← 2.0",
         ),
-        "write_not_own_coordinate",
+        "inconsistent_written_coordinate",
     );
 }
 

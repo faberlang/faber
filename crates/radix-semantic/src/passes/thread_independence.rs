@@ -2131,33 +2131,69 @@ impl HirVisitor for Owned {
     }
 }
 
+/// Whether `variable` is invariant across all lanes in `loops`: not declared
+/// inside any lane body and not one of the loops' lane coordinates.
+fn is_lane_invariant_var(loops: &[LoopCtx], variable: DefId) -> bool {
+    !loops.iter().any(|ctx| ctx.owned.contains(&variable))
+        && !loops
+            .iter()
+            .any(|ctx| ctx.coords.iter().any(|c| c.names(variable)))
+}
+
 /// A coordinate component that is the same for every lane: a constant, or a
 /// def declared outside the proved loop. Lane coordinates and the locals a lane
 /// body declares differ per lane. Direct writes to outer locals are refused by `BodyProof::write`,
 /// so treating an outer def as invariant does not authorize a body that changes that def.
 fn lane_invariant(loops: &[LoopCtx], coord: &Coordinate) -> bool {
-    coord.terms.iter().all(|(variable, _)| {
-        !loops[0].owned.contains(variable)
-            && !loops
-                .iter()
-                .any(|ctx| ctx.coords.iter().any(|c| c.names(*variable)))
-    })
+    coord
+        .terms
+        .iter()
+        .all(|(variable, _)| is_lane_invariant_var(loops, *variable))
+}
+
+/// Strip lane-invariant terms and constant offset from `coord`, leaving only
+/// the terms that vary across lanes (lane coordinates and lane-local defs).
+fn lane_terms_only(loops: &[LoopCtx], coord: &Coordinate) -> Coordinate {
+    Coordinate {
+        terms: coord
+            .terms
+            .iter()
+            .copied()
+            .filter(|(variable, _)| !is_lane_invariant_var(loops, *variable))
+            .collect(),
+        offset: 0,
+    }
+}
+
+/// Keep only the lane-invariant terms and constant offset of `coord`.
+fn lane_invariant_part(loops: &[LoopCtx], coord: &Coordinate) -> Coordinate {
+    Coordinate {
+        terms: coord
+            .terms
+            .iter()
+            .copied()
+            .filter(|(variable, _)| is_lane_invariant_var(loops, *variable))
+            .collect(),
+        offset: coord.offset,
+    }
 }
 
 /// Whether `leading`, the leading storage coordinate of a write of a
 /// one-coordinate lane loop, is that lane's own flattened row: `lane * pitch`
-/// plus a residual whose value interval, over the counted-loop binder ranges
-/// in scope at the write, stays inside `[0, pitch)`. The lane variable must
-/// not be named again by the rest of the address. A stride that does not
-/// cover the residual (`h[[k + j]]` with a wide `j`), an unbounded residual
-/// and a reused lane coordinate all keep the decline. The proved pitch is
-/// returned as part of the common ownership certificate for multiple writes.
+/// plus a lane-invariant offset (zero constant offset) and a lane-varying
+/// residual whose value interval, over the counted-loop binder ranges in scope
+/// at the write, stays inside `[0, pitch)`. The lane variable must not be named
+/// again by the rest of the address. A stride that does not cover the residual
+/// (`h[[k + j]]` with a wide `j`), an unbounded residual and a reused lane
+/// coordinate all keep the decline. The proved pitch and lane-invariant offset
+/// are returned as part of the common ownership certificate for multiple writes.
 fn flattened_row_pitch(
+    loops: &[LoopCtx],
     lane_coord: &Coordinate,
     leading: &Coordinate,
     rest: &[Coordinate],
     ranges: &[(DefId, (i128, i128))],
-) -> Option<i128> {
+) -> Option<(i128, Coordinate)> {
     let lane = lane_coord.plain_variable()?;
     if !rest.iter().all(|coord| !coord.names(lane)) {
         return None;
@@ -2166,23 +2202,46 @@ fn flattened_row_pitch(
     if pitch < 1 {
         return None;
     }
-    leading
-        .clone()
-        .without(lane)
+    let without_lane = leading.clone().without(lane);
+    let offset = Coordinate {
+        terms: without_lane
+            .terms
+            .iter()
+            .copied()
+            .filter(|(variable, _)| is_lane_invariant_var(loops, *variable))
+            .collect(),
+        offset: 0,
+    };
+    let local = Coordinate {
+        terms: without_lane
+            .terms
+            .iter()
+            .copied()
+            .filter(|(variable, _)| !is_lane_invariant_var(loops, *variable))
+            .collect(),
+        offset: without_lane.offset,
+    };
+    local
         .interval(ranges)
         .is_some_and(|(lo, hi)| lo >= 0 && hi < pitch)
-        .then_some(pitch)
+        .then_some((pitch, offset))
 }
 
 /// Common ownership evidence that lets distinct physical writes share one lane-owned row.
 /// Exact-coordinate writes need no such certificate; differing addresses do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum RowOwnership {
-    /// The first storage axis is exactly the one-dimensional lane coordinate.
-    Leading(DefId),
-    /// A flattened row has the same positive pitch for every write in the group. `lane` is its
-    /// single lane definition; every leading-axis residual must lie in `[0, pitch)`.
-    Flattened { lane: DefId, pitch: i128 },
+    /// The first storage axis is the one-dimensional lane coordinate plus a common
+    /// lane-invariant offset.
+    Leading { lane: DefId, offset: Coordinate },
+    /// A flattened row has the same positive pitch and lane-invariant offset for every write in
+    /// the group. `lane` is its single lane definition; every lane-varying leading-axis residual
+    /// must lie in `[0, pitch)`.
+    Flattened {
+        lane: DefId,
+        pitch: i128,
+        offset: Coordinate,
+    },
 }
 
 /// Addresses written through one backing root, plus the ownership proof common to every write.
@@ -2276,73 +2335,91 @@ fn prove(
                 .coords
                 .clone()
                 .and_then(|coords| mapped(storage, coords));
-            // Components every lane shares do not tell lanes apart: the
-            // remainder must be exactly the lanes' own coordinates.
+            // Components every lane shares do not tell lanes apart; within the
+            // remaining components, lane-invariant offsets shift every lane by
+            // the same amount (preserving injectivity), so the lane-varying
+            // terms must be exactly the lanes' own coordinates.
             let lane_part = physical.as_ref().map(|coords| {
                 coords
                     .iter()
                     .filter(|c| !lane_invariant(&proof.loops, c))
-                    .cloned()
+                    .map(|c| lane_terms_only(&proof.loops, c))
                     .collect::<Vec<_>>()
             });
+            let source_facts = &owner.source;
+            let writes_source = source_facts
+                .storage
+                .iter()
+                .any(|source_storage| source_storage.root == storage.root);
             // A single-coordinate lane loop may keep a whole private row in
-            // scratch: once the leading storage coordinate is exactly the
-            // lane coordinate — unchanged, and named by no other coordinate
-            // of the address — inner coordinates only select cells within
-            // that lane's disjoint row. A lane coordinate reused inside the
-            // address (`scratch[[lane, lane]]`) is not row ownership, and
-            // keeps the composed-coordinate proof, as do nests and
-            // multidimensional lane domains, where the leading coordinate
-            // alone may not distinguish every concurrent lane.
+            // scratch (or a distinct output tensor): once the leading storage
+            // coordinate is the lane coordinate plus a lane-invariant offset
+            // (zero when writing back to the source), and the lane coordinate
+            // is named by no other coordinate of the address, inner coordinates
+            // only select cells within that lane's disjoint row. A lane
+            // coordinate reused inside the address (`scratch[[lane, lane]]`) is
+            // not row ownership, and keeps the composed-coordinate proof, as do
+            // nests and multidimensional lane domains, where the leading
+            // coordinate alone may not distinguish every concurrent lane.
             let lane_variable = access.composed.first().and_then(Coordinate::plain_variable);
-            let leading_lane_coordinate = access.depth == 1
-                && access.composed.len() == 1
-                && physical.as_ref().and_then(|coords| coords.first()) == access.composed.first()
-                && physical.as_ref().is_some_and(|coords| {
-                    coords
-                        .iter()
-                        .skip(1)
-                        .all(|coord| lane_variable.is_none_or(|lane| !coord.names(lane)))
-                });
+            let leading_lane_offset = if access.depth == 1 && access.composed.len() == 1 {
+                physical.as_ref().and_then(|coords| {
+                    let first = coords.first()?;
+                    let lane = lane_variable?;
+                    if lane_terms_only(&proof.loops, first) == Coordinate::variable(lane)
+                        && coords.iter().skip(1).all(|coord| !coord.names(lane))
+                    {
+                        Some(lane_invariant_part(&proof.loops, first))
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
+            let leading_lane_coordinate = leading_lane_offset.as_ref().is_some_and(|offset| {
+                !writes_source || (offset.terms.is_empty() && offset.offset == 0)
+            });
             // The same one-coordinate lane loop may keep that row flattened
             // into one dimension: the leading storage coordinate is then
-            // `lane * pitch + residual`, and once the counted-loop bounds in
-            // scope at the write prove the residual inside `[0, pitch)`, the
-            // lanes address disjoint index runs (row `k` is
-            // `[k * pitch, (k + 1) * pitch)`), exactly as the unchanged
-            // leading coordinate of a 2-D row does. Like the unchanged
-            // leading coordinate, this is a one-coordinate lane loop's rule:
-            // a multidimensional lane domain has concurrent lanes that share
-            // the leading lane coordinate, so its writes must name every
-            // lane coordinate and keep the composed-coordinate proof.
+            // `offset + lane * pitch + residual`, where `offset` is
+            // lane-invariant and the counted-loop bounds in scope at the write
+            // prove the lane-varying residual inside `[0, pitch)`, so the lanes
+            // address disjoint index runs, exactly as the leading coordinate of
+            // a 2-D row does. Like the leading coordinate, this is a
+            // one-coordinate lane loop's rule: a multidimensional lane domain
+            // has concurrent lanes that share the leading lane coordinate, so
+            // its writes must name every lane coordinate and keep the
+            // composed-coordinate proof.
             let flattened_pitch = if access.depth == 1 && access.composed.len() == 1 {
                 access
                     .composed
                     .first()
                     .zip(physical.as_ref().and_then(|coords| coords.split_first()))
                     .and_then(|(lane_coord, (leading, rest))| {
-                        flattened_row_pitch(lane_coord, leading, rest, &access.ranges)
+                        flattened_row_pitch(&proof.loops, lane_coord, leading, rest, &access.ranges)
                     })
             } else {
                 None
             };
-            let flattened_lane_row = flattened_pitch.is_some();
+            let flattened_lane_row = flattened_pitch.as_ref().is_some_and(|(_, offset)| {
+                !writes_source || (offset.terms.is_empty() && offset.offset == 0)
+            });
             let ownership = if access.depth == 1 {
                 lane_variable.and_then(|lane| {
                     if leading_lane_coordinate {
-                        Some(RowOwnership::Leading(lane))
+                        leading_lane_offset.map(|offset| RowOwnership::Leading { lane, offset })
                     } else {
-                        flattened_pitch.map(|pitch| RowOwnership::Flattened { lane, pitch })
+                        flattened_pitch.map(|(pitch, offset)| RowOwnership::Flattened {
+                            lane,
+                            pitch,
+                            offset,
+                        })
                     }
                 })
             } else {
                 None
             };
-            let source_facts = &owner.source;
-            let writes_source = source_facts
-                .storage
-                .iter()
-                .any(|source_storage| source_storage.root == storage.root);
             let lane_permutation = if access.depth == 1 && !writes_source {
                 physical
                     .as_ref()
@@ -2406,7 +2483,8 @@ fn prove(
                     || (differing
                         && writes_for_root
                             .ownership
-                            .is_none_or(|old| Some(old) != ownership))
+                            .as_ref()
+                            .is_none_or(|old| ownership.as_ref() != Some(old)))
                 {
                     proof
                         .errors

@@ -70,11 +70,13 @@ fn legal_nested_thread_accepted() {
 
 #[test]
 fn nested_neighbor_write_rejected() {
-    // An inner iteration cannot write an outer-loop neighbor.
+    // An inner iteration cannot write a non-injective outer-loop coordinate.
     rejected(
-        &nest("grid[[i + 1, j]] ← row + col"),
+        &nest("grid[[i * 2, j]] ← row + col"),
         "write_not_own_coordinate",
     );
+    // An injective lane-invariant offset in a nest is accepted.
+    accepted(&nest("grid[[i + 1, j]] ← row + col"));
     // Nor a cell every inner iteration shares.
     rejected(
         &nest("grid[[i, 0]] ← row + col"),

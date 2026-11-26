@@ -187,9 +187,10 @@ fn method_writing_its_tensor_field_at_another_coordinate_is_rejected() {
         "write_not_own_coordinate",
     );
     rejected(
-        &kernel(OVER_OUT, "s.put(i + 1, value)"),
+        &kernel(OVER_OUT, "s.put(i * i, value)"),
         "write_not_own_coordinate",
     );
+    accepted(&kernel(OVER_OUT, "s.put(i + 1, value)"));
 }
 
 #[test]

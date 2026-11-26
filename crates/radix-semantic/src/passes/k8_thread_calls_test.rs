@@ -154,14 +154,20 @@ functio poke(varia tensor<f32, [4]> target, f32 v) → vacuum { target[0] ← v 
         "write_not_own_coordinate",
     );
     // A coordinate the analysis cannot map is not the own coordinate.
+    let non_affine = r"
+@ nucleum
+functio poke(varia tensor<f32, [4]> target, i32 at, f32 v) → vacuum { target[at * at] ← v }
+";
+    rejected(
+        &kernel(non_affine, "poke(varia out, i, value)"),
+        "write_not_own_coordinate",
+    );
+    // An injective lane-invariant offset through a helper is accepted.
     let shifted = r"
 @ nucleum
 functio poke(varia tensor<f32, [4]> target, i32 at, f32 v) → vacuum { target[at + 1] ← v }
 ";
-    rejected(
-        &kernel(shifted, "poke(varia out, i, value)"),
-        "write_not_own_coordinate",
-    );
+    accepted(&kernel(shifted, "poke(varia out, i, value)"));
 }
 
 #[test]
