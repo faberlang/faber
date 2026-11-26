@@ -2240,12 +2240,24 @@ fn is_definite_extent(extent: &IndexExpr) -> bool {
 /// as `trapping<int, 0 ‥ E>` (`RangedInt` for static positive extents, `WitnessRangedInt`
 /// for symbolic extents). Non-tensor/matrix iterables, rank mismatches, unspecified/inferred
 /// axes, and zero-length axes retain `fallback` (`int`).
+///
+/// On TypeScript the range is erased and the binder keeps `fallback`: that target has no
+/// ranged-store lowering, so a `RangedInt` cell in the arena is refused by name before the
+/// emitter runs (issue 2607). The binder's range is loop-proven `0 ‥ E`, so the erasure
+/// preserves behavior; the loop-provenance facts (`dimension_binders`, `seed_coordinates`
+/// intervals keyed by the binder definition) still prove every index the range did. Other
+/// targets without a ranged store keep the by-name refusal until each is verified against
+/// its own suite. The driver selects the erasing target through
+/// `PassConfig::erase_coordinate_ranges`; this pass never names it.
 pub(super) fn host_coordinate_types(
     checker: &mut TypeChecker<'_>,
     dispatch_ty: TypeId,
     fallback: TypeId,
     count: usize,
 ) -> Option<Vec<TypeId>> {
+    if checker.erase_coordinate_ranges {
+        return None;
+    }
     let resolved = checker.resolve_inferred_type(dispatch_ty);
     let (_, payload) = checker.types.peel_access_marker(resolved);
     let (Type::Tensor(_, shape) | Type::Matrix(_, shape)) = checker.types.get(payload).clone()

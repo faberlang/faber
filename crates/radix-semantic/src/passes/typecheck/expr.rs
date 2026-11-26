@@ -272,7 +272,24 @@ impl TypeChecker<'_> {
     /// `trapping<i32, 0 ‥ E>`, keeping the signed 32-bit device coordinate
     /// carrier so signed offsets like `i - 1` stay valid while carrying each
     /// axis's `0 ‥ E` range.
+    ///
+    /// On TypeScript the range is erased and every binder keeps the plain
+    /// signed 32-bit carrier: that target has no ranged-store lowering, so a
+    /// ranged cell in the arena is refused by name before the emitter runs
+    /// (issue 2607). The binder's range is loop-proven `0 ‥ E`, so the
+    /// erasure preserves behavior; the loop-provenance facts
+    /// (`dimension_binders`, `seed_coordinates` intervals, recorded extents)
+    /// still prove every index the range did. Other targets without a ranged
+    /// store keep the by-name refusal until each is verified against its own
+    /// suite. The driver selects the erasing target through
+    /// `PassConfig::erase_coordinate_ranges`; this pass never names it.
     fn kernel_apud_coordinates(&mut self, dispatch_ty: TypeId, coordinate_types: &mut [TypeId]) {
+        if self.erase_coordinate_ranges {
+            let coordinate = self.width_type(radix_types::NumericWidth::I32);
+            self.types.array(coordinate);
+            coordinate_types.fill(coordinate);
+            return;
+        }
         let peeled = self.types.peel_access_marker(dispatch_ty).1;
         let shape = match self.types.get(peeled) {
             Type::Tensor(_, shape) | Type::Matrix(_, shape) => *shape,

@@ -742,6 +742,11 @@ pub(crate) struct TypeChecker<'a> {
     pub target: Target,
     /// Whether backend-specific refusals apply, independently of rewrite policy.
     pub check_backend: bool,
+    /// Whether `apud` coordinate binders erase their loop-proven `0 ‥ E` range
+    /// to the plain integer carrier (`PassConfig::erase_coordinate_ranges`,
+    /// set by the driver for the target whose emitter suite is verified for
+    /// the erased shapes).
+    pub erase_coordinate_ranges: bool,
 
     /// Enum constructor payload types, including shared `commune` fields before variant fields.
     /// Parallel to `variant_field_names` in constructor order; empty means a payload-free variant.
@@ -1062,6 +1067,7 @@ pub(crate) fn typecheck_with_config(
 ) -> Result<(), Vec<SemanticError>> {
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
     checker.check_backend = !config.defer_backend_checks;
+    checker.erase_coordinate_ranges = config.erase_coordinate_ranges;
     checker.locale_pack = config.locale_pack.as_ref();
     checker.source_text.clone_from(&config.source_text);
     if let Some(lanes) = lanes {
@@ -1248,6 +1254,7 @@ impl<'a> TypeChecker<'a> {
             unavailable_methods: FxHashMap::default(),
             target,
             check_backend: true,
+            erase_coordinate_ranges: false,
             variant_fields: FxHashMap::default(),
             variant_field_names: FxHashMap::default(),
             variant_parent: FxHashMap::default(),
