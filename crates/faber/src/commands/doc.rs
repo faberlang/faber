@@ -207,7 +207,7 @@ pub(crate) fn document_input(input: &Path) -> Result<Vec<DocFile>, Vec<Diagnosti
         None
     };
 
-    let config = radix::module::Config::default();
+    let config = faber_cli::package::product_locale_base();
     let mut diagnostics = Vec::new();
     let mut files = Vec::new();
     // Keep one diagnostic collection across files so a later parse error cannot publish a

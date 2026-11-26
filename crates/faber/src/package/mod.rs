@@ -332,7 +332,7 @@ pub use locale::locale_pack_for_emit;
 pub use locale::{
     DEFAULT_CODE_LOCALE, config_with_locale, default_config_with_locale,
     embedded_conversion_locale_pack, load_locale_pack_for_input,
-    locale_pack_for_emit_with_diagnostic,
+    locale_pack_for_emit_with_diagnostic, product_locale_base,
 };
 
 /// Package manifest filename used by product discovery and policy adapters.
@@ -792,7 +792,8 @@ pub(crate) fn library_cache_with_config(config: &Config) -> LibraryInterfaceCach
 #[cfg(feature = "hir-rust")]
 /// Construct a default-config interface cache with the same product locale loader.
 pub(crate) fn library_cache_default() -> LibraryInterfaceCache {
-    LibraryInterfaceCache::default().with_locale_loader(load_locale_pack_for_input)
+    LibraryInterfaceCache::with_config(&product_locale_base())
+        .with_locale_loader(load_locale_pack_for_input)
 }
 
 /// Choose explicit `library_home` or the product's default library-location probe.

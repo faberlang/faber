@@ -82,6 +82,13 @@ pub fn embedded_locale_pack_loader() -> LocalePackLoader {
     LocalePackLoader::new(|locale| load_embedded_locale_pack(locale).map_err(|err| err.to_string()))
 }
 
+/// Build a product driver config with embedded reader packs and no build-tree locale root.
+pub fn product_locale_base() -> Config {
+    Config::default()
+        .without_locale_root()
+        .with_locale_pack_loader(embedded_locale_pack_loader())
+}
+
 /// Build a default driver config without discovering a package or reading a manifest.
 ///
 /// Installs `target`, the embedded frontmatter loader, and the product-default
@@ -96,9 +103,8 @@ pub fn embedded_locale_pack_loader() -> LocalePackLoader {
 /// be decoded or validated; no fallback reader language is substituted.
 pub fn default_config_with_locale(target: Target) -> Result<Config, Box<Diagnostic>> {
     let pack = embedded_conversion_locale_pack(DEFAULT_CODE_LOCALE)?;
-    Ok(Config::default()
+    Ok(product_locale_base()
         .with_target(target)
-        .with_locale_pack_loader(embedded_locale_pack_loader())
         .with_locale_pack(pack))
 }
 
@@ -130,9 +136,7 @@ pub fn config_with_locale(
     cli_diagnostics_locale: Option<&str>,
 ) -> Result<(Config, Option<LocalePack>), Box<Diagnostic>> {
     let code_pack = load_locale_pack_for_input(input, cli_locale)?;
-    let base = Config::default()
-        .with_target(target)
-        .with_locale_pack_loader(embedded_locale_pack_loader());
+    let base = product_locale_base().with_target(target);
     // The explicit bit, not the presence of a pack, decides whether source frontmatter
     // can replace this session default. Message-locale selection must not set that bit.
     let config = match code_pack.as_ref() {
@@ -173,7 +177,7 @@ pub(super) fn single_file_build_config_with_locale(
     // the diagnostics pack must not make package-manifest locale selection an
     // accidental code-locale override.
     if cli_locale.is_none() && cli_diagnostics_locale.is_some() {
-        let config = default_config_with_locale(target)?.with_dev_locale_root();
+        let config = default_config_with_locale(target)?;
         let diagnostic_pack = resolve_diagnostics_locale_pack(
             input,
             cli_diagnostics_locale,
@@ -184,7 +188,7 @@ pub(super) fn single_file_build_config_with_locale(
 
     let (config, diagnostic_pack) =
         config_with_locale(target, input, cli_locale, cli_diagnostics_locale)?;
-    Ok((config.with_dev_locale_root(), diagnostic_pack))
+    Ok((config, diagnostic_pack))
 }
 
 /// Select a rendering pack without mutating the supplied reader pack or config.

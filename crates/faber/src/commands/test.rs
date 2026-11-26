@@ -233,14 +233,16 @@ pub(super) fn cmd_test(args: &TestArgs) {
     // Preserve the manifest selection (including its implicit FHIR default); only an input with no
     // manifest receives the executed-route FMIR default. A placeholder HIR target would wrongly
     // reject a package whose lane requires a MIR-backed target before it reaches the interpreter.
-    let analysis_target =
-        match package::executed_lane_analysis_target(&Config::default(), &input_path) {
-            Ok(target) => target,
-            Err(diag) => {
-                eprintln!("error: {}", diag.message);
-                exit_status::exit_for_diagnostic(&diag);
-            }
-        };
+    let analysis_target = match package::executed_lane_analysis_target(
+        &package::product_locale_base(),
+        &input_path,
+    ) {
+        Ok(target) => target,
+        Err(diag) => {
+            eprintln!("error: {}", diag.message);
+            exit_status::exit_for_diagnostic(&diag);
+        }
+    };
     let (config, diagnostics_locale_pack) = match package::config_with_locale(
         analysis_target,
         &input_path,

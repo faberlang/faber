@@ -377,8 +377,7 @@ fn compile_regular_single_file_emit(
 /// binary without that root can still resolve frontmatter via the loader. Compiler input services
 /// copy the locale root/loader from this base, not its target or other configuration.
 pub(super) fn emit_locale_base() -> radix::module::driver::Config {
-    radix::module::driver::Config::default()
-        .with_locale_pack_loader(faber_cli::package::embedded_locale_pack_loader())
+    faber_cli::package::product_locale_base()
 }
 
 /// Compile single-file CLI input with product locale resolution and write its selected artifact.
@@ -587,9 +586,8 @@ fn emit_fhir_single_file(
         .clone()
         .unwrap_or_else(|| input_path.with_extension("fhir"));
 
-    let mut config = radix::Config::default()
-        .with_target(radix::module::codegen::Target::HirFhir)
-        .with_dev_locale_root();
+    let mut config = faber_cli::package::product_locale_base()
+        .with_target(radix::module::codegen::Target::HirFhir);
     if let Some(pack) = code_pack {
         config = if command.locale.is_some() {
             config.with_resolved_locale_pack(pack.clone())
@@ -791,11 +789,9 @@ pub(super) fn package_analysis_config(
     retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
 ) -> radix::module::driver::Config {
-    let config = radix::module::driver::Config::default()
+    let config = faber_cli::package::product_locale_base()
         .with_target(retry.target)
-        .with_output_mode(retry.output_mode)
-        .with_locale_pack_loader(faber_cli::package::embedded_locale_pack_loader())
-        .with_dev_locale_root();
+        .with_output_mode(retry.output_mode);
     let config = match retry.module_name {
         Some(name) => config.with_module_name(Some(name.to_owned())),
         None => config,

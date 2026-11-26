@@ -1116,7 +1116,7 @@ fn script_package_config(
 > {
     analysis_config(input, locale, diagnostics_locale, device_mode).map(
         |(config, diagnostics_locale_pack)| {
-            let config = switches.apply(config.with_dev_locale_root(), input);
+            let config = switches.apply(config, input);
             (config, diagnostics_locale_pack)
         },
     )
@@ -1203,7 +1203,7 @@ fn runner_package_config(
 > {
     runner_analysis_config(input, locale, diagnostics_locale, device_mode).map(
         |(config, diagnostics_locale_pack)| {
-            let config = switches.apply(config.with_dev_locale_root(), input);
+            let config = switches.apply(config, input);
             (config, diagnostics_locale_pack)
         },
     )

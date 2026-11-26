@@ -337,6 +337,15 @@ impl Config {
         self
     }
 
+    /// Clear any discovered or configured language-pack root so frontmatter
+    /// resolution uses [`Config::locale_pack_loader`] rather than reading from
+    /// a build-tree checkout.
+    #[must_use]
+    pub fn without_locale_root(mut self) -> Self {
+        self.locale_root = None;
+        self
+    }
+
     /// Install the product-supplied frontmatter locale resolver (faber's
     /// embedded reader packs), consulted when the language-pack root cannot
     /// serve the locale id.

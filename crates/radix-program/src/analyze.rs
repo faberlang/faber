@@ -1886,8 +1886,8 @@ fn load_package_with_session(
     if diagnostics.iter().any(radix_module::Diagnostic::is_error) {
         Err(diagnostics)
     } else {
-        let mut library_cache =
-            LibraryInterfaceCache::default().with_locale_loader(seams.locale_loader);
+        let mut library_cache = LibraryInterfaceCache::with_config(&session.config)
+            .with_locale_loader(seams.locale_loader);
         bind_package_imports(
             &mut files,
             file_import_targets,

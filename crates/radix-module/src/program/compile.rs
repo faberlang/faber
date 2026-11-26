@@ -661,8 +661,7 @@ fn config_for_target(
 ) -> crate::driver::Config {
     let mut config = crate::driver::Config::default()
         .with_target(target)
-        .with_output_mode(output_mode)
-        .with_dev_locale_root();
+        .with_output_mode(output_mode);
     // The caller's locale base is the pack source a product tool installs
     // (faber's embedded reader packs): its root and loader serve the source's
     // declared frontmatter locale, so an installed binary with no workspace
@@ -917,7 +916,12 @@ fn prepare_program_module_with_bindings(
         frontmatter_locale_pack_from_source(&session.config, &path.display().to_string(), source)?
             .or_else(|| session.config.locale_pack.clone())
     };
-    let mut parsed = parse_program_for_namespace_exports(&path.display().to_string(), source, pack.as_ref());
+    let mut parsed = parse_program_for_namespace_exports_with_config(
+        &path.display().to_string(),
+        source,
+        pack.as_ref(),
+        &session.config,
+    );
     let import = parsed
         .as_ref()
         .map_or_else(ImportContract::default, |(program, interner)| {
@@ -1682,9 +1686,12 @@ fn import_contract_for_session(
             .ok()
             .flatten()
     });
-    let Some((program, interner)) =
-        parse_program_for_namespace_exports(&path.display().to_string(), source, resolved_pack.as_ref())
-    else {
+    let Some((program, interner)) = parse_program_for_namespace_exports_with_config(
+        &path.display().to_string(),
+        source,
+        resolved_pack.as_ref(),
+        &session.config,
+    ) else {
         // The consumer itself did not parse. The authoritative diagnostics
         // come from the real compile pass over this source (which lexes and
         // parses it again and reports there); there is no import AST here to
@@ -2164,7 +2171,12 @@ fn package_identity_facts_for_file(
     templates: Option<&BTreeMap<String, String>>,
 ) -> Option<crate::driver::PackageImportIdentities> {
     let path = absolute_cli_path(path);
-    let (program, interner) = parse_program_for_namespace_exports(&path.display().to_string(), source, code_pack)?;
+    let (program, interner) = parse_program_for_namespace_exports_with_config(
+        &path.display().to_string(),
+        source,
+        code_pack,
+        &session.config,
+    )?;
     package_identity_facts_for_parsed_file(session, &path, &program, &interner, code_pack, templates)
 }
 
@@ -3535,8 +3547,13 @@ pub(crate) fn namespace_parse_for_file(
     if let Some(hit) = session.memos.namespace_parses.borrow().get(&key) {
         return hit.clone();
     }
-    let parsed = parse_program_for_namespace_exports(&path.display().to_string(), source, code_pack)
-        .map(|(program, interner)| std::rc::Rc::new(NamespaceParseCell { program, interner }));
+    let parsed = parse_program_for_namespace_exports_with_config(
+        &path.display().to_string(),
+        source,
+        code_pack,
+        &session.config,
+    )
+    .map(|(program, interner)| std::rc::Rc::new(NamespaceParseCell { program, interner }));
     session
         .memos
         .namespace_parses
@@ -3557,16 +3574,26 @@ pub(crate) fn namespace_parse_for_file(
 /// Recovered error-bearing trees are deliberately rejected rather than published as usable
 /// import surfaces. No diagnostics or frontmatter offsets are carried to the caller; semantic
 /// analysis and the driver's raw-file location adjustment remain separate.
+#[cfg(test)]
 fn parse_program_for_namespace_exports(
     name: &str,
     source: &str,
     code_pack: ReaderPackRef<'_>,
 ) -> Option<(Program, crate::lexer::Interner)> {
+    parse_program_for_namespace_exports_with_config(name, source, code_pack, &crate::driver::Config::default())
+}
+
+fn parse_program_for_namespace_exports_with_config(
+    name: &str,
+    source: &str,
+    code_pack: ReaderPackRef<'_>,
+    config: &crate::driver::Config,
+) -> Option<(Program, crate::lexer::Interner)> {
     let peeled = crate::driver::peel_raw_source(name, source).ok()?;
     let lex_result = if let Some(pack) = code_pack {
         crate::lexer::lex_with_locale_pack(peeled.body, pack)
     } else {
-        let pack = crate::driver::default_code_pack(&crate::driver::Config::default()).ok()?;
+        let pack = crate::driver::default_code_pack(config).ok()?;
         crate::lexer::lex_with_locale_pack(peeled.body, &pack)
     };
     if !lex_result.success() {

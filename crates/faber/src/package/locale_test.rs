@@ -432,6 +432,63 @@ fn llvm_text_single_file_build_resolves_frontmatter_locale_through_session_root(
     let _ = fs::remove_dir_all(dir);
 }
 
+#[test]
+fn product_locale_configs_never_attach_build_tree_locale_root() {
+    let dir = temp_dir("faber-no-build-tree-locale-root");
+    let entry = dir.join("main.fab");
+    fs::write(
+        &entry,
+        "+++ toml\nlocale = \"la\"\n+++ faber\n@ publica\nfunctio identitas(bivalens valor) → bivalens {\n    redde valor\n}\n",
+    )
+    .expect("source");
+
+    let base = super::product_locale_base();
+    assert!(
+        base.locale_root.is_none(),
+        "product_locale_base must not attach a build-tree locale_root: {:?}",
+        base.locale_root
+    );
+    assert!(base.locale_pack_loader.is_some());
+
+    let default_cfg = default_config_with_locale(base.target).expect("default config");
+    assert!(
+        default_cfg.locale_root.is_none(),
+        "default_config_with_locale must not attach a build-tree locale_root: {:?}",
+        default_cfg.locale_root
+    );
+
+    let (file_cfg, _) = config_with_locale(base.target, &entry, None, None).expect("file config");
+    assert!(
+        file_cfg.locale_root.is_none(),
+        "config_with_locale must not attach a build-tree locale_root: {:?}",
+        file_cfg.locale_root
+    );
+
+    let cache_from_base = super::super::library_cache_with_config(&base);
+    assert!(
+        cache_from_base.analysis_config().locale_root.is_none(),
+        "library_cache_with_config(&product_locale_base()) must not attach a build-tree locale_root: {:?}",
+        cache_from_base.analysis_config().locale_root
+    );
+
+    let source = fs::read_to_string(&entry).expect("read source");
+    let result = radix::services::check_diagnostics_for_source_with_config(
+        &entry.display().to_string(),
+        &source,
+        false,
+        None,
+        None,
+        &file_cfg,
+    );
+    assert!(
+        result.success,
+        "embedded loader must check frontmatter locale without locale_root: {:?}",
+        result.diagnostics
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
 /// Recursive copy for planted locale roots (`from_toml_path` validates
 /// exemplar paths relative to the pack file, so a planted pack needs its
 /// exemplar tree beside it).

@@ -186,8 +186,10 @@ pub fn advisory_rows(
         .and_then(radix::module::driver::FileFrontmatter::locale);
     let code_pack = match declared {
         Some(locale_id) => faber_cli::package::embedded_conversion_locale_pack(locale_id).ok()?,
-        None => radix::module::driver::default_code_pack(&radix::module::driver::Config::default())
-            .ok()?,
+        None => faber_cli::package::embedded_conversion_locale_pack(
+            faber_cli::package::DEFAULT_CODE_LOCALE,
+        )
+        .ok()?,
     };
     let lex_result = radix::module::lexer::lex_with_locale_pack(peeled.body, &code_pack);
     if !lex_result.success() {

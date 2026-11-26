@@ -31,7 +31,6 @@ use std::path::{Path, PathBuf};
 
 use radix::module::codegen::Target;
 use radix::module::diagnostics::{Diagnostic, DiagnosticPhase};
-use radix::module::driver::Config;
 use radix::module::hir::HirItemKind;
 
 use super::binding_manifest::{BindingManifest, read_binding_manifest};
@@ -352,7 +351,7 @@ fn collect_binding_contracts(
     package_root: &Path,
 ) -> Result<(AnalyzedProgram, Vec<BindingContract>), Vec<Diagnostic>> {
     let package = radix::program::analyze::analyze_package(
-        &Config::default().with_bodyless_functions(),
+        &super::product_locale_base().with_bodyless_functions(),
         package_root,
         &faber_analysis_seams(),
     )?;

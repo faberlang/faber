@@ -821,12 +821,17 @@ impl LibraryInterfaceCache {
     /// [`Self::with_locale_loader`]; each interface's resolved pack is reused by analysis.
     #[must_use]
     pub fn with_config(config: &Config) -> Self {
+        let mut analysis_config = Config::default()
+            .with_target(config.target)
+            .with_device_mode(config.device_mode)
+            .with_bodyless_functions();
+        analysis_config.locale_root.clone_from(&config.locale_root);
+        analysis_config
+            .locale_pack_loader
+            .clone_from(&config.locale_pack_loader);
         Self {
             entries: BTreeMap::new(),
-            analysis_config: Config::default()
-                .with_target(config.target)
-                .with_device_mode(config.device_mode)
-                .with_bodyless_functions(),
+            analysis_config,
             locale_loader: None,
             analyzing: BTreeSet::new(),
         }
@@ -840,6 +845,12 @@ impl LibraryInterfaceCache {
     pub fn with_locale_loader(mut self, loader: LocaleLoader) -> Self {
         self.locale_loader = Some(loader);
         self
+    }
+
+    /// Borrow the analysis config used when parsing and checking library interfaces.
+    #[must_use]
+    pub fn analysis_config(&self) -> &Config {
+        &self.analysis_config
     }
 
     /// Whether target, device mode, and locale-callback address match for preparation reuse.

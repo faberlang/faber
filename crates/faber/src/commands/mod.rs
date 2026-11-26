@@ -900,12 +900,10 @@ pub(crate) fn check_target_refusals(
             command.diagnostics_locale.as_deref(),
         ) {
             Ok((config, pack)) => (
-                config
-                    .with_dev_locale_root()
-                    .with_warn_policy(radix::module::driver::WarnPolicy {
-                        deny_all_warnings: command.deny_warnings,
-                        deny_codes: command.deny_codes.clone(),
-                    }),
+                config.with_warn_policy(radix::module::driver::WarnPolicy {
+                    deny_all_warnings: command.deny_warnings,
+                    deny_codes: command.deny_codes.clone(),
+                }),
                 pack,
             ),
             Err(diag) => {
@@ -1184,7 +1182,7 @@ fn cmd_inspect_cli_ir(input: &[String]) {
 /// absolute path but does not make the chosen pack an explicit override of frontmatter. Discovery
 /// or pack failures are rendered with path context and exit with their diagnostic class.
 fn single_file_locale_config(input: &[String]) -> radix::module::Config {
-    let target = radix::module::Config::default().target;
+    let target = package::product_locale_base().target;
     let result = if input.is_empty() || input[0] == "-" {
         package::default_config_with_locale(target)
     } else {
@@ -1192,7 +1190,7 @@ fn single_file_locale_config(input: &[String]) -> radix::module::Config {
         package::config_with_locale(target, &path, None, None).map(|(config, _)| config)
     };
     match result {
-        Ok(config) => config.with_dev_locale_root(),
+        Ok(config) => config,
         Err(diagnostic) => {
             let diagnostic = package::attach_path_diagnostic_context(diagnostic);
             eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
@@ -1223,31 +1221,30 @@ fn cmd_check_file(command: &CheckCommand, air: bool, json: bool) {
     let (name, source) = read_source(&command.input);
     refuse_test_only_source(&name, &source);
     configure_embedded_library_fallback_if_needed(true);
-    let (locale_config, diagnostics_locale_pack) = if command.input.is_empty()
-        || command.input[0] == "-"
-    {
-        let config = package::default_config_with_locale(radix::module::Config::default().target)
-            .unwrap_or_else(|diagnostic| {
-                eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
-                exit_status::exit_for_diagnostic(&diagnostic);
-            });
-        (config, None)
-    } else {
-        let path = package::absolutize_path(std::path::Path::new(&command.input[0]));
-        match package::config_with_locale(
-            radix::module::Config::default().target,
-            &path,
-            command.locale.as_deref(),
-            command.diagnostics_locale.as_deref(),
-        ) {
-            Ok((config, pack)) => (config.with_dev_locale_root(), pack),
-            Err(diagnostic) => {
-                let diagnostic = package::attach_path_diagnostic_context(diagnostic);
-                eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
-                exit_status::exit_for_diagnostic(&diagnostic);
+    let (locale_config, diagnostics_locale_pack) =
+        if command.input.is_empty() || command.input[0] == "-" {
+            let config = package::default_config_with_locale(package::product_locale_base().target)
+                .unwrap_or_else(|diagnostic| {
+                    eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
+                    exit_status::exit_for_diagnostic(&diagnostic);
+                });
+            (config, None)
+        } else {
+            let path = package::absolutize_path(std::path::Path::new(&command.input[0]));
+            match package::config_with_locale(
+                package::product_locale_base().target,
+                &path,
+                command.locale.as_deref(),
+                command.diagnostics_locale.as_deref(),
+            ) {
+                Ok((config, pack)) => (config, pack),
+                Err(diagnostic) => {
+                    let diagnostic = package::attach_path_diagnostic_context(diagnostic);
+                    eprintln!("{}", radix::module::diagnostics::render_plain(&diagnostic));
+                    exit_status::exit_for_diagnostic(&diagnostic);
+                }
             }
-        }
-    };
+        };
     let locale_config = locale_config.with_device_mode(command.device_mode);
     let mut result = radix::services::check_diagnostics_for_source_with_config(
         &name,

@@ -128,8 +128,7 @@ pub fn run_named(
     host: &mut dyn Host,
 ) -> Result<ExitCode, RunSourceError> {
     let config = faber_cli::package::default_config_with_locale(Target::MirStepper)
-        .map_err(|diagnostic| RunSourceError::Frontend(vec![*diagnostic]))?
-        .with_dev_locale_root();
+        .map_err(|diagnostic| RunSourceError::Frontend(vec![*diagnostic]))?;
     let session = Session::new(config);
     run_with_session(&session, name, source, host, DeviceSelection::Auto)
 }
