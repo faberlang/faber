@@ -992,6 +992,7 @@ pub(super) fn check_reduction_expr(
     for ((id, _), coord_ty) in coordinates.iter().zip(coordinate_types) {
         checker.types.array(coord_ty);
         checker.insert_binding(*id, coord_ty);
+        checker.dimension_binders.insert(*id);
     }
     checker.seed_coordinates(dispatch, None, coordinates);
     if checker.current_nucleum_entry {

@@ -1,0 +1,69 @@
++++ toml
+term = "dimension-peer"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "unsigned_param", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "itera_stmt", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = true
+summary = "An at [j] coordinate and a size N read are widthless dimensions: beside a typed integer they adopt its type, and the store applies the width."
+syntax = "let I jj ← j % (2 * h) · let U p ← j - 1 · let I k ← N + h"
+related = ["signed-param", "unsigned-param", "integer-param-body"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# dimension-peer — coordinates and sizes adopt their integer peer
+# =============================================================================
+#
+# What this teaches:
+#   • `j` (from `at [j]`) and `N` (from `size N`) hold an exact value in 0 ‥ E,
+#     not a fixed width, so `j % (2 * h)` with `h: I` is an `I` expression
+#   • a value built only from dimensions and constants (`j - 1`) stores into
+#     `I` or `U` through the checked store: proven by `if j ≻ 0`, or it traps
+#   • with no typed peer, a coordinate keeps its default carrier
+#
+# Common mistakes:
+#   • converting `j` by hand before mixing it with a width-generic value
+# =============================================================================
+
+fn rotate<signed I>(tensor<f32, [4]> t, I h) → I {
+    mut I acc ← 0
+
+    for from t at [j] {
+        let I jj ← j % (2 * h)
+        acc ← acc + jj
+    }
+
+    return acc
+}
+
+fn previous<unsigned U>(tensor<f32, [4]> t, U base) → U {
+    mut U acc ← base
+
+    for from t at [j] {
+        if j ≻ 0 {
+            let U p ← j - 1
+            acc ← acc + p
+        }
+    }
+
+    return acc
+}
+
+fn widen<signed I, size N>(tensor<f32, [N]> t, I h) → I {
+    let I k ← N + h
+    return k
+}
+
+main {
+    let tensor<f32, [4]> t ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    print rotate(t, 1 ↦ i8)
+    print rotate(t, 3 ↦ i64)
+    print previous(t, 10 ↦ u16)
+    print widen(t, 2 ↦ i8)
+}
+
++++ text stdout
+2
+6
+13
+6

@@ -1151,9 +1151,16 @@ impl TypeChecker<'_> {
             .types
             .peel_access_marker(self.resolve_inferred_type(slot_ty))
             .1;
-        if !self.is_integer_param_type(slot)
-            || !self.types.equals(self.resolve_inferred_type(ty), slot)
-        {
+        if !self.is_integer_param_type(slot) {
+            return None;
+        }
+        // A value built only from dimension reads (`at [j]`, `size N`) and constants is
+        // exact math over `0 ‥ E`, not a concrete width: it lands in `I` / `U` through the
+        // checked store (#2546), so `let U p ← j - 1` traps only if `j` is zero.
+        if self.is_integer(ty) && self.is_dimension_expr(expr) {
+            return Some(slot);
+        }
+        if !self.types.equals(self.resolve_inferred_type(ty), slot) {
             return None;
         }
         let computed = integer_range::is_const_int(expr)

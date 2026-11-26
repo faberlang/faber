@@ -145,12 +145,90 @@ impl TypeChecker<'_> {
         if let Some(result) = self.trapping_float_join(lhs, rhs) {
             return result;
         }
+        if let Some(result) = self.dimension_peer_type(lhs, rhs, lhs_ty, rhs_ty) {
+            return result;
+        }
         if let Some(result) =
             self.arithmetic_range_type(op, lhs, rhs, lhs_ty, rhs_ty, expected, lhs.span)
         {
             return result;
         }
         self.numeric_arithmetic_bin(lhs_ty, rhs_ty, lhs.span)
+    }
+
+    /// Whether `expr` reads a widthless dimension: an `apud` coordinate binder (`at [j]`)
+    /// or a `size N` parameter used as a value.
+    pub(super) fn is_dimension_read(&self, expr: &HirExpression) -> bool {
+        let HirExpressionKind::Path(def_id) = expr.kind else {
+            return false;
+        };
+        self.dimension_binders.contains(&def_id) || self.current_size_param_defs.contains(&def_id)
+    }
+
+    /// Whether `expr` is integer arithmetic over dimension reads and constants only, with at
+    /// least one dimension read (`j - 1`, `N * 2 + j`).
+    pub(super) fn is_dimension_expr(&self, expr: &HirExpression) -> bool {
+        self.dimension_expr_parts(expr) == Some(true)
+    }
+
+    /// `Some(has_dimension)` when `expr` is built only from dimension reads, integer
+    /// constants and integer arithmetic; `None` once any other leaf appears.
+    fn dimension_expr_parts(&self, expr: &HirExpression) -> Option<bool> {
+        if self.is_dimension_read(expr) {
+            return Some(true);
+        }
+        if integer_range::is_const_int(expr) {
+            return Some(false);
+        }
+        match &expr.kind {
+            HirExpressionKind::Binary(
+                HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod,
+                lhs,
+                rhs,
+            ) => Some(self.dimension_expr_parts(lhs)? | self.dimension_expr_parts(rhs)?),
+            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
+                self.dimension_expr_parts(inner)
+            }
+            _ => None,
+        }
+    }
+
+    /// The typed integer peer a dimension read adopts in arithmetic, when one applies.
+    ///
+    /// WHY (#2546): `j` and `N` carry an exact interval `0 ‥ E`, not a source width. Beside
+    /// a `signed I` / `unsigned U` value, or in a kernel beside an unsigned width its `i32`
+    /// carrier cannot widen into, the expression is exact integer math typed by the peer;
+    /// the destination store applies the peer's width. Peers the ordinary widening and
+    /// range rules already admit keep those rules, so unguided reads keep their default
+    /// carrier (`i32` in kernels, `int` on host).
+    fn dimension_peer_type(
+        &self,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+        lhs_ty: TypeId,
+        rhs_ty: TypeId,
+    ) -> Option<TypeId> {
+        let (peer, peer_ty) = if self.is_dimension_read(lhs) && !self.is_dimension_read(rhs) {
+            (rhs, rhs_ty)
+        } else if self.is_dimension_read(rhs) && !self.is_dimension_read(lhs) {
+            (lhs, lhs_ty)
+        } else {
+            return None;
+        };
+        // A dimension expression beside another stays on the ordinary carrier rules.
+        if self.is_dimension_expr(peer) {
+            return None;
+        }
+        let peer_ty = self.resolve_inferred_type(peer_ty);
+        let shape = self.integer_shape(peer_ty)?;
+        let adopts = match (shape.family, shape.width) {
+            (IntFamily::IntegerParam(..), _) => true,
+            (IntFamily::Plain, Some(NumericWidth::U32 | NumericWidth::U64)) => {
+                self.current_device_function
+            }
+            _ => false,
+        };
+        adopts.then(|| self.types.peel_access_marker(peer_ty).1)
     }
 
     /// Select a numeric arithmetic result when no expression-range rule applies.

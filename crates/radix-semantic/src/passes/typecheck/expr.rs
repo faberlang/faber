@@ -1929,6 +1929,7 @@ impl TypeChecker<'_> {
         self.push_scope();
         for ((def_id, _name), ty) in coordinate_bindings.iter().zip(coordinate_types) {
             self.insert_binding(*def_id, ty);
+            self.dimension_binders.insert(*def_id);
         }
         if matches!(mode, radix_hir::HirIteraMode::Ex) && self.current_nucleum_entry {
             super::tensor_index::record_coordinate_binder_extents(

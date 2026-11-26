@@ -3450,8 +3450,8 @@ message = "÷ is refused on signed or unsigned generic parameter values"
 help = "convert both operands to a float first, for example (a ↦ F) / (b ↦ F)"
 
 [diagnostics.SEM011.issues.numeric_param_cross_module_unspecialized]
-message = "vocatio trans modulos ad functionem genericam fractus {callee} in scopis exsecutabilibus nondum sustinetur"
-help = "functionem genericam fractus in eodem modulo defini aut signaturam fractus concretam adhibe"
+message = "vocatio trans modulos ad functionem genericam numericam {callee} in scopis exsecutabilibus nondum sustinetur"
+help = "functionem genericam numericam in eodem modulo defini aut signaturam concretam adhibe"
 
 [diagnostics.SEM011.issues.signature_extent_bare_value_name]
 message = "parametrum valoris {param} locum figurae in signatura tenere non potest"

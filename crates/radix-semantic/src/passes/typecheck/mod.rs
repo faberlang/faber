@@ -902,6 +902,9 @@ pub(crate) struct TypeChecker<'a> {
     /// to the extent of the axis each one walks. A binder is in range of any
     /// tensor whose same axis has that extent; used to suppress unproven-index warnings.
     pub(crate) coordinate_binder_extents: FxHashMap<DefId, IndexId>,
+    /// Every `apud` coordinate binder (`at [j]`), host and kernel. With `size N` value
+    /// reads these are widthless dimensions: beside a typed integer peer they adopt it.
+    pub(crate) dimension_binders: FxHashSet<DefId>,
 
     /// Lowering-produced error expressions already reported during checking.
     pub errored_exprs: FxHashSet<HirId>,
@@ -1282,6 +1285,7 @@ impl<'a> TypeChecker<'a> {
             lockstep_path_aliases: FxHashMap::default(),
             lockstep_alias_unknown: FxHashSet::default(),
             coordinate_binder_extents: FxHashMap::default(),
+            dimension_binders: FxHashSet::default(),
             errored_exprs: FxHashSet::default(),
             error_type,
             mark_chorda_scalar_closure_param: false,

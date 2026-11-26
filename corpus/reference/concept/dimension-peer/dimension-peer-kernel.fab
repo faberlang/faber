@@ -1,0 +1,28 @@
++++ toml
+term = "dimension-peer-kernel"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "kernel_decl", "generic_params", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "itera_stmt", "incipit_stmt", "nota_stmt", "expression"]
+category = "generic"
+canonical = false
+summary = "In a kernel an at [j] coordinate adopts an unsigned peer its i32 carrier cannot widen into."
+syntax = "out[j] ← j + h, with h a u32"
+related = ["dimension-peer"]
+locale = "en"
+
++++ faber
+@ public
+kernel offset<size N>(tensor<f32, [N]> xs, u32 h, mut tensor<u32, [N]> out) → void {
+    for from xs at [j] thread lane let value {
+        out[j] ← j + h
+    }
+}
+
+main {
+    let tensor<f32, [4]> xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<u32, [4]> out ← tensor<u32, [4]> {}
+    offset(xs, 10 ↦ u32, mut out)
+    print out
+}
+
++++ text stdout
+[10, 11, 12, 13]

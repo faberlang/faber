@@ -200,6 +200,11 @@ Parameter and field markers:
   with a concrete width or another parameter is refused; `÷` on `I`/`U`
   (`integer_param_true_division_refused`) and unary `-` on `U`
   (`unsigned_param_negation_refused`) too. Methods, `↦`, `for range 0 ‥ n` and `t[[i]]` work.
+- `at [j]` coordinates and `size N` value reads are widthless dimensions (`0 ‥ E`): beside a
+  `signed I` / `unsigned U` value they adopt its type (`let I jj ← j % (2 * h)`), and an
+  expression of only dimensions and constants stores into `I` / `U` through the checked store
+  (`let U p ← j - 1` traps when `j` is 0 unless `if j ≻ 0` proves it). In a kernel, `j` beside
+  `u32` / `u64` adopts that width. Unguided, `j` stays `i32` in kernels and `int` on host.
 - explicit generic arguments at a call echo the kind the signature declares: an explicit size
   carries the `size` marker (la `magnitudo`), `mk<int, size 4>(xs)` for `fn mk<T, size N>`,
   `tensor.construct<int, size [4]>(xs)` for a whole shape (`size [2, 3]`, naturals only), and
