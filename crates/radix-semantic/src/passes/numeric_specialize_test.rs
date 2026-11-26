@@ -378,3 +378,118 @@ incipit {
         Some("numeric_param_cross_module_unspecialized")
     );
 }
+
+#[test]
+fn signed_and_unsigned_instances_use_exact_arithmetic_envelopes() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+functio roundtrip_signed<signatus I>(I a) → I {
+    redde (a + 100) - 100
+}
+
+functio roundtrip_unsigned<insignatus U>(U a) → U {
+    redde (a + 100) - 100
+}
+
+incipit {
+    sit i32 si ← 5 ↦ i32
+    sit i64 sl ← 5 ↦ i64
+    sit u32 ui ← 5 ↦ u32
+    sit u64 ul ← 5 ↦ u64
+    nota roundtrip_signed(si)
+    nota roundtrip_signed(sl)
+    nota roundtrip_unsigned(ui)
+    nota roundtrip_unsigned(ul)
+}
+"#,
+        Target::HirRust,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let mut hir = fixture.hir.take().expect("typed HIR");
+    let mut lanes = fixture.radix_lanes.clone();
+    let mut types = fixture.types.clone();
+    let mut interner = fixture.interner.clone();
+
+    let report = specialize(
+        &mut hir,
+        &fixture.resolver,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+    )
+    .expect("numeric_specialize succeeds");
+
+    assert_eq!(report.instances.len(), 4);
+    let names = function_names(&hir, &interner);
+    for expected in [
+        "roundtrip_signed__i32",
+        "roundtrip_signed__i64",
+        "roundtrip_unsigned__u32",
+        "roundtrip_unsigned__u64",
+    ] {
+        assert!(names.contains(&expected.to_owned()), "names: {names:?}");
+    }
+    assert!(
+        !names.contains(&"roundtrip_signed".to_owned()),
+        "template removed: {names:?}"
+    );
+    assert!(
+        !names.contains(&"roundtrip_unsigned".to_owned()),
+        "template removed: {names:?}"
+    );
+
+    let find_binary_types = |fn_name: &str| -> Vec<radix_types::Type> {
+        let func = hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Function(func) if interner.resolve(func.name) == fn_name => {
+                    Some(func.as_ref())
+                }
+                _ => None,
+            })
+            .expect("specialized function");
+        struct BinaryTypes<'a> {
+            types: &'a TypeTable,
+            found: Vec<radix_types::Type>,
+        }
+        impl HirVisitor for BinaryTypes<'_> {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                if matches!(expr.kind, HirExpressionKind::Binary(..))
+                    && let Some(ty) = expr.ty
+                {
+                    self.found.push(self.types.get(ty).clone());
+                }
+                walk_expr(self, expr);
+            }
+        }
+        let mut visitor = BinaryTypes {
+            types: &types,
+            found: Vec::new(),
+        };
+        visitor.visit_function(func);
+        visitor.found
+    };
+
+    let int_ty = radix_types::Type::Primitive(radix_types::Primitive::Numerus);
+    let inf_ty = radix_types::Type::SizedNumeric(
+        radix_types::Primitive::Numerus,
+        radix_types::NumericWidth::Inf,
+    );
+    assert_eq!(
+        find_binary_types("roundtrip_signed__i32"),
+        vec![int_ty.clone(), int_ty.clone()]
+    );
+    assert_eq!(
+        find_binary_types("roundtrip_signed__i64"),
+        vec![int_ty.clone(), int_ty.clone()]
+    );
+    assert_eq!(
+        find_binary_types("roundtrip_unsigned__u32"),
+        vec![int_ty.clone(), int_ty]
+    );
+    assert_eq!(
+        find_binary_types("roundtrip_unsigned__u64"),
+        vec![inf_ty.clone(), inf_ty]
+    );
+}

@@ -1075,7 +1075,8 @@ impl InstanceRewriter<'_> {
 }
 
 /// Exact-arithmetic envelope per integer-family parameter of an instance: `int` for every
-/// witness except `u64`, whose values already fill the envelope's unsigned half.
+/// witness except `u64`, which widens to `inf` so intermediates above `u64::MAX` or below `0`
+/// stay exact until the store narrows back to `u64` (Ruling 51).
 fn integer_param_envelopes(
     params: &[radix_hir::HirTypeParam],
     type_map: &FxHashMap<Symbol, TypeId>,
@@ -1099,7 +1100,10 @@ fn integer_param_envelopes(
                     radix_types::NumericWidth::U64
                 )
             ) {
-                witness
+                types.sized_numeric(
+                    radix_types::Primitive::Numerus,
+                    radix_types::NumericWidth::Inf,
+                )
             } else {
                 types.primitive(radix_types::Primitive::Numerus)
             };
