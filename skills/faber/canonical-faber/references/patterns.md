@@ -43,7 +43,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | anonymous-object-literal | non-preferred | construction states its destination: `Type { field = expr }`, `_ { … }` or bare `{ field = expr }` for a typed cell; quoted-key `{ "k": v }` is JSON, not a record |
 | empty-collection-type | canon-violation | empty collections carry a declared type with `empty`; the untyped `let x ← empty` is rejected |
 | optional-slot-sponte | non-preferred | omittable slots use the optional marker, not `∪ none` |
-| guard-ergo-redde | non-preferred | single-statement guards use the `then return` consequent (la `ergo redde`); `∴` is the closure joint only |
+| guard-ergo-redde | non-preferred | single-statement guards use the `then return` consequent (la `ergo redde`); `∴` is the compact-closure and compact-reduction-body joint only (rejected as a statement joint, `PARSE026`) |
 | conversion-directed-assign | non-preferred | `↤` when the conversion is the point of the line; recovery is `⊥ default`, never `⇥` |
 | stroustrup-braces | non-preferred | opening brace on the same line |
 | naming-case-regime | non-preferred | snake_case functions, PascalCase types, SCREAMING_SNAKE constants; helpers are ordinary fns, no `_` prefix |
@@ -248,7 +248,7 @@ fn paginate(int page optional coalesce 1) → int {
 
 ## guard-ergo-redde
 
-**Single-statement consequents — especially guard returns — use the compact `then return` consequent (la `ergo redde`; `∴` is rejected in en files, `PARSE026`), not a full block.**
+**Single-statement consequents — especially guard returns — use the compact `then return` consequent (la `ergo redde`; `∴` in that slot is rejected, `PARSE026` — `∴` is the compact-closure joint and the compact reduction-body joint, nothing else), not a full block.**
 
 non-preferred · Evidence: `corpus/reference/operator-group/ergo/ergo-redde.fab` (the locale surface of the `then return` consequent is the preferred form)
 
@@ -638,7 +638,7 @@ Keep `∷` where the receiver is untyped or no auto-conversion exists (`0x80 ∷
 
 ## dimensional-types-when-fixed
 
-**Data whose size is a compile-time fact uses dimensional types — `vf32[3]`, `tf32[4]`, `matrix<f32, [3, 2]>` — or, for a capacity bound on a list or string, the bounded forms `list<T, size N>` / `string<size N>`; not un-sized collections. Fixed dimensions enable loop unrolling and register representation.**
+**Data whose size is a compile-time fact uses dimensional types — `vf32[3]`, `tf32[4]`, `matrix<f32, [3, 2]>` — or, for a capacity bound on a list or string, the bounded forms `list<T, size N>` / `string<size N>`; not un-sized collections. Statically shaped tensors, vectors and matrices are register-class on the semantic and MIR layers, so the shape is a fact the compiler reads. For the bounded list family, the size is a capacity/length contract, not a reserve hint: reservation removes reallocation (18-21 reallocations to zero in the counted list-append receipt) but its measured wall time was mixed — no-reservation/reserved medians of 1.023x and 0.659x, no consistent elapsed-time win — and a bound can add shape guards (the LLVM backend's emitted append enforces the capacity). Write the size where the bound is a real invariant; the reconciled guidance lives in [`../../references/performance.md`](../../references/performance.md).**
 
 non-preferred · Evidence: `corpus/reference/type/tensor/bracket-access.fab` (`mut tf32[4] input ← tf32[4] {}`), `glyph-elementwise.fab` (`let vf32[3] a ← …`); sizing caveat (`matrix<T, [R,C]>` and `mf32[R,C]` are register types of the semantic and MIR layers; Rust/Go/TS package targets reject them until host representations exist)
 
@@ -691,7 +691,7 @@ main {
 
 **Byte payloads are `list<b8>` (la `lista<b8>`) with typed endian conversion (`↦ u32 via be|le`), never hand-rolled shift-and-append packing. The reverse direction is native too: `x ↦ list<b8, size N> via le|be` for one number, `list<f32> ↦ list<b8> via le|be` or `tensor<E, shape> ↦ list<b8> via le|be` for a whole list or tensor (`corpus/reference/conversio/bits/bits-tensor-bytes.fab`), and `out.extend(part)` (la `extende`) joins byte lists (`corpus/reference/concept/extende/methodi-extende-octeti.fab`). The hint is a `via` clause; the type-argument spelling (`↦ ascii<4, hex>`) is rejected.**
 
-non-preferred · Evidence: `corpus/reference/operator-group/conversion/octeti-endian.fab` (`|de ad be ef|[0 ‥ 4] ↦ u32 via be`; endian-omitted conversion is rejected, `SEM016 octeti_to_numerus_unspecified`); `grammar/EBNF.md` (The `via` clause: hints are `hex` `bin` `oct` `be` `le` `Bits` `code`; `PARSE030 conversio_hint_type_argument` for the retired form); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
+non-preferred · Evidence: `corpus/reference/operator-group/conversion/octeti-endian.fab` (`|de ad be ef|[0 ‥ 4] ↦ u32 via be`; endian-omitted conversion is rejected, `SEM016 octeti_to_numerus_unspecified`); `grammar/EBNF.md` (The `via` clause: hints are `hex` `bin` `oct` `be` `le` `code`; the retired `Bits` hint reports `SEM016 conversio_via_bits_retired` and names the `bN` route; `PARSE030 conversio_hint_type_argument` for the retired type-argument form); the manual form (eight `(n ⇒ k) ↦ u8` appends assembling a little-endian u64 by hand) also needs a `⊥` handler outside `main`
 
 ```text
 # ✗ manual little-endian assembly
