@@ -1,0 +1,81 @@
++++ toml
+term = "lane-local-tensor"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "kernel_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "filum_clause", "expression", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "A lane kernel constructs a per-lane `mut tensor<f32, [M]>` accumulator, updates it across a loop with dynamic indexing, and writes the lane's own-coordinate output slice on the CPU route."
+related = ["nucleum", "tensor", "empty"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# lane-local-tensor — per-lane [M] accumulator in a lane kernel
+# =============================================================================
+#
+# What this teaches:
+#   • A lane kernel may construct a lane-local `mut tensor<f32, [M]>` with
+#     `empty` as a per-lane private register/stack buffer
+#   • Dynamic reads and writes (`acc[[j]]`) lower to KIR `PrivateArray` and
+#     `Place::Private` on the CPU route
+#   • Each lane can accumulate top-M values in a single O(M * V) pass and
+#     store its own-coordinate slice into the output tensor
+#
+# Verify:
+#   faber corpus corpus/reference/kernel/lane-local-tensor --target clif-jit --device cpu
+# =============================================================================
+
+@ public
+kernel row_topm<size R, size V, size M>(
+    tensor<f32, [R, V]> scores,
+    tensor<f32, [R]> dom,
+    mut tensor<f32, [R, M]> out
+) → void {
+    for from dom at [r] thread lane let unused {
+        mut tensor<f32, [M]> acc ← empty
+
+        for exclusive M let k {
+            acc[[k]] ← -1000000.0
+        }
+
+        for exclusive V let c {
+            mut f32 cur ← scores[[r, c]]
+
+            for exclusive M let k {
+                if cur ≻ acc[[k]] {
+                    let f32 prev ← acc[[k]]
+                    acc[[k]] ← cur
+                    cur ← prev
+                }
+            }
+        }
+
+        for exclusive M let k {
+            out[[r, k]] ← acc[[k]]
+        }
+    }
+}
+
+main {
+    let list<f32, size 12> vals ← [
+        1.0, 5.0, 2.0, 9.0, 3.0, 7.0,
+        -4.0, 0.5, 8.0, 2.5, 6.0, 1.5
+    ]
+    let tensor<f32, [2, 6]> scores ← (vals ↦ tensor<f32, [12]>).reshape([2, 6]).materialize()
+    let tensor<f32, [2]> dom ← tf32[2] {}
+    mut tensor<f32, [2, 3]> out ← tf32[2, 3] {}
+    row_topm(scores, dom, mut out)
+
+    for exclusive 2 let r {
+        for exclusive 3 let k {
+            print out[[r, k]]
+        }
+    }
+}
+
++++ text stdout
+9.0
+7.0
+5.0
+8.0
+6.0
+2.5
