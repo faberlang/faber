@@ -94,6 +94,7 @@ const ISSUE_BYTES_TO_FLOAT_UNSPECIFIED: &str = "octeti_to_fractus_unspecified";
 const ISSUE_BYTES_TO_TENSOR_UNSPECIFIED: &str = "list_b8_to_tensor_unspecified";
 const ISSUE_BYTES_TO_TENSOR_ELEMENT_UNSUPPORTED: &str = "list_b8_to_tensor_element_unsupported";
 const ISSUE_BYTES_TO_TENSOR_LENGTH_MISMATCH: &str = "list_b8_to_tensor_length_mismatch";
+const ISSUE_WORDS_LIST_TO_TENSOR_LENGTH_MISMATCH: &str = "list_b32_to_tensor_length_mismatch";
 const ISSUE_BYTES_TO_TENSOR_RECORD_BIG_ENDIAN: &str = "list_b8_to_tensor_record_big_endian";
 const ISSUE_TENSOR_TO_BYTES_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
 const ISSUE_TENSOR_TO_BYTES_ELEMENT_UNSUPPORTED: &str = "tensor_to_list_b8_element_unsupported";
@@ -431,28 +432,22 @@ impl NumericFactFamily {
     }
 }
 
-/// Lossless-widening rank of a signed integer width (`i8 < i16 < i32 < i64`);
+/// Lossless-widening rank of a signed integer width (`i2`..`i64` by bit width);
 /// `None` for every other width.
 fn signed_width_rank(width: NumericWidth) -> Option<u8> {
-    match width {
-        NumericWidth::I8 => Some(0),
-        NumericWidth::I16 => Some(1),
-        NumericWidth::I32 => Some(2),
-        NumericWidth::I64 => Some(3),
-        _ => None,
-    }
+    width
+        .is_signed_int()
+        .then(|| width.int_bit_width())
+        .flatten()
 }
 
-/// Lossless-widening rank of an unsigned integer width (`u8 < u16 < u32 <
-/// u64`); `None` for every other width.
+/// Lossless-widening rank of an unsigned integer width (`u1`..`u64` by bit width);
+/// `None` for every other width.
 fn unsigned_width_rank(width: NumericWidth) -> Option<u8> {
-    match width {
-        NumericWidth::U8 => Some(0),
-        NumericWidth::U16 => Some(1),
-        NumericWidth::U32 => Some(2),
-        NumericWidth::U64 => Some(3),
-        _ => None,
-    }
+    width
+        .is_unsigned_int()
+        .then(|| width.int_bit_width())
+        .flatten()
 }
 
 /// Lossless-widening rank of a float width (`f16 < f32 < f64`); `None` for
@@ -489,7 +484,9 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
         width: None,
     };
     match ty {
-        Type::Primitive(Primitive::Numerus) => Some(fact(NumericFactFamily::SignedInt { rank: 3 })),
+        Type::Primitive(Primitive::Numerus) => {
+            Some(fact(NumericFactFamily::SignedInt { rank: 64 }))
+        }
         Type::Primitive(Primitive::Fractus) => {
             Some(fact(NumericFactFamily::Float { rank: Some(2) }))
         }
@@ -589,17 +586,7 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
 /// Inclusive value range an integer-family width holds; `None` for
 /// non-integer widths.
 fn integer_width_range(width: NumericWidth) -> Option<(i128, i128)> {
-    match width {
-        NumericWidth::I8 => Some((i128::from(i8::MIN), i128::from(i8::MAX))),
-        NumericWidth::I16 => Some((i128::from(i16::MIN), i128::from(i16::MAX))),
-        NumericWidth::I32 => Some((i128::from(i32::MIN), i128::from(i32::MAX))),
-        NumericWidth::I64 => Some((i128::from(i64::MIN), i128::from(i64::MAX))),
-        NumericWidth::U8 => Some((0, i128::from(u8::MAX))),
-        NumericWidth::U16 => Some((0, i128::from(u16::MAX))),
-        NumericWidth::U32 => Some((0, i128::from(u32::MAX))),
-        NumericWidth::U64 => Some((0, i128::from(u64::MAX))),
-        _ => None,
-    }
+    width.integer_range()
 }
 
 /// Whether a float rounded by the `via` mode lies in `lo..=hi`, decided in
@@ -1138,7 +1125,7 @@ impl TypeChecker<'_> {
         }
 
         // `tensor<E, [shape]> ↦ octeti via be|le`: the infallible inverse of
-        // the row below (the byte length is product(shape) x width).
+        // the row below (the byte length is product(shape) x width, or 4 x packed words).
         if let Some(result_ty) =
             self.check_tensor_to_bytes_conversion(source_ty, target_resolved, params, span)
         {
@@ -1146,6 +1133,31 @@ impl TypeChecker<'_> {
         }
 
         if let Some(result_ty) = self.check_bytes_to_tensor_conversion(
+            source,
+            source_ty,
+            target_resolved,
+            target_carrier,
+            params,
+            span,
+        ) {
+            if !self.types.equals(result_ty, self.error_type) {
+                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
+            }
+            return result_ty;
+        }
+
+        // `tensor<uK|iK, [shape]> ↦ list<b32>` and `list<b32> ↦ tensor<uK|iK, [shape]>`:
+        // direct row-padded 32-bit packed-word view (no `via` clause).
+        if let Some(result_ty) = self.check_packed_tensor_to_words_list_conversion(
+            source_ty,
+            target_resolved,
+            params,
+            span,
+        ) {
+            return result_ty;
+        }
+
+        if let Some(result_ty) = self.check_words_list_to_packed_tensor_conversion(
             source,
             source_ty,
             target_resolved,

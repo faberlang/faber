@@ -91,6 +91,7 @@ fn element_bits(types: &TypeTable, ty: TypeId) -> (bool, Option<u32>) {
                 W::I16 | W::U16 | W::F16 | W::BF16 => Some(16),
                 W::I32 | W::U32 | W::F32 => Some(32),
                 W::I64 | W::U64 | W::F64 | W::D64 => Some(64),
+                W::SignedBits(bits) | W::UnsignedBits(bits) => Some(u32::from(*bits)),
                 W::Inf => None,
             },
         ),

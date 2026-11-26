@@ -196,6 +196,7 @@ pub fn reject_unlowered_value_types(types: &TypeTable, target: Target) -> Result
     crate::reject_bits_type(types, target)?;
     crate::reject_words_type(types, target)?;
     crate::reject_pages_type(types, target)?;
+    crate::reject_non_native_int_type(types, target)?;
     crate::reject_ledger_type(types, target)?;
     reject_ranged_int_type(types, target)?;
     reject_ranged_float_type(types, target)?;

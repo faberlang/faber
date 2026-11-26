@@ -344,9 +344,9 @@ impl TypeChecker<'_> {
                 !target_range.is_some_and(|range| float_rounding_fits(value, mode, range))
             }
             NumericFactFamily::Decimal => {
-                // d64 integer parts fit i64.
+                // d64 integer parts fit i64 (rank 64).
                 ranged_target.is_some()
-                    || !matches!(to.family, NumericFactFamily::SignedInt { rank: t } if t >= 3)
+                    || !matches!(to.family, NumericFactFamily::SignedInt { rank: t } if t >= 64)
             }
             // `inf` into a bounded trapping integer is the magnitude-checked
             // narrowing: failable unless a constant proves it fits.

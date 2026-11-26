@@ -1815,9 +1815,12 @@ fn supports_width(target: Target, requirement: &KernelWidthRequirement) -> bool 
                     | NumericWidth::U8
                     | NumericWidth::U16
                     | NumericWidth::U32
-            );
+            ) || (requirement.width.is_non_native_int()
+                && requirement.width.int_bit_width().is_some_and(|b| b <= 32));
             let wide_integer = target.supports_wide_kernel_values()
-                && matches!(requirement.width, NumericWidth::I64 | NumericWidth::U64);
+                && (matches!(requirement.width, NumericWidth::I64 | NumericWidth::U64)
+                    || (requirement.width.is_non_native_int()
+                        && requirement.width.int_bit_width().is_some_and(|b| b > 32)));
             let integer_width = narrow_integer || wide_integer;
             match requirement.policy {
                 KernelNumericPolicy::Exact => {
@@ -4552,18 +4555,7 @@ fn integer_slot(
 
 /// The fixed integer carrier width in bits, excluding non-integer and unbounded formats.
 fn integer_width_bits(width: NumericWidth) -> Option<u32> {
-    match width {
-        NumericWidth::I8 | NumericWidth::U8 => Some(8),
-        NumericWidth::I16 | NumericWidth::U16 => Some(16),
-        NumericWidth::I32 | NumericWidth::U32 => Some(32),
-        NumericWidth::I64 | NumericWidth::U64 => Some(64),
-        NumericWidth::F16
-        | NumericWidth::BF16
-        | NumericWidth::F32
-        | NumericWidth::F64
-        | NumericWidth::D64
-        | NumericWidth::Inf => None,
-    }
+    width.int_bit_width().map(u32::from)
 }
 
 /// Whether a type is an integer value cell of any policy (exact, wrapping,

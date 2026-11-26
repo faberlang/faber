@@ -1315,25 +1315,16 @@ impl Validator<'_, '_> {
 /// `i128` range as a sentinel that admits every 64-bit MIR integer literal,
 /// not as a bound on arbitrary-precision values.
 fn numerus_width_range(width: NumericWidth) -> (i128, i128) {
+    if let Some(range) = width.integer_range() {
+        return range;
+    }
     match width {
-        NumericWidth::I8 => (i128::from(i8::MIN), i128::from(i8::MAX)),
-        NumericWidth::I16 => (i128::from(i16::MIN), i128::from(i16::MAX)),
-        NumericWidth::I32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
-        NumericWidth::U8 => (0, i128::from(u8::MAX)),
-        NumericWidth::U16 => (0, i128::from(u16::MAX)),
-        NumericWidth::U32 => (0, i128::from(u32::MAX)),
-        NumericWidth::U64 => (0, i128::from(u64::MAX)),
-        // The fallback for float and decimal width tags is the signed
-        // carrier domain, not a floating-point representability calculation.
-        NumericWidth::I64
-        | NumericWidth::F16
-        | NumericWidth::BF16
-        | NumericWidth::F32
-        | NumericWidth::F64
-        | NumericWidth::D64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
         // `inf` has no bound: every `Int`/`UInt` constant range-checks (a
         // `MirConstant::Magnus` is admitted by `integer_constant_fits`
         // directly, never through this i128 window).
         NumericWidth::Inf => (i128::MIN, i128::MAX),
+        // The fallback for float and decimal width tags is the signed
+        // carrier domain, not a floating-point representability calculation.
+        _ => (i128::from(i64::MIN), i128::from(i64::MAX)),
     }
 }

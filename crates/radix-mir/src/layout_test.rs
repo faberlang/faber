@@ -518,6 +518,11 @@ fn width_sub_table(width: NumericWidth) -> (SizedNumericOutcome, SizedNumericOut
             SizedNumericOutcome::PhysicalScalar,
             SizedNumericOutcome::LoudError,
         ),
+        // Non-native bit-packed widths fail loudly until Phase 2 lands MIR layout.
+        NumericWidth::SignedBits(_) | NumericWidth::UnsignedBits(_) => (
+            SizedNumericOutcome::LoudError,
+            SizedNumericOutcome::LoudError,
+        ),
         // inf track U4: `number<inf>` is the unsized `Magnus` scalar layout
         // (ruling 46); `float<inf>` is not a type and stays a loud error.
         NumericWidth::Inf => (

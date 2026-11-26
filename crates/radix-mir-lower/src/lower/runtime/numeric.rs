@@ -45,10 +45,18 @@ impl IntFamily {
                 NumericWidth::I16 => Self::Signed { bits: 16, min: i64::from(i16::MIN), max: i64::from(i16::MAX) },
                 NumericWidth::I32 => Self::Signed { bits: 32, min: i64::from(i32::MIN), max: i64::from(i32::MAX) },
                 NumericWidth::I64 => Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX },
+                NumericWidth::SignedBits(bits) if (2..=63).contains(bits) => {
+                    let half = 1i64 << (*bits - 1);
+                    Self::Signed { bits: *bits, min: -half, max: half - 1 }
+                }
                 NumericWidth::U8 => Self::Unsigned { bits: 8, max: u64::from(u8::MAX) },
                 NumericWidth::U16 => Self::Unsigned { bits: 16, max: u64::from(u16::MAX) },
                 NumericWidth::U32 => Self::Unsigned { bits: 32, max: u64::from(u32::MAX) },
                 NumericWidth::U64 => Self::Unsigned { bits: 64, max: u64::MAX },
+                NumericWidth::UnsignedBits(bits) if (1..=63).contains(bits) => {
+                    Self::Unsigned { bits: *bits, max: (1u64 << *bits) - 1 }
+                }
+                NumericWidth::SignedBits(_) | NumericWidth::UnsignedBits(_) => return None,
                 NumericWidth::D64 | NumericWidth::Inf => return None,
                 NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64 => return None,
             }),

@@ -139,6 +139,9 @@ pub struct TypeTable {
     /// Updated on every `intern` that inserts a `Pages` when unset. Snapshot
     /// restore recomputes from the types arena so the flag stays consistent.
     first_authored_pages: Option<IndexId>,
+    /// First interned non-native integer width (`u1`..`u63`, `i2`..`i63` excluding
+    /// `{8, 16, 32}`), if any. Snapshot restore recomputes from the types arena.
+    first_authored_non_native_int: Option<NumericWidth>,
     /// Raw-bits widths interned through [`Self::intern`] (bit 0 `b8` .. bit 3
     /// `b64`). The `lista<b8>` the `octeti` word names is seeded without
     /// setting a bit, so a module that never writes a `bN` marker has none.
@@ -320,6 +323,7 @@ impl TypeTable {
             first_modular_word: None,
             first_authored_words: None,
             first_authored_pages: None,
+            first_authored_non_native_int: None,
             authored_bits: 0,
             default_record_holes: FxHashSet::default(),
             default_empty_record_holes: FxHashSet::default(),
@@ -413,6 +417,11 @@ impl TypeTable {
         {
             self.first_authored_pages = Some(*count);
         }
+        if self.first_authored_non_native_int.is_none()
+            && let Some(width) = Self::non_native_int_width(&ty)
+        {
+            self.first_authored_non_native_int = Some(width);
+        }
         let id = TypeId(self.types.len() as u32);
         self.types.push(ty.clone());
         self.intern_map.insert(ty, id);
@@ -441,6 +450,30 @@ impl TypeTable {
     #[must_use]
     pub fn first_authored_pages(&self) -> Option<IndexId> {
         self.first_authored_pages
+    }
+
+    fn non_native_int_width(ty: &Type) -> Option<NumericWidth> {
+        match ty {
+            Type::SizedNumeric(Primitive::Numerus, width)
+            | Type::ModularWord(width)
+            | Type::SaturatingWord(width)
+            | Type::RangedInt { width, .. }
+            | Type::WitnessRangedInt { width, .. }
+                if width.is_non_native_int() =>
+            {
+                Some(*width)
+            }
+            _ => None,
+        }
+    }
+
+    /// First interned non-native integer width (`u1`..`u63`, `i2`..`i63` excluding
+    /// `{8, 16, 32}`), if any.
+    ///
+    /// O(1) probe used by backend rejection (`non_native_int_gate`).
+    #[must_use]
+    pub fn first_authored_non_native_int(&self) -> Option<NumericWidth> {
+        self.first_authored_non_native_int
     }
 
     /// First interned [`Type::PolicyFloat`] cell, if any.
@@ -642,6 +675,7 @@ impl TypeTable {
         let mut first_modular_word = None;
         let mut first_authored_words = None;
         let mut first_authored_pages = None;
+        let mut first_authored_non_native_int = None;
         // The arena cannot tell an authored `b8` from the seeded `octeti` byte
         // list, so the snapshot carries which widths were authored.
         let authored_bits = snapshot.authored_bits;
@@ -663,6 +697,11 @@ impl TypeTable {
             {
                 first_authored_pages = Some(*count);
             }
+            if first_authored_non_native_int.is_none()
+                && let Some(width) = Self::non_native_int_width(ty)
+            {
+                first_authored_non_native_int = Some(width);
+            }
         }
         let interval_step_one = snapshot
             .indices
@@ -683,6 +722,7 @@ impl TypeTable {
             first_modular_word,
             first_authored_words,
             first_authored_pages,
+            first_authored_non_native_int,
             authored_bits,
             default_record_holes: FxHashSet::default(),
             default_empty_record_holes: FxHashSet::default(),

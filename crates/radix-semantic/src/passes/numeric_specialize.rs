@@ -41,6 +41,7 @@ fn fixed_bit_width(types: &TypeTable, ty: radix_types::TypeId) -> Option<u32> {
             W::I16 | W::U16 | W::F16 | W::BF16 => Some(16),
             W::I32 | W::U32 | W::F32 => Some(32),
             W::I64 | W::U64 | W::F64 => Some(64),
+            W::SignedBits(bits) | W::UnsignedBits(bits) => Some(u32::from(*bits)),
             W::D64 | W::Inf => None,
         },
         _ => None,

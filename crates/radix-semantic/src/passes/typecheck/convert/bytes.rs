@@ -222,8 +222,9 @@ impl TypeChecker<'_> {
             self.invalid_conversion(ISSUE_TENSOR_TO_BYTES_UNSPECIFIED, span);
             return Some(self.error_type);
         }
-        if bytes_tensor_element_width_bytes(self.types.get(self.resolve_inferred_type(elem)))
-            .is_none()
+        let elem_ty = self.types.get(self.resolve_inferred_type(elem));
+        if bytes_tensor_element_width_bytes(elem_ty).is_none()
+            && packed_tensor_element_bits(elem_ty).is_none()
         {
             self.invalid_conversion(ISSUE_TENSOR_TO_BYTES_ELEMENT_UNSUPPORTED, span);
             return Some(self.error_type);
@@ -235,11 +236,12 @@ impl TypeChecker<'_> {
     /// reinterpretation of the bytes (row-major, byte order from the hint).
     /// The hint is required for every element wider than 8 bits and forbidden
     /// on 8-bit ones; `E` is one of u8 i8 i16 u16 i32
-    /// u32 i64 u64 f32 f64, or a fixed-layout genus (little-endian only:
-    /// `le` required, width from the layout law). The byte length
-    /// must equal `product(shape) x width` exactly: checked here only when the
-    /// source length is static (a byte-list literal or a constant window), every
-    /// extent is a literal and the element is a scalar; otherwise it is a
+    /// u32 i64 u64 f32 f64, a non-native packed integer (`u1`..`u63`, `i2`..`i63`),
+    /// or a fixed-layout genus (little-endian only: `le` required, width from the
+    /// layout law). The byte length must equal `product(shape) x width` (or
+    /// `4 x row_padded_words` for non-native packed integers) exactly: checked here
+    /// only when the source length is static (a byte-list literal or a constant window),
+    /// every extent is a literal and the element is a scalar; otherwise it is a
     /// runtime check (a genus row's width is not known to the checker).
     pub(super) fn check_bytes_to_tensor_conversion(
         &mut self,
@@ -278,9 +280,10 @@ impl TypeChecker<'_> {
         }
         // An 8-bit element has no byte order: a lone `via le` / `via be` is an
         // optional no-op on it and any other clause is refused; every wider
-        // element still requires one.
+        // or bit-packed element still requires one.
+        let elem_ty = self.types.get(self.resolve_inferred_type(elem));
         let one_byte = matches!(
-            self.types.get(self.resolve_inferred_type(elem)),
+            elem_ty,
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8)
         );
         if one_byte {
@@ -292,17 +295,19 @@ impl TypeChecker<'_> {
             self.invalid_conversion(ISSUE_BYTES_TO_TENSOR_UNSPECIFIED, span);
             return Some(self.error_type);
         }
-        let Some(width) =
-            bytes_tensor_element_width_bytes(self.types.get(self.resolve_inferred_type(elem)))
-        else {
+        let expected = if let Some(bits) = packed_tensor_element_bits(elem_ty) {
+            packed_tensor_expected_words(shape, bits, self.types)
+                .and_then(|words| u128::from(words).checked_mul(4))
+        } else if let Some(width) = bytes_tensor_element_width_bytes(elem_ty) {
+            radix_types::i64s_from_literal_index(shape, self.types).and_then(|dims| {
+                dims.iter().try_fold(width as u128, |acc, dim| {
+                    acc.checked_mul(u128::try_from(*dim).ok()?)
+                })
+            })
+        } else {
             self.invalid_conversion(ISSUE_BYTES_TO_TENSOR_ELEMENT_UNSUPPORTED, span);
             return Some(self.error_type);
         };
-        let expected = radix_types::i64s_from_literal_index(shape, self.types).and_then(|dims| {
-            dims.iter().try_fold(width as u128, |acc, dim| {
-                acc.checked_mul(u128::try_from(*dim).ok()?)
-            })
-        });
         if let (Some(expected), Some(actual)) = (expected, self.static_bytes_window_len(source))
             && expected != actual as u128
         {
@@ -315,6 +320,96 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         Some(target_resolved)
+    }
+
+    /// `tensor<uK|iK, [shape]> ↦ list<b32>`: infallible view of the packed
+    /// 32-bit words (row-padded to whole 32-bit words). Takes no `via` clause.
+    pub(super) fn check_packed_tensor_to_words_list_conversion(
+        &mut self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        if !self.is_words_list(target_resolved) {
+            return None;
+        }
+        let Type::Tensor(elem, _) = self
+            .types
+            .get(self.resolve_inferred_type(source_ty))
+            .clone()
+        else {
+            return None;
+        };
+        let elem_ty = self.types.get(self.resolve_inferred_type(elem));
+        packed_tensor_element_bits(elem_ty)?;
+        if !params.is_empty() {
+            self.invalid_conversion(super::super::bits::BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+            return Some(self.error_type);
+        }
+        Some(target_resolved)
+    }
+
+    /// `list<b32> ↦ tensor<uK|iK, [shape]>`: failable construction of a packed
+    /// tensor from row-padded 32-bit words. Takes no `via` clause.
+    pub(super) fn check_words_list_to_packed_tensor_conversion(
+        &mut self,
+        source: &HirExpression,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        target_carrier: TypeId,
+        params: &[Symbol],
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        if !self.is_words_list_source(source_ty) {
+            return None;
+        }
+        let Type::Tensor(elem, shape) = self.types.get(target_carrier).clone() else {
+            return None;
+        };
+        let elem_ty = self.types.get(self.resolve_inferred_type(elem));
+        let bits = packed_tensor_element_bits(elem_ty)?;
+        if !params.is_empty() {
+            self.invalid_conversion(super::super::bits::BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+            return Some(self.error_type);
+        }
+        if let (Some(expected), Some(actual)) = (
+            packed_tensor_expected_words(shape, bits, self.types),
+            static_array_literal_len(source),
+        ) && u128::from(expected) != actual as u128
+        {
+            self.errors.push(
+                SemanticError::structured(SemanticErrorKind::ConversionInvalid, span)
+                    .with_arg("issue", ISSUE_WORDS_LIST_TO_TENSOR_LENGTH_MISMATCH)
+                    .with_arg("expected", expected.to_string())
+                    .with_arg("actual", actual.to_string()),
+            );
+            return Some(self.error_type);
+        }
+        Some(target_resolved)
+    }
+
+    /// `lista<b32>`: the 32-bit packed-word list.
+    fn is_words_list(&self, ty: TypeId) -> bool {
+        match self.types.get(self.resolve_inferred_type(ty)) {
+            Type::Array(element) => {
+                self.bits_width_of(*element) == Some(radix_types::BitsWidth::B32)
+            }
+            _ => false,
+        }
+    }
+
+    /// Any `lista<b32>` source carrier (dynamic list, sized literal, or ranged
+    /// list) feeding `list<b32> ↦ tensor<uK|iK, [shape]>`.
+    fn is_words_list_source(&self, ty: TypeId) -> bool {
+        match self.types.get(self.resolve_inferred_type(ty)) {
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. } => {
+                self.bits_width_of(*element) == Some(radix_types::BitsWidth::B32)
+            }
+            _ => false,
+        }
     }
 
     /// The byte-string forms of a conversion side: `lista<b8>` (`bytes`) and
@@ -574,4 +669,43 @@ impl TypeChecker<'_> {
         self.invalid_conversion(ISSUE_TEXT_TO_LIST_UNSUPPORTED, span);
         Some(self.error_type)
     }
+}
+
+/// Bit width of a non-native packed integer element (`u1`..`u63`, `i2`..`i63` excluding `{8, 16, 32}`).
+fn packed_tensor_element_bits(ty: &Type) -> Option<u8> {
+    match ty {
+        Type::SizedNumeric(Primitive::Numerus, width) if width.is_non_native_int() => {
+            width.int_bit_width()
+        }
+        _ => None,
+    }
+}
+
+/// Expected row-padded 32-bit word count for a statically shaped packed tensor.
+fn packed_tensor_expected_words(
+    shape: radix_types::IndexId,
+    bits: u8,
+    types: &radix_types::TypeTable,
+) -> Option<u64> {
+    let dims = radix_types::i64s_from_literal_index(shape, types)?;
+    let u64_dims: Vec<u64> = dims
+        .into_iter()
+        .map(u64::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    radix_types::packed_tensor_word_count(&u64_dims, bits)
+}
+
+/// Exact element count of a list literal without spreads or holes.
+fn static_array_literal_len(expr: &HirExpression) -> Option<usize> {
+    let HirExpressionKind::Array(items) = &expr.kind else {
+        return None;
+    };
+    if items
+        .iter()
+        .any(|item| !matches!(item, radix_hir::HirArrayElement::Expr(_)))
+    {
+        return None;
+    }
+    Some(items.len())
 }

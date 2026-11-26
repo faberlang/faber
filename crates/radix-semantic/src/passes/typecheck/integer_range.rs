@@ -1204,12 +1204,7 @@ impl TypeChecker<'_> {
     /// `Inf`, `Big`, and constants outside 8/16-bit ranges prevent the narrow result.
     /// An empty or constant-only operand list also defaults to `f64`.
     fn division_float_type(&mut self, operands: &[Operand]) -> TypeId {
-        let narrow = |width: NumericWidth| {
-            matches!(
-                width,
-                NumericWidth::I8 | NumericWidth::U8 | NumericWidth::I16 | NumericWidth::U16
-            )
-        };
+        let narrow = |width: NumericWidth| width.int_bit_width().is_some_and(|bits| bits <= 16);
         let typed: Vec<NumericWidth> = operands
             .iter()
             .filter_map(|operand| match operand {

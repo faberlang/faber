@@ -3521,6 +3521,7 @@ fn is_builtin_type(name: &str) -> bool {
     ) || crate::numeric_width::is_numeric_width_type_sugar(name)
         || crate::numeric_width::parse_words_sugar_count(name).is_some()
         || crate::numeric_width::parse_pages_sugar_count(name).is_some()
+        || crate::numeric_width::parse_out_of_range_int_width(name).is_some()
 }
 
 /// Introduce a local for each binding leaf, including an optional rest name.

@@ -365,7 +365,12 @@ impl TypeChecker<'_> {
     /// numeric types use `NonRaw`. `None` means this peer is outside these rows and must
     /// be left to general conversion dispatch. Does not bind inference variables or emit
     /// diagnostics, though resolving existing substitutions may path-compress them.
-    fn bits_conversion_peer(&self, width: BitsWidth, other: TypeId) -> Option<BitsConversionPeer> {
+    fn bits_conversion_peer(
+        &self,
+        width: BitsWidth,
+        other: TypeId,
+        lists: bool,
+    ) -> Option<BitsConversionPeer> {
         use radix_types::NumericWidth as W;
         let other = self.numeric_expected_type(self.resolve_inferred_type(other));
         let same = |bits: u32| {
@@ -381,6 +386,15 @@ impl TypeChecker<'_> {
             Type::SizedNumeric(_, W::U16 | W::I16 | W::F16 | W::BF16) => Some(same(16)),
             Type::SizedNumeric(_, W::U32 | W::I32 | W::F32) => Some(same(32)),
             Type::SizedNumeric(_, W::U64 | W::I64 | W::F64) => Some(same(64)),
+            Type::SizedNumeric(_, w) if w.is_non_native_int() => {
+                // Non-native integer widths have no packed list carrier (`list<uK|iK>`
+                // stays deferred), while scalar `bN ↔ uK|iK` fails as a width mismatch.
+                if lists {
+                    Some(BitsConversionPeer::NonRaw)
+                } else {
+                    Some(BitsConversionPeer::OtherWidth)
+                }
+            }
             Type::SizedNumeric(_, W::D64 | W::Inf)
             | Type::Primitive(Primitive::Numerus | Primitive::Fractus) => {
                 Some(BitsConversionPeer::Unsized)
@@ -501,12 +515,17 @@ impl TypeChecker<'_> {
             Type::SizedNumeric(_, width) => width.is_decimal() || width.is_unbounded(),
             _ => false,
         };
-        let is_fixed_binary_peer = |this: &Self, resolved: TypeId| match this.types.get(resolved) {
-            Type::Bits(_) => true,
-            Type::SizedNumeric(_, width) => !width.is_decimal() && !width.is_unbounded(),
-            Type::Param(sym) => this.numeric_param_family(*sym).is_some(),
-            _ => false,
-        };
+        let is_fixed_binary_peer =
+            |this: &Self, resolved: TypeId, in_list: bool| match this.types.get(resolved) {
+                Type::Bits(_) => true,
+                Type::SizedNumeric(_, width) => {
+                    !width.is_decimal()
+                        && !width.is_unbounded()
+                        && !(in_list && width.is_non_native_int())
+                }
+                Type::Param(sym) => this.numeric_param_family(*sym).is_some(),
+                _ => false,
+            };
 
         if scalar_param {
             if list_param {
@@ -526,7 +545,7 @@ impl TypeChecker<'_> {
                 self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
                 return Some(self.error_type);
             }
-            if !is_fixed_binary_peer(self, other_resolved) {
+            if !is_fixed_binary_peer(self, other_resolved, false) {
                 self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
                 return Some(self.error_type);
             }
@@ -574,7 +593,7 @@ impl TypeChecker<'_> {
             self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
             return Some(self.error_type);
         }
-        if !is_fixed_binary_peer(self, other_elem_resolved) {
+        if !is_fixed_binary_peer(self, other_elem_resolved, true) {
             self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
             return Some(self.error_type);
         }
@@ -691,7 +710,7 @@ impl TypeChecker<'_> {
         }
         // Unrecognized representations belong to general conversion dispatch, not the
         // width-mismatch diagnostic shared by the fixed binary representations below.
-        let issue = match self.bits_conversion_peer(width, other)? {
+        let issue = match self.bits_conversion_peer(width, other, lists)? {
             BitsConversionPeer::SameWidth if has_hint && !byte_order_noop => {
                 BITS_VIA_CLAUSE_NOT_ALLOWED
             }

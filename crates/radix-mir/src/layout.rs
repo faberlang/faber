@@ -1495,7 +1495,9 @@ fn int_layout(width: NumericWidth) -> LayoutResolution {
         | NumericWidth::BF16
         | NumericWidth::F32
         | NumericWidth::F64
-        | NumericWidth::D64 => {
+        | NumericWidth::D64
+        | NumericWidth::SignedBits(_)
+        | NumericWidth::UnsignedBits(_) => {
             return LayoutResolution::MissingFact(
                 format!("modulus<{}> has no named layout arm", width.faber_marker()),
                 vec![

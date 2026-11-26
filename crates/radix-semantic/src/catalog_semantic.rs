@@ -644,6 +644,9 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
         "list_b8_to_tensor_length_mismatch" => {
             Some("size the byte window to product(shape) times the element width, or change the tensor shape".to_owned())
         }
+        "list_b32_to_tensor_length_mismatch" => {
+            Some("size the list<b32> buffer to the row-padded 32-bit word count for the tensor shape, or change the tensor shape".to_owned())
+        }
         "float_to_integer_requires_rounding" => {
             Some("write `x ↦ int via floor`, `via ceil`, `via half_even` (ties to the even neighbour) or `via trunc`; a `↤` site takes the same clause, `a ↤ x via trunc`; or round first with ⌊x⌋, ⌈x⌉ or ⌊x⌉ and convert the result".to_owned())
         }
@@ -1029,6 +1032,9 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "nucleum_fragment_cycle" => Some(nucleum_fragment_cycle_help(args)),
         "nucleum_fragment_expansion" => nucleum_fragment_expansion_help(args),
         "nucleum_int_not_allowed" => Some("write i32 or i64".to_owned()),
+        "nucleum_packed_tensor_write_unsupported" => Some(
+            "read bit-packed tensors in kernels and write output to a native-width tensor such as u8, i32, or f32".to_owned(),
+        ),
         "integer_operands_required" => Some("use integer operands for this operator".to_owned()),
         "instans_ordering_operands_required" => Some("compare instans values with instans values".to_owned()),
         "json_duplicate_key" => Some("remove or rename the duplicate JSON object key".to_owned()),
@@ -1091,6 +1097,9 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         ),
         "pages_operand_mismatch" => Some(
             "use two values of the same pN width; a pN does not mix with numbers or other widths".to_owned(),
+        ),
+        "int_bit_width_out_of_range" => Some(
+            "use u1 through u64 for unsigned integers, or i2 through i64 for signed integers (i1 is not supported)".to_owned(),
         ),
         "same_width_integer_operands_required" => {
             Some("convert integer operands to the same width before applying this operator".to_owned())

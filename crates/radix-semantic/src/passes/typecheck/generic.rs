@@ -47,13 +47,13 @@ const ISSUE_GENERIC_TYPE_ARG_DOMAIN: &str = "generic_type_arg_domain";
 const ISSUE_FLOAT_PARAM_TYPE_ARG_NOT_FLOAT: &str = "float_param_type_arg_not_float";
 /// Issue for a default type that is not a binary float on a `float` generic parameter.
 const ISSUE_FLOAT_PARAM_DEFAULT_NOT_FLOAT: &str = "float_param_default_not_float";
-/// A `signed I` type argument that is not `i8`, `i16`, `i32` or `i64`.
+/// A `signed I` type argument that is not a fixed signed integer (`i2`..`i64`).
 const ISSUE_SIGNED_PARAM_TYPE_ARG_NOT_SIGNED: &str = "signed_param_type_arg_not_signed";
-/// A `signed I` default that is not `i8`, `i16`, `i32` or `i64`.
+/// A `signed I` default that is not a fixed signed integer (`i2`..`i64`).
 const ISSUE_SIGNED_PARAM_DEFAULT_NOT_SIGNED: &str = "signed_param_default_not_signed";
-/// An `unsigned U` type argument that is not `u8`, `u16`, `u32` or `u64`.
+/// An `unsigned U` type argument that is not a fixed unsigned integer (`u1`..`u64`).
 const ISSUE_UNSIGNED_PARAM_TYPE_ARG_NOT_UNSIGNED: &str = "unsigned_param_type_arg_not_unsigned";
-/// An `unsigned U` default that is not `u8`, `u16`, `u32` or `u64`.
+/// An `unsigned U` default that is not a fixed unsigned integer (`u1`..`u64`).
 const ISSUE_UNSIGNED_PARAM_DEFAULT_NOT_UNSIGNED: &str = "unsigned_param_default_not_unsigned";
 /// A `bits B` type argument that is not `b8`, `b16`, `b32` or `b64`.
 const ISSUE_BITS_PARAM_TYPE_ARG_NOT_BITS: &str = "bits_param_type_arg_not_bits";
@@ -994,7 +994,7 @@ impl TypeChecker<'_> {
     }
 
     /// Whether `ty` resolves to an explicit fixed-width integer of `family`'s signedness
-    /// (`i8`..`i64` for `Signed`, `u8`..`u64` for `Unsigned`) or an active rigid parameter of
+    /// (`i2`..`i64` for `Signed`, `u1`..`u64` for `Unsigned`) or an active rigid parameter of
     /// the same family. Bare `int`, `int<inf>`, policy and ranged integers, raw bits, floats and
     /// decimals return `false`; `Float` always returns `false` here.
     pub(super) fn is_fixed_integer_type_witness(
@@ -1005,14 +1005,8 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved) {
             Type::SizedNumeric(Primitive::Numerus, width) => match family {
-                NumericParamKind::Signed => matches!(
-                    width,
-                    NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
-                ),
-                NumericParamKind::Unsigned => matches!(
-                    width,
-                    NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
-                ),
+                NumericParamKind::Signed => width.is_signed_int(),
+                NumericParamKind::Unsigned => width.is_unsigned_int(),
                 NumericParamKind::Float
                 | NumericParamKind::Bits
                 | NumericParamKind::Word

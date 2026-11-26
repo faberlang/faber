@@ -363,7 +363,7 @@ anywhere else (`x ← insere "p"`, a call argument, a `redde` value) it is `SEM0
 
 ### Functions
 
-- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `fractus F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Integer constraints use `signatus I` (en `signed I`, witnesses `i8`..`i64`) and `insignatus U` (en `unsigned U`, witnesses `u8`..`u64`); bare `int`, policy and ranged integers are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `bits B` (la `bits` too, witnesses `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `fractus`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= i32`), not `implet` bounds. Defaults must trail (`generic_default_not_trailing`).
+- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `fractus F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Integer constraints use `signatus I` (en `signed I`, witnesses `i2`..`i64`) and `insignatus U` (en `unsigned U`, witnesses `u1`..`u64`); bare `int`, policy and ranged integers are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `bits B` (la `bits` too, witnesses `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `fractus`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= i32`), not `implet` bounds. Defaults must trail (`generic_default_not_trailing`).
 - The `exitus` function modifier takes an identifier or a non-negative integer literal; the entry-point `exitus` (below) takes an expression.
 
 ### Closures
@@ -837,7 +837,7 @@ length one (the type of `'x'`), not a separate character type; it widens
 implicitly `ascii<magnitudo 1> → littera → textus` (D10.5), so `s[i] ≡ '\n'` keeps
 working across the chain.
 
-A sized numeric type is written as its **bare width marker** (not a user type parameter): `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `d64`, `inf` (the integer family) and `f16`, `bf16`, `f32`, `f64` (the float family). The three policy words wrap a marker and keep their `<W>` argument:
+A sized numeric type is written as its **bare width marker** (not a user type parameter): `i2`..`i64`, `u1`..`u64` (non-native widths `u1`..`u63` and `i2`..`i63` excluding `{8, 16, 32}` pack contiguously LSB-first into row-padded 32-bit words in `tensor<uK|iK, …>` and sit in the next native register as standalone scalars; `i1` is refused), `d64`, `inf` (the integer family) and `f16`, `bf16`, `f32`, `f64` (the float family). The three policy words wrap a marker and keep their `<W>` argument:
 
 | Family | Markers | Invalid example |
 | ------ | ------- | --------------- |

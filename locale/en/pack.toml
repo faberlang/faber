@@ -4021,6 +4021,10 @@ help = "use two values of the same bN width; a bN does not mix with numbers or o
 message = "word count {count} is outside the admitted range 1..=32"
 help = "use a static word count from 1 to 32 (w1 through w32, or words<size N>)"
 
+[diagnostics.SEM011.issues.int_bit_width_out_of_range]
+message = "integer width `{width}` is outside the admitted bit widths (`u1`..`u64`, `i2`..`i64`)"
+help = "use u1 through u64 for unsigned integers, or i2 through i64 for signed integers (i1 is not supported)"
+
 [diagnostics.SEM011.issues.words_arithmetic_refused]
 message = "words have no arithmetic"
 help = "extract a b32 lane with x[i] or convert with ↦ first"
@@ -4520,6 +4524,10 @@ help = "use one of u8, i8, i16, u16, i32, u32, i64, u64, f32, or f64 as the tens
 [diagnostics.SEM016.issues.list_b8_to_tensor_length_mismatch]
 message = "the {lista}<b8> length must equal the element count times the element width: expected {expected} bytes, found {actual}"
 help = "size the {lista}<b8> window to product(shape) times the element width, or change the tensor shape"
+
+[diagnostics.SEM016.issues.list_b32_to_tensor_length_mismatch]
+message = "the {lista}<b32> length must equal the row-padded packed word count: expected {expected} words, found {actual}"
+help = "size the {lista}<b32> buffer to the row-padded 32-bit word count for the tensor shape, or change the tensor shape"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
 message = "a record tensor reads its bytes in the little-endian layout of the record; write `via le`, not `via be`"
@@ -7070,6 +7078,10 @@ help = "convert the value explicitly with `↦ string` before passing it to a te
 [diagnostics.SEM008.issues.nucleum_int_not_allowed]
 message = "a kernel cannot use '{numerus}' ({site}); kernel integers need an explicit width"
 help = "write i32 or i64"
+
+[diagnostics.SEM008.issues.nucleum_packed_tensor_write_unsupported]
+message = "a kernel cannot write to bit-packed tensor `mut tensor<{type}, …>` ({site}); parallel lanes share 32-bit storage words"
+help = "read bit-packed tensors in kernels and write output to a native-width tensor such as u8, i32, or f32"
 
 [diagnostics.WARN040]
 message = "type this explicitly in a kernel"

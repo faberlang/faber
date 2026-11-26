@@ -1491,3 +1491,106 @@ fn bare_integer_type_is_admitted_for_ranged_policies_only() {
         assert!(crate::numeric_width::standalone_width_type(marker).is_none());
     }
 }
+
+#[test]
+fn non_native_int_widths_roundtrip_range_widening_and_packed_words() {
+    use crate::numeric_width::{
+        WidthError, packed_tensor_word_count, parse_out_of_range_int_width,
+    };
+
+    // Admitted widths: u1..u63 and i2..i63 (excluding {8, 16, 32} which keep canonical variants).
+    assert_eq!(
+        NumericWidth::from_marker("u1", Primitive::Numerus),
+        Ok(NumericWidth::UnsignedBits(1))
+    );
+    assert_eq!(
+        NumericWidth::from_marker("u6", Primitive::Numerus),
+        Ok(NumericWidth::UnsignedBits(6))
+    );
+    assert_eq!(
+        NumericWidth::from_marker("u63", Primitive::Numerus),
+        Ok(NumericWidth::UnsignedBits(63))
+    );
+    assert_eq!(
+        NumericWidth::from_marker("u8", Primitive::Numerus),
+        Ok(NumericWidth::U8)
+    );
+    assert_eq!(
+        NumericWidth::from_marker("i2", Primitive::Numerus),
+        Ok(NumericWidth::SignedBits(2))
+    );
+    assert_eq!(
+        NumericWidth::from_marker("i24", Primitive::Numerus),
+        Ok(NumericWidth::SignedBits(24))
+    );
+    assert_eq!(
+        NumericWidth::from_marker("i63", Primitive::Numerus),
+        Ok(NumericWidth::SignedBits(63))
+    );
+    assert_eq!(
+        NumericWidth::from_marker("i16", Primitive::Numerus),
+        Ok(NumericWidth::I16)
+    );
+    assert_eq!(
+        NumericWidth::from_marker("u6", Primitive::Fractus),
+        Err(WidthError::IntOnFractus)
+    );
+    assert_eq!(
+        NumericWidth::from_marker("i1", Primitive::Numerus),
+        Err(WidthError::UnrecognizedMarker)
+    );
+
+    assert_eq!(parse_out_of_range_int_width("i1"), Some((true, 1)));
+    assert_eq!(parse_out_of_range_int_width("i0"), Some((true, 0)));
+    assert_eq!(parse_out_of_range_int_width("u0"), Some((false, 0)));
+    assert_eq!(parse_out_of_range_int_width("u65"), Some((false, 65)));
+    assert_eq!(parse_out_of_range_int_width("u64"), None);
+    assert_eq!(parse_out_of_range_int_width("i2"), None);
+    assert_eq!(parse_out_of_range_int_width("u06"), None);
+
+    let u1 = NumericWidth::UnsignedBits(1);
+    let u4 = NumericWidth::UnsignedBits(4);
+    let u6 = NumericWidth::UnsignedBits(6);
+    let i2 = NumericWidth::SignedBits(2);
+    let i4 = NumericWidth::SignedBits(4);
+    let i5 = NumericWidth::SignedBits(5);
+
+    assert_eq!(u1.integer_range(), Some((0, 1)));
+    assert_eq!(u6.integer_range(), Some((0, 63)));
+    assert_eq!(i2.integer_range(), Some((-2, 1)));
+    assert_eq!(i4.integer_range(), Some((-8, 7)));
+    assert_eq!(u6.faber_marker(), "u6");
+    assert_eq!(i24_width().faber_marker(), "i24");
+
+    assert!(NumericWidth::is_widening_assignable(u1, u4));
+    assert!(NumericWidth::is_widening_assignable(u1, i2));
+    assert!(NumericWidth::is_widening_assignable(u4, i5));
+    assert!(!NumericWidth::is_widening_assignable(u4, i4));
+    assert!(NumericWidth::is_widening_assignable(i2, NumericWidth::I8));
+    assert!(NumericWidth::is_explicit_narrowing_conversio(
+        NumericWidth::I32,
+        i4
+    ));
+    assert!(NumericWidth::is_explicit_narrowing_conversio(u6, u4));
+
+    // Row-padded 32-bit word counts: [2, 8] x u6 = 2 rows * ceil(48/32) = 4 words.
+    assert_eq!(packed_tensor_word_count(&[2, 8], 6), Some(4));
+    assert_eq!(packed_tensor_word_count(&[1, 5], 6), Some(1));
+    assert_eq!(packed_tensor_word_count(&[1, 6], 6), Some(2));
+    assert_eq!(packed_tensor_word_count(&[3, 8], 4), Some(3));
+
+    // TypeTable tracking & snapshot restore.
+    let mut types = TypeTable::new();
+    assert_eq!(types.first_authored_non_native_int(), None);
+    let _ = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    assert_eq!(types.first_authored_non_native_int(), None);
+    let _ = types.sized_numeric(Primitive::Numerus, u6);
+    assert_eq!(types.first_authored_non_native_int(), Some(u6));
+    let snapshot = types.snapshot();
+    let restored = TypeTable::from_snapshot(snapshot).expect("snapshot restores");
+    assert_eq!(restored.first_authored_non_native_int(), Some(u6));
+}
+
+fn i24_width() -> NumericWidth {
+    NumericWidth::SignedBits(24)
+}

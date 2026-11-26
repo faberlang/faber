@@ -37,6 +37,8 @@ pub enum NumericWidth {
     I32,
     /// Signed 64-bit integer; effective width of bare `numerus`.
     I64,
+    /// Non-native signed integer width (`i2`–`i63` excluding `i8`, `i16`, `i32`).
+    SignedBits(u8),
     /// Unsigned 8-bit integer.
     U8,
     /// Unsigned 16-bit integer.
@@ -45,6 +47,8 @@ pub enum NumericWidth {
     U32,
     /// Unsigned 64-bit integer; no bounded signed widening target.
     U64,
+    /// Non-native unsigned integer width (`u1`–`u63` excluding `u8`, `u16`, `u32`).
+    UnsignedBits(u8),
     /// Binary16 float with 11 significand bits and maximum finite exponent 15.
     F16,
     /// Bfloat16 float with 8 significand bits and maximum finite exponent 127.
@@ -161,6 +165,60 @@ pub fn parse_pages_sugar_count(name: &str) -> Option<u64> {
 #[must_use]
 pub fn is_pages_sugar_name(name: &str) -> bool {
     matches!(parse_pages_sugar_count(name), Some(1..=MAX_PAGES_COUNT))
+}
+
+/// Static marker table for signed integer bit widths `0..=63` (`i0`..`i63`).
+const SIGNED_BIT_MARKERS: [&str; 64] = [
+    "i0", "i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "i9", "i10", "i11", "i12", "i13", "i14",
+    "i15", "i16", "i17", "i18", "i19", "i20", "i21", "i22", "i23", "i24", "i25", "i26", "i27",
+    "i28", "i29", "i30", "i31", "i32", "i33", "i34", "i35", "i36", "i37", "i38", "i39", "i40",
+    "i41", "i42", "i43", "i44", "i45", "i46", "i47", "i48", "i49", "i50", "i51", "i52", "i53",
+    "i54", "i55", "i56", "i57", "i58", "i59", "i60", "i61", "i62", "i63",
+];
+
+/// Static marker table for unsigned integer bit widths `0..=63` (`u0`..`u63`).
+const UNSIGNED_BIT_MARKERS: [&str; 64] = [
+    "u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9", "u10", "u11", "u12", "u13", "u14",
+    "u15", "u16", "u17", "u18", "u19", "u20", "u21", "u22", "u23", "u24", "u25", "u26", "u27",
+    "u28", "u29", "u30", "u31", "u32", "u33", "u34", "u35", "u36", "u37", "u38", "u39", "u40",
+    "u41", "u42", "u43", "u44", "u45", "u46", "u47", "u48", "u49", "u50", "u51", "u52", "u53",
+    "u54", "u55", "u56", "u57", "u58", "u59", "u60", "u61", "u62", "u63",
+];
+
+/// Parse a canonical `i<N>` or `u<N>` marker (no leading zeros except `0`).
+fn parse_prefixed_int_width(name: &str) -> Option<(bool, u64)> {
+    if let Some(count) = parse_prefixed_sugar_count(name, 'i') {
+        return Some((true, count));
+    }
+    parse_prefixed_sugar_count(name, 'u').map(|count| (false, count))
+}
+
+/// Return `Some((signed, count))` when `name` is an integer-width-shaped spelling (`i0`, `i1`,
+/// `u0`, `i65+`, `u65+`) outside the admitted bit-width set (`i2..=i64`, `u1..=u64`).
+#[must_use]
+pub fn parse_out_of_range_int_width(name: &str) -> Option<(bool, u64)> {
+    let (signed, count) = parse_prefixed_int_width(name)?;
+    let valid = if signed {
+        (2..=64).contains(&count)
+    } else {
+        (1..=64).contains(&count)
+    };
+    (!valid).then_some((signed, count))
+}
+
+/// Row-padded 32-bit word count for a packed `tensor<uK|iK, dims>` (inner row padded to a
+/// whole number of 32-bit words, LSB-first, matching MLX `group_affine`).
+///
+/// Returns `None` on empty dimensions or arithmetic overflow.
+#[must_use]
+pub fn packed_tensor_word_count(dims: &[u64], bits: u8) -> Option<u64> {
+    let (&inner, outer) = dims.split_last()?;
+    let inner_bits = u128::from(inner).checked_mul(u128::from(bits))?;
+    let row_words = inner_bits.checked_add(31)? / 32;
+    let total_words = outer
+        .iter()
+        .try_fold(row_words, |acc, &dim| acc.checked_mul(u128::from(dim)))?;
+    u64::try_from(total_words).ok()
 }
 
 /// Reserved former decimal marker, retained only to select the removal diagnostic.
@@ -352,6 +410,68 @@ impl WidthLowerIssue {
 }
 
 impl NumericWidth {
+    /// Construct the canonical signed integer width for `bits` in `2..=64`, or `None`.
+    #[must_use]
+    pub const fn signed_int(bits: u8) -> Option<Self> {
+        match bits {
+            8 => Some(Self::I8),
+            16 => Some(Self::I16),
+            32 => Some(Self::I32),
+            64 => Some(Self::I64),
+            2..=63 => Some(Self::SignedBits(bits)),
+            _ => None,
+        }
+    }
+
+    /// Construct the canonical unsigned integer width for `bits` in `1..=64`, or `None`.
+    #[must_use]
+    pub const fn unsigned_int(bits: u8) -> Option<Self> {
+        match bits {
+            8 => Some(Self::U8),
+            16 => Some(Self::U16),
+            32 => Some(Self::U32),
+            64 => Some(Self::U64),
+            1..=63 => Some(Self::UnsignedBits(bits)),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63`
+    /// excluding `{8, 16, 32}`).
+    #[must_use]
+    pub const fn is_non_native_int(self) -> bool {
+        matches!(self, Self::SignedBits(_) | Self::UnsignedBits(_))
+    }
+
+    /// Bit width of a fixed signed or unsigned integer (`1..=64`); `None` for floats,
+    /// decimal `d64`, and `inf`.
+    #[must_use]
+    pub const fn int_bit_width(self) -> Option<u8> {
+        match self {
+            Self::I8 | Self::U8 => Some(8),
+            Self::I16 | Self::U16 => Some(16),
+            Self::I32 | Self::U32 => Some(32),
+            Self::I64 | Self::U64 => Some(64),
+            Self::SignedBits(bits) | Self::UnsignedBits(bits) => Some(bits),
+            Self::F16 | Self::BF16 | Self::F32 | Self::F64 | Self::D64 | Self::Inf => None,
+        }
+    }
+
+    /// Next native register width (`8`, `16`, `32`, or `64` bits) that holds a standalone
+    /// scalar of this fixed integer width; `None` for non-integer widths.
+    #[must_use]
+    pub const fn native_carrier_bits(self) -> Option<u8> {
+        let Some(bits) = self.int_bit_width() else {
+            return None;
+        };
+        Some(match bits {
+            0..=8 => 8,
+            9..=16 => 16,
+            17..=32 => 32,
+            _ => 64,
+        })
+    }
+
     /// Parse a width marker spelling for the given primitive family.
     ///
     /// # Errors
@@ -385,20 +505,44 @@ impl NumericWidth {
                 "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "inf",
                 Primitive::Fractus,
             ) => Err(WidthError::IntOnFractus),
-            _ => Err(WidthError::UnrecognizedMarker),
+            _ => {
+                if let Some((signed, count)) = parse_prefixed_int_width(marker)
+                    && let Ok(bits) = u8::try_from(count)
+                {
+                    let parsed = if signed {
+                        Self::signed_int(bits)
+                    } else {
+                        Self::unsigned_int(bits)
+                    };
+                    if let Some(width) = parsed {
+                        return match prim {
+                            Primitive::Numerus => Ok(width),
+                            Primitive::Fractus => Err(WidthError::IntOnFractus),
+                            _ => Err(WidthError::UnrecognizedMarker),
+                        };
+                    }
+                }
+                Err(WidthError::UnrecognizedMarker)
+            }
         }
     }
 
-    /// Whether this is one of the fixed signed widths `i8` through `i64`; excludes `inf`.
+    /// Whether this is one of the fixed signed widths `i2` through `i64`; excludes `inf`.
     #[must_use]
     pub fn is_signed_int(self) -> bool {
-        matches!(self, Self::I8 | Self::I16 | Self::I32 | Self::I64)
+        matches!(
+            self,
+            Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::SignedBits(_)
+        )
     }
 
-    /// Whether this is one of the fixed unsigned widths `u8` through `u64`.
+    /// Whether this is one of the fixed unsigned widths `u1` through `u64`.
     #[must_use]
     pub fn is_unsigned_int(self) -> bool {
-        matches!(self, Self::U8 | Self::U16 | Self::U32 | Self::U64)
+        matches!(
+            self,
+            Self::U8 | Self::U16 | Self::U32 | Self::U64 | Self::UnsignedBits(_)
+        )
     }
 
     /// Maximum of a fixed unsigned width; `None` for signed, float, decimal, and `inf` widths.
@@ -409,6 +553,7 @@ impl NumericWidth {
             Self::U16 => Some(u64::from(u16::MAX)),
             Self::U32 => Some(u64::from(u32::MAX)),
             Self::U64 => Some(u64::MAX),
+            Self::UnsignedBits(bits) if (1..=63).contains(&bits) => Some((1u64 << bits) - 1),
             _ => None,
         }
     }
@@ -428,7 +573,8 @@ impl NumericWidth {
     /// Return the marker's Rust-like spelling, also used for diagnostics and source display.
     ///
     /// Despite the name, this is not a target-support or Rust primitive-type guarantee:
-    /// `bf16`, `d64`, and `inf` are returned verbatim and require consumer-specific carriers.
+    /// `bf16`, `d64`, `inf`, and non-native bit widths (`u6`, `i4`, …) are returned verbatim
+    /// and require consumer-specific carriers.
     #[must_use]
     pub fn rust_type(self) -> &'static str {
         match self {
@@ -436,10 +582,18 @@ impl NumericWidth {
             Self::I16 => "i16",
             Self::I32 => "i32",
             Self::I64 => "i64",
+            Self::SignedBits(bits) => SIGNED_BIT_MARKERS
+                .get(usize::from(bits))
+                .copied()
+                .unwrap_or("i64"),
             Self::U8 => "u8",
             Self::U16 => "u16",
             Self::U32 => "u32",
             Self::U64 => "u64",
+            Self::UnsignedBits(bits) => UNSIGNED_BIT_MARKERS
+                .get(usize::from(bits))
+                .copied()
+                .unwrap_or("u64"),
             Self::F16 => "f16",
             Self::BF16 => "bf16",
             Self::F32 => "f32",
@@ -457,23 +611,19 @@ impl NumericWidth {
 
     /// Family-local widening rank: a larger rank is strictly wider.
     fn signed_rank(self) -> Option<u8> {
-        match self {
-            Self::I8 => Some(0),
-            Self::I16 => Some(1),
-            Self::I32 => Some(2),
-            Self::I64 => Some(3),
-            _ => None,
+        if self.is_signed_int() {
+            self.int_bit_width()
+        } else {
+            None
         }
     }
 
     /// Family-local widening rank: a larger rank is strictly wider.
     fn unsigned_rank(self) -> Option<u8> {
-        match self {
-            Self::U8 => Some(0),
-            Self::U16 => Some(1),
-            Self::U32 => Some(2),
-            Self::U64 => Some(3),
-            _ => None,
+        if self.is_unsigned_int() {
+            self.int_bit_width()
+        } else {
+            None
         }
     }
 
@@ -2110,10 +2260,15 @@ impl NumericWidth {
             Self::I16 => (i128::from(i16::MIN), i128::from(i16::MAX)),
             Self::I32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
             Self::I64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
+            Self::SignedBits(bits) if (2..=63).contains(&bits) => {
+                let half = 1i128 << (bits - 1);
+                (-half, half - 1)
+            }
             Self::U8 => (0, i128::from(u8::MAX)),
             Self::U16 => (0, i128::from(u16::MAX)),
             Self::U32 => (0, i128::from(u32::MAX)),
             Self::U64 => (0, i128::from(u64::MAX)),
+            Self::UnsignedBits(bits) if (1..=63).contains(&bits) => (0, (1i128 << bits) - 1),
             _ => return None,
         };
         Some(range)

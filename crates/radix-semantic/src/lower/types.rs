@@ -1114,6 +1114,23 @@ impl Lowerer<'_> {
             return Some(self.types.pages(count));
         }
 
+        if let Some((_, bit_count)) = crate::numeric_width::parse_out_of_range_int_width(name_str) {
+            if !params.is_empty() {
+                self.error(crate::numeric_width::WidthLowerIssue::Params.issue());
+                return Some(self.types.intern(Type::Error));
+            }
+            self.push_error(
+                crate::SemanticErrorKind::OperandTypesInvalid,
+                vec![
+                    DiagnosticArg::new("issue", "int_bit_width_out_of_range"),
+                    DiagnosticArg::new("width", name_str.to_owned()),
+                    DiagnosticArg::new("count", bit_count.to_string()),
+                ],
+                self.current_span,
+            );
+            return Some(self.types.intern(Type::Error));
+        }
+
         if crate::numeric_width::is_standalone_width_name(name_str) {
             if crate::numeric_width::has_range_arg(params) {
                 // The policy word is mandatory with a range (`u8<0‥8>` is

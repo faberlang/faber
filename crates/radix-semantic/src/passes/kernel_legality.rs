@@ -77,6 +77,10 @@ pub const ISSUE_RAW_LANE_ID: &str = "nucleum_raw_lane_id";
 /// selects the builtin in the device ABI, so it is the raw lane id under
 /// another spelling.
 pub const ISSUE_RAW_LANE_ID_PARAM: &str = "nucleum_raw_lane_id_param";
+/// A kernel or device region attempts a parallel write to a bit-packed
+/// non-native integer tensor (`mut tensor<uK|iK, …>`), which shares 32-bit
+/// storage words across adjacent lanes.
+pub const ISSUE_PACKED_TENSOR_WRITE: &str = "nucleum_packed_tensor_write_unsupported";
 /// Warning issue for the legacy positional lane ABI: a non-value-returning kernel with at
 /// least three parameters ends in `u32`, not named as a raw builtin. This signature heuristic
 /// recommends `filum`; a trailing `u32` in other signatures is an ordinary input.
@@ -435,6 +439,40 @@ pub fn check_with_eligible_helpers_for_target(
     // Batch blocks defer kernel faults, so a host read of a written tensor
     // inside one is a synchronization the author did not spell.
     super::batch_sync::check_batch_sync(&env, &mut sink, hir);
+
+    // Generic kernels may declare `mut tensor<U, …>` where `U` is a signed/unsigned
+    // parameter; refuse concrete call sites that instantiate `U`/`I` to a bit-packed
+    // non-native width (`u1`..`u63`, `i2`..`i63` excluding `{8, 16, 32}`).
+    for call in &types.resolved_generic_calls {
+        let Some(callee_id) = call.callee else {
+            continue;
+        };
+        let is_device_callable = facts.kernels.contains_key(&callee_id)
+            || eligible_helpers.contains(&callee_id)
+            || callback_defs.contains(&callee_id);
+        if !is_device_callable {
+            continue;
+        }
+        let Some((function, _)) = callables.get(&callee_id).copied() else {
+            continue;
+        };
+        for param in &function.params {
+            if !(matches!(param.mode, radix_hir::HirParamMode::In) || types.is_mut_view(param.ty)) {
+                continue;
+            }
+            if let Some(width) = super::kernel_legality_body::packed_tensor_width_under_bindings(
+                param.ty,
+                types,
+                &call.bindings,
+            ) {
+                sink.report(
+                    ISSUE_PACKED_TENSOR_WRITE,
+                    call.call_span,
+                    &[("type", width.faber_marker()), ("site", "parameter")],
+                );
+            }
+        }
+    }
 
     let recursive_kernels = kernels_on_cycles(&edges);
     KernelLegalityReport {

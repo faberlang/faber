@@ -437,6 +437,8 @@ impl PackedStorageLayout {
             | NumericWidth::U16
             | NumericWidth::U32
             | NumericWidth::U64
+            | NumericWidth::SignedBits(_)
+            | NumericWidth::UnsignedBits(_)
             | NumericWidth::F64
             | NumericWidth::D64
             // Unbounded numbers have no fixed-width native device storage layout.

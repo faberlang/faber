@@ -52,10 +52,14 @@
 # (reconciles the absent-rows ledger with the live packs).
 # 2026-11-25: +2 each for SEM011.issues.index_range_not_contained (message + help);
 # en/la carry it, translated packs budget the absent translation.
+# 2026-11-26: +6 each for SEM011.issues.int_bit_width_out_of_range,
+# SEM016.issues.list_b32_to_tensor_length_mismatch, and
+# SEM008.issues.nucleum_packed_tensor_write_unsupported (message + help each);
+# en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 867
-hi = 868
-"th-TH" = 868
-vi = 869
-"zh-Hans" = 874
-"zh-Hant" = 876
+ar = 873
+hi = 874
+"th-TH" = 874
+vi = 875
+"zh-Hans" = 880
+"zh-Hant" = 882

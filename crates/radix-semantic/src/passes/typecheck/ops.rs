@@ -229,17 +229,11 @@ impl TypeChecker<'_> {
                 Some(self.types.peel_access_marker(peer_ty).1)
             }
             (IntFamily::Plain, Some(NumericWidth::U32)) => Some(self.number_type()),
-            (
-                IntFamily::Plain,
-                Some(
-                    NumericWidth::I8
-                    | NumericWidth::I16
-                    | NumericWidth::I32
-                    | NumericWidth::I64
-                    | NumericWidth::U8
-                    | NumericWidth::U16,
-                ),
-            ) if !self.current_device_function => Some(self.number_type()),
+            (IntFamily::Plain, Some(width))
+                if width.int_bit_width().is_some() && !self.current_device_function =>
+            {
+                Some(self.number_type())
+            }
             _ => None,
         }
     }

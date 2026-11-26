@@ -29,9 +29,10 @@
 use super::fragment_definition::struct_def_from_type;
 use super::kernel_legality::{
     Env, ISSUE_ASYNC, ISSUE_HOST_CALL, ISSUE_HOST_EFFECT, ISSUE_HOST_TYPE, ISSUE_KERNEL_INT,
-    ISSUE_POSITIONAL_LANE_PARAM, ISSUE_PRIVATE_HOST_CALL, ISSUE_RANGED_FLOAT_NOT_BUILT,
-    ISSUE_RAW_LANE_ID, ISSUE_RAW_LANE_ID_PARAM, ISSUE_RECOVERY, ISSUE_SATURATING_FLOAT_NOT_BUILT,
-    ISSUE_TYPED_ERROR_CHANNEL, ISSUE_UNBOUNDED_LIST_SIZE, ISSUE_WORKGROUP, Sink,
+    ISSUE_PACKED_TENSOR_WRITE, ISSUE_POSITIONAL_LANE_PARAM, ISSUE_PRIVATE_HOST_CALL,
+    ISSUE_RANGED_FLOAT_NOT_BUILT, ISSUE_RAW_LANE_ID, ISSUE_RAW_LANE_ID_PARAM, ISSUE_RECOVERY,
+    ISSUE_SATURATING_FLOAT_NOT_BUILT, ISSUE_TYPED_ERROR_CHANNEL, ISSUE_UNBOUNDED_LIST_SIZE,
+    ISSUE_WORKGROUP, Sink,
 };
 use super::kernel_legality_types::{
     FAMILY_ATOMIC, FAMILY_INT, FAMILY_RANGED_FLOAT, FAMILY_SATURATING_FLOAT,
@@ -225,6 +226,16 @@ impl KernelWalk<'_, '_> {
         }
         for param in &function.params {
             self.check_type(param.ty, param.span, "parameter");
+            if (matches!(param.mode, radix_hir::HirParamMode::In)
+                || self.env.types.is_mut_view(param.ty))
+                && let Some(width) = packed_tensor_element_width(param.ty, self.env.types)
+            {
+                self.sink.report(
+                    ISSUE_PACKED_TENSOR_WRITE,
+                    param.span,
+                    &[("type", width.faber_marker()), ("site", "parameter")],
+                );
+            }
         }
         if let Some(ret) = function.ret_ty {
             self.check_type(ret, self.function_span, "return");
@@ -628,6 +639,17 @@ impl HirVisitor for KernelWalk<'_, '_> {
                 self.check_value(expr);
                 walk_expr(self, expr);
             }
+            HirExpressionKind::Assign(target, _)
+            | HirExpressionKind::ConversioAssign { target, .. } => {
+                if let Some(width) = packed_tensor_write_target_width(target, self.env.types) {
+                    self.sink.report(
+                        ISSUE_PACKED_TENSOR_WRITE,
+                        target.span,
+                        &[("type", width.faber_marker()), ("site", "write")],
+                    );
+                }
+                walk_expr(self, expr);
+            }
             _ => walk_expr(self, expr),
         }
     }
@@ -675,6 +697,79 @@ impl HirVisitor for LaneIdScan<'_, '_> {
         }
         walk_expr(self, expr);
     }
+}
+
+/// Non-native bit-packed integer width when `ty` (peeling access markers and aliases) is
+/// `tensor<uK|iK, …>`; `None` otherwise.
+pub(super) fn packed_tensor_element_width(
+    ty: TypeId,
+    types: &crate::TypeTable,
+) -> Option<NumericWidth> {
+    let elem = tensor_elem_peeling(ty, types)?;
+    let elem = peel_access_and_aliases(elem, types);
+    match types.get(elem) {
+        Type::SizedNumeric(Primitive::Numerus, width) if width.is_non_native_int() => Some(*width),
+        _ => None,
+    }
+}
+
+/// Non-native bit-packed integer width when a generic `mut tensor<U, …>` parameter
+/// instantiates under `bindings` to a packed `uK`/`iK` tensor.
+pub(super) fn packed_tensor_width_under_bindings(
+    ty: TypeId,
+    types: &crate::TypeTable,
+    bindings: &[radix_types::ResolvedGenericBinding],
+) -> Option<NumericWidth> {
+    if let Some(width) = packed_tensor_element_width(ty, types) {
+        return Some(width);
+    }
+    let elem = peel_access_and_aliases(tensor_elem_peeling(ty, types)?, types);
+    let Type::Param(sym) = types.get(elem) else {
+        return None;
+    };
+    let witness = bindings.iter().find_map(|b| match b.witness {
+        radix_types::GenericWitness::Typus(witness) if b.name == *sym => Some(witness),
+        _ => None,
+    })?;
+    let witness = peel_access_and_aliases(witness, types);
+    match types.get(witness) {
+        Type::SizedNumeric(Primitive::Numerus, width) if width.is_non_native_int() => Some(*width),
+        _ => None,
+    }
+}
+
+fn tensor_elem_peeling(ty: TypeId, types: &crate::TypeTable) -> Option<TypeId> {
+    let ty = peel_access_and_aliases(ty, types);
+    match types.get(ty) {
+        Type::Tensor(elem, _) => Some(*elem),
+        _ => None,
+    }
+}
+
+fn peel_access_and_aliases(mut ty: TypeId, types: &crate::TypeTable) -> TypeId {
+    loop {
+        let (_, inner) = types.peel_access_marker(ty);
+        if let Type::Alias(_, next) = types.get(inner) {
+            ty = *next;
+        } else {
+            return inner;
+        }
+    }
+}
+
+fn packed_tensor_write_target_width(
+    mut expr: &HirExpression,
+    types: &crate::TypeTable,
+) -> Option<NumericWidth> {
+    while let HirExpressionKind::Index(base, _) | HirExpressionKind::Field(base, _) = &expr.kind {
+        if let Some(ty) = base.ty
+            && let Some(width) = packed_tensor_element_width(ty, types)
+        {
+            return Some(width);
+        }
+        expr = base;
+    }
+    None
 }
 
 /// Whether `ty` is an interface (`pactum`) value, looking through references
