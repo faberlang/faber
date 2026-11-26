@@ -590,6 +590,10 @@ impl TypeChecker<'_> {
                 matches!(slot.family, IntFamily::Saturating | IntFamily::Modular)
                     .then(|| self.types.ranged_int_base_existing(word))
             }
+            HirExpressionKind::MethodCall(receiver, ..) => self.word_origin(receiver),
+            HirExpressionKind::CallDefault { body, .. } => {
+                body.expr.as_deref().and_then(|tail| self.word_origin(tail))
+            }
             _ => None,
         }
     }

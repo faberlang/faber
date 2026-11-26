@@ -161,15 +161,25 @@ fn zero_power_starts_from_the_identity_without_a_base_store() {
 /// Lower the failable shift helper for a receiver whose return type equals the receiver's own
 /// type, and return the builder (the synthetic function is its last one).
 fn lower_shift_helper(types: &TypeTable, receiver_ty: TypeId, arg_ty: TypeId) -> FunctionBuilder<'_> {
+    lower_arith_helper(types, ScalarArithOp::Shl, receiver_ty, arg_ty, receiver_ty)
+}
+
+fn lower_arith_helper(
+    types: &TypeTable,
+    op: ScalarArithOp,
+    receiver_ty: TypeId,
+    arg_ty: TypeId,
+    return_ty: TypeId,
+) -> FunctionBuilder<'_> {
     let mut builder = FunctionBuilder::new(types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     let textus = MirType::semantic(types.primitive(Primitive::Textus));
     builder.push_scalar_arith_helper(
-        ScalarArithOp::Shl,
+        op,
         MirType::semantic(receiver_ty),
         MirType::semantic(arg_ty),
-        MirType::semantic(receiver_ty),
+        MirType::semantic(return_ty),
         textus,
         Span::default(),
     );
@@ -246,5 +256,106 @@ fn plain_shift_helper_bounds_the_carrier_not_the_cell() {
     assert!(
         !shr_bound(i64::from(u8::MAX)),
         "the u8 shift never checks against the 255 cell bound: only the store applies the slot's policy"
+    );
+}
+
+#[test]
+fn narrow_signed_mod_helper_emits_no_untyped_zero_fast_path() {
+    let mut types = TypeTable::new();
+    let i8_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8));
+    let builder = lower_arith_helper(&types, ScalarArithOp::Mod, i8_ty, i8_ty, i8_ty);
+    let helper = builder
+        .synthetic_functions
+        .last()
+        .expect("mod helper synthesized");
+    let has_untyped_zero_return = helper.blocks.iter().any(|block| {
+        block.statements.iter().any(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::Assign {
+                    value: MirValue { kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))), .. },
+                    ..
+                }
+            )
+        })
+    });
+    assert!(
+        !has_untyped_zero_return,
+        "narrow signed modulata must not emit an untyped Int(0) return fast path"
+    );
+    let error_exits = helper
+        .blocks
+        .iter()
+        .filter(|block| matches!(block.terminator.kind, MirTerminatorKind::ReturnError(_)))
+        .count();
+    assert_eq!(error_exits, 1, "only division by zero errors on modulata");
+}
+
+#[test]
+fn modular_signed_div_and_mod_helpers_error_only_on_zero_divisor() {
+    let mut types = TypeTable::new();
+    for width in [
+        NumericWidth::I8,
+        NumericWidth::I16,
+        NumericWidth::I32,
+        NumericWidth::I64,
+    ] {
+        let word = types.intern(Type::ModularWord(width));
+        for op in [ScalarArithOp::Div, ScalarArithOp::Mod] {
+            let builder = lower_arith_helper(&types, op, word, word, word);
+            let helper = builder
+                .synthetic_functions
+                .last()
+                .expect("modular div/mod helper synthesized");
+            let error_exits = helper
+                .blocks
+                .iter()
+                .filter(|block| matches!(block.terminator.kind, MirTerminatorKind::ReturnError(_)))
+                .count();
+            assert_eq!(
+                error_exits, 1,
+                "wrapping<{width:?}> {op:?} must error only on zero divisor, not min / -1"
+            );
+        }
+    }
+}
+
+#[test]
+fn saturating_word_shift_helper_bounds_the_64bit_carrier_not_the_cell() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let sat_u8 = types.intern(Type::SaturatingWord(NumericWidth::U8));
+    let builder = lower_arith_helper(&types, ScalarArithOp::Shl, sat_u8, sat_u8, numerus);
+    let helper = builder
+        .synthetic_functions
+        .last()
+        .expect("saturating shift helper synthesized");
+    let has_shr_bound = |bound: i64| {
+        helper.blocks.iter().any(|block| {
+            block.statements.iter().any(|stmt| {
+                matches!(
+                    &stmt.kind,
+                    MirStatementKind::Assign {
+                        value: MirValue {
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Shr,
+                                lhs: MirOperand::Constant(MirConstant::Int(v)),
+                                ..
+                            },
+                            ..
+                        },
+                        ..
+                    } if *v == bound
+                )
+            })
+        })
+    };
+    assert!(
+        has_shr_bound(i64::MAX),
+        "saturating<u8> shift must bound against the 64-bit carrier"
+    );
+    assert!(
+        !has_shr_bound(255),
+        "saturating<u8> shift must not enforce a per-op 8-bit cell bound"
     );
 }

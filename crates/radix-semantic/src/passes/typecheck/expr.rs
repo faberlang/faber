@@ -1478,7 +1478,7 @@ impl TypeChecker<'_> {
                 body,
                 default,
                 err_ty,
-            } => self.check_call_default(body, default, err_ty, expected, expr.span),
+            } => self.check_call_default(body, default, err_ty, expected, store, expr.span),
             HirExpressionKind::Clausura(params, ret, err, body) => {
                 self.check_closure(expr.id, params, ret.as_mut(), err.as_mut(), body, expected)
             }

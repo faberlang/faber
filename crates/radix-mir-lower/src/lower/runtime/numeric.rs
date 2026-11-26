@@ -25,7 +25,8 @@ impl IntFamily {
             Type::Primitive(Primitive::Numerus) | Type::RangedInt { .. } | Type::WitnessRangedInt { .. } => {
                 Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX })
             }
-            // Exact narrow integers compute in the 64-bit exact carrier; the store checks the slot.
+            // Exact narrow integers and saturating words compute in the 64-bit
+            // exact carrier; the store checks or saturates the destination slot.
             Type::SizedNumeric(
                 Primitive::Numerus,
                 NumericWidth::I8
@@ -34,32 +35,25 @@ impl IntFamily {
                 | NumericWidth::I64
                 | NumericWidth::U8
                 | NumericWidth::U16
-                | NumericWidth::U32,
+                | NumericWidth::U32
+                | NumericWidth::SignedBits(_)
+                | NumericWidth::UnsignedBits(_),
+            )
+            | Type::SaturatingWord(
+                NumericWidth::I8
+                | NumericWidth::I16
+                | NumericWidth::I32
+                | NumericWidth::I64
+                | NumericWidth::U8
+                | NumericWidth::U16
+                | NumericWidth::U32
+                | NumericWidth::SignedBits(_)
+                | NumericWidth::UnsignedBits(_),
             ) => Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX }),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => {
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) | Type::SaturatingWord(NumericWidth::U64) => {
                 Some(Self::Unsigned { bits: 64, max: u64::MAX })
             }
-            Type::SizedNumeric(Primitive::Numerus, _) => None,
-            Type::SaturatingWord(width) => Some(match width {
-                NumericWidth::I8 => Self::Signed { bits: 8, min: i64::from(i8::MIN), max: i64::from(i8::MAX) },
-                NumericWidth::I16 => Self::Signed { bits: 16, min: i64::from(i16::MIN), max: i64::from(i16::MAX) },
-                NumericWidth::I32 => Self::Signed { bits: 32, min: i64::from(i32::MIN), max: i64::from(i32::MAX) },
-                NumericWidth::I64 => Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX },
-                NumericWidth::SignedBits(bits) if (2..=63).contains(bits) => {
-                    let half = 1i64 << (*bits - 1);
-                    Self::Signed { bits: *bits, min: -half, max: half - 1 }
-                }
-                NumericWidth::U8 => Self::Unsigned { bits: 8, max: u64::from(u8::MAX) },
-                NumericWidth::U16 => Self::Unsigned { bits: 16, max: u64::from(u16::MAX) },
-                NumericWidth::U32 => Self::Unsigned { bits: 32, max: u64::from(u32::MAX) },
-                NumericWidth::U64 => Self::Unsigned { bits: 64, max: u64::MAX },
-                NumericWidth::UnsignedBits(bits) if (1..=63).contains(bits) => {
-                    Self::Unsigned { bits: *bits, max: (1u64 << *bits) - 1 }
-                }
-                NumericWidth::SignedBits(_) | NumericWidth::UnsignedBits(_) => return None,
-                NumericWidth::D64 | NumericWidth::Inf => return None,
-                NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64 => return None,
-            }),
+            Type::SizedNumeric(Primitive::Numerus, _) | Type::SaturatingWord(_) => None,
             _ => None,
         }
     }
@@ -75,16 +69,6 @@ impl IntFamily {
                 }
             }
         }
-    }
-}
-
-fn modular_min_signed(width: NumericWidth) -> Option<i64> {
-    match width {
-        NumericWidth::I8 => Some(i64::from(i8::MIN)),
-        NumericWidth::I16 => Some(i64::from(i16::MIN)),
-        NumericWidth::I32 => Some(i64::from(i32::MIN)),
-        NumericWidth::I64 => Some(i64::MIN),
-        _ => None,
     }
 }
 
@@ -185,7 +169,7 @@ impl FunctionBuilder<'_> {
         let op_ty = if in_place {
             match self.normalized_type(payload_ty) {
                 Type::ModularWord(_)
-                | Type::SaturatingWord(_)
+                | Type::SaturatingWord(NumericWidth::U64)
                 | Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => place_ty,
                 _ => MirType::semantic(self.types.primitive(Primitive::Numerus)),
             }
@@ -229,6 +213,8 @@ impl FunctionBuilder<'_> {
         match self.normalized_type(receiver_ty) {
             Type::Primitive(Primitive::Numerus)
             | Type::SizedNumeric(Primitive::Numerus, _)
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. } => {
                 if self.device_role.is_some() {
@@ -930,14 +916,10 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(after_zero);
-        let signed_min = match &normalized {
-            Type::ModularWord(width) => modular_min_signed(*width).map(|min| (min, true)),
-            _ => match IntFamily::from_type(&normalized) {
-                Some(IntFamily::Signed { min, .. }) => Some((min, false)),
-                _ => None,
-            },
-        };
-        if let Some((min, is_modular)) = signed_min {
+        // Only plain/saturating signed division can overflow the 64-bit carrier
+        // on `i64::MIN / -1`. Remainder (`INT_MIN % -1 == 0`) never overflows,
+        // and modular-word division reduces on its ring at the store (ruling 51 A2).
+        if !is_mod && let Some(IntFamily::Signed { min, .. }) = IntFamily::from_type(&normalized) {
             let is_min = self.binary_temp(
                 MirBinOp::Eq,
                 lhs.clone(),
@@ -960,24 +942,12 @@ impl FunctionBuilder<'_> {
                 span,
             );
             self.switch_to(min_neg_one_block);
-            if is_mod && !is_modular {
-                let zero = self.assign_temp(
-                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
-                    return_ty,
-                    span,
-                );
-                self.terminate_current(MirTerminatorKind::Return(Some(zero)), span);
-            } else {
-                let sym = if is_modular {
-                    self.context.diagnostic_modulus_division_failed
-                } else {
-                    self.context.diagnostic_numerus_overflow
-                };
-                self.terminate_current(
-                    MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(sym))),
-                    span,
-                );
-            }
+            self.terminate_current(
+                MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
+                    self.context.diagnostic_numerus_overflow,
+                ))),
+                span,
+            );
             self.switch_to(do_op);
         }
         let result = self.binary_temp(mir_op, lhs, rhs, return_ty, span);
@@ -1031,7 +1001,10 @@ impl FunctionBuilder<'_> {
             return;
         };
 
-        // `0 << count` is `0` for any nonnegative count.
+        let do_op = self.fresh_block(span);
+        let check_limit = self.fresh_block(span);
+        // `0 << count` is `0` for any nonnegative count; bypass the overflow
+        // guard and let `MirBinOp::Shl` produce the typed zero directly.
         let lhs_zero = self.binary_temp(
             MirBinOp::Eq,
             lhs.clone(),
@@ -1039,19 +1012,10 @@ impl FunctionBuilder<'_> {
             bool_ty,
             span,
         );
-        let ret_zero = self.fresh_block(span);
-        let check_limit = self.fresh_block(span);
         self.terminate_current(
-            MirTerminatorKind::Branch { condition: lhs_zero, then_block: ret_zero, else_block: check_limit },
+            MirTerminatorKind::Branch { condition: lhs_zero, then_block: do_op, else_block: check_limit },
             span,
         );
-        self.switch_to(ret_zero);
-        let zero = self.assign_temp(
-            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
-            return_ty,
-            span,
-        );
-        self.terminate_current(MirTerminatorKind::Return(Some(zero)), span);
 
         self.switch_to(check_limit);
         let limit = match family {
@@ -1075,7 +1039,6 @@ impl FunctionBuilder<'_> {
         self.switch_to(check_range);
         let hi = self.binary_temp(MirBinOp::Shr, family.max_constant(), rhs.clone(), return_ty, span);
         let above_hi = self.binary_temp(MirBinOp::Gt, lhs.clone(), hi, bool_ty, span);
-        let do_op = self.fresh_block(span);
         if let IntFamily::Signed { min, .. } = family {
             let lo = self.binary_temp(
                 MirBinOp::Shr,

@@ -1561,6 +1561,18 @@ fn resolve_return_type(
                     return checker.bare_float_type(width);
                 }
             }
+            // A saturating integer cell reads as an exact integer: method math
+            // computes in the 64-bit exact carrier and the store applies
+            // saturation, matching binary arithmetic on the cell.
+            if let Type::SaturatingWord(width) = *checker.types.get(receiver_ty) {
+                return if width == radix_types::NumericWidth::U64 {
+                    checker
+                        .types
+                        .sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U64)
+                } else {
+                    checker.number_type()
+                };
+            }
             receiver_ty
         }
         IntrinsicReturnKind::OptionReceiver => {

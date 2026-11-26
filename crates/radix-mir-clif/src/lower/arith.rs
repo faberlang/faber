@@ -652,13 +652,15 @@ impl FunctionLower<'_, '_> {
                     MirBinOp::Sub => self.builder.ins().isub(a, b),
                     MirBinOp::Mul => self.builder.ins().imul(a, b),
                     // Divide reduced representatives first; only then reduce the result (`-128 /
-                    // -1` wraps). Modular arithmetic reports the language-level word operation,
-                    // rather than leaking the underlying signed numerus carrier's trap wording.
-                    MirBinOp::Div | MirBinOp::Mod => self.floor_div_with_message(
+                    // -1` and `i64::MIN / -1` wrap). Modular arithmetic reports the language-level
+                    // word operation, rather than leaking the underlying signed numerus carrier's
+                    // trap wording.
+                    MirBinOp::Div | MirBinOp::Mod => self.floor_div_inner(
                         a,
                         b,
-                        *op == MirBinOp::Mod,
+                        op.without_word_route() == MirBinOp::Mod,
                         trap_text::MODULUS_DIVISION_FAILED,
+                        true,
                     )?,
                     MirBinOp::BitAnd => self.builder.ins().band(a, b),
                     MirBinOp::BitOr => self.builder.ins().bor(a, b),
@@ -1645,6 +1647,17 @@ impl FunctionLower<'_, '_> {
         remainder: bool,
         zero_message: &'static str,
     ) -> Lowered<Value> {
+        self.floor_div_inner(a, b, remainder, zero_message, false)
+    }
+
+    fn floor_div_inner(
+        &mut self,
+        a: Value,
+        b: Value,
+        remainder: bool,
+        zero_message: &'static str,
+        wrapping: bool,
+    ) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
         self.trap_if(is_zero, zero_message)?;
@@ -1664,17 +1677,19 @@ impl FunctionLower<'_, '_> {
             let corrected = self.builder.ins().iadd(rest, safe);
             self.builder.ins().select(adjust, corrected, rest)
         };
-        let negated = {
+        if remainder {
+            // `INT_MIN % -1` is mathematically `0` and never overflows.
+            return Ok(self.builder.ins().select(is_minus_one, zero, floored_rest));
+        }
+        let negated = if wrapping {
+            self.builder.ins().ineg(a)
+        } else {
             let (negated, flag) = self.builder.ins().ssub_overflow(zero, a);
             let guarded = self.builder.ins().band(flag, is_minus_one);
             self.trap_if(guarded, trap_text::NUMERUS_OVERFLOW)?;
             negated
         };
-        Ok(if remainder {
-            self.builder.ins().select(is_minus_one, zero, floored_rest)
-        } else {
-            self.builder.ins().select(is_minus_one, negated, floored)
-        })
+        Ok(self.builder.ins().select(is_minus_one, negated, floored))
     }
 }
 

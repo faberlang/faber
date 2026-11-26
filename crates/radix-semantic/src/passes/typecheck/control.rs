@@ -293,19 +293,30 @@ impl TypeChecker<'_> {
     /// The default is checked at a conversion-default store site against the
     /// resolved success type. Store diagnostics and `call_default_type_mismatch`
     /// do not replace the returned body type or roll back the error slot.
-    pub fn check_call_default(
+    pub(super) fn check_call_default(
         &mut self,
         body: &mut HirBlock,
         default: &mut HirExpression,
         err_slot: &mut Option<TypeId>,
         expected: Option<TypeId>,
+        store: Option<StoreSite>,
         span: radix_lexer::Span,
     ) -> TypeId {
         let err_ty = self.fresh_infer();
         let prev_error = self.current_error.replace(ErrorSink::Local(err_ty));
         let failable_before = self.failable_calls_checked;
         let proven_before = self.proven_failable_calls;
+        // Propagate an enclosing store site into a single-expression `expr ⊥ default`
+        // body so exact/policy computations (e.g. `saturating<u8>.sinistrata(2) ⊥ 0`)
+        // coerce into the destination slot at the store boundary rather than failing
+        // rigid unification against the slot type.
+        if body.statements.is_empty()
+            && let (Some(_), Some(site)) = (expected, store)
+        {
+            self.pending_store = Some(site);
+        }
         let body_ty = self.check_block(body, expected);
+        self.pending_store = None;
         let failable_delta = self.failable_calls_checked - failable_before;
         let proven_delta = self.proven_failable_calls - proven_before;
         // Nested defaults already consumed their own proven calls; keep them from

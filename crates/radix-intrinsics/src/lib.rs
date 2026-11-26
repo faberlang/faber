@@ -251,7 +251,8 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         Type::Primitive(Primitive::Match) => &[IntrinsicReceiver::Match],
         Type::Primitive(Primitive::Numerus)
         | Type::SizedNumeric(Primitive::Numerus, _)
-        | Type::ModularWord(_) => &[IntrinsicReceiver::Numeric],
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_) => &[IntrinsicReceiver::Numeric],
         Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
             &[IntrinsicReceiver::Fractus, IntrinsicReceiver::Numeric]
         }
@@ -381,6 +382,7 @@ fn is_modular_word_method(method: &str) -> bool {
             | "multiplicata"
             | "divisa"
             | "modulata"
+            | "potentia"
             | "negativa"
             | "adde"
             | "subtrahe"
