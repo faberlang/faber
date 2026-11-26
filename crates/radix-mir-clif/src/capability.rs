@@ -705,6 +705,7 @@ impl<'a> ClifCapability<'a> {
             )
             | Type::SizedNumeric(Primitive::Numerus, _)
             | Type::Bits(_)
+            | Type::Words { .. }
             | Type::SizedInstans(_)
             | Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. }
@@ -1079,7 +1080,8 @@ impl<'a> ClifCapability<'a> {
             | MirAggregateKind::SharedCell
             | MirAggregateKind::Interval { .. }
             | MirAggregateKind::Vector
-            | MirAggregateKind::Matrix => None,
+            | MirAggregateKind::Matrix
+            | MirAggregateKind::Words => None,
             // A dense tensor construct carries no elements (the interpreter admits
             // only the empty form); the bridge serves it. Sparse empties use
             // the same carrier, filled with zero at their declared shape.
@@ -1438,7 +1440,13 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json)
                     )
         );
+        let words = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if crate::lower::convert::words_conversion_supported(self.types, conversion)
+        );
         open_data
+            || words
             || struct_to_valor
             || tensor_to_valor
             || open_identity
@@ -1821,7 +1829,10 @@ impl MirVisitor for ClifCapability<'_> {
             );
         if bit_op
             && !integer_result
-            && !matches!(self.types.get(value.ty.semantic_id()), Type::Bits(_))
+            && !matches!(
+                self.types.get(value.ty.semantic_id()),
+                Type::Bits(_) | Type::Words { .. }
+            )
         {
             self.record(gap_not_yet!("bit_operation", "bit operation"));
         }

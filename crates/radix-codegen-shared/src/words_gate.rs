@@ -12,11 +12,8 @@ use radix_types::{IndexExpr, TypeTable};
 const ISSUE: &str = "words_type_unsupported_on_target";
 
 /// Target identities exempt from the authored-words rejection.
-///
-/// Part 1 admits only `Target::HirFaber`; MIR/CLIF/Rust/C/etc. lowering lands
-/// in Part 2.
 fn target_admits_words(target: Target) -> bool {
-    matches!(target, Target::HirFaber)
+    matches!(target, Target::HirFaber | Target::HirRust | Target::MirClif)
 }
 
 /// Reject an authored `wN` / `verba<magnitudo N>` type on a target outside the

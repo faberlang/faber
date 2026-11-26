@@ -885,7 +885,8 @@ impl MirAggregateKind {
             | Self::SparseTensor
             | Self::Interval { .. }
             | Self::Vector
-            | Self::Matrix => None,
+            | Self::Matrix
+            | Self::Words => None,
         }
     }
 }
@@ -2361,6 +2362,8 @@ pub enum MirAggregateKind {
     Struct(DefId),
     /// Variant-constructor definition, not the parent enum; payload schema comes from the context.
     EnumVariant(DefId),
+    /// Multi-word bit container zero-initialization (`w1`–`w32` / `words<size N>`).
+    Words,
 }
 
 /// Field payload shape for aggregate construction.

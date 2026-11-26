@@ -163,6 +163,12 @@ impl FunctionBuilder<'_> {
                 mir_ty,
                 span,
             )),
+            Type::Words { .. } => Some(self.construct_temp(
+                MirAggregateKind::Words,
+                MirAggregateFields::Ordered(Vec::new()),
+                mir_ty,
+                span,
+            )),
             Type::Struct(def_id) => self.type_zero_struct_operand(*def_id, mir_ty, span),
             Type::Enum(def_id) => self.type_zero_enum_operand(*def_id, mir_ty, span),
             _ => {

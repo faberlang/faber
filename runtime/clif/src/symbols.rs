@@ -7,7 +7,7 @@
 //! with both (`radix-mir-clif/tests/abi_symbols.rs`).
 
 use crate as root;
-use crate::{dec, format_rt, inf, ins, producer, regex_rt, sermo, tensor};
+use crate::{dec, format_rt, inf, ins, producer, regex_rt, sermo, tensor, words};
 
 macro_rules! sym {
     ($module:ident, $name:ident) => {
@@ -96,6 +96,24 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_list_to_set),
         sym!(root, __faber_clif_v1_list_window),
         sym!(root, __faber_clif_v1_list_with_capacity),
+        sym!(words, __faber_clif_v1_words_zero),
+        sym!(words, __faber_clif_v1_words_eq),
+        sym!(words, __faber_clif_v1_words_bitop),
+        sym!(words, __faber_clif_v1_words_get),
+        sym!(words, __faber_clif_v1_words_from_u32),
+        sym!(words, __faber_clif_v1_words_to_u32),
+        sym!(words, __faber_clif_v1_words_from_u64),
+        sym!(words, __faber_clif_v1_words_to_u64),
+        sym!(words, __faber_clif_v1_words_to_b32_list),
+        sym!(words, __faber_clif_v1_words_from_b32_list),
+        sym!(words, __faber_clif_v1_words_to_b8_list),
+        sym!(words, __faber_clif_v1_words_from_b8_list),
+        sym!(words, __faber_clif_v1_list_words_to_b32_list),
+        sym!(words, __faber_clif_v1_b32_list_to_list_words),
+        sym!(words, __faber_clif_v1_list_words_to_b8_list),
+        sym!(words, __faber_clif_v1_b8_list_to_list_words),
+        sym!(words, __faber_clif_v1_words_from_hex),
+        sym!(words, __faber_clif_v1_words_to_hex),
         sym!(root, __faber_clif_v1_main),
         sym!(root, __faber_clif_v1_map_eq),
         sym!(root, __faber_clif_v1_map_get),

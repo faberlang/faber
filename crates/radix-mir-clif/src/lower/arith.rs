@@ -859,6 +859,13 @@ impl FunctionLower<'_, '_> {
                 let mask = self.builder.ins().iconst(types::I64, mask);
                 Ok((self.builder.ins().bxor(value, mask), Rep::Bits(width)))
             }
+            (MirUnOp::BitNot, Rep::Words) => {
+                let op = self.builder.ins().iconst(types::I32, 3);
+                let result = self
+                    .call_runtime(&abi::WORDS_BITOP, &[op, value, value])?
+                    .ok_or_else(|| Decline::new("words bitnot result"))?;
+                Ok((result, Rep::Words))
+            }
             _ => Err(crate::lower::decline_not_yet!(
                 "unary_operation_on",
                 format!("unary operation {op:?} on {rep:?}")
@@ -1110,6 +1117,7 @@ impl FunctionLower<'_, '_> {
             Rep::Float => self.float_binary(op, a, b, narrow),
             Rep::Bool => self.bool_binary(op, a, b),
             Rep::Text => self.text_binary(op, a, b),
+            Rep::Words => self.words_binary(op, a, b),
             Rep::Char
             | Rep::Regex
             | Rep::Match
@@ -1456,6 +1464,46 @@ impl FunctionLower<'_, '_> {
         })
     }
 
+    /// Multi-word equality and word-wise bitwise operations.
+    pub(super) fn words_binary(
+        &mut self,
+        op: MirBinOp,
+        a: Value,
+        b: Value,
+    ) -> Lowered<(Value, Rep)> {
+        match op {
+            MirBinOp::Eq | MirBinOp::NotEq => {
+                let eq = self
+                    .call_runtime(&abi::WORDS_EQ, &[a, b])?
+                    .ok_or_else(|| Decline::new("words equality result"))?;
+                if op == MirBinOp::NotEq {
+                    let one = self.builder.ins().iconst(types::I8, 1);
+                    Ok((self.builder.ins().bxor(eq, one), Rep::Bool))
+                } else {
+                    Ok((eq, Rep::Bool))
+                }
+            }
+            MirBinOp::BitAnd | MirBinOp::BitOr | MirBinOp::BitXor => {
+                let code = if op == MirBinOp::BitAnd {
+                    0
+                } else if op == MirBinOp::BitOr {
+                    1
+                } else {
+                    2
+                };
+                let op_val = self.builder.ins().iconst(types::I32, code);
+                let result = self
+                    .call_runtime(&abi::WORDS_BITOP, &[op_val, a, b])?
+                    .ok_or_else(|| Decline::new("words bitop result"))?;
+                Ok((result, Rep::Words))
+            }
+            _ => Err(crate::lower::decline_not_yet!(
+                "words_operation",
+                "words operation"
+            )),
+        }
+    }
+
     /// Use runtime concatenation/equality/ordering; refuse operations without a text ABI.
     pub(super) fn text_binary(
         &mut self,
@@ -1537,10 +1585,12 @@ impl FunctionLower<'_, '_> {
             .ins()
             .iconst(types::I64, i64::try_from(message.len()).unwrap_or(0));
         let reference = self.runtime_ref(&abi::TRAP)?;
-        self.builder.ins().call(
-            reference,
-            &[self.arena.expect("arena entry parameter"), pointer, length],
-        );
+        let arena = self
+            .arena
+            .ok_or_else(|| Decline::new("arena entry parameter"))?;
+        self.builder
+            .ins()
+            .call(reference, &[arena, pointer, length]);
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         self.builder.switch_to_block(next);
         Ok(())

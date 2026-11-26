@@ -4502,6 +4502,11 @@ impl Validator<'_, '_> {
         self.is_numeric_integral_type(ty) || matches!(self.type_kind(ty), Type::Bits(_))
     }
 
+    /// Recognize multi-word `wN` / `words<size N>` types.
+    pub(crate) fn is_words_type(&self, ty: MirType) -> bool {
+        matches!(self.type_kind(ty), Type::Words { .. })
+    }
+
     /// Recognize plain/sized `float` and policy-float scalars, irrespective of layout.
     ///
     /// Tensor operands are handled separately by `is_float_operand_type`; integers are not coerced.

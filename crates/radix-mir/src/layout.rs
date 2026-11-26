@@ -148,6 +148,8 @@ pub enum MirAggregateFamily {
     BoundedAscii,
     /// A bounded `text<N>` text string.
     BoundedTextus,
+    /// A multi-word bit container (`w1`–`w32` / `words<size N>`).
+    Words,
 }
 
 /// How an aggregate's storage is carried.
@@ -960,10 +962,7 @@ fn layout_kind_for_type(
         Type::BoundedAscii { capacity } => {
             bounded_text_layout_kind(MirAggregateFamily::BoundedAscii, types, *capacity)
         }
-        Type::Words { .. } => LayoutResolution::MissingFact(
-            "words type layout is not yet lowered".to_owned(),
-            vec![("reason", "words_layout_not_yet_lowered".to_owned())],
-        ),
+        Type::Words { count } => words_layout_kind(types, *count),
         Type::Pages { .. } => LayoutResolution::MissingFact(
             "pages type layout is not yet lowered".to_owned(),
             vec![("reason", "pages_layout_not_yet_lowered".to_owned())],
@@ -1099,6 +1098,26 @@ fn bounded_text_layout_kind(
         family,
         carrier: MirAggregateCarrier::PhysicalValue,
         element: Some(MirScalarLayout::U8),
+        capacity: Some(length),
+    }))
+}
+
+/// `wN` / `words<size N>` — `N` contiguous 32-bit words (`1 <= N <= 32`, `4 * N` bytes,
+/// 4-byte aligned). Non-literal capacities stay opaque until monomorphization.
+fn words_layout_kind(types: &TypeTable, count: radix_types::IndexId) -> LayoutResolution {
+    let Some(length) = literal_capacity(types, count) else {
+        return LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle);
+    };
+    if !(1..=32).contains(&length) {
+        return LayoutResolution::MissingFact(
+            format!("words word count {length} is outside 1..=32"),
+            vec![("reason", "words_count_out_of_range".to_owned())],
+        );
+    }
+    LayoutResolution::Resolved(MirLayoutKind::Aggregate(MirAggregateLayout {
+        family: MirAggregateFamily::Words,
+        carrier: MirAggregateCarrier::PhysicalValue,
+        element: Some(MirScalarLayout::U32),
         capacity: Some(length),
     }))
 }

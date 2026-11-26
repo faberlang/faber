@@ -51,7 +51,7 @@ pub(crate) use wide::{PatternFacts, bit_pattern_admitted};
 mod arith;
 mod closure;
 mod collections;
-mod convert;
+pub(crate) mod convert;
 mod decimal_methods;
 mod device;
 mod display;
@@ -205,6 +205,8 @@ pub(crate) enum Rep {
     Bool,
     /// Zero-extended raw pattern in `i64`.
     Bits(BitsWidth),
+    /// Arena-allocated multi-word (`w1`–`w32`) handle.
+    Words,
     /// Tagged list; whole-vector and whole-matrix stores copy this carrier.
     List,
     /// Record/environment handle.
@@ -256,6 +258,7 @@ impl Rep {
             | Self::Inf
             | Self::Ins
             | Self::Bits(_)
+            | Self::Words
             | Self::List
             | Self::Record
             | Self::Opt
@@ -300,6 +303,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedTextus { .. }
         | Type::BoundedAscii { .. } => Ok(Rep::Text),
         Type::Bits(width) => Ok(Rep::Bits(*width)),
+        Type::Words { .. } => Ok(Rep::Words),
         Type::Struct(_) | Type::Enum(_) | Type::Interface(_) => Ok(Rep::Record),
         Type::Applied(base, _)
             if matches!(resolve(table, *base), Type::Struct(_) | Type::Enum(_)) =>
@@ -1320,8 +1324,26 @@ impl FunctionLower<'_, '_> {
                 MirAggregateKind::SparseTensor => {
                     self.construct_sparse_tensor(destination, aggregate)
                 }
+                MirAggregateKind::Words => self.construct_words(destination, aggregate),
             },
         }
+    }
+
+    fn construct_words(&mut self, destination: &MirPlace, aggregate: &MirAggregate) -> Lowered<()> {
+        let Type::Words { count } = resolve(self.state.input.types, aggregate.ty.semantic_id())
+        else {
+            return Err(Decline::new("words aggregate type"));
+        };
+        let radix_types::IndexExpr::Literal(n) = self.state.input.types.get_index(*count) else {
+            return Err(Decline::new("words aggregate non-literal count"));
+        };
+        let count_val = self.builder.ins().iconst(types::I64, *n as i64);
+        let value = self
+            .call_runtime(&abi::WORDS_ZERO, &[count_val])?
+            .ok_or_else(|| Decline::new("words zero result"))?;
+        let (variable, _) = self.place_slot(destination)?;
+        self.builder.def_var(variable, value);
+        Ok(())
     }
 
     /// Select computation and round typed floats; unit has no value, tensor extents decline.

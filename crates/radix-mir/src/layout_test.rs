@@ -714,6 +714,27 @@ fn bounded_ascii_and_text_resolve_physical_byte_aggregates_with_length_member() 
     );
 }
 
+#[test]
+fn words_resolves_contiguous_u32_physical_aggregate() {
+    let mut types = TypeTable::new();
+    let count = types.intern_index(IndexExpr::Literal(4));
+    let w4_ty = types.intern(Type::Words { count });
+
+    let table = MirLayoutTable::from_types(&types);
+    let w4_layout = table
+        .layout_for_type(MirType::semantic(w4_ty))
+        .expect("w4 layout fact");
+    assert_eq!(
+        w4_layout.kind,
+        MirLayoutKind::Aggregate(MirAggregateLayout {
+            family: MirAggregateFamily::Words,
+            carrier: MirAggregateCarrier::PhysicalValue,
+            element: Some(MirScalarLayout::U32),
+            capacity: Some(4),
+        })
+    );
+}
+
 // MLC-4: `Sparsa<T, Figura>` — a scalar element with a resolvable figura
 // rank resolves to a `DeviceView` row carrying the sparse storage marker
 // (`MirTensorStorageLayout::Sparse`); non-scalar elements and unresolvable

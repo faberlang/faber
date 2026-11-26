@@ -11,19 +11,19 @@ fn empty_table_passes_every_target() {
 }
 
 #[test]
-fn authored_words_admitted_on_faber_and_rejected_elsewhere() {
+fn authored_words_admitted_on_faber_rust_and_clif_and_rejected_elsewhere() {
     let mut types = TypeTable::new();
     let count = types.intern_index(IndexExpr::Literal(4));
     let _w4 = types.words(count);
 
     assert!(reject_words_type(&types, Target::HirFaber).is_ok());
+    assert!(reject_words_type(&types, Target::HirRust).is_ok());
+    assert!(reject_words_type(&types, Target::MirClif).is_ok());
 
     for target in [
-        Target::HirRust,
         Target::HirC,
         Target::HirGo,
         Target::HirTypeScript,
-        Target::MirClif,
         Target::MirStepper,
         Target::HirFhir,
     ] {

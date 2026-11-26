@@ -123,6 +123,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Inf
             | Rep::Ins
             | Rep::Bits(_)
+            | Rep::Words
             | Rep::List
             | Rep::Record
             | Rep::Opt
@@ -695,6 +696,7 @@ impl FunctionLower<'_, '_> {
             Rep::Inf => abi::TAG_INF,
             Rep::Ins => abi::TAG_INS,
             Rep::Bits(width) => abi::TAG_BITS + i64::from(width.bits().trailing_zeros() - 3),
+            Rep::Words => abi::TAG_WORDS,
             Rep::List | Rep::Func | Rep::Tuple => abi::TAG_LIST,
             Rep::Record => abi::TAG_STRUCT,
             Rep::Opt => abi::TAG_OPT,

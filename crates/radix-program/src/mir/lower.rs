@@ -3093,7 +3093,8 @@ pub(super) fn shift_aggregate_ids(aggregate: &mut MirAggregate, offset: u32) {
         | MirAggregateKind::Interval { .. }
         | MirAggregateKind::Vector
         | MirAggregateKind::Matrix
-        | MirAggregateKind::SharedCell => {}
+        | MirAggregateKind::SharedCell
+        | MirAggregateKind::Words => {}
     }
     match &mut aggregate.fields {
         MirAggregateFields::Ordered(items) => {

@@ -123,6 +123,8 @@ pub const TEXT_FROM_BITS: RuntimeSymbol = RuntimeSymbol {
 pub const TAG_INT: i64 = 0;
 /// Tagged-cell discriminator for an unsigned 64-bit integer payload carried as its raw pattern.
 pub const TAG_U64: i64 = 24;
+/// Tagged-cell discriminator for a multi-word (`w1`–`w32`) handle.
+pub const TAG_WORDS: i64 = 25;
 /// Tagged-cell discriminator for IEEE binary64 payload bits, not a numeric integer cast.
 pub const TAG_FLOAT: i64 = 1;
 /// A float cell of declared `f32` width: the payload is still the `f64`
@@ -995,6 +997,114 @@ pub const PARSE_F64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_parse_f64",
     params: &[Ptr],
     ret: Some(F64),
+};
+/// Zero-initialized `wN`: (count) -> words handle.
+pub const WORDS_ZERO: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_zero",
+    params: &[I64],
+    ret: Some(Ptr),
+};
+/// Whole-value equality for `wN`: (left, right) -> bool.
+pub const WORDS_EQ: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_eq",
+    params: &[Ptr, Ptr],
+    ret: Some(I8),
+};
+/// Word-wise bitwise op (`0=and, 1=or, 2=xor, 3=not`): (op, left, right) -> words handle.
+pub const WORDS_BITOP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_bitop",
+    params: &[I32, Ptr, Ptr],
+    ret: Some(Ptr),
+};
+/// Word-lane index (traps on out of bounds): (words, index) -> zero-extended b32.
+pub const WORDS_GET: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_get",
+    params: &[Ptr, I64],
+    ret: Some(I64),
+};
+/// Construct `w1` from low 32 bits: (bits) -> words handle.
+pub const WORDS_FROM_U32: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_from_u32",
+    params: &[I64],
+    ret: Some(Ptr),
+};
+/// Extract low 32 bits from `w1`: (words) -> zero-extended u32.
+pub const WORDS_TO_U32: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_to_u32",
+    params: &[Ptr],
+    ret: Some(I64),
+};
+/// Construct `w2` from 64 bits with endian flag: (bits, big_endian) -> words handle.
+pub const WORDS_FROM_U64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_from_u64",
+    params: &[I64, I8],
+    ret: Some(Ptr),
+};
+/// Extract 64 bits from `w2` with endian flag: (words, big_endian) -> i64 bits.
+pub const WORDS_TO_U64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_to_u64",
+    params: &[Ptr, I8],
+    ret: Some(I64),
+};
+/// Convert `wN` to `list<b32>`: (words) -> list handle.
+pub const WORDS_TO_B32_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_to_b32_list",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Convert `list<b32>` to `wN` (sets [`PARSE_STATUS`] on length mismatch): (list, count) -> words handle.
+pub const WORDS_FROM_B32_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_from_b32_list",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Convert `wN` to `list<b8>`: (words, big_endian) -> list handle.
+pub const WORDS_TO_B8_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_to_b8_list",
+    params: &[Ptr, I8],
+    ret: Some(Ptr),
+};
+/// Convert `list<b8>` to `wN` (sets [`PARSE_STATUS`] on length mismatch): (list, count, big_endian) -> words handle.
+pub const WORDS_FROM_B8_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_from_b8_list",
+    params: &[Ptr, I64, I8],
+    ret: Some(Ptr),
+};
+/// Flatten `list<wN>` to `list<b32>`: (list, count) -> list handle.
+pub const LIST_WORDS_TO_B32_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_words_to_b32_list",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Group `list<b32>` to `list<wN>` (sets [`PARSE_STATUS`] on length mismatch): (list, count) -> list handle.
+pub const B32_LIST_TO_LIST_WORDS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_b32_list_to_list_words",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Flatten `list<wN>` to `list<b8>`: (list, count, big_endian) -> list handle.
+pub const LIST_WORDS_TO_B8_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_words_to_b8_list",
+    params: &[Ptr, I64, I8],
+    ret: Some(Ptr),
+};
+/// Group `list<b8>` to `list<wN>` (sets [`PARSE_STATUS`] on length mismatch): (list, count, big_endian) -> list handle.
+pub const B8_LIST_TO_LIST_WORDS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_b8_list_to_list_words",
+    params: &[Ptr, I64, I8],
+    ret: Some(Ptr),
+};
+/// Parse `8 * N` hex digits into `wN` (sets [`PARSE_STATUS`] on error): (text, count) -> words handle.
+pub const WORDS_FROM_HEX: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_from_hex",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Format `wN` as `8 * N` lowercase hex digits: (words) -> text handle.
+pub const WORDS_TO_HEX: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_words_to_hex",
+    params: &[Ptr],
+    ret: Some(Ptr),
 };
 /// Status of the latest status-setting parse or numeric conversion; zero means success.
 /// Besides [`PARSE_INT`] and [`PARSE_F64`], decimal and unbounded-integer conversions use this
@@ -3055,6 +3165,24 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PARSE_U64,
     PARSE_F64,
     PARSE_STATUS,
+    WORDS_ZERO,
+    WORDS_EQ,
+    WORDS_BITOP,
+    WORDS_GET,
+    WORDS_FROM_U32,
+    WORDS_TO_U32,
+    WORDS_FROM_U64,
+    WORDS_TO_U64,
+    WORDS_TO_B32_LIST,
+    WORDS_FROM_B32_LIST,
+    WORDS_TO_B8_LIST,
+    WORDS_FROM_B8_LIST,
+    LIST_WORDS_TO_B32_LIST,
+    B32_LIST_TO_LIST_WORDS,
+    LIST_WORDS_TO_B8_LIST,
+    B8_LIST_TO_LIST_WORDS,
+    WORDS_FROM_HEX,
+    WORDS_TO_HEX,
     CONVERT_MESSAGE,
     LIST_COMPARE,
     SET_ALGEBRA,

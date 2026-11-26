@@ -114,6 +114,17 @@ impl Validator<'_, '_> {
                     self.error(span, "sparse tensor aggregate type is not sparsa");
                 }
             }
+            (MirAggregateKind::Words, MirAggregateFields::Ordered(items)) => {
+                if !items.is_empty() {
+                    self.error(
+                        span,
+                        "words aggregate construction supports only zero-init in MIR",
+                    );
+                }
+                if !matches!(self.type_kind(aggregate.ty), Type::Words { .. }) {
+                    self.error(span, "words aggregate type is not words");
+                }
+            }
             (MirAggregateKind::Interval { .. }, MirAggregateFields::Ordered(items)) => {
                 let Type::Intervallum(element, _) = self.type_kind(aggregate.ty) else {
                     self.error(span, "interval aggregate type is not intervallum");

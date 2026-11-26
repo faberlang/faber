@@ -5186,6 +5186,443 @@ impl FunctionLower<'_, '_> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WordsScalar32 {
+    I32,
+    U32,
+    B32,
+    F32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WordsScalar64 {
+    I64,
+    U64,
+    B64,
+    F64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WordsPlan {
+    Identity,
+    Scalar32ToW1(WordsScalar32),
+    W1ToScalar32(WordsScalar32),
+    Scalar64ToW2(WordsScalar64),
+    W2ToScalar64(WordsScalar64),
+    WordsToB32List,
+    B32ListToWords(u64),
+    WordsToB8List,
+    B8ListToWords(u64),
+    ListWordsToB32List(u64),
+    B32ListToListWords(u64),
+    ListWordsToB8List(u64),
+    B8ListToListWords(u64),
+    TextToWordsHex(u64),
+    WordsToAsciiHex,
+}
+
+fn words_literal_count(table: &TypeTable, ty: TypeId) -> Option<u64> {
+    let (_, peeled) = table.peel_access_marker(ty);
+    match resolve(table, peeled) {
+        Type::Words { count } => match table.get_index(*count) {
+            radix_types::IndexExpr::Literal(n) if (1..=32).contains(n) => Some(*n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn list_words_literal_count(table: &TypeTable, ty: TypeId) -> Option<u64> {
+    let (_, peeled) = table.peel_access_marker(ty);
+    match resolve(table, peeled) {
+        Type::Array(elem) => words_literal_count(table, *elem),
+        _ => None,
+    }
+}
+
+fn classify_words_scalar32(table: &TypeTable, ty: TypeId) -> Option<WordsScalar32> {
+    let (_, peeled) = table.peel_access_marker(ty);
+    match resolve(table, peeled) {
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32) => Some(WordsScalar32::I32),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32) => Some(WordsScalar32::U32),
+        Type::Bits(BitsWidth::B32) => Some(WordsScalar32::B32),
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Some(WordsScalar32::F32),
+        _ => None,
+    }
+}
+
+fn classify_words_scalar64(table: &TypeTable, ty: TypeId) -> Option<WordsScalar64> {
+    let (_, peeled) = table.peel_access_marker(ty);
+    match resolve(table, peeled) {
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => Some(WordsScalar64::I64),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => Some(WordsScalar64::U64),
+        Type::Bits(BitsWidth::B64) => Some(WordsScalar64::B64),
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some(WordsScalar64::F64),
+        _ => None,
+    }
+}
+
+fn is_b32_list(table: &TypeTable, ty: TypeId) -> bool {
+    let (_, peeled) = table.peel_access_marker(ty);
+    match resolve(table, peeled) {
+        Type::Array(elem) | Type::BoundedArray { element: elem, .. } => {
+            matches!(resolve(table, *elem), Type::Bits(BitsWidth::B32))
+        }
+        _ => false,
+    }
+}
+
+fn is_b8_list(table: &TypeTable, ty: TypeId) -> bool {
+    let (_, peeled) = table.peel_access_marker(ty);
+    match resolve(table, peeled) {
+        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+        Type::Array(elem) | Type::BoundedArray { element: elem, .. } => {
+            matches!(resolve(table, *elem), Type::Bits(BitsWidth::B8))
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn words_conversion_plan(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<WordsPlan> {
+    let src_w = words_literal_count(table, source);
+    let dst_w = words_literal_count(table, target);
+    let src_lw = list_words_literal_count(table, source);
+    let dst_lw = list_words_literal_count(table, target);
+
+    if let (Some(a), Some(b)) = (src_w, dst_w)
+        && a == b
+    {
+        return Some(WordsPlan::Identity);
+    }
+    if let (Some(n), None) = (src_lw, dst_lw) {
+        if is_b32_list(table, target) {
+            return Some(WordsPlan::ListWordsToB32List(n));
+        }
+        if is_b8_list(table, target) {
+            return Some(WordsPlan::ListWordsToB8List(n));
+        }
+    }
+    if let (None, Some(n)) = (src_lw, dst_lw) {
+        if is_b32_list(table, source) {
+            return Some(WordsPlan::B32ListToListWords(n));
+        }
+        if is_b8_list(table, source) {
+            return Some(WordsPlan::B8ListToListWords(n));
+        }
+    }
+    if let Some(n) = src_w {
+        if n == 1
+            && let Some(kind) = classify_words_scalar32(table, target)
+        {
+            return Some(WordsPlan::W1ToScalar32(kind));
+        }
+        if n == 2
+            && let Some(kind) = classify_words_scalar64(table, target)
+        {
+            return Some(WordsPlan::W2ToScalar64(kind));
+        }
+        if is_b32_list(table, target) {
+            return Some(WordsPlan::WordsToB32List);
+        }
+        if is_b8_list(table, target) {
+            return Some(WordsPlan::WordsToB8List);
+        }
+        let (_, peeled) = table.peel_access_marker(target);
+        if matches!(resolve(table, peeled), Type::BoundedAscii { .. }) {
+            return Some(WordsPlan::WordsToAsciiHex);
+        }
+    }
+    if let Some(n) = dst_w {
+        if n == 1
+            && let Some(kind) = classify_words_scalar32(table, source)
+        {
+            return Some(WordsPlan::Scalar32ToW1(kind));
+        }
+        if n == 2
+            && let Some(kind) = classify_words_scalar64(table, source)
+        {
+            return Some(WordsPlan::Scalar64ToW2(kind));
+        }
+        if is_b32_list(table, source) {
+            return Some(WordsPlan::B32ListToWords(n));
+        }
+        if is_b8_list(table, source) {
+            return Some(WordsPlan::B8ListToWords(n));
+        }
+        let (_, peeled) = table.peel_access_marker(source);
+        if matches!(resolve(table, peeled), Type::Primitive(Primitive::Textus)) {
+            return Some(WordsPlan::TextToWordsHex(n));
+        }
+    }
+    None
+}
+
+pub(crate) fn words_conversion_supported(table: &TypeTable, conversion: &MirConversion) -> bool {
+    conversion.store.is_none()
+        && words_conversion_plan(
+            table,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        )
+        .is_some()
+}
+
+impl FunctionLower<'_, '_> {
+    fn words_big_endian(&mut self, params: &[radix_lexer::Symbol]) -> Lowered<Value> {
+        let is_be = params
+            .iter()
+            .any(|sym| matches!(self.state.input.interner.resolve(*sym), "be" | "Be"));
+        Ok(self.builder.ins().iconst(types::I8, i64::from(is_be)))
+    }
+
+    pub(super) fn words_convert(
+        &mut self,
+        plan: WordsPlan,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = if region.is_some() {
+            None
+        } else {
+            conversion
+                .recovery
+                .as_ref()
+                .map(|operand| self.scalar(operand))
+                .transpose()?
+        };
+        let (raw_value, rep) = self.scalar_wide(argument)?;
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        let wide_dest = self.wide_slots.contains(&Self::base_slot(destination));
+
+        match plan {
+            WordsPlan::Identity => {
+                self.builder.def_var(variable, raw_value);
+                Ok(())
+            }
+            WordsPlan::Scalar32ToW1(kind) => {
+                let bits = match kind {
+                    WordsScalar32::F32 => {
+                        let f32_val = self.builder.ins().fdemote(types::F32, raw_value);
+                        let i32_val =
+                            self.builder
+                                .ins()
+                                .bitcast(types::I32, MemFlagsData::new(), f32_val);
+                        self.builder.ins().uextend(types::I64, i32_val)
+                    }
+                    WordsScalar32::I32 | WordsScalar32::U32 | WordsScalar32::B32 => raw_value,
+                };
+                let words = self
+                    .call_runtime(&abi::WORDS_FROM_U32, &[bits])?
+                    .ok_or_else(|| Decline::new("words from u32 result"))?;
+                self.builder.def_var(variable, words);
+                Ok(())
+            }
+            WordsPlan::W1ToScalar32(kind) => {
+                let bits = self
+                    .call_runtime(&abi::WORDS_TO_U32, &[raw_value])?
+                    .ok_or_else(|| Decline::new("words to u32 result"))?;
+                let result = match kind {
+                    WordsScalar32::I32 => {
+                        let i32_val = self.builder.ins().ireduce(types::I32, bits);
+                        self.builder.ins().sextend(types::I64, i32_val)
+                    }
+                    WordsScalar32::U32 | WordsScalar32::B32 => bits,
+                    WordsScalar32::F32 => {
+                        let i32_val = self.builder.ins().ireduce(types::I32, bits);
+                        let f32_val =
+                            self.builder
+                                .ins()
+                                .bitcast(types::F32, MemFlagsData::new(), i32_val);
+                        self.builder.ins().fpromote(types::F64, f32_val)
+                    }
+                };
+                self.builder.def_var(variable, result);
+                Ok(())
+            }
+            WordsPlan::Scalar64ToW2(kind) => {
+                let be = self.words_big_endian(&conversion.params)?;
+                let bits = match kind {
+                    WordsScalar64::F64 => {
+                        self.builder
+                            .ins()
+                            .bitcast(types::I64, MemFlagsData::new(), raw_value)
+                    }
+                    WordsScalar64::U64 if rep == Rep::Int && self.is_wide(raw_value) => {
+                        self.u64_pattern(raw_value)?
+                    }
+                    WordsScalar64::I64 | WordsScalar64::U64 | WordsScalar64::B64 => raw_value,
+                };
+                let words = self
+                    .call_runtime(&abi::WORDS_FROM_U64, &[bits, be])?
+                    .ok_or_else(|| Decline::new("words from u64 result"))?;
+                self.builder.def_var(variable, words);
+                Ok(())
+            }
+            WordsPlan::W2ToScalar64(kind) => {
+                let be = self.words_big_endian(&conversion.params)?;
+                let bits = self
+                    .call_runtime(&abi::WORDS_TO_U64, &[raw_value, be])?
+                    .ok_or_else(|| Decline::new("words to u64 result"))?;
+                let result = match kind {
+                    WordsScalar64::F64 => {
+                        self.builder
+                            .ins()
+                            .bitcast(types::F64, MemFlagsData::new(), bits)
+                    }
+                    WordsScalar64::U64 if wide_dest => {
+                        self.builder.ins().uextend(types::I128, bits)
+                    }
+                    WordsScalar64::I64 | WordsScalar64::U64 | WordsScalar64::B64 => bits,
+                };
+                self.builder.def_var(variable, result);
+                Ok(())
+            }
+            WordsPlan::WordsToB32List => {
+                let list = self
+                    .call_runtime(&abi::WORDS_TO_B32_LIST, &[raw_value])?
+                    .ok_or_else(|| Decline::new("words to b32 list result"))?;
+                self.builder.def_var(variable, list);
+                Ok(())
+            }
+            WordsPlan::B32ListToWords(n) => {
+                let count = self.builder.ins().iconst(types::I64, n as i64);
+                let words = self
+                    .call_runtime(&abi::WORDS_FROM_B32_LIST, &[raw_value, count])?
+                    .ok_or_else(|| Decline::new("words from b32 list result"))?;
+                let status = self.parse_status()?;
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                let message = trap_text::conversion_failed("lista", "verba");
+                let converted = self.finish_conversion(
+                    words,
+                    Some((failed, Failure::Owned(message))),
+                    recovery,
+                    slot_rep,
+                    region,
+                )?;
+                self.builder.def_var(variable, converted);
+                Ok(())
+            }
+            WordsPlan::WordsToB8List => {
+                let be = self.words_big_endian(&conversion.params)?;
+                let list = self
+                    .call_runtime(&abi::WORDS_TO_B8_LIST, &[raw_value, be])?
+                    .ok_or_else(|| Decline::new("words to b8 list result"))?;
+                self.builder.def_var(variable, list);
+                Ok(())
+            }
+            WordsPlan::B8ListToWords(n) => {
+                let count = self.builder.ins().iconst(types::I64, n as i64);
+                let be = self.words_big_endian(&conversion.params)?;
+                let words = self
+                    .call_runtime(&abi::WORDS_FROM_B8_LIST, &[raw_value, count, be])?
+                    .ok_or_else(|| Decline::new("words from b8 list result"))?;
+                let status = self.parse_status()?;
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                let message = trap_text::conversion_failed("lista", "verba");
+                let converted = self.finish_conversion(
+                    words,
+                    Some((failed, Failure::Owned(message))),
+                    recovery,
+                    slot_rep,
+                    region,
+                )?;
+                self.builder.def_var(variable, converted);
+                Ok(())
+            }
+            WordsPlan::ListWordsToB32List(n) => {
+                let count = self.builder.ins().iconst(types::I64, n as i64);
+                let list = self
+                    .call_runtime(&abi::LIST_WORDS_TO_B32_LIST, &[raw_value, count])?
+                    .ok_or_else(|| Decline::new("list words to b32 list result"))?;
+                self.builder.def_var(variable, list);
+                Ok(())
+            }
+            WordsPlan::B32ListToListWords(n) => {
+                let count = self.builder.ins().iconst(types::I64, n as i64);
+                let list = self
+                    .call_runtime(&abi::B32_LIST_TO_LIST_WORDS, &[raw_value, count])?
+                    .ok_or_else(|| Decline::new("b32 list to list words result"))?;
+                let status = self.parse_status()?;
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                let message = trap_text::conversion_failed("lista", "lista");
+                let converted = self.finish_conversion(
+                    list,
+                    Some((failed, Failure::Owned(message))),
+                    recovery,
+                    slot_rep,
+                    region,
+                )?;
+                self.builder.def_var(variable, converted);
+                Ok(())
+            }
+            WordsPlan::ListWordsToB8List(n) => {
+                let count = self.builder.ins().iconst(types::I64, n as i64);
+                let be = self.words_big_endian(&conversion.params)?;
+                let list = self
+                    .call_runtime(&abi::LIST_WORDS_TO_B8_LIST, &[raw_value, count, be])?
+                    .ok_or_else(|| Decline::new("list words to b8 list result"))?;
+                self.builder.def_var(variable, list);
+                Ok(())
+            }
+            WordsPlan::B8ListToListWords(n) => {
+                let count = self.builder.ins().iconst(types::I64, n as i64);
+                let be = self.words_big_endian(&conversion.params)?;
+                let list = self
+                    .call_runtime(&abi::B8_LIST_TO_LIST_WORDS, &[raw_value, count, be])?
+                    .ok_or_else(|| Decline::new("b8 list to list words result"))?;
+                let status = self.parse_status()?;
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                let message = trap_text::conversion_failed("lista", "lista");
+                let converted = self.finish_conversion(
+                    list,
+                    Some((failed, Failure::Owned(message))),
+                    recovery,
+                    slot_rep,
+                    region,
+                )?;
+                self.builder.def_var(variable, converted);
+                Ok(())
+            }
+            WordsPlan::TextToWordsHex(n) => {
+                let count = self.builder.ins().iconst(types::I64, n as i64);
+                let words = self
+                    .call_runtime(&abi::WORDS_FROM_HEX, &[raw_value, count])?
+                    .ok_or_else(|| Decline::new("words from hex result"))?;
+                let status = self.parse_status()?;
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                let message = trap_text::conversion_failed("textus", "verba");
+                let converted = self.finish_conversion(
+                    words,
+                    Some((failed, Failure::Owned(message))),
+                    recovery,
+                    slot_rep,
+                    region,
+                )?;
+                self.builder.def_var(variable, converted);
+                Ok(())
+            }
+            WordsPlan::WordsToAsciiHex => {
+                let text = self
+                    .call_runtime(&abi::WORDS_TO_HEX, &[raw_value])?
+                    .ok_or_else(|| Decline::new("words to hex result"))?;
+                self.builder.def_var(variable, text);
+                Ok(())
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "convert_test.rs"]
 mod convert_test;

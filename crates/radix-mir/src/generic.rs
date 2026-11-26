@@ -328,6 +328,14 @@ fn try_bind_generic_type_witness(
             ) && try_bind_index_witness(types, *expected_capacity, *actual_capacity, shape_bindings)
         }
         (
+            Type::Words {
+                count: expected_count,
+            },
+            Type::Words {
+                count: actual_count,
+            },
+        ) => try_bind_index_witness(types, *expected_count, *actual_count, shape_bindings),
+        (
             Type::BoundedArray {
                 element: expected_element,
                 capacity: expected_capacity,
@@ -1993,9 +2001,8 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
         ) => types.equals(*a_elem, *b_elem) && types.index_equals(*a_cap, *b_cap),
         (Type::BoundedTextus { capacity: a }, Type::BoundedTextus { capacity: b })
         | (Type::BoundedAscii { capacity: a }, Type::BoundedAscii { capacity: b })
-        | (Type::BoundedOcteti { capacity: a }, Type::BoundedOcteti { capacity: b }) => {
-            types.index_equals(*a, *b)
-        }
+        | (Type::BoundedOcteti { capacity: a }, Type::BoundedOcteti { capacity: b })
+        | (Type::Words { count: a }, Type::Words { count: b }) => types.index_equals(*a, *b),
         (Type::Ref(a_mode, a_ty), Type::Ref(b_mode, b_ty)) => {
             a_mode == b_mode && types.equals(*a_ty, *b_ty)
         }

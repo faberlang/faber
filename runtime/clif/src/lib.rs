@@ -32,6 +32,7 @@ mod regex_program;
 mod regex_rt;
 mod symbols;
 pub(crate) mod tensor;
+mod words;
 // The exact float-sum accumulator is shared with the compiler's MIR crate:
 // the source is included by path, as the Magnus copy below is, so the
 // archive's tensor sums cannot drift from the interpreter's. The file names
@@ -535,6 +536,7 @@ const TAG_TENSOR: i32 = 19;
 /// A flattened dense tensor carried by `valor`; unlike `TAG_TENSOR`, the payload is a List.
 const TAG_TENSOR_VALUE: i32 = 22;
 const TAG_UNIT: i32 = 20;
+const TAG_WORDS: i32 = 25;
 
 /// A runtime map, set, or ledger: tagged key/value entries in insertion order.
 /// Ledgers additionally preserve that order in equality and dynamic display.
@@ -663,6 +665,7 @@ fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
         TAG_DEC => unsafe { dec::text(bits as *const u8) },
         TAG_INF => unsafe { inf::text(bits as *const u8) },
         TAG_INS => unsafe { ins::text(bits as *const u8) },
+        TAG_WORDS => unsafe { words::words_text(bits as *const u8) },
         TAG_MATCH => regex_rt::match_element_text(bits),
         TAG_REGEX => regex_rt::regex_element_text(bits),
         TAG_LIST | TAG_TENSOR_VALUE => {
@@ -1722,6 +1725,7 @@ fn element_equal(tag: i32, left: i64, right: i64) -> bool {
         TAG_DEC => unsafe { dec::order(left as *const u8, right as *const u8) }.is_eq(),
         TAG_INF => unsafe { inf::order(left as *const u8, right as *const u8) }.is_eq(),
         TAG_INS => unsafe { ins::order(left as *const u8, right as *const u8) }.is_eq(),
+        TAG_WORDS => unsafe { words::words_eq(left as *const u8, right as *const u8) },
         TAG_MATCH => regex_rt::match_element_equal(left, right),
         TAG_REGEX => regex_rt::regex_element_equal(left, right),
         TAG_MAP | TAG_LEDGER => unsafe {
@@ -4182,7 +4186,7 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
         TAG_OPT => return (tag, bits),
         // An instant carrier boxes as its own tag, the same present `ins_box` builds.
         TAG_INT | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_INS
-        | TAG_STRUCT | TAG_TENSOR_VALUE => (tag, bits),
+        | TAG_STRUCT | TAG_TENSOR_VALUE | TAG_WORDS => (tag, bits),
         TAG_INF => match unsafe { inf::as_i64(bits as *const u8) } {
             Some(integer) => (TAG_INT, integer),
             None => (TAG_INF, bits),

@@ -453,6 +453,14 @@ impl Validator<'_, '_> {
             Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
                 self.project_octeti_index(base_ty, index, span)
             }
+            Type::Words { .. } => {
+                self.require_numerus_index(index, span, "words lane index is not numerus");
+                self.context
+                    .types
+                    .as_table()
+                    .find_equal(&Type::Bits(radix_types::BitsWidth::B32))
+                    .map(MirType::semantic)
+            }
             Type::Tuple(_) => self.project_index_tuple(base_ty, index, span),
             _ => {
                 self.error(span, "index projection base is not indexable");
@@ -692,6 +700,7 @@ impl Validator<'_, '_> {
                         MirAggregateFamily::BoundedArray
                             | MirAggregateFamily::BoundedAscii
                             | MirAggregateFamily::BoundedTextus
+                            | MirAggregateFamily::Words
                     ) =>
             {
                 if !matches!(
@@ -927,11 +936,12 @@ impl Validator<'_, '_> {
             Type::TensorEdgePolicy(_) => {
                 self.error(span, "MIR type is a type-only tensor edge-policy marker");
             }
-            Type::Words { .. } => {
-                self.error(
-                    span,
-                    "MIR type `words` is not yet supported in MIR lowering",
-                );
+            Type::Words { count } => {
+                if let IndexExpr::Literal(n) = self.context.types.get_index(count)
+                    && !(1..=32).contains(n)
+                {
+                    self.error(span, "MIR type `words` count must be between 1 and 32");
+                }
             }
             Type::Pages { .. } => {
                 self.error(

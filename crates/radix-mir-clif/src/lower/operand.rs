@@ -198,6 +198,20 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("text index result"))?;
                 continue;
             }
+            if let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), Rep::Words) =
+                (projection, current_rep)
+            {
+                let (index_val, index_rep) = self.scalar(index)?;
+                if index_rep != Rep::Int {
+                    return Err(Decline::new("words index representation"));
+                }
+                let index = self.integer_index_for_operand(index, index_val, index_rep)?;
+                current = self
+                    .call_runtime(&abi::WORDS_GET, &[current, index])?
+                    .ok_or_else(|| Decline::new("words index result"))?;
+                current_rep = Rep::Bits(radix_types::BitsWidth::B32);
+                continue;
+            }
             if let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), Rep::List) =
                 (projection, current_rep)
             {
