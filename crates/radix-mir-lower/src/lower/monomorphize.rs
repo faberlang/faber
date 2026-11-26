@@ -3346,6 +3346,32 @@ fn finalize_statement_shapes(
                     Some(ty) => ty,
                     None => return false,
                 };
+            } else if let MirIntrinsic::FilumReduce(filum) = &mut call.intrinsic {
+                let Some(term_ty) =
+                    finalize_type_shapes(types, filum.term_ty, type_bindings, shape_bindings, span, index, errors)
+                else {
+                    return false;
+                };
+                filum.term_ty = term_ty;
+                if let Some(group) = &mut filum.group {
+                    for key in &mut group.keys {
+                        let Some(key_ty) =
+                            finalize_type_shapes(types, key.key_ty, type_bindings, shape_bindings, span, index, errors)
+                        else {
+                            return false;
+                        };
+                        key.key_ty = key_ty;
+                    }
+                    if !super::control::finalize_filum_group_dimensions(
+                        types,
+                        call.return_ty,
+                        group,
+                        statement.span,
+                        errors,
+                    ) {
+                        return false;
+                    }
+                }
             }
         }
         MirStatementKind::Construct { aggregate, .. } => {

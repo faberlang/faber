@@ -43,6 +43,7 @@ mod collection_loop;
 mod conditional;
 mod error_boundary;
 mod grouped_reduction;
+pub(in crate::lower) use grouped_reduction::finalize_filum_group_dimensions;
 mod range_loop;
 mod reduction;
 mod regions;

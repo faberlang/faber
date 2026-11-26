@@ -6595,3 +6595,51 @@ fn main() → int { return 0 }
         "the lowered unit carries main and both slice-returning functions"
     );
 }
+
+#[test]
+fn size_generic_axis_reduction_lowers_and_populates_group_dimensions() {
+    let session = Session::new(Config::default());
+    let source = r#"+++
+locale = "en"
++++
+@ public
+kernel row_sums<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [R]> {
+    return xs.sum(axis 1)
+}
+
+@ public
+kernel col_sums<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [C]> {
+    return xs.sum(axis 0)
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tensor<f32, [2, 3]> grid_a ← flat ↦ tensor<f32, [2, 3]>
+    print row_sums(grid_a)
+    print col_sums(grid_a)
+    let tensor<f32, [3, 2]> grid_b ← flat ↦ tensor<f32, [3, 2]>
+    print row_sums(grid_b)
+}
+"#;
+    let unit = crate::driver::analyze_source(&session, "axis_generic.fab", source, AnalyzeRequest::default())
+        .expect("size-generic axis reduction checks");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("size-generic axis reduction lowers");
+    let mut group_dims: Vec<Vec<u64>> = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                MirIntrinsic::FilumReduce(filum) => filum.group.as_ref().map(|g| g.dimensions.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    group_dims.sort();
+    assert_eq!(group_dims, vec![vec![2], vec![3], vec![3]]);
+}

@@ -2394,6 +2394,28 @@ fn finalize_function(
                             Some(ty) => ty,
                             None => return false,
                         };
+                    } else if let radix_mir::MirIntrinsic::FilumReduce(filum) = &mut call.intrinsic {
+                        let Some(term_ty) = finalize_ty(types, filum.term_ty, bindings, span, errors) else {
+                            return false;
+                        };
+                        filum.term_ty = term_ty;
+                        if let Some(group) = &mut filum.group {
+                            for key in &mut group.keys {
+                                let Some(key_ty) = finalize_ty(types, key.key_ty, bindings, span, errors) else {
+                                    return false;
+                                };
+                                key.key_ty = key_ty;
+                            }
+                            if !super::control::finalize_filum_group_dimensions(
+                                types,
+                                call.return_ty,
+                                group,
+                                statement.span,
+                                errors,
+                            ) {
+                                return false;
+                            }
+                        }
                     }
                 }
                 MirStatementKind::Construct { aggregate, .. } => {

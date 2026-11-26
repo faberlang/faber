@@ -1,0 +1,63 @@
++++ toml
+term = "size-generic axis reduction"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "nucleum_sugar", "param_list", "parameter", "generic_params", "type_annotation", "owned_type", "base_type", "shape_suffix", "figura", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "return_clause", "nota_stmt", "incipit_stmt", "fixum_decl", "figura_list", "array_literal", "literal"]
+category = "kernel"
+summary = "A size-generic kernel reduces along an axis of a tensor whose extents are fixed per instantiation."
+related = ["nucleum", "tensor", "size", "sum", "max", "min"]
+locale = "en"
+
++++ faber
+# An axis reduction whose result extent comes from a size parameter: the kernel
+# body names `R` and `C`, and each call's tensor fixes them per instantiation.
+#
+#   grid_a = [[1.0, 2.0, 3.0],
+#             [4.0, 5.0, 6.0]]
+#   sum(axis 1) = [6.0, 15.0]
+#   sum(axis 0) = [5.0, 7.0, 9.0]
+#   max(axis 1) = [3.0, 6.0]
+#   min(axis 0) = [1.0, 2.0, 3.0]
+#
+#   grid_b = [[1.0, 2.0],
+#             [3.0, 4.0],
+#             [5.0, 6.0]]
+#   sum(axis 1) = [3.0, 7.0, 11.0]
+
+@ public
+kernel row_sums<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [R]> {
+    return xs.sum(axis 1)
+}
+
+@ public
+kernel col_sums<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [C]> {
+    return xs.sum(axis 0)
+}
+
+@ public
+kernel row_maxs<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [R]> {
+    return xs.max(axis 1)
+}
+
+@ public
+kernel col_mins<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [C]> {
+    return xs.min(axis 0)
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tensor<f32, [2, 3]> grid_a ← flat ↦ tensor<f32, [2, 3]>
+    print row_sums(grid_a)
+    print col_sums(grid_a)
+    print row_maxs(grid_a)
+    print col_mins(grid_a)
+
+    let tensor<f32, [3, 2]> grid_b ← flat ↦ tensor<f32, [3, 2]>
+    print row_sums(grid_b)
+}
+
++++ text stdout
+[6.0, 15.0]
+[5.0, 7.0, 9.0]
+[3.0, 6.0]
+[1.0, 2.0, 3.0]
+[3.0, 7.0, 11.0]

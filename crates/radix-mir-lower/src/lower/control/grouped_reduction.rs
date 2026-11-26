@@ -12,6 +12,67 @@ use super::{
     i64s_from_literal_index, mir_reduce_op, reduction_coordinate_type,
 };
 use crate::lower::lane_form::grid_result_form;
+use radix_types::{IndexExpr, IndexId, evaluate_index_dimension};
+
+/// Return the output rank when `index_id` is a non-empty tuple of static or
+/// size-parameter-derived dimensions with at least one symbolic axis.
+fn static_size_param_rank(index_id: IndexId, types: &TypeTable) -> Option<usize> {
+    fn is_size_param_dim(index_id: IndexId, types: &TypeTable) -> bool {
+        match types.get_index(index_id) {
+            IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
+            IndexExpr::Affine { base, .. } => is_size_param_dim(*base, types),
+            IndexExpr::Divide { numerator, divisor } => *divisor != 0 && is_size_param_dim(*numerator, types),
+            _ => false,
+        }
+    }
+    let dims: &[IndexId] = match types.get_index(index_id) {
+        IndexExpr::Tuple(dims) => dims,
+        _ => std::slice::from_ref(&index_id),
+    };
+    if dims.is_empty() || !dims.iter().all(|dim| is_size_param_dim(*dim, types)) {
+        return None;
+    }
+    let has_symbolic = dims
+        .iter()
+        .any(|dim| matches!(evaluate_index_dimension(*dim, types), Ok(None)));
+    has_symbolic.then_some(dims.len())
+}
+
+/// Populate concrete `group.dimensions` and `group.result_element_ty` from a
+/// finalized `FilumReduce` call return type after monomorphization.
+pub(in crate::lower) fn finalize_filum_group_dimensions(
+    types: &TypeTable,
+    return_ty: MirType,
+    group: &mut MirFilumGroupOp,
+    span: Span,
+    errors: &mut Vec<MirError>,
+) -> bool {
+    let (result_element_ty, shape) = match types.get(return_ty.semantic_id()) {
+        Type::Tensor(element, shape) => (*element, *shape),
+        _ => {
+            errors.push(MirError::not_yet(span, "grouped grid reduction result before tensor lowering"));
+            return false;
+        }
+    };
+    group.result_element_ty = MirType::semantic(result_element_ty);
+    let Some(literal_dimensions) = i64s_from_literal_index(shape, types) else {
+        errors.push(MirError::not_yet(
+            span,
+            "grouped grid reduction requires literal result extents",
+        ));
+        return false;
+    };
+    let Ok(dimensions) = literal_dimensions
+        .into_iter()
+        .map(u64::try_from)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        errors.push(MirError::not_yet(span, "grouped grid reduction result extent is outside u64"));
+        return false;
+    };
+    group.dimensions = dimensions;
+    true
+}
 
 /// Whether a `FilumReduce` result type has a result cell in its lowering form.
 ///
@@ -263,24 +324,32 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(span, "grouped grid reduction result before tensor lowering"));
             return None;
         };
-        let Some(literal_dimensions) = i64s_from_literal_index(shape, self.types) else {
+        let (dimensions, rank) = if let Some(literal_dimensions) = i64s_from_literal_index(shape, self.types) {
+            let Ok(dimensions) = literal_dimensions
+                .into_iter()
+                .map(u64::try_from)
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                self.errors
+                    .push(MirError::not_yet(span, "grouped grid reduction result extent is outside u64"));
+                return None;
+            };
+            let rank = dimensions.len();
+            (dimensions, rank)
+        } else if let Some(rank) = static_size_param_rank(shape, self.types) {
+            // `finalize_filum_group_dimensions` populates concrete `dimensions`
+            // during monomorphization/instantiation; `validate/intrinsic.rs`
+            // enforces `keys.len() == dimensions.len()` before codegen.
+            (Vec::new(), rank)
+        } else {
             self.errors.push(MirError::not_yet(
                 span,
                 "grouped grid reduction requires literal result extents",
             ));
             return None;
         };
-        let Ok(dimensions) = literal_dimensions
-            .into_iter()
-            .map(u64::try_from)
-            .collect::<Result<Vec<_>, _>>()
-        else {
-            self.errors
-                .push(MirError::not_yet(span, "grouped grid reduction result extent is outside u64"));
-            return None;
-        };
         let keys = radix_hir::reduction_group_keys(group);
-        if dimensions.len() != keys.len() {
+        if rank != keys.len() {
             self.errors
                 .push(MirError::unsupported(span, "grouped grid reduction shape/key rank mismatch"));
             return None;
