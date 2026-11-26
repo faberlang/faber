@@ -295,13 +295,32 @@ pub const EXACT_CLAMP_U: RuntimeItem = exact_row_for("clamp_u", RuntimeKind::Sto
 
 /// `exact.chk`: Representation-range check in the TypeScript exact family, not a store-site check.
 pub const EXACT_CHK: RuntimeItem = exact_row_for("chk", RuntimeKind::Fn, EXACT_TS);
+/// The float family's TypeScript coverage, shared by its rows so the family
+/// names the private backend once.
+const FLOAT_TS: &[Target] = &[Target::HirTypeScript];
 /// `float.potentia`: IEEE-conforming fractus power (JS `Math.pow` keeps two
 /// historical NaNs the runner does not).
 pub const FLOAT_POTENTIA: RuntimeItem = RuntimeItem {
     ns: Namespace::Float,
     name: "potentia",
     kind: RuntimeKind::Fn,
-    targets: &[Target::HirTypeScript],
+    targets: FLOAT_TS,
+};
+/// `float.atan2`: correctly rounded two-operand arctangent (V8's fdlibm
+/// `Math.atan2` can sit one ulp off the libm result the runner prints).
+pub const FLOAT_ATAN2: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "atan2",
+    kind: RuntimeKind::Fn,
+    targets: FLOAT_TS,
+};
+/// `float.hypot`: correctly rounded Euclidean hypotenuse (V8's `Math.hypot`
+/// can sit one ulp off the libm result the runner prints).
+pub const FLOAT_HYPOT: RuntimeItem = RuntimeItem {
+    ns: Namespace::Float,
+    name: "hypot",
+    kind: RuntimeKind::Fn,
+    targets: FLOAT_TS,
 };
 
 /// `exact.chk_literal`: the literal-past-carrier trap, spelled like `store` spells it.
@@ -1497,6 +1516,8 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_SUB,
     EXACT_CHK,
     FLOAT_POTENTIA,
+    FLOAT_ATAN2,
+    FLOAT_HYPOT,
     EXACT_CHK_LITERAL,
     EXACT_HI,
     EXACT_LO,
