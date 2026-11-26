@@ -291,6 +291,7 @@ struct RangeIteraLowering<'a> {
     /// An optional reduction identity evaluated after the authored bounds and stride.
     identity: Option<&'a HirExpression>,
     kind: HirRangeKind,
+    filter: Option<&'a HirExpression>,
     body: Option<&'a HirBlock>,
     /// Fold each counter value directly when the reduction has no authored term body.
     fold_counter: bool,
@@ -406,6 +407,8 @@ pub(super) struct FilumReduceLowering<'a> {
     pub(super) filum: Option<&'a (DefId, Symbol)>,
     /// Optional named element binder; `None` still gives the node an internal local.
     pub(super) binding: Option<&'a (DefId, Symbol)>,
+    /// Optional filter guard (`si <cond>`), combined from repeatable clauses.
+    pub(super) filter: Option<&'a HirExpression>,
     /// Optional term block with valued `redde`; `None` uses the element directly.
     pub(super) body: Option<&'a HirBlock>,
     /// Explicit identity operand for grid/nested forms; not read by declared form.
@@ -667,6 +670,7 @@ impl FunctionBuilder<'_> {
                         step: step.as_deref(),
                         identity: None,
                         kind: *kind,
+                        filter: None,
                         body: Some(body),
                         fold_counter: false,
                         span: expr.span,

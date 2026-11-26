@@ -295,6 +295,9 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                     walk_binding_pattern(visitor, binding);
                 }
             }
+            for filter in &iter_stmt.filters {
+                visitor.visit_expr(filter);
+            }
             walk_if_body(visitor, &iter_stmt.body);
             if let Some(catch) = &iter_stmt.catch {
                 walk_catch(visitor, catch);
@@ -705,6 +708,9 @@ fn walk_reducta_expr<V: Visitor>(visitor: &mut V, reduction: &ReductaExpr) {
     for binding in &reduction.lockstep_bindings {
         visitor.visit_ident(binding);
     }
+    for filter in &reduction.filters {
+        visitor.visit_expr(filter);
+    }
     if let Some(body) = &reduction.body {
         visitor.visit_block(body);
     }
@@ -733,6 +739,9 @@ fn walk_carried_reducta_expr<V: Visitor>(visitor: &mut V, reduction: &CarriedRed
         for binding in group {
             walk_binding_pattern(visitor, binding);
         }
+    }
+    for filter in &reduction.filters {
+        visitor.visit_expr(filter);
     }
     visitor.visit_block(&reduction.body);
 }

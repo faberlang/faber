@@ -320,6 +320,7 @@ fn lower_reducta(
             }
         })
         .collect();
+    let filter = lowerer.lower_filter_chain(&reduction.filters).map(Box::new);
     let body = reduction
         .body
         .as_ref()
@@ -346,6 +347,7 @@ fn lower_reducta(
         group,
         filum: thread,
         binding,
+        filter,
         body,
         identity,
         mutable: reduction.mutability == radix_syntax::AstMutability::Mutable,

@@ -54,7 +54,17 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
-        let FilumReduceLowering { op, form, source, group, coordinates, filum, binding, body, identity } = *request;
+        let FilumReduceLowering { op, form, source, group, coordinates, filum, binding, filter, body, identity } =
+            *request;
+        if filter.is_some() {
+            let message = if matches!(op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::First) {
+                "filtered extrema reduction has no device KIR lowering yet"
+            } else {
+                "filtered reduction has no device KIR lowering yet"
+            };
+            self.errors.push(MirError::not_yet(expr.span, message));
+            return None;
+        }
         let Some(reduce_op) = mir_reduce_op(op) else {
             self.errors.push(MirError {
                 message: "a `thread` first reduction has no device lowering yet".to_owned(),

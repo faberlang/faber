@@ -631,6 +631,9 @@ impl Emitter<'_> {
                 }
             }
             HirExpressionKind::Reduction {
+                filter: Some(_), ..
+            } => Err(not_yet("filtered reduction")),
+            HirExpressionKind::Reduction {
                 op: radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin,
                 filum: None,
                 ..

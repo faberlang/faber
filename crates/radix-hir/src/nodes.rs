@@ -2467,6 +2467,9 @@ pub enum HirExpressionKind {
         /// Element binding; present exactly when `body` is.
         binding: Option<(DefId, Symbol)>,
 
+        /// Optional filter guard (`si <cond>`), combined from repeatable clauses via `&&`.
+        filter: Option<Box<HirExpression>>,
+
         /// Per-element body; present exactly when `binding` is.
         body: Option<HirBlock>,
 

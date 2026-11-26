@@ -227,6 +227,7 @@ impl Parser {
         };
 
         let (mutability, bindings) = self.parse_loop_binders(&clauses, de_mode)?;
+        let filters = self.parse_loop_filters()?;
 
         for clause in &clauses {
             for source in &clause.sources {
@@ -267,9 +268,19 @@ impl Parser {
             apud,
             filum: thread,
             mutability,
+            filters,
             body,
             catch,
         }))
+    }
+
+    /// Parse zero or more `si <cond>` filter guards after loop binders.
+    pub(super) fn parse_loop_filters(&mut self) -> Result<Vec<Expr>, ParseError> {
+        let mut filters = Vec::new();
+        while self.eat_keyword_ident(TokenKind::Si) {
+            filters.push(self.parse_expression()?);
+        }
+        Ok(filters)
     }
 
     /// Parse the loop's comma-separated source clauses and optional coordinate clause.

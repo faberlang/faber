@@ -87,6 +87,7 @@ fn lockstep_reduction(ys_init: Option<HirExpression>, integer: radix_types::Type
             group: None,
             filum: None,
             binding: Some((FIRST, Symbol(4))),
+            filter: None,
             body: Some(body),
             identity: None,
             mutable: false,

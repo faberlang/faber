@@ -1514,6 +1514,7 @@ impl super::FaberCodegen<'_> {
                 group,
                 filum: thread_clause,
                 binding,
+                filter,
                 body,
                 identity,
                 mutable,
@@ -1563,6 +1564,7 @@ impl super::FaberCodegen<'_> {
                 self.write_thread_clause(*thread_clause, surface, writer);
                 self.write_binder_body_clause(
                     *binding,
+                    filter.as_deref(),
                     body.as_ref(),
                     *mutable,
                     names,
@@ -1622,6 +1624,7 @@ impl super::FaberCodegen<'_> {
                 self.write_thread_clause(Some(*thread_clause), surface, writer);
                 self.write_binder_body_clause(
                     Some(*binding),
+                    None,
                     Some(body),
                     false,
                     names,
@@ -1651,6 +1654,7 @@ impl super::FaberCodegen<'_> {
                 self.write_expr_prec(source, 12, names, surface, writer);
                 self.write_binder_body_clause(
                     *binding,
+                    None,
                     body.as_ref(),
                     *mutable,
                     names,
@@ -1895,6 +1899,7 @@ impl super::FaberCodegen<'_> {
     fn write_binder_body_clause(
         &self,
         binding: Option<(DefId, Symbol)>,
+        filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         mutable: bool,
         names: &FxHashMap<DefId, Symbol>,
@@ -1906,6 +1911,12 @@ impl super::FaberCodegen<'_> {
             writer.write(loop_binder_keyword(mutable, surface));
             writer.write(" ");
             writer.write(&self.symbol_to_string(binder));
+            if let Some(filter) = filter {
+                writer.write(" ");
+                writer.write(surface.keyword(TokenKind::Si));
+                writer.write(" ");
+                self.write_expr(filter, names, surface, writer);
+            }
             writer.writeln(" {");
             writer.indented(|writer| {
                 self.write_block(body, names, surface, writer);

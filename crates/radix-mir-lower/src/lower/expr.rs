@@ -180,6 +180,7 @@ pub trait HirExpressionLoweringVisitor {
                 group,
                 filum,
                 binding,
+                filter,
                 body,
                 identity,
                 ..
@@ -191,6 +192,7 @@ pub trait HirExpressionLoweringVisitor {
                 group.as_deref(),
                 filum.as_ref(),
                 binding.as_ref(),
+                filter.as_deref(),
                 body.as_ref(),
                 identity.as_deref(),
                 expr,
@@ -618,6 +620,7 @@ pub trait HirExpressionLoweringVisitor {
         group: Option<&HirExpression>,
         filum: Option<&(DefId, Symbol)>,
         binding: Option<&(DefId, Symbol)>,
+        filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         identity: Option<&HirExpression>,
         expr: &HirExpression,
@@ -1241,11 +1244,24 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         group: Option<&HirExpression>,
         filum: Option<&(DefId, Symbol)>,
         binding: Option<&(DefId, Symbol)>,
+        filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         identity: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        self.lower_reduction_expr(op, source, lockstep, coordinates, group, filum, binding, body, identity, expr)
+        self.lower_reduction_expr(
+            op,
+            source,
+            lockstep,
+            coordinates,
+            group,
+            filum,
+            binding,
+            filter,
+            body,
+            identity,
+            expr,
+        )
     }
     fn visit_scan_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         self.lower_scan_expr(expr)

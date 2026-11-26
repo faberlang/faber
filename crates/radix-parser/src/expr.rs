@@ -2308,6 +2308,7 @@ impl Parser {
         if !mirrors_head {
             return Err(self.reducta_named_error("reducta_carry_binder_arity"));
         }
+        let filters = self.parse_loop_filters()?;
         let previous_depth = self.carried_body_depth;
         self.carried_body_depth = previous_depth.saturating_add(1);
         let body_result = self.parse_block();
@@ -2326,6 +2327,7 @@ impl Parser {
                 carry,
                 mutability,
                 bindings,
+                filters,
                 body,
             })),
             span,
@@ -2430,17 +2432,18 @@ impl Parser {
             None
         };
         let has_body = !body_barred && self.inline_lockstep_body_head();
-        let (mutability, binding, lockstep_bindings, body) = if has_body {
+        let (mutability, binding, lockstep_bindings, filters, body) = if has_body {
             let mutability = self.parse_binder_mutability()?;
             let mut binders = vec![self.parse_ident()?];
             while self.eat_keyword_ident(TokenKind::Et) {
                 binders.push(self.parse_ident()?);
             }
             let binding = Some(binders.remove(0));
+            let filters = self.parse_loop_filters()?;
             let body = Some(self.parse_block()?);
-            (mutability, binding, binders, body)
+            (mutability, binding, binders, filters, body)
         } else {
-            (AstMutability::Immutable, None, Vec::new(), None)
+            (AstMutability::Immutable, None, Vec::new(), Vec::new(), None)
         };
         if lockstep_active && !has_body {
             return Err(self.reducta_named_error_at("reducta_lockstep_requires_body", start));
@@ -2472,6 +2475,7 @@ impl Parser {
                 mutability,
                 binding,
                 lockstep_bindings,
+                filters,
                 body,
                 identity,
             })),
@@ -2756,7 +2760,9 @@ impl Parser {
         }
         let mut offset = 2;
         loop {
-            if self.peek_at(offset).kind == TokenKind::LBrace {
+            if self.peek_at(offset).kind == TokenKind::LBrace
+                || self.keyword_ident_at(offset) == Some(TokenKind::Si)
+            {
                 return true;
             }
             if self.keyword_ident_at(offset) != Some(TokenKind::Et)

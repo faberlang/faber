@@ -414,6 +414,7 @@ impl TypeChecker<'_> {
             group: Some(Box::new(group)),
             filum: None,
             binding: None,
+            filter: None,
             body: None,
             identity,
             mutable: false,
@@ -531,6 +532,7 @@ impl TypeChecker<'_> {
                     group: Some(Box::new(count_group)),
                     filum: None,
                     binding: Some((binding_id, coordinate_names[0])),
+                    filter: None,
                     body: Some(body),
                     identity: None,
                     mutable: false,
@@ -878,12 +880,14 @@ pub(super) fn check_reduction_expr(
     group: Option<&mut Box<HirExpression>>,
     thread: Option<(DefId, Symbol)>,
     binding: Option<(DefId, Symbol)>,
+    filter: Option<&mut HirExpression>,
     body: Option<&mut HirBlock>,
     identity: Option<&mut Box<HirExpression>>,
     expected: Option<TypeId>,
     expected_group_rank: Option<usize>,
     span: Span,
 ) -> TypeId {
+    let has_filter = filter.is_some();
     let source_ty = checker.check_expr(source);
     if matches!(source.kind, HirExpressionKind::Intervallum { .. })
         && let Some(bound) = checker.intervallum_bound_type(source_ty)
@@ -897,6 +901,7 @@ pub(super) fn check_reduction_expr(
             group,
             thread,
             binding,
+            filter,
             body,
             identity,
             expected,
@@ -1071,8 +1076,12 @@ pub(super) fn check_reduction_expr(
             span,
         );
     }
+    let boolean = checker.types.primitive(Primitive::Bivalens);
     let term_ty = if let (Some(binding), Some(body)) = (binding, body) {
         checker.insert_binding(binding.0, element);
+        if let Some(filter) = filter {
+            checker.check_condition(filter);
+        }
         // A term's `redde` infers the fold value, not the enclosing function's return type.
         // Restore these channels before checking an identity in the outer scope.
         let prev_return = checker.current_return.take();
@@ -1091,7 +1100,6 @@ pub(super) fn check_reduction_expr(
     };
     checker.release_range_binders(coordinates.iter().map(|(id, _)| *id));
     checker.pop_scope();
-    let boolean = checker.types.primitive(Primitive::Bivalens);
     let bool_op = matches!(
         op,
         HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count | HirReductionOp::First
@@ -1149,7 +1157,9 @@ pub(super) fn check_reduction_expr(
             "reducta_identity_type_mismatch",
         );
     } else if (op == HirReductionOp::First && !grouped)
-        || (extremum && !grouped && dimensions.is_none_or(|d| d.is_empty() || d.contains(&0)))
+        || (extremum
+            && !grouped
+            && (has_filter || dimensions.is_none_or(|d| d.is_empty() || d.contains(&0))))
     {
         // First can reject every element even in a nonempty source. Extrema need an
         // optional result only when nonemptiness is not proven; an option/union expectation
@@ -1230,11 +1240,13 @@ fn check_range_reduction_expr(
     group: Option<&mut Box<HirExpression>>,
     thread: Option<(DefId, Symbol)>,
     binding: Option<(DefId, Symbol)>,
+    filter: Option<&mut HirExpression>,
     body: Option<&mut HirBlock>,
     identity: Option<&mut Box<HirExpression>>,
     expected: Option<TypeId>,
     span: Span,
 ) -> TypeId {
+    let has_filter = filter.is_some();
     let refuse = |checker: &mut TypeChecker<'_>, issue: &'static str| {
         checker.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
     };
@@ -1254,6 +1266,7 @@ fn check_range_reduction_expr(
     ) {
         refuse(checker, "reducta_range_source_positional");
     }
+    let boolean = checker.types.primitive(Primitive::Bivalens);
     let term_ty = match (binding, body) {
         (None, None)
             if matches!(
@@ -1271,6 +1284,9 @@ fn check_range_reduction_expr(
             checker.push_scope();
             checker.insert_binding_with_scalar(binding.0, element, false, false);
             checker.seed_range_loop_binder(binding.0, binding.1, source);
+            if let Some(filter) = filter {
+                checker.check_condition(filter);
+            }
             // A term's `redde` infers the fold value, not the enclosing function's return type.
             let prev_return = checker.current_return.take();
             let prev_inferred = checker.inferred_return.take();
@@ -1292,7 +1308,6 @@ fn check_range_reduction_expr(
             return checker.error_type;
         }
     };
-    let boolean = checker.types.primitive(Primitive::Bivalens);
     if matches!(
         op,
         HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count
@@ -1329,7 +1344,7 @@ fn check_range_reduction_expr(
             identity.span,
             "reducta_identity_type_mismatch",
         );
-    } else if extremum && !range_proven_nonempty(source) {
+    } else if extremum && (has_filter || !range_proven_nonempty(source)) {
         let nullable = checker.types.option(result);
         if let Some(expected) = expected {
             let expected = checker.resolve_inferred_type(expected);

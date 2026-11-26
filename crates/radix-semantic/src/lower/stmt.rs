@@ -1287,6 +1287,62 @@ impl Lowerer<'_> {
     /// an error expression; an absent source on this path panics at the index
     /// access instead. Source/binder counts, iterable typing, coordinate rules,
     /// and body legality otherwise remain downstream checks.
+    /// Combine repeatable `si <cond>` filter guards into one `&&` expression.
+    pub(super) fn lower_filter_chain(
+        &mut self,
+        filters: &[radix_syntax::Expr],
+    ) -> Option<HirExpression> {
+        let mut iter = filters.iter();
+        let first = iter.next()?;
+        let mut combined = self.lower_expr(first);
+        for next in iter {
+            let rhs = self.lower_expr(next);
+            let span = combined.span.merge(rhs.span);
+            combined = HirExpression {
+                id: self.next_hir_id(),
+                kind: HirExpressionKind::Binary(
+                    radix_hir::HirBinOp::And,
+                    Box::new(combined),
+                    Box::new(rhs),
+                ),
+                ty: None,
+                span,
+            };
+        }
+        Some(combined)
+    }
+
+    /// Lower an `itera` body and wrap it in `si <filters>` when filter guards are present.
+    fn lower_itera_body_with_filters(
+        &mut self,
+        body: &radix_syntax::IfBody,
+        filters: &[radix_syntax::Expr],
+    ) -> HirBlock {
+        let cond = self.lower_filter_chain(filters);
+        let lowered = self.lower_ergo_body(body);
+        let Some(cond) = cond else {
+            return lowered;
+        };
+        let span = lowered.span;
+        let if_expr = HirExpression {
+            id: self.next_hir_id(),
+            kind: HirExpressionKind::Si {
+                cond: Box::new(cond),
+                then_block: lowered,
+                then_catch: None,
+                else_block: None,
+            },
+            ty: None,
+            span,
+        };
+        let stmt = HirStatement {
+            id: self.next_hir_id(),
+            kind: HirStatementKind::Expr(if_expr),
+            span,
+        };
+        HirBlock::simple(vec![stmt], None, span)
+    }
+
     fn lower_itera(&mut self, iter_stmt: &radix_syntax::IteraStmt) -> HirStatementKind {
         if iter_stmt.clauses.is_empty() || iter_stmt.bindings.len() != iter_stmt.clauses.len() {
             self.error_with_args_at(
@@ -1505,7 +1561,7 @@ impl Lowerer<'_> {
         let coordinates = iter_stmt.apud.get(index).cloned().unwrap_or_default();
         let next_body = |lowerer: &mut Lowerer<'_>| {
             if index + 1 == iter_stmt.clauses.len() {
-                lowerer.lower_ergo_body(&iter_stmt.body)
+                lowerer.lower_itera_body_with_filters(&iter_stmt.body, &iter_stmt.filters)
             } else {
                 let nested = lowerer.lower_nested_itera_clause(iter_stmt, index + 1, span, lane);
                 HirBlock::simple(
@@ -1768,7 +1824,7 @@ impl Lowerer<'_> {
             .iter()
             .map(|source| self.lower_expr(source))
             .collect();
-        let body = self.lower_ergo_body(&iter_stmt.body);
+        let body = self.lower_itera_body_with_filters(&iter_stmt.body, &iter_stmt.filters);
         self.pop_scope();
         let expr = HirExpression {
             id: self.next_hir_id(),
@@ -1874,7 +1930,7 @@ impl Lowerer<'_> {
                 self.bind_local(*name, *def_id);
             }
         }
-        let body = self.lower_ergo_body(&iter_stmt.body);
+        let body = self.lower_itera_body_with_filters(&iter_stmt.body, &iter_stmt.filters);
         self.pop_scope();
         let expr = HirExpression {
             id: self.next_hir_id(),
@@ -2817,7 +2873,7 @@ fn enter_itera_scope(
         | radix_syntax::BindingPattern::Wildcard(_)
         | radix_syntax::BindingPattern::NameHole(_) => Vec::new(),
     };
-    let mut body = lowerer.lower_ergo_body(&iter_stmt.body);
+    let mut body = lowerer.lower_itera_body_with_filters(&iter_stmt.body, &iter_stmt.filters);
     body.statements.splice(0..0, pattern_locals);
     lowerer.pop_scope();
     (coordinate_bindings, thread_binding, body)

@@ -68,6 +68,7 @@ impl FunctionBuilder<'_> {
         group: Option<&HirExpression>,
         filum: Option<&(DefId, Symbol)>,
         binding: Option<&(DefId, Symbol)>,
+        filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         identity: Option<&HirExpression>,
         expr: &HirExpression,
@@ -87,7 +88,7 @@ impl FunctionBuilder<'_> {
         // A written range is walked by the range loop; the checker refused every clause a
         // range cannot carry (coordinates, groups, lanes, positional operators).
         if matches!(source.kind, radix_hir::HirExpressionKind::Intervallum { .. }) {
-            return self.lower_range_reduction_expr(op, source, binding, body, identity, expr);
+            return self.lower_range_reduction_expr(op, source, binding, filter, body, identity, expr);
         }
         // A grouped reduction a device runs as a whole-grid collective.
         let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
@@ -108,6 +109,7 @@ impl FunctionBuilder<'_> {
                     coordinates,
                     filum: None,
                     binding,
+                    filter,
                     body,
                     identity,
                 },
@@ -137,6 +139,7 @@ impl FunctionBuilder<'_> {
                         coordinates,
                         filum: Some(filum),
                         binding,
+                        filter,
                         body,
                         identity,
                     },
@@ -186,6 +189,7 @@ impl FunctionBuilder<'_> {
                     coordinates,
                     filum,
                     binding,
+                    filter,
                     body,
                     identity: None,
                 },
@@ -492,6 +496,7 @@ impl FunctionBuilder<'_> {
             element,
             matrix,
             dimensions.as_deref(),
+            filter,
             body,
             0,
             after,
@@ -548,6 +553,7 @@ impl FunctionBuilder<'_> {
         if matches!(op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::First) {
             if op != Op::First
                 && identity.is_none()
+                && filter.is_none()
                 && dimensions
                     .as_ref()
                     .is_some_and(|d| !d.is_empty() && d.iter().all(|n| *n > 0))
@@ -594,6 +600,7 @@ impl FunctionBuilder<'_> {
         op: radix_hir::HirReductionOp,
         source: &HirExpression,
         binding: Option<&(DefId, Symbol)>,
+        filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         identity: Option<&HirExpression>,
         expr: &HirExpression,
@@ -704,6 +711,7 @@ impl FunctionBuilder<'_> {
             step: step.as_deref(),
             identity,
             kind: *kind,
+            filter,
             body,
             fold_counter: body.is_none(),
             span: expr.span,
@@ -886,6 +894,7 @@ impl FunctionBuilder<'_> {
         element: TypeId,
         matrix: bool,
         dimensions: Option<&[i64]>,
+        filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         axis: usize,
         continuation: MirBlockId,
@@ -932,6 +941,7 @@ impl FunctionBuilder<'_> {
                 element,
                 matrix,
                 dimensions,
+                filter,
                 body,
                 axis + 1,
                 increment,
@@ -1022,6 +1032,15 @@ impl FunctionBuilder<'_> {
                     span,
                 );
                 self.assign(MirPlace::local(element_local), value, element_ty, span);
+            }
+            if let Some(filter) = filter {
+                let cond = self.lower_expr_value(filter)?;
+                let body_eval = self.fresh_block(filter.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: cond, then_block: body_eval, else_block: increment },
+                    filter.span,
+                );
+                self.switch_to(body_eval);
             }
             self.breakables.push(BreakableContext {
                 perge_target: Some(increment),

@@ -311,7 +311,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [150] dum_stmt
 dum_stmt ::= 'ขณะ' expression (block_stmt | ergo_joint statement) cape_clause?
 # [151] itera_stmt
-itera_stmt ::= 'วน' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? filum_clause? ('แปร' itera_binding | 'กำหนด'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'วน' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? filum_clause? ('แปร' itera_binding | 'กำหนด'? itera_binding)? ('ถ้า' expression)* (block_stmt | ergo_joint statement) cape_clause?
 # [152] itera_clause
 itera_clause ::= ('ออก' | 'ช่วง') expression ('และ' expression)* | implied_range ('และ' (implied_range | expression))*
 # [153] implied_range
@@ -543,9 +543,9 @@ reducta_group ::= 'ตาม' (group_key | '[' expression (',' expression)* ']')
 # [266] group_key
 group_key ::= unary_expr
 # [267] reducta_body
-reducta_body ::= ('กำหนด' | 'แปร') IDENTIFIER ('และ' IDENTIFIER)* block_stmt
+reducta_body ::= ('กำหนด' | 'แปร') IDENTIFIER ('และ' IDENTIFIER)* ('ถ้า' expression)* block_stmt
 # [268] carried_reducta_expr
-carried_reducta_expr ::= 'ลดรูป' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? 'พร้อม' expression 'ในชื่อ' IDENTIFIER ('แปร' itera_binding | 'กำหนด'? itera_binding)? block_stmt
+carried_reducta_expr ::= 'ลดรูป' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? 'พร้อม' expression 'ในชื่อ' IDENTIFIER ('แปร' itera_binding | 'กำหนด'? itera_binding)? ('ถ้า' expression)* block_stmt
 # [269] scan_expr
 scan_expr ::= 'scan' 'ผ่านทาง' scan_op ('total' ('inclusive' | 'exclusive'))? 'ออก' expression apud_clause scan_group? scan_order_clause? filum_clause 'กำหนด' IDENTIFIER block_stmt
 # [270] scan_op

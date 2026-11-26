@@ -1219,6 +1219,7 @@ impl TypeChecker<'_> {
                 group,
                 filum: thread,
                 binding,
+                filter,
                 body,
                 identity,
                 ..
@@ -1242,6 +1243,7 @@ impl TypeChecker<'_> {
                     group.as_mut(),
                     *thread,
                     *binding,
+                    filter.as_deref_mut(),
                     body.as_mut(),
                     identity.as_mut(),
                     expected,

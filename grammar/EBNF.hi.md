@@ -311,7 +311,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [150] dum_stmt
 dum_stmt ::= 'जबतक' expression (block_stmt | ergo_joint statement) cape_clause?
 # [151] itera_stmt
-itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? ('चर' itera_binding | 'बैठा'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? ('चर' itera_binding | 'बैठा'? itera_binding)? ('यदि' expression)* (block_stmt | ergo_joint statement) cape_clause?
 # [152] itera_clause
 itera_clause ::= ('सेवन' | 'सीमा') expression ('और' expression)* | implied_range ('और' (implied_range | expression))*
 # [153] implied_range
@@ -543,9 +543,9 @@ reducta_group ::= 'अनुसार' (group_key | '[' expression (',' expressi
 # [266] group_key
 group_key ::= unary_expr
 # [267] reducta_body
-reducta_body ::= ('बैठा' | 'चर') IDENTIFIER ('और' IDENTIFIER)* block_stmt
+reducta_body ::= ('बैठा' | 'चर') IDENTIFIER ('और' IDENTIFIER)* ('यदि' expression)* block_stmt
 # [268] carried_reducta_expr
-carried_reducta_expr ::= 'समेटो' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? 'साथ' expression 'रूपमें' IDENTIFIER ('चर' itera_binding | 'बैठा'? itera_binding)? block_stmt
+carried_reducta_expr ::= 'समेटो' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? 'साथ' expression 'रूपमें' IDENTIFIER ('चर' itera_binding | 'बैठा'? itera_binding)? ('यदि' expression)* block_stmt
 # [269] scan_expr
 scan_expr ::= 'scan' 'द्वारा' scan_op ('total' ('inclusive' | 'exclusive'))? 'सेवन' expression apud_clause scan_group? scan_order_clause? filum_clause 'बैठा' IDENTIFIER block_stmt
 # [270] scan_op

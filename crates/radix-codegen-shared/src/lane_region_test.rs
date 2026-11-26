@@ -54,6 +54,7 @@ fn reduction(id: u32, op: HirReductionOp, group: bool, span: Span) -> HirExpress
             group: group.then(|| Box::new(expression(93, HirExpressionKind::Vacua, span))),
             filum: Some((DefId(7), Symbol(8))),
             binding: None,
+            filter: None,
             body: None,
             identity: None,
             mutable: false,

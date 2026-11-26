@@ -311,7 +311,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [150] dum_stmt
 dum_stmt ::= 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # [151] itera_stmt
-itera_stmt ::= 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding)? ('si' expression)* (block_stmt | ergo_joint statement) cape_clause?
 # [152] itera_clause
 itera_clause ::= ('ex' | 'ab') expression ('et' expression)* | implied_range ('et' (implied_range | expression))*
 # [153] implied_range
@@ -543,9 +543,9 @@ reducta_group ::= 'pro' (group_key | '[' expression (',' expression)* ']')
 # [266] group_key
 group_key ::= unary_expr
 # [267] reducta_body
-reducta_body ::= ('sit' | 'varia') IDENTIFIER ('et' IDENTIFIER)* block_stmt
+reducta_body ::= ('sit' | 'varia') IDENTIFIER ('et' IDENTIFIER)* ('si' expression)* block_stmt
 # [268] carried_reducta_expr
-carried_reducta_expr ::= 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'cum' expression 'ut' IDENTIFIER ('varia' itera_binding | 'sit'? itera_binding)? block_stmt
+carried_reducta_expr ::= 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'cum' expression 'ut' IDENTIFIER ('varia' itera_binding | 'sit'? itera_binding)? ('si' expression)* block_stmt
 # [269] scan_expr
 scan_expr ::= 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER block_stmt
 # [270] scan_op

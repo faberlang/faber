@@ -82,6 +82,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
             group: None,
             filum: None,
             binding: None,
+            filter: None,
             body: None,
             identity: None,
             mutable: false,

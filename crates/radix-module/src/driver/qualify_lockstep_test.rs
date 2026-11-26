@@ -50,6 +50,7 @@ fn analyzed(target: Target) -> AnalyzedModule {
             group: None,
             filum: None,
             binding: None,
+            filter: None,
             body: None,
             identity: None,
             mutable: false,

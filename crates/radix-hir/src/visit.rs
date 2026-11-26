@@ -581,6 +581,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             group,
             filum,
             binding,
+            filter,
             body,
             identity,
             ..
@@ -603,6 +604,9 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             }
             if let Some(group) = group {
                 visitor.visit_expr(group);
+            }
+            if let Some(filter) = filter {
+                visitor.visit_expr(filter);
             }
             if let Some(body) = body {
                 visitor.visit_block(body);
@@ -1350,6 +1354,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             group,
             filum,
             binding,
+            filter,
             body,
             identity,
             ..
@@ -1372,6 +1377,9 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             }
             if let Some(group) = group {
                 visitor.visit_expr_mut(group);
+            }
+            if let Some(filter) = filter {
+                visitor.visit_expr_mut(filter);
             }
             if let Some(body) = body {
                 visitor.visit_block_mut(body);

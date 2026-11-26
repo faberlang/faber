@@ -311,7 +311,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [150] dum_stmt
 dum_stmt ::= '當' expression (block_stmt | ergo_joint statement) cape_clause?
 # [151] itera_stmt
-itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? ('變值' itera_binding | '設為'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? ('變值' itera_binding | '設為'? itera_binding)? ('若' expression)* (block_stmt | ergo_joint statement) cape_clause?
 # [152] itera_clause
 itera_clause ::= ('取自' | '範圍') expression ('且' expression)* | implied_range ('且' (implied_range | expression))*
 # [153] implied_range
@@ -543,9 +543,9 @@ reducta_group ::= '按' (group_key | '[' expression (',' expression)* ']')
 # [266] group_key
 group_key ::= unary_expr
 # [267] reducta_body
-reducta_body ::= ('設為' | '變值') IDENTIFIER ('且' IDENTIFIER)* block_stmt
+reducta_body ::= ('設為' | '變值') IDENTIFIER ('且' IDENTIFIER)* ('若' expression)* block_stmt
 # [268] carried_reducta_expr
-carried_reducta_expr ::= '歸約' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? '攜帶' expression '作為' IDENTIFIER ('變值' itera_binding | '設為'? itera_binding)? block_stmt
+carried_reducta_expr ::= '歸約' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? '攜帶' expression '作為' IDENTIFIER ('變值' itera_binding | '設為'? itera_binding)? ('若' expression)* block_stmt
 # [269] scan_expr
 scan_expr ::= 'scan' '經由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '設為' IDENTIFIER block_stmt
 # [270] scan_op

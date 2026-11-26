@@ -213,3 +213,42 @@ incipit {
         "reducta_range_source_requires_body",
     );
 }
+
+#[test]
+fn filtered_extrema_are_optional_and_non_bool_guards_are_rejected() {
+    use crate::test_support::assert_rejects_with_issue_la;
+
+    assert_accepts_la(
+        r"
+incipit {
+    sit lista<numerus> xs ← [1, -2, 3]
+    sit tensor<numerus, [3]> t ← xs ↦ tensor<numerus, [3]>
+    sit numerus s ← reducta via summa ex t sit x si x ≻ 0 { redde 2 * x }
+    sit numerus ∪ nihil m1 ← reducta via maxima ex t sit x si x ≻ 0 { redde x }
+    sit numerus ∪ nihil m2 ← reducta via minima ex 1 … 5 sit k si k ≻ 2 { redde k }
+    nota s
+    nota m1 vel 0
+    nota m2 vel 0
+}
+",
+    );
+    // Non-optional destination for filtered extremum is refused.
+    assert_rejects_with_issue_la(
+        r"
+incipit {
+    sit tensor<numerus, [3]> t ← [1, 2, 3] ↦ tensor<numerus, [3]>
+    sit numerus m ← reducta via maxima ex t sit x si x ≻ 0 { redde x }
+}
+",
+        "reducta_nullable_result_requires_coalesce",
+    );
+    // Non-boolean filter guard is refused on both `itera` and `reducta`.
+    assert_rejects_with_issue_la(
+        "incipit { itera ex [1, 2] sit x si x { scribe x } }",
+        "expression_type_mismatch",
+    );
+    assert_rejects_with_issue_la(
+        "incipit { sit tensor<numerus, [2]> t ← [1, 2] ↦ tensor<numerus, [2]>\n nota reducta via summa ex t sit x si x { redde x } }",
+        "expression_type_mismatch",
+    );
+}

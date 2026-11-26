@@ -278,6 +278,7 @@ impl FunctionBuilder<'_> {
             coordinates,
             filum: Some(filum),
             binding,
+            filter,
             body,
             identity,
             ..
@@ -299,6 +300,7 @@ impl FunctionBuilder<'_> {
                     coordinates,
                     filum: Some(filum),
                     binding: binding.as_ref(),
+                    filter: filter.as_deref(),
                     body: body.as_ref(),
                     identity,
                 },
@@ -327,7 +329,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
         form: MirFilumForm,
     ) -> Option<MirOperand> {
-        let HirExpressionKind::Reduction { op, source, coordinates, filum: Some(filum), binding, body, .. } =
+        let HirExpressionKind::Reduction { op, source, coordinates, filum: Some(filum), binding, filter, body, .. } =
             &reduction.kind
         else {
             return None;
@@ -341,6 +343,7 @@ impl FunctionBuilder<'_> {
                 coordinates,
                 filum: Some(filum),
                 binding: binding.as_ref(),
+                filter: filter.as_deref(),
                 body: body.as_ref(),
                 identity: Some(identity),
             },

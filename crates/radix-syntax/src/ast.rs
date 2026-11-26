@@ -1167,6 +1167,8 @@ pub struct IteraStmt {
     pub filum: Option<Ident>,
     /// Authored reassignment policy for introduced bindings.
     pub mutability: AstMutability,
+    /// Repeatable `si <cond>` filter guards after binders, combined as logical `and`.
+    pub filters: Vec<Expr>,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
     /// Attached error-handler clause, or `None` when no `cape` was written.
@@ -1725,6 +1727,8 @@ pub struct ReductaExpr {
     pub binding: Option<Ident>,
     /// Additional lockstep binders joined by `et`, in source order after `binding`.
     pub lockstep_bindings: Vec<Ident>,
+    /// Repeatable `si <cond>` filter guards after binders, combined as logical `and`.
+    pub filters: Vec<Expr>,
     /// Optional mapped-value/predicate body; absent together with `binding`.
     pub body: Option<BlockStmt>,
     /// Explicit `vel` identity expression, or `None` when none was supplied.
@@ -1746,6 +1750,8 @@ pub struct CarriedReductaExpr {
     pub mutability: AstMutability,
     /// Per-clause binders mirroring the source layout; omitted slots are NameHoles.
     pub bindings: Vec<Vec<BindingPattern>>,
+    /// Repeatable `si <cond>` filter guards after binders, combined as logical `and`.
+    pub filters: Vec<Expr>,
     /// Reduction body, parsed while carried-stop syntax is enabled.
     pub body: BlockStmt,
 }

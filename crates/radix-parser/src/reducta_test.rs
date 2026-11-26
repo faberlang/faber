@@ -37,6 +37,9 @@ impl KeywordPack for ReductionEnPack {
             "exclusive" => Some("ante"),
             "inclusive" => Some("usque"),
             "return" => Some("redde"),
+            "for" => Some("itera"),
+            "if" => Some("si"),
+            "print" => Some("scribe"),
             _ => None,
         }
     }
@@ -549,4 +552,45 @@ fn binder_arity_names_the_expected_and_actual_counts() {
             ("actual", "2"),
         ]),
     );
+}
+
+#[test]
+fn for_and_reduce_heads_accept_repeatable_filter_guards() {
+    let for_en = parse_ok_en("for from xs let x if x ≻ 0 if x ≺ 10 { print x }");
+    let StmtKind::Itera(itera) = &for_en.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected itera statement");
+    };
+    assert_eq!(itera.filters.len(), 2);
+
+    let for_la = parse_ok_la("itera ex xs sit x si x ≻ 0 { scribe x }");
+    let StmtKind::Itera(itera_la) = &for_la.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected itera statement");
+    };
+    assert_eq!(itera_la.filters.len(), 1);
+
+    let red_en = parse_ok_en("reduce via sum from xs let x if x ≻ 0 if x ≺ 10 { return 2 * x }");
+    let ExprKind::Reducta(red) = &expression_statement(&red_en).kind else {
+        panic!("expected reducta expression");
+    };
+    assert_eq!(red.filters.len(), 2);
+    assert!(red.body.is_some());
+
+    let red_la = parse_ok_la("reducta via summa ex xs sit x si x ≻ 0 { redde 2 * x }");
+    let ExprKind::Reducta(red_la) = &expression_statement(&red_la).kind else {
+        panic!("expected reducta expression");
+    };
+    assert_eq!(red_la.filters.len(), 1);
+    assert!(red_la.body.is_some());
+
+    // Inside a `for` loop source, `sit x si cond { ... }` still belongs to the enclosing `for` loop.
+    let nested = parse_program_la("itera ex reducta via summa ex xs sit x si x ≻ 0 { scribe x }");
+    let StmtKind::Itera(outer) = &nested.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected outer itera statement");
+    };
+    assert_eq!(outer.filters.len(), 1);
+    let ExprKind::Reducta(inner) = &outer.clauses[0].sources[0].kind else {
+        panic!("expected inner reducta source");
+    };
+    assert!(inner.filters.is_empty());
+    assert!(inner.body.is_none());
 }

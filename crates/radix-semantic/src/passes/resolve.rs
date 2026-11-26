@@ -917,6 +917,9 @@ fn resolve_itera_clauses(
     errors: &mut Vec<SemanticError>,
 ) {
     let Some(clause) = stmt.clauses.get(index) else {
+        for filter in &stmt.filters {
+            resolve_expr(resolver, interner, filter, errors);
+        }
         resolve_if_body(resolver, interner, &stmt.body, errors);
         return;
     };
@@ -962,6 +965,9 @@ fn resolve_itera_clauses(
                     errors,
                 );
             }
+        }
+        for filter in &stmt.filters {
+            resolve_expr(resolver, interner, filter, errors);
         }
         resolve_if_body(resolver, interner, &stmt.body, errors);
     }
@@ -1828,6 +1834,9 @@ fn resolve_expr(
                     errors,
                 );
             }
+            for filter in &expr.filters {
+                resolve_expr(resolver, interner, filter, errors);
+            }
             if let Some(body) = &expr.body {
                 resolve_block(resolver, interner, body, errors);
             }
@@ -1866,6 +1875,9 @@ fn resolve_expr(
                     expr.mutability == radix_syntax::AstMutability::Mutable,
                     errors,
                 );
+            }
+            for filter in &expr.filters {
+                resolve_expr(resolver, interner, filter, errors);
             }
             resolve_block(resolver, interner, &expr.body, errors);
             resolver.exit_scope();

@@ -311,7 +311,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [150] dum_stmt
 dum_stmt ::= 'trong_khi' expression (block_stmt | ergo_joint statement) cape_clause?
 # [151] itera_stmt
-itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? ('biến' itera_binding | 'đặt'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? ('biến' itera_binding | 'đặt'? itera_binding)? ('nếu' expression)* (block_stmt | ergo_joint statement) cape_clause?
 # [152] itera_clause
 itera_clause ::= ('từ' | 'khoảng') expression ('và' expression)* | implied_range ('và' (implied_range | expression))*
 # [153] implied_range
@@ -543,9 +543,9 @@ reducta_group ::= 'theo' (group_key | '[' expression (',' expression)* ']')
 # [266] group_key
 group_key ::= unary_expr
 # [267] reducta_body
-reducta_body ::= ('đặt' | 'biến') IDENTIFIER ('và' IDENTIFIER)* block_stmt
+reducta_body ::= ('đặt' | 'biến') IDENTIFIER ('và' IDENTIFIER)* ('nếu' expression)* block_stmt
 # [268] carried_reducta_expr
-carried_reducta_expr ::= 'rút_gọn' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? 'cùng' expression 'như' IDENTIFIER ('biến' itera_binding | 'đặt'? itera_binding)? block_stmt
+carried_reducta_expr ::= 'rút_gọn' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? 'cùng' expression 'như' IDENTIFIER ('biến' itera_binding | 'đặt'? itera_binding)? ('nếu' expression)* block_stmt
 # [269] scan_expr
 scan_expr ::= 'scan' 'thông_qua' scan_op ('total' ('inclusive' | 'exclusive'))? 'từ' expression apud_clause scan_group? scan_order_clause? filum_clause 'đặt' IDENTIFIER block_stmt
 # [270] scan_op

@@ -311,7 +311,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [150] dum_stmt
 dum_stmt ::= 'طالما' expression (block_stmt | ergo_joint statement) cape_clause?
 # [151] itera_stmt
-itera_stmt ::= 'كرر' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('متغير' itera_binding | 'ليكن'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'كرر' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('متغير' itera_binding | 'ليكن'? itera_binding)? ('إذا' expression)* (block_stmt | ergo_joint statement) cape_clause?
 # [152] itera_clause
 itera_clause ::= ('من' | 'نطاق') expression ('و' expression)* | implied_range ('و' (implied_range | expression))*
 # [153] implied_range
@@ -543,9 +543,9 @@ reducta_group ::= 'حسب' (group_key | '[' expression (',' expression)* ']')
 # [266] group_key
 group_key ::= unary_expr
 # [267] reducta_body
-reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER ('و' IDENTIFIER)* block_stmt
+reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER ('و' IDENTIFIER)* ('إذا' expression)* block_stmt
 # [268] carried_reducta_expr
-carried_reducta_expr ::= 'اختزل' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? 'مع' expression 'كـ' IDENTIFIER ('متغير' itera_binding | 'ليكن'? itera_binding)? block_stmt
+carried_reducta_expr ::= 'اختزل' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? 'مع' expression 'كـ' IDENTIFIER ('متغير' itera_binding | 'ليكن'? itera_binding)? ('إذا' expression)* block_stmt
 # [269] scan_expr
 scan_expr ::= 'scan' 'عبر' scan_op ('total' ('inclusive' | 'exclusive'))? 'من' expression apud_clause scan_group? scan_order_clause? filum_clause 'ليكن' IDENTIFIER block_stmt
 # [270] scan_op

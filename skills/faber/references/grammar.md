@@ -32,7 +32,8 @@ The en forms writers most often need (all probed against the built binary):
 | `for from x` / `for ref m` / `for range a ‥ b step k` | `itera ex x` / `itera de m` / `itera ab a ‥ b per k` | iterate values / map keys / integer range |
 | `for from a and b, exclusive n let x and y, i` | `itera ex a et b, ante n sit x et y, i` | comma-separated clauses are nested loops (leftmost outermost); `and`/`et` joins lockstep sources and matching binders within one `from`/`ex` clause, while commas separate clauses and binder groups; each `range`/`ab` clause has one range and `ref`/`de` remains a single-source key loop; `let` may be omitted, and the whole binder series may be omitted to discard values |
 | `for from a and b at [i]` | `itera ex a et b apud [i]` | coordinates are clause-by-clause, outer first; lockstep sources in one clause share a coordinate set |
-| `reduce via sum from x at [i]? thread f let s { … }` | `reducta via summa ex x apud? filum f sit s { … }` | device sum reduction (see below) |
+| `for from xs let x if x ≻ 0 { … }` | `itera ex xs sit x si x ≻ 0 { … }` | repeatable `if`/`si` filter guard after binders (logical `and`); false skips the element (`continue`) |
+| `reduce via sum from x at [i]? thread f let s if cond? { … }` | `reducta via summa ex x apud? filum f sit s si cond? { … }` | reduction with optional repeatable `if`/`si` filter guard after binders (false contributes the operator identity; guarded `max`/`min`/`argmax`/`argmin` return `T ∪ none`) |
 | `while` | `dum` | pre-test loop (`do … while` = post-test; la `fac … dum`) |
 | `if` / `elif` / `else` | `si` / `sin` / `secus` | conditionals |
 | `then` | `ergo` | one-statement body joint |

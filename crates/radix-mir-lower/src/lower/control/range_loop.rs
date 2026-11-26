@@ -154,6 +154,19 @@ impl FunctionBuilder<'_> {
         match (binder, range.body) {
             (Some(binder), Some(body)) => {
                 self.copy_range_binder(binder, index, index_ty, range.span);
+                if let Some(filter) = range.filter {
+                    let cond = self.lower_expr_value(filter)?;
+                    let body_eval_id = self.fresh_block(body.span);
+                    self.terminate_current(
+                        MirTerminatorKind::Branch {
+                            condition: cond,
+                            then_block: body_eval_id,
+                            else_block: increment_id,
+                        },
+                        filter.span,
+                    );
+                    self.switch_to(body_eval_id);
+                }
                 self.visit_block(body);
             }
             (None, None) if range.fold_counter => {
