@@ -235,6 +235,7 @@ filtrum = "مرشح"
 series = "سلسلة"
 census = "تعداد"
 ratio = "سجل"
+verba = "كلمات"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "قناة"
@@ -2671,6 +2672,26 @@ help = "استخدم عمليات البتات، أو حوّل إلى نوع ر�
 [diagnostics.SEM011.issues.bits_operand_mismatch]
 message = "يجب أن تكون operands البتات بنفس width ولا تختلط مع الأرقام"
 help = "استخدم قيمتين بنفس width لـ bN؛ لا يختلط bN مع الأرقام أو widths أخرى"
+
+[diagnostics.SEM011.issues.words_count_out_of_range]
+message = "عدد الكلمات {count} خارج النطاق المسموح 1..=32"
+help = "استخدم عدداً ثابتاً من 1 إلى 32 (w1 إلى w32 أو كلمات<حجم N>)"
+
+[diagnostics.SEM011.issues.words_arithmetic_refused]
+message = "لا توجد عمليات حسابية على الكلمات"
+help = "استخرج خانة b32 عبر x[i] أو حوّل عبر ↦ أولاً"
+
+[diagnostics.SEM011.issues.words_ordering_refused]
+message = "لا يوجد ترتيب ضمني للكلمات"
+help = "قارن خانات b32 الفردية أو حوّل صراحةً أولاً"
+
+[diagnostics.SEM011.issues.words_shift_refused]
+message = "لا توجد إزاحة عبر الكلمات"
+help = "أزح خانات b32 الفردية عبر x[i] بدلاً من ذلك"
+
+[diagnostics.SEM011.issues.words_operand_mismatch]
+message = "يجب أن يكون لمعاملات الكلمات نفس العرض ولا تختلط مع الأرقام"
+help = "استخدم قيمتين من نفس العرض wN"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "postfix increment/decrement يتطلب {numerus} operand"

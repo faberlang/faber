@@ -544,6 +544,7 @@ impl UseVisitor<'_> {
             | Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedOcteti { .. }
+            | Type::Words { .. }
             | Type::TensorEdgePolicy(_)
             // Tuple elements are not expanded by this match. This is a coverage limitation
             // of the inventory, not evidence that tuple elements cannot name types.

@@ -1165,7 +1165,8 @@ pub(super) fn classify_static_index_range(
         Type::BoundedArray { capacity, .. }
         | Type::BoundedTextus { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity } => {
+        | Type::BoundedOcteti { capacity }
+        | Type::Words { count: capacity } => {
             let capacity = checker.resolve_index(capacity);
             let IndexExpr::Literal(value) = checker.types.get_index(capacity) else {
                 return StaticIndexRange::Unknown;

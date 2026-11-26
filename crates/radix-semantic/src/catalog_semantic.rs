@@ -1046,6 +1046,21 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "bits_literal_out_of_range" => {
             Some("write a literal that fits in the bits width, such as 0xff for a b8".to_owned())
         }
+        "words_count_out_of_range" => Some(
+            "use a static word count from 1 to 32 (w1 through w32, or words<size N>)".to_owned(),
+        ),
+        "words_arithmetic_refused" => Some(
+            "words have no arithmetic; extract or convert a lane/scalar with [i] or ↦ first".to_owned(),
+        ),
+        "words_ordering_refused" => Some(
+            "words have no implicit ordering; compare individual b32 lanes or convert explicitly first".to_owned(),
+        ),
+        "words_shift_refused" => Some(
+            "words have no cross-word shift; shift individual b32 lanes with x[i] instead".to_owned(),
+        ),
+        "words_operand_mismatch" => Some(
+            "use two values of the same wN width; a wN does not mix with numbers or other widths".to_owned(),
+        ),
         "same_width_integer_operands_required" => {
             Some("convert integer operands to the same width before applying this operator".to_owned())
         }

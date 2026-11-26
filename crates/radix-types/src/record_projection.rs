@@ -715,6 +715,7 @@ fn scalar_metadata(ty: &Type) -> bool {
                 | Primitive::Littera
         ) | Type::SizedNumeric(_, _)
             | Type::Bits(_)
+            | Type::Words { .. }
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }

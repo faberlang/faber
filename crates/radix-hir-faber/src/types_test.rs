@@ -116,6 +116,7 @@ impl KeywordSurface for LatinSurface {
             TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum) => "intervallum",
             TypeBindingKind::ModularWord => "modulus",
             TypeBindingKind::Ratio => "ratio",
+            TypeBindingKind::Words => "verba",
             _ => "ignotum",
         }
     }

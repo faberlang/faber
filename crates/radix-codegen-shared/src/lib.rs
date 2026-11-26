@@ -78,6 +78,8 @@ pub mod text_literal;
 pub mod unbounded_gate;
 /// Shared construction of target-specific unsupported-form errors.
 pub mod unsupported;
+/// Multi-word (`w1`–`w32` / `verba<magnitudo N>`) admission checks.
+pub mod words_gate;
 /// Target-neutral generated-host emission policy.
 pub use host_emission::{HostEmissionOptions, HostEnvironment};
 /// Target-neutral generated-host worker policy.
@@ -479,6 +481,8 @@ pub use tensor_lift_gate::{
 pub use unbounded_gate::{big_literal_unsupported, reject_unbounded_integer};
 /// Recovery-expression checks, owned by [`validation`].
 pub use validation::{find_error_expr_in_program, reject_hir_errors};
+/// Multi-word type admission, owned by [`words_gate`].
+pub use words_gate::reject_words_type;
 
 #[cfg(test)]
 #[path = "not_yet_issue_test.rs"]

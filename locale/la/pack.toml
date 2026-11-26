@@ -247,6 +247,7 @@ filtrum = "filtrum"
 series = "series"
 census = "census"
 ratio = "ratio"
+verba = "verba"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "sermo"
@@ -3556,6 +3557,26 @@ help = "use the bit operations, or convert to a number type with ↦ first"
 [diagnostics.SEM011.issues.bits_operand_mismatch]
 message = "bit operands must have the same width and may not mix with numbers"
 help = "use two values of the same bN width; a bN does not mix with numbers or other widths"
+
+[diagnostics.SEM011.issues.words_count_out_of_range]
+message = "numerus verborum {count} extra fines admissos 1..=32 est"
+help = "adhibe numerum verborum staticum inter 1 et 32 (w1 usque ad w32, aut verba<magnitudo N>)"
+
+[diagnostics.SEM011.issues.words_arithmetic_refused]
+message = "verba arithmeticam non habent"
+help = "extrahe b32 per x[i] aut verte per ↦ prius"
+
+[diagnostics.SEM011.issues.words_ordering_refused]
+message = "verba ordinem implicitum non habent"
+help = "compara singula b32 aut verte explicite prius"
+
+[diagnostics.SEM011.issues.words_shift_refused]
+message = "verba translationem trans verba non habent"
+help = "transmove singula b32 per x[i] potius"
+
+[diagnostics.SEM011.issues.words_operand_mismatch]
+message = "operandi verborum eandem magnitudinem habere debent neque cum numeris misceri possunt"
+help = "adhibe duos valores eiusdem magnitudinis wN"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "postfix increment/decrement requires numerus operand"

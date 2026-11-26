@@ -1,0 +1,17 @@
++++ toml
+term = "words"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "base_type"]
+category = "words"
+canonical = false
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:words_arithmetic_refused"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(w4 a, w4 b) → w4 {
+    return a + b
+}

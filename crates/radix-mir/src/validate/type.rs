@@ -927,6 +927,12 @@ impl Validator<'_, '_> {
             Type::TensorEdgePolicy(_) => {
                 self.error(span, "MIR type is a type-only tensor edge-policy marker");
             }
+            Type::Words { .. } => {
+                self.error(
+                    span,
+                    "MIR type `words` is not yet supported in MIR lowering",
+                );
+            }
             Type::Array(inner)
             | Type::Set(inner)
             | Type::Promissum(inner)

@@ -1321,6 +1321,10 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
             )
         }
         Type::Bits(width) => format!("bits:{}", width.faber_marker()),
+        Type::Words { count } => format!(
+            "words<{}>",
+            crate::semantic::format_figura(*count, &analysis.types, &analysis.interner)
+        ),
         Type::SaturatingWord(width) => format!("saturating-word:{}", width.faber_marker()),
         Type::PolicyFloat(policy, width) => {
             format!("policy-float:{}:{}", policy.word(), width.faber_marker())

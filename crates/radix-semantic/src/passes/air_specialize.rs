@@ -983,7 +983,8 @@ fn contains_unresolved_type(
         }
         Type::BoundedTextus { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity } => !index_is_specializable(
+        | Type::BoundedOcteti { capacity }
+        | Type::Words { count: capacity } => !index_is_specializable(
             *capacity,
             types,
             &mut FxHashSet::default(),

@@ -1118,6 +1118,7 @@ fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
             RelationalTypeKind::Census => "census",
         },
         TypeBindingKind::Ratio => "ratio",
+        TypeBindingKind::Words => "verba",
         TypeBindingKind::Erratum => "erratum",
         // The registry identity is the canonical genus name `trapped` (the
         // builtin registers that symbol); a pack's surface row spells it for
@@ -1329,6 +1330,8 @@ pub enum TypeBindingKind {
     Relational(RelationalTypeKind),
     /// Labeled ad-hoc aggregate (`ratio<label: T, …>` → `Type::Record`).
     Ratio,
+    /// Multi-word value family (`verba<magnitudo N>`, en `words<size N>`).
+    Words,
     /// Compiler-owned error carrier `erratum<T>` (en `error`): the generic
     /// payload genus a `⇥ T` channel names.
     Erratum,
@@ -1886,6 +1889,7 @@ fn insert_latin_extra_types(types: &mut BTreeMap<String, TypeBinding>) {
             TypeBindingKind::Relational(RelationalTypeKind::Census),
         ),
         ("ratio", TypeBindingKind::Ratio),
+        ("verba", TypeBindingKind::Words),
         ("erratum", TypeBindingKind::Erratum),
         ("sermo", TypeBindingKind::Frame(FrameTypeKind::Sermo)),
         ("scrinium", TypeBindingKind::Frame(FrameTypeKind::Scrinium)),
@@ -3427,6 +3431,7 @@ fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
         "series" => return Some(TypeBindingKind::Relational(RelationalTypeKind::Series)),
         "census" => return Some(TypeBindingKind::Relational(RelationalTypeKind::Census)),
         "ratio" => return Some(TypeBindingKind::Ratio),
+        "verba" => return Some(TypeBindingKind::Words),
         "erratum" => return Some(TypeBindingKind::Erratum),
         "trapped" => return Some(TypeBindingKind::Trapped),
         "sermo" => return Some(TypeBindingKind::Frame(FrameTypeKind::Sermo)),

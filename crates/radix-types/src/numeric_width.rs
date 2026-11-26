@@ -114,6 +114,32 @@ impl BitsWidth {
     }
 }
 
+/// Maximum static word count for the `w1`..`w32` / `verba<magnitudo N>` family.
+pub const MAX_WORDS_COUNT: u64 = 32;
+
+/// Parse a `wN` type-position word-count marker (`w0`, `w1`..`w32`, `w33`, ...).
+///
+/// Requires `w` followed by canonical decimal digits with no leading zeros
+/// (except `w0`). Returns `None` for non-digit suffixes or leading-zero
+/// spellings like `w01`.
+#[must_use]
+pub fn parse_words_sugar_count(name: &str) -> Option<u64> {
+    let digits = name.strip_prefix('w')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if digits.len() > 1 && digits.starts_with('0') {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+/// Whether `name` is a valid short-sugar multi-word type marker (`w1`..`w32`).
+#[must_use]
+pub fn is_words_sugar_name(name: &str) -> bool {
+    matches!(parse_words_sugar_count(name), Some(1..=MAX_WORDS_COUNT))
+}
+
 /// Reserved former decimal marker, retained only to select the removal diagnostic.
 /// It is recognized in type positions but never produces a valid numeric width.
 pub const REMOVED_D32_MARKER: &str = "d32";

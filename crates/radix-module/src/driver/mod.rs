@@ -955,6 +955,7 @@ fn generate_output(
     // runner, and Metal; Metal validates each operation and conversion shape
     // in its emitter before producing output.
     radix_codegen_shared::reject_bits_type(&analysis.types, target)?;
+    radix_codegen_shared::reject_words_type(&analysis.types, target)?;
     // A ledger (`ledger<K, V>`) likewise has no carrier on any target yet.
     radix_codegen_shared::reject_ledger_type(&analysis.types, target)?;
     // A ranged store policy is applied only by the Faber re-emitter, the MIR

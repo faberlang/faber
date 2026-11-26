@@ -103,6 +103,14 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
         Type::BoundedOcteti { capacity } => {
             format!("lista<b8, {}>", format_capacity(*capacity, types, interner))
         }
+        Type::Words { count } => match types.get_index(*count) {
+            radix_types::IndexExpr::Literal(n)
+                if (1..=radix_types::numeric_width::MAX_WORDS_COUNT).contains(n) =>
+            {
+                format!("w{n}")
+            }
+            _ => format!("verba<{}>", format_capacity(*count, types, interner)),
+        },
 
         Type::Map(key, value) => format!(
             "tabula<{}, {}>",

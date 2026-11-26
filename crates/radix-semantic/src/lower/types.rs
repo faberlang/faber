@@ -1064,6 +1064,30 @@ impl Lowerer<'_> {
             return Some(self.lower_trapping_word_type(params));
         }
 
+        if name_str == "verba" {
+            return Some(self.lower_words_type(params));
+        }
+
+        if let Some(word_count) = crate::numeric_width::parse_words_sugar_count(name_str) {
+            if !params.is_empty() {
+                self.error(crate::numeric_width::WidthLowerIssue::Params.issue());
+                return Some(self.types.intern(Type::Error));
+            }
+            if word_count == 0 || word_count > radix_types::numeric_width::MAX_WORDS_COUNT {
+                self.push_error(
+                    crate::SemanticErrorKind::OperandTypesInvalid,
+                    vec![
+                        DiagnosticArg::new("issue", "words_count_out_of_range"),
+                        DiagnosticArg::new("count", word_count.to_string()),
+                    ],
+                    self.current_span,
+                );
+                return Some(self.types.intern(Type::Error));
+            }
+            let count = self.types.intern_index(IndexExpr::Literal(word_count));
+            return Some(self.types.words(count));
+        }
+
         if crate::numeric_width::is_standalone_width_name(name_str) {
             if crate::numeric_width::has_range_arg(params) {
                 // The policy word is mandatory with a range (`u8<0‥8>` is
@@ -1323,6 +1347,7 @@ impl Lowerer<'_> {
                 Some(self.lower_tensor_edge_policy_type(policy, params))
             }
             crate::locale::TypeBindingKind::Ratio => Some(self.lower_ratio_type(params)),
+            crate::locale::TypeBindingKind::Words => Some(self.lower_words_type(params)),
             // Shape families require dedicated TypeExprKind nodes, not a flat argument list.
             // Other rows have no direct constructor in this locale dispatcher and continue
             // through canonical-name lookup. In particular, bare series keeps its dynamic
@@ -1386,6 +1411,34 @@ impl Lowerer<'_> {
             return self.types.intern(Type::Error);
         }
         self.types.primitive(prim)
+    }
+
+    fn lower_words_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
+        match params {
+            [count_arg] => {
+                let Some(count) = self.lower_generic_index_arg(count_arg) else {
+                    return self.types.intern(Type::Error);
+                };
+                if let IndexExpr::Literal(n) = self.types.get_index(count)
+                    && (*n == 0 || *n > radix_types::numeric_width::MAX_WORDS_COUNT)
+                {
+                    self.push_error(
+                        crate::SemanticErrorKind::OperandTypesInvalid,
+                        vec![
+                            DiagnosticArg::new("issue", "words_count_out_of_range"),
+                            DiagnosticArg::new("count", n.to_string()),
+                        ],
+                        self.current_span,
+                    );
+                    return self.types.intern(Type::Error);
+                }
+                self.types.words(count)
+            }
+            _ => {
+                self.error("primitive_params");
+                self.types.intern(Type::Error)
+            }
+        }
     }
 
     /// Lower bare or single-capacity ascii/text, retaining holes or parameters as index terms.

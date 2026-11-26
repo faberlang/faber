@@ -255,6 +255,7 @@ filtrum = "filter"
 series = "series"
 census = "census"
 ratio = "record"
+verba = "words"
 # Conversation family (DECISIONS D6.16, amended 2026-11-01: the inbound view
 # pairs `receive` with `send`). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
@@ -3994,6 +3995,26 @@ help = "use bit operations, or convert to a same-width numeric type with ↦ fir
 [diagnostics.SEM011.issues.bits_operand_mismatch]
 message = "bit operands must have the same width and may not mix with numbers"
 help = "use two values of the same bN width; a bN does not mix with numbers or other widths"
+
+[diagnostics.SEM011.issues.words_count_out_of_range]
+message = "word count {count} is outside the admitted range 1..=32"
+help = "use a static word count from 1 to 32 (w1 through w32, or words<size N>)"
+
+[diagnostics.SEM011.issues.words_arithmetic_refused]
+message = "words have no arithmetic"
+help = "extract a b32 lane with x[i] or convert with ↦ first"
+
+[diagnostics.SEM011.issues.words_ordering_refused]
+message = "words have no implicit whole-value ordering"
+help = "compare individual b32 lanes or convert explicitly first"
+
+[diagnostics.SEM011.issues.words_shift_refused]
+message = "words have no cross-word shift"
+help = "shift individual b32 lanes with x[i] instead"
+
+[diagnostics.SEM011.issues.words_operand_mismatch]
+message = "word operands must have the same count and may not mix with numbers"
+help = "use two values of the same wN width; a wN does not mix with numbers or other widths"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "postfix increment/decrement requires int operand"

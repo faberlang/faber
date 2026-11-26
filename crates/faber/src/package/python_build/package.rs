@@ -294,6 +294,7 @@ fn preflight_python_unit(
 ) -> Result<(), radix_codegen_shared::CodegenError> {
     let analysis: &AnalyzedModule = &unit.analysis;
     radix_codegen_shared::reject_bits_type(&analysis.types, PYTHON_TARGET)?;
+    radix_codegen_shared::reject_words_type(&analysis.types, PYTHON_TARGET)?;
     radix_codegen_shared::reject_ledger_type(&analysis.types, PYTHON_TARGET)?;
     radix_codegen_shared::reject_ranged_int_type(&analysis.types, PYTHON_TARGET)?;
     radix_codegen_shared::reject_ranged_float_type(&analysis.types, PYTHON_TARGET)?;

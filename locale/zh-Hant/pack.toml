@@ -235,6 +235,7 @@ filtrum = "篩選器"
 series = "序列"
 census = "普查"
 ratio = "記錄"
+verba = "詞"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "通道"
@@ -2711,6 +2712,26 @@ help = "使用位元運算，或先以 ↦ 轉換為數值型別"
 [diagnostics.SEM011.issues.bits_operand_mismatch]
 message = "位元運算元必須具有相同寬度，且不能與數值混用"
 help = "使用兩個相同寬度的 bN 值；bN 不與數值或其他寬度混用"
+
+[diagnostics.SEM011.issues.words_count_out_of_range]
+message = "字數 {count} 超出允許範圍 1..=32"
+help = "使用 1 到 32 之間的靜態字數（w1 到 w32，或 詞<大小 N>）"
+
+[diagnostics.SEM011.issues.words_arithmetic_refused]
+message = "多字值不支援算術運算"
+help = "先用 x[i] 提取 b32 通道或用 ↦ 轉換"
+
+[diagnostics.SEM011.issues.words_ordering_refused]
+message = "多字值不支援隱式大小比較"
+help = "逐個比較 b32 通道或先顯式轉換"
+
+[diagnostics.SEM011.issues.words_shift_refused]
+message = "多字值不支援跨字移位"
+help = "請改用 x[i] 對單個 b32 通道移位"
+
+[diagnostics.SEM011.issues.words_operand_mismatch]
+message = "多字運算元必須具有相同寬度，且不能與數值混用"
+help = "使用兩個相同寬度的 wN 值"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "字尾遞增／遞減需要 numerus 運算元"

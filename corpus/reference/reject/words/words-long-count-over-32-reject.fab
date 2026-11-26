@@ -1,0 +1,16 @@
++++ toml
+term = "words"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "base_type"]
+category = "words"
+canonical = false
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:words_count_out_of_range"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(words<size 33> x) → void {
+}

@@ -1513,6 +1513,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.bits_negation(operand, Some(operand_ty), None) {
                     return result;
                 }
+                if let Some(result) = self.words_negation(operand_ty, operand.span) {
+                    return result;
+                }
                 if self.is_infer(self.resolve_inferred_type(operand_ty)) {
                     let number = self.number_type();
                     return self.unify_assign_issue(
@@ -1583,6 +1586,10 @@ impl TypeChecker<'_> {
                 }
                 if self.bits_key_of(operand_resolved).is_some() {
                     // `¬` flips exactly N bits and keeps the `bN` (or `B`).
+                    return self.numeric_expected_type(operand_resolved);
+                }
+                if self.words_count_of(operand_resolved).is_some() {
+                    // `¬` flips all N 32-bit words and keeps `wN`.
                     return self.numeric_expected_type(operand_resolved);
                 }
                 if self.integer_shape(operand_resolved).is_none() {
@@ -1908,6 +1915,9 @@ impl TypeChecker<'_> {
         match op {
             HirBinOp::Add => {
                 let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
+                if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -1951,6 +1961,9 @@ impl TypeChecker<'_> {
             }
             HirBinOp::Sub => {
                 let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
+                if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -1978,6 +1991,9 @@ impl TypeChecker<'_> {
             }
             HirBinOp::Mul | HirBinOp::Div => {
                 let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
+                if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -1999,6 +2015,9 @@ impl TypeChecker<'_> {
             }
             HirBinOp::Mod => {
                 let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
+                if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -2017,6 +2036,9 @@ impl TypeChecker<'_> {
                     // operands, so a width-generic body has no single result type.
                     self.invalid_operand_types(INTEGER_PARAM_TRUE_DIVISION_REFUSED, lhs.span);
                     return self.error_type;
+                }
+                if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
                 }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
@@ -2085,6 +2107,9 @@ impl TypeChecker<'_> {
                 let (lhs_ty, rhs_ty) = self.check_integer_operands(op, lhs, rhs, expected);
                 if self.reject_negative_shift_count(op, rhs) {
                     return self.error_type;
+                }
+                if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
                 }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
@@ -2203,6 +2228,9 @@ impl TypeChecker<'_> {
         rhs: &mut HirExpression,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_littera_operands(lhs, rhs, false);
+        if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+            return result;
+        }
         if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
@@ -2258,6 +2286,9 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Ignotum)
         ) {
             return self.types.primitive(Primitive::Ignotum);
+        }
+        if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+            return result;
         }
         if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;

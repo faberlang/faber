@@ -2292,6 +2292,22 @@ fn resolve_type_expr(
                     return;
                 }
             }
+            if name_str == "verba" {
+                match params.as_slice() {
+                    [] => errors.push(lowering_error(ISSUE_PRIMITIVE_PARAMS, name.span)),
+                    [count] => {
+                        validate_count_param(
+                            resolver,
+                            interner,
+                            count,
+                            crate::numeric_width::WidthLowerIssue::CAPACITY_NEEDS_SIZE,
+                            errors,
+                        );
+                    }
+                    _ => errors.push(lowering_error(ISSUE_PRIMITIVE_PARAMS, name.span)),
+                }
+                return;
+            }
             if name_str == "intervallum" {
                 // The first argument is the bound type; the optional second is
                 // the compile-time step, which the type-lowering sites validate
@@ -3486,7 +3502,9 @@ fn is_builtin_type(name: &str) -> bool {
             | "json"
             | "valor"
             | "instans"
+            | "verba"
     ) || crate::numeric_width::is_numeric_width_type_sugar(name)
+        || crate::numeric_width::parse_words_sugar_count(name).is_some()
 }
 
 /// Introduce a local for each binding leaf, including an optional rest name.

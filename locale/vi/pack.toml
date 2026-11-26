@@ -235,6 +235,7 @@ filtrum = "bộ_lọc"
 series = "chuỗi"
 census = "điều_tra"
 ratio = "bản_ghi"
+verba = "từ_máy"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "kênh"
@@ -2707,6 +2708,26 @@ help = "dùng các phép toán bit, hoặc chuyển sang kiểu số bằng ↦ 
 [diagnostics.SEM011.issues.bits_operand_mismatch]
 message = "các toán hạng bit phải cùng độ rộng và không được trộn với số"
 help = "dùng hai giá trị bN cùng độ rộng; bN không trộn với số hoặc độ rộng khác"
+
+[diagnostics.SEM011.issues.words_count_out_of_range]
+message = "số lượng từ {count} nằm ngoài phạm vi cho phép 1..=32"
+help = "dùng số lượng từ tĩnh từ 1 đến 32 (w1 đến w32 hoặc từ_máy<kích_thước N>)"
+
+[diagnostics.SEM011.issues.words_arithmetic_refused]
+message = "từ máy không có phép toán số học"
+help = "trích xuất làn b32 bằng x[i] hoặc chuyển đổi bằng ↦ trước"
+
+[diagnostics.SEM011.issues.words_ordering_refused]
+message = "từ máy không có thứ tự ngầm định"
+help = "so sánh từng làn b32 riêng lẻ hoặc chuyển đổi tường minh trước"
+
+[diagnostics.SEM011.issues.words_shift_refused]
+message = "từ máy không có phép dịch bit xuyên từ"
+help = "hãy dịch từng làn b32 bằng x[i] thay thế"
+
+[diagnostics.SEM011.issues.words_operand_mismatch]
+message = "toán hạng từ máy phải cùng độ rộng và không thể trộn với số"
+help = "dùng hai giá trị cùng độ rộng wN"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "tăng/giảm hậu tố cần toán hạng numerus"

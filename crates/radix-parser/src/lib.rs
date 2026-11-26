@@ -1406,7 +1406,9 @@ impl Parser {
         }
         // Width markers must reach type parsing even without a reader type row; otherwise a
         // pattern such as `casu u8` would become an ordinary name pattern.
-        if radix_types::numeric_width::is_numeric_width_type_sugar(source) {
+        if radix_types::numeric_width::is_numeric_width_type_sugar(source)
+            || radix_types::numeric_width::parse_words_sugar_count(source).is_some()
+        {
             return true;
         }
         self.is_latin_type_word(source)
@@ -2432,6 +2434,10 @@ mod conversio_binary_operator_test;
 #[cfg(test)]
 #[path = "name_hole_test.rs"]
 mod name_hole_test;
+
+#[cfg(test)]
+#[path = "words_test.rs"]
+mod words_test;
 
 #[cfg(test)]
 #[path = "underscore_name_test.rs"]

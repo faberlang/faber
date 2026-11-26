@@ -334,7 +334,9 @@ impl Parser {
             } else if self.eat(&TokenKind::LtAscii) {
                 self.parse_angle_type_args(name, path, &name_str)?
             } else if path.len() == 1 {
-                if radix_types::numeric_width::is_standalone_width_name(&name_str) {
+                if radix_types::numeric_width::is_standalone_width_name(&name_str)
+                    || radix_types::numeric_width::parse_words_sugar_count(&name_str).is_some()
+                {
                     form = TypeFormLevel::SHORT;
                 }
                 TypeExprKind::Named(name, Vec::new())

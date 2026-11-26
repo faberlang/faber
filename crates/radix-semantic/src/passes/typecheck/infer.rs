@@ -765,6 +765,13 @@ impl TypeChecker<'_> {
                 };
                 return self.types.bounded_octeti(capacity);
             }
+            (Type::Words { count: ca }, Type::Words { count: cb }) => {
+                let Ok(count) = super::tensor_index::unify_tensor_shape_indices(self, ca, cb, span)
+                else {
+                    return self.error_type;
+                };
+                return self.types.words(count);
+            }
             (
                 Type::BoundedArray {
                     element: ea,

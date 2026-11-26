@@ -257,6 +257,7 @@ mod sort_expr;
 #[cfg(test)]
 #[path = "sort_expr_test.rs"]
 mod sort_expr_test;
+mod words;
 /// Pre-intern rewrite-local names while semantic analysis still owns the mutable interner.
 pub(crate) use numeric_twin::intern_place_temporaries;
 /// Canonical numeric-twin names for presentation consumers; see each function's contract.

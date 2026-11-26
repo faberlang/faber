@@ -455,6 +455,18 @@ impl super::FaberCodegen<'_> {
                 BitsWidth::B8.faber_marker(),
                 self.list_count_to_faber(*capacity, surface)
             ),
+            Type::Words { count } => match self.types.get_index(*count) {
+                IndexExpr::Literal(n)
+                    if (1..=radix_types::numeric_width::MAX_WORDS_COUNT).contains(n) =>
+                {
+                    format!("w{n}")
+                }
+                _ => format!(
+                    "{}<{}>",
+                    surface.type_surface(TypeBindingKind::Words),
+                    self.list_count_to_faber(*count, surface)
+                ),
+            },
         }
     }
 
@@ -842,6 +854,20 @@ impl super::FaberCodegen<'_> {
                 Self::expect_no_form_args(form)?;
                 Ok(width.faber_marker().to_owned())
             }
+            // Words short sugar (`w1`..`w32`) is bare, locale-neutral.
+            Type::Words { count } => {
+                Self::expect_no_form_args(form)?;
+                match self.types.get_index(*count) {
+                    IndexExpr::Literal(n)
+                        if (1..=radix_types::numeric_width::MAX_WORDS_COUNT).contains(n) =>
+                    {
+                        Ok(format!("w{n}"))
+                    }
+                    _ => Err(malformed_type_form(
+                        "short words form requires a literal count in 1..=32".to_owned(),
+                    )),
+                }
+            }
             Type::Array(_) => Ok(format!("l{}", self.fused_width_marker(form)?)),
             Type::Tensor(_, shape) => match form.args.as_slice() {
                 [HirTypeFormArg::Type(child), HirTypeFormArg::Size(index)]
@@ -975,6 +1001,14 @@ impl super::FaberCodegen<'_> {
             Type::Bits(width) => {
                 Self::expect_no_form_args(form)?;
                 Ok(width.faber_marker().to_owned())
+            }
+            Type::Words { count } => {
+                Self::expect_no_form_args(form)?;
+                Ok(format!(
+                    "{}<{}>",
+                    surface.type_surface(TypeBindingKind::Words),
+                    self.list_count_to_faber(*count, surface)
+                ))
             }
             Type::ModularWord(width) => {
                 let range = self.authored_range(form)?;

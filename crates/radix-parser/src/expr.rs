@@ -2105,6 +2105,7 @@ impl Parser {
     /// resolver: user-defined types are handled by capitalization/path heuristics.
     fn is_conversion_type_keyword(name: &str) -> bool {
         if radix_types::numeric_width::is_numeric_width_type_sugar(name)
+            || radix_types::numeric_width::parse_words_sugar_count(name).is_some()
             || radix_types::numeric_width::vector_sugar_width_marker(name).is_some()
         {
             return true;
@@ -2143,6 +2144,7 @@ impl Parser {
                 | "sparsa"
                 | "series"
                 | "ratio"
+                | "verba"
         )
     }
 

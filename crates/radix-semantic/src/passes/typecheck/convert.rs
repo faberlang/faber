@@ -878,6 +878,15 @@ impl TypeChecker<'_> {
             }
             return result_ty;
         }
+        if let Some(result_ty) = self.check_words_conversion(
+            source_ty,
+            target_resolved,
+            params,
+            recovery.as_deref_mut(),
+            span,
+        ) {
+            return result_ty;
+        }
         // Direct bytes/list numeric rows take precedence over raw-bits list
         // width diagnostics: their missing endian hint has a row-specific
         // refusal, while raw bits conversions retain their existing rules.

@@ -235,6 +235,7 @@ filtrum = "फ़िल्टर"
 series = "शृंखला"
 census = "गणना"
 ratio = "अभिलेख"
+verba = "शब्द"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "चैनल"
@@ -2686,6 +2687,26 @@ help = "bit operations का उपयोग करें, या पहले 
 [diagnostics.SEM011.issues.bits_operand_mismatch]
 message = "bit operands का width समान होना चाहिए और वे numbers के साथ नहीं मिल सकते"
 help = "समान bN width के दो मान उपयोग करें; bN numbers या अन्य widths के साथ नहीं मिलता"
+
+[diagnostics.SEM011.issues.words_count_out_of_range]
+message = "शब्द गणना {count} अनुमत सीमा 1..=32 से बाहर है"
+help = "1 से 32 तक की स्थिर शब्द गणना (w1 से w32 या शब्द<आकार N>) का उपयोग करें"
+
+[diagnostics.SEM011.issues.words_arithmetic_refused]
+message = "शब्दों पर अंकगणित नहीं होता"
+help = "x[i] से b32 लेन निकालें या पहले ↦ से रूपांतरित करें"
+
+[diagnostics.SEM011.issues.words_ordering_refused]
+message = "शब्दों का निहित क्रम नहीं होता"
+help = "अलग-अलग b32 लेन की तुलना करें या पहले स्पष्ट रूप से रूपांतरित करें"
+
+[diagnostics.SEM011.issues.words_shift_refused]
+message = "शब्दों में क्रॉस-वर्ड शिफ्ट नहीं होता"
+help = "इसके बजाय x[i] से अलग-अलग b32 लेन शिफ्ट करें"
+
+[diagnostics.SEM011.issues.words_operand_mismatch]
+message = "शब्द ऑपरेंड की चौड़ाई समान होनी चाहिए और संख्याओं के साथ नहीं मिल सकते"
+help = "समान wN चौड़ाई के दो मान उपयोग करें"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "postfix increment/decrement के लिए numerus operand आवश्यक है"

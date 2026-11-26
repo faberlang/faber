@@ -272,6 +272,10 @@ impl TypeChecker<'_> {
                 let capacity = self.canonicalize_index(capacity);
                 self.types.bounded_octeti(capacity)
             }
+            Type::Words { count } => {
+                let count = self.canonicalize_index(count);
+                self.types.words(count)
+            }
             Type::BoundedArray { element, capacity } => {
                 let element = self.canonicalize_type(element);
                 let capacity = self.canonicalize_index(capacity);
@@ -462,6 +466,7 @@ impl TypeChecker<'_> {
                 Type::BoundedAscii { .. }
                 | Type::BoundedTextus { .. }
                 | Type::BoundedOcteti { .. }
+                | Type::Words { .. }
                 | Type::BoundedArray { .. } => "bounded_capacity_unsolved",
                 _ => "cannot_infer_tensor_shape",
             };

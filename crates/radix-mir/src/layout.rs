@@ -960,6 +960,10 @@ fn layout_kind_for_type(
         Type::BoundedAscii { capacity } => {
             bounded_text_layout_kind(MirAggregateFamily::BoundedAscii, types, *capacity)
         }
+        Type::Words { .. } => LayoutResolution::MissingFact(
+            "words type layout is not yet lowered".to_owned(),
+            vec![("reason", "words_layout_not_yet_lowered".to_owned())],
+        ),
         Type::Option(_) => LayoutResolution::Resolved(opaque_aggregate(MirAggregateFamily::Option)),
         Type::Struct(_) => {
             LayoutResolution::Resolved(physical_aggregate(MirAggregateFamily::Struct))

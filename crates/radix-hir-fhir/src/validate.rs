@@ -3057,7 +3057,8 @@ pub(crate) fn validate_referential_integrity(
             }
             radix_types::Type::BoundedTextus { capacity }
             | radix_types::Type::BoundedAscii { capacity }
-            | radix_types::Type::BoundedOcteti { capacity } => {
+            | radix_types::Type::BoundedOcteti { capacity }
+            | radix_types::Type::Words { count: capacity } => {
                 checks.check_index(*capacity)?;
             }
             radix_types::Type::Struct(d)

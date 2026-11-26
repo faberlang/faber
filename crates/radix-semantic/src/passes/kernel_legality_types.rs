@@ -157,6 +157,7 @@ impl Walk<'_> {
             Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedOcteti { .. }
+            | Type::Words { .. }
             | Type::SizedNumeric(..)
             | Type::Bits(_)
             | Type::ModularWord(_)

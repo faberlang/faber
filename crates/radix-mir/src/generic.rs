@@ -1475,6 +1475,10 @@ fn instantiate_type_id<W: InstantiateWalk>(
             let capacity = types.substitute_index(capacity, shape_bindings, span)?;
             resolve_type(types, &Type::BoundedOcteti { capacity }, span, index)
         }
+        Type::Words { count } => {
+            let count = types.substitute_index(count, shape_bindings, span)?;
+            resolve_type(types, &Type::Words { count }, span, index)
+        }
         Type::Atomic(inner) => instantiate_unary_type(
             types,
             inner,
@@ -2126,7 +2130,8 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         }
         Type::BoundedTextus { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity } => index_contains_param(types, *capacity),
+        | Type::BoundedOcteti { capacity }
+        | Type::Words { count: capacity } => index_contains_param(types, *capacity),
         Type::Map(key, value)
         | Type::Ledger(key, value)
         | Type::PromissumFailable(key, value)

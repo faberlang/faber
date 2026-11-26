@@ -1,0 +1,17 @@
++++ toml
+term = "words"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "base_type"]
+category = "words"
+canonical = false
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM016:bits_via_clause_not_allowed"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(w1 a) → i32 {
+    return a ↦ i32 via le
+}

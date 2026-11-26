@@ -1,0 +1,17 @@
++++ toml
+term = "words"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "base_type"]
+category = "words"
+canonical = false
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM016:bits_conversion_width_mismatch"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(w4 a) → w8 {
+    return a ↦ w8
+}

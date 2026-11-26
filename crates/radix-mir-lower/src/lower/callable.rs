@@ -1071,6 +1071,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             | Type::TensorEdgePolicy(_)
             | Type::SizedNumeric(_, _)
             | Type::Bits(_)
+            | Type::Words { .. }
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }

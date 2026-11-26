@@ -382,6 +382,7 @@ pub(super) fn portable_tensor_edge_type_identity(
         | Type::Intervallum(..)
         // Bits have no tensor-edge provider identity.
         | Type::Bits(_)
+        | Type::Words { .. }
         | Type::Func(_)
         | Type::Param(_)
         | Type::Infer(_)

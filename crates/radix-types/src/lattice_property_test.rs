@@ -552,6 +552,7 @@ impl TypeName for Type {
                 Box::leak(format!("{p:?}<{w:?}>").into_boxed_str())
             }
             Type::Bits(w) => w.faber_marker(),
+            Type::Words { .. } => "verba_n",
             Type::SizedInstans(p) => Box::leak(format!("instans<{p:?}>").into_boxed_str()),
             Type::Array(_) => "lista",
             Type::BoundedArray { .. } => "lista_n",

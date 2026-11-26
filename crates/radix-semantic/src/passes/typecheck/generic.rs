@@ -1277,6 +1277,10 @@ impl TypeChecker<'_> {
                 let capacity = self.freshen_anonymous_index_holes(capacity, holes);
                 self.types.bounded_octeti(capacity)
             }
+            Type::Words { count } => {
+                let count = self.freshen_anonymous_index_holes(count, holes);
+                self.types.words(count)
+            }
             Type::BoundedArray { element, capacity } => {
                 let element = self.freshen_anonymous_type_holes(element, holes);
                 let capacity = self.freshen_anonymous_index_holes(capacity, holes);
@@ -1556,6 +1560,10 @@ impl TypeChecker<'_> {
             Type::BoundedOcteti { capacity } => {
                 let capacity = self.substitute_index_params(capacity, shape_vars.as_deref_mut());
                 self.types.bounded_octeti(capacity)
+            }
+            Type::Words { count } => {
+                let count = self.substitute_index_params(count, shape_vars.as_deref_mut());
+                self.types.words(count)
             }
             Type::BoundedArray { element, capacity } => {
                 let element = self.substitute_type_params(element, vars, shape_vars.as_deref_mut());
@@ -2199,7 +2207,8 @@ fn first_index_arithmetic_error_in_type(
         }
         radix_types::Type::BoundedTextus { capacity }
         | radix_types::Type::BoundedAscii { capacity }
-        | radix_types::Type::BoundedOcteti { capacity } => check_index(*capacity, seen_indices),
+        | radix_types::Type::BoundedOcteti { capacity }
+        | radix_types::Type::Words { count: capacity } => check_index(*capacity, seen_indices),
         radix_types::Type::Map(key, value) => check_type(*key, seen_types, seen_indices)
             .or_else(|| check_type(*value, seen_types, seen_indices)),
         radix_types::Type::Ledger(key, value) => check_type(*key, seen_types, seen_indices)

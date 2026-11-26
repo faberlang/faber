@@ -235,6 +235,7 @@ filtrum = "ตัวกรอง"
 series = "ซีรีส์"
 census = "สำมะโน"
 ratio = "บันทึก"
+verba = "คำ"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "ช่องทาง"
@@ -2686,6 +2687,26 @@ help = "ใช้การดำเนินการระดับบิต �
 [diagnostics.SEM011.issues.bits_operand_mismatch]
 message = "อ็อปแรนด์ของ bits ต้องมีความกว้างเท่ากันและห้ามปนกับตัวเลข"
 help = "ใช้ค่า bN สองค่าที่มีความกว้างเท่ากัน bN ไม่ปนกับตัวเลขหรือความกว้างอื่น"
+
+[diagnostics.SEM011.issues.words_count_out_of_range]
+message = "จำนวนคำ {count} อยู่นอกช่วงที่อนุญาต 1..=32"
+help = "ใช้จำนวนคำคงที่ตั้งแต่ 1 ถึง 32 (w1 ถึง w32 หรือ คำ<ขนาด N>)"
+
+[diagnostics.SEM011.issues.words_arithmetic_refused]
+message = "คำไม่มีการคำนวณทางคณิตศาสตร์"
+help = "ดึงเลน b32 ด้วย x[i] หรือแปลงด้วย ↦ ก่อน"
+
+[diagnostics.SEM011.issues.words_ordering_refused]
+message = "คำไม่มีการเรียงลำดับโดยปริยาย"
+help = "เปรียบเทียบเลน b32 ทีละเลนหรือแปลงโดยชัดเจนก่อน"
+
+[diagnostics.SEM011.issues.words_shift_refused]
+message = "คำไม่มีการเลื่อนบิตข้ามคำ"
+help = "เลื่อนเลน b32 ทีละเลนด้วย x[i] แทน"
+
+[diagnostics.SEM011.issues.words_operand_mismatch]
+message = "ตัวดำเนินการคำต้องมีความกว้างเท่ากันและห้ามปนกับตัวเลข"
+help = "ใช้ค่าสองค่าที่มีความกว้าง wN เท่ากัน"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "การเพิ่ม/ลดค่าแบบ postfix ต้องใช้อ็อปแรนด์ numerus"
