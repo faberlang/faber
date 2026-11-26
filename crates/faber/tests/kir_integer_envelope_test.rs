@@ -164,3 +164,53 @@ fn sum_above_i64_max_divides_back_into_range_on_metal() {
         "sum_above_i64_max_divides_back_into_range_on_metal",
     );
 }
+
+#[test]
+fn guarded_lane_quotient_product_launches_on_cpu() {
+    let dir = std::env::temp_dir().join(format!(
+        "faber_kir_envelope_lane_mul_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("main.fab");
+    std::fs::write(
+        &path,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ kernel
+@ public
+fn chunk_starts<size P, size M>(tensor<f32, [P, M]> dom, i32 chunk, mut tensor<i32, [P, M]> out) → void {
+    for from dom at [p, m] thread lane let e {
+        if chunk ≥ 1 {
+            let i32 n ← chunk
+            let i32 start ← p * n
+            out[[p, m]] ← start + m
+        }
+    }
+}
+
+main {
+    mut tensor<f32, [2, 3]> dom ← tf32[2, 3] {}
+    mut tensor<i32, [2, 3]> out ← ti32[2, 3] {}
+    chunk_starts(dom, 4, mut out)
+    print out[[1, 2]]
+}
+"#,
+    )
+    .expect("write temp main.fab");
+    let output = run_cpu(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "guarded_lane_quotient_product_launches_on_cpu: expected exit 0, got {:?}\nstdout={stdout:?}\nstderr={stderr:?}",
+        output.status.code()
+    );
+    assert!(
+        stdout.lines().any(|line| line.trim() == "6"),
+        "guarded_lane_quotient_product_launches_on_cpu: expected 6 in stdout\nstdout={stdout:?}\nstderr={stderr:?}"
+    );
+}
