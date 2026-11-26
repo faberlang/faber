@@ -2733,11 +2733,13 @@ fn validate_count_param(
     });
     if let Some(issue) = issue {
         let span = generic_arg_span(param);
-        errors.push(if issue == needs_size {
-            lowering_error(issue, span)
-        } else {
-            undefined_type_error(issue, span)
-        });
+        errors.push(
+            if issue == needs_size || issue == ISSUE_CAPACITY_HOLE_REQUIRES_SIZE {
+                lowering_error(issue, span)
+            } else {
+                undefined_type_error(issue, span)
+            },
+        );
     }
 }
 

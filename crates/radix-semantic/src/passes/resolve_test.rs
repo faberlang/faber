@@ -3064,3 +3064,19 @@ fn en_math_word_prefix_refusal_covers_binding_kinds() {
         expect_diagnostic(&result.diagnostics, "SEM001", "math_word_shadowed");
     }
 }
+
+#[test]
+fn bare_capacity_hole_reports_sem008_capacity_hole_requires_size() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(&crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack");
+    for source in [
+        "fn f(ascii<_> xs) → int { return 0 }",
+        "fn f(list<int, _> xs) → int { return 0 }",
+    ] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(pack.clone());
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        expect_diagnostic(&result.diagnostics, "SEM008", "capacity_hole_requires_size");
+    }
+}
