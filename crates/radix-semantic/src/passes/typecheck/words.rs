@@ -138,7 +138,9 @@ impl TypeChecker<'_> {
                     self.invalid_operand_types(WORDS_OPERAND_MISMATCH, span);
                     return Some(self.error_type);
                 }
-                Some(self.resolve_inferred_type(lhs_ty))
+                let resolved = self.resolve_inferred_type(lhs_ty);
+                let (_, peeled) = self.types.peel_access_marker(resolved);
+                Some(peeled)
             }
             _ => None,
         }

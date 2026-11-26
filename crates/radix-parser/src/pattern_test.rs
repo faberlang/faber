@@ -118,9 +118,11 @@ incipit {
         panic!("expected named lista type");
     };
     assert_eq!(args.len(), 2);
-    assert!(
-        matches!(args[1], GenericArgExpr::Type(ref ty) if matches!(ty.kind, TypeExprKind::Infer))
-    );
+    assert!(matches!(
+        args[1],
+        GenericArgExpr::Size(FiguraExpr::Lift(ref lift))
+            if matches!(**lift, radix_syntax::LiftExtent::Infer)
+    ));
 
     let Pattern::Type(ty, None) = &discerne.arms[1].patterns[0] else {
         panic!("expected tensor type pattern");
