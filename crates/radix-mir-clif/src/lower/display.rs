@@ -72,12 +72,14 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Display flag 1 for narrow typed operands, else 0 (including unknown types).
+    /// A policy-float cell displays at its carrier width, exactly as a bare
+    /// narrow float does (`float_narrow_place` applies the same rule at stores).
     pub(super) fn float_narrow(&self, operand: &MirOperand) -> i64 {
         let Ok(ty) = self.operand_type(operand) else {
             return 0;
         };
         match resolve(self.state.input.types, ty.semantic_id()) {
-            Type::SizedNumeric(Primitive::Fractus, width)
+            Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width)
                 if width.is_float() && *width != NumericWidth::F64 =>
             {
                 1

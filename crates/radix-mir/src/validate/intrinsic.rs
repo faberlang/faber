@@ -2227,6 +2227,19 @@ impl Validator<'_, '_> {
                                 _ => self.error(span, "list slice result type mismatch"),
                             }
                         }
+                        // A byte buffer (`lista<b8>` bounded or not) slices to its
+                        // numeric view: the semantic recipes expose the element as an
+                        // unsigned byte, so the result is the unbounded `lista<u8>`.
+                        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
+                            let byte = self
+                                .context
+                                .types
+                                .find_sized_numeric(Primitive::Numerus, NumericWidth::U8);
+                            match (self.type_kind(call.return_ty), byte) {
+                                (Type::Array(inner), Some(byte)) if *inner == byte => {}
+                                _ => self.error(span, "list slice result type mismatch"),
+                            }
+                        }
                         _ => self.error(span, "slice receiver is not textus or lista"),
                     }
                 }
