@@ -2182,6 +2182,8 @@ fn tensor_integer_conversions_admit_widening_float_to_int_and_checked_narrowing(
     assert_eq!(super::tensor_integer_conversion(&types, tbool, ti32), None);
 }
 
+/// Serializes the narrowing JIT tests, which share the static fixture counters and root frame.
+static NARROW_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// The source handle of a tensor that no checked narrowing can fit (`200` into `i8`).
 const NARROW_OUT_OF_RANGE_HANDLE: i64 = 200;
 /// The source handle of a tensor the checked narrowing stub accepts.
@@ -2490,6 +2492,9 @@ fn run_checked_tensor_narrowing_with_error(handle: i64, unit_error: bool) -> i32
 fn textus_channel_tensor_narrowing_raises_the_out_of_range_message_on_jit() {
     use std::sync::atomic::Ordering;
 
+    let _guard = NARROW_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     NARROW_CHECKED_CALLS.store(0, Ordering::SeqCst);
     NARROW_FAILURE_CALLS.store(0, Ordering::SeqCst);
     NARROW_FAILURE_TEXT.store(0, Ordering::SeqCst);
@@ -2555,6 +2560,9 @@ fn textus_channel_tensor_narrowing_raises_the_out_of_range_message_on_jit() {
 fn unit_channel_tensor_narrowing_returns_a_zero_payload_on_jit() {
     use std::sync::atomic::Ordering;
 
+    let _guard = NARROW_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     NARROW_CHECKED_CALLS.store(0, Ordering::SeqCst);
     NARROW_FAILURE_CALLS.store(0, Ordering::SeqCst);
     NARROW_LENGTH_INPUT.store(0, Ordering::SeqCst);
