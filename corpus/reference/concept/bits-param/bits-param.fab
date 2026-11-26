@@ -1,0 +1,34 @@
++++ toml
+term = "bits-param"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "bits_param", "generic_type_default", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = true
+summary = "A raw-bits generic type parameter stays opaque while accepting b8 through b64 witnesses."
+syntax = "fn keep<bits B>(B value) → B — the word `bits` constrains B to b8, b16, b32 or b64"
+related = ["generic", "generic-defaults", "signed-param", "unsigned-param", "float-param"]
+locale = "en"
+
++++ faber
+fn keep<bits B = b32>(B value) → B {
+    return value
+}
+
+fn named<bits>(bits value) → bits {
+    return value
+}
+
+main {
+    let b8 small ← (255 ↦ u8) ↦ b8
+    let b64 wide ← (1 ↦ u64) ↦ b64
+    print keep(small)
+    print keep(wide)
+    print keep<b16>((513 ↦ u16) ↦ b16)
+    print named(4)
+}
+
++++ text stdout
+0xff
+0x0000000000000001
+0x0201
+4

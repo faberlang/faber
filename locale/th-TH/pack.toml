@@ -27,6 +27,7 @@ interna = "ภายในองค์กร"
 magnitudo = "ขนาด"
 signatus = "มีเครื่องหมาย"
 insignatus = "ไม่มีเครื่องหมาย"
+bits = "บิต"
 iuncta = "ทูเพิล"
 optiones = "ทางเลือก"
 praefixum = "นำหน้า"
@@ -2594,6 +2595,13 @@ help = "ค่า generic ไม่มีเครื่องหมายไม
 [diagnostics.SEM011.issues.integer_param_true_division_refused]
 message = "ไม่อนุญาต ÷ บนค่าพารามิเตอร์ generic มีเครื่องหมายหรือไม่มีเครื่องหมาย"
 help = "แปลงตัวถูกดำเนินการทั้งสองเป็นทศนิยมก่อน เช่น (a ↦ F) / (b ↦ F)"
+[diagnostics.SEM011.issues.bits_param_type_arg_not_bits]
+message = "อาร์กิวเมนต์ชนิดข้อมูล {rejected} ไม่ใช่ความกว้างบิตดิบสำหรับพารามิเตอร์ bits {param}"
+help = "ส่งความกว้างบิตดิบ (b8, b16, b32 หรือ b64) สำหรับพารามิเตอร์ generic bits นี้"
+
+[diagnostics.SEM011.issues.bits_param_default_not_bits]
+message = "ชนิดข้อมูลเริ่มต้น {rejected} ไม่ใช่ความกว้างบิตดิบสำหรับพารามิเตอร์ bits {param}"
+help = "ใช้ความกว้างบิตดิบ (b8, b16, b32 หรือ b64) เป็นค่าเริ่มต้นของพารามิเตอร์ generic bits"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "การเรียก GPU builtin ใช้ได้เฉพาะภายในฟังก์ชัน device"

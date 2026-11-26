@@ -292,7 +292,7 @@ impl TypeChecker<'_> {
             && lists
                 .iter()
                 .flatten()
-                .any(|shape| self.bits_width_of(shape.element).is_some())
+                .any(|shape| self.bits_key_of(shape.element).is_some())
         {
             self.invalid_operand_types(ISSUE_LIST_BITS_WHOLE_EQUALITY_ONLY, span);
             return Some(self.error_type);

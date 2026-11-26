@@ -1,0 +1,63 @@
++++ toml
+term = "bits-param-body"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "bits_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "A bits B body uses the bitwise, shift, equality and ordering rules of bN once for every width; width-dependent literals and conversions are judged per instance."
+syntax = "fn mix<bits B>(B a, B b) → B { return (a ∧ b) ∨ (a ⊻ b) }"
+related = ["bits-param", "bits", "integer-param-body"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# bits-param-body — one bit-pattern body, every bits width
+# =============================================================================
+#
+# What this teaches:
+#   • `B op B` for ∧ ∨ ⊻, `¬B`, and shifts by an integer count keep `B`
+#   • equality and ordering (by unsigned bit pattern) give `bool`
+#   • a constant beside or stored into `B` must fit each instance's width,
+#     so `0xff` is fine at b8 and `0x1ff` would refuse an 8-bit instance
+#   • `B ↦ U` and `list<b8> ↦ list<B> via le` are checked per instance
+#
+# Common mistakes:
+#   • arithmetic on `B`, or mixing `B` with a concrete `b32`
+# =============================================================================
+
+fn mix<bits B>(B a, B b) → B {
+    let B x ← (a ∧ b) ∨ (a ⊻ b)
+    let B y ← ¬x
+    return (y ⇐ 1) ⇒ 1
+}
+
+fn less<bits B>(B a, B b) → bool {
+    return a ≺ b
+}
+
+fn low<bits B>(B a) → B {
+    return a ∧ 0xff
+}
+
+fn number<bits B, unsigned U>(B a, U zero) → U {
+    return (a ↦ U) + zero
+}
+
+fn decode<bits B>(list<b8> raw, B seed) → list<B> {
+    return raw ↦ list<B> via le
+}
+
+main {
+    print mix((5 ↦ u8) ↦ b8, (3 ↦ u8) ↦ b8)
+    print less((3 ↦ u64) ↦ b64, (9 ↦ u64) ↦ b64)
+    print low((4660 ↦ u16) ↦ b16)
+    print number((7 ↦ u32) ↦ b32, 0 ↦ u32)
+    print decode(|01 00 02 00|, (0 ↦ u16) ↦ b16)
+}
+
++++ text stdout
+0x78
+true
+0x0034
+7
+[0x0001, 0x0002]

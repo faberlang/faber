@@ -390,7 +390,7 @@ pub struct TypeParam {
     pub kind: GenericParamKind,
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
-    /// Numeric-family marker (`fractus`, `signatus`, `insignatus` / locale spelling), when
+    /// Numeric-family marker (`fractus`, `signatus`, `insignatus`, `bits` / locale spelling), when
     /// authored. The marker constrains this otherwise ordinary type parameter to the
     /// fixed-width witnesses of its family.
     pub numeric_marker: Option<NumericParamMarker>,
@@ -414,6 +414,8 @@ pub enum NumericParamKind {
     Signed,
     /// `insignatus U` (en `unsigned U`): fixed-width unsigned integers.
     Unsigned,
+    /// `bits B`: raw-bits widths `b8`, `b16`, `b32`, `b64`.
+    Bits,
 }
 
 /// Authored numeric-family marker before a generic type parameter name.

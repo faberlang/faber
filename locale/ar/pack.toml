@@ -27,6 +27,7 @@ interna = "داخلي"
 magnitudo = "حجم"
 signatus = "بإشارة"
 insignatus = "بلا_إشارة"
+bits = "بتات"
 iuncta = "توبل"
 optiones = "خيارات"
 praefixum = "بادئة"
@@ -2579,6 +2580,13 @@ help = "القيمة العامة بلا إشارة ليس لها سالب؛ ح�
 [diagnostics.SEM011.issues.integer_param_true_division_refused]
 message = "÷ مرفوض على قيم المعاملات العامة بإشارة أو بلا إشارة"
 help = "حوّل المعاملين إلى عدد عشري أولًا، مثل (a ↦ F) / (b ↦ F)"
+[diagnostics.SEM011.issues.bits_param_type_arg_not_bits]
+message = "وسيط النوع {rejected} ليس عرض بتات خامًا للمعامل bits {param}"
+help = "مرّر عرض بتات خامًا (b8 أو b16 أو b32 أو b64) لهذا المعامل العام bits"
+
+[diagnostics.SEM011.issues.bits_param_default_not_bits]
+message = "النوع الافتراضي {rejected} ليس عرض بتات خامًا للمعامل bits {param}"
+help = "استخدم عرض بتات خامًا (b8 أو b16 أو b32 أو b64) افتراضيًا لمعامل عام bits"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call صالح فقط داخل device functions"

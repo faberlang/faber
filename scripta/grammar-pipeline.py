@@ -972,6 +972,17 @@ def iter_markdown_parts(text: str) -> list[tuple[str, str, str, str]]:
     return parts
 
 
+ANCHOR_SLUG_RE = re.compile(r"#[A-Za-z0-9_-]+")
+QUOTED_LANG_PROSE_RE = re.compile(r"(?:^|\W)(?:la|en)\s+$")
+
+
+def is_non_translatable_inline(prev_prose: str, inner: str) -> bool:
+    """Leave markdown anchor slugs and `la`/`en` quoted keywords untranslated."""
+    return bool(ANCHOR_SLUG_RE.fullmatch(inner)) or bool(
+        QUOTED_LANG_PROSE_RE.search(prev_prose)
+    )
+
+
 def transform_substituted_regions(
     text: str,
     ebnf_fn,
@@ -979,11 +990,17 @@ def transform_substituted_regions(
 ) -> str:
     """Rewrite fenced `ebnf` bodies and inline code spans; leave the rest."""
     out: list[str] = []
+    prev_prose = ""
     for kind, prefix, inner, suffix in iter_markdown_parts(text):
         if kind == "ebnf":
             inner = ebnf_fn(inner)
+            prev_prose = ""
         elif kind == "inline":
-            inner = inline_fn(inner)
+            if not is_non_translatable_inline(prev_prose, inner):
+                inner = inline_fn(inner)
+            prev_prose = ""
+        else:
+            prev_prose = inner
         out.append(prefix + inner + suffix)
     return "".join(out)
 

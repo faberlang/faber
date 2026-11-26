@@ -29,6 +29,7 @@ impl KeywordPack for IntegerParamPack {
             "size" => Some("magnitudo"),
             "signed" => Some("signatus"),
             "unsigned" => Some("insignatus"),
+            "bits" => Some("bits"),
             _ => None,
         }
     }
@@ -160,4 +161,27 @@ fn integer_marker_after_size_parameter_uses_existing_ordering_error() {
                 .iter()
                 .any(|arg| arg.name == "issue" && arg.value == "type_param_after_magnitudo")
     }));
+}
+
+#[test]
+fn bits_marker_records_the_bits_family_and_stays_a_name_alone() {
+    let english = parse_with_surface("fn f<bits B = b32>(B x) → B { return x }", true);
+    assert!(
+        english.success(),
+        "English parse errors: {:?}",
+        english.errors
+    );
+    assert_eq!(
+        marker_kinds(only_function(&english, 0)),
+        vec![Some(NumericParamKind::Bits)]
+    );
+    let latin = parse_with_surface("functio f<bits B>(B x) → B { redde x }", false);
+    assert!(latin.success(), "Latin parse errors: {:?}", latin.errors);
+    assert_eq!(
+        marker_kinds(only_function(&latin, 0)),
+        vec![Some(NumericParamKind::Bits)]
+    );
+    let lone = parse_with_surface("fn f<bits>(bits x) → bits {}", true);
+    assert!(lone.success(), "parse errors: {:?}", lone.errors);
+    assert_eq!(marker_kinds(only_function(&lone, 0)), vec![None]);
 }

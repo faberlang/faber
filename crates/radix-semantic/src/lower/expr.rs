@@ -3135,9 +3135,11 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
             // width changes; the checker owns that rule, since only it sees
             // the source type. Any other numeric list refuses there too.
             crate::Type::Array(elem) => {
+                // A `bits B` element (`list<B>`) is a `bN` list per instance.
                 return matches!(
                     lowerer.types.get(*elem),
                     crate::Type::Bits(_)
+                        | crate::Type::Param(_)
                         | crate::Type::SizedNumeric(..)
                         | crate::Type::Primitive(Primitive::Numerus | Primitive::Fractus)
                 );

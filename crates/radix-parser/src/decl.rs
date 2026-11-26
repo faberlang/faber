@@ -4859,8 +4859,8 @@ impl Parser {
 
     /// The numeric-family marker the current word claims before a parameter name, if any.
     ///
-    /// `fractus` is the active locale's float type spelling; `signatus` / `insignatus` are
-    /// contextual type-parameter keywords. Each is a marker only when an identifier follows,
+    /// `fractus` is the active locale's float type spelling; `signatus` / `insignatus` / `bits`
+    /// are contextual type-parameter keywords. Each is a marker only when an identifier follows,
     /// so a lone spelling remains an ordinary parameter name (`<float>`, `<signed>`).
     fn starts_numeric_type_param(&self) -> Option<NumericParamKind> {
         let TokenKind::Ident(symbol) = self.peek().kind else {
@@ -4872,6 +4872,7 @@ impl Parser {
         match self.current_keyword_ident() {
             Some(TokenKind::Signatus) => return Some(NumericParamKind::Signed),
             Some(TokenKind::Insignatus) => return Some(NumericParamKind::Unsigned),
+            Some(TokenKind::Bits) => return Some(NumericParamKind::Bits),
             _ => {}
         }
         let spelling = self.interner.resolve(symbol);

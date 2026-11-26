@@ -667,6 +667,9 @@ pub enum HirTypeParamConstraint {
 
     /// Unsigned parameters written `insignatus U`: a type argument must be `u8`..`u64`.
     Unsigned,
+
+    /// Raw-bits parameters written `bits B`: a type argument must be `b8`..`b64`.
+    Bits,
 }
 
 impl HirTypeParamConstraint {
@@ -677,6 +680,7 @@ impl HirTypeParamConstraint {
             Self::Float => Some(radix_syntax::NumericParamKind::Float),
             Self::Signed => Some(radix_syntax::NumericParamKind::Signed),
             Self::Unsigned => Some(radix_syntax::NumericParamKind::Unsigned),
+            Self::Bits => Some(radix_syntax::NumericParamKind::Bits),
             Self::Any | Self::OneOf(_) | Self::Implet(_) => None,
         }
     }
@@ -714,6 +718,7 @@ impl HirTypeParam {
                 HirTypeParamConstraint::Float => TypeParamConstraint::Float,
                 HirTypeParamConstraint::Signed => TypeParamConstraint::Signed,
                 HirTypeParamConstraint::Unsigned => TypeParamConstraint::Unsigned,
+                HirTypeParamConstraint::Bits => TypeParamConstraint::Bits,
             },
             default: self.default.clone(),
         }

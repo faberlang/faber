@@ -991,7 +991,8 @@ impl Lowerer<'_> {
                 HirTypeParamConstraint::Implet(_)
                 | HirTypeParamConstraint::Float
                 | HirTypeParamConstraint::Signed
-                | HirTypeParamConstraint::Unsigned => {
+                | HirTypeParamConstraint::Unsigned
+                | HirTypeParamConstraint::Bits => {
                     self.current_span = param_field.span;
                     self.error("radix_typus_bounded_param");
                     continue;

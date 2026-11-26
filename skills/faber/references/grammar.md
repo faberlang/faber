@@ -200,6 +200,13 @@ Parameter and field markers:
   with a concrete width or another parameter is refused; `÷` on `I`/`U`
   (`integer_param_true_division_refused`) and unary `-` on `U`
   (`unsigned_param_negation_refused`) too. Methods, `↦`, `for range 0 ‥ n` and `t[[i]]` work.
+- raw-bits type parameters take `bits` (la `bits` too, witnesses `b8`..`b64`):
+  `fn keep<bits B>(B value) → B`; other witnesses are `SEM011 bits_param_type_arg_not_bits`.
+  In the body `B` follows the `bN` rules once for every width: `∧ ∨ ⊻ ¬`, shifts by an integer
+  count, equality and ordering; arithmetic and mixing with a concrete `bN` are refused. A
+  constant must fit each instance (`let B m ← 0x1ff` refuses `b8`), and `B ↦ u32`,
+  `list<b8> ↦ list<B>` (with or without `via le|be`) and `list<B> ↦ string` are judged per
+  instance.
 - `at [j]` coordinates and `size N` value reads are widthless dimensions (`0 ‥ E`): beside a
   `signed I` / `unsigned U` value they adopt its type (`let I jj ← j % (2 * h)`), and an
   expression of only dimensions and constants stores into `I` / `U` through the checked store

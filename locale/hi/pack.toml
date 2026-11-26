@@ -27,6 +27,7 @@ interna = "आंतरिक"
 magnitudo = "आकार"
 signatus = "चिह्नित"
 insignatus = "अचिह्नित"
+bits = "बिट"
 iuncta = "टपल"
 optiones = "चयन"
 praefixum = "उपसर्ग"
@@ -2594,6 +2595,13 @@ help = "अचिह्नित जेनेरिक मान का को�
 [diagnostics.SEM011.issues.integer_param_true_division_refused]
 message = "चिह्नित या अचिह्नित जेनेरिक पैरामीटर मानों पर ÷ अस्वीकृत है"
 help = "पहले दोनों ऑपरेंड को फ़्लोट में बदलें, जैसे (a ↦ F) / (b ↦ F)"
+[diagnostics.SEM011.issues.bits_param_type_arg_not_bits]
+message = "प्रकार तर्क {rejected}, bits पैरामीटर {param} के लिए कच्ची बिट चौड़ाई नहीं है"
+help = "इस bits जेनेरिक पैरामीटर के लिए कच्ची बिट चौड़ाई (b8, b16, b32 या b64) पास करें"
+
+[diagnostics.SEM011.issues.bits_param_default_not_bits]
+message = "डिफ़ॉल्ट प्रकार {rejected}, bits पैरामीटर {param} के लिए कच्ची बिट चौड़ाई नहीं है"
+help = "bits जेनेरिक पैरामीटर के डिफ़ॉल्ट के रूप में कच्ची बिट चौड़ाई (b8, b16, b32 या b64) का उपयोग करें"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call केवल device functions के भीतर मान्य है"

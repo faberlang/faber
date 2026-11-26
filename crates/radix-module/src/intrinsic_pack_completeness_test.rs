@@ -95,6 +95,7 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "fragment",
     "lane",
     "scan",
+    "bits",
     // keywords — proper name; the project's own spelling, kept by default.
     "radix",
     // types — English words and settled programming terms of art.

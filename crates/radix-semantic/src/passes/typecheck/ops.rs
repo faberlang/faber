@@ -644,7 +644,10 @@ impl TypeChecker<'_> {
                     width: None,
                     family: IntFamily::IntegerParam(*sym, false),
                 }),
-                radix_syntax::NumericParamKind::Float => None,
+                // Raw bits are not numbers; `bits B` has no numeric shape.
+                radix_syntax::NumericParamKind::Float | radix_syntax::NumericParamKind::Bits => {
+                    None
+                }
             },
             Type::Alias(_, target) => self.numeric_shape(*target),
             _ => None,
@@ -1565,8 +1568,8 @@ impl TypeChecker<'_> {
                     );
                     return self.number_type();
                 }
-                if self.bits_width_of(operand_resolved).is_some() {
-                    // `¬` flips exactly N bits and keeps the `bN`.
+                if self.bits_key_of(operand_resolved).is_some() {
+                    // `¬` flips exactly N bits and keeps the `bN` (or `B`).
                     return self.numeric_expected_type(operand_resolved);
                 }
                 if self.integer_shape(operand_resolved).is_none() {
@@ -3123,7 +3126,7 @@ impl TypeChecker<'_> {
                 }
                 (false, true) => {
                     let lhs_ty = self.check_expr(lhs);
-                    if self.bits_width_of(lhs_ty).is_some() {
+                    if self.bits_key_of(lhs_ty).is_some() {
                         if shift {
                             return (lhs_ty, self.check_expr(rhs));
                         }

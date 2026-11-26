@@ -28,6 +28,7 @@ interna = "internal"
 magnitudo = "size"
 signatus = "signed"
 insignatus = "unsigned"
+bits = "bits"
 iuncta = "tuple"
 optiones = "options"
 praefixum = "comptime"
@@ -3889,6 +3890,14 @@ help = "convert both operands to a float first, for example (a ↦ F) / (b ↦ F
 [diagnostics.SEM011.issues.numeric_param_cross_module_unspecialized]
 message = "cross-module call to numeric-generic function {callee} is not yet supported on executable targets"
 help = "define the numeric-generic function in the calling module or use a concrete signature"
+
+[diagnostics.SEM011.issues.bits_param_type_arg_not_bits]
+message = "type argument {rejected} is not a raw-bits width for bits parameter {param}"
+help = "pass a raw-bits width (b8, b16, b32 or b64) for this bits generic parameter"
+
+[diagnostics.SEM011.issues.bits_param_default_not_bits]
+message = "default type {rejected} is not a raw-bits width for bits parameter {param}"
+help = "use a raw-bits width (b8, b16, b32 or b64) as the default for a bits generic parameter"
 
 [diagnostics.SEM011.issues.signature_extent_bare_value_name]
 message = "value parameter {param} cannot occupy a signature extent"

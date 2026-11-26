@@ -23,6 +23,27 @@ use radix_lexer::{Interner, Span};
 const ISSUE_CROSS_MODULE_UNSPECIALIZED: &str = "numeric_param_cross_module_unspecialized";
 /// Same issue the concrete store rule reports for a constant outside its slot.
 const ISSUE_STORE_CONSTANT_OUT_OF_RANGE: &str = "store_constant_out_of_range";
+/// Concrete bits refusals re-applied to `bits B` instances (same identities as `typecheck::bits`).
+const ISSUE_BITS_LITERAL_OUT_OF_RANGE: &str = "bits_literal_out_of_range";
+const ISSUE_BITS_CONVERSION_WIDTH_MISMATCH: &str = "bits_conversion_width_mismatch";
+const ISSUE_BITS_VIA_CLAUSE_REQUIRED: &str = "bits_via_clause_required";
+const ISSUE_BITS_VIA_CLAUSE_NOT_ALLOWED: &str = "bits_via_clause_not_allowed";
+
+/// Bit width of a fixed binary scalar (`bN`, `iN`, `uN`, `fN`); `None` for anything else.
+fn fixed_bit_width(types: &TypeTable, ty: radix_types::TypeId) -> Option<u32> {
+    use radix_types::NumericWidth as W;
+    match types.get(ty) {
+        Type::Bits(width) => Some(width.bits()),
+        Type::SizedNumeric(_, width) => match width {
+            W::I8 | W::U8 => Some(8),
+            W::I16 | W::U16 | W::F16 | W::BF16 => Some(16),
+            W::I32 | W::U32 | W::F32 => Some(32),
+            W::I64 | W::U64 | W::F64 => Some(64),
+            W::D64 | W::Inf => None,
+        },
+        _ => None,
+    }
+}
 
 /// Refuses cross-module float-generic calls and specializes same-module float-generic
 /// non-kernel host functions into concrete `<name>__<width>` HIR instances.
@@ -82,8 +103,111 @@ struct InstanceConstantStoreChecker<'a> {
     errors: Vec<SemanticError>,
 }
 
+impl InstanceConstantStoreChecker<'_> {
+    fn push(&mut self, kind: SemanticErrorKind, issue: &'static str, span: Span) {
+        self.errors
+            .push(SemanticError::structured(kind, span).with_arg("issue", issue));
+    }
+
+    /// A written integer typed by a concrete `bN` must fit its unsigned width (the
+    /// per-instance half of `let B m ← 0x1ff` and `x ∧ 0x1ff`).
+    fn check_bits_literal(&mut self, expr: &HirExpression) {
+        let HirExpressionKind::Literal(radix_hir::HirLiteral::Int(value)) = expr.kind else {
+            return;
+        };
+        let Some(Type::Bits(width)) = expr.ty.map(|ty| self.types.get(ty)) else {
+            return;
+        };
+        if width.bits() < 64 && value >> width.bits() != 0 {
+            self.push(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_BITS_LITERAL_OUT_OF_RANGE,
+                expr.span,
+            );
+        }
+    }
+
+    /// Re-check a conversion that involves a concrete `bN` against the width rules a
+    /// concrete body is checked with: equal bit width for scalars, `via le|be` exactly when
+    /// list element widths differ (optional at 8 bits), and no `b64` text.
+    fn check_bits_conversion(&mut self, expr: &HirExpression) {
+        let HirExpressionKind::Conversio {
+            source,
+            target: radix_hir::HirConversioTarget::Type(target),
+            params,
+            implicit: None,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+        let Some(source_ty) = source.ty else {
+            return;
+        };
+        let (source_kind, target_kind) = (self.types.get(source_ty), self.types.get(*target));
+        let is_bits = |kind: &Type| matches!(kind, Type::Bits(_));
+        if is_bits(source_kind) || is_bits(target_kind) {
+            let widths = (
+                fixed_bit_width(self.types, source_ty),
+                fixed_bit_width(self.types, *target),
+            );
+            if let (Some(from), Some(to)) = widths
+                && from != to
+            {
+                self.push(
+                    SemanticErrorKind::ConversionInvalid,
+                    ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
+                    expr.span,
+                );
+            }
+            return;
+        }
+        match (source_kind, target_kind) {
+            (Type::Array(from), Type::Array(to))
+                if is_bits(self.types.get(*from)) || is_bits(self.types.get(*to)) =>
+            {
+                let (Some(from), Some(to)) = (
+                    fixed_bit_width(self.types, *from),
+                    fixed_bit_width(self.types, *to),
+                ) else {
+                    return;
+                };
+                if from != to && params.is_empty() {
+                    self.push(
+                        SemanticErrorKind::ConversionInvalid,
+                        ISSUE_BITS_VIA_CLAUSE_REQUIRED,
+                        expr.span,
+                    );
+                } else if from == to && from > 8 && !params.is_empty() {
+                    self.push(
+                        SemanticErrorKind::ConversionInvalid,
+                        ISSUE_BITS_VIA_CLAUSE_NOT_ALLOWED,
+                        expr.span,
+                    );
+                }
+            }
+            (Type::Array(element), Type::Primitive(radix_types::Primitive::Textus))
+            | (Type::Primitive(radix_types::Primitive::Textus), Type::Array(element))
+                if matches!(
+                    self.types.get(*element),
+                    Type::Bits(radix_types::BitsWidth::B64)
+                ) =>
+            {
+                self.push(
+                    SemanticErrorKind::ConversionInvalid,
+                    ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
+                    expr.span,
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
 impl HirVisitor for InstanceConstantStoreChecker<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
+        self.check_bits_literal(expr);
+        self.check_bits_conversion(expr);
         if let HirExpressionKind::Conversio {
             source,
             target: radix_hir::HirConversioTarget::Type(target),
@@ -201,6 +325,7 @@ fn has_numeric_param(params: &[crate::GenericParamDescriptor]) -> bool {
             TypeParamConstraint::Float
                 | TypeParamConstraint::Signed
                 | TypeParamConstraint::Unsigned
+                | TypeParamConstraint::Bits
         )
     })
 }

@@ -27,6 +27,7 @@ interna = "內部"
 magnitudo = "尺寸"
 signatus = "有號"
 insignatus = "無號"
+bits = "位元"
 iuncta = "元組"
 optiones = "可選項"
 praefixum = "前綴"
@@ -2619,6 +2620,13 @@ help = "無號泛型值沒有負數；取負前先轉換為有號寬度"
 [diagnostics.SEM011.issues.integer_param_true_division_refused]
 message = "有號或無號泛型參數值不允許 ÷"
 help = "先把兩個運算元轉換為浮點數，例如 (a ↦ F) / (b ↦ F)"
+[diagnostics.SEM011.issues.bits_param_type_arg_not_bits]
+message = "型別引數 {rejected} 不是 bits 參數 {param} 所需的原始位元寬度"
+help = "為此 bits 泛型參數傳入原始位元寬度（b8、b16、b32 或 b64）"
+
+[diagnostics.SEM011.issues.bits_param_default_not_bits]
+message = "預設型別 {rejected} 不是 bits 參數 {param} 所需的原始位元寬度"
+help = "使用原始位元寬度（b8、b16、b32 或 b64）作為 bits 泛型參數的預設值"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU 內建呼叫僅能在裝置函式內使用"

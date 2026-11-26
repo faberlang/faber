@@ -866,6 +866,17 @@ impl TypeChecker<'_> {
             self.invalid_conversion(issue, span);
             return self.error_type;
         }
+        // A `bits B` side is judged once here and per instance after specialization;
+        // it precedes the byte-list rows, which would otherwise read `list<B>` as a
+        // numeric list.
+        if let Some(result_ty) =
+            self.check_bits_param_conversion(source_ty, target_resolved, params, span)
+        {
+            if !self.types.equals(result_ty, self.error_type) {
+                self.settle_conversion_result(recovery, source_ty, target_resolved, span);
+            }
+            return result_ty;
+        }
         // Direct bytes/list numeric rows take precedence over raw-bits list
         // width diagnostics: their missing endian hint has a row-specific
         // refusal, while raw bits conversions retain their existing rules.

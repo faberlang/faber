@@ -44,6 +44,8 @@ pub(super) const BITS_VIA_CLAUSE_NOT_ALLOWED: &str = "bits_via_clause_not_allowe
 const BITS_VIA_CLAUSE_REQUIRED: &str = "bits_via_clause_required";
 /// Diagnostic issue for a numeric-list target with hints but no bits-list source.
 const CONVERSION_VIA_TARGET_TAKES_NO_HINT: &str = "conversio_via_target_takes_no_hint";
+/// Diagnostic issue for a conversion pair outside every supported row.
+const UNSUPPORTED_CONVERSION: &str = "unsupported_conversio";
 
 /// Classification of the scalar or list element opposite a bits type in a conversion.
 ///
@@ -63,7 +65,39 @@ enum BitsConversionPeer {
     Unsized,
 }
 
+/// Pairing identity of a raw-bits operand: a concrete width or an active `bits B` parameter.
+///
+/// Two operands pair exactly when their keys are equal, so `B op B` is legal and `B op b32`
+/// or `B op C` is `bits_operand_mismatch`, exactly like two different concrete widths.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BitsKey {
+    /// A concrete `b8`..`b64`.
+    Width(BitsWidth),
+    /// A rigid `bits B` parameter, whose width is fixed only per instance.
+    Param(radix_lexer::Symbol),
+}
+
 impl TypeChecker<'_> {
+    /// Returns the bits pairing key of `ty`, through the same normalization as
+    /// `bits_width_of`, including an active `bits B` parameter.
+    pub(super) fn bits_key_of(&self, ty: TypeId) -> Option<BitsKey> {
+        match self.types.get(self.bits_type_of(ty)) {
+            Type::Bits(width) => Some(BitsKey::Width(*width)),
+            Type::Param(symbol)
+                if self.numeric_param_family(*symbol)
+                    == Some(radix_syntax::NumericParamKind::Bits) =>
+            {
+                Some(BitsKey::Param(*symbol))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `ty` is an active `bits B` parameter.
+    pub(super) fn is_bits_param_type(&self, ty: TypeId) -> bool {
+        matches!(self.bits_key_of(ty), Some(BitsKey::Param(_)))
+    }
+
     /// Returns a raw-bits width through outer inference, aliases, and an access marker.
     ///
     /// `ty` must belong to this checker's table. `None` means the normalized type is not
@@ -125,7 +159,7 @@ impl TypeChecker<'_> {
         expr: &mut HirExpression,
         peer: TypeId,
     ) -> Option<TypeId> {
-        self.bits_width_of(peer)?;
+        self.bits_key_of(peer)?;
         if !Self::is_written_integer(expr) {
             return None;
         }
@@ -187,7 +221,8 @@ impl TypeChecker<'_> {
             None => {
                 // Test syntax before numeric typing, so even `-0` is refused as a written
                 // negation rather than admitted by evaluating its magnitude.
-                if self.expected_bits_width(expected).is_some() && Self::is_written_integer(operand)
+                if expected.and_then(|slot| self.bits_key_of(slot)).is_some()
+                    && Self::is_written_integer(operand)
                 {
                     self.error_issue(
                         SemanticErrorKind::TypeMismatch,
@@ -199,7 +234,7 @@ impl TypeChecker<'_> {
                 None
             }
             Some(ty) => {
-                self.bits_width_of(ty)?;
+                self.bits_key_of(ty)?;
                 self.invalid_operand_types(BITS_ARITHMETIC_REFUSED, operand.span);
                 Some(self.error_type)
             }
@@ -233,8 +268,8 @@ impl TypeChecker<'_> {
         rhs_ty: TypeId,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        let lhs_width = self.bits_width_of(lhs_ty);
-        let rhs_width = self.bits_width_of(rhs_ty);
+        let lhs_width = self.bits_key_of(lhs_ty);
+        let rhs_width = self.bits_key_of(rhs_ty);
         if lhs_width.is_none() && rhs_width.is_none() {
             return None;
         }
@@ -418,6 +453,129 @@ impl TypeChecker<'_> {
             self.note_conversion_recovery_checked(recovery, result);
         } else if decode {
             self.check_conversion_propagation_channel(source_ty, result, span);
+        }
+        Some(result)
+    }
+
+    /// Checks a conversion with a `bits B` scalar or list-element side, once at definition.
+    ///
+    /// Width-independent refusals are reported here: an unsized, decimal or `inf` peer
+    /// (`bits_conversion_width_mismatch`), any `via` clause on a scalar or text row
+    /// (`bits_via_clause_not_allowed`), any non-endian `via` clause on a list-to-list row,
+    /// and any peer outside the fixed binary-width / bits-list-text rows
+    /// (`unsupported_conversio`). Rows whose legality depends on `B`'s width (equal bit
+    /// width, `via le|be` required or forbidden on list regrouping, `b64` text) are admitted
+    /// here and judged per instance by `numeric_specialize`. `None` when neither side
+    /// involves a `bits B` parameter.
+    pub(super) fn check_bits_param_conversion(
+        &mut self,
+        source_ty: TypeId,
+        target: TypeId,
+        params: &[Symbol],
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        let element = |this: &Self, ty: TypeId| match this.types.get(this.resolve_inferred_type(ty))
+        {
+            Type::Array(elem) => Some(*elem),
+            _ => None,
+        };
+        let source_is_scalar_param = self.is_bits_param_type(source_ty);
+        let target_is_scalar_param = self.is_bits_param_type(target);
+        let scalar_param = source_is_scalar_param || target_is_scalar_param;
+        let source_elem = element(self, source_ty);
+        let target_elem = element(self, target);
+        let source_is_list_param = source_elem.is_some_and(|e| self.is_bits_param_type(e));
+        let target_is_list_param = target_elem.is_some_and(|e| self.is_bits_param_type(e));
+        let list_param = source_is_list_param || target_is_list_param;
+        if !scalar_param && !list_param {
+            return None;
+        }
+        let result = self.resolve_inferred_type(target);
+        let is_unsized_peer = |this: &Self, resolved: TypeId| match this.types.get(resolved) {
+            Type::Primitive(Primitive::Numerus | Primitive::Fractus) => true,
+            Type::SizedNumeric(_, width) => width.is_decimal() || width.is_unbounded(),
+            _ => false,
+        };
+        let is_fixed_binary_peer = |this: &Self, resolved: TypeId| match this.types.get(resolved) {
+            Type::Bits(_) => true,
+            Type::SizedNumeric(_, width) => !width.is_decimal() && !width.is_unbounded(),
+            Type::Param(sym) => this.numeric_param_family(*sym).is_some(),
+            _ => false,
+        };
+
+        if scalar_param {
+            if list_param {
+                self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
+                return Some(self.error_type);
+            }
+            let other = if source_is_scalar_param {
+                target
+            } else {
+                source_ty
+            };
+            let other_resolved = self.numeric_expected_type(self.resolve_inferred_type(other));
+            if self.types.equals(other_resolved, self.error_type) {
+                return Some(self.error_type);
+            }
+            if is_unsized_peer(self, other_resolved) {
+                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                return Some(self.error_type);
+            }
+            if !is_fixed_binary_peer(self, other_resolved) {
+                self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
+                return Some(self.error_type);
+            }
+            if !params.is_empty() {
+                self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+                return Some(self.error_type);
+            }
+            return Some(result);
+        }
+
+        let other = if source_is_list_param {
+            target
+        } else {
+            source_ty
+        };
+        let other_resolved = self.resolve_inferred_type(other);
+        if self.types.equals(other_resolved, self.error_type) {
+            return Some(self.error_type);
+        }
+        if matches!(
+            self.types.get(other_resolved),
+            Type::Primitive(Primitive::Textus)
+        ) {
+            if !params.is_empty() {
+                self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+                return Some(self.error_type);
+            }
+            return Some(result);
+        }
+        let (Some(src_elem), Some(dst_elem)) = (source_elem, target_elem) else {
+            self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
+            return Some(self.error_type);
+        };
+        let other_elem = if source_is_list_param {
+            dst_elem
+        } else {
+            src_elem
+        };
+        let other_elem_resolved =
+            self.numeric_expected_type(self.resolve_inferred_type(other_elem));
+        if self.types.equals(other_elem_resolved, self.error_type) {
+            return Some(self.error_type);
+        }
+        if is_unsized_peer(self, other_elem_resolved) {
+            self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+            return Some(self.error_type);
+        }
+        if !is_fixed_binary_peer(self, other_elem_resolved) {
+            self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
+            return Some(self.error_type);
+        }
+        if !params.is_empty() && !self.conversion_has_endian_hint(params) {
+            self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+            return Some(self.error_type);
         }
         Some(result)
     }

@@ -1,0 +1,24 @@
++++ toml
+term = "bits-param-inferred-not-bits"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "bits_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a bits generic parameter rejects an inferred float witness with SEM011:bits_param_type_arg_not_bits."
+syntax = "keep(x)"
+related = ["bits-param"]
+locale = "en"
+diagnostics = ["SEM011:bits_param_type_arg_not_bits"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn keep<bits B>(B value) → B {
+    return value
+}
+
+main {
+    let f32 x ← 1.5
+    print keep(x)
+}

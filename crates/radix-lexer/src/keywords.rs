@@ -693,6 +693,14 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(TYPE_PARAMETER),
         category: KeywordKind::Modifier,
     },
+    // `bits` (en and la alike, matching the `b8`..`b64` markers) is claimed only in
+    // generic parameter lists before an identifier; elsewhere it is a name.
+    KeywordSpec {
+        text: "bits",
+        token_kind: Some(TokenKind::Bits),
+        scope: KeywordScope::Contextual(TYPE_PARAMETER),
+        category: KeywordKind::Modifier,
+    },
     KeywordSpec {
         text: "optiones",
         token_kind: Some(TokenKind::Optiones),

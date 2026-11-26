@@ -27,6 +27,7 @@ interna = "内部"
 magnitudo = "维度"
 signatus = "有符号"
 insignatus = "无符号"
+bits = "位"
 iuncta = "元组"
 optiones = "可选项"
 praefixum = "前缀"
@@ -2627,6 +2628,13 @@ help = "无符号泛型值没有负数；取负前先转换为有符号宽度"
 [diagnostics.SEM011.issues.integer_param_true_division_refused]
 message = "有符号或无符号泛型参数值不允许 ÷"
 help = "先把两个操作数转换为浮点数，例如 (a ↦ F) / (b ↦ F)"
+[diagnostics.SEM011.issues.bits_param_type_arg_not_bits]
+message = "类型实参 {rejected} 不是 bits 参数 {param} 所需的原始位宽"
+help = "为此 bits 泛型参数传入原始位宽（b8、b16、b32 或 b64）"
+
+[diagnostics.SEM011.issues.bits_param_default_not_bits]
+message = "默认类型 {rejected} 不是 bits 参数 {param} 所需的原始位宽"
+help = "使用原始位宽（b8、b16、b32 或 b64）作为 bits 泛型参数的默认值"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin 调用仅在 device 函数内有效"

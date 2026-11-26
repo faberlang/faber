@@ -1,0 +1,24 @@
++++ toml
+term = "bits-param-instance-conversion-width"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "bits_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a bits B body refuses a conversion whose widths differ in one instance with SEM016:bits_conversion_width_mismatch."
+syntax = "a ↦ u32"
+related = ["bits-param", "bits-param-body"]
+locale = "en"
+diagnostics = ["SEM016:bits_conversion_width_mismatch"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn number<bits B>(B a) → u32 {
+    return a ↦ u32
+}
+
+main {
+    print number((1 ↦ u32) ↦ b32)
+    print number((1 ↦ u64) ↦ b64)
+}

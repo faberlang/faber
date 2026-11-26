@@ -27,6 +27,7 @@ interna = "nội_bộ"
 magnitudo = "kích_thước"
 signatus = "có_dấu"
 insignatus = "không_dấu"
+bits = "bit"
 iuncta = "bộ"
 optiones = "lựa_chọn"
 praefixum = "tiền_tố"
@@ -2615,6 +2616,13 @@ help = "giá trị generic không dấu không có số âm; hãy chuyển sang 
 [diagnostics.SEM011.issues.integer_param_true_division_refused]
 message = "÷ bị từ chối trên giá trị tham số generic có dấu hoặc không dấu"
 help = "hãy chuyển cả hai toán hạng sang số thực trước, ví dụ (a ↦ F) / (b ↦ F)"
+[diagnostics.SEM011.issues.bits_param_type_arg_not_bits]
+message = "đối số kiểu {rejected} không phải là độ rộng bit thô cho tham số bits {param}"
+help = "truyền độ rộng bit thô (b8, b16, b32 hoặc b64) cho tham số generic bits này"
+
+[diagnostics.SEM011.issues.bits_param_default_not_bits]
+message = "kiểu mặc định {rejected} không phải là độ rộng bit thô cho tham số bits {param}"
+help = "dùng độ rộng bit thô (b8, b16, b32 hoặc b64) làm mặc định cho tham số generic bits"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "lời gọi builtin GPU chỉ hợp lệ bên trong các hàm thiết bị"

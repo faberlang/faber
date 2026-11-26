@@ -77,570 +77,572 @@ type_param_list ::= generic_param (',' generic_param)*
 # [033] size_param_list
 size_param_list ::= size_param (',' size_param)*
 # [034] generic_param
-generic_param ::= float_param | signed_param | unsigned_param | IDENTIFIER generic_bound? generic_type_default?
+generic_param ::= float_param | signed_param | unsigned_param | bits_param | IDENTIFIER generic_bound? generic_type_default?
 # [035] float_param
 float_param ::= 'भिन्न' IDENTIFIER generic_type_default?
 # [036] signed_param
 signed_param ::= 'चिह्नित' IDENTIFIER generic_type_default?
 # [037] unsigned_param
 unsigned_param ::= 'अचिह्नित' IDENTIFIER generic_type_default?
-# [038] size_param
+# [038] bits_param
+bits_param ::= 'बिट' IDENTIFIER generic_type_default?
+# [039] size_param
 size_param ::= 'आकार' IDENTIFIER generic_size_default?
-# [039] generic_bound
+# [040] generic_bound
 generic_bound ::= 'लागूकरता' contract_ref ('∩' contract_ref)*
-# [040] contract_ref
+# [041] contract_ref
 contract_ref ::= IDENTIFIER ('<' type_annotation (',' type_annotation)* '>')?
-# [041] generic_type_default
+# [042] generic_type_default
 generic_type_default ::= '=' type_annotation
-# [042] generic_size_default
+# [043] generic_size_default
 generic_size_default ::= '=' NATURAL
-# [043] call_type_args
+# [044] call_type_args
 call_type_args ::= '<' call_type_arg (',' call_type_arg)* '>'
-# [044] call_type_arg
+# [045] call_type_arg
 call_type_arg ::= type_annotation | call_size_arg
-# [045] call_size_arg
+# [046] call_size_arg
 call_size_arg ::= NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
-# [046] dimension_tail
+# [047] dimension_tail
 dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
-# [047] parameter
+# [048] parameter
 parameter ::= 'बाकी'? 'अक्ष'? type_annotation name_slot 'स्वेच्छा'? ('रूपमें' IDENTIFIER)? ('डिफ़ॉल्ट' expression)?
-# [048] func_modifier
+# [049] func_modifier
 func_modifier ::= 'तर्क' IDENTIFIER | 'त्रुटि' IDENTIFIER | 'निर्गम' (IDENTIFIER | NATURAL) | 'अपरिवर्तित' | 'फेंकता' | 'चयन' IDENTIFIER
-# [049] callable_posture
+# [050] callable_posture
 callable_posture ::= ('async' 'जनक'?) | 'जनक' | 'async_जनक'
-# [050] return_clause
+# [051] return_clause
 return_clause ::= '→' type_annotation
-# [051] alternate_exit_clause
+# [052] alternate_exit_clause
 alternate_exit_clause ::= '⇥' type_annotation
-# [052] ergo_joint
+# [053] ergo_joint
 ergo_joint ::= 'अतः'
-# [053] clausura_joint
+# [054] clausura_joint
 clausura_joint ::= '∴'
-# [054] clausura_expr
+# [055] clausura_expr
 clausura_expr ::= compact_clausura_expr | clausura_legacy_expr
-# [055] compact_clausura_expr
+# [056] compact_clausura_expr
 compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_block)
-# [056] clausura_signature
+# [057] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') return_clause? alternate_exit_clause?
-# [057] fac_block
+# [058] fac_block
 fac_block ::= 'करो' fac_modifier? block_stmt cape_clause?
-# [058] clausura_legacy_expr
+# [059] clausura_legacy_expr
 clausura_legacy_expr ::= 'समापन' clausura_params? ('→' type_annotation)? (':' expression | block_stmt)
-# [059] clausura_params
+# [060] clausura_params
 clausura_params ::= clausura_param (',' clausura_param)*
-# [060] clausura_param
+# [061] clausura_param
 clausura_param ::= type_annotation name_slot
-# [061] genus_decl
+# [062] genus_decl
 genus_decl ::= 'वर्ग' IDENTIFIER generic_params? ('लागूकरता' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
-# [062] genus_member
+# [063] genus_member
 genus_member ::= annotation* (genus_field_decl | functio_method_decl) | kernel_decl | nondum_method_decl
-# [063] nondum_method_decl
+# [064] nondum_method_decl
 nondum_method_decl ::= annotation* nondum_annotation annotation* 'फलन' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [064] genus_field_decl
+# [065] genus_field_decl
 genus_field_decl ::= (('बैठा' | 'चर') type_annotation IDENTIFIER 'स्वेच्छा'? ('=' const_init)?) | genus_const_decl
-# [065] genus_const_decl
+# [066] genus_const_decl
 genus_const_decl ::= 'स्थिर' type_annotation IDENTIFIER '=' const_init
-# [066] field_decl
+# [067] field_decl
 field_decl ::= (('बैठा' | 'चर')? type_annotation IDENTIFIER 'स्वेच्छा'? ('=' const_init)?) | genus_const_decl
-# [067] functio_method_decl
+# [068] functio_method_decl
 functio_method_decl ::= 'फलन' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
-# [068] annotation
+# [069] annotation
 annotation ::= nucleum_annotation | radix_annotation | braced_annotation | annotation_sugar
-# [069] annotation_name
+# [070] annotation_name
 annotation_name ::= ANNOTATION_NAME
-# [070] braced_annotation
+# [071] braced_annotation
 braced_annotation ::= '@' annotation_name '{' annotation_field_list? '}'
-# [071] annotation_field_list
+# [072] annotation_field_list
 annotation_field_list ::= annotation_field (',' annotation_field)*
-# [072] annotation_field
+# [073] annotation_field
 annotation_field ::= ANNOTATION_FIELD_NAME '=' (expression | concrete_type)
-# [073] annotation_sugar
+# [074] annotation_sugar
 annotation_sugar ::= '@' annotation_name NON_NEWLINE_TOKEN* NEWLINE
-# [074] nucleum_annotation
+# [075] nucleum_annotation
 nucleum_annotation ::= nucleum_sugar | nucleum_braced
-# [075] nucleum_sugar
+# [076] nucleum_sugar
 nucleum_sugar ::= '@' 'कर्नेल' nucleum_modifier? NEWLINE
-# [076] nucleum_braced
+# [077] nucleum_braced
 nucleum_braced ::= '@' 'कर्नेल' '{' nucleum_field_list? '}'
-# [077] nucleum_modifier
+# [078] nucleum_modifier
 nucleum_modifier ::= 'खंड' | nucleum_tier
-# [078] nucleum_tier
+# [079] nucleum_tier
 nucleum_tier ::= 'शिथिल' | 'असुरक्षित'
-# [079] nucleum_field_list
+# [080] nucleum_field_list
 nucleum_field_list ::= nucleum_field (',' nucleum_field)*
-# [080] nucleum_field
+# [081] nucleum_field
 nucleum_field ::= 'खंड' '=' ('सत्य' | 'असत्य')
-# [081] radix_annotation
+# [082] radix_annotation
 radix_annotation ::= '@' 'radix' radix_directive NEWLINE
-# [082] radix_directive
+# [083] radix_directive
 radix_directive ::= 'लेन' STRING | 'backward' STRING | 'contract' STRING | 'प्रकार' IDENTIFIER 'में' concrete_type+
-# [083] ad_annotation
+# [084] ad_annotation
 ad_annotation ::= '@' ('सेवा' | 'उत्तर') ASCII_STRING NEWLINE
-# [084] nondum_annotation
+# [085] nondum_annotation
 nondum_annotation ::= '@' 'अस्थिर' NON_NEWLINE_TOKEN* NEWLINE | '@' 'अस्थिर' '{' annotation_field_list? '}'
-# [085] implendum_decl
+# [086] implendum_decl
 implendum_decl ::= 'अनुबन्ध' IDENTIFIER generic_params? '{' implendum_method_decl* '}'
-# [086] implendum_method_decl
+# [087] implendum_method_decl
 implendum_method_decl ::= annotation* 'फलन' IDENTIFIER '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [087] typus_decl
+# [088] typus_decl
 typus_decl ::= 'प्रकार' IDENTIFIER generic_params? '=' type_annotation
-# [088] ordo_decl
+# [089] ordo_decl
 ordo_decl ::= 'क्रम' IDENTIFIER '{' enum_member (',' enum_member)* '}'
-# [089] enum_member
+# [090] enum_member
 enum_member ::= IDENTIFIER ('=' ('-'? NUMBER | STRING))?
-# [090] discretio_decl
+# [091] discretio_decl
 discretio_decl ::= 'विभेद' IDENTIFIER generic_params? '{' union_fields? variant (',' variant)* '}'
-# [091] union_fields
+# [092] union_fields
 union_fields ::= annotation+ field_decl union_member*
-# [092] union_member
+# [093] union_member
 union_member ::= annotation* field_decl
-# [093] variant
+# [094] variant
 variant ::= IDENTIFIER ('{' variant_fields '}')?
-# [094] variant_fields
+# [095] variant_fields
 variant_fields ::= (type_annotation IDENTIFIER)*
-# [095] schema_decl
+# [096] schema_decl
 schema_decl ::= 'स्कीमा' IDENTIFIER '{' (schema_column (NEWLINE schema_column)*)? '}'
-# [096] schema_column
+# [097] schema_column
 schema_column ::= 'कॉलम' type_annotation IDENTIFIER (':' IDENTIFIER)?
-# [097] importa_decl
+# [098] importa_decl
 importa_decl ::= importa_record | importa_sugar
-# [098] importa_record
+# [099] importa_record
 importa_record ::= 'आयात' '{' import_field_list '}'
-# [099] import_field_list
+# [100] import_field_list
 import_field_list ::= import_field (',' import_field)*
-# [100] import_field
+# [101] import_field
 import_field ::= ex_field | visibilitas_field | nomen_field | ut_field | omnia_field
-# [101] ex_field
+# [102] ex_field
 ex_field ::= 'सेवन' '=' STRING
-# [102] visibilitas_field
+# [103] visibilitas_field
 visibilitas_field ::= 'दृश्यता' '=' publica
-# [103] nomen_field
+# [104] nomen_field
 nomen_field ::= 'नाम' '=' IDENTIFIER
-# [104] ut_field
+# [105] ut_field
 ut_field ::= 'रूपमें' '=' IDENTIFIER
-# [105] omnia_field
+# [106] omnia_field
 omnia_field ::= 'सभी' '=' IDENTIFIER
-# [106] importa_sugar
+# [107] importa_sugar
 importa_sugar ::= 'आयात' 'सेवन' STRING publica? (named_import | wildcard_import | selective_import)? | 'आयात' import_target STRING publica? (named_import | wildcard_import | selective_import)?
-# [107] import_target
+# [108] import_target
 import_target ::= IDENTIFIER
-# [108] publica
+# [109] publica
 publica ::= 'सार्वजनिक'
-# [109] named_import
+# [110] named_import
 named_import ::= 'बैठा' IDENTIFIER | IDENTIFIER ('रूपमें' IDENTIFIER)?
-# [110] wildcard_import
+# [111] wildcard_import
 wildcard_import ::= '*' 'रूपमें' IDENTIFIER
-# [111] selective_import
+# [112] selective_import
 selective_import ::= 'बैठा' object_pattern | 'स्थिर' import_value_binding (',' import_value_binding)*
-# [112] import_value_binding
+# [113] import_value_binding
 import_value_binding ::= IDENTIFIER ('रूपमें' IDENTIFIER)?
-# [113] type_annotation
+# [114] type_annotation
 type_annotation ::= union_hole_type | concrete_type
-# [114] concrete_type
+# [115] concrete_type
 concrete_type ::= intersection_type ('∪' intersection_type)*
-# [115] union_hole_type
+# [116] union_hole_type
 union_hole_type ::= ('से' | 'चर' | 'स्वामित्व' | 'प्रतिलिपि')? '∪'
-# [116] intersection_type
+# [117] intersection_type
 intersection_type ::= owned_type ('∩' owned_type)*
-# [117] owned_type
+# [118] owned_type
 owned_type ::= ('से' | 'चर' | 'स्वामित्व' | 'प्रतिलिपि')? base_type
-# [118] base_type
+# [119] base_type
 base_type ::= hole_type | function_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
-# [119] failable_promissum_type
+# [120] failable_promissum_type
 failable_promissum_type ::= IDENTIFIER '<' type_annotation alternate_exit_clause '>'
-# [120] ratio_type
+# [121] ratio_type
 ratio_type ::= 'ratio' '<' ('*' | labeled_type_argument (',' labeled_type_argument)*) '>'
-# [121] hole_type
+# [122] hole_type
 hole_type ::= '_'
-# [122] qualified_type
+# [123] qualified_type
 qualified_type ::= type_head ('.' IDENTIFIER)*
-# [123] type_head
+# [124] type_head
 type_head ::= IDENTIFIER | 'मॉड्यूल'
-# [124] type_arguments
+# [125] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
-# [125] type_argument
+# [126] type_argument
 type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
-# [126] labeled_type_argument
+# [127] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
-# [127] range_argument
+# [128] range_argument
 range_argument ::= range_bound range_glyph range_bound
-# [128] sized_range_argument
+# [129] sized_range_argument
 sized_range_argument ::= 'आकार' range_argument
-# [129] range_glyph
+# [130] range_glyph
 range_glyph ::= '‥' | '…'
-# [130] range_bound
+# [131] range_bound
 range_bound ::= '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'आकार'? IDENTIFIER (('+' | '-') NATURAL)?
-# [131] width_type_sugar
+# [132] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
-# [132] shape_suffix
+# [133] shape_suffix
 shape_suffix ::= '[' figura_list? ']'
-# [133] figura
+# [134] figura
 figura ::= spelled_lift | figura_product (('+' | '-') NATURAL)*
-# [134] spelled_lift
+# [135] spelled_lift
 spelled_lift ::= 'आकार' lift_extent
-# [135] lift_extent
+# [136] lift_extent
 lift_extent ::= '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
-# [136] figura_product
+# [137] figura_product
 figura_product ::= figura_primary ('/' NATURAL)*
-# [137] figura_primary
+# [138] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-# [138] figura_list
+# [139] figura_list
 figura_list ::= figura (',' (figura | range_argument))*
-# [139] function_type
+# [140] function_type
 function_type ::= '(' type_list? ')' '→' type_annotation alternate_exit_clause?
-# [140] type_list
+# [141] type_list
 type_list ::= type_annotation (',' type_annotation)*
-# [141] si_stmt
+# [142] si_stmt
 si_stmt ::= 'यदि' si_tail
-# [142] si_tail
+# [143] si_tail
 si_tail ::= expression arm ('अन्यथायदि' si_tail | secus_clause)?
-# [143] secus_clause
+# [144] secus_clause
 secus_clause ::= 'अन्यथा' else_arm
-# [144] arm
+# [145] arm
 arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [145] else_arm
+# [146] else_arm
 else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [146] dum_stmt
+# [147] dum_stmt
 dum_stmt ::= 'जबतक' expression (block_stmt | ergo_joint statement) cape_clause?
-# [147] itera_stmt
+# [148] itera_stmt
 itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? ('चर' itera_binding | 'बैठा'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
-# [148] itera_clause
+# [149] itera_clause
 itera_clause ::= ('सेवन' | 'सीमा') expression ('और' expression)* | implied_range ('और' (implied_range | expression))*
-# [149] implied_range
+# [150] implied_range
 implied_range ::= ('पहले' | 'तक') additive_expr ('प्रति' additive_expr)?
-# [150] itera_binding
+# [151] itera_binding
 itera_binding ::= array_pattern | object_pattern | name_slot (('और' name_slot) | (',' name_slot))*
-# [151] apud_clause
+# [152] apud_clause
 apud_clause ::= 'पर' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [152] elige_stmt
+# [153] elige_stmt
 elige_stmt ::= 'चुनो' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [153] casu_elige_clause
+# [154] casu_elige_clause
 casu_elige_clause ::= 'स्थिति' expression (block_stmt | ergo_joint statement)
-# [154] ceterum_clause
+# [155] ceterum_clause
 ceterum_clause ::= 'अन्यतम' (block_stmt | ergo_joint statement)
-# [155] discerne_stmt
+# [156] discerne_stmt
 discerne_stmt ::= 'मिलाओ' 'सभी'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [156] discriminants
+# [157] discriminants
 discriminants ::= subject_path ('और' subject_path)*
-# [157] subject_path
+# [158] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [158] casu_variant_clause
+# [159] casu_variant_clause
 casu_variant_clause ::= 'स्थिति' patterns (block_stmt | ergo_joint statement)
-# [159] patterns
+# [160] patterns
 patterns ::= pattern ('और' pattern)*
-# [160] pattern
+# [161] pattern
 pattern ::= pattern_atom ('या' pattern_atom)*
-# [161] pattern_atom
+# [162] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [162] negated_number
+# [163] negated_number
 negated_number ::= '-' NUMBER
-# [163] type_pattern
+# [164] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [164] ut_pattern
+# [165] ut_pattern
 ut_pattern ::= ('रूपमें' IDENTIFIER) | (('बैठा' | 'चर') pattern_binding (',' pattern_binding)*)
-# [165] pattern_binding
+# [166] pattern_binding
 pattern_binding ::= (IDENTIFIER ('रूपमें' IDENTIFIER)?) | '?'
-# [166] custodi_stmt
+# [167] custodi_stmt
 custodi_stmt ::= 'रक्षक' '{' si_guard_clause+ '}'
-# [167] si_guard_clause
+# [168] si_guard_clause
 si_guard_clause ::= 'यदि' expression (block_stmt | ergo_joint statement)
-# [168] ex_stmt
+# [169] ex_stmt
 ex_stmt ::= 'सेवन' expression ('बैठा' | 'चर') extract_fields
-# [169] extract_fields
+# [170] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [170] extract_field
+# [171] extract_field
 extract_field ::= IDENTIFIER ('रूपमें' IDENTIFIER)?
-# [171] ceteri_field
+# [172] ceteri_field
 ceteri_field ::= 'बाकी' IDENTIFIER
-# [172] redde_stmt
+# [173] redde_stmt
 redde_stmt ::= 'लौटाओ' ('धागा' expression? | expression?)
-# [173] reddet_stmt
+# [174] reddet_stmt
 reddet_stmt ::= 'रुको_लौटाओ' expression
-# [174] tacebit_stmt
+# [175] tacebit_stmt
 tacebit_stmt ::= 'रुको' expression
-# [175] cede_stmt
+# [176] cede_stmt
 cede_stmt ::= 'आगेबढ़ो' expression
-# [176] rumpe_stmt
+# [177] rumpe_stmt
 rumpe_stmt ::= 'तोड़ो'
-# [177] perge_stmt
+# [178] perge_stmt
 perge_stmt ::= 'जारी'
-# [178] tacet_stmt
+# [179] tacet_stmt
 tacet_stmt ::= 'मौन'
-# [179] siste_stmt
+# [180] siste_stmt
 siste_stmt ::= 'रुकें'
-# [180] iace_stmt
+# [181] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [181] iace_expr
+# [182] iace_expr
 iace_expr ::= ('इधरफेंको' | 'मरोजाओ') expression
-# [182] iace_guarded_expr
+# [183] iace_guarded_expr
 iace_guarded_expr ::= ('इधरफेंको' | 'मरोजाओ') expression NO_NEWLINE 'यदि' expression
-# [183] cape_clause
+# [184] cape_clause
 cape_clause ::= 'पकड़ो' IDENTIFIER block_stmt
-# [184] adfirma_stmt
+# [185] adfirma_stmt
 adfirma_stmt ::= 'पुष्टि' expression ('मरोजाओ' expression)?
-# [185] requirit_stmt
+# [186] requirit_stmt
 requirit_stmt ::= 'आवश्यक' expression 'इधरफेंको' expression
-# [186] reice_stmt
+# [187] reice_stmt
 reice_stmt ::= 'अस्वीकार' expression 'इधरफेंको' expression
-# [187] expression
+# [188] expression
 expression ::= assignment
-# [188] transfer
+# [189] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [189] value_marker
+# [190] value_marker
 value_marker ::= 'स्वामित्व' | 'प्रतिलिपि'
-# [190] assignment
+# [191] assignment
 assignment ::= transfer ('←' 'प्रतिलिपि'? assignment | '↤' assignment via_clause? inline_default?)?
-# [191] inc_dec_stmt
+# [192] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [192] place
+# [193] place
 place ::= call_expr
-# [193] ternary
+# [194] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [194] aut_expr
+# [195] aut_expr
 aut_expr ::= et_expr (('या') et_expr)*
-# [195] et_expr
+# [196] et_expr
 et_expr ::= equality (('और') equality)*
-# [196] equality
+# [197] equality
 equality ::= comparison equality_tail*
-# [197] equality_tail
+# [198] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('है' | 'नहीं' 'है') type_annotation
-# [198] comparison
+# [199] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [199] format_expr
+# [200] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [200] bitwise_or_expr
+# [201] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [201] bitwise_xor_expr
+# [202] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [202] bitwise_and_expr
+# [203] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [203] shift_expr
+# [204] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [204] range_expr
+# [205] range_expr
 range_expr ::= additive_expr range_tail?
-# [205] range_tail
+# [206] range_tail
 range_tail ::= ('‥' | '…' | 'पहले' | 'तक') additive_expr ('प्रति' additive_expr)?
-# [206] additive_expr
+# [207] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [207] multiplicative_expr
+# [208] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [208] vel_expr
+# [209] vel_expr
 vel_expr ::= unary_expr ('डिफ़ॉल्ट' 'प्रत्येक'? vel_rhs)*
-# [209] vel_rhs
+# [210] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [210] vel_range_tail
+# [211] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'पहले' | 'तक') unary_expr ('प्रति' unary_expr)?
-# [211] unary_expr
+# [212] unary_expr
 unary_expr ::= ('-' | '¬' | 'नहीं' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [212] rounding_expr
+# [213] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [213] gradient_expr
+# [214] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [214] gradient_selection
+# [215] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [215] gradient_place
+# [216] gradient_place
 gradient_place ::= expression
-# [216] cast_expr
+# [217] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [217] conversio_expr
+# [218] conversio_expr
 conversio_expr ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [218] interval_target
+# [219] interval_target
 interval_target ::= range_expr
-# [219] via_clause
+# [220] via_clause
 via_clause ::= 'द्वारा' IDENTIFIER
-# [220] inline_default
+# [221] inline_default
 inline_default ::= '⊥' unary_expr
-# [221] call_expr
+# [222] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [222] call_suffix
+# [223] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [223] member_suffix
+# [224] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [224] transpose_suffix
+# [225] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [225] optional_suffix
+# [226] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [226] non_null_suffix
+# [227] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [227] argument_list
+# [228] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [228] argument
+# [229] argument
 argument ::= template_argument | (call_marker | 'अक्ष')? 'फैलाओ'? expression
-# [229] call_marker
+# [230] call_marker
 call_marker ::= 'से' | 'चर' | 'स्वामित्व' | 'प्रतिलिपि'
-# [230] template_argument
+# [231] template_argument
 template_argument ::= 'फैलाओ'? IDENTIFIER ':' expression
-# [231] literal
+# [232] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'सत्य' | 'असत्य' | 'अभाव' | '∞' | 'nan' | 'π' | 'ℯ'
-# [232] regex_literal
+# [233] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [233] primary
+# [234] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'मैं' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [234] ad_expr
+# [235] ad_expr
 ad_expr ::= 'सेवा' ASCII_STRING ad_opener?
-# [235] ad_opener
+# [236] ad_opener
 ad_opener ::= '(' expression ')'
-# [236] array_literal
+# [237] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [237] array_element_list
+# [238] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [238] array_element
+# [239] array_element
 array_element ::= argument | '_'
-# [239] iuncta_expr
+# [240] iuncta_expr
 iuncta_expr ::= 'टपल' type_arguments '[' argument_list? ']'
-# [240] json_literal
+# [241] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [241] json_member
+# [242] json_member
 json_member ::= STRING ':' json_value
-# [242] typed_constructor
+# [243] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [243] field_list
+# [244] field_list
 field_list ::= field_init (',' field_init)*
-# [244] field_init
+# [245] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [245] field_key
+# [246] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [246] construction_source
+# [247] construction_source
 construction_source ::= 'सेवन' call_expr
-# [247] json_value
+# [248] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [248] json_object
+# [249] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [249] json_array
+# [250] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [250] json_string
+# [251] json_string
 json_string ::= STRING
-# [251] json_number
+# [252] json_number
 json_number ::= NUMBER
-# [252] finge_expr
+# [253] finge_expr
 finge_expr ::= 'गढ़ो' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [253] qualified_ident
+# [254] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [254] praefixum_expr
+# [255] praefixum_expr
 praefixum_expr ::= 'उपसर्ग' block_stmt
-# [255] scriptum_expr
+# [256] scriptum_expr
 scriptum_expr ::= 'लिखित' '(' STRING (',' expression)* ')'
-# [256] lege_expr
+# [257] lege_expr
 lege_expr ::= 'पढ़ो' 'पंक्ति'?
-# [257] reducta_expr
+# [258] reducta_expr
 reducta_expr ::= 'समेटो' 'द्वारा' reducta_op ('सेवन' reducta_source | implied_range_tight) ('और' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [258] reducta_op
+# [259] reducta_op
 reducta_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'argmax' | 'argmin' | 'सभी' | 'कोई' | 'गिनती' | 'पहला'
-# [259] reducta_source
+# [260] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [260] implied_range_tight
+# [261] implied_range_tight
 implied_range_tight ::= ('पहले' | 'तक') unary_expr ('प्रति' unary_expr)?
-# [261] reducta_group
+# [262] reducta_group
 reducta_group ::= 'अनुसार' (group_key | '[' expression (',' expression)* ']')
-# [262] group_key
+# [263] group_key
 group_key ::= unary_expr
-# [263] reducta_body
+# [264] reducta_body
 reducta_body ::= ('बैठा' | 'चर') IDENTIFIER ('और' IDENTIFIER)* block_stmt
-# [264] carried_reducta_expr
+# [265] carried_reducta_expr
 carried_reducta_expr ::= 'समेटो' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? 'साथ' expression 'रूपमें' IDENTIFIER ('चर' itera_binding | 'बैठा'? itera_binding)? block_stmt
-# [265] scan_expr
+# [266] scan_expr
 scan_expr ::= 'scan' 'द्वारा' scan_op ('total' ('inclusive' | 'exclusive'))? 'सेवन' expression apud_clause scan_group? scan_order_clause? filum_clause 'बैठा' IDENTIFIER block_stmt
-# [266] scan_op
+# [267] scan_op
 scan_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'सभी' | 'कोई' | 'गिनती'
-# [267] scan_group
+# [268] scan_group
 scan_group ::= 'अनुसार' expression
-# [268] scan_order_clause
+# [269] scan_order_clause
 scan_order_clause ::= 'order' ('आरोही' | 'अवरोही')
-# [269] sort_expr
+# [270] sort_expr
 sort_expr ::= 'क्रमबद्ध_करो' 'द्वारा' sort_direction ('सेवन' | 'से') expression sort_body?
-# [270] sort_direction
+# [271] sort_direction
 sort_direction ::= 'आरोही' | 'अवरोही'
-# [271] sort_body
+# [272] sort_body
 sort_body ::= ('बैठा' | 'चर') IDENTIFIER block_stmt
-# [272] filum_clause
+# [273] filum_clause
 filum_clause ::= 'धागा' IDENTIFIER
-# [273] capta_expr
+# [274] capta_expr
 capta_expr ::= 'जाल' block_stmt
-# [274] object_pattern
+# [275] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [275] pattern_property
+# [276] pattern_property
 pattern_property ::= 'बाकी'? IDENTIFIER ('रूपमें' IDENTIFIER)?
-# [276] array_pattern
+# [277] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [277] array_pattern_element
+# [278] array_pattern_element
 array_pattern_element ::= '?' | 'बाकी'? name_slot
-# [278] nota_stmt
+# [279] nota_stmt
 nota_stmt ::= ('दिखाओ' | 'देखो' | 'चेताओ' | 'लिखो') expression (',' expression)*
-# [279] entry_header
+# [280] entry_header
 entry_header ::= ('तर्क' IDENTIFIER)? 'async'? ('निर्गम' expression)?
-# [280] incipit_stmt
+# [281] incipit_stmt
 incipit_stmt ::= 'आरंभ' entry_header block_stmt
-# [281] incipiet_stmt
+# [282] incipiet_stmt
 incipiet_stmt ::= 'आरंभasync' entry_header block_stmt
-# [282] probandum_decl
+# [283] probandum_decl
 probandum_decl ::= 'परीक्षणसमूह' STRING proba_modifier* '{' probandum_body '}'
-# [283] probandum_body
+# [284] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [284] proba_stmt
+# [285] proba_stmt
 proba_stmt ::= 'परीक्षण' STRING proba_modifier* block_stmt
-# [285] proba_modifier
+# [286] proba_modifier
 proba_modifier ::= 'अपेक्षित_विफलता' | 'छोड़ो' STRING | 'लंबित' STRING | 'केवल' | 'टैग' STRING | 'समय' NATURAL | 'मापो' | 'पुनरावृत्ति' NATURAL | 'नाज़ुक' NATURAL | 'केवलमें' STRING
-# [286] praepara_block
+# [287] praepara_block
 praepara_block ::= ('पूर्वतैयार' | 'पूर्वतैयारasync' | 'पश्चतैयार' | 'पश्चतैयारasync') 'सभी'? 'async'? block_stmt
-# [287] fac_stmt
+# [288] fac_stmt
 fac_stmt ::= 'करो' fac_modifier? block_stmt cape_clause? ('जबतक' expression)?
-# [288] fac_modifier
+# [289] fac_modifier
 fac_modifier ::= 'सभी' | 'gregatim' | 'उपकरण' | 'योग्य'
-# [289] IDENTIFIER
+# [290] IDENTIFIER
 IDENTIFIER ::=
-# [290] MATH_WORD
+# [291] MATH_WORD
 MATH_WORD ::=
-# [291] NUMBER
+# [292] NUMBER
 NUMBER ::=
-# [292] NATURAL
+# [293] NATURAL
 NATURAL ::=
-# [293] STRING
+# [294] STRING
 STRING ::=
-# [294] ASCII_STRING
+# [295] ASCII_STRING
 ASCII_STRING ::=
-# [295] BACKTICK_STRING
+# [296] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [296] OCTETI_STRING
+# [297] OCTETI_STRING
 OCTETI_STRING ::=
-# [297] REGEX_TYPE_WORD
+# [298] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [298] REGEX_BODY
+# [299] REGEX_BODY
 REGEX_BODY ::=
-# [299] NEWLINE
+# [300] NEWLINE
 NEWLINE ::=
-# [300] WIDTH_MARKER
+# [301] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [301] LISTA_WIDTH_SUGAR
+# [302] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [302] TENSOR_WIDTH_SUGAR
+# [303] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [303] SPARSA_WIDTH_SUGAR
+# [304] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [304] VECTOR_WIDTH_SUGAR
+# [305] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [305] MATRIX_WIDTH_SUGAR
+# [306] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [306] FRONTMATTER_DELIMITER
+# [307] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [307] TOML_LINES
+# [308] TOML_LINES
 TOML_LINES ::=
-# [308] TOML_MARKER
+# [309] TOML_MARKER
 TOML_MARKER ::=
-# [309] FABER_MARKER
+# [310] FABER_MARKER
 FABER_MARKER ::=
-# [310] FABER_TEST_MARKER
+# [311] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [311] STREAM_MARKER
+# [312] STREAM_MARKER
 STREAM_MARKER ::=
-# [312] STREAM_LINES
+# [313] STREAM_LINES
 STREAM_LINES ::=
-# [313] ANNOTATION_NAME
+# [314] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [314] ANNOTATION_FIELD_NAME
+# [315] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [315] NON_NEWLINE_TOKEN
+# [316] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [316] NO_NEWLINE
+# [317] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -674,7 +676,7 @@ NO_NEWLINE ::=
 | [`STREAM_LINES`](#stream-lines) | `#stream-lines` | capture-pending |
 | [`ANNOTATION_NAME`](#annotation-name) | `#annotation-name` | capture-pending |
 | [`ANNOTATION_FIELD_NAME`](#annotation-field-name) | `#annotation-field-name` | capture-pending |
-| [`NON_NEWLINE_TOKEN`](#non-newline-token) | `#नहीं-newline-token` | capture-pending |
+| [`NON_NEWLINE_TOKEN`](#non-newline-token) | `#non-newline-token` | capture-pending |
 | [`NO_NEWLINE`](#no-newline) | `#no-newline` | capture-pending |
 | [`fab_file`](#fab-file) | `#fab-file` | live |
 | [`frontmatter`](#frontmatter) | `#frontmatter` | live |
@@ -684,25 +686,25 @@ NO_NEWLINE ::=
 | [`file_section`](#file-section) | `#file-section` | live |
 | [`stream_section`](#stream-section) | `#stream-section` | live |
 | [`program`](#program) | `#program` | live |
-| [`regio_decl`](#regio-decl) | `#क्षेत्र-decl` | live |
+| [`regio_decl`](#regio-decl) | `#regio-decl` | live |
 | [`statement`](#statement) | `#statement` | live |
-| [`ad_handler_decl`](#ad-handler-decl) | `#सेवा-handler-decl` | live |
-| [`nondum_functio_decl`](#nondum-functio-decl) | `#अस्थिर-फलन-decl` | live |
+| [`ad_handler_decl`](#ad-handler-decl) | `#ad-handler-decl` | live |
+| [`nondum_functio_decl`](#nondum-functio-decl) | `#nondum-functio-decl` | live |
 | [`statement_core`](#statement-core) | `#statement-core` | live |
 | [`binding_decl`](#binding-decl) | `#binding-decl` | live |
 | [`expr_stmt`](#expr-stmt) | `#expr-stmt` | live |
 | [`block_stmt`](#block-stmt) | `#block-stmt` | live |
 | [`const_init`](#const-init) | `#const-init` | live |
-| [`insere_expr`](#insere-expr) | `#अंतःस्थापित-expr` | live |
+| [`insere_expr`](#insere-expr) | `#insere-expr` | live |
 | [`name_slot`](#name-slot) | `#name-slot` | live |
-| [`fixum_decl`](#fixum-decl) | `#स्थिर-decl` | live |
-| [`varia_decl`](#varia-decl) | `#चर-decl` | live |
-| [`figendum_decl`](#figendum-decl) | `#रुको_स्थिर-decl` | live |
-| [`sit_decl`](#sit-decl) | `#बैठा-decl` | live |
+| [`fixum_decl`](#fixum-decl) | `#fixum-decl` | live |
+| [`varia_decl`](#varia-decl) | `#varia-decl` | live |
+| [`figendum_decl`](#figendum-decl) | `#figendum-decl` | live |
+| [`sit_decl`](#sit-decl) | `#sit-decl` | live |
 | [`ref_decl`](#ref-decl) | `#ref-decl` | live |
 | [`array_destruct`](#array-destruct) | `#array-destruct` | live |
 | [`object_destruct`](#object-destruct) | `#object-destruct` | live |
-| [`functio_decl`](#functio-decl) | `#फलन-decl` | live |
+| [`functio_decl`](#functio-decl) | `#functio-decl` | live |
 | [`kernel_decl`](#kernel-decl) | `#kernel-decl` | live |
 | [`kernel_mode`](#kernel-mode) | `#kernel-mode` | live |
 | [`param_list`](#param-list) | `#param-list` | live |
@@ -713,6 +715,7 @@ NO_NEWLINE ::=
 | [`float_param`](#float-param) | `#float-param` | live |
 | [`signed_param`](#signed-param) | `#signed-param` | live |
 | [`unsigned_param`](#unsigned-param) | `#unsigned-param` | live |
+| [`bits_param`](#bits-param) | `#bits-param` | live |
 | [`size_param`](#size-param) | `#size-param` | live |
 | [`generic_bound`](#generic-bound) | `#generic-bound` | live |
 | [`contract_ref`](#contract-ref) | `#contract-ref` | live |
@@ -727,63 +730,63 @@ NO_NEWLINE ::=
 | [`callable_posture`](#callable-posture) | `#callable-posture` | live |
 | [`return_clause`](#return-clause) | `#return-clause` | live |
 | [`alternate_exit_clause`](#alternate-exit-clause) | `#alternate-exit-clause` | live |
-| [`ergo_joint`](#ergo-joint) | `#अतः-joint` | live |
-| [`clausura_joint`](#clausura-joint) | `#समापन-joint` | live |
-| [`clausura_expr`](#clausura-expr) | `#समापन-expr` | live |
-| [`compact_clausura_expr`](#compact-clausura-expr) | `#compact-समापन-expr` | live |
-| [`clausura_signature`](#clausura-signature) | `#समापन-signature` | live |
-| [`fac_block`](#fac-block) | `#करो-block` | live |
-| [`clausura_legacy_expr`](#clausura-legacy-expr) | `#समापन-legacy-expr` | live |
-| [`clausura_params`](#clausura-params) | `#समापन-params` | live |
-| [`clausura_param`](#clausura-param) | `#समापन-param` | live |
-| [`genus_decl`](#genus-decl) | `#वर्ग-decl` | live |
-| [`genus_member`](#genus-member) | `#वर्ग-member` | live |
-| [`nondum_method_decl`](#nondum-method-decl) | `#अस्थिर-method-decl` | live |
-| [`genus_field_decl`](#genus-field-decl) | `#वर्ग-field-decl` | live |
-| [`genus_const_decl`](#genus-const-decl) | `#वर्ग-const-decl` | live |
+| [`ergo_joint`](#ergo-joint) | `#ergo-joint` | live |
+| [`clausura_joint`](#clausura-joint) | `#clausura-joint` | live |
+| [`clausura_expr`](#clausura-expr) | `#clausura-expr` | live |
+| [`compact_clausura_expr`](#compact-clausura-expr) | `#compact-clausura-expr` | live |
+| [`clausura_signature`](#clausura-signature) | `#clausura-signature` | live |
+| [`fac_block`](#fac-block) | `#fac-block` | live |
+| [`clausura_legacy_expr`](#clausura-legacy-expr) | `#clausura-legacy-expr` | live |
+| [`clausura_params`](#clausura-params) | `#clausura-params` | live |
+| [`clausura_param`](#clausura-param) | `#clausura-param` | live |
+| [`genus_decl`](#genus-decl) | `#genus-decl` | live |
+| [`genus_member`](#genus-member) | `#genus-member` | live |
+| [`nondum_method_decl`](#nondum-method-decl) | `#nondum-method-decl` | live |
+| [`genus_field_decl`](#genus-field-decl) | `#genus-field-decl` | live |
+| [`genus_const_decl`](#genus-const-decl) | `#genus-const-decl` | live |
 | [`field_decl`](#field-decl) | `#field-decl` | live |
-| [`functio_method_decl`](#functio-method-decl) | `#फलन-method-decl` | live |
+| [`functio_method_decl`](#functio-method-decl) | `#functio-method-decl` | live |
 | [`annotation`](#annotation) | `#annotation` | live |
 | [`annotation_name`](#annotation-name) | `#annotation-name` | live |
 | [`braced_annotation`](#braced-annotation) | `#braced-annotation` | live |
 | [`annotation_field_list`](#annotation-field-list) | `#annotation-field-list` | live |
 | [`annotation_field`](#annotation-field) | `#annotation-field` | live |
 | [`annotation_sugar`](#annotation-sugar) | `#annotation-sugar` | live |
-| [`nucleum_annotation`](#nucleum-annotation) | `#कर्नेल-annotation` | live |
-| [`nucleum_sugar`](#nucleum-sugar) | `#कर्नेल-sugar` | live |
-| [`nucleum_braced`](#nucleum-braced) | `#कर्नेल-braced` | live |
-| [`nucleum_modifier`](#nucleum-modifier) | `#कर्नेल-modifier` | live |
-| [`nucleum_tier`](#nucleum-tier) | `#कर्नेल-tier` | live |
-| [`nucleum_field_list`](#nucleum-field-list) | `#कर्नेल-field-list` | live |
-| [`nucleum_field`](#nucleum-field) | `#कर्नेल-field` | live |
+| [`nucleum_annotation`](#nucleum-annotation) | `#nucleum-annotation` | live |
+| [`nucleum_sugar`](#nucleum-sugar) | `#nucleum-sugar` | live |
+| [`nucleum_braced`](#nucleum-braced) | `#nucleum-braced` | live |
+| [`nucleum_modifier`](#nucleum-modifier) | `#nucleum-modifier` | live |
+| [`nucleum_tier`](#nucleum-tier) | `#nucleum-tier` | live |
+| [`nucleum_field_list`](#nucleum-field-list) | `#nucleum-field-list` | live |
+| [`nucleum_field`](#nucleum-field) | `#nucleum-field` | live |
 | [`radix_annotation`](#radix-annotation) | `#radix-annotation` | live |
 | [`radix_directive`](#radix-directive) | `#radix-directive` | live |
-| [`ad_annotation`](#ad-annotation) | `#सेवा-annotation` | live |
-| [`nondum_annotation`](#nondum-annotation) | `#अस्थिर-annotation` | live |
-| [`implendum_decl`](#implendum-decl) | `#अनुबन्ध-decl` | live |
-| [`implendum_method_decl`](#implendum-method-decl) | `#अनुबन्ध-method-decl` | live |
-| [`typus_decl`](#typus-decl) | `#प्रकार-decl` | live |
-| [`ordo_decl`](#ordo-decl) | `#क्रम-decl` | live |
+| [`ad_annotation`](#ad-annotation) | `#ad-annotation` | live |
+| [`nondum_annotation`](#nondum-annotation) | `#nondum-annotation` | live |
+| [`implendum_decl`](#implendum-decl) | `#implendum-decl` | live |
+| [`implendum_method_decl`](#implendum-method-decl) | `#implendum-method-decl` | live |
+| [`typus_decl`](#typus-decl) | `#typus-decl` | live |
+| [`ordo_decl`](#ordo-decl) | `#ordo-decl` | live |
 | [`enum_member`](#enum-member) | `#enum-member` | live |
-| [`discretio_decl`](#discretio-decl) | `#विभेद-decl` | live |
+| [`discretio_decl`](#discretio-decl) | `#discretio-decl` | live |
 | [`union_fields`](#union-fields) | `#union-fields` | live |
 | [`union_member`](#union-member) | `#union-member` | live |
 | [`variant`](#variant) | `#variant` | live |
 | [`variant_fields`](#variant-fields) | `#variant-fields` | live |
-| [`schema_decl`](#schema-decl) | `#स्कीमा-decl` | live |
-| [`schema_column`](#schema-column) | `#स्कीमा-column` | live |
-| [`importa_decl`](#importa-decl) | `#आयात-decl` | live |
-| [`importa_record`](#importa-record) | `#आयात-record` | live |
+| [`schema_decl`](#schema-decl) | `#schema-decl` | live |
+| [`schema_column`](#schema-column) | `#schema-column` | live |
+| [`importa_decl`](#importa-decl) | `#importa-decl` | live |
+| [`importa_record`](#importa-record) | `#importa-record` | live |
 | [`import_field_list`](#import-field-list) | `#import-field-list` | live |
 | [`import_field`](#import-field) | `#import-field` | live |
-| [`ex_field`](#ex-field) | `#सेवन-field` | live |
-| [`visibilitas_field`](#visibilitas-field) | `#दृश्यता-field` | live |
-| [`nomen_field`](#nomen-field) | `#नाम-field` | live |
-| [`ut_field`](#ut-field) | `#रूपमें-field` | live |
-| [`omnia_field`](#omnia-field) | `#सभी-field` | live |
-| [`importa_sugar`](#importa-sugar) | `#आयात-sugar` | live |
+| [`ex_field`](#ex-field) | `#ex-field` | live |
+| [`visibilitas_field`](#visibilitas-field) | `#visibilitas-field` | live |
+| [`nomen_field`](#nomen-field) | `#nomen-field` | live |
+| [`ut_field`](#ut-field) | `#ut-field` | live |
+| [`omnia_field`](#omnia-field) | `#omnia-field` | live |
+| [`importa_sugar`](#importa-sugar) | `#importa-sugar` | live |
 | [`import_target`](#import-target) | `#import-target` | live |
-| [`सार्वजनिक`](#publica) | `#सार्वजनिक` | live |
+| [`सार्वजनिक`](#publica) | `#publica` | live |
 | [`named_import`](#named-import) | `#named-import` | live |
 | [`wildcard_import`](#wildcard-import) | `#wildcard-import` | live |
 | [`selective_import`](#selective-import) | `#selective-import` | live |
@@ -816,52 +819,52 @@ NO_NEWLINE ::=
 | [`figura_list`](#figura-list) | `#figura-list` | live |
 | [`function_type`](#function-type) | `#function-type` | live |
 | [`type_list`](#type-list) | `#type-list` | live |
-| [`si_stmt`](#si-stmt) | `#यदि-stmt` | live |
-| [`si_tail`](#si-tail) | `#यदि-tail` | live |
-| [`secus_clause`](#secus-clause) | `#अन्यथा-clause` | live |
+| [`si_stmt`](#si-stmt) | `#si-stmt` | live |
+| [`si_tail`](#si-tail) | `#si-tail` | live |
+| [`secus_clause`](#secus-clause) | `#secus-clause` | live |
 | [`arm`](#arm) | `#arm` | live |
 | [`else_arm`](#else-arm) | `#else-arm` | live |
-| [`dum_stmt`](#dum-stmt) | `#जबतक-stmt` | live |
-| [`itera_stmt`](#itera-stmt) | `#दोहराओ-stmt` | live |
-| [`itera_clause`](#itera-clause) | `#दोहराओ-clause` | live |
+| [`dum_stmt`](#dum-stmt) | `#dum-stmt` | live |
+| [`itera_stmt`](#itera-stmt) | `#itera-stmt` | live |
+| [`itera_clause`](#itera-clause) | `#itera-clause` | live |
 | [`implied_range`](#implied-range) | `#implied-range` | live |
-| [`itera_binding`](#itera-binding) | `#दोहराओ-binding` | live |
-| [`apud_clause`](#apud-clause) | `#पर-clause` | live |
-| [`elige_stmt`](#elige-stmt) | `#चुनो-stmt` | live |
-| [`casu_elige_clause`](#casu-elige-clause) | `#स्थिति-चुनो-clause` | live |
-| [`ceterum_clause`](#ceterum-clause) | `#अन्यतम-clause` | live |
-| [`discerne_stmt`](#discerne-stmt) | `#मिलाओ-stmt` | live |
+| [`itera_binding`](#itera-binding) | `#itera-binding` | live |
+| [`apud_clause`](#apud-clause) | `#apud-clause` | live |
+| [`elige_stmt`](#elige-stmt) | `#elige-stmt` | live |
+| [`casu_elige_clause`](#casu-elige-clause) | `#casu-elige-clause` | live |
+| [`ceterum_clause`](#ceterum-clause) | `#ceterum-clause` | live |
+| [`discerne_stmt`](#discerne-stmt) | `#discerne-stmt` | live |
 | [`discriminants`](#discriminants) | `#discriminants` | live |
 | [`subject_path`](#subject-path) | `#subject-path` | live |
-| [`casu_variant_clause`](#casu-variant-clause) | `#स्थिति-variant-clause` | live |
+| [`casu_variant_clause`](#casu-variant-clause) | `#casu-variant-clause` | live |
 | [`patterns`](#patterns) | `#patterns` | live |
 | [`pattern`](#pattern) | `#pattern` | live |
 | [`pattern_atom`](#pattern-atom) | `#pattern-atom` | live |
 | [`negated_number`](#negated-number) | `#negated-number` | live |
 | [`type_pattern`](#type-pattern) | `#type-pattern` | live |
-| [`ut_pattern`](#ut-pattern) | `#रूपमें-pattern` | live |
+| [`ut_pattern`](#ut-pattern) | `#ut-pattern` | live |
 | [`pattern_binding`](#pattern-binding) | `#pattern-binding` | live |
-| [`custodi_stmt`](#custodi-stmt) | `#रक्षक-stmt` | live |
-| [`si_guard_clause`](#si-guard-clause) | `#यदि-guard-clause` | live |
-| [`ex_stmt`](#ex-stmt) | `#सेवन-stmt` | live |
+| [`custodi_stmt`](#custodi-stmt) | `#custodi-stmt` | live |
+| [`si_guard_clause`](#si-guard-clause) | `#si-guard-clause` | live |
+| [`ex_stmt`](#ex-stmt) | `#ex-stmt` | live |
 | [`extract_fields`](#extract-fields) | `#extract-fields` | live |
 | [`extract_field`](#extract-field) | `#extract-field` | live |
-| [`ceteri_field`](#ceteri-field) | `#बाकी-field` | live |
-| [`redde_stmt`](#redde-stmt) | `#लौटाओ-stmt` | live |
-| [`reddet_stmt`](#reddet-stmt) | `#रुको_लौटाओ-stmt` | live |
-| [`tacebit_stmt`](#tacebit-stmt) | `#रुको-stmt` | live |
-| [`cede_stmt`](#cede-stmt) | `#आगेबढ़ो-stmt` | live |
-| [`rumpe_stmt`](#rumpe-stmt) | `#तोड़ो-stmt` | live |
-| [`perge_stmt`](#perge-stmt) | `#जारी-stmt` | live |
-| [`tacet_stmt`](#tacet-stmt) | `#मौन-stmt` | live |
-| [`siste_stmt`](#siste-stmt) | `#रुकें-stmt` | live |
-| [`iace_stmt`](#iace-stmt) | `#इधरफेंको-stmt` | live |
-| [`iace_expr`](#iace-expr) | `#इधरफेंको-expr` | live |
-| [`iace_guarded_expr`](#iace-guarded-expr) | `#इधरफेंको-guarded-expr` | live |
-| [`cape_clause`](#cape-clause) | `#पकड़ो-clause` | live |
-| [`adfirma_stmt`](#adfirma-stmt) | `#पुष्टि-stmt` | live |
-| [`requirit_stmt`](#requirit-stmt) | `#आवश्यक-stmt` | live |
-| [`reice_stmt`](#reice-stmt) | `#अस्वीकार-stmt` | live |
+| [`ceteri_field`](#ceteri-field) | `#ceteri-field` | live |
+| [`redde_stmt`](#redde-stmt) | `#redde-stmt` | live |
+| [`reddet_stmt`](#reddet-stmt) | `#reddet-stmt` | live |
+| [`tacebit_stmt`](#tacebit-stmt) | `#tacebit-stmt` | live |
+| [`cede_stmt`](#cede-stmt) | `#cede-stmt` | live |
+| [`rumpe_stmt`](#rumpe-stmt) | `#rumpe-stmt` | live |
+| [`perge_stmt`](#perge-stmt) | `#perge-stmt` | live |
+| [`tacet_stmt`](#tacet-stmt) | `#tacet-stmt` | live |
+| [`siste_stmt`](#siste-stmt) | `#siste-stmt` | live |
+| [`iace_stmt`](#iace-stmt) | `#iace-stmt` | live |
+| [`iace_expr`](#iace-expr) | `#iace-expr` | live |
+| [`iace_guarded_expr`](#iace-guarded-expr) | `#iace-guarded-expr` | live |
+| [`cape_clause`](#cape-clause) | `#cape-clause` | live |
+| [`adfirma_stmt`](#adfirma-stmt) | `#adfirma-stmt` | live |
+| [`requirit_stmt`](#requirit-stmt) | `#requirit-stmt` | live |
+| [`reice_stmt`](#reice-stmt) | `#reice-stmt` | live |
 | [`expression`](#expression) | `#expression` | live |
 | [`transfer`](#transfer) | `#transfer` | live |
 | [`value_marker`](#value-marker) | `#value-marker` | live |
@@ -869,8 +872,8 @@ NO_NEWLINE ::=
 | [`inc_dec_stmt`](#inc-dec-stmt) | `#inc-dec-stmt` | live |
 | [`place`](#place) | `#place` | live |
 | [`ternary`](#ternary) | `#ternary` | live |
-| [`aut_expr`](#aut-expr) | `#या-expr` | live |
-| [`et_expr`](#et-expr) | `#और-expr` | live |
+| [`aut_expr`](#aut-expr) | `#aut-expr` | live |
+| [`et_expr`](#et-expr) | `#et-expr` | live |
 | [`equality`](#equality) | `#equality` | live |
 | [`equality_tail`](#equality-tail) | `#equality-tail` | live |
 | [`comparison`](#comparison) | `#comparison` | live |
@@ -883,9 +886,9 @@ NO_NEWLINE ::=
 | [`range_tail`](#range-tail) | `#range-tail` | live |
 | [`additive_expr`](#additive-expr) | `#additive-expr` | live |
 | [`multiplicative_expr`](#multiplicative-expr) | `#multiplicative-expr` | live |
-| [`vel_expr`](#vel-expr) | `#डिफ़ॉल्ट-expr` | live |
-| [`vel_rhs`](#vel-rhs) | `#डिफ़ॉल्ट-rhs` | live |
-| [`vel_range_tail`](#vel-range-tail) | `#डिफ़ॉल्ट-range-tail` | live |
+| [`vel_expr`](#vel-expr) | `#vel-expr` | live |
+| [`vel_rhs`](#vel-rhs) | `#vel-rhs` | live |
+| [`vel_range_tail`](#vel-range-tail) | `#vel-range-tail` | live |
 | [`unary_expr`](#unary-expr) | `#unary-expr` | live |
 | [`rounding_expr`](#rounding-expr) | `#rounding-expr` | live |
 | [`gradient_expr`](#gradient-expr) | `#gradient-expr` | live |
@@ -894,14 +897,14 @@ NO_NEWLINE ::=
 | [`cast_expr`](#cast-expr) | `#cast-expr` | live |
 | [`conversio_expr`](#conversio-expr) | `#conversio-expr` | live |
 | [`interval_target`](#interval-target) | `#interval-target` | live |
-| [`via_clause`](#via-clause) | `#द्वारा-clause` | live |
+| [`via_clause`](#via-clause) | `#via-clause` | live |
 | [`inline_default`](#inline-default) | `#inline-default` | live |
 | [`call_expr`](#call-expr) | `#call-expr` | live |
 | [`call_suffix`](#call-suffix) | `#call-suffix` | live |
 | [`member_suffix`](#member-suffix) | `#member-suffix` | live |
 | [`transpose_suffix`](#transpose-suffix) | `#transpose-suffix` | live |
 | [`optional_suffix`](#optional-suffix) | `#optional-suffix` | live |
-| [`non_null_suffix`](#non-null-suffix) | `#नहीं-null-suffix` | live |
+| [`non_null_suffix`](#non-null-suffix) | `#non-null-suffix` | live |
 | [`argument_list`](#argument-list) | `#argument-list` | live |
 | [`argument`](#argument) | `#argument` | live |
 | [`call_marker`](#call-marker) | `#call-marker` | live |
@@ -909,12 +912,12 @@ NO_NEWLINE ::=
 | [`literal`](#literal) | `#literal` | live |
 | [`regex_literal`](#regex-literal) | `#regex-literal` | live |
 | [`primary`](#primary) | `#primary` | live |
-| [`ad_expr`](#ad-expr) | `#सेवा-expr` | live |
-| [`ad_opener`](#ad-opener) | `#सेवा-opener` | live |
+| [`ad_expr`](#ad-expr) | `#ad-expr` | live |
+| [`ad_opener`](#ad-opener) | `#ad-opener` | live |
 | [`array_literal`](#array-literal) | `#array-literal` | live |
 | [`array_element_list`](#array-element-list) | `#array-element-list` | live |
 | [`array_element`](#array-element) | `#array-element` | live |
-| [`iuncta_expr`](#iuncta-expr) | `#टपल-expr` | live |
+| [`iuncta_expr`](#iuncta-expr) | `#iuncta-expr` | live |
 | [`json_literal`](#json-literal) | `#json-literal` | live |
 | [`json_member`](#json-member) | `#json-member` | live |
 | [`typed_constructor`](#typed-constructor) | `#typed-constructor` | live |
@@ -927,19 +930,19 @@ NO_NEWLINE ::=
 | [`json_array`](#json-array) | `#json-array` | live |
 | [`json_string`](#json-string) | `#json-string` | live |
 | [`json_number`](#json-number) | `#json-number` | live |
-| [`finge_expr`](#finge-expr) | `#गढ़ो-expr` | live |
+| [`finge_expr`](#finge-expr) | `#finge-expr` | live |
 | [`qualified_ident`](#qualified-ident) | `#qualified-ident` | live |
-| [`praefixum_expr`](#praefixum-expr) | `#उपसर्ग-expr` | live |
-| [`scriptum_expr`](#scriptum-expr) | `#लिखित-expr` | live |
-| [`lege_expr`](#lege-expr) | `#पढ़ो-expr` | live |
-| [`reducta_expr`](#reducta-expr) | `#समेटो-expr` | live |
-| [`reducta_op`](#reducta-op) | `#समेटो-op` | live |
-| [`reducta_source`](#reducta-source) | `#समेटो-source` | live |
+| [`praefixum_expr`](#praefixum-expr) | `#praefixum-expr` | live |
+| [`scriptum_expr`](#scriptum-expr) | `#scriptum-expr` | live |
+| [`lege_expr`](#lege-expr) | `#lege-expr` | live |
+| [`reducta_expr`](#reducta-expr) | `#reducta-expr` | live |
+| [`reducta_op`](#reducta-op) | `#reducta-op` | live |
+| [`reducta_source`](#reducta-source) | `#reducta-source` | live |
 | [`implied_range_tight`](#implied-range-tight) | `#implied-range-tight` | live |
-| [`reducta_group`](#reducta-group) | `#समेटो-group` | live |
+| [`reducta_group`](#reducta-group) | `#reducta-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
-| [`reducta_body`](#reducta-body) | `#समेटो-body` | live |
-| [`carried_reducta_expr`](#carried-reducta-expr) | `#carried-समेटो-expr` | live |
+| [`reducta_body`](#reducta-body) | `#reducta-body` | live |
+| [`carried_reducta_expr`](#carried-reducta-expr) | `#carried-reducta-expr` | live |
 | [`scan_expr`](#scan-expr) | `#scan-expr` | live |
 | [`scan_op`](#scan-op) | `#scan-op` | live |
 | [`scan_group`](#scan-group) | `#scan-group` | live |
@@ -947,23 +950,23 @@ NO_NEWLINE ::=
 | [`sort_expr`](#sort-expr) | `#sort-expr` | live |
 | [`sort_direction`](#sort-direction) | `#sort-direction` | live |
 | [`sort_body`](#sort-body) | `#sort-body` | live |
-| [`filum_clause`](#filum-clause) | `#धागा-clause` | live |
-| [`capta_expr`](#capta-expr) | `#जाल-expr` | live |
+| [`filum_clause`](#filum-clause) | `#filum-clause` | live |
+| [`capta_expr`](#capta-expr) | `#capta-expr` | live |
 | [`object_pattern`](#object-pattern) | `#object-pattern` | live |
 | [`pattern_property`](#pattern-property) | `#pattern-property` | live |
 | [`array_pattern`](#array-pattern) | `#array-pattern` | live |
 | [`array_pattern_element`](#array-pattern-element) | `#array-pattern-element` | live |
-| [`nota_stmt`](#nota-stmt) | `#दिखाओ-stmt` | live |
+| [`nota_stmt`](#nota-stmt) | `#nota-stmt` | live |
 | [`entry_header`](#entry-header) | `#entry-header` | live |
-| [`incipit_stmt`](#incipit-stmt) | `#आरंभ-stmt` | live |
-| [`incipiet_stmt`](#incipiet-stmt) | `#आरंभasync-stmt` | live |
-| [`probandum_decl`](#probandum-decl) | `#परीक्षणसमूह-decl` | live |
-| [`probandum_body`](#probandum-body) | `#परीक्षणसमूह-body` | live |
-| [`proba_stmt`](#proba-stmt) | `#परीक्षण-stmt` | live |
-| [`proba_modifier`](#proba-modifier) | `#परीक्षण-modifier` | live |
-| [`praepara_block`](#praepara-block) | `#पूर्वतैयार-block` | live |
-| [`fac_stmt`](#fac-stmt) | `#करो-stmt` | live |
-| [`fac_modifier`](#fac-modifier) | `#करो-modifier` | live |
+| [`incipit_stmt`](#incipit-stmt) | `#incipit-stmt` | live |
+| [`incipiet_stmt`](#incipiet-stmt) | `#incipiet-stmt` | live |
+| [`probandum_decl`](#probandum-decl) | `#probandum-decl` | live |
+| [`probandum_body`](#probandum-body) | `#probandum-body` | live |
+| [`proba_stmt`](#proba-stmt) | `#proba-stmt` | live |
+| [`proba_modifier`](#proba-modifier) | `#proba-modifier` | live |
+| [`praepara_block`](#praepara-block) | `#praepara-block` | live |
+| [`fac_stmt`](#fac-stmt) | `#fac-stmt` | live |
+| [`fac_modifier`](#fac-modifier) | `#fac-modifier` | live |
 
 ## Lexicon Appendix {#lexicon}
 
@@ -1020,6 +1023,7 @@ productions. It is not a second keyword authority.
 | Boolean | `या` | or |
 | Params | `अक्ष` | axis marker word: a parameter declares it (`अक्ष int a`), a call echoes it (`t.mean(अक्ष 1)`); shared source spelling; contextual |
 | Annotation | `backward` | `@ radix` gradient-companion directive |
+| Declarations | `बिट` | raw-bits generic type parameter marker (contextual) |
 | Error | `पकड़ो` | local handler |
 | Error | `जाल` | capture boundary (error channel reified as a value) |
 | Control | `स्थिति` | case |
@@ -1114,7 +1118,7 @@ productions. It is not a second keyword authority.
 | Testing | `पूर्वतैयार` | setup |
 | Testing | `पूर्वतैयारasync` | async setup |
 | Expression | `पहला` | first-match reduction operator (en `first`; contextual) |
-| Expression | `अनुसार` | grouped reduction clause (en `प्रति`; contextual) |
+| Expression | `अनुसार` | grouped reduction clause (en `per`; contextual) |
 | Testing | `परीक्षण` | test |
 | Testing | `परीक्षणसमूह` | test suite |
 | Declarations | `सार्वजनिक` | public visibility |
@@ -1467,8 +1471,8 @@ are always legal.
 | Binding (target `चर b`) | `बैठा` / `स्थिर` / module-constant source | `चर` source |
 | -------------------------- | --------------------------------------- | -------------- |
 | `चर T b ← a` | SEM065 for a shareable payload; scalars bind by value | accepted — `b` shares `a`; writes through `b` land in `a` |
-| `चर T b ← प्रतिलिपि a` (en `प्रतिलिपि`) | accepted — `b` is an independent value | accepted — independent value |
-| `चर T b ← स्वामित्व a` (en `स्वामित्व`) | accepted as a takeover; a later use of `a` rejects the bind with SEM057 `unmarked_into_own` | same rule |
+| `चर T b ← प्रतिलिपि a` (en `copy`) | accepted — `b` is an independent value | accepted — independent value |
+| `चर T b ← स्वामित्व a` (en `own`) | accepted as a takeover; a later use of `a` rejects the bind with SEM057 `unmarked_into_own` | same rule |
 | `सेवन a चर x, बाकी r` (en `from a var x, rest r`) | per binder, the plain-share rule applies to the field's payload: a shareable field of a read-only source is SEM065, scalar fields bind by value | accepted — each binder shares its field; the `बाकी` binder holds the remaining fields as an anonymous record rebuilt from field reads, so it does not trigger SEM065; the source evaluates once |
 
 - An immutable target never triggers SEM065: `बैठा T b ← a` is accepted for
@@ -1542,7 +1546,7 @@ anywhere else (`x ← अंतःस्थापित "p"`, a call argument, a
 
 ### Functions
 
-- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `भिन्न F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Integer constraints use `चिह्नित I` (en `signed I`, witnesses `i8`..`i64`) and `अचिह्नित U` (en `unsigned U`, witnesses `u8`..`u64`); bare `int`, policy and ranged integers are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Like `भिन्न`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= i32`), not `लागूकरता` bounds. Defaults must trail (`generic_default_not_trailing`).
+- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `भिन्न F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Integer constraints use `चिह्नित I` (en `signed I`, witnesses `i8`..`i64`) and `अचिह्नित U` (en `unsigned U`, witnesses `u8`..`u64`); bare `int`, policy and ranged integers are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `बिट B` (la `bits` too, witnesses `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `भिन्न`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= i32`), not `लागूकरता` bounds. Defaults must trail (`generic_default_not_trailing`).
 - The `निर्गम` function modifier takes an identifier or a non-negative integer literal; the entry-point `निर्गम` (below) takes an expression.
 
 ### Closures
@@ -1553,7 +1557,7 @@ The body joint keeps the existing closure law: `∴` followed by one expression,
 - Recoverable alternate-exit syntax: `⇥` declares the error-channel type. It can appear after `→ T` or alone on an effect-only failable function or closure. A closure body that uses an escaping `इधरफेंको` must declare its own `⇥ E`; it cannot inherit the enclosing function's error channel. A local `करो { ... } पकड़ो err { ... }` may catch `इधरफेंको` without an enclosing `⇥`. A failable function call (`→ T ⇥ E`) inside a `⇥`-declaring function propagates to the function's alternate exit without a `करो`/`पकड़ो` wrapper, mirroring how bare `↦` conversio and `इधरफेंको` throws already behave; the call lowers to Rust `?`. A closure must still declare its own `⇥` to propagate a failable call — the enclosing function's error channel does not cross the closure boundary.
 - In a signature, `⇥` only ever names an error type (`→ T ⇥ E`). It never carries a value. The error type named after `⇥` is the payload; the value that actually travels is the compiler-owned carrier `erratum<T>` (en `error<T>`), a builtin generic genus with one field `payload: T`, in the same wrapper family as `promissum<T>` and `cursor<T>`. `⇥ T` means the channel carries `erratum<T>`, and `⇥ erratum<T>` is written only for a nested carrier (mechanical expansion, no special diagnostic). `पकड़ो` (en `catch`) binds the payload `T`, never the carrier, and a form that binds the carrier is not built. The catch-all channel is `ignotum` (en `unknown`), which accepts every error with no `@ conversio` row and needs the ordinary narrowing to read back, while `कोई` (en `any`) is the reduction keyword and stays a non-canonical alias of the same primitive, never the catch-all spelling. An `@ conversio` row is written on the payload types and is one direct (source, destination) pair.
 - Parameter access markers live in the type position: `से`/`ref` (read), `में`/`mut` (mutate), `स्वामित्व` (consume), and `प्रतिलिपि` (duplicate then own). The retired parameter-prefix slot is not part of the grammar; `सेवन`/`from` remains the import/iteration/extraction token identity.
-- Call-site access markers: an argument passed to a parameter declared `mut` / `स्वामित्व` / `प्रतिलिपि` carries the same marker at the call (en `mut` `स्वामित्व` `प्रतिलिपि`; la `में` `स्वामित्व` `प्रतिलिपि`), as in `bump(mut a)`, `eat(स्वामित्व a)`, `dup(प्रतिलिपि a)`; the read marker `ref` (la `से`) is optional and may be written explicitly. This applies to every call of a function with a source signature, top-level or in a class/genus, and to a method's arguments (`obj.run(mut src)`); the receiver carries no marker. Calls through function values and closures are checked against the modes in the function type. Built-in, intrinsic, and provider methods are exempt. The one exception is the `अक्ष` marker: the built-in reductions and row operations (`t.sum(अक्ष n)`, `t.mean(अक्ष n)`, `rms_norm(अक्ष n, ...)`, `laminatio(अक्ष n, ...)`, `softmax(अक्ष n)`, last axis only) require it, and a bare integer in that position is `SEM057 axis_marker_required`, an `अक्ष` before any other argument is `axis_marker_unexpected`. `अक्ष` is a second kind of marker beside those four: they say how a value is passed, this one says what a number means, and the kind is kept to two words: `अक्ष` for a call's arguments and `size` (la `आकार`) for the explicit arguments of a call's generic list (`mk<int, size 4>(xs)`), which says an argument is a size and not a type. `size` follows the same echo rule as `अक्ष`: a callee that declares a `size` parameter is called with the `size` marker, a bare natural, shape or size name in that list is `SEM057 size_marker_required`, and `size` on a callee that declares no `size` parameter is `size_marker_unexpected`. A parameter declares it before its type (`अक्ष int a`), the call echoes it (`t.mean(अक्ष 1)`), and inside the callee the parameter is an ordinary `int`; `अक्ष n` names the axis that is reduced over. The explicit form `reduce द्वारा sum from t at [i, j] प्रति i` names the axis that is kept. A missing marker is `SEM057 call_marker_missing`, a different marker is `call_marker_mismatch`, and a marker on a read-only parameter (other than `ref`) is `call_marker_on_read_only`. A temporary passed to a `mut` parameter is `SEM020 mut_argument_not_writable`; a fresh value is accepted for `स्वामित्व` and `प्रतिलिपि` with the matching marker. Call-site `प्रतिलिपि` is a plain echo of the parameter marker. Parameters take no `var`/`const`; the marker says what the callee may do. An unmarked or `ref` parameter is read-only, a `mut` parameter writes the caller's value (a `mut` tensor parameter may also be rebound whole by `←` on the host; inside a kernel use `⇇`), and an `स्वामित्व` or `प्रतिलिपि` parameter is always writable by the callee (method call, field store, reassignment, element store; an `स्वामित्व` tensor parameter may be rebound whole). Only a whole local binding may be passed as `स्वामित्व`: a field or element, an unmarked parameter, a module constant, or an `दोहराओ` binder is `SEM057 own_argument_not_local_binding` / `own_argument_unmarked_parameter` / `own_argument_module_constant` / `own_argument_loop_binder` (`प्रतिलिपि b.xs` is fine and does not kill `b`). After `eat(स्वामित्व a)` the name `a` is dead: a later use is `SEM050 use_after_own`, blamed on the call argument (an unmarked source gets a copy suggestion); `moved_in_loop` and `moved_name_captured_by_closure` cover loops and closures; an exclusive (`स्वामित्व`/`प्रतिलिपि`) source keeps `use_after_move` at the later read; a fresh value (`eat(स्वामित्व make())`) is always fine.
+- Call-site access markers: an argument passed to a parameter declared `mut` / `स्वामित्व` / `प्रतिलिपि` carries the same marker at the call (en `mut` `स्वामित्व` `प्रतिलिपि`; la `in` `स्वामित्व` `प्रतिलिपि`), as in `bump(mut a)`, `eat(स्वामित्व a)`, `dup(प्रतिलिपि a)`; the read marker `ref` (la `de`) is optional and may be written explicitly. This applies to every call of a function with a source signature, top-level or in a class/genus, and to a method's arguments (`obj.run(mut src)`); the receiver carries no marker. Calls through function values and closures are checked against the modes in the function type. Built-in, intrinsic, and provider methods are exempt. The one exception is the `अक्ष` marker: the built-in reductions and row operations (`t.sum(अक्ष n)`, `t.mean(अक्ष n)`, `rms_norm(अक्ष n, ...)`, `laminatio(अक्ष n, ...)`, `softmax(अक्ष n)`, last axis only) require it, and a bare integer in that position is `SEM057 axis_marker_required`, an `अक्ष` before any other argument is `axis_marker_unexpected`. `अक्ष` is a second kind of marker beside those four: they say how a value is passed, this one says what a number means, and the kind is kept to two words: `अक्ष` for a call's arguments and `size` (la `magnitudo`) for the explicit arguments of a call's generic list (`mk<int, size 4>(xs)`), which says an argument is a size and not a type. `size` follows the same echo rule as `अक्ष`: a callee that declares a `size` parameter is called with the `size` marker, a bare natural, shape or size name in that list is `SEM057 size_marker_required`, and `size` on a callee that declares no `size` parameter is `size_marker_unexpected`. A parameter declares it before its type (`अक्ष int a`), the call echoes it (`t.mean(अक्ष 1)`), and inside the callee the parameter is an ordinary `int`; `अक्ष n` names the axis that is reduced over. The explicit form `reduce द्वारा sum from t at [i, j] प्रति i` names the axis that is kept. A missing marker is `SEM057 call_marker_missing`, a different marker is `call_marker_mismatch`, and a marker on a read-only parameter (other than `ref`) is `call_marker_on_read_only`. A temporary passed to a `mut` parameter is `SEM020 mut_argument_not_writable`; a fresh value is accepted for `स्वामित्व` and `प्रतिलिपि` with the matching marker. Call-site `प्रतिलिपि` is a plain echo of the parameter marker. Parameters take no `var`/`const`; the marker says what the callee may do. An unmarked or `ref` parameter is read-only, a `mut` parameter writes the caller's value (a `mut` tensor parameter may also be rebound whole by `←` on the host; inside a kernel use `⇇`), and an `स्वामित्व` or `प्रतिलिपि` parameter is always writable by the callee (method call, field store, reassignment, element store; an `स्वामित्व` tensor parameter may be rebound whole). Only a whole local binding may be passed as `स्वामित्व`: a field or element, an unmarked parameter, a module constant, or an `दोहराओ` binder is `SEM057 own_argument_not_local_binding` / `own_argument_unmarked_parameter` / `own_argument_module_constant` / `own_argument_loop_binder` (`प्रतिलिपि b.xs` is fine and does not kill `b`). After `eat(स्वामित्व a)` the name `a` is dead: a later use is `SEM050 use_after_own`, blamed on the call argument (an unmarked source gets a copy suggestion); `moved_in_loop` and `moved_name_captured_by_closure` cover loops and closures; an exclusive (`स्वामित्व`/`प्रतिलिपि`) source keeps `use_after_move` at the later read; a fresh value (`eat(स्वामित्व make())`) is always fine.
 - Post-name marker: `स्वेच्छा` (voluntary/optional provision)
 - `बाकी` marks rest parameter
 - Ordinary `फलन` declarations and genus methods require bodies. Signature-only methods belong in `अनुबन्ध`. The one exception is a top-level `फलन` or a genus method marked `@ अस्थिर`, which may omit its block (see `nondum_functio_decl`, `nondum_method_decl`).
@@ -1941,7 +1945,7 @@ into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not 
 
 
 - Declaration parameters (`genericParams`) and applied arguments (`typeArguments`) are distinct grammar categories. Applied arguments admit nested types and static `figura` values. `typeArguments` still admits `NATURAL`.
-- A call-site argument list (`callTypeArgs`) carries each explicit size argument behind the `size` marker (la `आकार`), the way the call echoes `अक्ष` and `mut`/`स्वामित्व`/`प्रतिलिपि`: `take<size 2, size 2>(a)`, `construct<int, size [4]>(xs)`, `f<size n>(x)`. The grammar still parses the bare forms (a natural, a bracketed shape, a dimension term such as `n + 1`) so the checker can name the missing marker: a bare natural, shape, dimension term or caller `size` name in a call list is `SEM057 size_marker_required`, and a `size` argument on a callee that declares no `size` parameter is `SEM057 size_marker_unexpected` (one past the declared `size` parameters is an arity miss, `wrong_number_of_type_arguments`). The list binds by marker: a `size` argument binds the next `size` parameter of the callee and an unmarked argument the next type parameter, the two cursors advancing independently, so `mk<int, size 4>(xs)` binds `fn mk<T, size N>` and a list of only `size` arguments (`construct<size [4]>(xs)`) leaves every type to inference. The operand decides the binding time: `size 4` and `size [2, 3]` are compile-time witnesses and a shape travels as one argument (`tensor.construct<int, size [4]>(xs)`, checked against its store as a scalar size is: `tensor<int, [5]>` is `SEM010 incompatible_tensor_index`); `size n` of an in-scope integer stays the run-time extent described above, checked at its store; `size D` of a caller `size` parameter forwards it. A shape inside a call list holds natural literals only: a `_` hole, a name, a run-time lift or a nested term in it is `size_shape_dimension_unsupported`, and `size [..]` outside a call's list is `size_shape_outside_call_args`. An unmarked name or `_` stays a type there; the callee decides which type parameter it binds.
+- A call-site argument list (`callTypeArgs`) carries each explicit size argument behind the `size` marker (la `magnitudo`), the way the call echoes `अक्ष` and `mut`/`स्वामित्व`/`प्रतिलिपि`: `take<size 2, size 2>(a)`, `construct<int, size [4]>(xs)`, `f<size n>(x)`. The grammar still parses the bare forms (a natural, a bracketed shape, a dimension term such as `n + 1`) so the checker can name the missing marker: a bare natural, shape, dimension term or caller `size` name in a call list is `SEM057 size_marker_required`, and a `size` argument on a callee that declares no `size` parameter is `SEM057 size_marker_unexpected` (one past the declared `size` parameters is an arity miss, `wrong_number_of_type_arguments`). The list binds by marker: a `size` argument binds the next `size` parameter of the callee and an unmarked argument the next type parameter, the two cursors advancing independently, so `mk<int, size 4>(xs)` binds `fn mk<T, size N>` and a list of only `size` arguments (`construct<size [4]>(xs)`) leaves every type to inference. The operand decides the binding time: `size 4` and `size [2, 3]` are compile-time witnesses and a shape travels as one argument (`tensor.construct<int, size [4]>(xs)`, checked against its store as a scalar size is: `tensor<int, [5]>` is `SEM010 incompatible_tensor_index`); `size n` of an in-scope integer stays the run-time extent described above, checked at its store; `size D` of a caller `size` parameter forwards it. A shape inside a call list holds natural literals only: a `_` hole, a name, a run-time lift or a nested term in it is `size_shape_dimension_unsupported`, and `size [..]` outside a call's list is `size_shape_outside_call_args`. An unmarked name or `_` stays a type there; the callee decides which type parameter it binds.
 - Applied `NATURAL` arguments are `आकार` capacities, not width markers. Bounded `lista`, `queue`, `stack`, `textus` and `ascii` require `आकार`; bare `queue<T, N>`, `stack<T, N>`, `textus<N>` and `ascii<N>` are `SEM008 capacity_needs_size`, and bare list counts are `SEM008 list_count_needs_size`. The count hole is `आकार _` (en `size _`); bare `_` is `SEM008 capacity_hole_requires_size`, while `_` in a type slot remains a type hole. Width markers such as `i32` and `f32` stay the separate `widthTypeSugar` production below.
 - **Convert hints are not type arguments (D11.9).** A hint (`hex` / `bin` / `oct` / `be` / `le` / `code`) is a `द्वारा` clause on the `↦` conversion, never a further argument of the target type (see Runtime conversion). The retired spellings are parse errors with a pointer at the clause: a hint as a further type argument of a scalar head (`ascii<N, hex>`, `littera<code>`; the wrapped numeric heads `numerus<W, hex>` and `भिन्न<f64, be>` are rejected whole as `numeric_wrapper_retired`, see Sized primitives) is `conversio_hint_type_argument`, and a bracketed hint tail after the target (`lista<b8, 16><le>`, `vector<u32, आकार 4><be>`) is `conversio_hint_tail_argument`. Only scalar heads are checked, so a user type named like a hint stays a legal argument of a collection target (`↦ lista<code>`).
 - Type arguments admit the hole forms: `lista<∪>` infers a heterogeneous element union and `tabula<K, ∪>` a heterogeneous value union; `lista<_>` keeps the monomorphic single-inhabitant hole.
@@ -2499,7 +2503,7 @@ matrix and the numeric model; this file states only the language.
 | `trapped<R, T>` | built-in discriminated union of a `जाल` capture boundary: `returned` carries `value: R`, the block's trailing expression, and `thrown` carries `error: T`, the error type or union of error types that can escape; `R` and `T` are separate slots, so a `string` success with a `string` error is legal; read it with an ordinary `मिलाओ` (en `match`) |
 | `erratum<T>` | en `error<T>`; the compiler-owned error carrier: one field `payload: T` and nothing else (no message, origin or cause). It is what `⇥ T` means underneath and what `पकड़ो` binds around; a nested `⇥ erratum<T>` is mechanical expansion. Reader spellings come from the locale packs (`error` in en, `erratum` in la). |
 
-`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift an `int` explicitly at its checked store: `let size N ← n` (la `बैठा आकार N ← n`) captures a write-once run-time size witness that may name an extent in a tensor type or tensor literal; it requires an initializer, so deferred `let size N` is not a witness. `mut size` and `ref size` are not witnesses. A static size is `const size N = 64` (la `स्थिर आकार N = 64`), with a natural literal. The retired run-time spelling `const size N ← n` is `PARSE010 runtime_const_retired`, with `let size` as the replacement. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
+`size` is a value type of exact naturals, including zero; ordinary `int` may be negative. Lift an `int` explicitly at its checked store: `let size N ← n` (la `sit magnitudo N ← n`) captures a write-once run-time size witness that may name an extent in a tensor type or tensor literal; it requires an initializer, so deferred `let size N` is not a witness. `mut size` and `ref size` are not witnesses. A static size is `const size N = 64` (la `fixum magnitudo N = 64`), with a natural literal. The retired run-time spelling `const size N ← n` is `PARSE010 runtime_const_retired`, with `let size` as the replacement. The store checks `n ≥ 0` once and reports a recoverable error otherwise. This is same-page: signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size name used as a value is safely widened to read-only `int` (`print N`, `N + 1`).
 
 A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 
@@ -2640,7 +2644,7 @@ entries in a different order are not equal.
 
 `copia` and `tabula` iterate in unspecified order. The order is not promised
 and not deliberately random; backends may differ. When order matters, sort
-explicitly with the sort expression (`क्रमबद्ध_करो द्वारा आरोही सेवन xs`; en `sort द्वारा asc from xs`, and `sort द्वारा asc ref m` for a map's keys), or use a `tabulae`. `≡` on these types stays structural and does
+explicitly with the sort expression (`क्रमबद्ध_करो द्वारा आरोही सेवन xs`; en `sort via asc from xs`, and `sort द्वारा asc ref m` for a map's keys), or use a `tabulae`. `≡` on these types stays structural and does
 not depend on order.
 
 **Set display.** `print`, a `§` hole in a template and a composite print show a
@@ -3003,8 +3007,8 @@ The hint selects the conversion row. `hex` / `bin` / `oct` / `be` / `le` / `code
 - `"ff" ↦ i32 द्वारा hex` — shipped; text parse at radix 16 (`bin` = 2, `oct` = 8). hex/bin/oct text parse is unchanged by endian hints.
 - `lista<b8>[lo ‥ hi] ↦ W द्वारा be` / `… ↦ W द्वारा le` — endian unpack of an exact-width window (`W` is `i16` / `i32` / `i64` / `u16` / `u32` / `u64`; window length 2 / 4 / 8). Shipped on rust, the MIR runner, Go, and TypeScript. TypeScript `i64`/`u64` stay fail-closed (JS number is not exact). A `lista<b8>` itself has no endian; `lista<b8> ↦ u32` without `द्वारा be` / `द्वारा le` stays rejected. A short window fails (no pad).
 - `lista<b8>[lo ‥ hi] ↦ f32 द्वारा be|le` / `… ↦ f64 द्वारा be|le` — shipped alongside the integer rows (float endian unpack of an exact-width window, 4 / 8 bytes; same fail rules: exact window required, a short window fails, `द्वारा be` / `द्वारा le` mandatory).
-- `lista<b8> ↦ tensor<E, [d1, …, dk]> द्वारा le` / `… द्वारा be` — bulk faithful reinterpretation of a byte string as a typed tensor (shipped on the checker and the MIR runner). The source is `lista<b8>` or the bounded `lista<b8, आकार N>`; each target extent is a literal or a run-time size read from an in-scope binding (`size n`, la `आकार n`); `E` is `u8` / `i8` / `i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`, or a genus with a fixed byte layout (a record row, below). The `द्वारा le` / `द्वारा be` hint is required for every element wider than 8 bits (no hint, or any other hint, is `SEM016` `list_b8_to_tensor_unspecified`; an element outside the set is `list_b8_to_tensor_element_unsupported`) and is optional on an 8-bit element (`u8`, `i8`), which has no byte order: a lone `द्वारा le` or `द्वारा be` there is a no-op, so width-generic byte decoding holds at 8 bits too. Element `i` occupies bytes `[i·w, (i+1)·w)` for element width `w`, in row-major order (last index fastest), read in the byte order of the hint. It is pure bit reinterpretation with no numeric conversion: NaN payloads, `-0.0` and subnormals survive exactly, as in the scalar window rows. The byte length must be exactly `product(shape) · w`, with no truncation and no padding; a mismatch is a recoverable error (`पकड़ो`, `⊥` and `⇥` apply, and outside `main` a bare `↦` needs a handler), and a compile error (`SEM016` `list_b8_to_tensor_length_mismatch`) when the source length is statically known (a `|...|` literal or a constant window). A run-time extent (`tensor<f32, [2, size n]>`, with `n` an in-scope binding) is checked when the conversion runs: the byte length must equal `product(shape) · w` for the extent values at that point, with the same recoverable error on a mismatch as for literal extents. On Rust a `size` parameter or an expression extent (`size (n - 1)`) is still declined by name (`rust_list_b8_to_tensor_runtime_extent_unsupported`); read a local binding instead. The reverse is the whole-tensor byte encode, `tensor<E, shape> ↦ lista<b8> द्वारा be|le`: every element, in row-major order, becomes its `E`-width bytes in the byte order of the hint, so the byte count is the element count times the width and a round trip returns the tensor (shipped on the MIR runner and Rust; Go, TypeScript, Swift and several MIR targets decline it by name). The list form `lista<E> ↦ lista<b8> द्वारा be|le` below is its list counterpart. A genus element (`tensor<Block, [n]>`, where `Block` is a non-generic genus whose fields all have a fixed size: sized numerics, register vectors and fixed-size `lista<…, आकार N>`; a nested genus, text or a nullable field has no fixed layout) is a record row: it takes `द्वारा le` only, because the row's byte image is the little-endian layout of its fields (`द्वारा be` is `SEM016` `list_b8_to_tensor_record_big_endian`, and no hint is `list_b8_to_tensor_unspecified`). The row width comes from that layout, so the byte length must be a whole number of rows and exactly `product(shape) · row width`; the checker cannot see the layout, so every length mismatch is a recoverable run-time failure with a stable issue (`runner_list_b8_to_tensor_record_truncated`, `…_trailing_bytes`, `…_misaligned`, `…_overflow`), and a genus with no fixed layout is refused by name (`list_b8_to_tensor_record_layout_refused`). The runner keeps the rows as the bytes and decodes one only when an element is read; a field store through an element (`t[[i]].f ← v`, also `↑`/`↓`) decodes the row, changes the field and stores the whole element back into the tensor, so the write is never lost. Worked example: `|00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40| ↦ tensor<f32, [2, 3]> द्वारा le` prints `[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]`, and `|01 02 03 04| ↦ tensor<u16, [2]> द्वारा be` prints `[258, 772]` where `द्वारा le` prints `[513, 1027]`.
-- `lista<bN> ↦ lista<E>` / `lista<E> ↦ lista<bN>` — bulk conversion between a raw-bits list and a numeric list (a `द्वारा le` / `द्वारा be` clause exactly when the bit width changes, and never when it stays the same). A multi-byte same-width conversion (`lista<b16> ↦ lista<u16>`, `lista<b32> ↦ lista<u32>`, the signed twins, and back) takes no clause, and a clause written on one is `SEM016` `bits_via_clause_not_allowed`: no bytes are regrouped, so a byte order would mislead. On 8-bit elements (`lista<b8>` against `lista<b8>`, `lista<u8>` or `lista<i8>`) a lone `द्वारा le` or `द्वारा be` is an optional no-op, since one byte read in either order is the same byte; scalar `bN ↔ E` conversions refuse the clause at every width. A width change (`lista<b8> ↦ lista<u16>`, `lista<u16> ↦ lista<b8>`, `lista<b8> ↦ lista<b16>`, `lista<b8> ↦ lista<f32>`) requires the clause (`SEM016` `bits_via_clause_required`): each source element is written as width/8 bytes in the byte order of the clause and the byte stream is regrouped at the target width, so `lista<b8> ↦ lista<u16> द्वारा le` of `[1, 2, 3, 4]` is `[513, 1027]` and `द्वारा be` is `[258, 772]`. A byte total that is not a whole number of target elements is a recoverable run-time error (`bits list length mismatch`). Shipped on the checker and the MIR runner; every emitter refuses the width-changing form by name. The `lista<b8> ↦ tensor<E, [shape]>` row above follows the same rule (an optional no-op clause on an 8-bit element).
+- `lista<b8> ↦ tensor<E, [d1, …, dk]> द्वारा le` / `… द्वारा be` — bulk faithful reinterpretation of a byte string as a typed tensor (shipped on the checker and the MIR runner). The source is `lista<b8>` or the bounded `lista<b8, आकार N>`; each target extent is a literal or a run-time size read from an in-scope binding (`size n`, la `magnitudo n`); `E` is `u8` / `i8` / `i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`, or a genus with a fixed byte layout (a record row, below). The `द्वारा le` / `द्वारा be` hint is required for every element wider than 8 bits (no hint, or any other hint, is `SEM016` `list_b8_to_tensor_unspecified`; an element outside the set is `list_b8_to_tensor_element_unsupported`) and is optional on an 8-bit element (`u8`, `i8`), which has no byte order: a lone `द्वारा le` or `द्वारा be` there is a no-op, so width-generic byte decoding holds at 8 bits too. Element `i` occupies bytes `[i·w, (i+1)·w)` for element width `w`, in row-major order (last index fastest), read in the byte order of the hint. It is pure bit reinterpretation with no numeric conversion: NaN payloads, `-0.0` and subnormals survive exactly, as in the scalar window rows. The byte length must be exactly `product(shape) · w`, with no truncation and no padding; a mismatch is a recoverable error (`पकड़ो`, `⊥` and `⇥` apply, and outside `main` a bare `↦` needs a handler), and a compile error (`SEM016` `list_b8_to_tensor_length_mismatch`) when the source length is statically known (a `|...|` literal or a constant window). A run-time extent (`tensor<f32, [2, size n]>`, with `n` an in-scope binding) is checked when the conversion runs: the byte length must equal `product(shape) · w` for the extent values at that point, with the same recoverable error on a mismatch as for literal extents. On Rust a `size` parameter or an expression extent (`size (n - 1)`) is still declined by name (`rust_list_b8_to_tensor_runtime_extent_unsupported`); read a local binding instead. The reverse is the whole-tensor byte encode, `tensor<E, shape> ↦ lista<b8> द्वारा be|le`: every element, in row-major order, becomes its `E`-width bytes in the byte order of the hint, so the byte count is the element count times the width and a round trip returns the tensor (shipped on the MIR runner and Rust; Go, TypeScript, Swift and several MIR targets decline it by name). The list form `lista<E> ↦ lista<b8> द्वारा be|le` below is its list counterpart. A genus element (`tensor<Block, [n]>`, where `Block` is a non-generic genus whose fields all have a fixed size: sized numerics, register vectors and fixed-size `lista<…, आकार N>`; a nested genus, text or a nullable field has no fixed layout) is a record row: it takes `द्वारा le` only, because the row's byte image is the little-endian layout of its fields (`द्वारा be` is `SEM016` `list_b8_to_tensor_record_big_endian`, and no hint is `list_b8_to_tensor_unspecified`). The row width comes from that layout, so the byte length must be a whole number of rows and exactly `product(shape) · row width`; the checker cannot see the layout, so every length mismatch is a recoverable run-time failure with a stable issue (`runner_list_b8_to_tensor_record_truncated`, `…_trailing_bytes`, `…_misaligned`, `…_overflow`), and a genus with no fixed layout is refused by name (`list_b8_to_tensor_record_layout_refused`). The runner keeps the rows as the bytes and decodes one only when an element is read; a field store through an element (`t[[i]].f ← v`, also `↑`/`↓`) decodes the row, changes the field and stores the whole element back into the tensor, so the write is never lost. Worked example: `|00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40| ↦ tensor<f32, [2, 3]> द्वारा le` prints `[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]`, and `|01 02 03 04| ↦ tensor<u16, [2]> द्वारा be` prints `[258, 772]` where `द्वारा le` prints `[513, 1027]`.
+- `lista<bN> ↦ lista<E>` / `lista<E> ↦ lista<bN>` — bulk conversion between a raw-bits list and a numeric list (a `द्वारा le` / `द्वारा be` clause exactly when the bit width changes, and never when it stays the same). A multi-byte same-width conversion (`lista<b16> ↦ lista<u16>`, `lista<b32> ↦ lista<u32>`, the signed twins, and back) takes no clause, and a clause written on one is `SEM016` `bits_via_clause_not_allowed`: no bytes are regrouped, so a byte order would mislead. On 8-bit elements (`lista<b8>` against `lista<b8>`, `lista<u8>` or `lista<i8>`) a lone `द्वारा le` or `द्वारा be` is an optional no-op, since one byte read in either order is the same byte; scalar `bN ↔ E` conversions refuse the clause at every width. A width change (`lista<b8> ↦ lista<u16>`, `lista<u16> ↦ lista<b8>`, `lista<b8> ↦ lista<b16>`, `lista<b8> ↦ lista<f32>`) requires the clause (`SEM016` `bits_via_clause_required`): each source element is written as width/8 bytes in the byte order of the clause and the byte stream is regrouped at the target width, so `lista<b8> ↦ lista<u16> द्वारा le` of `[1, 2, 3, 4]` is `[513, 1027]` and `द्वारा be` is `[258, 772]`. A byte total that is not a whole number of target elements is a recoverable run-time error (message "bits list length mismatch"). Shipped on the checker and the MIR runner; every emitter refuses the width-changing form by name. The `lista<b8> ↦ tensor<E, [shape]>` row above follows the same rule (an optional no-op clause on an 8-bit element).
 - `द्वारा Bits` — **retired**. A bit pattern is a `bN` value (`b8`, `b16`, `b32`, `b64`), and the one rule is: from a number, `↦` converts the value; from bits, `↦` to a same-width type reads those bits as that type. A float to its pattern is `x ↦ b32` (b16 for f16 and bf16, b64 for f64); a pattern to a float is `p ↦ f32`; a number that holds a pattern says so in one step, `u16 ↦ b16 ↦ f16`. `n ↦ f32` on a `u32` stays the value conversion. Every `द्वारा Bits` spelling is `SEM016` (`conversio_via_bits_retired`), whose help names the `↦ bN` replacement.
 - `W ↦ lista<b8, आकार N> द्वारा be` / `… ↦ lista<b8, आकार N> द्वारा le` — shipped on the checker, the MIR runner and Rust, for a sized numeric source `W` (`i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`) and a target `lista<b8, आकार N>` whose `N` equals the source element's byte width. The `द्वारा le` / `द्वारा be` hint is required: no hint, or any other hint, is `SEM016` `numeric_to_octeti_unspecified`, and a wrong `N` is `SEM016` `octeti_endian_width_mismatch`. The row cannot fail — no recovery channel, no `⊥` — and it is bit-exact: two's-complement integers and IEEE-754 bits, so NaN payloads and `-0.0` survive the round trip. An unsized `int` source, an 8-bit source (write `x ↦ b8`, with no clause; there is no `lista<b8, आकार 1>` row) and an unsized `lista<b8>` target keep `numeric_to_octeti_unspecified`. Go declines the row by name (`go_scalar_octeti_conversio_unsupported`), and the other targets refuse bounded `lista<b8, आकार N>`. Register targets take the clause today: `v ↦ lista<b8, आकार 16> द्वारा le`, `corpus[0 ‥ 16] ↦ vector<u32, आकार 4> द्वारा be`.
 - `'A' ↦ u32 द्वारा code` — shipped; the code point as a `u32` (`u32` holds every code point, as Rust's `char as u32`); the source must be `littera`. `65 ↦ littera द्वारा code` — shipped; builds the character for that code point, failing above U+10FFFF and on a surrogate. `code` is a `द्वारा` hint like `hex`/`le`; any other hint on these targets, or a source/target type other than `littera`/`u32`, is `SEM016` (`code_hint_pair_mismatch`).
@@ -3347,9 +3351,9 @@ call arguments. Copy-with-changes uses `Genus { … } सेवन source`, and 
 
 `समेटो द्वारा <op> सेवन source [पर [coords]] [अनुसार key | अनुसार [key, …]] ([धागा f] (स्थिर | चर) x { लौटाओ term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `समेटो द्वारा योग सेवन xs + 1` is `(समेटो द्वारा योग सेवन xs) + 1`, and a compound source is parenthesized, `समेटो द्वारा योग सेवन (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`डिफ़ॉल्ट`) fallback clause on a reduction. A grouped `अधिकतम` / `न्यूनतम` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `डिफ़ॉल्ट प्रत्येक v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `argmax` / `argmin` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `डिफ़ॉल्ट प्रत्येक v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `डिफ़ॉल्ट v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `समेटो द्वारा अधिकतम सेवन xs डिफ़ॉल्ट 0.0`. `द्वारा` is mandatory and selects exactly one of `योग`, `गुणनफल`, `अधिकतम`, `न्यूनतम`, `argmax`, `argmin`, `सभी`, `कोई`, `गिनती`, or `पहला`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `द्वारा` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.समेटो(f)` (en `xs.reduce(f)`).
 
-A head may join several sources in lockstep with `and` (la `और`): `reduce द्वारा sum from a and b let x and y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `and` joins sources only; every other operator applies to the reduction's result, so a logical AND on a result needs parentheses, `(reduce द्वारा all from f) and r`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. A written range joined in a lockstep head is refused (`reducta_lockstep_range_source`), as in a `for` head; lockstep with `प्रति` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
+A head may join several sources in lockstep with `and` (la `et`): `reduce द्वारा sum from a and b let x and y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `and` joins sources only; every other operator applies to the reduction's result, so a logical AND on a result needs parentheses, `(reduce द्वारा all from f) and r`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. A written range joined in a lockstep head is refused (`reducta_lockstep_range_source`), as in a `for` head; lockstep with `प्रति` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
 
-Carried-state reduction is a separate form: `reduce from xs at [i] with initial as total let item { … }`. It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `and`, nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. `let` may be omitted (all source values are discarded), and `?` discards a single slot. `प्रति` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `रुकें`) is a statement only at a statement boundary inside the carried body, including an `अतः` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
+Carried-state reduction is a separate form: `reduce from xs at [i] with initial as total let item { … }`. It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `and`, nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. `let` may be omitted (all source values are discarded), and `?` discards a single slot. `प्रति` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `अतः` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `पर [coords]` binds one integer coordinate per source axis. A body is claimed only when `(स्थिर | चर) IDENTIFIER '{'` follows, so a declaration such as `स्थिर numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `लौटाओ` term per element. Without a body, each source element is the term. `धागा f` requires a body and a kernel context; it retains the existing sum path, while other `धागा` operators fail closed by name until their lowering is implemented. Without `धागा`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 
@@ -3365,7 +3369,7 @@ The source is a shaped tensor or matrix; lists keep their methods. An optional `
 
 `पहला` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `अनुसार` group (`reducta_group_op_unsupported`) and no fallback clause, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `पहला` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix लेन "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
 
-**List predicate methods.** `xs.all(pred)`, `xs.any(pred)` and `xs.find(pred)` (la `सभी`, `कोई`, `reperta`) are list methods that take a closure, not reduction operators. They evaluate the predicate left to right in list order, once per element, and stop at the first decisive element: the first false for `all`, the first true for `any`, the first true for `find`. No element after the decisive one is visited, so a predicate side effect or error after it never runs; this is the opposite of the tensor `reduce द्वारा first`, which runs the predicate on every element. `all` is `true` and `any` is `false` for an empty list. `find` returns `T ∪ none` (la `T ∪ nihil`): the first element for which the predicate holds, or `none` when no element matches or the list is empty. The result stays optional even for a bounded list whose minimum size is at least one, because a match is not guaranteed. `xs.first()` (la `primus`) is unchanged, and `find` on a regex (la `inventa`) is a different method found by the receiver type.
+**List predicate methods.** `xs.all(pred)`, `xs.any(pred)` and `xs.find(pred)` (la `omnia`, `कोई`, `reperta`) are list methods that take a closure, not reduction operators. They evaluate the predicate left to right in list order, once per element, and stop at the first decisive element: the first false for `all`, the first true for `any`, the first true for `find`. No element after the decisive one is visited, so a predicate side effect or error after it never runs; this is the opposite of the tensor `reduce द्वारा first`, which runs the predicate on every element. `all` is `true` and `any` is `false` for an empty list. `find` returns `T ∪ none` (la `T ∪ nihil`): the first element for which the predicate holds, or `none` when no element matches or the list is empty. The result stays optional even for a bounded list whose minimum size is at least one, because a match is not guaranteed. `xs.first()` (la `primus`) is unchanged, and `find` on a regex (la `inventa`) is a different method found by the receiver type.
 
 **List join.** `xs.extend(ys)` (la `extende`) appends every element of the list `ys` to `xs`, in `ys` order, in place, and yields nothing. `ys` is a list of the receiver's element type: a plain `lista<T>`, or a fixed-capacity or length-ranged list of `T`; a bounded byte buffer `lista<b8, आकार N>` joins a `lista<b8>`, which is how per-element sized encodes (`x ↦ lista<b8, आकार 4> द्वारा le`) are chained into one byte string. The receiver changes, so it must be `mut`; the argument is only read, and its length is read once before the first element is appended, so `xs.extend(xs)` appends the original elements exactly once. The receiver must be a plain `lista<T>`: a bounded or length-ranged receiver is refused (`SEM011` `extend_requires_plain_list`), because a push past its capacity is the `appende` failure that reports on `⇥`. Inside a loop over `xs`, `xs.extend(…)` is the same shape change as `xs.append(…)` (`loop_collection_shape_change`). The Swift and Python targets decline it by name.
 
@@ -3373,13 +3377,13 @@ For arg-extrema, ties choose the lowest coordinate in row-major order. A NaN nev
 
 `अनुसार key` or `अनुसार [key, …]` groups terms into a new result tensor; it does not mutate the source or key tensor. A bare key is one key, while the bracketed form requires a non-empty expression list, with one key per axis of the result. One key (`अनुसार k` or `अनुसार [k]`) keeps the rank-one result `tensor<R, [K]>`; a bracketed list of N keys gives a result of rank N, `tensor<R, [K0, …, KN-1]>`, where `R` is the operator's result type. Each key is evaluated per element with the coordinates in scope and must be integral. The bucket extents come from the expected result type, so the key count must equal its rank (`reducta_group_rank_mismatch`), and a term lands in the row-major bucket its keys name. A multi-key list must be written as a literal `[k0, k1, …]` of plain keys: a key list held in a tensor or list value, an empty list, or a list with a spread element is refused (`reducta_group_keys_not_literal`). Inside the list a key is one scalar expression: `ka[i, j]` is `PARSE001` and `ka[i][j]` on a rank-two key tensor is `SEM011`, so read one rank-one key tensor per key, as in `अनुसार [rows[i], cols[i]]`. A key outside its own extent uses the existing tensor-write failure. Grouped `योग`, `गुणनफल`, `गिनती`, `सभी`, and `कोई` have empty-bucket identities. Grouped `argmax` and `argmin` return the winning source coordinate for each bucket; only one reduced source axis is admitted, so a result with multiple coordinates remains refused by name. The Rust, TypeScript, and Go targets emit the multi-key group and the MIR runner runs it; no other target is claimed for it here.
 
-The axis sugar `t.योग(अक्ष n)` (en `t.sum(अक्ष n)`) on a tensor of literal rank 2 to 8 is the grouped sum whose key list is the coordinates other than `n`, in order. `n` is a compile-time constant in `0..rank`, and the result is the receiver shape with axis `n` removed. `t.argmax(अक्ष n)` and `t.argmin(अक्ष n)` use the same grouped coordinates and return the winning index along axis `n`, with optional cells for empty buckets; more than one reduced axis is refused.
+The axis sugar `t.योग(अक्ष n)` (en `t.sum(axis n)`) on a tensor of literal rank 2 to 8 is the grouped sum whose key list is the coordinates other than `n`, in order. `n` is a compile-time constant in `0..rank`, and the result is the receiver shape with axis `n` removed. `t.argmax(अक्ष n)` and `t.argmin(अक्ष n)` use the same grouped coordinates and return the winning index along axis `n`, with optional cells for empty buckets; more than one reduced axis is refused.
 
 The old `योग सेवन`, `अधिकतम सेवन`, and `न्यूनतम सेवन` forms (English `sum from`, `max from`, and `min from`) are retired. The parser reports `PARSE010` for them. Use `समेटो द्वारा योग`, `समेटो द्वारा अधिकतम`, or `समेटो द्वारा न्यूनतम`; the operator words remain ordinary identifiers outside the `द्वारा` clause.
 
 The tensor method `.media()` (en `.mean()`) is not a reduction operator and has no `द्वारा` form. It is sugar over the sum reduction: `t.media()` is `t.योग() / count`, where `count` is the element count of `t` (en `t.mean()` is `t.sum() / count`). The grouped form `t.media(अक्ष n)` is the grouped sum divided by the grouped count, elementwise. A mean is not a true reduction (two partial means do not combine; sums and counts do), so the reduction operator set stays the set of real reductions. An empty source is `0 / 0`, which follows the float rules and is not-a-number (NaN); it is not a no-value result and has no fallback.
 
-`क्रमबद्ध_करो द्वारा <direction> (सेवन | से) source [(स्थिर | चर) x { लौटाओ key }]` is the sort expression (en `sort द्वारा asc from xs`). `द्वारा` is mandatory and selects `आरोही` or `अवरोही` (en `asc`, `desc`). `सेवन` (en `from`) orders a list, a set, or a map's values; `से` (en `ref`) orders a map's keys. The optional body is the reduce body form and returns the sort key; without a body the source elements are the keys. The result is always a new list and the source is not changed. The sort is stable. `क्रमबद्ध_करो`, `आरोही`, and `अवरोही` are claimed only in their slots and remain ordinary identifiers elsewhere; the list method `.ordina()` (en `.sort()`) is unchanged. The checker types it (`sort_source_unordered` refuses a source with no natural order, such as a nested list with no body key; `sort_source_not_collection` refuses a non-collection; `sort_ref_requires_map` refuses a list or set under `से`/`ref`; `sort_tensor_unsupported` refuses a tensor; `sort_key_unordered` refuses an unordered key; `sort_body_requires_redde` refuses a body with no `लौटाओ`); a map under `से`/`ref` yields its keys as `lista<K>`, a map or set under `सेवन`/`from` its values; the list method `.sorted(key)` is retired (`sorted_key_retired`) in favour of this expression. It runs on the MIR runner and on the Rust, Go, TypeScript, Swift, LLVM, Wasm and Python emitters.
+`क्रमबद्ध_करो द्वारा <direction> (सेवन | से) source [(स्थिर | चर) x { लौटाओ key }]` is the sort expression (en `sort via asc from xs`). `द्वारा` is mandatory and selects `आरोही` or `अवरोही` (en `asc`, `desc`). `सेवन` (en `from`) orders a list, a set, or a map's values; `से` (en `ref`) orders a map's keys. The optional body is the reduce body form and returns the sort key; without a body the source elements are the keys. The result is always a new list and the source is not changed. The sort is stable. `क्रमबद्ध_करो`, `आरोही`, and `अवरोही` are claimed only in their slots and remain ordinary identifiers elsewhere; the list method `.ordina()` (en `.sort()`) is unchanged. The checker types it (`sort_source_unordered` refuses a source with no natural order, such as a nested list with no body key; `sort_source_not_collection` refuses a non-collection; `sort_ref_requires_map` refuses a list or set under `से`/`ref`; `sort_tensor_unsupported` refuses a tensor; `sort_key_unordered` refuses an unordered key; `sort_body_requires_redde` refuses a body with no `लौटाओ`); a map under `से`/`ref` yields its keys as `lista<K>`, a map or set under `सेवन`/`from` its values; the list method `.sorted(key)` is retired (`sorted_key_retired`) in favour of this expression. It runs on the MIR runner and on the Rust, Go, TypeScript, Swift, LLVM, Wasm and Python emitters.
 
 `लिखित` and `पढ़ो`/`पंक्ति` are builtin claims that resolve to a user binding
 when the surface spelling is bound in scope (parameter, local, function, or any

@@ -931,6 +931,8 @@ pub enum InterfaceTypeParamConstraint {
     Signed,
     /// A fixed-width unsigned integer type argument.
     Unsigned,
+    /// A raw-bits type argument.
+    Bits,
 }
 
 /// Parameter type and passing mode for a callable snapshot.
@@ -2270,6 +2272,7 @@ fn import_type_param_constraint(
         InterfaceTypeParamConstraint::Float => Ok(TypeParamConstraint::Float),
         InterfaceTypeParamConstraint::Signed => Ok(TypeParamConstraint::Signed),
         InterfaceTypeParamConstraint::Unsigned => Ok(TypeParamConstraint::Unsigned),
+        InterfaceTypeParamConstraint::Bits => Ok(TypeParamConstraint::Bits),
     }
 }
 
@@ -2293,6 +2296,7 @@ fn snapshot_type_param_constraint(
         TypeParamConstraint::Float => Ok(InterfaceTypeParamConstraint::Float),
         TypeParamConstraint::Signed => Ok(InterfaceTypeParamConstraint::Signed),
         TypeParamConstraint::Unsigned => Ok(InterfaceTypeParamConstraint::Unsigned),
+        TypeParamConstraint::Bits => Ok(InterfaceTypeParamConstraint::Bits),
         // Without a portable contract-bound shape, rejection is safer than an unbounded export.
         TypeParamConstraint::Implet(_) => Err(FileInterfaceError::NominalTypeUnsupported {
             kind: InterfaceNominalKind::Interface,

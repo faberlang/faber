@@ -55,6 +55,10 @@ const ISSUE_SIGNED_PARAM_DEFAULT_NOT_SIGNED: &str = "signed_param_default_not_si
 const ISSUE_UNSIGNED_PARAM_TYPE_ARG_NOT_UNSIGNED: &str = "unsigned_param_type_arg_not_unsigned";
 /// An `unsigned U` default that is not `u8`, `u16`, `u32` or `u64`.
 const ISSUE_UNSIGNED_PARAM_DEFAULT_NOT_UNSIGNED: &str = "unsigned_param_default_not_unsigned";
+/// A `bits B` type argument that is not `b8`, `b16`, `b32` or `b64`.
+const ISSUE_BITS_PARAM_TYPE_ARG_NOT_BITS: &str = "bits_param_type_arg_not_bits";
+/// A `bits B` default that is not `b8`, `b16`, `b32` or `b64`.
+const ISSUE_BITS_PARAM_DEFAULT_NOT_BITS: &str = "bits_param_default_not_bits";
 
 /// Type-argument and default refusal issues for one numeric parameter family.
 fn numeric_param_issues(family: NumericParamKind) -> (&'static str, &'static str) {
@@ -70,6 +74,10 @@ fn numeric_param_issues(family: NumericParamKind) -> (&'static str, &'static str
         NumericParamKind::Unsigned => (
             ISSUE_UNSIGNED_PARAM_TYPE_ARG_NOT_UNSIGNED,
             ISSUE_UNSIGNED_PARAM_DEFAULT_NOT_UNSIGNED,
+        ),
+        NumericParamKind::Bits => (
+            ISSUE_BITS_PARAM_TYPE_ARG_NOT_BITS,
+            ISSUE_BITS_PARAM_DEFAULT_NOT_BITS,
         ),
     }
 }
@@ -990,11 +998,13 @@ impl TypeChecker<'_> {
                     width,
                     NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
                 ),
-                NumericParamKind::Float => false,
+                NumericParamKind::Float | NumericParamKind::Bits => false,
             },
             Type::Param(symbol) => {
-                family != NumericParamKind::Float
-                    && self.numeric_param_family(*symbol) == Some(family)
+                matches!(
+                    family,
+                    NumericParamKind::Signed | NumericParamKind::Unsigned
+                ) && self.numeric_param_family(*symbol) == Some(family)
             }
             _ => false,
         }
@@ -1007,11 +1017,24 @@ impl TypeChecker<'_> {
             NumericParamKind::Signed | NumericParamKind::Unsigned => {
                 self.is_fixed_integer_type_witness(family, ty)
             }
+            NumericParamKind::Bits => self.is_bits_type_witness(ty),
+        }
+    }
+
+    /// Whether `ty` resolves to a raw-bits width (`b8`, `b16`, `b32`, `b64`) or an active
+    /// rigid `bits B` parameter. Integers, floats, decimals and every other type return `false`.
+    pub(super) fn is_bits_type_witness(&self, ty: TypeId) -> bool {
+        match self.types.get(self.resolve_inferred_type(ty)) {
+            Type::Bits(_) => true,
+            Type::Param(symbol) => {
+                self.numeric_param_family(*symbol) == Some(NumericParamKind::Bits)
+            }
+            _ => false,
         }
     }
 
     /// Validate that any declared default on a numeric-family generic parameter
-    /// (`float F`, `signed I`, `unsigned U`) is itself an admitted witness of that family.
+    /// (`float F`, `signed I`, `unsigned U`, `bits B`) is itself an admitted witness of that family.
     pub(super) fn validate_numeric_type_param_defaults(
         &mut self,
         type_params: &[radix_hir::HirTypeParam],
@@ -1072,6 +1095,9 @@ impl TypeChecker<'_> {
                 witness,
                 span,
             ),
+            TypeParamConstraint::Bits => {
+                self.reject_numeric_family_type_arg(NumericParamKind::Bits, param, witness, span)
+            }
             TypeParamConstraint::OneOf(allowed) => {
                 if allowed
                     .iter()
@@ -1953,6 +1979,7 @@ impl TypeChecker<'_> {
             TypeParamConstraint::Float => Some(NumericParamKind::Float),
             TypeParamConstraint::Signed => Some(NumericParamKind::Signed),
             TypeParamConstraint::Unsigned => Some(NumericParamKind::Unsigned),
+            TypeParamConstraint::Bits => Some(NumericParamKind::Bits),
             TypeParamConstraint::Any
             | TypeParamConstraint::OneOf(_)
             | TypeParamConstraint::Implet(_) => None,
