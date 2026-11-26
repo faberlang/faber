@@ -5623,6 +5623,197 @@ impl FunctionLower<'_, '_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum PagesPlan {
+    Identity,
+    PagesToW32List,
+    W32ListToPages(u64),
+    PagesToB32List,
+    B32ListToPages(u64),
+    PagesToB8List,
+    B8ListToPages(u64),
+}
+
+fn pages_literal_count(table: &TypeTable, ty: TypeId) -> Option<u64> {
+    let (_, peeled) = table.peel_access_marker(ty);
+    match resolve(table, peeled) {
+        Type::Pages { count } => match table.get_index(*count) {
+            radix_types::IndexExpr::Literal(n) if (1..=32).contains(n) => Some(*n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_w32_list(table: &TypeTable, ty: TypeId) -> bool {
+    let (_, peeled) = table.peel_access_marker(ty);
+    match resolve(table, peeled) {
+        Type::Array(elem) | Type::BoundedArray { element: elem, .. } => {
+            words_literal_count(table, *elem) == Some(32)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn pages_conversion_plan(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<PagesPlan> {
+    let src_p = pages_literal_count(table, source);
+    let dst_p = pages_literal_count(table, target);
+    if let (Some(a), Some(b)) = (src_p, dst_p)
+        && a == b
+    {
+        return Some(PagesPlan::Identity);
+    }
+    if src_p.is_some() {
+        if is_w32_list(table, target) {
+            return Some(PagesPlan::PagesToW32List);
+        }
+        if is_b32_list(table, target) {
+            return Some(PagesPlan::PagesToB32List);
+        }
+        if is_b8_list(table, target) {
+            return Some(PagesPlan::PagesToB8List);
+        }
+    }
+    if let Some(n) = dst_p {
+        if is_w32_list(table, source) {
+            return Some(PagesPlan::W32ListToPages(n));
+        }
+        if is_b32_list(table, source) {
+            return Some(PagesPlan::B32ListToPages(n));
+        }
+        if is_b8_list(table, source) {
+            return Some(PagesPlan::B8ListToPages(n));
+        }
+    }
+    None
+}
+
+pub(crate) fn pages_conversion_supported(table: &TypeTable, conversion: &MirConversion) -> bool {
+    conversion.store.is_none()
+        && pages_conversion_plan(
+            table,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        )
+        .is_some()
+}
+
+impl FunctionLower<'_, '_> {
+    pub(super) fn pages_convert(
+        &mut self,
+        plan: PagesPlan,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        argument: &MirOperand,
+    ) -> Lowered<()> {
+        let region = self.recovery_region(conversion);
+        let recovery = if region.is_some() {
+            None
+        } else {
+            conversion
+                .recovery
+                .as_ref()
+                .map(|operand| self.scalar(operand))
+                .transpose()?
+        };
+        let (raw_value, _) = self.scalar(argument)?;
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        match plan {
+            PagesPlan::Identity => {
+                let cloned = self
+                    .call_runtime(&abi::PAGES_CLONE, &[raw_value])?
+                    .ok_or_else(|| Decline::new("pages clone result"))?;
+                self.builder.def_var(variable, cloned);
+                Ok(())
+            }
+            PagesPlan::PagesToW32List => {
+                let list = self
+                    .call_runtime(&abi::PAGES_TO_W32_LIST, &[raw_value])?
+                    .ok_or_else(|| Decline::new("pages to w32 list result"))?;
+                self.builder.def_var(variable, list);
+                Ok(())
+            }
+            PagesPlan::W32ListToPages(n) => {
+                let count = self.builder.ins().iconst(types::I64, n as i64);
+                let pages = self
+                    .call_runtime(&abi::PAGES_FROM_W32_LIST, &[raw_value, count])?
+                    .ok_or_else(|| Decline::new("pages from w32 list result"))?;
+                let status = self.parse_status()?;
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                let message = trap_text::conversion_failed("lista", "paginae");
+                let converted = self.finish_conversion(
+                    pages,
+                    Some((failed, Failure::Owned(message))),
+                    recovery,
+                    slot_rep,
+                    region,
+                )?;
+                self.builder.def_var(variable, converted);
+                Ok(())
+            }
+            PagesPlan::PagesToB32List => {
+                let list = self
+                    .call_runtime(&abi::PAGES_TO_B32_LIST, &[raw_value])?
+                    .ok_or_else(|| Decline::new("pages to b32 list result"))?;
+                self.builder.def_var(variable, list);
+                Ok(())
+            }
+            PagesPlan::B32ListToPages(n) => {
+                let count = self.builder.ins().iconst(types::I64, n as i64);
+                let pages = self
+                    .call_runtime(&abi::PAGES_FROM_B32_LIST, &[raw_value, count])?
+                    .ok_or_else(|| Decline::new("pages from b32 list result"))?;
+                let status = self.parse_status()?;
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                let message = trap_text::conversion_failed("lista", "paginae");
+                let converted = self.finish_conversion(
+                    pages,
+                    Some((failed, Failure::Owned(message))),
+                    recovery,
+                    slot_rep,
+                    region,
+                )?;
+                self.builder.def_var(variable, converted);
+                Ok(())
+            }
+            PagesPlan::PagesToB8List => {
+                let be = self.words_big_endian(&conversion.params)?;
+                let list = self
+                    .call_runtime(&abi::PAGES_TO_B8_LIST, &[raw_value, be])?
+                    .ok_or_else(|| Decline::new("pages to b8 list result"))?;
+                self.builder.def_var(variable, list);
+                Ok(())
+            }
+            PagesPlan::B8ListToPages(n) => {
+                let count = self.builder.ins().iconst(types::I64, n as i64);
+                let be = self.words_big_endian(&conversion.params)?;
+                let pages = self
+                    .call_runtime(&abi::PAGES_FROM_B8_LIST, &[raw_value, count, be])?
+                    .ok_or_else(|| Decline::new("pages from b8 list result"))?;
+                let status = self.parse_status()?;
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+                let message = trap_text::conversion_failed("lista", "paginae");
+                let converted = self.finish_conversion(
+                    pages,
+                    Some((failed, Failure::Owned(message))),
+                    recovery,
+                    slot_rep,
+                    region,
+                )?;
+                self.builder.def_var(variable, converted);
+                Ok(())
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "convert_test.rs"]
 mod convert_test;

@@ -160,6 +160,12 @@ impl FunctionLower<'_, '_> {
                 ));
             }
             Rep::Words => self.call_runtime(&abi::WORDS_TO_HEX, &[value])?,
+            Rep::Pages => {
+                return Err(crate::lower::decline_not_yet!(
+                    "pages_display",
+                    "pages display"
+                ));
+            }
         };
         rendered.ok_or_else(|| Decline::new("text rendering result"))
     }
@@ -679,6 +685,7 @@ impl FunctionLower<'_, '_> {
                     &[self.arena.expect("arena entry parameter"), stream, text],
                 );
             }
+            Rep::Pages => return Err(crate::lower::decline_not_yet!("pages_print", "pages print")),
         }
         Ok(())
     }

@@ -886,7 +886,8 @@ impl MirAggregateKind {
             | Self::Interval { .. }
             | Self::Vector
             | Self::Matrix
-            | Self::Words => None,
+            | Self::Words
+            | Self::Pages => None,
         }
     }
 }
@@ -2364,6 +2365,8 @@ pub enum MirAggregateKind {
     EnumVariant(DefId),
     /// Multi-word bit container zero-initialization (`w1`–`w32` / `words<size N>`).
     Words,
+    /// 4 KiB page-aligned buffer zero-initialization (`p1`–`p32` / `pages<size N>`).
+    Pages,
 }
 
 /// Field payload shape for aggregate construction.

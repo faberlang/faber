@@ -207,6 +207,7 @@ pub(crate) enum Rep {
     Bits(BitsWidth),
     /// Arena-allocated multi-word (`w1`–`w32`) handle.
     Words,
+    Pages,
     /// Tagged list; whole-vector and whole-matrix stores copy this carrier.
     List,
     /// Record/environment handle.
@@ -259,6 +260,7 @@ impl Rep {
             | Self::Ins
             | Self::Bits(_)
             | Self::Words
+            | Self::Pages
             | Self::List
             | Self::Record
             | Self::Opt
@@ -304,6 +306,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedAscii { .. } => Ok(Rep::Text),
         Type::Bits(width) => Ok(Rep::Bits(*width)),
         Type::Words { .. } => Ok(Rep::Words),
+        Type::Pages { .. } => Ok(Rep::Pages),
         Type::Struct(_) | Type::Enum(_) | Type::Interface(_) => Ok(Rep::Record),
         Type::Applied(base, _)
             if matches!(resolve(table, *base), Type::Struct(_) | Type::Enum(_)) =>
@@ -1325,8 +1328,26 @@ impl FunctionLower<'_, '_> {
                     self.construct_sparse_tensor(destination, aggregate)
                 }
                 MirAggregateKind::Words => self.construct_words(destination, aggregate),
+                MirAggregateKind::Pages => self.construct_pages(destination, aggregate),
             },
         }
+    }
+
+    fn construct_pages(&mut self, destination: &MirPlace, aggregate: &MirAggregate) -> Lowered<()> {
+        let Type::Pages { count } = resolve(self.state.input.types, aggregate.ty.semantic_id())
+        else {
+            return Err(Decline::new("pages aggregate type"));
+        };
+        let radix_types::IndexExpr::Literal(n) = self.state.input.types.get_index(*count) else {
+            return Err(Decline::new("pages aggregate non-literal count"));
+        };
+        let count_val = self.builder.ins().iconst(types::I64, *n as i64);
+        let value = self
+            .call_runtime(&abi::PAGES_ZERO, &[count_val])?
+            .ok_or_else(|| Decline::new("pages zero result"))?;
+        let (variable, _) = self.place_slot(destination)?;
+        self.builder.def_var(variable, value);
+        Ok(())
     }
 
     fn construct_words(&mut self, destination: &MirPlace, aggregate: &MirAggregate) -> Lowered<()> {

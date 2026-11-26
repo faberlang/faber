@@ -22,7 +22,7 @@ pub(crate) struct Words {
     pub(crate) words: [u32; 32],
 }
 
-fn alloc_words(arena: *const Arena, count: u8, words: [u32; 32]) -> *mut u8 {
+pub(crate) fn alloc_words(arena: *const Arena, count: u8, words: [u32; 32]) -> *mut u8 {
     let raw =
         unsafe { &*arena }.alloc_raw(std::mem::size_of::<Words>(), std::mem::align_of::<Words>());
     unsafe { raw.cast::<Words>().write(Words { count, words }) };

@@ -351,6 +351,7 @@ fn aggregate_fmt(aggregate: &MirAggregate) -> String {
         MirAggregateKind::Struct(def_id) => format!("struct def#{}", def_id.0),
         MirAggregateKind::EnumVariant(def_id) => format!("variant def#{}", def_id.0),
         MirAggregateKind::Words => "words".to_owned(),
+        MirAggregateKind::Pages => "pages".to_owned(),
     };
     format!(
         "{kind}: {} {}",

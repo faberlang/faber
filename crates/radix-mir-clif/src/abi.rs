@@ -125,6 +125,8 @@ pub const TAG_INT: i64 = 0;
 pub const TAG_U64: i64 = 24;
 /// Tagged-cell discriminator for a multi-word (`w1`–`w32`) handle.
 pub const TAG_WORDS: i64 = 25;
+/// Tagged-cell discriminator for a 4 KiB page-aligned buffer (`p1`–`p32`) handle.
+pub const TAG_PAGES: i64 = 28;
 /// Tagged-cell discriminator for IEEE binary64 payload bits, not a numeric integer cast.
 pub const TAG_FLOAT: i64 = 1;
 /// A float cell of declared `f32` width: the payload is still the `f64`
@@ -1104,6 +1106,72 @@ pub const WORDS_FROM_HEX: RuntimeSymbol = RuntimeSymbol {
 pub const WORDS_TO_HEX: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_words_to_hex",
     params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Zero-initialized `pN` buffer (4096-byte aligned): (count) -> pages handle.
+pub const PAGES_ZERO: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_zero",
+    params: &[I64],
+    ret: Some(Ptr),
+};
+/// Clone `pN` into a fresh 4096-byte aligned buffer: (pages) -> pages handle.
+pub const PAGES_CLONE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_clone",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Whole-buffer equality for `pN`: (left, right) -> i8.
+pub const PAGES_EQ: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_eq",
+    params: &[Ptr, Ptr],
+    ret: Some(I8),
+};
+/// Word-wise bitwise op for `pN` (0=and, 1=or, 2=xor, 3=not): (op, left, right) -> pages handle.
+pub const PAGES_BITOP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_bitop",
+    params: &[I32, Ptr, Ptr],
+    ret: Some(Ptr),
+};
+/// Read `w32` block `index` from `pN`, trapping if out of bounds: (pages, index) -> words handle.
+pub const PAGES_GET: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_get",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Convert `pN` to `list<w32>`: (pages) -> list handle.
+pub const PAGES_TO_W32_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_to_w32_list",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Convert `list<w32>` to `pN` (sets [`PARSE_STATUS`] on length mismatch): (list, count) -> pages handle.
+pub const PAGES_FROM_W32_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_from_w32_list",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Convert `pN` to `list<b32>`: (pages) -> list handle.
+pub const PAGES_TO_B32_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_to_b32_list",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Convert `list<b32>` to `pN` (sets [`PARSE_STATUS`] on length mismatch): (list, count) -> pages handle.
+pub const PAGES_FROM_B32_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_from_b32_list",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Convert `pN` to `list<b8>`: (pages, big_endian) -> list handle.
+pub const PAGES_TO_B8_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_to_b8_list",
+    params: &[Ptr, I8],
+    ret: Some(Ptr),
+};
+/// Convert `list<b8>` to `pN` (sets [`PARSE_STATUS`] on length mismatch): (list, count, big_endian) -> pages handle.
+pub const PAGES_FROM_B8_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_pages_from_b8_list",
+    params: &[Ptr, I64, I8],
     ret: Some(Ptr),
 };
 /// Status of the latest status-setting parse or numeric conversion; zero means success.
@@ -3183,6 +3251,17 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     B8_LIST_TO_LIST_WORDS,
     WORDS_FROM_HEX,
     WORDS_TO_HEX,
+    PAGES_ZERO,
+    PAGES_CLONE,
+    PAGES_EQ,
+    PAGES_BITOP,
+    PAGES_GET,
+    PAGES_TO_W32_LIST,
+    PAGES_FROM_W32_LIST,
+    PAGES_TO_B32_LIST,
+    PAGES_FROM_B32_LIST,
+    PAGES_TO_B8_LIST,
+    PAGES_FROM_B8_LIST,
     CONVERT_MESSAGE,
     LIST_COMPARE,
     SET_ALGEBRA,

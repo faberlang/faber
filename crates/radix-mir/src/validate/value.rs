@@ -104,17 +104,20 @@ impl Validator<'_, '_> {
                         if let Some(operand_ty) = operand_ty
                             && !self.is_bitwise_operand_type(operand_ty)
                             && !self.is_words_type(operand_ty)
+                            && !self.is_pages_type(operand_ty)
                         {
                             self.error(
                                 value.span,
-                                "bitwise not operand is not numeric integral, bits, or words",
+                                "bitwise not operand is not numeric integral, bits, words, or pages",
                             );
                         }
-                        if !self.is_bitwise_operand_type(value.ty) && !self.is_words_type(value.ty)
+                        if !self.is_bitwise_operand_type(value.ty)
+                            && !self.is_words_type(value.ty)
+                            && !self.is_pages_type(value.ty)
                         {
                             self.error(
                                 value.span,
-                                "bitwise not result is not numeric integral, bits, or words",
+                                "bitwise not result is not numeric integral, bits, words, or pages",
                             );
                         }
                     }
@@ -220,19 +223,21 @@ impl Validator<'_, '_> {
                         if let Some(ty) = lhs_ty
                             && !self.is_bitwise_operand_type(ty)
                             && !self.is_words_type(ty)
+                            && !self.is_pages_type(ty)
                         {
                             self.error(
                                 value.span,
-                                "bitwise lhs is not numeric integral, bits, or words",
+                                "bitwise lhs is not numeric integral, bits, words, or pages",
                             );
                         }
                         if let Some(ty) = rhs_ty
                             && !self.is_bitwise_operand_type(ty)
                             && !self.is_words_type(ty)
+                            && !self.is_pages_type(ty)
                         {
                             self.error(
                                 value.span,
-                                "bitwise rhs is not numeric integral, bits, or words",
+                                "bitwise rhs is not numeric integral, bits, words, or pages",
                             );
                         }
                     }

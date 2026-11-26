@@ -256,6 +256,10 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 span,
                 "words aggregate construction is not supported in MIR interpreter",
             )),
+            MirAggregateKind::Pages => Err(RunnerError::internal(
+                span,
+                "pages aggregate construction is not supported in MIR interpreter",
+            )),
         }
     }
     /// Use `Nil` for absence and unwrapped payloads for presence. Coalescing/chains short-circuit.

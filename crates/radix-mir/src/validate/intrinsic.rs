@@ -4507,6 +4507,11 @@ impl Validator<'_, '_> {
         matches!(self.type_kind(ty), Type::Words { .. })
     }
 
+    /// Recognize 4 KiB page-aligned buffer `pN` / `pages<size N>` types.
+    pub(crate) fn is_pages_type(&self, ty: MirType) -> bool {
+        matches!(self.type_kind(ty), Type::Pages { .. })
+    }
+
     /// Recognize plain/sized `float` and policy-float scalars, irrespective of layout.
     ///
     /// Tensor operands are handled separately by `is_float_operand_type`; integers are not coerced.

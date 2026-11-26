@@ -155,7 +155,6 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::ModularWord(_)
         | Type::Bits(_)
         | Type::Words { .. }
-        | Type::Pages { .. }
         | Type::RangedInt { .. }
         | Type::WitnessRangedInt { .. }
         | Type::SaturatingWord(_) => Bucket::Physical,
@@ -184,7 +183,8 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::Option(_)
         | Type::Enum(_)
         | Type::Union(_)
-        | Type::Intersection(_) => Bucket::OpaqueAggregate,
+        | Type::Intersection(_)
+        | Type::Pages { .. } => Bucket::OpaqueAggregate,
         Type::Param(_)
         | Type::Infer(_)
         | Type::InferUnion(_)
@@ -730,6 +730,27 @@ fn words_resolves_contiguous_u32_physical_aggregate() {
             family: MirAggregateFamily::Words,
             carrier: MirAggregateCarrier::PhysicalValue,
             element: Some(MirScalarLayout::U32),
+            capacity: Some(4),
+        })
+    );
+}
+
+#[test]
+fn pages_resolves_opaque_runtime_handle_aggregate() {
+    let mut types = TypeTable::new();
+    let count = types.intern_index(IndexExpr::Literal(4));
+    let p4_ty = types.intern(Type::Pages { count });
+
+    let table = MirLayoutTable::from_types(&types);
+    let p4_layout = table
+        .layout_for_type(MirType::semantic(p4_ty))
+        .expect("p4 layout fact");
+    assert_eq!(
+        p4_layout.kind,
+        MirLayoutKind::Aggregate(MirAggregateLayout {
+            family: MirAggregateFamily::Pages,
+            carrier: MirAggregateCarrier::OpaqueRuntimeHandle,
+            element: None,
             capacity: Some(4),
         })
     );

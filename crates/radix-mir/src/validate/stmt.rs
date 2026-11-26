@@ -260,6 +260,12 @@ impl Validator<'_, '_> {
                 if let Some(value_ty) = self.validate_operand(scope, value, terminator.span)
                     && !self.assignable(value_ty, scope.function.return_ty)
                     && !self.return_shape_relation_assignable(value_ty, scope.function.return_ty)
+                    && !matches!(
+                        self.context.types.get(scope.function.return_ty.semantic_id()),
+                        Type::Ref(_, inner)
+                            if self.is_pages_type(crate::MirType::semantic(*inner))
+                                && self.assignable(value_ty, crate::MirType::semantic(*inner))
+                    )
                 {
                     self.error(terminator.span, "return type mismatch");
                 }

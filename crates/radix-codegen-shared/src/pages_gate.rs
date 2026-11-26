@@ -1,8 +1,7 @@
 //! 4 KiB page-aligned buffer (`p1`–`p32` / `paginae<magnitudo N>`) target admission gate.
 //!
-//! Only `Target::HirFaber` preserves page-buffer types in Part 1; every other
-//! target refuses by name (`pages_type_unsupported_on_target_not_yet`) until Part 2
-//! lands MIR/CLIF/Rust lowering.
+//! `Target::HirFaber`, Rust, and CLIF admit page-buffer types; every other
+//! target refuses by name (`pages_type_unsupported_on_target_not_yet`).
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -12,11 +11,8 @@ use radix_types::{IndexExpr, TypeTable};
 const ISSUE: &str = "pages_type_unsupported_on_target";
 
 /// Target identities exempt from the authored-pages rejection.
-///
-/// Part 1 admits only `Target::HirFaber`; MIR/CLIF/Rust/C/etc. lowering lands
-/// in Part 2.
 fn target_admits_pages(target: Target) -> bool {
-    matches!(target, Target::HirFaber)
+    matches!(target, Target::HirFaber | Target::HirRust | Target::MirClif)
 }
 
 /// Reject an authored `pN` / `paginae<magnitudo N>` type on a target outside the

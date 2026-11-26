@@ -515,6 +515,20 @@ impl TypeTable {
         found
     }
 
+    /// Find an already-interned `Type::Words { count }` with literal `count`.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn find_words_literal(&self, count: u64) -> Option<TypeId> {
+        self.types.iter().enumerate().find_map(|(index, existing)| {
+            matches!(
+                existing,
+                Type::Words { count: c }
+                    if matches!(self.get_index(*c), IndexExpr::Literal(n) if *n == count)
+            )
+            .then_some(TypeId(index as u32))
+        })
+    }
+
     /// The interned type at `id`.
     ///
     /// # Panics

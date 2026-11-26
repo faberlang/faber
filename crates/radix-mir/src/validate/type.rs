@@ -461,6 +461,14 @@ impl Validator<'_, '_> {
                     .find_equal(&Type::Bits(radix_types::BitsWidth::B32))
                     .map(MirType::semantic)
             }
+            Type::Pages { .. } => {
+                self.require_numerus_index(index, span, "pages block index is not numerus");
+                self.context
+                    .types
+                    .as_table()
+                    .find_words_literal(32)
+                    .map(MirType::semantic)
+            }
             Type::Tuple(_) => self.project_index_tuple(base_ty, index, span),
             _ => {
                 self.error(span, "index projection base is not indexable");
@@ -943,11 +951,12 @@ impl Validator<'_, '_> {
                     self.error(span, "MIR type `words` count must be between 1 and 32");
                 }
             }
-            Type::Pages { .. } => {
-                self.error(
-                    span,
-                    "MIR type `pages` is not yet supported in MIR lowering",
-                );
+            Type::Pages { count } => {
+                if let IndexExpr::Literal(n) = self.context.types.get_index(count)
+                    && !(1..=32).contains(n)
+                {
+                    self.error(span, "MIR type `pages` count must be between 1 and 32");
+                }
             }
             Type::Array(inner)
             | Type::Set(inner)

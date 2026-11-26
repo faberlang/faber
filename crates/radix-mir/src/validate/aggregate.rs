@@ -125,6 +125,17 @@ impl Validator<'_, '_> {
                     self.error(span, "words aggregate type is not words");
                 }
             }
+            (MirAggregateKind::Pages, MirAggregateFields::Ordered(items)) => {
+                if !items.is_empty() {
+                    self.error(
+                        span,
+                        "pages aggregate construction supports only zero-init in MIR",
+                    );
+                }
+                if !matches!(self.type_kind(aggregate.ty), Type::Pages { .. }) {
+                    self.error(span, "pages aggregate type is not pages");
+                }
+            }
             (MirAggregateKind::Interval { .. }, MirAggregateFields::Ordered(items)) => {
                 let Type::Intervallum(element, _) = self.type_kind(aggregate.ty) else {
                     self.error(span, "interval aggregate type is not intervallum");

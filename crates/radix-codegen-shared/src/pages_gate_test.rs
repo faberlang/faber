@@ -11,19 +11,19 @@ fn empty_table_passes_every_target() {
 }
 
 #[test]
-fn authored_pages_admitted_on_faber_and_rejected_elsewhere() {
+fn authored_pages_admitted_on_faber_rust_and_clif_and_rejected_elsewhere() {
     let mut types = TypeTable::new();
     let count = types.intern_index(IndexExpr::Literal(4));
     let _p4 = types.pages(count);
 
-    assert!(reject_pages_type(&types, Target::HirFaber).is_ok());
+    for target in [Target::HirFaber, Target::HirRust, Target::MirClif] {
+        assert!(reject_pages_type(&types, target).is_ok());
+    }
 
     for target in [
-        Target::HirRust,
         Target::HirC,
         Target::HirGo,
         Target::HirTypeScript,
-        Target::MirClif,
         Target::MirStepper,
         Target::HirFhir,
     ] {

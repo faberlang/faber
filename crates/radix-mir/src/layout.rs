@@ -150,6 +150,8 @@ pub enum MirAggregateFamily {
     BoundedTextus,
     /// A multi-word bit container (`w1`–`w32` / `words<size N>`).
     Words,
+    /// A 4 KiB page-aligned buffer (`p1`–`p32` / `pages<size N>`).
+    Pages,
 }
 
 /// How an aggregate's storage is carried.
@@ -963,10 +965,7 @@ fn layout_kind_for_type(
             bounded_text_layout_kind(MirAggregateFamily::BoundedAscii, types, *capacity)
         }
         Type::Words { count } => words_layout_kind(types, *count),
-        Type::Pages { .. } => LayoutResolution::MissingFact(
-            "pages type layout is not yet lowered".to_owned(),
-            vec![("reason", "pages_layout_not_yet_lowered".to_owned())],
-        ),
+        Type::Pages { count } => pages_layout_kind(types, *count),
         Type::Option(_) => LayoutResolution::Resolved(opaque_aggregate(MirAggregateFamily::Option)),
         Type::Struct(_) => {
             LayoutResolution::Resolved(physical_aggregate(MirAggregateFamily::Struct))
@@ -1118,6 +1117,27 @@ fn words_layout_kind(types: &TypeTable, count: radix_types::IndexId) -> LayoutRe
         family: MirAggregateFamily::Words,
         carrier: MirAggregateCarrier::PhysicalValue,
         element: Some(MirScalarLayout::U32),
+        capacity: Some(length),
+    }))
+}
+
+/// `pN` / `pages<size N>` — referential / owned 4096-byte aligned buffer of
+/// `4096 * N` bytes (`1 <= N <= 32`, `32 * N` `w32` blocks = `1024 * N` `b32` words).
+/// Non-literal capacities stay opaque until monomorphization.
+fn pages_layout_kind(types: &TypeTable, count: radix_types::IndexId) -> LayoutResolution {
+    let Some(length) = literal_capacity(types, count) else {
+        return LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle);
+    };
+    if !(1..=32).contains(&length) {
+        return LayoutResolution::MissingFact(
+            format!("pages count {length} is outside 1..=32"),
+            vec![("reason", "pages_count_out_of_range".to_owned())],
+        );
+    }
+    LayoutResolution::Resolved(MirLayoutKind::Aggregate(MirAggregateLayout {
+        family: MirAggregateFamily::Pages,
+        carrier: MirAggregateCarrier::OpaqueRuntimeHandle,
+        element: None,
         capacity: Some(length),
     }))
 }
