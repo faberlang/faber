@@ -2,9 +2,9 @@
 //! assignments, tensor bracket sets, increments, element write-back, transfer, and return.
 
 use super::{
-    ElementWriteback, FunctionBuilder, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, MirBinOp,
-    MirCollectionOp, MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirOperand, MirPlace,
-    MirPlaceBase, MirProjection, MirType, MirValueKind, Primitive, Span, Symbol, Type,
+    AppliedArg, ElementWriteback, FunctionBuilder, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor,
+    MirBinOp, MirCollectionOp, MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirOperand,
+    MirPlace, MirPlaceBase, MirProjection, MirType, MirValueKind, Primitive, Span, Symbol, Type, TypeId,
 };
 
 impl FunctionBuilder<'_> {
@@ -339,7 +339,124 @@ impl FunctionBuilder<'_> {
     }
 
     /// Use the common typed-storage transfer path for normal returns.
+    ///
+    /// A returned value whose analyzed spelling differs from the declared return type only
+    /// transparently — an applied alias versus its substituted body, a bare nominal versus its
+    /// checked application, or an async call's payload versus the promise the signature names —
+    /// is re-typed into a temp at the declared type, so the return boundary validates against
+    /// the declaration. Storage and runtime identity are unchanged: aliases, nominal
+    /// applications, and promise payloads share one value representation. Genuine mismatches
+    /// pass through untouched for validation to report.
     pub(super) fn lower_return_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
-        self.lower_transfer_expr(expr)
+        let operand = self.lower_transfer_expr(expr)?;
+        let Some(expected) = self.declared_return else {
+            return Some(operand);
+        };
+        let Some(value_ty) = self.return_operand_ty(&operand) else {
+            return Some(operand);
+        };
+        if self
+            .types
+            .is_assignable(value_ty.semantic_id(), expected.semantic_id())
+            || !self.return_spelling_is_transparent(expr, value_ty, expected)
+        {
+            return Some(operand);
+        }
+        Some(self.assign_temp(MirValueKind::Operand(operand), expected, expr.span))
+    }
+
+    /// Read a transferred return operand's storage type: direct temps and unprojected temp or
+    /// local places. Other places return `None`, leaving the operand unreconciled.
+    fn return_operand_ty(&self, operand: &MirOperand) -> Option<MirType> {
+        match operand {
+            MirOperand::Temp(temp) => self
+                .temps
+                .iter()
+                .rev()
+                .find(|candidate| candidate.id == *temp)
+                .map(|temp| temp.ty),
+            MirOperand::Place(place) if place.projections.is_empty() => match place.base {
+                MirPlaceBase::Temp(temp) => self
+                    .temps
+                    .iter()
+                    .rev()
+                    .find(|candidate| candidate.id == temp)
+                    .map(|temp| temp.ty),
+                MirPlaceBase::Local(local) => self
+                    .locals
+                    .iter()
+                    .rev()
+                    .find(|candidate| candidate.id == local)
+                    .map(|local| local.ty),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether a returned value's type and the declared return type are two spellings of one
+    /// storage-identical type. Recognizes an async call's payload under a promise return, an
+    /// applied alias against its substituted body, and a bare nominal against its checked
+    /// application on the same definition. Everything else, including real mismatches, is
+    /// `false`.
+    fn return_spelling_is_transparent(&self, expr: &HirExpression, value_ty: MirType, expected: MirType) -> bool {
+        let value_id = value_ty.semantic_id();
+        let expected_id = expected.semantic_id();
+        // A promise-typed return stores its payload: an async call's result is the future's
+        // resolved carrier, exactly as await paths already treat it.
+        if matches!(
+            self.normalized_type(expected_id),
+            Type::Promissum(_) | Type::PromissumFailable(_, _)
+        ) && let HirExpressionKind::Call(callee, _, _, _) = &expr.kind
+            && let HirExpressionKind::Path(def_id) = &callee.kind
+            && self.definition_call_is_async(*def_id, expr)
+        {
+            return true;
+        }
+        // An applied defaulted alias is its substituted body; substitution is only decidable
+        // without the declaration's parameter order when exactly one type argument applies,
+        // which the structural matcher then binds through the application's base.
+        if let Type::Applied(base, args) = self.normalized_type(value_id)
+            && let [AppliedArg::Type(arg)] = args.as_slice()
+        {
+            return self.applied_alias_body_matches(*base, expected_id, *arg);
+        }
+        // A bare nominal and its checked application on the same definition share one runtime
+        // representation; analysis proved the application at the store this value flows from.
+        if let Type::Struct(def) | Type::Enum(def) = self.normalized_type(value_id)
+            && let Type::Applied(base, _) = self.normalized_type(expected_id)
+            && matches!(self.normalized_type(*base), Type::Struct(found) | Type::Enum(found) if found == def)
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Structural match of a single-argument application's base against `expected` with the
+    /// application's type argument bound to `arg`: substituting that argument for the base's
+    /// parameter must yield exactly `expected`. Parameter bases and the common one-child
+    /// containers recurse; anything else — multi-parameter references, parameterized index
+    /// terms, constructor mismatches — is conservatively `false`. Leaves compare by arena
+    /// equality, which peels aliases.
+    fn applied_alias_body_matches(&self, body: TypeId, expected: TypeId, arg: TypeId) -> bool {
+        if matches!(self.types.get(body), Type::Param(_)) {
+            return self.types.equals(arg, expected);
+        }
+        if self.types.equals(body, expected) {
+            return true;
+        }
+        match (self.types.get(body), self.types.get(expected)) {
+            (Type::Array(a), Type::Array(b))
+            | (Type::Set(a), Type::Set(b))
+            | (Type::Queue(a), Type::Queue(b))
+            | (Type::Stack(a), Type::Stack(b))
+            | (Type::Cursor(a), Type::Cursor(b))
+            | (Type::Promissum(a), Type::Promissum(b))
+            | (Type::Option(a), Type::Option(b)) => self.applied_alias_body_matches(*a, *b, arg),
+            (Type::Map(ak, av), Type::Map(bk, bv)) | (Type::Ledger(ak, av), Type::Ledger(bk, bv)) => {
+                self.applied_alias_body_matches(*ak, *bk, arg) && self.applied_alias_body_matches(*av, *bv, arg)
+            }
+            _ => false,
+        }
     }
 }

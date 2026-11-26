@@ -331,7 +331,8 @@ impl FunctionBuilder<'_> {
     ///
     /// Arguments must already be evaluated in ABI order; the offset accounts for an implicit
     /// receiver. Explicit types belong to this type arena. Generator facts select cursor
-    /// construction before error-channel routing; async results unwrap their payload. `conversion`
+    /// construction before error-channel routing; the destination temp stores the result's
+    /// access-marker payload, and async results unwrap their promise payload too. `conversion`
     /// is used only when propagating an error through the declared channel. Returns temp/unit, or
     /// `None` on failed shape/type lookup. This does not verify the completed callee signature.
     pub(in crate::lower) fn lower_definition_call(
@@ -345,6 +346,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         self.emit_definition_call_shape_check(expr.id, &mut lowered_args, callee_parameter_offset, expr.span, def_id)?;
         let ty = self.expr_ty(expr)?;
+        let ty = self.access_payload_ty(ty);
         let ty = if self.definition_call_is_async(def_id, expr) {
             self.async_payload_ty(ty)
         } else {
@@ -452,9 +454,15 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Peel an access-discipline wrapper so a call destination temp stores the payload, the same
+    /// storage law parameters and locals follow; other result types pass through unchanged.
+    pub(super) fn access_payload_ty(&self, ty: MirType) -> MirType {
+        MirType::semantic(self.types.peel_access_marker(ty.semantic_id()).1)
+    }
+
     /// Combine definition facts with the HIR callee signature when this expression is a direct
     /// call.
-    pub(super) fn definition_call_is_async(&self, def_id: DefId, expr: &HirExpression) -> bool {
+    pub(in crate::lower) fn definition_call_is_async(&self, def_id: DefId, expr: &HirExpression) -> bool {
         self.context
             .function_async
             .get(&def_id)

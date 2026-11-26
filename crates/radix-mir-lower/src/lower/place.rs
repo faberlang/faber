@@ -71,7 +71,20 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if self.is_handler_error_nuntius_projection(object, name) {
-            return self.lower_expr_value(object);
+            let value = self.lower_expr_value(object)?;
+            // An `ignotum` receiver keeps its dynamic carrier in storage, while the checked
+            // access is `textus`: give the identity read the analyzed result type so value
+            // boundaries see the pinned type instead of the unknown sink.
+            let ty = self.expr_ty(expr)?;
+            let object_is_ignotum = object.ty.is_some_and(|object_ty| {
+                matches!(self.normalized_type(object_ty), Type::Primitive(Primitive::Ignotum))
+            });
+            if object_is_ignotum
+                && !matches!(self.normalized_type(ty.semantic_id()), Type::Primitive(Primitive::Ignotum))
+            {
+                return Some(self.assign_temp(MirValueKind::Operand(value), ty, expr.span));
+            }
+            return Some(value);
         }
         if let Some(result) = self.lower_union_field_read(object, name, expr) {
             return result.ok();

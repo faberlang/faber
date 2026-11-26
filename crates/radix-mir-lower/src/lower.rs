@@ -629,6 +629,7 @@ pub fn lower_analyzed_unit(
     scan::ensure_scan_types(unit.hir, &mut types);
     ensure_silu_f64_tensor_types(unit.hir, unit.interner, &mut types);
     ensure_map_iteration_array_types(&mut types);
+    ensure_set_transform_snapshot_array_types(&mut types);
     ensure_itera_coordinate_array_types(unit.hir, &mut types);
     ensure_enum_iteration_array_types(unit.hir, &mut types);
     ensure_intervallum_iteration_array_types(unit.hir, &mut types);
@@ -1310,6 +1311,25 @@ fn ensure_map_iteration_array_types(types: &mut TypeTable) {
     }
 }
 
+/// Pre-intern `lista<T>` for every set element type: filter/map over a `copia<T>` snapshots the
+/// set into a list before indexed iteration, and a module that never spells `lista<T>` would
+/// otherwise leave the snapshot carrier uninterned for the read-only body builder.
+fn ensure_set_transform_snapshot_array_types(types: &mut TypeTable) {
+    let mut elements = FxHashSet::default();
+    for index in 0..types.type_count() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
+        )]
+        if let Type::Set(element) = types.get(TypeId(index as u32)) {
+            elements.insert(*element);
+        }
+    }
+    for element in elements {
+        types.ensure_array(element);
+    }
+}
+
 /// Pre-intern the numeric shape list used by byte-to-tensor conversion when any tensor extent is
 /// runtime or may resolve to runtime through a size parameter; later builders cannot intern it.
 fn ensure_runtime_extent_shape_array_type(types: &mut TypeTable) {
@@ -1708,6 +1728,9 @@ struct CallableLoweringParts {
 /// parameters.
 struct CallableLoweringConfig<'input> {
     error_ty: Option<MirType>,
+    /// Authored return type; body lowering sees its MIR storage form through
+    /// [`return_storage_ty`].
+    declared_return_ty: TypeId,
     parent_function_id: MirFunctionId,
     device_role: Option<MirDeviceRole>,
     /// How this lowering's invocation supplies the grid a returned whole-grid reduction needs.
@@ -1717,6 +1740,12 @@ struct CallableLoweringConfig<'input> {
     /// Whether the source body was checked as a declared kernel entry. Inferred variants may
     /// carry a kernel MIR role without having been checked under that admission context.
     kernel_slice_aliases_admitted: bool,
+}
+
+/// MIR storage form of a declared return type: access-discipline wrappers are ABI intent, not
+/// stored value shape, matching the parameter/local law that slots carry the payload.
+fn return_storage_ty(types: &TypeTable, ty: TypeId) -> TypeId {
+    types.peel_access_marker(ty).1
 }
 
 /// Source body and receiver metadata needed to share free-function and method construction.
@@ -1993,6 +2022,9 @@ impl<'a> MirLowerer<'a> {
         body_ctx: &BodyLoweringContext<'_, '_>,
     ) {
         let error_ty = function.err_ty.map(MirType::semantic);
+        // Slots and signatures carry the payload of an access-marked return, the same storage law
+        // parameters and locals already follow; callers unwrap at their destination temps.
+        let return_storage = return_storage_ty(self.types, return_ty);
         #[expect(
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; lowered function count is bounded by u32::MAX"
@@ -2027,6 +2059,7 @@ impl<'a> MirLowerer<'a> {
             body_ctx,
             &CallableLoweringConfig {
                 error_ty,
+                declared_return_ty: return_storage,
                 parent_function_id,
                 device_role,
                 lane_role,
@@ -2081,7 +2114,7 @@ impl<'a> MirLowerer<'a> {
                 locals,
                 temps,
                 blocks,
-                return_ty: MirType::semantic(return_ty),
+                return_ty: MirType::semantic(return_storage),
                 error_ty,
                 is_async: function.is_async,
                 is_generator: function.is_generator,
@@ -2152,6 +2185,7 @@ impl<'a> MirLowerer<'a> {
             shader_stage,
         );
         builder.air_coordinates = self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic::RadixLane::Air);
+        builder.declared_return = Some(MirType::semantic(config.declared_return_ty));
         builder.kernel_slice_aliases_admitted = config.kernel_slice_aliases_admitted;
         builder.function_shape_relations = function_shape_relations;
         builder.formal_parameter_offset = formal_parameter_offset;
@@ -3002,6 +3036,9 @@ pub(super) struct WitnessCallFrame {
 pub struct FunctionBuilder<'a> {
     types: &'a TypeTable,
     error_ty: Option<MirType>,
+    /// Declared return type in MIR storage form (access wrappers peeled), used to reconcile
+    /// transparent return spellings; `None` in detached builder tests.
+    declared_return: Option<MirType>,
     /// Companion semantic facts and runtime symbols for this body; replacements must describe the
     /// same arenas and definitions. Empty context supports only metadata-independent construction.
     pub context: FunctionBuilderContext<'a>,
@@ -3147,6 +3184,7 @@ impl<'a> FunctionBuilder<'a> {
         Self {
             types,
             error_ty,
+            declared_return: None,
             context,
             bindings: FxHashMap::default(),
             device_slice_views: FxHashMap::default(),

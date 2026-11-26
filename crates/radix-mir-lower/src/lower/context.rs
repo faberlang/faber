@@ -557,6 +557,9 @@ impl<'a> LoweringContextMaps<'a> {
             } else {
                 return_ty
             };
+            // Signatures describe MIR storage, and storage keeps an access-marked return's
+            // payload: the marker is ABI intent, matching the assembled function's return type.
+            let return_ty = self.validation.types.peel_access_marker(return_ty).1;
             self.validation.functions.insert(
                 def_id,
                 function_signature(

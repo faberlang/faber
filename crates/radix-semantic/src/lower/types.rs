@@ -759,6 +759,19 @@ impl Lowerer<'_> {
                 .is_some_and(|kinds| !kinds.is_empty())
     }
 
+    /// True when every declared generic parameter of `def_id` carries a default. A missing
+    /// descriptor list is not a defaults proof: those declarations keep the raw admission.
+    fn declared_params_all_default(&self, def_id: crate::DefId) -> bool {
+        self.resolver
+            .generic_param_descriptors(def_id)
+            .is_some_and(|descriptors| {
+                !descriptors.is_empty()
+                    && descriptors
+                        .iter()
+                        .all(|descriptor| descriptor.default.is_some())
+            })
+    }
+
     /// Lower a named declaration's explicit prefix and append its declared
     /// trailing defaults. Positional explicit arguments are sort-checked, only a defaulted suffix
     /// may be omitted, and a required omission returns `None` after an arity diagnostic. Argument
@@ -986,6 +999,17 @@ impl Lowerer<'_> {
 
         let has_declared_params = self.has_declared_generic_params(def_id);
         if params.is_empty() && (!has_declared_params || self.allow_bare_generic_construction) {
+            // Under the construction admission a bare generic name admits because construction
+            // infers the witnesses — except when every declared parameter carries a default:
+            // then zero-argument application applies the trailing defaults, giving field
+            // checking and MIR construction the substituted types instead of the raw nominal.
+            if self.allow_bare_generic_construction
+                && has_declared_params
+                && self.declared_params_all_default(def_id)
+                && let Some(args) = self.lower_declared_applied_args(def_id, params)
+            {
+                return self.types.intern(Type::Applied(base, args));
+            }
             return base;
         }
 

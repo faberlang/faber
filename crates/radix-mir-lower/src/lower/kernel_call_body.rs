@@ -120,6 +120,7 @@ impl MirLowerer<'_> {
                 body_ctx,
                 &CallableLoweringConfig {
                     error_ty: None,
+                    declared_return_ty: super::return_storage_ty(self.types, return_ty),
                     parent_function_id: variant,
                     device_role: Some(MirDeviceRole::Fragment),
                     lane_role: lane_form::LaneFormRole::Call,
