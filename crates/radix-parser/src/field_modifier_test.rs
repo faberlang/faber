@@ -156,3 +156,23 @@ fn retired_static_member_is_named_and_read_as_the_constant() {
 fn const_member_with_a_default_expression_is_accepted() {
     let _ = parse_ok_la("genus Punctum {\n    fixum numerus Z = 3 * 4\n    varia numerus y\n}\n");
 }
+
+#[test]
+fn sponte_on_generic_typed_fields_is_accepted() {
+    let result = parse_ok_la(
+        "genus Box<T> {\n    varia T val sponte\n    varia lista<T> items sponte\n    sit Box<T> next sponte\n}\n",
+    );
+    let program = result.program.expect("program");
+    let StmtKind::Class(class) = &program.statements[0].kind else {
+        panic!("expected class declaration");
+    };
+    let sponte_flags: Vec<bool> = class
+        .members
+        .iter()
+        .filter_map(|member| match &member.kind {
+            ClassMemberKind::Field(field) => Some(field.sponte),
+            ClassMemberKind::Method(_) => None,
+        })
+        .collect();
+    assert_eq!(sponte_flags, vec![true, true, true]);
+}

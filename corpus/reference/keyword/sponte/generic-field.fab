@@ -1,0 +1,57 @@
++++ toml
+term = "sponte"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "Optional (`sponte` / `optional`) fields on generic classes whose type mentions a type parameter."
+syntax = "class Box<T> { mut list<T> items optional }"
+related = ["sponte", "genus", "nihil"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# sponte on generic-typed class fields
+# =============================================================================
+#
+# What this teaches:
+#   • A `genus` field whose type mentions a type parameter (`T`, `list<T>`, `Box<T>`)
+#     may be marked `optional` (la `sponte`)
+#   • Omitted optional fields default to `none`; supplied fields hold their value
+#
+# EXPECTED OUTPUT:
+#   42, true, 3, false, 0
+# =============================================================================
+
+class Box<T> {
+    mut T val optional
+    mut list<T> items optional
+    mut Box<T> next optional
+
+    fn has_items() → bool {
+        return self.items not is none
+    }
+
+    fn count() → int {
+        let list<T> fallback ← []
+        let list<T> xs ← self.items coalesce fallback
+        return xs.length()
+    }
+}
+
+main {
+    let Box<int> b ← Box<int> { val = 42, items = [1, 2, 3] }
+    let Box<int> empty_box ← Box<int> {}
+    print b.val coalesce 0
+    print b.has_items()
+    print b.count()
+    print empty_box.has_items()
+    print empty_box.count()
+}
+
++++ text stdout
+42
+true
+3
+false
+0
