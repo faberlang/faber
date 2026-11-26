@@ -2156,6 +2156,7 @@ impl<'a> MirLowerer<'a> {
         builder.function_shape_relations = function_shape_relations;
         builder.formal_parameter_offset = formal_parameter_offset;
         builder.size_params = size_param_names(&callable.type_params);
+        builder.numeric_params = numeric_param_names(&callable.type_params);
         let size_type_params = &callable.type_params;
         for binding in function_size_bindings {
             if let Some(parameter) = size_type_params.get(binding.parameter as usize)
@@ -2448,6 +2449,22 @@ fn size_param_names(params: &[HirTypeParam]) -> FxHashMap<DefId, Symbol> {
         .iter()
         .filter(|param| !param.is_typus())
         .map(|param| (param.def_id, param.name))
+        .collect()
+}
+
+/// Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`, `bits B`) are always
+/// scalar values, never resource-bearing aggregates.
+fn numeric_param_names(params: &[HirTypeParam]) -> FxHashMap<Symbol, Option<Primitive>> {
+    params
+        .iter()
+        .filter_map(|param| match param.constraint {
+            radix_hir::HirTypeParamConstraint::Float => Some((param.name, Some(Primitive::Fractus))),
+            radix_hir::HirTypeParamConstraint::Signed | radix_hir::HirTypeParamConstraint::Unsigned => {
+                Some((param.name, Some(Primitive::Numerus)))
+            }
+            radix_hir::HirTypeParamConstraint::Bits => Some((param.name, None)),
+            _ => None,
+        })
         .collect()
 }
 
@@ -3068,6 +3085,9 @@ pub struct FunctionBuilder<'a> {
     /// Enclosing callable's `magnitudo` parameters, def → name. A body path to one of these defs
     /// lowers to the symbolic size operand, never a runtime local.
     size_params: FxHashMap<DefId, Symbol>,
+    /// Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`, `bits B`) of
+    /// the enclosing callable, which are always scalar values.
+    numeric_params: FxHashMap<Symbol, Option<Primitive>>,
     /// Immutable locals that directly preserve a size parameter's extent value.
     size_parameter_aliases: FxHashMap<DefId, DefId>,
     /// Size parameters known positive while lowering a lane body over a domain
@@ -3164,6 +3184,7 @@ impl<'a> FunctionBuilder<'a> {
             shared_bindings: FxHashSet::default(),
             shared_cells: FxHashMap::default(),
             size_params: FxHashMap::default(),
+            numeric_params: FxHashMap::default(),
             size_parameter_aliases: FxHashMap::default(),
             lane_positive_size_params: FxHashSet::default(),
             bound_methods: FxHashMap::default(),

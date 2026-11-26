@@ -10,7 +10,9 @@
 //!    retarget concrete calls, and remove templates with no remaining symbolic callers.
 //! 3. Applies the concrete compile-time store rule to every new instance.
 
-use super::air_specialize::{AirSpecializationReport, specialize_numeric_hosts};
+use super::air_specialize::{
+    AirSpecializationReport, specialize_numeric_all, specialize_numeric_hosts,
+};
 use crate::{
     RadixLaneMetadata, Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type,
     TypeParamConstraint, TypeTable,
@@ -59,11 +61,34 @@ pub fn specialize(
     types: &mut TypeTable,
     interner: &mut Interner,
 ) -> Result<AirSpecializationReport, Vec<SemanticError>> {
+    specialize_with_kernels(hir, resolver, lanes, types, interner, false)
+}
+
+/// Refuses cross-module numeric-generic calls and specializes same-module numeric-generic
+/// functions (and kernels when `include_kernels` is true) into concrete `<name>__<width>`
+/// HIR instances.
+///
+/// # Errors
+///
+/// Returns `SEM011 numeric_param_cross_module_unspecialized` diagnostics for cross-module calls,
+/// or instance store/bits range diagnostics on concrete clones.
+pub fn specialize_with_kernels(
+    hir: &mut HirModule,
+    resolver: &Resolver,
+    lanes: &mut RadixLaneMetadata,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    include_kernels: bool,
+) -> Result<AirSpecializationReport, Vec<SemanticError>> {
     let errors = collect_cross_module_calls(hir, resolver, types, interner);
     if !errors.is_empty() {
         return Err(errors);
     }
-    let report = specialize_numeric_hosts(hir, lanes, types, interner);
+    let report = if include_kernels {
+        specialize_numeric_all(hir, lanes, types, interner)
+    } else {
+        specialize_numeric_hosts(hir, lanes, types, interner)
+    };
     let errors = check_instance_constant_stores(hir, &report, types);
     if !errors.is_empty() {
         return Err(errors);

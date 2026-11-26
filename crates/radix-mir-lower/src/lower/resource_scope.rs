@@ -259,6 +259,9 @@ impl FunctionBuilder<'_> {
             Type::Record(fields) => fields
                 .into_values()
                 .any(|field| self.type_id_bears_resource(field, visiting)),
+            // Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`) are
+            // always scalar primitives, never resource-bearing aggregates.
+            Type::Param(sym) if self.numeric_params.contains_key(&sym) => false,
             // Generic parameters, opaque interfaces, and unresolved recovery types may carry a
             // resource at runtime; prefer a harmless extra release to a hidden resource leak.
             Type::Param(_)

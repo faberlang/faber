@@ -35,7 +35,7 @@
 
 use super::{
     Aliases, BodyProof, Coordinate, Facts, LoopCtx, Owned, ParamRoots, Storage, coordinate,
-    is_access_intrinsic, is_aggregate, param_root,
+    is_access_intrinsic, is_aggregate, numeric_type_params, param_root,
 };
 use crate::passes::fragment_definition::struct_def_from_type;
 use crate::{Primitive, SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
@@ -75,6 +75,9 @@ pub(super) struct Helper<'a> {
     aliases: Aliases,
     /// Defs one call owns: body locals and non-aggregate parameters.
     owned: FxHashSet<DefId>,
+    /// Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`)
+    /// of this helper, which are scalar values rather than aliasing aggregates.
+    numeric_params: FxHashMap<Symbol, Option<crate::Primitive>>,
     /// Whether a call can leave the caller's alias facts as they were: the
     /// body rebinds no parameter, stores into no field of parameter storage,
     /// and calls only inert helpers.
@@ -225,6 +228,7 @@ fn add_helper<'a>(
     }
     let mut owned = Owned::default();
     owned.visit_block(body);
+    let numeric_params = numeric_type_params(&function.type_params);
     // Parameters of non-aggregate type join the owned set: their value is
     // the callee's own for the call. Aggregate parameters (tensors,
     // containers, genus) may alias caller storage and stay out.
@@ -232,7 +236,7 @@ fn add_helper<'a>(
         function
             .params
             .iter()
-            .filter(|param| !is_aggregate(types, param.ty))
+            .filter(|param| !is_aggregate(types, param.ty, &numeric_params))
             .map(|param| param.def_id),
     );
     let aliases = Aliases::build(
@@ -243,6 +247,7 @@ fn add_helper<'a>(
         ParamRoots::PerParam,
         None,
         receiver.as_ref(),
+        &numeric_params,
     );
     helpers.insert(
         def,
@@ -251,6 +256,7 @@ fn add_helper<'a>(
             receiver,
             aliases,
             owned: owned.defs,
+            numeric_params,
             inert: false,
         },
     );
@@ -281,6 +287,7 @@ fn mark_inert(
             helpers: &defs,
             types,
             interner,
+            numeric_params: &helper.numeric_params,
             disturbs: false,
             calls: Vec::new(),
         };
@@ -324,6 +331,7 @@ struct Reach<'a> {
     helpers: &'a FxHashSet<DefId>,
     types: &'a TypeTable,
     interner: &'a Interner,
+    numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
     /// Set once the body does anything the caller's facts would have to
     /// survive rather than recompute.
     disturbs: bool,
@@ -382,8 +390,14 @@ impl HirVisitor for Reach<'_> {
             | HirExpressionKind::Clausura(..)
             | HirExpressionKind::Conversio { route: Some(_), .. } => self.disturbs = true,
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
-                if !is_access_intrinsic(receiver, *name, args.len(), self.types, self.interner)
-                    && !super::is_construct_call(receiver, *name, args.len(), self.interner) =>
+                if !is_access_intrinsic(
+                    receiver,
+                    *name,
+                    args.len(),
+                    self.types,
+                    self.interner,
+                    self.numeric_params,
+                ) && !super::is_construct_call(receiver, *name, args.len(), self.interner) =>
             {
                 self.disturbs = true;
             }
@@ -457,6 +471,8 @@ pub(super) struct Frame<'a> {
     /// `None` when the argument is not a coordinate. Parameters are immutable,
     /// so a body never changes the value a parameter names.
     coords: FxHashMap<DefId, Option<Coordinate>>,
+    /// Numeric-constrained generic parameters of the inlined callee.
+    pub(super) numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
 }
 
 impl<'a> BodyProof<'a> {
@@ -471,6 +487,7 @@ impl<'a> BodyProof<'a> {
         module: &'a Module<'a>,
         types: &'a TypeTable,
         interner: &'a Interner,
+        numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
         issue: &'static str,
     ) -> Self {
         Self {
@@ -478,6 +495,7 @@ impl<'a> BodyProof<'a> {
             module,
             types,
             interner,
+            numeric_params,
             loops: Vec::new(),
             stack: Vec::new(),
             range_stack: Vec::new(),
@@ -728,6 +746,7 @@ impl<'a> BodyProof<'a> {
             aliases: &helper.aliases,
             roots,
             coords,
+            numeric_params: &helper.numeric_params,
         }
     }
 
@@ -811,12 +830,14 @@ pub(super) fn reduction_term_errors(
     module: &Module<'_>,
     types: &TypeTable,
     interner: &Interner,
+    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
 ) -> Vec<SemanticError> {
     let mut scan = ReductionTerms {
         aliases,
         module,
         types,
         interner,
+        numeric_params,
         errors: Vec::new(),
     };
     scan.visit_block(body);
@@ -831,6 +852,7 @@ struct ReductionTerms<'a> {
     module: &'a Module<'a>,
     types: &'a TypeTable,
     interner: &'a Interner,
+    numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
     /// Accumulated call-analysis refusals and writes outside a term's owned storage.
     errors: Vec<SemanticError>,
 }
@@ -899,6 +921,7 @@ impl ReductionTerms<'_> {
             self.module,
             self.types,
             self.interner,
+            self.numeric_params,
             REDUCTION_EFFECT_ISSUE,
         );
         // The term body's own checks (typecheck's) already judge the
@@ -982,6 +1005,8 @@ pub(super) struct EffectScan<'a> {
     /// Params and locals of the analysed function: a call through one is a
     /// call through a closure value.
     locals: &'a FxHashSet<DefId>,
+    /// Numeric-constrained generic parameters of the analysed function.
+    numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
     /// At least one effect cannot be bounded by named-call argument storage.
     /// The parent folds this into whole-body alias uncertainty; it never clears.
     pub(super) opaque: bool,
@@ -1003,12 +1028,14 @@ impl<'a> EffectScan<'a> {
         types: &'a TypeTable,
         interner: &'a Interner,
         locals: &'a FxHashSet<DefId>,
+        numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
     ) -> Self {
         Self {
             module,
             types,
             interner,
             locals,
+            numeric_params,
             opaque: false,
             calls: Vec::new(),
         }
@@ -1056,8 +1083,14 @@ impl HirVisitor for EffectScan<'_> {
             | HirExpressionKind::Await(_)
             | HirExpressionKind::Conversio { route: Some(_), .. } => self.opaque = true,
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
-                if !is_access_intrinsic(receiver, *name, args.len(), self.types, self.interner)
-                    && !super::is_construct_call(receiver, *name, args.len(), self.interner) =>
+                if !is_access_intrinsic(
+                    receiver,
+                    *name,
+                    args.len(),
+                    self.types,
+                    self.interner,
+                    self.numeric_params,
+                ) && !super::is_construct_call(receiver, *name, args.len(), self.interner) =>
             {
                 self.opaque = true;
             }

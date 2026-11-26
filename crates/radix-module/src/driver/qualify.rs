@@ -125,12 +125,13 @@ pub fn qualify_for_target(
             .collect());
     }
     let float_instances = if !keeps_authored_form(target) {
-        crate::semantic::passes::numeric_specialize::specialize(
+        crate::semantic::passes::numeric_specialize::specialize_with_kernels(
             &mut unit.hir,
             &unit.resolver,
             &mut unit.radix_lanes,
             &mut unit.types,
             &mut unit.interner,
+            target.is_source_language(),
         )
         .map_err(|errors| {
             errors

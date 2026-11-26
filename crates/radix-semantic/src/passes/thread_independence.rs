@@ -49,7 +49,7 @@ use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
     DefId, HirArrayElement, HirBinOp, HirBlock, HirCallArg, HirConversioTarget, HirExpression,
     HirExpressionKind, HirFunction, HirLocal, HirModule, HirObjectKey, HirParam, HirParamMode,
-    HirRangeKind, HirStatement, HirStatementKind, HirUnOp,
+    HirRangeKind, HirStatement, HirStatementKind, HirTypeParam, HirTypeParamConstraint, HirUnOp,
 };
 use radix_intrinsics::{IntrinsicReceiver, IntrinsicReturnKind};
 use radix_lexer::{Interner, Span, Symbol};
@@ -172,6 +172,8 @@ struct Aliases {
     poisoned_vars: FxHashSet<DefId>,
     /// Roots whose field facts a call may rewrite.
     poisoned_roots: FxHashSet<DefId>,
+    /// Numeric-constrained generic parameters of the enclosing function.
+    numeric_params: FxHashMap<Symbol, Option<crate::Primitive>>,
     /// Whole-body loss of trust: opaque effects or failure to settle the bounded equations.
     uncertain: bool,
 }
@@ -186,6 +188,7 @@ impl Aliases {
     /// `receiver` is set for an instance-method body: `ego` and each tensor
     /// field of it get roots of their own, which a call maps to the storage of
     /// the receiver expression.
+    #[allow(clippy::too_many_arguments)]
     fn build(
         params: &[HirParam],
         body: &HirBlock,
@@ -194,8 +197,18 @@ impl Aliases {
         mode: ParamRoots,
         scan: Option<&Module<'_>>,
         receiver: Option<&Receiver>,
+        numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
     ) -> Self {
-        let mut result = Self::build_aliases(params, body, types, interner, mode, scan, receiver);
+        let mut result = Self::build_aliases(
+            params,
+            body,
+            types,
+            interner,
+            mode,
+            scan,
+            receiver,
+            numeric_params,
+        );
         result.init_coords =
             InitCoords::resolve(&result.inits, &result.bindings, &result.poisoned_vars);
         result
@@ -207,6 +220,7 @@ impl Aliases {
     /// First propagate aliases, then discover which facts calls invalidate, and repeat until
     /// neither changes. Poisoning can reveal another reachable field root on the next pass.
     /// Either fixed-point budget expiring makes every later provenance query unknown.
+    #[allow(clippy::too_many_arguments)]
     fn build_aliases(
         params: &[HirParam],
         body: &HirBlock,
@@ -215,6 +229,7 @@ impl Aliases {
         mode: ParamRoots,
         scan: Option<&Module<'_>>,
         receiver: Option<&Receiver>,
+        numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
     ) -> Self {
         let mut declarations = Declarations::default();
         declarations.visit_block(body);
@@ -223,7 +238,7 @@ impl Aliases {
             .map(|param| param.def_id)
             .chain(declarations.bindings.iter().map(|local| local.def_id))
             .collect();
-        let mut effects = EffectScan::new(scan, types, interner, &locals);
+        let mut effects = EffectScan::new(scan, types, interner, &locals, numeric_params);
         if scan.is_some() {
             effects.visit_block(body);
         }
@@ -248,6 +263,7 @@ impl Aliases {
             values: parameter_roots(params, types, mode),
             root_types,
             inits,
+            numeric_params: numeric_params.clone(),
             ..Self::default()
         };
         if let Some(receiver) = receiver {
@@ -397,8 +413,14 @@ impl Aliases {
             // direct shape predicate is needed because there is no ordinary receiver row.
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
                 if matches!(interner.resolve(*name), "crea" | "strue")
-                    && (is_access_intrinsic(receiver, *name, args.len(), types, interner)
-                        || is_construct_call(receiver, *name, args.len(), interner)) =>
+                    && (is_access_intrinsic(
+                        receiver,
+                        *name,
+                        args.len(),
+                        types,
+                        interner,
+                        &self.numeric_params,
+                    ) || is_construct_call(receiver, *name, args.len(), interner)) =>
             {
                 Facts::fresh(root)
             }
@@ -518,7 +540,14 @@ impl Aliases {
                 facts
             }
             HirExpressionKind::MethodCall(receiver, name, type_args, args, _) => {
-                if !is_access_intrinsic(receiver, *name, args.len(), types, interner) {
+                if !is_access_intrinsic(
+                    receiver,
+                    *name,
+                    args.len(),
+                    types,
+                    interner,
+                    &self.numeric_params,
+                ) {
                     return Facts::unknown();
                 }
                 let transform = match interner.resolve(*name) {
@@ -651,14 +680,35 @@ fn is_access_intrinsic(
     argc: usize,
     types: &TypeTable,
     interner: &Interner,
+    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
 ) -> bool {
     let raw_name = interner.resolve(name);
     let lookup_name = raw_name
         .strip_prefix("__faber_glyph_round:")
         .unwrap_or(raw_name);
     receiver.ty.is_some_and(|ty| {
-        radix_intrinsics::lookup_method_for_type_id(ty, types, lookup_name, argc).is_some()
+        lookup_method_with_numeric_params(ty, types, lookup_name, argc, numeric_params).is_some()
     })
+}
+
+fn lookup_method_with_numeric_params(
+    ty: TypeId,
+    types: &TypeTable,
+    lookup_name: &str,
+    argc: usize,
+    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+) -> Option<&'static radix_intrinsics::MethodIntrinsic> {
+    let (_, peeled) = types.peel_access_marker(ty);
+    if let Type::Param(sym) = types.get(peeled)
+        && let Some(Some(prim)) = numeric_params.get(sym)
+    {
+        return radix_intrinsics::lookup_method_for_type(
+            &Type::Primitive(*prim),
+            lookup_name,
+            argc,
+        );
+    }
+    radix_intrinsics::lookup_method_for_type_id(ty, types, lookup_name, argc)
 }
 
 /// The type-expression constructor synthesizes a `crea` call on a vacua
@@ -687,6 +737,7 @@ fn is_pure_value_method(
     argc: usize,
     types: &TypeTable,
     interner: &Interner,
+    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
 ) -> bool {
     let raw_name = interner.resolve(name);
     let is_rounding_glyph = raw_name.starts_with("__faber_glyph_round:");
@@ -695,7 +746,9 @@ fn is_pure_value_method(
         .unwrap_or(raw_name);
     receiver
         .ty
-        .and_then(|ty| radix_intrinsics::lookup_method_for_type_id(ty, types, lookup_name, argc))
+        .and_then(|ty| {
+            lookup_method_with_numeric_params(ty, types, lookup_name, argc, numeric_params)
+        })
         .is_some_and(|entry| {
             (!entry.failable || is_rounding_glyph)
                 && matches!(
@@ -716,9 +769,36 @@ fn builtin_edge_policy(type_args: &[TypeId], types: &TypeTable) -> bool {
     type_args.len() == 1 && matches!(types.get(type_args[0]), Type::TensorEdgePolicy(_))
 }
 
+/// Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`, `bits B`)
+/// are always scalar values, never aliasing storage aggregates.
+fn numeric_type_params(
+    type_params: &[HirTypeParam],
+) -> FxHashMap<Symbol, Option<crate::Primitive>> {
+    type_params
+        .iter()
+        .filter_map(|param| match param.constraint {
+            HirTypeParamConstraint::Float => Some((param.name, Some(crate::Primitive::Fractus))),
+            HirTypeParamConstraint::Signed | HirTypeParamConstraint::Unsigned => {
+                Some((param.name, Some(crate::Primitive::Numerus)))
+            }
+            HirTypeParamConstraint::Bits => Some((param.name, None)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A type whose values can alias other storage or hide a handle to it.
-fn is_aggregate(types: &TypeTable, ty: TypeId) -> bool {
+fn is_aggregate(
+    types: &TypeTable,
+    ty: TypeId,
+    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+) -> bool {
     let (_, ty) = types.peel_access_marker(ty);
+    if let Type::Param(sym) = types.get(ty)
+        && numeric_params.contains_key(sym)
+    {
+        return false;
+    }
     types.is_aliasing_container(ty)
         || matches!(
             types.get(ty),
@@ -1432,6 +1512,9 @@ struct BodyProof<'a> {
     types: &'a TypeTable,
     /// Interner paired with the typed HIR; no spellings are interned by the proof.
     interner: &'a Interner,
+    /// Numeric-constrained type parameters (`float F`, `signed I`, `unsigned U`) of the
+    /// enclosing function, which are scalar values rather than aliasing aggregates.
+    numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
     /// Every `filum` loop met so far; `stack` is the chain around the cursor.
     loops: Vec<LoopCtx>,
     /// Indices of the enclosing lane chain, innermost last.
@@ -1664,8 +1747,12 @@ impl BodyProof<'_> {
     /// Select values that can hide backing storage; absent types and register values are excluded.
     /// Successful typechecking is required so a missing type cannot hide a real storage access.
     fn is_storage(&self, ty: Option<TypeId>) -> bool {
+        let numeric_params = self
+            .frames
+            .last()
+            .map_or(self.numeric_params, |frame| frame.numeric_params);
         ty.is_some_and(|ty| {
-            !is_register_value(Some(ty), self.types) && is_aggregate(self.types, ty)
+            !is_register_value(Some(ty), self.types) && is_aggregate(self.types, ty, numeric_params)
         })
     }
 
@@ -1771,7 +1858,16 @@ impl BodyProof<'_> {
             | "expande"
             | "disloco" => {}
             "limes" if builtin_edge_policy(type_args, self.types) => {}
-            _ if is_pure_value_method(receiver, name, args.len(), self.types, self.interner) => {}
+            _ if is_pure_value_method(
+                receiver,
+                name,
+                args.len(),
+                self.types,
+                self.interner,
+                self.frames
+                    .last()
+                    .map_or(self.numeric_params, |f| f.numeric_params),
+            ) => {}
             _ => self.decline(expr.span, "unproved_call_effect"),
         }
         // A receiver's aggregate identity is not a read of all its elements. Arguments are
@@ -1853,7 +1949,16 @@ impl HirVisitor for BodyProof<'_> {
                 }
             }
             HirExpressionKind::MethodCall(receiver, name, type_args, args, _) => {
-                if is_access_intrinsic(receiver, *name, args.len(), self.types, self.interner) {
+                if is_access_intrinsic(
+                    receiver,
+                    *name,
+                    args.len(),
+                    self.types,
+                    self.interner,
+                    self.frames
+                        .last()
+                        .map_or(self.numeric_params, |f| f.numeric_params),
+                ) {
                     self.intrinsic_method(expr, receiver, *name, type_args, args);
                 } else {
                     self.method_call(expr, receiver, *name, args);
@@ -2091,8 +2196,9 @@ fn prove(
     module: &Module,
     types: &TypeTable,
     interner: &Interner,
+    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
 ) -> Vec<SemanticError> {
-    let mut proof = BodyProof::new(aliases, module, types, interner, ISSUE);
+    let mut proof = BodyProof::new(aliases, module, types, interner, numeric_params, ISSUE);
     if let HirExpressionKind::Intervallum {
         start,
         end,
@@ -2354,6 +2460,7 @@ struct Loops<'a> {
     module: &'a Module<'a>,
     types: &'a TypeTable,
     interner: &'a Interner,
+    numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
     /// Independence findings for each nest, followed by that nest's statement-exit findings.
     errors: Vec<SemanticError>,
 }
@@ -2379,6 +2486,7 @@ impl HirVisitor for Loops<'_> {
                 self.module,
                 self.types,
                 self.interner,
+                self.numeric_params,
             ));
             let mut ends = ends::Ends::new();
             ends.visit_block(body);
@@ -2423,7 +2531,12 @@ struct Scopes<'a> {
 impl Scopes<'_> {
     /// Build flow-insensitive aliases once for a relevant body, then check lane nests and helper
     /// calls in standalone reduction/scan terms with the same coherent facts.
-    fn check_body(&mut self, params: &[HirParam], body: &HirBlock) {
+    fn check_body(
+        &mut self,
+        params: &[HirParam],
+        numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+        body: &HirBlock,
+    ) {
         let mut finder = NeedsProof::default();
         finder.visit_block(body);
         if !finder.0 {
@@ -2437,12 +2550,14 @@ impl Scopes<'_> {
             ParamRoots::Classes,
             Some(self.module),
             None,
+            numeric_params,
         );
         let mut loops = Loops {
             aliases: &aliases,
             module: self.module,
             types: self.types,
             interner: self.interner,
+            numeric_params,
             errors: Vec::new(),
         };
         loops.visit_block(body);
@@ -2453,6 +2568,7 @@ impl Scopes<'_> {
             self.module,
             self.types,
             self.interner,
+            numeric_params,
         ));
     }
 }
@@ -2460,7 +2576,7 @@ impl HirVisitor for Scopes<'_> {
     fn visit_block(&mut self, body: &HirBlock) {
         // This hook starts a parameterless alias scope. `check_body` delegates nested traversal
         // to other visitors, so ordinary nested blocks do not lose their enclosing parameters.
-        self.check_body(&[], body);
+        self.check_body(&[], &FxHashMap::default(), body);
     }
 
     fn visit_function(&mut self, function: &HirFunction) {
@@ -2471,7 +2587,8 @@ impl HirVisitor for Scopes<'_> {
             }
         }
         if let Some(body) = &function.body {
-            self.check_body(&function.params, body);
+            let numeric_params = numeric_type_params(&function.type_params);
+            self.check_body(&function.params, &numeric_params, body);
         }
     }
 }
@@ -2636,7 +2753,7 @@ pub(crate) fn check(
         scopes.visit_item(item);
     }
     if let Some(entry) = &hir.entry {
-        scopes.check_body(&[], entry);
+        scopes.check_body(&[], &FxHashMap::default(), entry);
     }
     let mut thread_returns = ThreadReturns {
         // Faber re-emission preserves analyzed HIR and has no MIR lowering step. Keep all

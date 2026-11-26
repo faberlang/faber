@@ -344,7 +344,7 @@ impl FunctionBuilder<'_> {
             return false;
         };
         let payload = self.types.get(self.method_receiver_payload_id(ty));
-        radix_intrinsics::lookup_method_for_type(payload, name, arg_count)
+        self.lookup_method_for_payload(payload, name, arg_count)
             .is_some_and(radix_intrinsics::is_mutating_receiver)
     }
 
@@ -1196,9 +1196,23 @@ impl FunctionBuilder<'_> {
             Type::Ledger(key, value) => {
                 radix_intrinsics::lookup_method_for_type(&Type::Map(*key, *value), method_name, args.len())?
             }
-            other => radix_intrinsics::lookup_method_for_type(other, method_name, args.len())?,
+            other => self.lookup_method_for_payload(other, method_name, args.len())?,
         };
         radix_intrinsics::mir_collection_op(entry)
+    }
+
+    fn lookup_method_for_payload(
+        &self,
+        payload: &Type,
+        method_name: &str,
+        arg_count: usize,
+    ) -> Option<&'static radix_intrinsics::MethodIntrinsic> {
+        if let Type::Param(sym) = payload
+            && let Some(Some(prim)) = self.numeric_params.get(sym)
+        {
+            return radix_intrinsics::lookup_method_for_type(&Type::Primitive(*prim), method_name, arg_count);
+        }
+        radix_intrinsics::lookup_method_for_type(payload, method_name, arg_count)
     }
 
     /// Resolve a canonical method symbol using the context interner, or `None` if none was

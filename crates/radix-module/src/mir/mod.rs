@@ -89,6 +89,9 @@ mod kernel_host_lowering_test;
 mod fault_sites_test;
 
 #[cfg(test)]
+#[path = "float_generic_kernel_test.rs"]
+mod float_generic_kernel_test;
+#[cfg(test)]
 #[path = "index_proof_test.rs"]
 mod index_proof_test;
 #[cfg(test)]

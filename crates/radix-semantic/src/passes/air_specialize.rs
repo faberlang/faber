@@ -128,10 +128,13 @@ struct GenericCallSite {
 pub enum SpecializationSelector {
     /// Generic AIR-lane functions (specialized before `air_unroll` / `air_purity`).
     AirLane,
-    /// Host functions with at least one numeric-family (`float F`, `signed I`, `unsigned U`)
-    /// type parameter that are neither kernels nor already on the AIR lane (specialized in
-    /// `qualify_for_target`).
+    /// Host functions with at least one numeric-family (`float F`, `signed I`, `unsigned U`,
+    /// `bits B`) type parameter that are neither kernels nor already on the AIR lane (specialized
+    /// in `qualify_for_target` for MIR targets).
     NumericHost,
+    /// All non-AIR functions and kernels with at least one numeric-family type parameter
+    /// (specialized in `qualify_for_target` for source-language HIR targets).
+    NumericAll,
 }
 
 /// Materialize concrete generic AIR instances discovered from direct calls in `hir`.
@@ -191,6 +194,33 @@ pub fn specialize_numeric_hosts(
         interner,
         &[],
         SpecializationSelector::NumericHost,
+    )
+}
+
+/// Materialize concrete instances of all numeric-generic functions and kernels.
+///
+/// Used by source-language HIR targets (`target.is_source_language()`) that emit HIR directly
+/// without running the MIR monomorphizer.
+pub fn specialize_numeric_all(
+    hir: &mut HirModule,
+    lanes: &mut RadixLaneMetadata,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+) -> AirSpecializationReport {
+    specialize_with_requests(
+        hir,
+        lanes,
+        types,
+        interner,
+        &[],
+        SpecializationSelector::NumericAll,
+    )
+}
+
+fn is_numeric_selector(selector: SpecializationSelector) -> bool {
+    matches!(
+        selector,
+        SpecializationSelector::NumericHost | SpecializationSelector::NumericAll
     )
 }
 
@@ -267,6 +297,7 @@ fn specialize_with_requests(
     let mut report = AirSpecializationReport::default();
     let mut cursor = 0;
 
+    let require_concrete_sizes = selector == SpecializationSelector::AirLane;
     while cursor < work.len() {
         let item = work[cursor].clone();
         cursor += 1;
@@ -282,10 +313,17 @@ fn specialize_with_requests(
                 let Some(template) = templates.get(&template_id) else {
                     continue;
                 };
-                let Some(bindings) = binding_vector(&site, template, types, interner) else {
+                let Some(bindings) =
+                    binding_vector(&site, template, types, interner, require_concrete_sizes)
+                else {
                     continue;
                 };
-                if !bindings_are_concrete(&template.function.type_params, &bindings, types) {
+                if !bindings_are_concrete(
+                    &template.function.type_params,
+                    &bindings,
+                    types,
+                    require_concrete_sizes,
+                ) {
                     continue;
                 }
                 (template, template_id, bindings, Some(site))
@@ -294,8 +332,12 @@ fn specialize_with_requests(
                 let Some(template) = templates.get(&request.template) else {
                     continue;
                 };
-                if !bindings_are_concrete(&template.function.type_params, &request.bindings, types)
-                {
+                if !bindings_are_concrete(
+                    &template.function.type_params,
+                    &request.bindings,
+                    types,
+                    require_concrete_sizes,
+                ) {
                     continue;
                 }
                 (template, request.template, request.bindings, None)
@@ -303,22 +345,40 @@ fn specialize_with_requests(
         };
         let key = AirInstanceKey {
             template: template_id,
-            witnesses: bindings.iter().map(|binding| binding.witness).collect(),
+            witnesses: bindings
+                .iter()
+                .map(|binding| match binding.witness {
+                    GenericWitness::Magnitudo(index)
+                        if !require_concrete_sizes
+                            && !concrete_index(index, types, &mut FxHashSet::default()) =>
+                    {
+                        GenericWitness::Magnitudo(IndexId(u32::MAX))
+                    }
+                    other => other,
+                })
+                .collect(),
         };
         let instance = if let Some(instance) = planned.get(&key).copied() {
             instance
         } else {
             let instance = ids.next_def();
-            let (type_map, index_map) = binding_maps(&bindings);
+            let (type_map, index_map) = binding_maps(&bindings, types, require_concrete_sizes);
             let size_values =
                 concrete_size_values(&template.function.type_params, &bindings, types);
             let integer_envelopes =
                 integer_param_envelopes(&template.function.type_params, &type_map, types);
             let mut function = template.function.clone();
-            function.type_params.clear();
-            // Clearing the binders makes this clone eligible for the concrete-only unroll
-            // and purity gates. Substitution uses the saved maps, not a binder list on the
-            // resulting function; the source declaration remains generic.
+            if require_concrete_sizes {
+                function.type_params.clear();
+            } else {
+                function.type_params.retain(|param| {
+                    param.kind == radix_syntax::GenericParamKind::Magnitudo
+                        && !index_map.contains_key(&param.name)
+                });
+            }
+            // Clearing the substituted binders makes this clone eligible for the concrete-only
+            // unroll and purity gates, while retaining runtime-sized `magnitudo` parameters so
+            // HIR targets preserve size-generic signatures.
             substitute_function(
                 &mut function,
                 &type_map,
@@ -329,7 +389,7 @@ fn specialize_with_requests(
                 interner,
                 &mut ids,
             );
-            if selector == SpecializationSelector::NumericHost {
+            if is_numeric_selector(selector) {
                 function.name =
                     numeric_instance_name(template.function.name, &bindings, types, interner);
             }
@@ -391,7 +451,7 @@ fn specialize_with_requests(
         }
     }
 
-    if selector == SpecializationSelector::NumericHost {
+    if is_numeric_selector(selector) {
         remove_unused_numeric_templates(hir, &templates);
     }
 
@@ -432,6 +492,13 @@ fn collect_templates(
                             .iter()
                             .any(|param| param.constraint.numeric_family().is_some())
                 }
+                SpecializationSelector::NumericAll => {
+                    lanes.lane_for(item.def_id) != Some(RadixLane::Air)
+                        && function
+                            .type_params
+                            .iter()
+                            .any(|param| param.constraint.numeric_family().is_some())
+                }
             };
             matches.then(|| {
                 (
@@ -458,11 +525,14 @@ fn numeric_instance_name(
     let base = interner.resolve(template_name).to_owned();
     let suffixes = bindings
         .iter()
-        .map(|binding| match binding.witness {
-            GenericWitness::Typus(ty) => radix_types::effective_width(types, ty)
-                .map_or_else(|| format!("t{}", ty.0), |w| w.faber_marker().to_owned()),
-            GenericWitness::Magnitudo(index) => concrete_size_value(index, types)
-                .map_or_else(|| format!("i{}", index.0), |v| v.to_string()),
+        .filter_map(|binding| match binding.witness {
+            GenericWitness::Typus(ty) => Some(
+                radix_types::effective_width(types, ty)
+                    .map_or_else(|| format!("t{}", ty.0), |w| w.faber_marker().to_owned()),
+            ),
+            GenericWitness::Magnitudo(index) => {
+                concrete_size_value(index, types).map(|v| v.to_string())
+            }
         })
         .collect::<Vec<_>>()
         .join("__");
@@ -589,6 +659,7 @@ fn binding_vector(
     template: &GenericAirTemplate,
     types: &TypeTable,
     interner: &Interner,
+    require_concrete_sizes: bool,
 ) -> Option<Vec<ResolvedGenericBinding>> {
     let params = &template.function.type_params;
     if let Some(bindings) = &site.inherited
@@ -598,7 +669,7 @@ fn binding_vector(
             .zip(params)
             .all(|(binding, param)| binding.name == param.name)
         && bindings_have_declared_sorts(bindings, params)
-        && bindings_are_concrete(params, bindings, types)
+        && bindings_are_concrete(params, bindings, types, require_concrete_sizes)
     {
         return Some(bindings.clone());
     }
@@ -630,7 +701,7 @@ fn binding_vector(
     });
     if let Some(row) = candidates.into_iter().find(|row| {
         bindings_have_declared_sorts(&row.bindings, params)
-            && bindings_are_concrete(params, &row.bindings, types)
+            && bindings_are_concrete(params, &row.bindings, types, require_concrete_sizes)
     }) {
         return Some(row.bindings);
     }
@@ -788,16 +859,48 @@ fn bindings_are_concrete(
     params: &[HirTypeParam],
     bindings: &[ResolvedGenericBinding],
     types: &TypeTable,
+    require_concrete_sizes: bool,
 ) -> bool {
     bindings_have_declared_sorts(bindings, params)
         && bindings.iter().all(|binding| match binding.witness {
-            GenericWitness::Typus(ty) => {
-                !contains_unresolved_type(ty, types, &mut FxHashSet::default())
-            }
+            GenericWitness::Typus(ty) => !contains_unresolved_type(
+                ty,
+                types,
+                &mut FxHashSet::default(),
+                require_concrete_sizes,
+            ),
             GenericWitness::Magnitudo(index) => {
-                concrete_index(index, types, &mut FxHashSet::default())
+                !require_concrete_sizes || concrete_index(index, types, &mut FxHashSet::default())
             }
         })
+}
+
+fn index_is_specializable(
+    index: IndexId,
+    types: &TypeTable,
+    seen: &mut FxHashSet<IndexId>,
+    require_concrete_sizes: bool,
+) -> bool {
+    if require_concrete_sizes {
+        return concrete_index(index, types, seen);
+    }
+    if !seen.insert(index) {
+        return false;
+    }
+    let ok = match types.get_index(index) {
+        IndexExpr::Literal(_) | IndexExpr::Runtime(_) => true,
+        IndexExpr::Tuple(dims) => dims
+            .iter()
+            .all(|dim| index_is_specializable(*dim, types, seen, false)),
+        IndexExpr::Affine { base, .. } => index_is_specializable(*base, types, seen, false),
+        IndexExpr::Divide { numerator, .. } => {
+            index_is_specializable(*numerator, types, seen, false)
+        }
+        IndexExpr::LengthRange { .. } => true,
+        IndexExpr::Param(_) | IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
+    };
+    seen.remove(&index);
+    ok
 }
 
 /// Recognize literal/evaluable dimensions and tuples thereof, refusing symbolic/runtime indices.
@@ -831,6 +934,7 @@ fn contains_unresolved_type(
     type_id: TypeId,
     types: &TypeTable,
     seen: &mut FxHashSet<TypeId>,
+    require_concrete_sizes: bool,
 ) -> bool {
     if !seen.insert(type_id) {
         return false;
@@ -860,60 +964,81 @@ fn contains_unresolved_type(
         | Type::Cursor(inner)
         | Type::Atomic(inner)
         | Type::Intervallum(inner, _)
-        | Type::Option(inner) => contains_unresolved_type(*inner, types, seen),
-        Type::RangedArray { element, .. } => contains_unresolved_type(*element, types, seen),
+        | Type::Option(inner) => {
+            contains_unresolved_type(*inner, types, seen, require_concrete_sizes)
+        }
+        Type::RangedArray { element, .. } => {
+            contains_unresolved_type(*element, types, seen, require_concrete_sizes)
+        }
         Type::BoundedArray { element, capacity }
         | Type::BoundedQueue { element, capacity }
         | Type::BoundedStack { element, capacity } => {
-            contains_unresolved_type(*element, types, seen)
-                || !concrete_index(*capacity, types, &mut FxHashSet::default())
+            contains_unresolved_type(*element, types, seen, require_concrete_sizes)
+                || !index_is_specializable(
+                    *capacity,
+                    types,
+                    &mut FxHashSet::default(),
+                    require_concrete_sizes,
+                )
         }
         Type::BoundedTextus { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity } => {
-            !concrete_index(*capacity, types, &mut FxHashSet::default())
-        }
+        | Type::BoundedOcteti { capacity } => !index_is_specializable(
+            *capacity,
+            types,
+            &mut FxHashSet::default(),
+            require_concrete_sizes,
+        ),
         Type::Map(key, value)
         | Type::Ledger(key, value)
         | Type::PromissumFailable(key, value)
         | Type::AsyncCursor(key, value) => {
-            contains_unresolved_type(*key, types, seen)
-                || contains_unresolved_type(*value, types, seen)
+            contains_unresolved_type(*key, types, seen, require_concrete_sizes)
+                || contains_unresolved_type(*value, types, seen, require_concrete_sizes)
         }
         Type::Record(fields) => fields
             .values()
-            .any(|ty| contains_unresolved_type(*ty, types, seen)),
+            .any(|ty| contains_unresolved_type(*ty, types, seen, require_concrete_sizes)),
         Type::Tensor(element, shape)
         | Type::Vector(element, shape)
         | Type::Matrix(element, shape)
         | Type::Sparsa(element, shape) => {
-            contains_unresolved_type(*element, types, seen)
-                || !concrete_index(*shape, types, &mut FxHashSet::default())
+            contains_unresolved_type(*element, types, seen, require_concrete_sizes)
+                || !index_is_specializable(
+                    *shape,
+                    types,
+                    &mut FxHashSet::default(),
+                    require_concrete_sizes,
+                )
         }
         Type::Ref(_, inner) | Type::Alias(_, inner) => {
-            contains_unresolved_type(*inner, types, seen)
+            contains_unresolved_type(*inner, types, seen, require_concrete_sizes)
         }
         Type::Func(sig) => {
-            sig.params
-                .iter()
-                .any(|param| contains_unresolved_type(param.ty, types, seen))
-                || contains_unresolved_type(sig.ret, types, seen)
-                || sig
-                    .err
-                    .is_some_and(|ty| contains_unresolved_type(ty, types, seen))
+            sig.params.iter().any(|param| {
+                contains_unresolved_type(param.ty, types, seen, require_concrete_sizes)
+            }) || contains_unresolved_type(sig.ret, types, seen, require_concrete_sizes)
+                || sig.err.is_some_and(|ty| {
+                    contains_unresolved_type(ty, types, seen, require_concrete_sizes)
+                })
         }
         Type::Applied(base, args) => {
-            contains_unresolved_type(*base, types, seen)
+            contains_unresolved_type(*base, types, seen, require_concrete_sizes)
                 || args.iter().any(|arg| match arg {
-                    radix_types::AppliedArg::Type(ty) => contains_unresolved_type(*ty, types, seen),
-                    radix_types::AppliedArg::Size(index) => {
-                        !concrete_index(*index, types, &mut FxHashSet::default())
+                    radix_types::AppliedArg::Type(ty) => {
+                        contains_unresolved_type(*ty, types, seen, require_concrete_sizes)
                     }
+                    radix_types::AppliedArg::Size(index) => !index_is_specializable(
+                        *index,
+                        types,
+                        &mut FxHashSet::default(),
+                        require_concrete_sizes,
+                    ),
                 })
         }
         Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => members
             .iter()
-            .any(|ty| contains_unresolved_type(*ty, types, seen)),
+            .any(|ty| contains_unresolved_type(*ty, types, seen, require_concrete_sizes)),
     }
 }
 
@@ -921,6 +1046,8 @@ fn contains_unresolved_type(
 /// Duplicate names overwrite earlier entries, so well-formed parameter binding names are required.
 fn binding_maps(
     bindings: &[ResolvedGenericBinding],
+    types: &TypeTable,
+    require_concrete_sizes: bool,
 ) -> (FxHashMap<Symbol, TypeId>, FxHashMap<Symbol, IndexId>) {
     let mut type_map = FxHashMap::default();
     let mut index_map = FxHashMap::default();
@@ -930,7 +1057,10 @@ fn binding_maps(
                 type_map.insert(binding.name, ty);
             }
             GenericWitness::Magnitudo(index) => {
-                index_map.insert(binding.name, index);
+                if require_concrete_sizes || concrete_index(index, types, &mut FxHashSet::default())
+                {
+                    index_map.insert(binding.name, index);
+                }
             }
         }
     }

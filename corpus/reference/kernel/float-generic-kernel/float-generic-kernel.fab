@@ -1,0 +1,43 @@
++++ toml
+term = "float-generic kernel"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "kernel_decl", "param_list", "parameter", "generic_params", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt", "incipit_stmt", "array_literal", "literal"]
+category = "kernel"
+summary = "A float-generic kernel axpy<float F, size N> specializes to f32, passes CPU execution within tolerance, and emits Metal."
+related = ["nucleum", "tensor", "float", "size"]
+locale = "en"
+
++++ faber
+@ public
+kernel axpy<float F, size N>(
+    F alpha,
+    tensor<F, [N]> x,
+    tensor<F, [N]> y,
+    mut tensor<F, [N]> out
+) → void {
+    for from x at [i] thread lane let xi {
+        out[[i]] ← alpha * xi + y[[i]]
+    }
+}
+
+main {
+    let size N ← 4
+    let list<f32> xf ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> yf ← [10.0, 20.0, 30.0, 40.0]
+    let tensor<f32, [size N]> x ← xf ↦ tensor<f32, [size N]>
+    let tensor<f32, [size N]> y ← yf ↦ tensor<f32, [size N]>
+    mut tensor<f32, [size N]> out ← yf ↦ tensor<f32, [size N]>
+    let f32 alpha ← 2.0
+    axpy(alpha, x, y, mut out)
+    let f32 got ← out.sum()
+    let f32 expected ← 120.0
+
+    if (got - expected).abs() ≺ 0.001 {
+        print "ok"
+    } else {
+        print "fail"
+    }
+}
+
++++ text stdout
+ok
