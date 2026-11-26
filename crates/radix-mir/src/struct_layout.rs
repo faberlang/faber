@@ -592,8 +592,11 @@ pub(crate) fn pack_table_with_packed_vec3(
                 }
             }
             // A record has no table-only packed-vec3 spec; the row packer is
-            // test-only and admits only scalars and vectors.
-            MirDeviceViewElement::Record(_) => return Err(StructLayoutRefusal::UnsupportedField),
+            // test-only and admits only scalars and vectors. A packed integer
+            // element is a tensor fact and never a struct field.
+            MirDeviceViewElement::Record(_) | MirDeviceViewElement::PackedInt { .. } => {
+                return Err(StructLayoutRefusal::UnsupportedField);
+            }
         };
         specs.push(spec);
     }

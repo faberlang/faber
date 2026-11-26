@@ -679,6 +679,12 @@ impl Validator<'_, '_> {
                         }
                         None
                     }
+                    // WHY: indexing a bit-packed `tensor<uK|iK>` yields the
+                    // element's standalone scalar, whose layout is its next
+                    // native register carrier (#2561 Phase 2 wave 1).
+                    MirDeviceViewElement::PackedInt { bits, signed } => Some(
+                        MirLayoutKind::Scalar(crate::non_native_int_carrier(bits, signed)),
+                    ),
                 };
                 // `bytes<N>[lo‥hi]` is an `bytes` window: the static byte
                 // buffer projects to the opaque unbounded carrier, not to its
@@ -783,6 +789,12 @@ impl Validator<'_, '_> {
                         Some(MirLayoutKind::DeviceVector(vector))
                     }
                     MirDeviceViewElement::Record(_) => None,
+                    // Struct fields never carry a packed element (the struct
+                    // resolver admits only scalar/vector/record fields); kept
+                    // exhaustive so a future admission is a decision here.
+                    MirDeviceViewElement::PackedInt { bits, signed } => Some(
+                        MirLayoutKind::Scalar(crate::non_native_int_carrier(bits, signed)),
+                    ),
                 };
                 if expected.is_some_and(|expected| result_layout.kind != expected) {
                     self.error(span, "genus field projection element layout mismatch");

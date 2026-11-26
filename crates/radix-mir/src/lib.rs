@@ -118,6 +118,8 @@ mod inf_test;
 #[cfg(test)]
 mod lane_op_test;
 #[cfg(test)]
+mod layout_packed_test;
+#[cfg(test)]
 mod layout_test;
 #[cfg(test)]
 mod packed_negative_matrix_test;
@@ -267,7 +269,8 @@ pub use layout::{
     MirDeviceMatrixLayout, MirDeviceVectorLayout, MirDeviceViewElement, MirDeviceViewLayout,
     MirLayout, MirLayoutError, MirLayoutKind, MirLayoutTable, MirPackedBitOrder,
     MirPackedNumericFormat, MirPackedNumericLayout, MirScalarLayout, MirTensorLocusLayout,
-    MirTensorStorageLayout, MirTensorStrideLayout, MirTensorViewLayout,
+    MirTensorStorageLayout, MirTensorStrideLayout, MirTensorViewLayout, non_native_int_carrier,
+    non_native_int_width,
 };
 // Naming ledger shared by the text emitters.
 pub use names::{

@@ -200,15 +200,30 @@ pub enum MirDeviceViewElement {
     /// cannot see struct fields, so the variant carries the element type id and
     /// consumers resolve it with the validation context.
     Record(TypeId),
+    /// A non-native fixed-width integer element (`tensor<uK|iK, …>`,
+    /// `u1`–`u63`/`i2`–`i63` excluding `{8, 16, 32}`): sub-word bit-packed
+    /// storage, contiguous LSB-first 32-bit words row-padded to whole words
+    /// (`radix_types::packed_tensor_word_count`). The scalar carrier such an
+    /// element widens to is [`non_native_int_carrier`]; the exact K-bit store
+    /// policy is enforced at lowering/runtime, not by this fact. Appended at
+    /// the end so the serde index of every earlier variant is unchanged
+    /// (#2561 Phase 2 wave 1).
+    PackedInt {
+        /// Exact element bit width (1..=63).
+        bits: u8,
+        /// Two's-complement signed elements (`iK`) when `true`.
+        signed: bool,
+    },
 }
 
 impl MirDeviceViewElement {
-    /// The scalar element, or `None` for a vector or record element.
+    /// The scalar element, or `None` for a vector, record, or packed-integer
+    /// element (a packed element is not one scalar cell per element).
     #[must_use]
     pub fn scalar(self) -> Option<MirScalarLayout> {
         match self {
             Self::Scalar(scalar) => Some(scalar),
-            Self::Vector(_) | Self::Record(_) => None,
+            Self::Vector(_) | Self::Record(_) | Self::PackedInt { .. } => None,
         }
     }
 }
@@ -1161,6 +1176,11 @@ fn vector_layout_kind(
     memo: &mut FxHashMap<TypeId, LayoutResolution>,
     visiting: &mut FxHashSet<TypeId>,
 ) -> LayoutResolution {
+    // A non-native integer lane has no SIMD carrier (#2561 Phase 2): refuse by
+    // name rather than admitting the register carrier as a lane layout.
+    if let Some((bits, signed)) = non_native_int_element_width(types, element_ty) {
+        return non_native_int_family_refusal("vector", bits, signed);
+    }
     layout_kind_for_type(types, element_ty, memo, visiting).then(|element_layout| {
         let MirLayoutKind::Scalar(scalar_element) = element_layout else {
             return LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle);
@@ -1185,6 +1205,11 @@ fn matrix_layout_kind(
     memo: &mut FxHashMap<TypeId, LayoutResolution>,
     visiting: &mut FxHashSet<TypeId>,
 ) -> LayoutResolution {
+    // A non-native integer cell has no SIMD matrix carrier, exactly like a
+    // vector lane (#2561 Phase 2): refuse by name.
+    if let Some((bits, signed)) = non_native_int_element_width(types, element_ty) {
+        return non_native_int_family_refusal("matrix", bits, signed);
+    }
     layout_kind_for_type(types, element_ty, memo, visiting).then(|element_layout| {
         let MirLayoutKind::Scalar(scalar_element) = element_layout else {
             return LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle);
@@ -1239,6 +1264,11 @@ fn sparsa_layout_kind(
     memo: &mut FxHashMap<TypeId, LayoutResolution>,
     visiting: &mut FxHashSet<TypeId>,
 ) -> LayoutResolution {
+    // A non-native integer element has no sparse carrier (#2561 Phase 2):
+    // refuse by name rather than admitting the register carrier per cell.
+    if let Some((bits, signed)) = non_native_int_element_width(types, element) {
+        return non_native_int_family_refusal("sparsa", bits, signed);
+    }
     layout_kind_for_type(types, element, memo, visiting).then(|element| {
         let MirLayoutKind::Scalar(element) = element else {
             return LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle);
@@ -1253,7 +1283,8 @@ fn sparsa_layout_kind(
 }
 
 /// A tensor whose element is admissible for a device view — a scalar, a
-/// packed width-2/3/4 vector with four-byte lanes, or a physically laid-out
+/// non-native fixed-width integer (bit-packed, [`MirDeviceViewElement::PackedInt`]),
+/// a packed width-2/3/4 vector with four-byte lanes, or a physically laid-out
 /// genus struct — and whose shape resolves to a rank becomes a device view row;
 /// every other tensor is a runtime-carried aggregate with no physical fact.
 fn tensor_layout_kind(
@@ -1264,6 +1295,18 @@ fn tensor_layout_kind(
     visiting: &mut FxHashSet<TypeId>,
 ) -> LayoutResolution {
     let element_ty = element;
+    // A non-native integer element packs sub-word: the view element records
+    // the exact K bits, not the standalone scalar's register carrier. The
+    // check is semantic (not on the resolved layout) so the packed fact cannot
+    // be lost behind the carrier mapping.
+    if let Some((bits, signed)) = non_native_int_element_width(types, element_ty) {
+        let Some(rank) = tensor_rank(types, shape) else {
+            return LayoutResolution::Resolved(opaque_aggregate(MirAggregateFamily::TensorRuntime));
+        };
+        let mut view = MirDeviceViewLayout::materialized_row_major(MirScalarLayout::U8, rank);
+        view.element = MirDeviceViewElement::PackedInt { bits, signed };
+        return LayoutResolution::Resolved(MirLayoutKind::DeviceView(view));
+    }
     layout_kind_for_type(types, element, memo, visiting).then(|element| {
         let element = match element {
             MirLayoutKind::Scalar(scalar) => MirDeviceViewElement::Scalar(scalar),
@@ -1308,6 +1351,36 @@ fn tensor_layout_kind(
         view.element = element;
         LayoutResolution::Resolved(MirLayoutKind::DeviceView(view))
     })
+}
+
+/// The admitted non-native integer width of an alias-peeled element type
+/// (`tensor<uK|iK>`'s element); `None` for every other element, so the SIMD
+/// and sparse families can refuse it by name and the tensor family can pack it.
+fn non_native_int_element_width(types: &TypeTable, element_ty: TypeId) -> Option<(u8, bool)> {
+    let mut ty = element_ty;
+    loop {
+        match types.get(ty) {
+            Type::Alias(_, target) => ty = *target,
+            Type::SizedNumeric(Primitive::Numerus, width) => break non_native_int_width(*width),
+            _ => break None,
+        }
+    }
+}
+
+/// A non-native integer element has no SIMD or sparse carrier (#2561 Phase 2:
+/// packed storage is a tensor fact only), so those families fail closed with
+/// the width named — loudly, exactly as the element's own missing fact did
+/// before the scalar carrier mapping landed.
+fn non_native_int_family_refusal(family: &str, bits: u8, signed: bool) -> LayoutResolution {
+    let marker = format!("{}{bits}", if signed { 'i' } else { 'u' });
+    LayoutResolution::MissingFact(
+        format!("{family}<{marker}> has no carrier for a non-native integer width"),
+        vec![
+            ("reason", "non_native_int_family_unsupported".to_owned()),
+            ("family", family.to_owned()),
+            ("width", marker),
+        ],
+    )
 }
 
 /// `octeti<N>` — a statically-bounded byte buffer is a rank-1 `u8` device
@@ -1449,6 +1522,16 @@ fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolutio
         (Primitive::Numerus, NumericWidth::Inf) => MirScalarLayout::Magnus,
         // A `d64` cell is an `i64` mantissa at scale 10^-8.
         (Primitive::Numerus, NumericWidth::D64) => MirScalarLayout::D64,
+        // A standalone non-native fixed-width integer occupies its next native
+        // register (#2561 Phase 2 wave 1): the K-bit store policy is a store
+        // rule, not a layout fact. Only `numerus` admits these widths; an
+        // out-of-range width falls through to the loud arm below.
+        (Primitive::Numerus, NumericWidth::SignedBits(bits)) if (2..=63).contains(&bits) => {
+            non_native_int_carrier(bits, true)
+        }
+        (Primitive::Numerus, NumericWidth::UnsignedBits(bits)) if (1..=63).contains(&bits) => {
+            non_native_int_carrier(bits, false)
+        }
         (prim, width) => {
             let family = match prim {
                 Primitive::Numerus => "numerus",
@@ -1468,6 +1551,38 @@ fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolutio
     LayoutResolution::Resolved(MirLayoutKind::Scalar(scalar))
 }
 
+/// The admitted non-native packed-integer width of `width` as `(bits, signed)`
+/// (`u1`–`u63`, `i2`–`i63` excluding `{8, 16, 32}`); `None` for every other
+/// width, including a malformed out-of-range `SignedBits`/`UnsignedBits` that
+/// the frontend never interns.
+#[must_use]
+pub fn non_native_int_width(width: NumericWidth) -> Option<(u8, bool)> {
+    match width {
+        NumericWidth::SignedBits(bits) if (2..=63).contains(&bits) => Some((bits, true)),
+        NumericWidth::UnsignedBits(bits) if (1..=63).contains(&bits) => Some((bits, false)),
+        _ => None,
+    }
+}
+
+/// The next native register a standalone non-native integer scalar of `bits`
+/// bits occupies (#2561 ruling): `1..=8 → U8/I8`, `9..=16 → U16/I16`,
+/// `17..=32 → U32/I32`, `33..=63 → U64/I64`. Callers pass only admitted
+/// widths (`non_native_int_width`); the exact K-bit store policy is enforced
+/// at lowering/runtime, never here.
+#[must_use]
+pub fn non_native_int_carrier(bits: u8, signed: bool) -> MirScalarLayout {
+    match (signed, bits) {
+        (true, 1..=8) => MirScalarLayout::I8,
+        (true, 9..=16) => MirScalarLayout::I16,
+        (true, 17..=32) => MirScalarLayout::I32,
+        (true, _) => MirScalarLayout::I64,
+        (false, 1..=8) => MirScalarLayout::U8,
+        (false, 9..=16) => MirScalarLayout::U16,
+        (false, 17..=32) => MirScalarLayout::U32,
+        (false, _) => MirScalarLayout::U64,
+    }
+}
+
 /// A `bN` bit word is an unsigned N-bit scalar.
 fn bits_layout(width: BitsWidth) -> LayoutResolution {
     LayoutResolution::Resolved(MirLayoutKind::Scalar(match width {
@@ -1479,7 +1594,9 @@ fn bits_layout(width: BitsWidth) -> LayoutResolution {
 }
 
 /// The layout of a `modulus`/`saturating`/ranged word: the scalar of its
-/// width. A float width has no named word arm and fails loudly (the
+/// width. A non-native width resolves to its next native carrier exactly like
+/// the bare scalar (#2561 Phase 2 wave 1); the exact K-bit store policy is a
+/// store rule. A float width has no named word arm and fails loudly (the
 /// fallthrough law).
 fn int_layout(width: NumericWidth) -> LayoutResolution {
     let scalar = match width {
@@ -1491,6 +1608,12 @@ fn int_layout(width: NumericWidth) -> LayoutResolution {
         NumericWidth::U16 => MirScalarLayout::U16,
         NumericWidth::U32 => MirScalarLayout::U32,
         NumericWidth::U64 => MirScalarLayout::U64,
+        NumericWidth::SignedBits(bits) if (2..=63).contains(&bits) => {
+            non_native_int_carrier(bits, true)
+        }
+        NumericWidth::UnsignedBits(bits) if (1..=63).contains(&bits) => {
+            non_native_int_carrier(bits, false)
+        }
         NumericWidth::F16
         | NumericWidth::BF16
         | NumericWidth::F32

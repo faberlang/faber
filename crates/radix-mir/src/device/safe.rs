@@ -734,6 +734,11 @@ impl<'a> DeviceSafeClassifier<'a> {
                 vector.width,
                 vector.element.spelling()
             ));
+        } else if let MirDeviceViewElement::PackedInt { bits, signed } = view.element {
+            // A bit-packed `tensor<uK|iK>` element has no kernel carrier yet
+            // (#2561: the interpreter/CLIF/Metal/Rust waves own admission).
+            let marker = format!("{}{bits}", if signed { 'i' } else { 'u' });
+            self.record_layout(format!("kernel device view element {marker} is bit-packed"));
         } else if let MirDeviceViewElement::Record(record_ty) = view.element
             && let Err(refusal) =
                 resolve_struct_layout(MirType::semantic(record_ty), self.validation)
