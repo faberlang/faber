@@ -129,7 +129,7 @@ use crate::cli::Command;
 use faber_cli::exit_status;
 use faber_cli::input_shape::{locale_without_package_error, verify_input_is_package_shaped};
 use faber_cli::package;
-use radix::services::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand, VerifyCommand};
+use radix::services::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand};
 
 use check_library::cmd_check_library;
 use convert::cmd_convert;
@@ -510,18 +510,6 @@ fn dispatch(command: Command) {
             cmd_cost(&args);
         }
         Command::Check(args) => cmd_check(args),
-        Command::Verify(args) => {
-            if verify_input_is_package_shaped(&args.input, args.package) {
-                eprintln!(
-                    "error: package verification is not supported yet; use `faber verify <single-file.fab>`"
-                );
-                exit_status::exit_usage();
-            }
-            cmd_verify_file(&VerifyCommand {
-                input: args.input,
-                package: args.package,
-            });
-        }
         Command::VerifyLibrary(args) => cmd_verify_library(args),
         Command::Init(args) => cmd_init(args),
         Command::Explain(args) => cmd_explain(args),
@@ -1299,35 +1287,6 @@ fn cmd_check_file(command: &CheckCommand, air: bool, json: bool) {
     if success {
         eprintln!("ok: {name}");
     } else {
-        exit_status::exit_data_error();
-    }
-}
-
-/// Verify a single source through the service's aspect checks, not by running its entry.
-/// Prints expanded diagnostics to stderr and optional HIR aspect coverage to stdout, including on
-/// failure; an unsuccessful service result exits with `DATA_ERROR`.
-fn cmd_verify_file(command: &VerifyCommand) {
-    let (name, source) = read_source(&command.input);
-    configure_embedded_library_fallback_if_needed(true);
-    let result = radix::services::verify_source_with_config(
-        &name,
-        &source,
-        Some(radix::aspect::LeanAspectCheckerConfig::default()),
-        &single_file_locale_config(&command.input),
-    );
-    if !result.diagnostics.is_empty() {
-        eprint!(
-            "{}",
-            radix::module::diagnostics::render_expanded_diagnostics(&result.diagnostics)
-        );
-    }
-    if let Some(coverage) = &result.coverage {
-        print!(
-            "{}",
-            radix::module::aspect::render_hir_aspect_coverage(coverage)
-        );
-    }
-    if !result.success {
         exit_status::exit_data_error();
     }
 }

@@ -341,31 +341,3 @@ main {
         "the command needing Norma must find the embedded library"
     );
 }
-
-/// `faber verify` resolves its input's `[paths] library_home`. This case is
-/// the process-level guard on the dispatch wiring: unlike `format`, the
-/// verify handler never re-resolves the home itself, so removing the
-/// `configure_library_home` call from dispatch makes this test fail with
-/// PKG001 while the predicate tests stay green.
-#[test]
-fn verify_resolves_its_inputs_manifest_library_home() {
-    let work = TempDir::new("faber-libhome-verify", "wiring");
-    let source = package_with_provider_module(&work.join("pkg"), "vendor", "alpha", "one");
-
-    // Run from a directory with no governing manifest so only the input path
-    // can select the home; verify reports aspect coverage and exits with the
-    // data-error status either way, so the diagnostic identity is the signal.
-    let output = faber()
-        .arg("verify")
-        .arg(&source)
-        .current_dir(&*work)
-        .output()
-        .expect("run faber verify");
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        // ALLOW_DIAGNOSTIC_RENDER_TEXT: asserts the PKG001 code is absent, not message text.
-        !stderr.contains("PKG001"),
-        "verify ignored its input's [paths] library_home: {stderr}"
-    );
-}

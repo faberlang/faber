@@ -254,25 +254,6 @@ expected = true
 note = "batch 2: .expected pinned; stale 'not pinned' comment corrected"
 
 [[cells]]
-id = "itera.ab.air-admit"
-family = "itera"
-cell = "ab × AIR literal-range admit"
-status = "direct"
-exemplum = "reference/annotation/air-aspect-admit/air-aspect-admit.fab"
-expected = false
-note = "lane-registered (aspect AIR rows)"
-
-[[cells]]
-id = "itera.ab.air-decline"
-family = "itera"
-cell = "ab × AIR runtime-range decline"
-status = "direct"
-exemplum = "reference/annotation/air-aspect-decline/air-aspect-decline.fab"
-expected = false
-decline = true
-note = "lane-registered reject row"
-
-[[cells]]
 id = "itera.reject.apud-arity"
 family = "itera"
 cell = "REJECT: apud arity ≠ rank"

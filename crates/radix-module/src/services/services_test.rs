@@ -9,7 +9,7 @@ use crate::program::{compile_cli_path, compile_cli_source, compile_cli_source_wi
 use crate::services::{
     TargetCommandSurface, check_diagnostics_for_source, check_diagnostics_for_source_with_locale_pack,
     discoverable_targets, target_capabilities, target_capabilities_for_surface, target_extension, target_leaves,
-    target_name, verify_source,
+    target_name,
 };
 
 fn temp_fab(label: &str, content: &str) -> (tempfile::TempDir, String) {
@@ -64,11 +64,6 @@ fn analyze_shader_contract_source_fixture() -> crate::driver::AnalyzedModule {
     )
     .expect("shader-contract facts analyze")
 }
-
-const OMNIA_EXEMPLUM: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../corpus/reference/keyword/omnia/omnia.fab"
-));
 
 fn assert_json_object_keys(value: &serde_json::Value, expected: &[&str]) {
     let object = value.as_object().expect("json object");
@@ -480,17 +475,6 @@ fn cmd_targets_reports_fhir() {
         "unexpected fhir note: {}",
         caps.note
     );
-}
-
-#[test]
-fn hir_aspect_verify_reports_checker_unavailable_without_success() {
-    let result = verify_source("omnia.fab", OMNIA_EXEMPLUM, None);
-
-    assert!(!result.success);
-    let coverage = result.coverage.expect("coverage report");
-    let rendered = coverage.render_text();
-    assert!(rendered.contains("abstracted"));
-    assert!(rendered.contains("checker unavailable: no Lean checker was configured"));
 }
 
 #[test]
@@ -2170,26 +2154,4 @@ fn source_declares_locale_is_independent_of_pack_loadability() {
         "a.fab",
         "+++\nother = \"la\"\n+++\nmain { }\n"
     ));
-}
-
-#[test]
-fn verify_resolves_frontmatter_locale_through_config_loader() {
-    let source = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio salve() { }\n";
-    let result = crate::services::verify_source_with_config("la.fab", source, None, &loader_only_config());
-    // A clean Latin read under the declared locale produces no diagnostics at
-    // all — not merely none of the lost-locale codes — and the aspect
-    // machinery still ran (the coverage report is present).
-    assert!(
-        result.diagnostics.is_empty(),
-        "verify must read the Latin source cleanly under its declared locale: {:?}",
-        result
-            .diagnostics
-            .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert!(
-        result.coverage.is_some(),
-        "verify must still produce its aspect coverage report"
-    );
 }

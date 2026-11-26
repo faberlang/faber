@@ -35,7 +35,6 @@ mod range_word_codemod;
 #[cfg(feature = "mir-core")]
 mod reflection;
 mod targets;
-mod verify;
 
 /// Semantic check policy and locale-advisory normalization from `check`.
 pub use check::{
@@ -44,7 +43,7 @@ pub use check::{
     source_declares_locale,
 };
 /// Parser-independent command intent carriers owned by `commands`.
-pub use commands::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand, VerifyCommand};
+pub use commands::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand};
 /// Pure artifact path naming and text extraction from `emit`.
 pub use emit::{build_output_path, output_code};
 /// Byte-preserving migration of legacy fac modifiers from `fac_batch_codemod`.
@@ -71,8 +70,6 @@ pub use targets::{
     TargetCapabilities, TargetCommandSurface, discoverable_targets, target_capabilities,
     target_capabilities_for_surface, target_extension, target_leaves, target_leaves_label, target_name,
 };
-/// Source aspect-verification results and checker integration owned by `verify`.
-pub use verify::{VerifySourceResult, verify_source, verify_source_with_config};
 
 #[cfg(test)]
 #[path = "check_backend_test.rs"]

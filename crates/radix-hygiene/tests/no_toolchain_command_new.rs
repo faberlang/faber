@@ -23,8 +23,6 @@
 //! Documented out of scope (non-emit spawn surfaces, deliberately unpinned):
 //!   - `radix-module/src/llvm_host.rs` — toolchain discovery helper
 //!     (llvm-config/llvm-as/clang), invoked from the faber GPU code compilers.
-//!   - `radix-module/src/aspect/lean_checker.rs` — lake/lean aspect
-//!     verifier runner.
 //!   - `crates/corpus-matrix` — corpus e2e harness (not an emit crate).
 //!
 //! `allowlisted_and_out_of_scope_surfaces_still_spawn` below asserts each
@@ -113,7 +111,6 @@ fn allowlisted_and_out_of_scope_surfaces_still_spawn() {
     for rel in [
         "crates/faber-leaf/src/process.rs",
         "crates/radix-module/src/llvm_host.rs",
-        "crates/radix-module/src/aspect/lean_checker.rs",
     ] {
         let path = workspace.join(rel);
         // The public export ships a subset of files and no private crates.

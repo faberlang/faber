@@ -124,22 +124,6 @@ pub struct EmitCommand {
     pub module_name: Option<String>,
 }
 
-/// Request source verification and aspect coverage reporting.
-///
-/// This is not a request to execute a program or invoke a target compiler;
-/// package handling is the dispatcher's responsibility. Verification services
-/// may use an external aspect checker; constructing this request launches nothing.
-#[derive(Debug)]
-pub struct VerifyCommand {
-    /// Input arguments; single-source routes use the first path, `-`, or an
-    /// empty vector for stdin. Single-source adapters ignore later entries.
-    pub input: Vec<String>,
-
-    /// Explicit request for package routing. False still permits automatic
-    /// path-based package discovery; true does not make stdin a valid package.
-    pub package: bool,
-}
-
 /// Request a product build from a file or package path.
 ///
 /// Product dispatch owns source loading, package/manifest policy, generated

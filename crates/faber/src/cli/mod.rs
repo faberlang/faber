@@ -260,9 +260,6 @@ pub enum Command {
     #[command(long_about = COST_LONG_ABOUT)]
     Cost(CostArgs),
 
-    /// Run aspect verification on a single file
-    Verify(VerifyArgs),
-
     /// Verify a library package's target binding manifest
     #[command(long_about = VERIFY_LIBRARY_LONG_ABOUT)]
     VerifyLibrary(VerifyLibraryArgs),
@@ -381,7 +378,6 @@ impl Command {
             Self::Test(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Format(args) => (None, args.paths.first().cloned()),
             Self::Convert(args) => (None, args.paths.first().cloned()),
-            Self::Verify(args) => (None, args.input.first().map(PathBuf::from)),
             Self::CheckLibrary(args) => (args.library.library_home.clone(), None),
             Self::Doctor(args) => (args.library.library_home.clone(), None),
             _ => (None, None),
@@ -408,11 +404,7 @@ impl Command {
                     || args.input.is_empty()
                     || args.input.first().is_some_and(|input| input == "-")
             }
-            Self::Emit(_)
-            | Self::Format(_)
-            | Self::Convert(_)
-            | Self::Test(_)
-            | Self::Verify(_) => true,
+            Self::Emit(_) | Self::Format(_) | Self::Convert(_) | Self::Test(_) => true,
             Self::Build(args) => build_installs_embedded_library_fallback(args),
             _ => false,
         }
@@ -940,21 +932,6 @@ pub struct InputArgs {
     pub load: Option<PathBuf>,
 
     /// Input file path, or '-' / omitted for stdin
-    pub input: Vec<String>,
-}
-
-/// Parsed aspect-verification request for one source.
-///
-/// Package-shaped input or a forced package is rejected by dispatch; this is not package-wide
-/// verification. The single-source handler reports coverage and diagnostics without running code.
-#[derive(clap::Args, Debug)]
-pub struct VerifyArgs {
-    /// Compatibility package-verification request; dispatch currently refuses `true` rather than
-    /// verifying only one file and presenting it as package-wide coverage.
-    #[arg(long)]
-    pub package: bool,
-
-    /// Input file, or '-' / omitted for stdin
     pub input: Vec<String>,
 }
 

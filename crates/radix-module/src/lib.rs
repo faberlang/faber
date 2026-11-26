@@ -45,8 +45,6 @@ pub mod air;
 pub use radix_kir as kir;
 /// Single-quoted ASCII literal payload decoding, owned by `radix-lexer`.
 pub use radix_lexer::ascii_literal;
-/// HIR obligation recognition, coverage, and external-checker verification.
-pub mod aspect;
 #[cfg(any(test, feature = "test-support"))]
 /// Opt-in test helpers that can write temporary projects and launch target tools.
 pub mod backend_smoke;

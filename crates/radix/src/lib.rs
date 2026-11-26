@@ -75,7 +75,7 @@ pub mod module {
     /// diagnostic, and CLI-descriptor contracts. Follow each namespace to its owning API;
     /// importing these models does not run their phases or validate caller-constructed data.
     pub use radix_module::{
-        abi, aspect, builtins, cli_descriptor, codegen, diagnostics, driver, file_interface, hir,
+        abi, builtins, cli_descriptor, codegen, diagnostics, driver, file_interface, hir,
         intrinsics, kernel, lexer, live_tuus_cursor, locale, parser, runtime_contract, semantic,
         syntax,
     };
@@ -209,17 +209,16 @@ pub mod services {
     pub use radix_module::services::{
         BuildCommand, CheckCommand, CheckDiagnosticsResult, DiagnosticMode, EmitCommand,
         FacBatchCodemod, FieldModifierCodemod, RangeWordCodemod, SourceInspection,
-        TargetCapabilities, TargetCommandSurface, VerifyCommand, VerifySourceResult,
-        build_output_path, check_diagnostics_for_source, check_diagnostics_for_source_with_config,
-        check_diagnostics_for_source_with_locale_pack, cli_ir_inspection_for_source,
-        cli_ir_inspection_for_source_with_config, discoverable_targets, hir_inspection_for_source,
-        hir_inspection_for_source_with_config, hir_inspection_json, insert_field_modifiers,
-        lex_inspection_for_source, lex_inspection_for_source_with_config,
-        normalize_locale002_notes, output_code, parse_inspection_for_source,
-        parse_inspection_for_source_with_config, rewrite_fac_batch_modifiers,
-        rewrite_zero_start_range_heads, source_declares_locale, target_capabilities,
-        target_capabilities_for_surface, target_extension, target_leaves, target_leaves_label,
-        target_name, verify_source, verify_source_with_config,
+        TargetCapabilities, TargetCommandSurface, build_output_path, check_diagnostics_for_source,
+        check_diagnostics_for_source_with_config, check_diagnostics_for_source_with_locale_pack,
+        cli_ir_inspection_for_source, cli_ir_inspection_for_source_with_config,
+        discoverable_targets, hir_inspection_for_source, hir_inspection_for_source_with_config,
+        hir_inspection_json, insert_field_modifiers, lex_inspection_for_source,
+        lex_inspection_for_source_with_config, normalize_locale002_notes, output_code,
+        parse_inspection_for_source, parse_inspection_for_source_with_config,
+        rewrite_fac_batch_modifiers, rewrite_zero_start_range_heads, source_declares_locale,
+        target_capabilities, target_capabilities_for_surface, target_extension, target_leaves,
+        target_leaves_label, target_name,
     };
     /// Analyzed-source MIR inspection and output reflection serialization from
     /// [`radix_module::services`], available with `mir-core`. MIR inspection returns text or
@@ -233,8 +232,6 @@ pub mod services {
 
 /// Compiler-owned ABI tables, fingerprints, and renderers from [`radix_module::abi`].
 pub use radix_module::abi;
-/// Checked-HIR aspect reports and checker integration from [`radix_module::aspect`].
-pub use radix_module::aspect;
 /// Analyzed-HIR dispatch, emitter contracts, and feature-selected leaves from
 /// [`radix_module::codegen`]; this is the same namespace as [`module::codegen`].
 pub use radix_module::codegen;

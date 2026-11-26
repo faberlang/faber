@@ -86,36 +86,3 @@ fn hir_and_cli_ir_lanes_read_declared_locale_without_workspace_root() {
     let cli = radix::services::cli_ir_inspection_for_source_with_config(&name, cli_source, &config);
     assert!(cli.success, "errors: {:?}", cli.errors);
 }
-
-#[test]
-fn verify_lane_reads_declared_locale_without_workspace_root() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let file = dir.path().join("main.fab");
-    std::fs::write(&file, LA_SOURCE).expect("write source");
-    let input = vec![file.display().to_string()];
-
-    let result = radix::services::verify_source_with_config(
-        &file.display().to_string(),
-        LA_SOURCE,
-        None,
-        &installed_locale_config(&input),
-    );
-    // A clean Latin read under the declared locale produces no diagnostics at
-    // all — not merely none of the lost-locale codes — and the aspect
-    // machinery still ran (its coverage report is present; without a Lean
-    // checker configured the entries report `ToolchainMissing`, which the
-    // lane's success gate accounts for separately).
-    assert!(
-        result.diagnostics.is_empty(),
-        "verify must read the Latin source cleanly under its declared locale: {:?}",
-        result
-            .diagnostics
-            .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert!(
-        result.coverage.is_some(),
-        "verify must still produce its aspect coverage report"
-    );
-}

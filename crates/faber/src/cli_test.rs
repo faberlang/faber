@@ -1109,16 +1109,6 @@ fn cli_parses_explain_diagnostics_locale_with_term() {
 }
 
 #[test]
-fn cli_parses_verify_subcommand() {
-    let cli = Cli::try_parse_from(["faber", "verify", "main.fab"]).expect("parse verify");
-    let Some(crate::cli::Command::Verify(args)) = cli.command else {
-        panic!("expected verify subcommand");
-    };
-    assert!(!args.package);
-    assert_eq!(args.input, vec!["main.fab"]);
-}
-
-#[test]
 fn cli_parses_verify_library_subcommand() {
     let cli = Cli::try_parse_from(["faber", "verify-library", "--target", "rust", "sqlite"])
         .expect("parse verify-library");
@@ -1362,16 +1352,13 @@ fn emit_installs_the_embedded_library_fallback_for_every_target() {
 
 #[test]
 fn test_and_verify_install_the_embedded_library_fallback() {
-    // The single-file `test` and `verify` lanes lower the input through the
+    // The single-file `test` lane lowers the input through the
     // standalone module resolver; on a released or relocated binary with no
     // in-tree `lib/` they refused `norma:*` imports with PKG001
     // `unknown_library_module` while `run`, `check`, `doc` and `cost` passed.
     // Dispatch must install the embedded Norma home for them exactly as it
     // already does for Emit and Format.
-    for argv in [
-        vec!["faber", "test", "main.fab"],
-        vec!["faber", "verify", "main.fab"],
-    ] {
+    for argv in [vec!["faber", "test", "main.fab"]] {
         let cli = Cli::try_parse_from(argv.clone()).unwrap_or_else(|err| {
             panic!("parse {}: {err}", argv.join(" "));
         });
@@ -1501,27 +1488,6 @@ fn convert_installs_embedded_library_fallback_and_probes_input() {
             .expect("convert stdin subcommand")
             .installs_embedded_library_fallback(),
         "stdin conversion also resolves Norma imports"
-    );
-}
-
-#[test]
-fn verify_probes_its_input_for_the_manifest_library_home() {
-    // `verify` is a gated single-file command; its input path must reach the
-    // manifest walk, or a package's `[paths] library_home` is ignored for it.
-    let cli = Cli::try_parse_from(["faber", "verify", "src/main.fab"]).expect("parse verify");
-    let (flag, probe) = cli
-        .command
-        .expect("verify subcommand")
-        .library_home_inputs();
-    assert_eq!(
-        flag.as_deref(),
-        None,
-        "verify carries no --library-home flag"
-    );
-    assert_eq!(
-        probe.as_deref(),
-        Some(std::path::Path::new("src/main.fab")),
-        "verify must probe its input for the manifest walk"
     );
 }
 
