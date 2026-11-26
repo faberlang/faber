@@ -516,12 +516,13 @@ pub struct PassConfig {
     pub deny_kernel_tiers: bool,
     /// Erase the loop-proven `0 ‥ E` range of `apud` coordinate binders to the
     /// plain integer carrier while typechecking. The driver sets this for the
-    /// TypeScript target (issue 2607): that target has no ranged-store lowering,
-    /// so a ranged cell in the arena is refused by name before its emitter runs,
-    /// and the binder's proven range has no store to apply. Loop-provenance
-    /// facts are keyed by the binder definition and survive the erasure. False
-    /// keeps the ranged binder types; a target without a ranged store that has
-    /// not verified the erased shapes keeps the by-name refusal.
+    /// TypeScript (issue 2607) and Go (issue 2658) targets: those targets have
+    /// no ranged-store lowering, so a ranged cell in the arena is refused by
+    /// name before its emitter runs, and the binder's proven range has no
+    /// store to apply. Loop-provenance facts are keyed by the binder
+    /// definition and survive the erasure. False keeps the ranged binder
+    /// types; a target without a ranged store that has not verified the erased
+    /// shapes keeps the by-name refusal.
     pub erase_coordinate_ranges: bool,
 
     /// Sibling import specifier of a test-section unit's implicit self-import.

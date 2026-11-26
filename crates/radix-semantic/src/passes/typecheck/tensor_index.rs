@@ -2241,14 +2241,14 @@ fn is_definite_extent(extent: &IndexExpr) -> bool {
 /// for symbolic extents). Non-tensor/matrix iterables, rank mismatches, unspecified/inferred
 /// axes, and zero-length axes retain `fallback` (`int`).
 ///
-/// On TypeScript the range is erased and the binder keeps `fallback`: that target has no
-/// ranged-store lowering, so a `RangedInt` cell in the arena is refused by name before the
-/// emitter runs (issue 2607). The binder's range is loop-proven `0 ‥ E`, so the erasure
-/// preserves behavior; the loop-provenance facts (`dimension_binders`, `seed_coordinates`
-/// intervals keyed by the binder definition) still prove every index the range did. Other
-/// targets without a ranged store keep the by-name refusal until each is verified against
-/// its own suite. The driver selects the erasing target through
-/// `PassConfig::erase_coordinate_ranges`; this pass never names it.
+/// On TypeScript (issue 2607) and Go (issue 2658) the range is erased and the binder keeps
+/// `fallback`: those targets have no ranged-store lowering, so a `RangedInt` cell in the arena
+/// is refused by name before the emitter runs. The binder's range is loop-proven `0 ‥ E`, so
+/// the erasure preserves behavior; the loop-provenance facts (`dimension_binders`,
+/// `seed_coordinates` intervals keyed by the binder definition) still prove every index the
+/// range did. Other targets without a ranged store keep the by-name refusal until each is
+/// verified against its own suite. The driver selects the erasing targets through
+/// `PassConfig::erase_coordinate_ranges`; this pass never names them.
 pub(super) fn host_coordinate_types(
     checker: &mut TypeChecker<'_>,
     dispatch_ty: TypeId,
