@@ -3420,11 +3420,11 @@ help = "choose one of the allowed type arguments for this generic parameter"
 
 [diagnostics.SEM011.issues.float_param_type_arg_not_float]
 message = "type argument {rejected} is not a binary float for float-constrained parameter {param}"
-help = "pass a binary float width (f16, bf16, f32, f64, or float) for this float-constrained generic parameter"
+help = "pass a binary float width (f16, bf16, f32, or f64) for this float-constrained generic parameter"
 
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "default type {rejected} is not a binary float for float-constrained parameter {param}"
-help = "use a binary float width (f16, bf16, f32, f64, or float) as the default for a float-constrained generic parameter"
+help = "use a binary float width (f16, bf16, f32, or f64) as the default for a float-constrained generic parameter"
 
 [diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
 message = "type argument {rejected} is not a fixed signed integer width for signed parameter {param}"

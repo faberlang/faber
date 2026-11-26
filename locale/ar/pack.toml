@@ -2551,11 +2551,11 @@ help = "اختر أحد type arguments المسموحة لهذا generic paramet
 
 [diagnostics.SEM011.issues.float_param_type_arg_not_float]
 message = "وسيط النوع {rejected} ليس عددًا عشريًا ثنائيًا للمعامل المقيد بالعدد العشري {param}"
-help = "مرّر عرض عدد عشري ثنائي (f16 أو bf16 أو f32 أو f64 أو float) لهذا المعامل العام المقيد بالعدد العشري"
+help = "مرّر عرض عدد عشري ثنائي (f16 أو bf16 أو f32 أو f64) لهذا المعامل العام المقيد بالعدد العشري"
 
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "النوع الافتراضي {rejected} ليس عددًا عشريًا ثنائيًا للمعامل المقيد بالعدد العشري {param}"
-help = "استخدم عرض عدد عشري ثنائي (f16 أو bf16 أو f32 أو f64 أو float) كقيمة افتراضية للمعامل العام المقيد بالعدد العشري"
+help = "استخدم عرض عدد عشري ثنائي (f16 أو bf16 أو f32 أو f64) كقيمة افتراضية للمعامل العام المقيد بالعدد العشري"
 
 [diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
 message = "وسيط النوع {rejected} ليس عرض عدد صحيح بإشارة ثابتًا للمعامل بإشارة {param}"

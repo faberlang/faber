@@ -930,11 +930,11 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("choose one of the allowed type arguments for this generic parameter".to_owned())
         }
         "float_param_type_arg_not_float" => Some(
-            "pass a binary float width (f16, bf16, f32, f64, or float) for this float-constrained generic parameter"
+            "pass a binary float width (f16, bf16, f32, or f64) for this float-constrained generic parameter"
                 .to_owned(),
         ),
         "float_param_default_not_float" => Some(
-            "use a binary float width (f16, bf16, f32, f64, or float) as the default for a float-constrained generic parameter"
+            "use a binary float width (f16, bf16, f32, or f64) as the default for a float-constrained generic parameter"
                 .to_owned(),
         ),
         "signed_param_type_arg_not_signed" => Some(

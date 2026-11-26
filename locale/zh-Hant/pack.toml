@@ -2591,11 +2591,11 @@ help = "為此泛型參數選擇允許的型別引數"
 
 [diagnostics.SEM011.issues.float_param_type_arg_not_float]
 message = "型別引數 {rejected} 不是受浮點約束的參數 {param} 所需的二進位浮點數"
-help = "為此受浮點約束的泛型參數傳入二進位浮點寬度（f16、bf16、f32、f64 或 float）"
+help = "為此受浮點約束的泛型參數傳入二進位浮點寬度（f16、bf16、f32 或 f64）"
 
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "預設型別 {rejected} 不是受浮點約束的參數 {param} 所需的二進位浮點數"
-help = "使用二進位浮點寬度（f16、bf16、f32、f64 或 float）作為受浮點約束的泛型參數的預設值"
+help = "使用二進位浮點寬度（f16、bf16、f32 或 f64）作為受浮點約束的泛型參數的預設值"
 
 [diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
 message = "型別引數 {rejected} 不是有號參數 {param} 所需的固定寬度有號整數"

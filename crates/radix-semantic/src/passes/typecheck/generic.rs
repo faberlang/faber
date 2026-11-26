@@ -961,14 +961,13 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Whether `ty` resolves to a binary float width (`f16`, `bf16`, `f32`, `f64`,
-    /// or bare `float`/`fractus`) or an active rigid `float`-constrained generic
-    /// parameter. Policy-wrapped floats (`trapping<f32>`, `saturating<f32>`),
-    /// decimals (`d64`), integers, and unbounded generic parameters return `false`.
+    /// Whether `ty` resolves to an explicit binary float width (`f16`, `bf16`, `f32`, `f64`)
+    /// or an active rigid `float`-constrained generic parameter. Bare `float`/`fractus`,
+    /// policy-wrapped floats (`trapping<f32>`, `saturating<f32>`), decimals (`d64`),
+    /// integers, and unbounded generic parameters return `false`.
     pub(super) fn is_binary_float_type_witness(&self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved) {
-            Type::Primitive(Primitive::Fractus) => true,
             Type::SizedNumeric(Primitive::Fractus, width) => matches!(
                 width,
                 NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64

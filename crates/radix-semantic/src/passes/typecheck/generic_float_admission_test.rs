@@ -46,7 +46,7 @@ fn rejects_single_sem011(source: &str, expected_issue: &str, rejected: &str, par
 }
 
 #[test]
-fn float_param_accepts_binary_widths_bare_float_and_default_f32() {
+fn float_param_accepts_binary_widths_and_default_f32() {
     accepts_en(
         r"fn id<float F = f32>(F value) → F {
     return value
@@ -61,14 +61,69 @@ main {
     let bf16 b ← 1.0
     let f32 c ← 1.5
     let f64 d ← 2.5
-    let float e ← 3.5
     print id<f16>(a)
     print id<bf16>(b)
     print id<f32>(c)
     print id<f64>(d)
-    print id(e)
     print zero()
 }",
+    );
+}
+
+#[test]
+fn float_param_rejects_bare_float_in_explicit_inferred_and_default() {
+    rejects_single_sem011(
+        r"fn id<float F>(F value) → F {
+    return value
+}
+
+main {
+    let float x ← 3.5
+    print id<float>(x)
+}",
+        "float_param_type_arg_not_float",
+        "fractus",
+        "F",
+    );
+
+    rejects_single_sem011(
+        r"fn id<float F>(F value) → F {
+    return value
+}
+
+main {
+    let float x ← 3.5
+    print id(x)
+}",
+        "float_param_type_arg_not_float",
+        "fractus",
+        "F",
+    );
+
+    rejects_single_sem011(
+        r"fn zero<float F = float>() → i32 {
+    return 0
+}
+
+main {
+    print 0
+}",
+        "float_param_default_not_float",
+        "fractus",
+        "F",
+    );
+
+    rejects_single_sem011(
+        r"class Box<float F = float> {
+    let F value
+}
+
+main {
+    print 0
+}",
+        "float_param_default_not_float",
+        "fractus",
+        "F",
     );
 }
 

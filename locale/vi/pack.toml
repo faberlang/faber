@@ -2587,11 +2587,11 @@ help = "chọn một đối số kiểu được phép cho tham số generic nà
 
 [diagnostics.SEM011.issues.float_param_type_arg_not_float]
 message = "đối số kiểu {rejected} không phải là số thực nhị phân cho tham số ràng buộc số thực {param}"
-help = "truyền độ rộng số thực nhị phân (f16, bf16, f32, f64 hoặc float) cho tham số generic ràng buộc số thực này"
+help = "truyền độ rộng số thực nhị phân (f16, bf16, f32 hoặc f64) cho tham số generic ràng buộc số thực này"
 
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "kiểu mặc định {rejected} không phải là số thực nhị phân cho tham số ràng buộc số thực {param}"
-help = "dùng độ rộng số thực nhị phân (f16, bf16, f32, f64 hoặc float) làm mặc định cho tham số generic ràng buộc số thực"
+help = "dùng độ rộng số thực nhị phân (f16, bf16, f32 hoặc f64) làm mặc định cho tham số generic ràng buộc số thực"
 
 [diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
 message = "đối số kiểu {rejected} không phải là độ rộng số nguyên có dấu cố định cho tham số có dấu {param}"

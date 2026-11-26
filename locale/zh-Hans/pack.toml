@@ -2599,11 +2599,11 @@ help = "为此 generic parameter 选择一个允许的 type argument"
 
 [diagnostics.SEM011.issues.float_param_type_arg_not_float]
 message = "类型实参 {rejected} 不是受浮点约束的参数 {param} 所需的二进制浮点数"
-help = "为此受浮点约束的泛型参数传入二进制浮点宽度（f16、bf16、f32、f64 或 float）"
+help = "为此受浮点约束的泛型参数传入二进制浮点宽度（f16、bf16、f32 或 f64）"
 
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "默认类型 {rejected} 不是受浮点约束的参数 {param} 所需的二进制浮点数"
-help = "使用二进制浮点宽度（f16、bf16、f32、f64 或 float）作为受浮点约束的泛型参数的默认值"
+help = "使用二进制浮点宽度（f16、bf16、f32 或 f64）作为受浮点约束的泛型参数的默认值"
 
 [diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
 message = "类型实参 {rejected} 不是有符号参数 {param} 所需的固定宽度有符号整数"

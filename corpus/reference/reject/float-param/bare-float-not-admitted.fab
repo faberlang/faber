@@ -1,0 +1,25 @@
++++ toml
+term = "float-param-bare-float-not-admitted"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "float_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "call_type_args", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a float-constrained generic parameter rejects bare float in explicit and inferred call sites with SEM011:float_param_type_arg_not_float."
+syntax = "id<float>(x) · id(x)"
+related = ["float-param"]
+locale = "en"
+diagnostics = ["SEM011:float_param_type_arg_not_float"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn id<float F>(F value) → F {
+    return value
+}
+
+main {
+    let float x ← 3.5
+    print id<float>(x)
+    print id(x)
+}

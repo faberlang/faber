@@ -2566,11 +2566,11 @@ help = "इस generic parameter के लिए अनुमत type arguments
 
 [diagnostics.SEM011.issues.float_param_type_arg_not_float]
 message = "प्रकार तर्क {rejected}, फ़्लोट-सीमित पैरामीटर {param} के लिए बाइनरी फ़्लोट नहीं है"
-help = "इस फ़्लोट-सीमित जेनेरिक पैरामीटर के लिए बाइनरी फ़्लोट चौड़ाई (f16, bf16, f32, f64, या float) पास करें"
+help = "इस फ़्लोट-सीमित जेनेरिक पैरामीटर के लिए बाइनरी फ़्लोट चौड़ाई (f16, bf16, f32, या f64) पास करें"
 
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "डिफ़ॉल्ट प्रकार {rejected}, फ़्लोट-सीमित पैरामीटर {param} के लिए बाइनरी फ़्लोट नहीं है"
-help = "फ़्लोट-सीमित जेनेरिक पैरामीटर के डिफ़ॉल्ट के रूप में बाइनरी फ़्लोट चौड़ाई (f16, bf16, f32, f64, या float) उपयोग करें"
+help = "फ़्लोट-सीमित जेनेरिक पैरामीटर के डिफ़ॉल्ट के रूप में बाइनरी फ़्लोट चौड़ाई (f16, bf16, f32, या f64) उपयोग करें"
 
 [diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
 message = "प्रकार तर्क {rejected}, चिह्नित पैरामीटर {param} के लिए निश्चित चिह्नित पूर्णांक चौड़ाई नहीं है"
