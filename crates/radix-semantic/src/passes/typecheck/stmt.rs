@@ -743,6 +743,12 @@ impl TypeChecker<'_> {
         match self.types.get(ty) {
             Type::Struct(_) | Type::Interface(_) => true,
             Type::Option(inner) | Type::Alias(_, inner) => self.is_shareable_payload(*inner),
+            Type::Param(sym)
+                if self.numeric_param_family(*sym)
+                    == Some(radix_syntax::NumericParamKind::Page) =>
+            {
+                true
+            }
             // A tuple or union holding a shareable member aliases that
             // member's state; a scalar-only aggregate still copies.
             Type::Tuple(members) | Type::Union(members) => members

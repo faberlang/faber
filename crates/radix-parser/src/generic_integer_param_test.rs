@@ -31,6 +31,7 @@ impl KeywordPack for IntegerParamPack {
             "unsigned" => Some("insignatus"),
             "bits" => Some("bits"),
             "word" => Some("verbum"),
+            "page" => Some("pagina"),
             "let" => Some("sit"),
             _ => None,
         }
@@ -208,6 +209,32 @@ fn word_marker_records_the_word_family_and_stays_a_name_alone() {
     );
     let lone = parse_with_surface(
         "fn f<word>(word x) → word { let i32 word ← 1\n return x }",
+        true,
+    );
+    assert!(lone.success(), "parse errors: {:?}", lone.errors);
+    assert_eq!(marker_kinds(only_function(&lone, 0)), vec![None]);
+}
+
+#[test]
+fn page_marker_records_the_page_family_and_stays_a_name_alone() {
+    let english = parse_with_surface("fn f<page P = p1>(P x) → w32 { return x[0] }", true);
+    assert!(
+        english.success(),
+        "English parse errors: {:?}",
+        english.errors
+    );
+    assert_eq!(
+        marker_kinds(only_function(&english, 0)),
+        vec![Some(NumericParamKind::Page)]
+    );
+    let latin = parse_with_surface("functio f<pagina P>(P x) → w32 { redde x[0] }", false);
+    assert!(latin.success(), "Latin parse errors: {:?}", latin.errors);
+    assert_eq!(
+        marker_kinds(only_function(&latin, 0)),
+        vec![Some(NumericParamKind::Page)]
+    );
+    let lone = parse_with_surface(
+        "fn f<page>(page x) → page { let i32 page ← 1\n return x }",
         true,
     );
     assert!(lone.success(), "parse errors: {:?}", lone.errors);

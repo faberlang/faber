@@ -34,6 +34,7 @@ signatus = "signatus"
 insignatus = "insignatus"
 bits = "bits"
 verbum = "verbum"
+pagina = "pagina"
 optiones = "optiones"
 privata = "privata"
 protecta = "protecta"
@@ -3471,6 +3472,14 @@ help = "pass a word-aligned width (w1..w32 or verba<magnitudo N>) for this word 
 [diagnostics.SEM011.issues.word_param_default_not_word]
 message = "default type {rejected} is not a word width for word parameter {param}"
 help = "use a word-aligned width (w1..w32 or verba<magnitudo N>) as the default for a word generic parameter"
+
+[diagnostics.SEM011.issues.page_param_type_arg_not_page]
+message = "type argument {rejected} is not a page width for page parameter {param}"
+help = "pass a page-aligned buffer width (p1..p32 or paginae<magnitudo N>) for this page generic parameter"
+
+[diagnostics.SEM011.issues.page_param_default_not_page]
+message = "default type {rejected} is not a page width for page parameter {param}"
+help = "use a page-aligned buffer width (p1..p32 or paginae<magnitudo N>) as the default for a page generic parameter"
 
 [diagnostics.SEM011.issues.signature_extent_bare_value_name]
 message = "parametrum valoris {param} locum figurae in signatura tenere non potest"

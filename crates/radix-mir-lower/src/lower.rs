@@ -2463,6 +2463,7 @@ fn numeric_param_names(params: &[HirTypeParam]) -> FxHashMap<Symbol, radix_synta
             radix_hir::HirTypeParamConstraint::Unsigned => Some((param.name, radix_syntax::NumericParamKind::Unsigned)),
             radix_hir::HirTypeParamConstraint::Bits => Some((param.name, radix_syntax::NumericParamKind::Bits)),
             radix_hir::HirTypeParamConstraint::Word => Some((param.name, radix_syntax::NumericParamKind::Word)),
+            radix_hir::HirTypeParamConstraint::Page => Some((param.name, radix_syntax::NumericParamKind::Page)),
             _ => None,
         })
         .collect()

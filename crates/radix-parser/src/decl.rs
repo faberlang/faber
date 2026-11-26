@@ -4874,6 +4874,7 @@ impl Parser {
             Some(TokenKind::Insignatus) => return Some(NumericParamKind::Unsigned),
             Some(TokenKind::Bits) => return Some(NumericParamKind::Bits),
             Some(TokenKind::Verbum) => return Some(NumericParamKind::Word),
+            Some(TokenKind::Pagina) => return Some(NumericParamKind::Page),
             _ => {}
         }
         let spelling = self.interner.resolve(symbol);

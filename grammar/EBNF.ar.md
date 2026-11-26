@@ -77,7 +77,7 @@ type_param_list ::= generic_param (',' generic_param)*
 # [033] size_param_list
 size_param_list ::= size_param (',' size_param)*
 # [034] generic_param
-generic_param ::= float_param | signed_param | unsigned_param | bits_param | word_param | IDENTIFIER generic_bound? generic_type_default?
+generic_param ::= float_param | signed_param | unsigned_param | bits_param | word_param | page_param | IDENTIFIER generic_bound? generic_type_default?
 # [035] float_param
 float_param ::= 'كسر' IDENTIFIER generic_type_default?
 # [036] signed_param
@@ -88,567 +88,569 @@ unsigned_param ::= 'بلا_إشارة' IDENTIFIER generic_type_default?
 bits_param ::= 'بتات' IDENTIFIER generic_type_default?
 # [039] word_param
 word_param ::= 'كلمة' IDENTIFIER generic_type_default?
-# [040] size_param
+# [040] page_param
+page_param ::= 'صفحة' IDENTIFIER generic_type_default?
+# [041] size_param
 size_param ::= 'حجم' IDENTIFIER generic_size_default?
-# [041] generic_bound
+# [042] generic_bound
 generic_bound ::= 'حقق' contract_ref ('∩' contract_ref)*
-# [042] contract_ref
+# [043] contract_ref
 contract_ref ::= IDENTIFIER ('<' type_annotation (',' type_annotation)* '>')?
-# [043] generic_type_default
+# [044] generic_type_default
 generic_type_default ::= '=' type_annotation
-# [044] generic_size_default
+# [045] generic_size_default
 generic_size_default ::= '=' NATURAL
-# [045] call_type_args
+# [046] call_type_args
 call_type_args ::= '<' call_type_arg (',' call_type_arg)* '>'
-# [046] call_type_arg
+# [047] call_type_arg
 call_type_arg ::= type_annotation | call_size_arg
-# [047] call_size_arg
+# [048] call_size_arg
 call_size_arg ::= NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
-# [048] dimension_tail
+# [049] dimension_tail
 dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
-# [049] parameter
+# [050] parameter
 parameter ::= 'باقي'? 'محور'? type_annotation name_slot 'اختياري'? ('كـ' IDENTIFIER)? ('عوض' expression)?
-# [050] func_modifier
+# [051] func_modifier
 func_modifier ::= 'وسائط' IDENTIFIER | 'مخطئ' IDENTIFIER | 'مخرج' (IDENTIFIER | NATURAL) | 'ثابتة' | 'يرمي' | 'خيارات' IDENTIFIER
-# [051] callable_posture
+# [052] callable_posture
 callable_posture ::= ('غيرمتزامن' 'مولد'?) | 'مولد' | 'مولد_غيرمتزامن'
-# [052] return_clause
+# [053] return_clause
 return_clause ::= '→' type_annotation
-# [053] alternate_exit_clause
+# [054] alternate_exit_clause
 alternate_exit_clause ::= '⇥' type_annotation
-# [054] ergo_joint
+# [055] ergo_joint
 ergo_joint ::= 'إذن'
-# [055] clausura_joint
+# [056] clausura_joint
 clausura_joint ::= '∴'
-# [056] clausura_expr
+# [057] clausura_expr
 clausura_expr ::= compact_clausura_expr | clausura_legacy_expr
-# [057] compact_clausura_expr
+# [058] compact_clausura_expr
 compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_block)
-# [058] clausura_signature
+# [059] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') return_clause? alternate_exit_clause?
-# [059] fac_block
+# [060] fac_block
 fac_block ::= 'افعل' fac_modifier? block_stmt cape_clause?
-# [060] clausura_legacy_expr
+# [061] clausura_legacy_expr
 clausura_legacy_expr ::= 'إغلاق' clausura_params? ('→' type_annotation)? (':' expression | block_stmt)
-# [061] clausura_params
+# [062] clausura_params
 clausura_params ::= clausura_param (',' clausura_param)*
-# [062] clausura_param
+# [063] clausura_param
 clausura_param ::= type_annotation name_slot
-# [063] genus_decl
+# [064] genus_decl
 genus_decl ::= 'صنف' IDENTIFIER generic_params? ('حقق' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
-# [064] genus_member
+# [065] genus_member
 genus_member ::= annotation* (genus_field_decl | functio_method_decl) | kernel_decl | nondum_method_decl
-# [065] nondum_method_decl
+# [066] nondum_method_decl
 nondum_method_decl ::= annotation* nondum_annotation annotation* 'دالة' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [066] genus_field_decl
+# [067] genus_field_decl
 genus_field_decl ::= (('ليكن' | 'متغير') type_annotation IDENTIFIER 'اختياري'? ('=' const_init)?) | genus_const_decl
-# [067] genus_const_decl
+# [068] genus_const_decl
 genus_const_decl ::= 'ثابت' type_annotation IDENTIFIER '=' const_init
-# [068] field_decl
+# [069] field_decl
 field_decl ::= (('ليكن' | 'متغير')? type_annotation IDENTIFIER 'اختياري'? ('=' const_init)?) | genus_const_decl
-# [069] functio_method_decl
+# [070] functio_method_decl
 functio_method_decl ::= 'دالة' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
-# [070] annotation
+# [071] annotation
 annotation ::= nucleum_annotation | radix_annotation | braced_annotation | annotation_sugar
-# [071] annotation_name
+# [072] annotation_name
 annotation_name ::= ANNOTATION_NAME
-# [072] braced_annotation
+# [073] braced_annotation
 braced_annotation ::= '@' annotation_name '{' annotation_field_list? '}'
-# [073] annotation_field_list
+# [074] annotation_field_list
 annotation_field_list ::= annotation_field (',' annotation_field)*
-# [074] annotation_field
+# [075] annotation_field
 annotation_field ::= ANNOTATION_FIELD_NAME '=' (expression | concrete_type)
-# [075] annotation_sugar
+# [076] annotation_sugar
 annotation_sugar ::= '@' annotation_name NON_NEWLINE_TOKEN* NEWLINE
-# [076] nucleum_annotation
+# [077] nucleum_annotation
 nucleum_annotation ::= nucleum_sugar | nucleum_braced
-# [077] nucleum_sugar
+# [078] nucleum_sugar
 nucleum_sugar ::= '@' 'نواة' nucleum_modifier? NEWLINE
-# [078] nucleum_braced
+# [079] nucleum_braced
 nucleum_braced ::= '@' 'نواة' '{' nucleum_field_list? '}'
-# [079] nucleum_modifier
+# [080] nucleum_modifier
 nucleum_modifier ::= 'جزء' | nucleum_tier
-# [080] nucleum_tier
+# [081] nucleum_tier
 nucleum_tier ::= 'مسترخ' | 'غير_آمن'
-# [081] nucleum_field_list
+# [082] nucleum_field_list
 nucleum_field_list ::= nucleum_field (',' nucleum_field)*
-# [082] nucleum_field
+# [083] nucleum_field
 nucleum_field ::= 'جزء' '=' ('صواب' | 'خطأ')
-# [083] radix_annotation
+# [084] radix_annotation
 radix_annotation ::= '@' 'radix' radix_directive NEWLINE
-# [084] radix_directive
+# [085] radix_directive
 radix_directive ::= 'مسار' STRING | 'backward' STRING | 'contract' STRING | 'نمط' IDENTIFIER 'في' concrete_type+
-# [085] ad_annotation
+# [086] ad_annotation
 ad_annotation ::= '@' ('اتصل' | 'أجب') ASCII_STRING NEWLINE
-# [086] nondum_annotation
+# [087] nondum_annotation
 nondum_annotation ::= '@' 'غير_مستقر' NON_NEWLINE_TOKEN* NEWLINE | '@' 'غير_مستقر' '{' annotation_field_list? '}'
-# [087] implendum_decl
+# [088] implendum_decl
 implendum_decl ::= 'عقد' IDENTIFIER generic_params? '{' implendum_method_decl* '}'
-# [088] implendum_method_decl
+# [089] implendum_method_decl
 implendum_method_decl ::= annotation* 'دالة' IDENTIFIER '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [089] typus_decl
+# [090] typus_decl
 typus_decl ::= 'نمط' IDENTIFIER generic_params? '=' type_annotation
-# [090] ordo_decl
+# [091] ordo_decl
 ordo_decl ::= 'ترتيب' IDENTIFIER '{' enum_member (',' enum_member)* '}'
-# [091] enum_member
+# [092] enum_member
 enum_member ::= IDENTIFIER ('=' ('-'? NUMBER | STRING))?
-# [092] discretio_decl
+# [093] discretio_decl
 discretio_decl ::= 'تمايز' IDENTIFIER generic_params? '{' union_fields? variant (',' variant)* '}'
-# [093] union_fields
+# [094] union_fields
 union_fields ::= annotation+ field_decl union_member*
-# [094] union_member
+# [095] union_member
 union_member ::= annotation* field_decl
-# [095] variant
+# [096] variant
 variant ::= IDENTIFIER ('{' variant_fields '}')?
-# [096] variant_fields
+# [097] variant_fields
 variant_fields ::= (type_annotation IDENTIFIER)*
-# [097] schema_decl
+# [098] schema_decl
 schema_decl ::= 'مخطط' IDENTIFIER '{' (schema_column (NEWLINE schema_column)*)? '}'
-# [098] schema_column
+# [099] schema_column
 schema_column ::= 'عمود' type_annotation IDENTIFIER (':' IDENTIFIER)?
-# [099] importa_decl
+# [100] importa_decl
 importa_decl ::= importa_record | importa_sugar
-# [100] importa_record
+# [101] importa_record
 importa_record ::= 'استورد' '{' import_field_list '}'
-# [101] import_field_list
+# [102] import_field_list
 import_field_list ::= import_field (',' import_field)*
-# [102] import_field
+# [103] import_field
 import_field ::= ex_field | visibilitas_field | nomen_field | ut_field | omnia_field
-# [103] ex_field
+# [104] ex_field
 ex_field ::= 'من' '=' STRING
-# [104] visibilitas_field
+# [105] visibilitas_field
 visibilitas_field ::= 'الظهور' '=' publica
-# [105] nomen_field
+# [106] nomen_field
 nomen_field ::= 'اسم' '=' IDENTIFIER
-# [106] ut_field
+# [107] ut_field
 ut_field ::= 'كـ' '=' IDENTIFIER
-# [107] omnia_field
+# [108] omnia_field
 omnia_field ::= 'الكل' '=' IDENTIFIER
-# [108] importa_sugar
+# [109] importa_sugar
 importa_sugar ::= 'استورد' 'من' STRING publica? (named_import | wildcard_import | selective_import)? | 'استورد' import_target STRING publica? (named_import | wildcard_import | selective_import)?
-# [109] import_target
+# [110] import_target
 import_target ::= IDENTIFIER
-# [110] publica
+# [111] publica
 publica ::= 'عام'
-# [111] named_import
+# [112] named_import
 named_import ::= 'ليكن' IDENTIFIER | IDENTIFIER ('كـ' IDENTIFIER)?
-# [112] wildcard_import
+# [113] wildcard_import
 wildcard_import ::= '*' 'كـ' IDENTIFIER
-# [113] selective_import
+# [114] selective_import
 selective_import ::= 'ليكن' object_pattern | 'ثابت' import_value_binding (',' import_value_binding)*
-# [114] import_value_binding
+# [115] import_value_binding
 import_value_binding ::= IDENTIFIER ('كـ' IDENTIFIER)?
-# [115] type_annotation
+# [116] type_annotation
 type_annotation ::= union_hole_type | concrete_type
-# [116] concrete_type
+# [117] concrete_type
 concrete_type ::= intersection_type ('∪' intersection_type)*
-# [117] union_hole_type
+# [118] union_hole_type
 union_hole_type ::= ('عن' | 'متغير' | 'ملك' | 'نسخة')? '∪'
-# [118] intersection_type
+# [119] intersection_type
 intersection_type ::= owned_type ('∩' owned_type)*
-# [119] owned_type
+# [120] owned_type
 owned_type ::= ('عن' | 'متغير' | 'ملك' | 'نسخة')? base_type
-# [120] base_type
+# [121] base_type
 base_type ::= hole_type | function_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
-# [121] failable_promissum_type
+# [122] failable_promissum_type
 failable_promissum_type ::= IDENTIFIER '<' type_annotation alternate_exit_clause '>'
-# [122] ratio_type
+# [123] ratio_type
 ratio_type ::= 'ratio' '<' ('*' | labeled_type_argument (',' labeled_type_argument)*) '>'
-# [123] hole_type
+# [124] hole_type
 hole_type ::= '_'
-# [124] qualified_type
+# [125] qualified_type
 qualified_type ::= type_head ('.' IDENTIFIER)*
-# [125] type_head
+# [126] type_head
 type_head ::= IDENTIFIER | 'حلقة'
-# [126] type_arguments
+# [127] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
-# [127] type_argument
+# [128] type_argument
 type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
-# [128] labeled_type_argument
+# [129] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
-# [129] range_argument
+# [130] range_argument
 range_argument ::= range_bound range_glyph range_bound
-# [130] sized_range_argument
+# [131] sized_range_argument
 sized_range_argument ::= 'حجم' range_argument
-# [131] range_glyph
+# [132] range_glyph
 range_glyph ::= '‥' | '…'
-# [132] range_bound
+# [133] range_bound
 range_bound ::= '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'حجم'? IDENTIFIER (('+' | '-') NATURAL)?
-# [133] width_type_sugar
+# [134] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | WORDS_SUGAR | PAGES_SUGAR | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
-# [134] shape_suffix
+# [135] shape_suffix
 shape_suffix ::= '[' figura_list? ']'
-# [135] figura
+# [136] figura
 figura ::= spelled_lift | figura_product (('+' | '-') NATURAL)*
-# [136] spelled_lift
+# [137] spelled_lift
 spelled_lift ::= 'حجم' lift_extent
-# [137] lift_extent
+# [138] lift_extent
 lift_extent ::= '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
-# [138] figura_product
+# [139] figura_product
 figura_product ::= figura_primary ('/' NATURAL)*
-# [139] figura_primary
+# [140] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-# [140] figura_list
+# [141] figura_list
 figura_list ::= figura (',' (figura | range_argument))*
-# [141] function_type
+# [142] function_type
 function_type ::= '(' type_list? ')' '→' type_annotation alternate_exit_clause?
-# [142] type_list
+# [143] type_list
 type_list ::= type_annotation (',' type_annotation)*
-# [143] si_stmt
+# [144] si_stmt
 si_stmt ::= 'إذا' si_tail
-# [144] si_tail
+# [145] si_tail
 si_tail ::= expression arm ('وإلاإذا' si_tail | secus_clause)?
-# [145] secus_clause
+# [146] secus_clause
 secus_clause ::= 'وإلا' else_arm
-# [146] arm
+# [147] arm
 arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [147] else_arm
+# [148] else_arm
 else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [148] dum_stmt
+# [149] dum_stmt
 dum_stmt ::= 'طالما' expression (block_stmt | ergo_joint statement) cape_clause?
-# [149] itera_stmt
+# [150] itera_stmt
 itera_stmt ::= 'كرر' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? filum_clause? ('متغير' itera_binding | 'ليكن'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
-# [150] itera_clause
+# [151] itera_clause
 itera_clause ::= ('من' | 'نطاق') expression ('و' expression)* | implied_range ('و' (implied_range | expression))*
-# [151] implied_range
+# [152] implied_range
 implied_range ::= ('قبل' | 'حتى') additive_expr ('كل' additive_expr)?
-# [152] itera_binding
+# [153] itera_binding
 itera_binding ::= array_pattern | object_pattern | name_slot (('و' name_slot) | (',' name_slot))*
-# [153] apud_clause
+# [154] apud_clause
 apud_clause ::= 'عند' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [154] elige_stmt
+# [155] elige_stmt
 elige_stmt ::= 'اختر' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [155] casu_elige_clause
+# [156] casu_elige_clause
 casu_elige_clause ::= 'حالة' expression (block_stmt | ergo_joint statement)
-# [156] ceterum_clause
+# [157] ceterum_clause
 ceterum_clause ::= 'افتراضي' (block_stmt | ergo_joint statement)
-# [157] discerne_stmt
+# [158] discerne_stmt
 discerne_stmt ::= 'طابق' 'الكل'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [158] discriminants
+# [159] discriminants
 discriminants ::= subject_path ('و' subject_path)*
-# [159] subject_path
+# [160] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [160] casu_variant_clause
+# [161] casu_variant_clause
 casu_variant_clause ::= 'حالة' patterns (block_stmt | ergo_joint statement)
-# [161] patterns
+# [162] patterns
 patterns ::= pattern ('و' pattern)*
-# [162] pattern
+# [163] pattern
 pattern ::= pattern_atom ('أو' pattern_atom)*
-# [163] pattern_atom
+# [164] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [164] negated_number
+# [165] negated_number
 negated_number ::= '-' NUMBER
-# [165] type_pattern
+# [166] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [166] ut_pattern
+# [167] ut_pattern
 ut_pattern ::= ('كـ' IDENTIFIER) | (('ليكن' | 'متغير') pattern_binding (',' pattern_binding)*)
-# [167] pattern_binding
+# [168] pattern_binding
 pattern_binding ::= (IDENTIFIER ('كـ' IDENTIFIER)?) | '?'
-# [168] custodi_stmt
+# [169] custodi_stmt
 custodi_stmt ::= 'احرس' '{' si_guard_clause+ '}'
-# [169] si_guard_clause
+# [170] si_guard_clause
 si_guard_clause ::= 'إذا' expression (block_stmt | ergo_joint statement)
-# [170] ex_stmt
+# [171] ex_stmt
 ex_stmt ::= 'من' expression ('ليكن' | 'متغير') extract_fields
-# [171] extract_fields
+# [172] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [172] extract_field
+# [173] extract_field
 extract_field ::= IDENTIFIER ('كـ' IDENTIFIER)?
-# [173] ceteri_field
+# [174] ceteri_field
 ceteri_field ::= 'باقي' IDENTIFIER
-# [174] redde_stmt
+# [175] redde_stmt
 redde_stmt ::= 'أعد' ('خيط' expression? | expression?)
-# [175] reddet_stmt
+# [176] reddet_stmt
 reddet_stmt ::= 'أعد_منتظرا' expression
-# [176] tacebit_stmt
+# [177] tacebit_stmt
 tacebit_stmt ::= 'انتظر' expression
-# [177] cede_stmt
+# [178] cede_stmt
 cede_stmt ::= 'سلم' expression
-# [178] rumpe_stmt
+# [179] rumpe_stmt
 rumpe_stmt ::= 'اكسر'
-# [179] perge_stmt
+# [180] perge_stmt
 perge_stmt ::= 'تابع'
-# [180] tacet_stmt
+# [181] tacet_stmt
 tacet_stmt ::= 'صمت'
-# [181] siste_stmt
+# [182] siste_stmt
 siste_stmt ::= 'توقف'
-# [182] iace_stmt
+# [183] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [183] iace_expr
+# [184] iace_expr
 iace_expr ::= ('ارم' | 'انهر') expression
-# [184] iace_guarded_expr
+# [185] iace_guarded_expr
 iace_guarded_expr ::= ('ارم' | 'انهر') expression NO_NEWLINE 'إذا' expression
-# [185] cape_clause
+# [186] cape_clause
 cape_clause ::= 'التقط' IDENTIFIER block_stmt
-# [186] adfirma_stmt
+# [187] adfirma_stmt
 adfirma_stmt ::= 'أكد' expression ('انهر' expression)?
-# [187] requirit_stmt
+# [188] requirit_stmt
 requirit_stmt ::= 'يتطلب' expression 'ارم' expression
-# [188] reice_stmt
+# [189] reice_stmt
 reice_stmt ::= 'ارفض' expression 'ارم' expression
-# [189] expression
+# [190] expression
 expression ::= assignment
-# [190] transfer
+# [191] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [191] value_marker
+# [192] value_marker
 value_marker ::= 'ملك' | 'نسخة'
-# [192] assignment
+# [193] assignment
 assignment ::= transfer ('←' 'نسخة'? assignment | '↤' assignment via_clause? inline_default?)?
-# [193] inc_dec_stmt
+# [194] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [194] place
+# [195] place
 place ::= call_expr
-# [195] ternary
+# [196] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [196] aut_expr
+# [197] aut_expr
 aut_expr ::= et_expr (('أو') et_expr)*
-# [197] et_expr
+# [198] et_expr
 et_expr ::= equality (('و') equality)*
-# [198] equality
+# [199] equality
 equality ::= comparison equality_tail*
-# [199] equality_tail
+# [200] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('هو' | 'ليس' 'هو') type_annotation
-# [200] comparison
+# [201] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [201] format_expr
+# [202] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [202] bitwise_or_expr
+# [203] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [203] bitwise_xor_expr
+# [204] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [204] bitwise_and_expr
+# [205] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [205] shift_expr
+# [206] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [206] range_expr
+# [207] range_expr
 range_expr ::= additive_expr range_tail?
-# [207] range_tail
+# [208] range_tail
 range_tail ::= ('‥' | '…' | 'قبل' | 'حتى') additive_expr ('كل' additive_expr)?
-# [208] additive_expr
+# [209] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [209] multiplicative_expr
+# [210] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [210] vel_expr
+# [211] vel_expr
 vel_expr ::= unary_expr ('عوض' 'فرادى'? vel_rhs)*
-# [211] vel_rhs
+# [212] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [212] vel_range_tail
+# [213] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'قبل' | 'حتى') unary_expr ('كل' unary_expr)?
-# [213] unary_expr
+# [214] unary_expr
 unary_expr ::= ('-' | '¬' | 'ليس' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [214] rounding_expr
+# [215] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [215] gradient_expr
+# [216] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [216] gradient_selection
+# [217] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [217] gradient_place
+# [218] gradient_place
 gradient_place ::= expression
-# [218] cast_expr
+# [219] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [219] conversio_expr
+# [220] conversio_expr
 conversio_expr ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [220] interval_target
+# [221] interval_target
 interval_target ::= range_expr
-# [221] via_clause
+# [222] via_clause
 via_clause ::= 'عبر' IDENTIFIER
-# [222] inline_default
+# [223] inline_default
 inline_default ::= '⊥' unary_expr
-# [223] call_expr
+# [224] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [224] call_suffix
+# [225] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [225] member_suffix
+# [226] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [226] transpose_suffix
+# [227] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [227] optional_suffix
+# [228] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [228] non_null_suffix
+# [229] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [229] argument_list
+# [230] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [230] argument
+# [231] argument
 argument ::= template_argument | (call_marker | 'محور')? 'انشر'? expression
-# [231] call_marker
+# [232] call_marker
 call_marker ::= 'عن' | 'متغير' | 'ملك' | 'نسخة'
-# [232] template_argument
+# [233] template_argument
 template_argument ::= 'انشر'? IDENTIFIER ':' expression
-# [233] literal
+# [234] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'صواب' | 'خطأ' | 'غائب' | '∞' | 'nan' | 'π' | 'ℯ'
-# [234] regex_literal
+# [235] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [235] primary
+# [236] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'ذات' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [236] ad_expr
+# [237] ad_expr
 ad_expr ::= 'اتصل' ASCII_STRING ad_opener?
-# [237] ad_opener
+# [238] ad_opener
 ad_opener ::= '(' expression ')'
-# [238] array_literal
+# [239] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [239] array_element_list
+# [240] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [240] array_element
+# [241] array_element
 array_element ::= argument | '_'
-# [241] iuncta_expr
+# [242] iuncta_expr
 iuncta_expr ::= 'توبل' type_arguments '[' argument_list? ']'
-# [242] json_literal
+# [243] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [243] json_member
+# [244] json_member
 json_member ::= STRING ':' json_value
-# [244] typed_constructor
+# [245] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [245] field_list
+# [246] field_list
 field_list ::= field_init (',' field_init)*
-# [246] field_init
+# [247] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [247] field_key
+# [248] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [248] construction_source
+# [249] construction_source
 construction_source ::= 'من' call_expr
-# [249] json_value
+# [250] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [250] json_object
+# [251] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [251] json_array
+# [252] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [252] json_string
+# [253] json_string
 json_string ::= STRING
-# [253] json_number
+# [254] json_number
 json_number ::= NUMBER
-# [254] finge_expr
+# [255] finge_expr
 finge_expr ::= 'أنشئ' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [255] qualified_ident
+# [256] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [256] praefixum_expr
+# [257] praefixum_expr
 praefixum_expr ::= 'بادئة' block_stmt
-# [257] scriptum_expr
+# [258] scriptum_expr
 scriptum_expr ::= 'حرر' '(' STRING (',' expression)* ')'
-# [258] lege_expr
+# [259] lege_expr
 lege_expr ::= 'اقرأ' 'سطرا'?
-# [259] reducta_expr
+# [260] reducta_expr
 reducta_expr ::= 'اختزل' 'عبر' reducta_op ('من' reducta_source | implied_range_tight) ('و' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [260] reducta_op
+# [261] reducta_op
 reducta_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الكل' | 'أي' | 'العدّ' | 'الأول'
-# [261] reducta_source
+# [262] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [262] implied_range_tight
+# [263] implied_range_tight
 implied_range_tight ::= ('قبل' | 'حتى') unary_expr ('كل' unary_expr)?
-# [263] reducta_group
+# [264] reducta_group
 reducta_group ::= 'حسب' (group_key | '[' expression (',' expression)* ']')
-# [264] group_key
+# [265] group_key
 group_key ::= unary_expr
-# [265] reducta_body
+# [266] reducta_body
 reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER ('و' IDENTIFIER)* block_stmt
-# [266] carried_reducta_expr
+# [267] carried_reducta_expr
 carried_reducta_expr ::= 'اختزل' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? 'مع' expression 'كـ' IDENTIFIER ('متغير' itera_binding | 'ليكن'? itera_binding)? block_stmt
-# [267] scan_expr
+# [268] scan_expr
 scan_expr ::= 'scan' 'عبر' scan_op ('total' ('inclusive' | 'exclusive'))? 'من' expression apud_clause scan_group? scan_order_clause? filum_clause 'ليكن' IDENTIFIER block_stmt
-# [268] scan_op
+# [269] scan_op
 scan_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'الكل' | 'أي' | 'العدّ'
-# [269] scan_group
+# [270] scan_group
 scan_group ::= 'حسب' expression
-# [270] scan_order_clause
+# [271] scan_order_clause
 scan_order_clause ::= 'order' ('تصاعدي' | 'تنازلي')
-# [271] sort_expr
+# [272] sort_expr
 sort_expr ::= 'رتب' 'عبر' sort_direction ('من' | 'عن') expression sort_body?
-# [272] sort_direction
+# [273] sort_direction
 sort_direction ::= 'تصاعدي' | 'تنازلي'
-# [273] sort_body
+# [274] sort_body
 sort_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
-# [274] filum_clause
+# [275] filum_clause
 filum_clause ::= 'خيط' IDENTIFIER
-# [275] capta_expr
+# [276] capta_expr
 capta_expr ::= 'فخ' block_stmt
-# [276] object_pattern
+# [277] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [277] pattern_property
+# [278] pattern_property
 pattern_property ::= 'باقي'? IDENTIFIER ('كـ' IDENTIFIER)?
-# [278] array_pattern
+# [279] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [279] array_pattern_element
+# [280] array_pattern_element
 array_pattern_element ::= '?' | 'باقي'? name_slot
-# [280] nota_stmt
+# [281] nota_stmt
 nota_stmt ::= ('اعرض' | 'شاهد' | 'نبه' | 'اكتب') expression (',' expression)*
-# [281] entry_header
+# [282] entry_header
 entry_header ::= ('وسائط' IDENTIFIER)? 'غيرمتزامن'? ('مخرج' expression)?
-# [282] incipit_stmt
+# [283] incipit_stmt
 incipit_stmt ::= 'بداية' entry_header block_stmt
-# [283] incipiet_stmt
+# [284] incipiet_stmt
 incipiet_stmt ::= 'استهلال' entry_header block_stmt
-# [284] probandum_decl
+# [285] probandum_decl
 probandum_decl ::= 'مختبر' STRING proba_modifier* '{' probandum_body '}'
-# [285] probandum_body
+# [286] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [286] proba_stmt
+# [287] proba_stmt
 proba_stmt ::= 'اختبر' STRING proba_modifier* block_stmt
-# [287] proba_modifier
+# [288] proba_modifier
 proba_modifier ::= 'توقع_الفشل' | 'أهمل' STRING | 'مستقبلي' STRING | 'فقط' | 'وسم' STRING | 'زمني' NATURAL | 'قس' | 'معاد' NATURAL | 'هش' NATURAL | 'حصري' STRING
-# [288] praepara_block
+# [289] praepara_block
 praepara_block ::= ('جهز' | 'سيهيئ' | 'لاحق' | 'سيلحق') 'الكل'? 'غيرمتزامن'? block_stmt
-# [289] fac_stmt
+# [290] fac_stmt
 fac_stmt ::= 'افعل' fac_modifier? block_stmt cape_clause? ('طالما' expression)?
-# [290] fac_modifier
+# [291] fac_modifier
 fac_modifier ::= 'الكل' | 'gregatim' | 'جهاز' | 'مؤهل'
-# [291] IDENTIFIER
+# [292] IDENTIFIER
 IDENTIFIER ::=
-# [292] MATH_WORD
+# [293] MATH_WORD
 MATH_WORD ::=
-# [293] NUMBER
+# [294] NUMBER
 NUMBER ::=
-# [294] NATURAL
+# [295] NATURAL
 NATURAL ::=
-# [295] STRING
+# [296] STRING
 STRING ::=
-# [296] ASCII_STRING
+# [297] ASCII_STRING
 ASCII_STRING ::=
-# [297] BACKTICK_STRING
+# [298] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [298] OCTETI_STRING
+# [299] OCTETI_STRING
 OCTETI_STRING ::=
-# [299] REGEX_TYPE_WORD
+# [300] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [300] REGEX_BODY
+# [301] REGEX_BODY
 REGEX_BODY ::=
-# [301] NEWLINE
+# [302] NEWLINE
 NEWLINE ::=
-# [302] WIDTH_MARKER
+# [303] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [303] WORDS_SUGAR
+# [304] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [304] PAGES_SUGAR
+# [305] PAGES_SUGAR
 PAGES_SUGAR ::=
-# [305] LISTA_WIDTH_SUGAR
+# [306] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [306] TENSOR_WIDTH_SUGAR
+# [307] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [307] SPARSA_WIDTH_SUGAR
+# [308] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [308] VECTOR_WIDTH_SUGAR
+# [309] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [309] MATRIX_WIDTH_SUGAR
+# [310] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [310] FRONTMATTER_DELIMITER
+# [311] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [311] TOML_LINES
+# [312] TOML_LINES
 TOML_LINES ::=
-# [312] TOML_MARKER
+# [313] TOML_MARKER
 TOML_MARKER ::=
-# [313] FABER_MARKER
+# [314] FABER_MARKER
 FABER_MARKER ::=
-# [314] FABER_TEST_MARKER
+# [315] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [315] STREAM_MARKER
+# [316] STREAM_MARKER
 STREAM_MARKER ::=
-# [316] STREAM_LINES
+# [317] STREAM_LINES
 STREAM_LINES ::=
-# [317] ANNOTATION_NAME
+# [318] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [318] ANNOTATION_FIELD_NAME
+# [319] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [319] NON_NEWLINE_TOKEN
+# [320] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [320] NO_NEWLINE
+# [321] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -725,6 +727,7 @@ NO_NEWLINE ::=
 | [`unsigned_param`](#unsigned-param) | `#unsigned-param` | live |
 | [`bits_param`](#bits-param) | `#bits-param` | live |
 | [`word_param`](#word-param) | `#word-param` | live |
+| [`page_param`](#page-param) | `#page-param` | live |
 | [`size_param`](#size-param) | `#size-param` | live |
 | [`generic_bound`](#generic-bound) | `#generic-bound` | live |
 | [`contract_ref`](#contract-ref) | `#contract-ref` | live |
@@ -1121,6 +1124,7 @@ productions. It is not a second keyword authority.
 | Expression | `رتب` | sort expression head (en `sort`; contextual) |
 | Declarations | `ترتيب` | enum |
 | Type | `ملك` | owned |
+| Declarations | `صفحة` | page-aligned buffer generic type parameter marker (contextual) |
 | Iteration | `كل` | range step |
 | Control | `تابع` | continue |
 | Testing | `لاحق` | teardown |

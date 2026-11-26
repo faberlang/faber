@@ -673,10 +673,13 @@ pub enum HirTypeParamConstraint {
 
     /// Word parameters written `verbum W` (en `word W`): a type argument must be `w1`..`w32`.
     Word,
+
+    /// Page parameters written `pagina P` (en `page P`): a type argument must be `p1`..`p32`.
+    Page,
 }
 
 impl HirTypeParamConstraint {
-    /// Numeric family a `fractus` / `signatus` / `insignatus` / `bits` / `verbum` marker admits, if any.
+    /// Numeric family a `fractus` / `signatus` / `insignatus` / `bits` / `verbum` / `pagina` marker admits, if any.
     #[must_use]
     pub fn numeric_family(&self) -> Option<radix_syntax::NumericParamKind> {
         match self {
@@ -685,6 +688,7 @@ impl HirTypeParamConstraint {
             Self::Unsigned => Some(radix_syntax::NumericParamKind::Unsigned),
             Self::Bits => Some(radix_syntax::NumericParamKind::Bits),
             Self::Word => Some(radix_syntax::NumericParamKind::Word),
+            Self::Page => Some(radix_syntax::NumericParamKind::Page),
             Self::Any | Self::OneOf(_) | Self::Implet(_) => None,
         }
     }
@@ -724,6 +728,7 @@ impl HirTypeParam {
                 HirTypeParamConstraint::Unsigned => TypeParamConstraint::Unsigned,
                 HirTypeParamConstraint::Bits => TypeParamConstraint::Bits,
                 HirTypeParamConstraint::Word => TypeParamConstraint::Word,
+                HirTypeParamConstraint::Page => TypeParamConstraint::Page,
             },
             default: self.default.clone(),
         }

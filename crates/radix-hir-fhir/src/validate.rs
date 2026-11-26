@@ -1907,7 +1907,8 @@ pub(crate) fn validate_referential_integrity(
             | radix_hir::HirTypeParamConstraint::Signed
             | radix_hir::HirTypeParamConstraint::Unsigned
             | radix_hir::HirTypeParamConstraint::Bits
-            | radix_hir::HirTypeParamConstraint::Word => {}
+            | radix_hir::HirTypeParamConstraint::Word
+            | radix_hir::HirTypeParamConstraint::Page => {}
         }
         validate_type_param_default(tp.default.as_ref(), checks)
     }
@@ -1939,7 +1940,8 @@ pub(crate) fn validate_referential_integrity(
             | radix_types::TypeParamConstraint::Signed
             | radix_types::TypeParamConstraint::Unsigned
             | radix_types::TypeParamConstraint::Bits
-            | radix_types::TypeParamConstraint::Word => {}
+            | radix_types::TypeParamConstraint::Word
+            | radix_types::TypeParamConstraint::Page => {}
         }
         Ok(())
     }

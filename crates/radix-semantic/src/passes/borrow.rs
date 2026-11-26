@@ -496,6 +496,8 @@ struct BorrowChecker<'a> {
     flow_depth: u32,
     /// Parameters declared `mut` (`in` mode or a `mut` access marker).
     mut_params: FxHashSet<DefId>,
+    /// Active `page P` generic type parameter names in the current function.
+    page_params: FxHashSet<radix_lexer::Symbol>,
     /// The current function is a kernel or kernel fragment. Its tensor
     /// parameters name device buffers rather than host bindings to rebind.
     in_kernel: bool,
@@ -752,6 +754,7 @@ impl<'a> BorrowChecker<'a> {
             element_alias_roots: FxHashMap::default(),
             flow_depth: 0,
             mut_params: FxHashSet::default(),
+            page_params: FxHashSet::default(),
             in_kernel: false,
             nonmut_tensor_params: FxHashSet::default(),
             nonmut_tensor_aliases: FxHashMap::default(),
@@ -912,6 +915,11 @@ impl<'a> BorrowChecker<'a> {
             return;
         }
         self.reset();
+        for tp in &func.type_params {
+            if tp.constraint == radix_hir::HirTypeParamConstraint::Page {
+                self.page_params.insert(tp.name);
+            }
+        }
         self.in_kernel = func.is_kernel || func.nucleum_fragment;
         for param in &func.params {
             self.names.insert(param.def_id, param.name);
@@ -979,6 +987,7 @@ impl<'a> BorrowChecker<'a> {
         self.element_alias_roots.clear();
         self.flow_depth = 0;
         self.mut_params.clear();
+        self.page_params.clear();
         self.in_kernel = false;
         self.nonmut_tensor_params.clear();
         self.nonmut_tensor_aliases.clear();
@@ -3266,6 +3275,7 @@ impl<'a> BorrowChecker<'a> {
         }
         match self.types.get(inner) {
             Type::Struct(_) | Type::Interface(_) => true,
+            Type::Param(sym) if self.page_params.contains(sym) => true,
             Type::Option(inner) | Type::Alias(_, inner) => self.is_aliasing_type(*inner),
             _ => false,
         }

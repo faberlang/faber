@@ -158,6 +158,7 @@ impl InstanceConstantStoreChecker<'_> {
     fn check_bits_conversion(&mut self, expr: &HirExpression) {
         self.check_bits_conversion_inner(expr);
         self.check_words_conversion(expr);
+        self.check_pages_conversion(expr);
     }
 
     fn check_bits_conversion_inner(&mut self, expr: &HirExpression) {
@@ -378,6 +379,95 @@ impl InstanceConstantStoreChecker<'_> {
             _ => {}
         }
     }
+
+    /// Re-check width-dependent `page P` conversions on concrete `pN` instances.
+    fn check_pages_conversion(&mut self, expr: &HirExpression) {
+        let HirExpressionKind::Conversio {
+            source,
+            target: radix_hir::HirConversioTarget::Type(target),
+            params,
+            implicit: None,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+        let Some(source_ty) = source.ty else {
+            return;
+        };
+        let (_, src_peeled) = self.types.peel_access_marker(source_ty);
+        let (_, dst_peeled) = self.types.peel_access_marker(*target);
+        let src_pages = match self.types.get(src_peeled) {
+            Type::Pages { count } => Some(*count),
+            _ => None,
+        };
+        let dst_pages = match self.types.get(dst_peeled) {
+            Type::Pages { count } => Some(*count),
+            _ => None,
+        };
+        if src_pages.is_none() && dst_pages.is_none() {
+            return;
+        }
+        if let (Some(sc), Some(dc)) = (src_pages, dst_pages) {
+            if !self.types.index_equals(sc, dc) {
+                self.push(
+                    SemanticErrorKind::ConversionInvalid,
+                    ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
+                    expr.span,
+                );
+            } else if !params.is_empty() {
+                self.push(
+                    SemanticErrorKind::ConversionInvalid,
+                    ISSUE_BITS_VIA_CLAUSE_NOT_ALLOWED,
+                    expr.span,
+                );
+            }
+            return;
+        }
+        let Some(count) = src_pages.or(dst_pages) else {
+            return;
+        };
+        let peer = if src_pages.is_some() {
+            dst_peeled
+        } else {
+            src_peeled
+        };
+        let lit_count = match self.types.get_index(count) {
+            radix_types::IndexExpr::Literal(n) => Some(*n),
+            _ => None,
+        };
+        let (capacity, scale) = match self.types.get(peer) {
+            Type::BoundedOcteti { capacity } => (*capacity, 4096u64),
+            Type::BoundedArray { element, capacity } => {
+                let scale = match self.types.get(*element) {
+                    Type::Words { count: w_count }
+                        if matches!(
+                            self.types.get_index(*w_count),
+                            radix_types::IndexExpr::Literal(32)
+                        ) =>
+                    {
+                        32u64
+                    }
+                    Type::Bits(radix_types::BitsWidth::B32) => 1024u64,
+                    Type::Bits(radix_types::BitsWidth::B8) => 4096u64,
+                    _ => return,
+                };
+                (*capacity, scale)
+            }
+            _ => return,
+        };
+        let cap_lit = match self.types.get_index(capacity) {
+            radix_types::IndexExpr::Literal(m) => Some(*m),
+            _ => None,
+        };
+        if lit_count.and_then(|n| n.checked_mul(scale)) != cap_lit {
+            self.push(
+                SemanticErrorKind::ConversionInvalid,
+                ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
+                expr.span,
+            );
+        }
+    }
 }
 
 impl HirVisitor for InstanceConstantStoreChecker<'_> {
@@ -503,6 +593,7 @@ fn has_numeric_param(params: &[crate::GenericParamDescriptor]) -> bool {
                 | TypeParamConstraint::Unsigned
                 | TypeParamConstraint::Bits
                 | TypeParamConstraint::Word
+                | TypeParamConstraint::Page
         )
     })
 }

@@ -29,6 +29,7 @@ signatus = "มีเครื่องหมาย"
 insignatus = "ไม่มีเครื่องหมาย"
 bits = "บิต"
 verbum = "คำ"
+pagina = "หน้า"
 iuncta = "ทูเพิล"
 optiones = "ทางเลือก"
 praefixum = "นำหน้า"
@@ -2613,6 +2614,14 @@ help = "pass a word-aligned width (w1..w32 or words<size N>) for this word gener
 [diagnostics.SEM011.issues.word_param_default_not_word]
 message = "default type {rejected} is not a word width for word parameter {param}"
 help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
+
+[diagnostics.SEM011.issues.page_param_type_arg_not_page]
+message = "type argument {rejected} is not a page width for page parameter {param}"
+help = "pass a page-aligned buffer width (p1..p32 or pages<size N>) for this page generic parameter"
+
+[diagnostics.SEM011.issues.page_param_default_not_page]
+message = "default type {rejected} is not a page width for page parameter {param}"
+help = "use a page-aligned buffer width (p1..p32 or pages<size N>) as the default for a page generic parameter"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "การเรียก GPU builtin ใช้ได้เฉพาะภายในฟังก์ชัน device"

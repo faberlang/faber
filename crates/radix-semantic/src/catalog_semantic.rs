@@ -964,6 +964,14 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
                 .to_owned(),
         ),
+        "page_param_type_arg_not_page" => Some(
+            "pass a page-aligned buffer width (p1..p32 or pages<size N>) for this page generic parameter"
+                .to_owned(),
+        ),
+        "page_param_default_not_page" => Some(
+            "use a page-aligned buffer width (p1..p32 or pages<size N>) as the default for a page generic parameter"
+                .to_owned(),
+        ),
         "unsigned_param_default_not_unsigned" => Some(
             "use a fixed unsigned integer width (u8, u16, u32 or u64) as the default for an unsigned generic parameter"
                 .to_owned(),

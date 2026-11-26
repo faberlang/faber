@@ -2136,7 +2136,8 @@ impl TypeTable {
             | (TypeParamConstraint::Signed, TypeParamConstraint::Signed)
             | (TypeParamConstraint::Unsigned, TypeParamConstraint::Unsigned)
             | (TypeParamConstraint::Bits, TypeParamConstraint::Bits)
-            | (TypeParamConstraint::Word, TypeParamConstraint::Word) => true,
+            | (TypeParamConstraint::Word, TypeParamConstraint::Word)
+            | (TypeParamConstraint::Page, TypeParamConstraint::Page) => true,
             (TypeParamConstraint::OneOf(a_types), TypeParamConstraint::OneOf(b_types)) => {
                 self.union_members_equal(a_types, b_types)
             }
@@ -3573,7 +3574,8 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
                     | TypeParamConstraint::Signed
                     | TypeParamConstraint::Unsigned
                     | TypeParamConstraint::Bits
-                    | TypeParamConstraint::Word => true,
+                    | TypeParamConstraint::Word
+                    | TypeParamConstraint::Page => true,
                     TypeParamConstraint::OneOf(ids) => ids.iter().all(type_in_bounds),
                     TypeParamConstraint::Implet(refs) => refs
                         .iter()
@@ -3758,6 +3760,8 @@ pub enum TypeParamConstraint {
     Bits,
     /// `verbum W` (en `word W`): the argument must be a word-aligned width (`w1`..`w32` / `verba<magnitudo N>`).
     Word,
+    /// `pagina P` (en `page P`): the argument must be a page-aligned buffer width (`p1`..`p32` / `paginae<magnitudo N>`).
+    Page,
 }
 
 /// One contract named by an `implet` clause, with its type arguments.

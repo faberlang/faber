@@ -418,6 +418,8 @@ pub enum NumericParamKind {
     Bits,
     /// `verbum W` (en `word W`): 32-bit word-aligned `w1`..`w32` / `verba<magnitudo N>` widths.
     Word,
+    /// `pagina P` (en `page P`): 4 KiB page-aligned `p1`..`p32` / `paginae<magnitudo N>` buffers.
+    Page,
 }
 
 /// Authored numeric-family marker before a generic type parameter name.

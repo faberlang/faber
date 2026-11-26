@@ -203,6 +203,8 @@ struct LintContext<'a> {
     /// through `b` writes what `a` names. Keyed to the ultimate source,
     /// following chains (`c ← b ← a` maps `c` to `a`).
     alias_of: handroll::FxHashMap<radix_hir::DefId, radix_hir::DefId>,
+    /// Active `page P` generic type parameter names in the current function.
+    page_params: FxHashSet<radix_lexer::Symbol>,
     /// Bindings whose state some `varia` cell shares: WARN013's `let` advice
     /// would turn that bind into SEM065 (`const_shared_into_var`), so the
     /// source keeps `varia` without a warning. Every hop of a chain is
@@ -250,6 +252,7 @@ impl<'a> LintContext<'a> {
             inside_add_left_child: false,
             in_loop: false,
             alias_of: handroll::FxHashMap::default(),
+            page_params: FxHashSet::default(),
             shared_into_var: FxHashSet::default(),
         }
     }
@@ -416,6 +419,12 @@ impl<'a> LintContext<'a> {
         if func.field_walk_template {
             return;
         }
+        let saved_page_params = self.page_params.clone();
+        for tp in &func.type_params {
+            if tp.constraint == radix_hir::HirTypeParamConstraint::Page {
+                self.page_params.insert(tp.name);
+            }
+        }
         self.push_scope();
         for param in &func.params {
             if !self.is_name_hole(param.name) {
@@ -427,6 +436,7 @@ impl<'a> LintContext<'a> {
             self.check_block(body, false);
         }
         self.pop_scope();
+        self.page_params = saved_page_params;
     }
 
     /// Give a block its own shadowing scope while retaining module-wide use facts.
@@ -610,6 +620,7 @@ impl<'a> LintContext<'a> {
         }
         match self.types.get(ty) {
             Type::Struct(_) | Type::Interface(_) => true,
+            Type::Param(sym) if self.page_params.contains(sym) => true,
             Type::Option(inner) | Type::Alias(_, inner) => self.is_shareable_payload(*inner),
             // A tuple or union holding a shareable member aliases that
             // member's state; a scalar-only aggregate still copies.

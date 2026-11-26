@@ -1,0 +1,18 @@
++++ toml
+term = "pages"
+kind = "reject"
+grammar = ["fab_file", "generic_params", "generic_param", "page_param"]
+category = "page-param"
+canonical = false
+locale = "la"
+no_expected = "rejects"
+diagnostic = "SEM008:radix_typus_bounded_param"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix typus P in p1 p4
+functio bad<pagina P>(de P x) → w32 {
+    redde x[0]
+}

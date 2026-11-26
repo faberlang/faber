@@ -19,9 +19,18 @@ const PAGES_OPERAND_MISMATCH: &str = "pages_operand_mismatch";
 const BITS_CONVERSION_WIDTH_MISMATCH: &str = "bits_conversion_width_mismatch";
 const UNSUPPORTED_CONVERSIO: &str = "unsupported_conversio";
 
+#[derive(Clone, Copy)]
+pub(super) enum PagesKey {
+    /// A concrete `p1`..`p32` / `paginae<magnitudo N>`.
+    Count(IndexId),
+    /// A rigid `page P` parameter, whose page count is fixed only per instance.
+    Param(Symbol),
+}
+
 impl TypeChecker<'_> {
-    /// Returns the page count `IndexId` if `ty` resolves to `Type::Pages`.
-    pub(super) fn pages_count_of(&self, ty: TypeId) -> Option<IndexId> {
+    /// Returns the pages pairing key of `ty`, through outer inference, aliases, and access
+    /// markers, including an active `page P` parameter.
+    pub(super) fn pages_key_of(&self, ty: TypeId) -> Option<PagesKey> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
         let mut current = peeled;
@@ -29,21 +38,35 @@ impl TypeChecker<'_> {
             current = *inner;
         }
         match self.types.get(current) {
-            Type::Pages { count } => Some(*count),
+            Type::Pages { count } => Some(PagesKey::Count(*count)),
+            Type::Param(symbol)
+                if self.numeric_param_family(*symbol)
+                    == Some(radix_syntax::NumericParamKind::Page) =>
+            {
+                Some(PagesKey::Param(*symbol))
+            }
             _ => None,
         }
     }
 
-    /// Refuses unary negation `-x` on a `pN` operand.
+    fn pages_keys_equal(&self, a: PagesKey, b: PagesKey) -> bool {
+        match (a, b) {
+            (PagesKey::Count(ca), PagesKey::Count(cb)) => self.types.index_equals(ca, cb),
+            (PagesKey::Param(pa), PagesKey::Param(pb)) => pa == pb,
+            _ => false,
+        }
+    }
+
+    /// Refuses unary negation `-x` on a `pN` or `page P` operand.
     pub(super) fn pages_negation(&mut self, operand_ty: TypeId, span: Span) -> Option<TypeId> {
-        if self.pages_count_of(operand_ty).is_some() {
+        if self.pages_key_of(operand_ty).is_some() {
             self.invalid_operand_types(PAGES_ARITHMETIC_REFUSED, span);
             return Some(self.error_type);
         }
         None
     }
 
-    /// Checks binary operations when either operand is `Type::Pages`.
+    /// Checks binary operations when either operand is `Type::Pages` or `page P`.
     pub(super) fn pages_binary(
         &mut self,
         op: HirBinOp,
@@ -51,15 +74,15 @@ impl TypeChecker<'_> {
         rhs_ty: TypeId,
         span: Span,
     ) -> Option<TypeId> {
-        let lhs_count = self.pages_count_of(lhs_ty);
-        let rhs_count = self.pages_count_of(rhs_ty);
-        if lhs_count.is_none() && rhs_count.is_none() {
+        let lhs_key = self.pages_key_of(lhs_ty);
+        let rhs_key = self.pages_key_of(rhs_ty);
+        if lhs_key.is_none() && rhs_key.is_none() {
             return None;
         }
         let either_error = self.types.equals(lhs_ty, self.error_type)
             || self.types.equals(rhs_ty, self.error_type);
         let same_width =
-            matches!((lhs_count, rhs_count), (Some(a), Some(b)) if self.types.index_equals(a, b));
+            matches!((lhs_key, rhs_key), (Some(a), Some(b)) if self.pages_keys_equal(a, b));
 
         match op {
             HirBinOp::Add
@@ -131,9 +154,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Checks explicit conversions (`↦`) involving `Type::Pages`.
+    /// Checks explicit conversions (`↦`) involving `Type::Pages` or `page P`.
     ///
-    /// Returns `None` when neither source nor target involves `Type::Pages`.
+    /// Returns `None` when neither source nor target involves `Type::Pages` or `page P`.
     pub(super) fn check_pages_conversion(
         &mut self,
         source_ty: TypeId,
@@ -142,16 +165,16 @@ impl TypeChecker<'_> {
         recovery: Option<&mut HirExpression>,
         span: Span,
     ) -> Option<TypeId> {
-        let src_pages = self.pages_count_of(source_ty);
-        let dst_pages = self.pages_count_of(target);
+        let src_pages = self.pages_key_of(source_ty);
+        let dst_pages = self.pages_key_of(target);
 
         if src_pages.is_none() && dst_pages.is_none() {
             return None;
         }
 
-        // 1. pN ↔ pM
+        // 1. pN ↔ pM (or P ↔ P)
         if let (Some(sc), Some(dc)) = (src_pages, dst_pages) {
-            if !self.types.index_equals(sc, dc) {
+            if !self.pages_keys_equal(sc, dc) {
                 self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
                 return Some(self.error_type);
             }
@@ -161,8 +184,8 @@ impl TypeChecker<'_> {
             return Some(self.finish_words_conversion(source_ty, target, false, recovery, span));
         }
 
-        // 2. pN ↔ peer
-        let (count, from_pages, peer) = if let Some(sc) = src_pages {
+        // 2. pN / P ↔ peer
+        let (key, from_pages, peer) = if let Some(sc) = src_pages {
             (sc, true, target)
         } else {
             (dst_pages?, false, source_ty)
@@ -170,7 +193,9 @@ impl TypeChecker<'_> {
 
         // 2a. pN ↔ list<w32, size 32 * N> and checked pN ↔ list<w32> (no via)
         if let Some(cap) = self.bounded_w32_list_capacity(peer) {
-            if !self.words_scaled_index_matches(count, cap, 32) {
+            if let PagesKey::Count(count) = key
+                && !self.words_scaled_index_matches(count, cap, 32)
+            {
                 self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
                 return Some(self.error_type);
             }
@@ -189,7 +214,9 @@ impl TypeChecker<'_> {
 
         // 2b. pN ↔ list<b32, size 1024 * N> and checked pN ↔ list<b32> (no via)
         if let Some(cap) = self.bounded_b32_list_capacity(peer) {
-            if !self.words_scaled_index_matches(count, cap, 1024) {
+            if let PagesKey::Count(count) = key
+                && !self.words_scaled_index_matches(count, cap, 1024)
+            {
                 self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
                 return Some(self.error_type);
             }
@@ -208,7 +235,9 @@ impl TypeChecker<'_> {
 
         // 2c. pN ↔ list<b8, size 4096 * N> and checked pN ↔ list<b8> (requires via le|be)
         if let Some(cap) = self.bounded_b8_list_capacity(peer) {
-            if !self.words_scaled_index_matches(count, cap, 4096) {
+            if let PagesKey::Count(count) = key
+                && !self.words_scaled_index_matches(count, cap, 4096)
+            {
                 self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
                 return Some(self.error_type);
             }

@@ -227,6 +227,8 @@ pub enum TokenKind {
     Bits,
     /// Keyword identity `verbum` for word generic parameter markers.
     Verbum,
+    /// Keyword identity `pagina` for page-aligned buffer generic parameter markers.
+    Pagina,
     /// Keyword identity `modulus` in type-name syntax.
     Modulus,
     /// Keyword identity `ordo` for an enumeration declaration.

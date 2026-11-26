@@ -711,6 +711,9 @@ fn lookup_method_with_numeric_params(
             radix_syntax::NumericParamKind::Word => Type::Words {
                 count: radix_types::IndexId(0),
             },
+            radix_syntax::NumericParamKind::Page => Type::Pages {
+                count: radix_types::IndexId(0),
+            },
         };
         return radix_intrinsics::lookup_method_for_type(&proxy, lookup_name, argc);
     }
@@ -798,6 +801,9 @@ fn numeric_type_params(
             HirTypeParamConstraint::Word => {
                 Some((param.name, radix_syntax::NumericParamKind::Word))
             }
+            HirTypeParamConstraint::Page => {
+                Some((param.name, radix_syntax::NumericParamKind::Page))
+            }
             _ => None,
         })
         .collect()
@@ -811,7 +817,9 @@ fn is_aggregate(
 ) -> bool {
     let (_, ty) = types.peel_access_marker(ty);
     if let Type::Param(sym) = types.get(ty)
-        && numeric_params.contains_key(sym)
+        && numeric_params
+            .get(sym)
+            .is_some_and(|kind| *kind != radix_syntax::NumericParamKind::Page)
     {
         return false;
     }

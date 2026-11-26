@@ -1140,6 +1140,7 @@ fn device_body_from_hir(
             HirTypeParamConstraint::Unsigned => "unsigned".to_owned(),
             HirTypeParamConstraint::Bits => "bits".to_owned(),
             HirTypeParamConstraint::Word => "word".to_owned(),
+            HirTypeParamConstraint::Page => "page".to_owned(),
             // Device bodies record the contract definitions a bound names.
             HirTypeParamConstraint::Implet(bounds) => bounds
                 .iter()

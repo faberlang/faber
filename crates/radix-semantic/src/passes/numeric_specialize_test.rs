@@ -572,3 +572,88 @@ functio caller(w4 a) → u32 {
         "expected bits_conversion_width_mismatch, got: {errors:?}"
     );
 }
+
+#[test]
+fn page_generic_host_function_specializes_to_p1_and_p4() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+functio first_word<pagina P>(de P buf) → w32 {
+    redde buf[0]
+}
+
+functio caller(de p1 a, de p4 b) → w32 {
+    sit w32 r1 ← first_word(a)
+    sit w32 r2 ← first_word(b)
+    redde r1 ⊻ r2
+}
+"#,
+        Target::HirRust,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let mut hir = fixture.hir.take().expect("typed HIR");
+    let mut lanes = fixture.radix_lanes.clone();
+    let mut types = fixture.types.clone();
+    let mut interner = fixture.interner.clone();
+
+    let report = super::specialize(
+        &mut hir,
+        &fixture.resolver,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+    )
+    .expect("specialize");
+    assert_eq!(report.instance_defs.len(), 2);
+
+    let names = function_names(&hir, &interner);
+    assert!(
+        names.contains(&"first_word__p1".to_owned()),
+        "names: {names:?}"
+    );
+    assert!(
+        names.contains(&"first_word__p4".to_owned()),
+        "names: {names:?}"
+    );
+    assert!(
+        !names.contains(&"first_word".to_owned()),
+        "template should be removed: {names:?}"
+    );
+}
+
+#[test]
+fn page_generic_conversion_width_mismatch_refused_at_specialization() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+functio as_one_page_words<pagina P>(de P buf) → lista<w32, magnitudo 32> {
+    redde buf ↦ lista<w32, magnitudo 32>
+}
+
+functio caller(de p2 a) → lista<w32, magnitudo 32> {
+    redde as_one_page_words(a)
+}
+"#,
+        Target::HirRust,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let mut hir = fixture.hir.take().expect("typed HIR");
+    let mut lanes = fixture.radix_lanes.clone();
+    let mut types = fixture.types.clone();
+    let mut interner = fixture.interner.clone();
+
+    let errors = super::specialize(
+        &mut hir,
+        &fixture.resolver,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+    )
+    .expect_err("p2 -> list<w32, size 32> must fail at specialization");
+    assert!(
+        errors.iter().any(|err| {
+            err.args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "bits_conversion_width_mismatch")
+        }),
+        "expected bits_conversion_width_mismatch, got: {errors:?}"
+    );
+}
