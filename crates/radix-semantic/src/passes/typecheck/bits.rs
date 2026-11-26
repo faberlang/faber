@@ -60,9 +60,12 @@ enum BitsConversionPeer {
     /// A supported fixed binary representation with a different width. Only list-to-list
     /// conversion can regroup its storage, and that row requires an endian hint.
     OtherWidth,
-    /// A numeric representation outside the fixed binary-width rows: unsized `numerus`,
-    /// decimal `d64`, or arbitrary-precision `inf`. All are refused by these bits rows.
+    /// A numeric representation outside the fixed binary-width rows: unsized `numerus`
+    /// or `fractus`, decimal `d64`, or arbitrary-precision `inf`. All are refused.
     Unsized,
+    /// A policy-wrapped or ranged numeric representation (`wrapping<…>`, `saturating<…>`,
+    /// `trapping<…>`, policy/ranged floats). All are refused as non-raw representations.
+    NonRaw,
 }
 
 /// Pairing identity of a raw-bits operand: a concrete width or an active `bits B` parameter.
@@ -357,13 +360,11 @@ impl TypeChecker<'_> {
     /// Classifies a conversion peer by its supported binary width relative to `width`.
     ///
     /// Access markers and aliases use numeric normalization. Sized integers and binary
-    /// floats, including both 16-bit float formats, have fixed widths; primitive `fractus`
-    /// is treated as 64-bit. Decimal and arbitrary-precision representations use `Unsized`
-    /// even when their names contain a storage width. `None` means this peer is outside these
-    /// rows and must be left to general conversion dispatch; this includes policy-wrapped
-    /// and ranged numeric types, which are not reduced to storage widths by this match.
-    /// Does not bind inference variables or emit diagnostics, though resolving existing
-    /// substitutions may path-compress them.
+    /// floats, including both 16-bit float formats, have fixed widths. Unsized `numerus`
+    /// and `fractus`, decimal `d64`, and `inf` use `Unsized`. Policy-wrapped and ranged
+    /// numeric types use `NonRaw`. `None` means this peer is outside these rows and must
+    /// be left to general conversion dispatch. Does not bind inference variables or emit
+    /// diagnostics, though resolving existing substitutions may path-compress them.
     fn bits_conversion_peer(&self, width: BitsWidth, other: TypeId) -> Option<BitsConversionPeer> {
         use radix_types::NumericWidth as W;
         let other = self.numeric_expected_type(self.resolve_inferred_type(other));
@@ -379,13 +380,17 @@ impl TypeChecker<'_> {
             Type::SizedNumeric(_, W::U8 | W::I8) => Some(same(8)),
             Type::SizedNumeric(_, W::U16 | W::I16 | W::F16 | W::BF16) => Some(same(16)),
             Type::SizedNumeric(_, W::U32 | W::I32 | W::F32) => Some(same(32)),
-            Type::SizedNumeric(_, W::U64) => Some(same(64)),
-            Type::SizedNumeric(_, W::I64 | W::F64) | Type::Primitive(Primitive::Fractus) => {
-                Some(same(64))
-            }
-            Type::SizedNumeric(_, W::D64 | W::Inf) | Type::Primitive(Primitive::Numerus) => {
+            Type::SizedNumeric(_, W::U64 | W::I64 | W::F64) => Some(same(64)),
+            Type::SizedNumeric(_, W::D64 | W::Inf)
+            | Type::Primitive(Primitive::Numerus | Primitive::Fractus) => {
                 Some(BitsConversionPeer::Unsized)
             }
+            Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(..)
+            | Type::RangedFloat { .. } => Some(BitsConversionPeer::NonRaw),
             _ => None,
         }
     }
@@ -679,6 +684,9 @@ impl TypeChecker<'_> {
                 self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
                 return Some(self.error_type);
             }
+            if byte_order_noop {
+                return Some(self.resolve_inferred_type(target));
+            }
             return None;
         }
         // Unrecognized representations belong to general conversion dispatch, not the
@@ -695,6 +703,7 @@ impl TypeChecker<'_> {
             BitsConversionPeer::OtherWidth | BitsConversionPeer::Unsized => {
                 BITS_CONVERSION_WIDTH_MISMATCH
             }
+            BitsConversionPeer::NonRaw => UNSUPPORTED_CONVERSION,
         };
         self.invalid_conversion(issue, span);
         Some(self.error_type)

@@ -106,6 +106,7 @@ const ISSUE_DECIMAL_ENDIAN_HINT_REJECTED: &str = "decimal_endianness_hint_reject
 // named (`via floor|ceil|half_even|trunc`).
 const ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING: &str = "float_to_integer_requires_rounding";
 const ISSUE_CONVERSION_VIA_UNKNOWN_HINT: &str = "conversio_via_unknown_hint";
+const ISSUE_CONVERSION_VIA_TARGET_TAKES_NO_HINT: &str = "conversio_via_target_takes_no_hint";
 const ISSUE_BYTES_TO_BIVALENS_UNSUPPORTED: &str = "octeti_to_bivalens_unsupported";
 const ISSUE_LIST_TO_TEXT_UNSUPPORTED: &str = "lista_to_textus_unsupported";
 const ISSUE_TEXT_TO_LIST_UNSUPPORTED: &str = "textus_to_lista_unsupported";
@@ -1295,6 +1296,22 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
 
+        if !rounded
+            && !params.is_empty()
+            && !self.conversion_fallback_hint_allowed(source_ty, target_resolved, params)
+        {
+            let hint = self
+                .interner
+                .map(|interner| interner.resolve(params[0]).to_owned())
+                .unwrap_or_default();
+            self.errors.push(
+                SemanticError::structured(SemanticErrorKind::ConversionInvalid, span)
+                    .with_arg("issue", ISSUE_CONVERSION_VIA_TARGET_TAKES_NO_HINT)
+                    .with_arg("hint", hint),
+            );
+            return self.error_type;
+        }
+
         if let Some(recovery) = recovery {
             self.note_conversion_recovery_checked(recovery, target_resolved);
         } else {
@@ -2399,6 +2416,54 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether a `via` hint that reached the scalar fallback belongs to one
+    /// of its remaining hint-bearing rows (`inf ↔ bytes via le|be`,
+    /// `bytes ↦ numeric via le|be`, or `text ↦ integer via hex|bin|oct`).
+    fn conversion_fallback_hint_allowed(
+        &self,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+    ) -> bool {
+        let source_resolved = self.resolve_inferred_type(source_ty);
+        let target_family = self.bytes_conversion_family(target_resolved);
+        let source_family = match self.types.get(source_resolved) {
+            Type::BoundedOcteti { .. }
+                if matches!(
+                    target_family,
+                    PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
+                ) =>
+            {
+                PrimitiveConversionFamily::Bytes
+            }
+            _ => self.bytes_conversion_family(source_ty),
+        };
+        if self.is_inf_type(source_ty)
+            && matches!(target_family, PrimitiveConversionFamily::Bytes)
+            && self.conversion_has_endian_hint(params)
+        {
+            return true;
+        }
+        if matches!(source_family, PrimitiveConversionFamily::Bytes)
+            && matches!(
+                target_family,
+                PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
+            )
+            && self.conversion_has_endian_hint(params)
+        {
+            return true;
+        }
+        let source_is_text = matches!(
+            self.types.get(self.peel_alias_chain(source_resolved)),
+            Type::Primitive(Primitive::Textus | Primitive::Ascii | Primitive::Littera)
+                | Type::BoundedAscii { .. }
+                | Type::BoundedTextus { .. }
+        );
+        source_is_text
+            && self.is_integer_conversion_operand(target_resolved)
+            && self.conversion_has_ascii_format_hint(params)
+    }
+
     /// Admit fallback only after specialized refusals have had precedence.
     ///
     /// Equality, dynamic/unknown/parameter escapes, structural families, and
@@ -2590,6 +2655,7 @@ impl TypeChecker<'_> {
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. } => true,
             Type::SizedNumeric(Primitive::Numerus, width) => !width.is_decimal(),
+            Type::Param(sym) => self.is_integer_param_symbol(*sym),
             _ => false,
         }
     }
