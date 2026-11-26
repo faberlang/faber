@@ -3758,7 +3758,13 @@ impl BodyFacts<'_> {
             self.check_intermediate(span, range);
             return;
         };
-        if self.has_signed_coordinate_input || contains_shape(bounds) {
+        let own_is_wide = own.is_some_and(|own| {
+            matches!(
+                (constant(&own.minimum), constant(&own.maximum)),
+                (Some(low), Some(high)) if low < narrow_min || high > narrow_max
+            )
+        });
+        if self.has_signed_coordinate_input || (contains_shape(bounds) && !own_is_wide) {
             self.check_intermediate(span, range);
             return;
         }
@@ -3786,8 +3792,23 @@ impl BodyFacts<'_> {
                 && maximum.maximum.is_some_and(|value| value <= high)
         };
         if !fits(WIDE_INTEGER_MIN, WIDE_INTEGER_MAX) {
-            self.failures
-                .push(KernelRequirementFailure::UnsupportedIntegerRange { span });
+            if contains_shape(bounds)
+                && own_is_wide
+                && let Some(range) = range.0
+            {
+                if !fits(narrow_min, narrow_max) {
+                    self.wide_intermediates.push((span, range.clone(), true));
+                }
+                self.conditions.push(KernelExtentCondition {
+                    span,
+                    range,
+                    minimum: WIDE_INTEGER_MIN,
+                    maximum: WIDE_INTEGER_MAX,
+                });
+            } else {
+                self.failures
+                    .push(KernelRequirementFailure::UnsupportedIntegerRange { span });
+            }
         } else if !fits(narrow_min, narrow_max)
             && let Some(range) = range.0
         {

@@ -193,42 +193,55 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The typed integer peer a dimension read adopts in arithmetic, when one applies.
+    /// The typed integer peer a dimension expression adopts in arithmetic, when one applies.
     ///
-    /// WHY (#2546): `j` and `N` carry an exact interval `0 ‥ E`, not a source width. Beside
-    /// a `signed I` / `unsigned U` value, or in a kernel beside an unsigned width its `i32`
-    /// carrier cannot widen into, the expression is exact integer math typed by the peer;
-    /// the destination store applies the peer's width. Peers the ordinary widening and
-    /// range rules already admit keep those rules, so unguided reads keep their default
-    /// carrier (`i32` in kernels, `int` on host).
+    /// WHY (#2546, #2564): `j` and `N` (and arithmetic over them and constants) carry an
+    /// exact interval `0 ‥ E`, not a source width. Beside a `signed I` / `unsigned U` value
+    /// (host or kernel), a concrete fixed-width integer on host, or `u32`/`u64` in a kernel,
+    /// the expression is exact integer math: `I`/`U` keeps its parameter (specialized to the
+    /// 64-bit envelope), `u64` keeps `u64`, and narrower fixed-width peers compute in the
+    /// 64-bit signed envelope (`int`) so intermediate arithmetic like `j - h` never traps
+    /// before the destination store narrows and checks it (Ruling 51).
     fn dimension_peer_type(
-        &self,
+        &mut self,
         lhs: &HirExpression,
         rhs: &HirExpression,
         lhs_ty: TypeId,
         rhs_ty: TypeId,
     ) -> Option<TypeId> {
-        let (peer, peer_ty) = if self.is_dimension_read(lhs) && !self.is_dimension_read(rhs) {
+        let (peer, peer_ty) = if self.is_dimension_expr(lhs) && !self.is_dimension_expr(rhs) {
             (rhs, rhs_ty)
-        } else if self.is_dimension_read(rhs) && !self.is_dimension_read(lhs) {
+        } else if self.is_dimension_expr(rhs) && !self.is_dimension_expr(lhs) {
             (lhs, lhs_ty)
         } else {
             return None;
         };
-        // A dimension expression beside another stays on the ordinary carrier rules.
-        if self.is_dimension_expr(peer) {
+        // An untyped constant beside a dimension expression (`j + 1`) is not a typed
+        // peer; it stays on the ordinary range/carrier rules.
+        if integer_range::is_const_int(peer) {
             return None;
         }
         let peer_ty = self.resolve_inferred_type(peer_ty);
         let shape = self.integer_shape(peer_ty)?;
-        let adopts = match (shape.family, shape.width) {
-            (IntFamily::IntegerParam(..), _) => true,
-            (IntFamily::Plain, Some(NumericWidth::U32 | NumericWidth::U64)) => {
-                self.current_device_function
+        match (shape.family, shape.width) {
+            (IntFamily::IntegerParam(..), _) => Some(self.types.peel_access_marker(peer_ty).1),
+            (IntFamily::Plain, Some(NumericWidth::U64)) => {
+                Some(self.types.peel_access_marker(peer_ty).1)
             }
-            _ => false,
-        };
-        adopts.then(|| self.types.peel_access_marker(peer_ty).1)
+            (IntFamily::Plain, Some(NumericWidth::U32)) => Some(self.number_type()),
+            (
+                IntFamily::Plain,
+                Some(
+                    NumericWidth::I8
+                    | NumericWidth::I16
+                    | NumericWidth::I32
+                    | NumericWidth::I64
+                    | NumericWidth::U8
+                    | NumericWidth::U16,
+                ),
+            ) if !self.current_device_function => Some(self.number_type()),
+            _ => None,
+        }
     }
 
     /// Select a numeric arithmetic result when no expression-range rule applies.
