@@ -276,6 +276,9 @@ pub mod text {
     /// A byte list whose length does not fill the tensor it is converted to.
     pub const BYTES_TENSOR_LENGTH_MISMATCH: &str = "list<b8> tensor length mismatch";
 
+    /// A packed-word list whose length is not the shape's padded word count.
+    pub const PACKED_WORDS_LENGTH_MISMATCH: &str = "packed tensor word count does not match shape";
+
     /// A width-changing `lista<bN>` conversion whose byte total is not a whole
     /// number of target elements.
     pub const BITS_LIST_LENGTH_MISMATCH: &str = "bits list length mismatch";

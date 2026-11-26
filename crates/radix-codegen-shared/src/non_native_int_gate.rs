@@ -1,9 +1,11 @@
 //! Non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63` excluding `{8, 16, 32}`)
 //! target admission gate.
 //!
-//! Phase 1 admits `Target::HirFaber` (Faber re-emission / formatting) and
-//! `Target::HirFhir` (analyzed HIR artifact); every other target refuses by name
-//! (`non_native_int_width_target_unsupported`) until MIR/CLIF/KIR/Rust lowering lands.
+//! Phase 2 admits `Target::HirFaber` (Faber re-emission / formatting),
+//! `Target::HirFhir` (analyzed HIR artifact) and the Rust emitter (native-register
+//! scalar carriers plus bit-packed `tensor<uK|iK>` storage in the Rust runtime);
+//! every other target refuses by name (`non_native_int_width_target_unsupported`)
+//! until its MIR/CLIF/KIR lowering lands.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -12,9 +14,13 @@ use radix_types::TypeTable;
 
 const ISSUE: &str = "non_native_int_width_target_unsupported";
 
-/// Target identities exempt from the non-native integer width rejection in Phase 1.
+/// Target identities exempt from the non-native integer width rejection, named
+/// once and shared: the two Phase 1 artifact targets and the Rust emitter.
+const NON_NATIVE_INT_ADMITS: &[Target] = &[Target::HirFaber, Target::HirFhir, Target::HirRust];
+
+/// Target identities exempt from the non-native integer width rejection.
 fn target_admits_non_native_int(target: Target) -> bool {
-    matches!(target, Target::HirFaber | Target::HirFhir)
+    NON_NATIVE_INT_ADMITS.contains(&target)
 }
 
 /// Reject an authored non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63`)

@@ -3,18 +3,18 @@ use radix_target::Target;
 use radix_types::{NumericWidth, Primitive, TypeTable};
 
 #[test]
-fn admits_non_native_int_on_faber_and_fhir_and_rejects_other_targets() {
+fn admits_non_native_int_on_faber_fhir_and_rust_and_rejects_other_targets() {
     let mut types = TypeTable::new();
     let _ = types.sized_numeric(Primitive::Numerus, NumericWidth::UnsignedBits(6));
 
     assert!(reject_non_native_int_type(&types, Target::HirFaber).is_ok());
     assert!(reject_non_native_int_type(&types, Target::HirFhir).is_ok());
+    assert!(reject_non_native_int_type(&types, Target::HirRust).is_ok());
 
     for target in [
         Target::MirClif,
         Target::MirStepper,
         Target::MirFmir,
-        Target::HirRust,
         Target::HirTypeScript,
         Target::HirGo,
         Target::HirSwift,

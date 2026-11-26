@@ -38,12 +38,22 @@ pub const MATRIX_ISSUE: &str = "matrix_lift_unsupported_on_target";
 /// Emitters that own this policy must refuse under this exact string.
 pub const EQUALITY_ISSUE: &str = "tensor_equality_unsupported_on_target";
 
+/// The Rust emitter, named once and shared by every Rust-specific admission
+/// row in this module.
+const RUST_TARGETS: &[Target] = &[Target::HirRust];
+
+/// Whether `target` is the Rust emitter.
+fn is_rust_target(target: Target) -> bool {
+    RUST_TARGETS.contains(&target)
+}
+
 /// Whether the target emitter owns local shaped-lift and register admission.
 fn emitter_owns_shaped_lift_policy(target: Target) -> bool {
-    matches!(
-        target,
-        Target::HirRust | Target::HirPython | Target::HirTypeScript | Target::HirGo
-    )
+    is_rust_target(target)
+        || matches!(
+            target,
+            Target::HirPython | Target::HirTypeScript | Target::HirGo
+        )
 }
 
 /// How the operands of a gated register form are written.
@@ -142,7 +152,7 @@ fn reject_tensor_lift_list_gates(
     }
     // Delegation order is observable: a list rejection wins over a later shaped witness.
     // Rust has its own list lift emission, but still needs the separate window policy.
-    if !matches!(target, Target::HirRust) {
+    if !is_rust_target(target) {
         crate::lista_lift_gate::reject_lista_lift(hir, types, target)?;
     }
     crate::list_window_gate::reject_list_window(hir, types, target)?;
@@ -428,7 +438,7 @@ fn lifted_form(
         // The Rust runtime carries `vel` over a nullable-element tensor (a
         // shifted edge view) with a scalar fallback as `Tensor::coalesce`.
         HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, rhs)
-            if matches!(target, Target::HirRust)
+            if is_rust_target(target)
                 && is_nullable_tensor(types, lhs.ty)
                 && tensor_element(types, rhs.ty).is_none() =>
         {
@@ -443,7 +453,7 @@ fn lifted_form(
         ) => {
             tensor_element(types, lhs.ty)?;
             tensor_element(types, rhs.ty)?;
-            if matches!(target, Target::HirRust) {
+            if is_rust_target(target) {
                 return None;
             }
             let spelling = if matches!(op, HirBinOp::Eq | HirBinOp::StrictEq) {
