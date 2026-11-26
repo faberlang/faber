@@ -25,7 +25,22 @@ impl IntFamily {
             Type::Primitive(Primitive::Numerus) | Type::RangedInt { .. } | Type::WitnessRangedInt { .. } => {
                 Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX })
             }
-            Type::SizedNumeric(Primitive::Numerus, width) | Type::SaturatingWord(width) => Some(match width {
+            // Exact narrow integers compute in the 64-bit exact carrier; the store checks the slot.
+            Type::SizedNumeric(
+                Primitive::Numerus,
+                NumericWidth::I8
+                | NumericWidth::I16
+                | NumericWidth::I32
+                | NumericWidth::I64
+                | NumericWidth::U8
+                | NumericWidth::U16
+                | NumericWidth::U32,
+            ) => Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX }),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => {
+                Some(Self::Unsigned { bits: 64, max: u64::MAX })
+            }
+            Type::SizedNumeric(Primitive::Numerus, _) => None,
+            Type::SaturatingWord(width) => Some(match width {
                 NumericWidth::I8 => Self::Signed { bits: 8, min: i64::from(i8::MIN), max: i64::from(i8::MAX) },
                 NumericWidth::I16 => Self::Signed { bits: 16, min: i64::from(i16::MIN), max: i64::from(i16::MAX) },
                 NumericWidth::I32 => Self::Signed { bits: 32, min: i64::from(i32::MIN), max: i64::from(i32::MAX) },
@@ -52,16 +67,6 @@ impl IntFamily {
                 }
             }
         }
-    }
-}
-
-fn modular_bits(width: NumericWidth) -> i64 {
-    match width {
-        NumericWidth::I8 | NumericWidth::U8 => 8,
-        NumericWidth::I16 | NumericWidth::U16 => 16,
-        NumericWidth::I32 | NumericWidth::U32 => 32,
-        NumericWidth::I64 | NumericWidth::U64 => 64,
-        _ => 64,
     }
 }
 
@@ -168,8 +173,14 @@ impl FunctionBuilder<'_> {
         if self.device_role.is_some() {
             return None;
         }
+        let place_ty = MirType::semantic(payload_ty);
         let op_ty = if in_place {
-            MirType::semantic(payload_ty)
+            match self.normalized_type(payload_ty) {
+                Type::ModularWord(_)
+                | Type::SaturatingWord(_)
+                | Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => place_ty,
+                _ => MirType::semantic(self.types.primitive(Primitive::Numerus)),
+            }
         } else {
             self.expr_ty(expr)?
         };
@@ -178,20 +189,23 @@ impl FunctionBuilder<'_> {
         if in_place {
             let place = self.lower_projectable_place(receiver)?;
             let lhs = MirOperand::Place(place.clone());
-            let rhs_raw = self.lower_expr_value(&arg.expr)?;
-            let rhs = MirOperand::Temp(self.assign_new_temp(MirValueKind::Operand(rhs_raw), arg_ty, expr.span));
-            let helper = self.push_scalar_arith_helper(op, op_ty, arg_ty, op_ty, textus, expr.span);
+            let rhs = self.lower_call_arg_value(&arg.expr)?;
+            let helper = self.push_scalar_arith_helper(op, place_ty, arg_ty, op_ty, textus, expr.span);
             let value =
                 self.lower_failable_call(MirCallee::Function(helper), vec![lhs, rhs], op_ty, textus, None, expr.span);
-            self.assign(place, value, op_ty, expr.span);
+            let stored = if self.is_integer_store_slot(place_ty) {
+                let site = self.assignment_store_site(receiver, &place);
+                self.integer_store_convert(value, op_ty, place_ty, site, expr.span)
+            } else {
+                value
+            };
+            self.assign(place, stored, place_ty, expr.span);
             Some(MirOperand::Constant(MirConstant::Unit))
         } else {
-            let lhs_ty = MirType::semantic(payload_ty);
-            let lhs_raw = self.lower_expr_value(receiver)?;
-            let lhs = MirOperand::Temp(self.assign_new_temp(MirValueKind::Operand(lhs_raw), lhs_ty, expr.span));
-            let rhs_raw = self.lower_expr_value(&arg.expr)?;
-            let rhs = MirOperand::Temp(self.assign_new_temp(MirValueKind::Operand(rhs_raw), arg_ty, expr.span));
-            let helper = self.push_scalar_arith_helper(op, lhs_ty, arg_ty, op_ty, textus, expr.span);
+            let lhs = self.lower_call_arg_value(receiver)?;
+            let rhs = self.lower_call_arg_value(&arg.expr)?;
+            let helper =
+                self.push_scalar_arith_helper(op, MirType::semantic(payload_ty), arg_ty, op_ty, textus, expr.span);
             Some(self.lower_failable_call(MirCallee::Function(helper), vec![lhs, rhs], op_ty, textus, None, expr.span))
         }
     }
@@ -218,8 +232,8 @@ impl FunctionBuilder<'_> {
                 };
                 let decimal = self.is_decimal_receiver(receiver_ty);
                 let numerus_ty = MirType::semantic(self.types.primitive(Primitive::Numerus));
-                let base = self.lower_expr_value(receiver)?;
-                let argument = self.lower_expr_value(&arg.expr)?;
+                let base = self.lower_call_arg_value(receiver)?;
+                let argument = self.lower_call_arg_value(&arg.expr)?;
                 let argument_ty = self.expr_ty(&arg.expr)?;
                 let (exponent_ty, exponent) = if decimal {
                     let argument_temp = self.assign_new_temp(MirValueKind::Operand(argument), argument_ty, expr.span);
@@ -242,17 +256,37 @@ impl FunctionBuilder<'_> {
                 } else {
                     (argument_ty, argument)
                 };
-                let (base_start, exponent_start) =
-                    self.integer_potentia_starts(base, exponent, receiver_ty, ty, &arg.expr, expr.span);
-                let base_arg =
-                    MirOperand::Temp(self.assign_new_temp(MirValueKind::Operand(base_start), ty, expr.span));
+                let (base_start, exponent_start, helper_receiver_ty, helper_arg_ty) =
+                    if let Some(half_value) = self.integer_power_peeled_half(receiver_ty, ty, &arg.expr) {
+                        let half = MirOperand::Constant(MirConstant::Int(half_value));
+                        if half_value == 0 {
+                            (MirOperand::Constant(MirConstant::Int(1)), half, numerus_ty, numerus_ty)
+                        } else {
+                            let squared = self.binary_temp(MirBinOp::Mul, base.clone(), base, ty, expr.span);
+                            (squared, half, ty, numerus_ty)
+                        }
+                    } else {
+                        (base, exponent, MirType::semantic(receiver_ty), exponent_ty)
+                    };
+                let base_arg = MirOperand::Temp(self.assign_new_temp(
+                    MirValueKind::Operand(base_start),
+                    helper_receiver_ty,
+                    expr.span,
+                ));
                 let exponent_arg = MirOperand::Temp(self.assign_new_temp(
                     MirValueKind::Operand(exponent_start),
-                    exponent_ty,
+                    helper_arg_ty,
                     expr.span,
                 ));
                 let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
-                let helper = self.push_scalar_arith_helper(ScalarArithOp::Pow, ty, exponent_ty, ty, textus, expr.span);
+                let helper = self.push_scalar_arith_helper(
+                    ScalarArithOp::Pow,
+                    helper_receiver_ty,
+                    helper_arg_ty,
+                    ty,
+                    textus,
+                    expr.span,
+                );
                 Some(self.lower_failable_call(
                     MirCallee::Function(helper),
                     vec![base_arg, exponent_arg],
@@ -919,10 +953,12 @@ impl FunctionBuilder<'_> {
             );
             self.switch_to(min_neg_one_block);
             if is_mod && !is_modular {
-                self.terminate_current(
-                    MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(0)))),
+                let zero = self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                    return_ty,
                     span,
                 );
+                self.terminate_current(MirTerminatorKind::Return(Some(zero)), span);
             } else {
                 let sym = if is_modular {
                     self.context.diagnostic_modulus_division_failed
@@ -975,35 +1011,7 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(non_neg);
-        if let Type::ModularWord(width) = normalized {
-            let limit = modular_bits(width);
-            let too_far = self.binary_temp(
-                MirBinOp::GtEq,
-                rhs.clone(),
-                MirOperand::Constant(MirConstant::Int(limit)),
-                bool_ty,
-                span,
-            );
-            let err_over = self.fresh_block(span);
-            let do_op = self.fresh_block(span);
-            self.terminate_current(
-                MirTerminatorKind::Branch { condition: too_far, then_block: err_over, else_block: do_op },
-                span,
-            );
-            self.switch_to(err_over);
-            self.terminate_current(
-                MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
-                    self.context.diagnostic_numerus_overflow,
-                ))),
-                span,
-            );
-            self.switch_to(do_op);
-            let result = self.binary_temp(mir_op, lhs, rhs, return_ty, span);
-            self.terminate_current(MirTerminatorKind::Return(Some(result)), span);
-            return;
-        }
-
-        if is_shr {
+        if is_shr || matches!(normalized, Type::ModularWord(_)) {
             let result = self.binary_temp(mir_op, lhs, rhs, return_ty, span);
             self.terminate_current(MirTerminatorKind::Return(Some(result)), span);
             return;
@@ -1030,7 +1038,12 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(ret_zero);
-        self.terminate_current(MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(0)))), span);
+        let zero = self.assign_temp(
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+            return_ty,
+            span,
+        );
+        self.terminate_current(MirTerminatorKind::Return(Some(zero)), span);
 
         self.switch_to(check_limit);
         let limit = match family {

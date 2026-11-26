@@ -129,32 +129,8 @@ impl FunctionBuilder<'_> {
         // `place ↑` is a store: the exact successor lands in the slot under the slot's policy, and
         // a failure has the store identity.
         let value = if !self.is_device_lowering() && self.is_integer_store_slot(ty) {
-            let slot = match &inc_dec.target.kind {
-                HirExpressionKind::Path(_) | HirExpressionKind::Field(..) => place
-                    .projections
-                    .iter()
-                    .rev()
-                    .find_map(|projection| match projection {
-                        MirProjection::Field(name) => Some(*name),
-                        _ => None,
-                    })
-                    .or_else(|| match place.base {
-                        MirPlaceBase::Local(id) => self
-                            .locals
-                            .iter()
-                            .find(|local| local.id == id)
-                            .and_then(|local| local.name),
-                        MirPlaceBase::Temp(_) => None,
-                    }),
-                _ => None,
-            };
-            let site = radix_hir::HirStoreSite {
-                kind: radix_hir::HirStoreKind::Assignment,
-                slot,
-                inferred_from: None,
-                inferred_text: None,
-            };
-            self.integer_store_convert(value, ty, site, span)
+            let site = self.assignment_store_site(&inc_dec.target, &place);
+            self.integer_store_convert(value, ty, ty, site, span)
         } else {
             value
         };
@@ -180,11 +156,41 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Store site metadata for an assignment into `place` targeting `target`.
+    pub(super) fn assignment_store_site(&self, target: &HirExpression, place: &MirPlace) -> radix_hir::HirStoreSite {
+        let slot = match &target.kind {
+            HirExpressionKind::Path(_) | HirExpressionKind::Field(..) => place
+                .projections
+                .iter()
+                .rev()
+                .find_map(|projection| match projection {
+                    MirProjection::Field(name) => Some(*name),
+                    _ => None,
+                })
+                .or_else(|| match place.base {
+                    MirPlaceBase::Local(id) => self
+                        .locals
+                        .iter()
+                        .find(|local| local.id == id)
+                        .and_then(|local| local.name),
+                    MirPlaceBase::Temp(_) => None,
+                }),
+            _ => None,
+        };
+        radix_hir::HirStoreSite {
+            kind: radix_hir::HirStoreKind::Assignment,
+            slot,
+            inferred_from: None,
+            inferred_text: None,
+        }
+    }
+
     /// A checked `Convert` of an integer value into its own slot type: the store node for a
-    /// position whose HIR carries no `Conversio` (`x ↑`).
+    /// position whose HIR carries no `Conversio` (`x ↑`, `x.sinistra(n)`).
     pub(super) fn integer_store_convert(
         &mut self,
         value: MirOperand,
+        source_ty: MirType,
         slot_ty: MirType,
         site: radix_hir::HirStoreSite,
         span: Span,
@@ -196,7 +202,7 @@ impl FunctionBuilder<'_> {
             MirIntrinsic::Convert(MirConversion {
                 store: Some(site),
                 flavor: MirConversionFlavor::Runtime,
-                source_ty: slot_ty,
+                source_ty,
                 target_ty: slot_ty,
                 params: Vec::new(),
                 recovery: None,

@@ -61,6 +61,9 @@ pub mod test_support;
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
 #[cfg(test)]
+#[path = "integer_literal_method_test.rs"]
+mod integer_literal_method_test;
+#[cfg(test)]
 #[path = "itera_destructure_test.rs"]
 mod itera_destructure_tests;
 
