@@ -1,0 +1,34 @@
++++ toml
+term = "signed-param"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "generic_type_default", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = true
+summary = "A signed-integer generic type parameter stays opaque while accepting i8 through i64 witnesses."
+syntax = "fn identity<signed I>(I value) → I — the word `signed` constrains I to i8, i16, i32 or i64"
+related = ["generic", "generic-defaults", "float-param", "unsigned-param"]
+locale = "en"
+
++++ faber
+fn identity<signed I = i32>(I value) → I {
+    return value
+}
+
+fn named<signed>(signed value) → signed {
+    return value
+}
+
+main {
+    let i8 small ← -3
+    let i64 wide ← 9000000000
+    print identity(small)
+    print identity(wide)
+    print identity<i16>(-300)
+    print named(5)
+}
+
++++ text stdout
+-3
+9000000000
+-300
+5

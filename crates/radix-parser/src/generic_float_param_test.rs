@@ -82,12 +82,12 @@ fn parses_latin_and_english_float_markers_on_function_and_kernel_heads() {
     assert!(latin.success(), "Latin parse errors: {:?}", latin.errors);
     assert!(
         only_function(&latin, 0).type_params[0]
-            .float_marker
+            .numeric_marker
             .is_some()
     );
     let kernel = only_function(&latin, 1);
     assert!(kernel.kernel_head);
-    assert!(kernel.type_params[0].float_marker.is_some());
+    assert!(kernel.type_params[0].numeric_marker.is_some());
 
     let english = parse_with_surface(
         "fn f<float F = f32>(F x) → F { return x }\nkernel k<float G = f64>(G x) → G { return x }",
@@ -100,14 +100,14 @@ fn parses_latin_and_english_float_markers_on_function_and_kernel_heads() {
     );
     let function = only_function(&english, 0);
     assert!(!function.kernel_head);
-    assert!(function.type_params[0].float_marker.is_some());
+    assert!(function.type_params[0].numeric_marker.is_some());
     assert!(matches!(
         function.type_params[0].default,
         Some(GenericParamDefault::Typus(_))
     ));
     let kernel = only_function(&english, 1);
     assert!(kernel.kernel_head);
-    assert!(kernel.type_params[0].float_marker.is_some());
+    assert!(kernel.type_params[0].numeric_marker.is_some());
     assert!(matches!(
         kernel.type_params[0].default,
         Some(GenericParamDefault::Typus(_))
@@ -122,7 +122,7 @@ fn lone_float_type_spelling_remains_an_ordinary_type_parameter_name() {
     let param = &only_function(&result, 0).type_params[0];
     assert_eq!(param.kind, GenericParamKind::Typus);
     assert_eq!(result.interner.resolve(param.name.name), "float");
-    assert_eq!(param.float_marker, None);
+    assert_eq!(param.numeric_marker, None);
 }
 
 #[test]

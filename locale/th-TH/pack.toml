@@ -25,6 +25,8 @@ iacit = "โยนผล"
 immutata = "ไม่เปลี่ยนแปลง"
 interna = "ภายในองค์กร"
 magnitudo = "ขนาด"
+signatus = "มีเครื่องหมาย"
+insignatus = "ไม่มีเครื่องหมาย"
 iuncta = "ทูเพิล"
 optiones = "ทางเลือก"
 praefixum = "นำหน้า"
@@ -2568,6 +2570,22 @@ help = "ส่งความกว้างทศนิยมไบนารี
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "ชนิดข้อมูลเริ่มต้น {rejected} ไม่ใช่จำนวนทศนิยมไบนารีสำหรับพารามิเตอร์ที่จำกัดด้วยทศนิยม {param}"
 help = "ใช้ความกว้างทศนิยมไบนารี (f16, bf16, f32, f64 หรือ float) เป็นค่าเริ่มต้นสำหรับพารามิเตอร์ generic ที่จำกัดด้วยทศนิยม"
+
+[diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
+message = "อาร์กิวเมนต์ชนิดข้อมูล {rejected} ไม่ใช่ความกว้างจำนวนเต็มมีเครื่องหมายแบบคงที่สำหรับพารามิเตอร์มีเครื่องหมาย {param}"
+help = "ส่งความกว้างจำนวนเต็มมีเครื่องหมายแบบคงที่ (i8, i16, i32 หรือ i64) สำหรับพารามิเตอร์ generic มีเครื่องหมายนี้"
+
+[diagnostics.SEM011.issues.signed_param_default_not_signed]
+message = "ชนิดข้อมูลเริ่มต้น {rejected} ไม่ใช่ความกว้างจำนวนเต็มมีเครื่องหมายแบบคงที่สำหรับพารามิเตอร์มีเครื่องหมาย {param}"
+help = "ใช้ความกว้างจำนวนเต็มมีเครื่องหมายแบบคงที่ (i8, i16, i32 หรือ i64) เป็นค่าเริ่มต้นของพารามิเตอร์ generic มีเครื่องหมาย"
+
+[diagnostics.SEM011.issues.unsigned_param_type_arg_not_unsigned]
+message = "อาร์กิวเมนต์ชนิดข้อมูล {rejected} ไม่ใช่ความกว้างจำนวนเต็มไม่มีเครื่องหมายแบบคงที่สำหรับพารามิเตอร์ไม่มีเครื่องหมาย {param}"
+help = "ส่งความกว้างจำนวนเต็มไม่มีเครื่องหมายแบบคงที่ (u8, u16, u32 หรือ u64) สำหรับพารามิเตอร์ generic ไม่มีเครื่องหมายนี้"
+
+[diagnostics.SEM011.issues.unsigned_param_default_not_unsigned]
+message = "ชนิดข้อมูลเริ่มต้น {rejected} ไม่ใช่ความกว้างจำนวนเต็มไม่มีเครื่องหมายแบบคงที่สำหรับพารามิเตอร์ไม่มีเครื่องหมาย {param}"
+help = "ใช้ความกว้างจำนวนเต็มไม่มีเครื่องหมายแบบคงที่ (u8, u16, u32 หรือ u64) เป็นค่าเริ่มต้นของพารามิเตอร์ generic ไม่มีเครื่องหมาย"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "การเรียก GPU builtin ใช้ได้เฉพาะภายในฟังก์ชัน device"

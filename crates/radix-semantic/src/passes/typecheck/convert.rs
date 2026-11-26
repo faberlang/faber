@@ -2353,7 +2353,7 @@ impl TypeChecker<'_> {
             | Type::SizedNumeric(Primitive::Fractus, _)
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. } => PrimitiveConversionFamily::Float,
-            Type::Param(sym) if self.current_float_type_params.contains(sym) => {
+            Type::Param(sym) if self.is_float_param_symbol(*sym) => {
                 PrimitiveConversionFamily::Float
             }
             Type::Primitive(Primitive::Bivalens) => PrimitiveConversionFamily::Bivalens,

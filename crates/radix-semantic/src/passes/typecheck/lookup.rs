@@ -360,6 +360,19 @@ impl TypeChecker<'_> {
         )
     }
 
+    /// Numeric family of an active rigid generic parameter named `symbol`, if it has one.
+    pub(super) fn numeric_param_family(
+        &self,
+        symbol: Symbol,
+    ) -> Option<radix_syntax::NumericParamKind> {
+        self.current_numeric_type_params.get(&symbol).copied()
+    }
+
+    /// Whether `symbol` names an active rigid `float F` parameter.
+    pub(super) fn is_float_param_symbol(&self, symbol: Symbol) -> bool {
+        self.numeric_param_family(symbol) == Some(radix_syntax::NumericParamKind::Float)
+    }
+
     /// Recognize `float`-constrained generic type parameters through aliases and access markers.
     pub(super) fn is_float_param_type(&self, ty: TypeId) -> bool {
         let (_, mut payload) = self
@@ -370,7 +383,7 @@ impl TypeChecker<'_> {
         }
         matches!(
             self.types.get(payload),
-            Type::Param(sym) if self.current_float_type_params.contains(sym)
+            Type::Param(sym) if self.is_float_param_symbol(*sym)
         )
     }
 
@@ -940,7 +953,7 @@ impl TypeChecker<'_> {
             | Type::SizedNumeric(Primitive::Fractus, _)
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. } => Some(expected),
-            Type::Param(sym) if self.current_float_type_params.contains(sym) => Some(expected),
+            Type::Param(sym) if self.is_float_param_symbol(*sym) => Some(expected),
             _ => None,
         }
     }

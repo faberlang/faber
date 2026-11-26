@@ -1,0 +1,163 @@
+//! `signatus I` / `insignatus U` generic parameters record their marker family on both
+//! surfaces, and the marker words stay ordinary names outside a marker position.
+
+use crate::{ParseErrorKind, ParseResult, parse};
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
+use radix_syntax::{GenericParamDefault, GenericParamKind, NumericParamKind, StmtKind};
+
+struct IntegerParamPack {
+    english: bool,
+}
+
+impl KeywordPack for IntegerParamPack {
+    fn pack_id(&self) -> &'static str {
+        if self.english { "en" } else { "la" }
+    }
+
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        if !self.english {
+            return None;
+        }
+        match text {
+            "fn" => Some("functio"),
+            "kernel" => Some("nucleum"),
+            "return" => Some("redde"),
+            "size" => Some("magnitudo"),
+            "signed" => Some("signatus"),
+            "unsigned" => Some("insignatus"),
+            _ => None,
+        }
+    }
+
+    fn type_latin_key(&self, _text: &str) -> Option<&str> {
+        None
+    }
+
+    fn type_surfaces(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+fn parse_with_surface(source: &str, english: bool) -> ParseResult {
+    parse(lex_with_locale_pack(source, &IntegerParamPack { english }))
+}
+
+fn only_function(result: &ParseResult, index: usize) -> &radix_syntax::FuncDecl {
+    let program = result.program.as_ref().expect("parsed program");
+    let StmtKind::Func(function) = &program.statements[index].kind else {
+        panic!("expected function declaration")
+    };
+    function
+}
+
+fn marker_kinds(function: &radix_syntax::FuncDecl) -> Vec<Option<NumericParamKind>> {
+    function
+        .type_params
+        .iter()
+        .map(|param| param.numeric_marker.map(|marker| marker.kind))
+        .collect()
+}
+
+#[test]
+fn latin_markers_record_signed_and_unsigned_families_on_function_and_kernel_heads() {
+    let latin = parse_with_surface(
+        "functio f<signatus I, insignatus U>(I x, U y) → I { redde x }\n\
+         nucleum k<signatus I = i32, magnitudo N = 4>(I x) → I { redde x }",
+        false,
+    );
+    assert!(latin.success(), "Latin parse errors: {:?}", latin.errors);
+    assert_eq!(
+        marker_kinds(only_function(&latin, 0)),
+        vec![
+            Some(NumericParamKind::Signed),
+            Some(NumericParamKind::Unsigned)
+        ]
+    );
+    let kernel = only_function(&latin, 1);
+    assert!(kernel.kernel_head);
+    assert_eq!(kernel.type_params[0].kind, GenericParamKind::Typus);
+    assert_eq!(
+        kernel.type_params[0]
+            .numeric_marker
+            .map(|marker| marker.kind),
+        Some(NumericParamKind::Signed)
+    );
+    assert!(matches!(
+        kernel.type_params[0].default,
+        Some(GenericParamDefault::Typus(_))
+    ));
+    assert_eq!(kernel.type_params[1].kind, GenericParamKind::Magnitudo);
+}
+
+#[test]
+fn english_markers_record_signed_and_unsigned_families() {
+    let english = parse_with_surface(
+        "fn f<signed I = i64, unsigned U = u32>(I x, U y) → I { return x }",
+        true,
+    );
+    assert!(
+        english.success(),
+        "English parse errors: {:?}",
+        english.errors
+    );
+    let function = only_function(&english, 0);
+    assert_eq!(
+        marker_kinds(function),
+        vec![
+            Some(NumericParamKind::Signed),
+            Some(NumericParamKind::Unsigned)
+        ]
+    );
+    assert_eq!(
+        english.interner.resolve(function.type_params[0].name.name),
+        "I"
+    );
+}
+
+#[test]
+fn lone_marker_words_remain_ordinary_type_parameter_names() {
+    let result = parse_with_surface("fn f<signed, unsigned>(signed x) → unsigned {}", true);
+    assert!(result.success(), "parse errors: {:?}", result.errors);
+    let function = only_function(&result, 0);
+    assert_eq!(marker_kinds(function), vec![None, None]);
+    assert_eq!(
+        result.interner.resolve(function.type_params[0].name.name),
+        "signed"
+    );
+    assert_eq!(
+        result.interner.resolve(function.type_params[1].name.name),
+        "unsigned"
+    );
+}
+
+#[test]
+fn integer_markers_do_not_accept_implet_bounds() {
+    let result = parse_with_surface("functio f<signatus I implet Contract>() {}", false);
+    assert!(result.errors.iter().any(|error| {
+        error.kind == ParseErrorKind::Expected
+            && error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "item_list_missing_separator")
+    }));
+}
+
+#[test]
+fn integer_marker_after_size_parameter_uses_existing_ordering_error() {
+    let result = parse_with_surface("functio f<magnitudo N, insignatus U>() {}", false);
+    assert!(result.errors.iter().any(|error| {
+        error.kind == ParseErrorKind::TypeParameterInvalid
+            && error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "type_param_after_magnitudo")
+    }));
+}

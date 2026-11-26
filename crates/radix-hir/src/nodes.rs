@@ -659,8 +659,27 @@ pub enum HirTypeParamConstraint {
     /// implement every listed contract.
     Implet(Vec<ContractRef>),
 
-    /// Float parameters written `F fractus`: a type argument must be a float type.
+    /// Float parameters written `fractus F`: a type argument must be a float type.
     Float,
+
+    /// Signed parameters written `signatus I`: a type argument must be `i8`..`i64`.
+    Signed,
+
+    /// Unsigned parameters written `insignatus U`: a type argument must be `u8`..`u64`.
+    Unsigned,
+}
+
+impl HirTypeParamConstraint {
+    /// Numeric family a `fractus` / `signatus` / `insignatus` marker admits, if any.
+    #[must_use]
+    pub fn numeric_family(&self) -> Option<radix_syntax::NumericParamKind> {
+        match self {
+            Self::Float => Some(radix_syntax::NumericParamKind::Float),
+            Self::Signed => Some(radix_syntax::NumericParamKind::Signed),
+            Self::Unsigned => Some(radix_syntax::NumericParamKind::Unsigned),
+            Self::Any | Self::OneOf(_) | Self::Implet(_) => None,
+        }
+    }
 }
 
 impl HirTypeParam {
@@ -693,6 +712,8 @@ impl HirTypeParam {
                     TypeParamConstraint::Implet(bounds.clone())
                 }
                 HirTypeParamConstraint::Float => TypeParamConstraint::Float,
+                HirTypeParamConstraint::Signed => TypeParamConstraint::Signed,
+                HirTypeParamConstraint::Unsigned => TypeParamConstraint::Unsigned,
             },
             default: self.default.clone(),
         }

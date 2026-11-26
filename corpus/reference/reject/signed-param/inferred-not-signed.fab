@@ -1,0 +1,24 @@
++++ toml
+term = "signed-param-inferred-not-signed"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a signed generic parameter rejects an inferred unsigned witness with SEM011:signed_param_type_arg_not_signed."
+syntax = "id(x)"
+related = ["signed-param"]
+locale = "en"
+diagnostics = ["SEM011:signed_param_type_arg_not_signed"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn id<signed I>(I value) → I {
+    return value
+}
+
+main {
+    let u32 x ← 1
+    print id(x)
+}

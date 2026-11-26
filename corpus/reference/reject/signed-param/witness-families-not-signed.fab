@@ -1,0 +1,32 @@
++++ toml
+term = "signed-param-witness-families-not-signed"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "call_type_args", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a signed generic parameter refuses float, decimal, unbounded, raw-bits, ranged and unconstrained witnesses with SEM011:signed_param_type_arg_not_signed."
+syntax = "id<f32>(x) · id<d64>(x) · id<inf>(x) · id<b32>(x) · id<trapping<i32, 0 ‥ 9>>(x) · id<T>(x)"
+related = ["signed-param"]
+locale = "en"
+diagnostics = ["SEM011:signed_param_type_arg_not_signed"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn id<signed I>(I value) → I {
+    return value
+}
+
+fn pass<T>(T value) → T {
+    return id<T>(value)
+}
+
+main {
+    print id<f32>(1.5)
+    print id<d64>(1)
+    print id<inf>(1)
+    print id<b32>((1 ↦ u32) ↦ b32)
+    print id<trapping<i32, 0 ‥ 9>>(3)
+    print pass(1 ↦ i32)
+}

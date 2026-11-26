@@ -927,6 +927,10 @@ pub enum InterfaceTypeParamConstraint {
     OneOf(Vec<InterfaceTypeSnapshot>),
     /// A float type argument.
     Float,
+    /// A fixed-width signed integer type argument.
+    Signed,
+    /// A fixed-width unsigned integer type argument.
+    Unsigned,
 }
 
 /// Parameter type and passing mode for a callable snapshot.
@@ -2264,6 +2268,8 @@ fn import_type_param_constraint(
             .collect::<FileInterfaceResult<Vec<_>>>()
             .map(TypeParamConstraint::OneOf),
         InterfaceTypeParamConstraint::Float => Ok(TypeParamConstraint::Float),
+        InterfaceTypeParamConstraint::Signed => Ok(TypeParamConstraint::Signed),
+        InterfaceTypeParamConstraint::Unsigned => Ok(TypeParamConstraint::Unsigned),
     }
 }
 
@@ -2285,6 +2291,8 @@ fn snapshot_type_param_constraint(
             .collect::<FileInterfaceResult<Vec<_>>>()
             .map(InterfaceTypeParamConstraint::OneOf),
         TypeParamConstraint::Float => Ok(InterfaceTypeParamConstraint::Float),
+        TypeParamConstraint::Signed => Ok(InterfaceTypeParamConstraint::Signed),
+        TypeParamConstraint::Unsigned => Ok(InterfaceTypeParamConstraint::Unsigned),
         // Without a portable contract-bound shape, rejection is safer than an unbounded export.
         TypeParamConstraint::Implet(_) => Err(FileInterfaceError::NominalTypeUnsupported {
             kind: InterfaceNominalKind::Interface,

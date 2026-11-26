@@ -679,6 +679,20 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         scope: KeywordScope::Contextual(TYPE_PARAMETER),
         category: KeywordKind::Modifier,
     },
+    // `signatus` / `insignatus` (en `signed` / `unsigned`) are claimed only in
+    // generic parameter lists before an identifier; elsewhere they are names.
+    KeywordSpec {
+        text: "signatus",
+        token_kind: Some(TokenKind::Signatus),
+        scope: KeywordScope::Contextual(TYPE_PARAMETER),
+        category: KeywordKind::Modifier,
+    },
+    KeywordSpec {
+        text: "insignatus",
+        token_kind: Some(TokenKind::Insignatus),
+        scope: KeywordScope::Contextual(TYPE_PARAMETER),
+        category: KeywordKind::Modifier,
+    },
     KeywordSpec {
         text: "optiones",
         token_kind: Some(TokenKind::Optiones),

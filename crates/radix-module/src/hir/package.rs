@@ -1136,6 +1136,8 @@ fn device_body_from_hir(
                 .collect::<Vec<_>>()
                 .join("|"),
             HirTypeParamConstraint::Float => "float".to_owned(),
+            HirTypeParamConstraint::Signed => "signed".to_owned(),
+            HirTypeParamConstraint::Unsigned => "unsigned".to_owned(),
             // Device bodies record the contract definitions a bound names.
             HirTypeParamConstraint::Implet(bounds) => bounds
                 .iter()

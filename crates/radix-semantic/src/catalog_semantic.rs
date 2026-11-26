@@ -937,6 +937,22 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "use a binary float width (f16, bf16, f32, f64, or float) as the default for a float-constrained generic parameter"
                 .to_owned(),
         ),
+        "signed_param_type_arg_not_signed" => Some(
+            "pass a fixed signed integer width (i8, i16, i32 or i64) for this signed generic parameter"
+                .to_owned(),
+        ),
+        "signed_param_default_not_signed" => Some(
+            "use a fixed signed integer width (i8, i16, i32 or i64) as the default for a signed generic parameter"
+                .to_owned(),
+        ),
+        "unsigned_param_type_arg_not_unsigned" => Some(
+            "pass a fixed unsigned integer width (u8, u16, u32 or u64) for this unsigned generic parameter"
+                .to_owned(),
+        ),
+        "unsigned_param_default_not_unsigned" => Some(
+            "use a fixed unsigned integer width (u8, u16, u32 or u64) as the default for an unsigned generic parameter"
+                .to_owned(),
+        ),
         "float_param_cross_module_unspecialized" => Some(
             "define the float-generic function in the calling module or use a concrete float signature"
                 .to_owned(),

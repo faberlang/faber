@@ -623,7 +623,7 @@ impl TypeChecker<'_> {
                 NumericWidth::F32 => F32,
                 _ => F64,
             },
-            Type::Param(sym) if self.current_float_type_params.contains(sym) => ALL_BINARY_FLOATS,
+            Type::Param(sym) if self.is_float_param_symbol(*sym) => ALL_BINARY_FLOATS,
             _ => F64,
         }
     }

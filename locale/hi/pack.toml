@@ -25,6 +25,8 @@ iacit = "फेंकता"
 immutata = "अपरिवर्तित"
 interna = "आंतरिक"
 magnitudo = "आकार"
+signatus = "चिह्नित"
+insignatus = "अचिह्नित"
 iuncta = "टपल"
 optiones = "चयन"
 praefixum = "उपसर्ग"
@@ -2568,6 +2570,22 @@ help = "इस फ़्लोट-सीमित जेनेरिक पै�
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "डिफ़ॉल्ट प्रकार {rejected}, फ़्लोट-सीमित पैरामीटर {param} के लिए बाइनरी फ़्लोट नहीं है"
 help = "फ़्लोट-सीमित जेनेरिक पैरामीटर के डिफ़ॉल्ट के रूप में बाइनरी फ़्लोट चौड़ाई (f16, bf16, f32, f64, या float) उपयोग करें"
+
+[diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
+message = "प्रकार तर्क {rejected}, चिह्नित पैरामीटर {param} के लिए निश्चित चिह्नित पूर्णांक चौड़ाई नहीं है"
+help = "इस चिह्नित जेनेरिक पैरामीटर के लिए निश्चित चिह्नित पूर्णांक चौड़ाई (i8, i16, i32 या i64) पास करें"
+
+[diagnostics.SEM011.issues.signed_param_default_not_signed]
+message = "डिफ़ॉल्ट प्रकार {rejected}, चिह्नित पैरामीटर {param} के लिए निश्चित चिह्नित पूर्णांक चौड़ाई नहीं है"
+help = "चिह्नित जेनेरिक पैरामीटर के डिफ़ॉल्ट के रूप में निश्चित चिह्नित पूर्णांक चौड़ाई (i8, i16, i32 या i64) का उपयोग करें"
+
+[diagnostics.SEM011.issues.unsigned_param_type_arg_not_unsigned]
+message = "प्रकार तर्क {rejected}, अचिह्नित पैरामीटर {param} के लिए निश्चित अचिह्नित पूर्णांक चौड़ाई नहीं है"
+help = "इस अचिह्नित जेनेरिक पैरामीटर के लिए निश्चित अचिह्नित पूर्णांक चौड़ाई (u8, u16, u32 या u64) पास करें"
+
+[diagnostics.SEM011.issues.unsigned_param_default_not_unsigned]
+message = "डिफ़ॉल्ट प्रकार {rejected}, अचिह्नित पैरामीटर {param} के लिए निश्चित अचिह्नित पूर्णांक चौड़ाई नहीं है"
+help = "अचिह्नित जेनेरिक पैरामीटर के डिफ़ॉल्ट के रूप में निश्चित अचिह्नित पूर्णांक चौड़ाई (u8, u16, u32 या u64) का उपयोग करें"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call केवल device functions के भीतर मान्य है"

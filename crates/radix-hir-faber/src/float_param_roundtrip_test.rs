@@ -140,7 +140,7 @@ fn reemit_roundtrip(source: &str, locale: FloatParamLocale) {
         panic!("expected re-emitted function AST");
     };
     assert_eq!(function.type_params[0].kind, GenericParamKind::Typus);
-    assert!(function.type_params[0].float_marker.is_some());
+    assert!(function.type_params[0].numeric_marker.is_some());
 }
 
 #[test]

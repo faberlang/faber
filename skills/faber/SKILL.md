@@ -495,10 +495,15 @@ parameters: `fn f<T, size N>(...)` (la `functio f<T, magnitudo N>(...)`). A floa
 parameter puts the selected locale's float type word before its name: `fn keep<float F>(F value) → F`
 (la `functio keep<fractus F>(F value) → F`). That type word claims the marker slot only when a
 name follows, so `<float>` by itself is an ordinary type parameter named `float`. Float parameters
-may have a type default (`<float F = f32>`), but do not take `implet` bounds. Defaults must trail:
-once a parameter has a default, every later parameter must have one. See
-[`references/grammar.md`](references/grammar.md#functions) and
-`corpus/reference/concept/float-param/float-param.fab`.
+may have a type default (`<float F = f32>`), but do not take `implet` bounds. Integer-width
+parameters work the same way with `signed I` (la `signatus I`, witnesses `i8`..`i64`) and
+`unsigned U` (la `insignatus U`, witnesses `u8`..`u64`); bare `int`, `inf`, policy or ranged
+integers, floats and bits are refused (`SEM011 signed_param_type_arg_not_signed`,
+`unsigned_param_type_arg_not_unsigned`, and the `_default_` forms). `<signed>` alone is an
+ordinary parameter name. Defaults must trail: once a parameter has a default, every later
+parameter must have one. See [`references/grammar.md`](references/grammar.md#functions),
+`corpus/reference/concept/float-param/float-param.fab`, `concept/signed-param/` and
+`concept/unsigned-param/`.
 
 Operator table, precedence, tensor glyphs, and the error-conversion seam law
 (`@ conversion`) live in `references/operators.md`.

@@ -1,0 +1,30 @@
++++ toml
+term = "signed-param-la"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "unsigned_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "The Latin markers signatus and insignatus constrain generic type parameters to fixed signed and unsigned integer widths."
+syntax = "functio tene<signatus I>(I valor) → I"
+related = ["signed-param", "unsigned-param"]
+locale = "la"
+
++++ faber
+functio tene<signatus I>(I valor) → I {
+    redde valor
+}
+
+functio serva<insignatus U = u32>(U valor) → U {
+    redde valor
+}
+
+incipit {
+    sit i16 parvus ← -12
+    sit u8 octetus ← 200
+    nota tene(parvus)
+    nota serva(octetus)
+}
+
++++ text stdout
+-12
+200

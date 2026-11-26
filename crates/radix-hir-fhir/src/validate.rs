@@ -1903,7 +1903,9 @@ pub(crate) fn validate_referential_integrity(
                     }
                 }
             }
-            radix_hir::HirTypeParamConstraint::Float => {}
+            radix_hir::HirTypeParamConstraint::Float
+            | radix_hir::HirTypeParamConstraint::Signed
+            | radix_hir::HirTypeParamConstraint::Unsigned => {}
         }
         validate_type_param_default(tp.default.as_ref(), checks)
     }
@@ -1931,7 +1933,9 @@ pub(crate) fn validate_referential_integrity(
                     }
                 }
             }
-            radix_types::TypeParamConstraint::Float => {}
+            radix_types::TypeParamConstraint::Float
+            | radix_types::TypeParamConstraint::Signed
+            | radix_types::TypeParamConstraint::Unsigned => {}
         }
         Ok(())
     }

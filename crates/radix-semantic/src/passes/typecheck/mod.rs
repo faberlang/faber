@@ -766,10 +766,10 @@ pub(crate) struct TypeChecker<'a> {
     /// a callee signature that mentions one (`out.append(x)` over `list<T>`)
     /// keeps `T` rather than instantiating a fresh inference variable.
     pub current_genus_type_params: FxHashSet<Symbol>,
-    /// Enclosing function or genus type parameters declared with the `float`
-    /// constraint. Rigid `Type::Param` witnesses in this set satisfy nested
-    /// `float`-constrained generic parameters.
-    pub current_float_type_params: FxHashSet<Symbol>,
+    /// Enclosing function or genus type parameters declared with a numeric-family
+    /// marker (`float F`, `signed I`, `unsigned U`), keyed by name. A rigid
+    /// `Type::Param` witness here satisfies a nested parameter of the same family.
+    pub current_numeric_type_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 
     /// `DefIds` of the active function's `magnitudo` (size) generic params.
     /// A size name in value position lowers as a `Path` on its `HirTypeParam`
@@ -1247,7 +1247,7 @@ impl<'a> TypeChecker<'a> {
             type_params_by_def: FxHashMap::default(),
             current_generic_param_kinds: FxHashMap::default(),
             current_genus_type_params: FxHashSet::default(),
-            current_float_type_params: FxHashSet::default(),
+            current_numeric_type_params: FxHashMap::default(),
             current_size_param_defs: FxHashSet::default(),
             current_size_param_by_name: FxHashMap::default(),
             lane_positive_size_params: FxHashSet::default(),

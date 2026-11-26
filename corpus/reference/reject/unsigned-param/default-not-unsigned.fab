@@ -1,0 +1,23 @@
++++ toml
+term = "unsigned-param-default-not-unsigned"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "unsigned_param", "generic_type_default", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: an unsigned generic parameter rejects a default type that is not u8, u16, u32 or u64 with SEM011:unsigned_param_default_not_unsigned."
+syntax = "fn keep<unsigned U = i32>()"
+related = ["unsigned-param"]
+locale = "en"
+diagnostics = ["SEM011:unsigned_param_default_not_unsigned"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn keep<unsigned U = i32>(U value) → U {
+    return value
+}
+
+main {
+    print keep(1 ↦ u16)
+}

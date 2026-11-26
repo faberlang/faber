@@ -219,6 +219,10 @@ pub enum TokenKind {
     Importa,
     /// Keyword identity `magnitudo` for size declarations and size-parameter syntax.
     Magnitudo,
+    /// Keyword identity `signatus` for signed-integer generic parameter markers.
+    Signatus,
+    /// Keyword identity `insignatus` for unsigned-integer generic parameter markers.
+    Insignatus,
     /// Keyword identity `modulus` in type-name syntax.
     Modulus,
     /// Keyword identity `ordo` for an enumeration declaration.

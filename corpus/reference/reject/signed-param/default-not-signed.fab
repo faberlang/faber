@@ -1,0 +1,23 @@
++++ toml
+term = "signed-param-default-not-signed"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "generic_type_default", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a signed generic parameter rejects a default type that is not i8, i16, i32 or i64 with SEM011:signed_param_default_not_signed."
+syntax = "fn id<signed I = int>()"
+related = ["signed-param"]
+locale = "en"
+diagnostics = ["SEM011:signed_param_default_not_signed"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn id<signed I = int>(I value) → I {
+    return value
+}
+
+main {
+    print id(1 ↦ i16)
+}

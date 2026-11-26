@@ -25,6 +25,8 @@ iacit = "يرمي"
 immutata = "ثابتة"
 interna = "داخلي"
 magnitudo = "حجم"
+signatus = "بإشارة"
+insignatus = "بلا_إشارة"
 iuncta = "توبل"
 optiones = "خيارات"
 praefixum = "بادئة"
@@ -2553,6 +2555,22 @@ help = "مرّر عرض عدد عشري ثنائي (f16 أو bf16 أو f32 أو 
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "النوع الافتراضي {rejected} ليس عددًا عشريًا ثنائيًا للمعامل المقيد بالعدد العشري {param}"
 help = "استخدم عرض عدد عشري ثنائي (f16 أو bf16 أو f32 أو f64 أو float) كقيمة افتراضية للمعامل العام المقيد بالعدد العشري"
+
+[diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
+message = "وسيط النوع {rejected} ليس عرض عدد صحيح بإشارة ثابتًا للمعامل بإشارة {param}"
+help = "مرّر عرض عدد صحيح بإشارة ثابتًا (i8 أو i16 أو i32 أو i64) لهذا المعامل العام بإشارة"
+
+[diagnostics.SEM011.issues.signed_param_default_not_signed]
+message = "النوع الافتراضي {rejected} ليس عرض عدد صحيح بإشارة ثابتًا للمعامل بإشارة {param}"
+help = "استخدم عرض عدد صحيح بإشارة ثابتًا (i8 أو i16 أو i32 أو i64) افتراضيًا لمعامل عام بإشارة"
+
+[diagnostics.SEM011.issues.unsigned_param_type_arg_not_unsigned]
+message = "وسيط النوع {rejected} ليس عرض عدد صحيح بلا إشارة ثابتًا للمعامل بلا إشارة {param}"
+help = "مرّر عرض عدد صحيح بلا إشارة ثابتًا (u8 أو u16 أو u32 أو u64) لهذا المعامل العام بلا إشارة"
+
+[diagnostics.SEM011.issues.unsigned_param_default_not_unsigned]
+message = "النوع الافتراضي {rejected} ليس عرض عدد صحيح بلا إشارة ثابتًا للمعامل بلا إشارة {param}"
+help = "استخدم عرض عدد صحيح بلا إشارة ثابتًا (u8 أو u16 أو u32 أو u64) افتراضيًا لمعامل عام بلا إشارة"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call صالح فقط داخل device functions"

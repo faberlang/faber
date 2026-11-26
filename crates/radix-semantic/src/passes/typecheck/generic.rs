@@ -38,6 +38,7 @@ use super::*;
 use crate::IndexId;
 use crate::format_faber_type;
 use radix_hir::HirCallArg;
+use radix_syntax::NumericParamKind;
 use radix_types::{add_index_constant, divide_index_exact};
 
 /// Issue for an explicit type witness outside its parameter's finite domain.
@@ -46,6 +47,32 @@ const ISSUE_GENERIC_TYPE_ARG_DOMAIN: &str = "generic_type_arg_domain";
 const ISSUE_FLOAT_PARAM_TYPE_ARG_NOT_FLOAT: &str = "float_param_type_arg_not_float";
 /// Issue for a default type that is not a binary float on a `float` generic parameter.
 const ISSUE_FLOAT_PARAM_DEFAULT_NOT_FLOAT: &str = "float_param_default_not_float";
+/// A `signed I` type argument that is not `i8`, `i16`, `i32` or `i64`.
+const ISSUE_SIGNED_PARAM_TYPE_ARG_NOT_SIGNED: &str = "signed_param_type_arg_not_signed";
+/// A `signed I` default that is not `i8`, `i16`, `i32` or `i64`.
+const ISSUE_SIGNED_PARAM_DEFAULT_NOT_SIGNED: &str = "signed_param_default_not_signed";
+/// An `unsigned U` type argument that is not `u8`, `u16`, `u32` or `u64`.
+const ISSUE_UNSIGNED_PARAM_TYPE_ARG_NOT_UNSIGNED: &str = "unsigned_param_type_arg_not_unsigned";
+/// An `unsigned U` default that is not `u8`, `u16`, `u32` or `u64`.
+const ISSUE_UNSIGNED_PARAM_DEFAULT_NOT_UNSIGNED: &str = "unsigned_param_default_not_unsigned";
+
+/// Type-argument and default refusal issues for one numeric parameter family.
+fn numeric_param_issues(family: NumericParamKind) -> (&'static str, &'static str) {
+    match family {
+        NumericParamKind::Float => (
+            ISSUE_FLOAT_PARAM_TYPE_ARG_NOT_FLOAT,
+            ISSUE_FLOAT_PARAM_DEFAULT_NOT_FLOAT,
+        ),
+        NumericParamKind::Signed => (
+            ISSUE_SIGNED_PARAM_TYPE_ARG_NOT_SIGNED,
+            ISSUE_SIGNED_PARAM_DEFAULT_NOT_SIGNED,
+        ),
+        NumericParamKind::Unsigned => (
+            ISSUE_UNSIGNED_PARAM_TYPE_ARG_NOT_UNSIGNED,
+            ISSUE_UNSIGNED_PARAM_DEFAULT_NOT_UNSIGNED,
+        ),
+    }
+}
 /// Issue used when the instantiated result cannot reach its expected carrier type.
 const ISSUE_EXPRESSION_TYPE_MISMATCH: &str = "expression_type_mismatch";
 /// Issue for an explicit generic argument of the wrong declared sort.
@@ -938,42 +965,84 @@ impl TypeChecker<'_> {
                 width,
                 NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64
             ),
-            Type::Param(symbol) => self.current_float_type_params.contains(symbol),
+            Type::Param(symbol) => self.is_float_param_symbol(*symbol),
             _ => false,
         }
     }
 
-    /// Validate that any declared default on a `float`-constrained generic
-    /// parameter is itself a binary float witness.
-    pub(super) fn validate_float_type_param_defaults(
+    /// Whether `ty` resolves to an explicit fixed-width integer of `family`'s signedness
+    /// (`i8`..`i64` for `Signed`, `u8`..`u64` for `Unsigned`) or an active rigid parameter of
+    /// the same family. Bare `int`, `int<inf>`, policy and ranged integers, raw bits, floats and
+    /// decimals return `false`; `Float` always returns `false` here.
+    pub(super) fn is_fixed_integer_type_witness(
+        &self,
+        family: NumericParamKind,
+        ty: TypeId,
+    ) -> bool {
+        let resolved = self.resolve_inferred_type(ty);
+        match self.types.get(resolved) {
+            Type::SizedNumeric(Primitive::Numerus, width) => match family {
+                NumericParamKind::Signed => matches!(
+                    width,
+                    NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
+                ),
+                NumericParamKind::Unsigned => matches!(
+                    width,
+                    NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
+                ),
+                NumericParamKind::Float => false,
+            },
+            Type::Param(symbol) => {
+                family != NumericParamKind::Float
+                    && self.numeric_param_family(*symbol) == Some(family)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `ty` is an admitted witness for a parameter of numeric `family`.
+    pub(super) fn is_numeric_family_witness(&self, family: NumericParamKind, ty: TypeId) -> bool {
+        match family {
+            NumericParamKind::Float => self.is_binary_float_type_witness(ty),
+            NumericParamKind::Signed | NumericParamKind::Unsigned => {
+                self.is_fixed_integer_type_witness(family, ty)
+            }
+        }
+    }
+
+    /// Validate that any declared default on a numeric-family generic parameter
+    /// (`float F`, `signed I`, `unsigned U`) is itself an admitted witness of that family.
+    pub(super) fn validate_numeric_type_param_defaults(
         &mut self,
         type_params: &[radix_hir::HirTypeParam],
     ) {
         for param in type_params {
-            if !matches!(param.constraint, radix_hir::HirTypeParamConstraint::Float) {
+            let Some(family) = param.constraint.numeric_family() else {
                 continue;
-            }
+            };
             let Some(SemanticGenericParamDefault::Typus(default_ty)) = param.default else {
                 continue;
             };
             if matches!(
                 self.types.get(self.resolve_inferred_type(default_ty)),
                 Type::Error
-            ) || self.is_binary_float_type_witness(default_ty)
+            ) || self.is_numeric_family_witness(family, default_ty)
             {
                 continue;
             }
             let rejected = self.format_type_for_diagnostic(default_ty);
             let param_name = self.param_name_for_diagnostic(param.name);
+            let (_, issue) = numeric_param_issues(family);
             self.invalid_operand_types_with_args(
-                ISSUE_FLOAT_PARAM_DEFAULT_NOT_FLOAT,
+                issue,
                 param.span,
                 &[("rejected", rejected), ("param", param_name)],
             );
         }
     }
 
-    /// Diagnose a resolved witness that violates its `OneOf` or `Float` domain.
+    /// Diagnose a resolved witness that violates its `OneOf` or numeric-family
+    /// (`Float`, `Signed`, `Unsigned`) domain.
     /// Other constraints and unresolved ordinary/union/error holes are not
     /// rejected here. The boolean reports a diagnostic, not general bound satisfaction.
     fn type_arg_rejects_domain(
@@ -992,18 +1061,17 @@ impl TypeChecker<'_> {
         }
         match constraint {
             TypeParamConstraint::Float => {
-                if self.is_binary_float_type_witness(witness) {
-                    return false;
-                }
-                let rejected = self.format_type_for_diagnostic(witness);
-                let param_name = self.param_name_for_diagnostic(param);
-                self.invalid_operand_types_with_args(
-                    ISSUE_FLOAT_PARAM_TYPE_ARG_NOT_FLOAT,
-                    span,
-                    &[("rejected", rejected), ("param", param_name)],
-                );
-                true
+                self.reject_numeric_family_type_arg(NumericParamKind::Float, param, witness, span)
             }
+            TypeParamConstraint::Signed => {
+                self.reject_numeric_family_type_arg(NumericParamKind::Signed, param, witness, span)
+            }
+            TypeParamConstraint::Unsigned => self.reject_numeric_family_type_arg(
+                NumericParamKind::Unsigned,
+                param,
+                witness,
+                span,
+            ),
             TypeParamConstraint::OneOf(allowed) => {
                 if allowed
                     .iter()
@@ -1032,6 +1100,28 @@ impl TypeChecker<'_> {
             }
             TypeParamConstraint::Any | TypeParamConstraint::Implet(_) => false,
         }
+    }
+
+    /// Diagnose a resolved witness outside its numeric parameter family; `true` when diagnosed.
+    fn reject_numeric_family_type_arg(
+        &mut self,
+        family: NumericParamKind,
+        param: Symbol,
+        witness: TypeId,
+        span: radix_lexer::Span,
+    ) -> bool {
+        if self.is_numeric_family_witness(family, witness) {
+            return false;
+        }
+        let rejected = self.format_type_for_diagnostic(witness);
+        let param_name = self.param_name_for_diagnostic(param);
+        let (issue, _) = numeric_param_issues(family);
+        self.invalid_operand_types_with_args(
+            issue,
+            span,
+            &[("rejected", rejected), ("param", param_name)],
+        );
+        true
     }
 
     /// Render a type for diagnostic arguments, using this analysis's interner.
@@ -1857,9 +1947,17 @@ impl TypeChecker<'_> {
         default_ty: TypeId,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        if matches!(constraint, TypeParamConstraint::Float)
-            && !self.is_binary_float_type_witness(default_ty)
-        {
+        // A numeric-family default outside its family was already refused at the
+        // declaration (`*_param_default_not_*`); poison the hole instead of repeating it here.
+        let family = match constraint {
+            TypeParamConstraint::Float => Some(NumericParamKind::Float),
+            TypeParamConstraint::Signed => Some(NumericParamKind::Signed),
+            TypeParamConstraint::Unsigned => Some(NumericParamKind::Unsigned),
+            TypeParamConstraint::Any
+            | TypeParamConstraint::OneOf(_)
+            | TypeParamConstraint::Implet(_) => None,
+        };
+        if family.is_some_and(|family| !self.is_numeric_family_witness(family, default_ty)) {
             if let Some(var) = self.infer_var_of(var_ty) {
                 self.substitutions.borrow_mut().insert(var, self.error_type);
             }

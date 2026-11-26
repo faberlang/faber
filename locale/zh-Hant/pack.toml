@@ -25,6 +25,8 @@ iacit = "可拋"
 immutata = "不變"
 interna = "內部"
 magnitudo = "尺寸"
+signatus = "有號"
+insignatus = "無號"
 iuncta = "元組"
 optiones = "可選項"
 praefixum = "前綴"
@@ -2593,6 +2595,22 @@ help = "為此受浮點約束的泛型參數傳入二進位浮點寬度（f16、
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "預設型別 {rejected} 不是受浮點約束的參數 {param} 所需的二進位浮點數"
 help = "使用二進位浮點寬度（f16、bf16、f32、f64 或 float）作為受浮點約束的泛型參數的預設值"
+
+[diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
+message = "型別引數 {rejected} 不是有號參數 {param} 所需的固定寬度有號整數"
+help = "為此有號泛型參數傳入固定寬度有號整數（i8、i16、i32 或 i64）"
+
+[diagnostics.SEM011.issues.signed_param_default_not_signed]
+message = "預設型別 {rejected} 不是有號參數 {param} 所需的固定寬度有號整數"
+help = "使用固定寬度有號整數（i8、i16、i32 或 i64）作為有號泛型參數的預設值"
+
+[diagnostics.SEM011.issues.unsigned_param_type_arg_not_unsigned]
+message = "型別引數 {rejected} 不是無號參數 {param} 所需的固定寬度無號整數"
+help = "為此無號泛型參數傳入固定寬度無號整數（u8、u16、u32 或 u64）"
+
+[diagnostics.SEM011.issues.unsigned_param_default_not_unsigned]
+message = "預設型別 {rejected} 不是無號參數 {param} 所需的固定寬度無號整數"
+help = "使用固定寬度無號整數（u8、u16、u32 或 u64）作為無號泛型參數的預設值"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU 內建呼叫僅能在裝置函式內使用"

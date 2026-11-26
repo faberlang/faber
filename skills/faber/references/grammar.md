@@ -190,6 +190,10 @@ Parameter and field markers:
   `fn keep<float F>(F value) → F` (la `functio keep<fractus F>(F value) → F`); `float`/`fractus`
   is claimed as a marker only when followed by a parameter name, so `<float>` remains an ordinary
   type parameter named `float`. It may take a type default (`<float F = f32>`), but no `implet` bound.
+- integer-width type parameters take `signed` (la `signatus`, witnesses `i8`..`i64`) or `unsigned`
+  (la `insignatus`, witnesses `u8`..`u64`) before the name: `fn sum<signed I>(list<I> xs) → I`.
+  Like `float`, the word is a marker only before a parameter name; defaults are allowed
+  (`<signed I = i32>`), `implet` bounds and `@ radix typus` are not.
 - explicit generic arguments at a call echo the kind the signature declares: an explicit size
   carries the `size` marker (la `magnitudo`), `mk<int, size 4>(xs)` for `fn mk<T, size N>`,
   `tensor.construct<int, size [4]>(xs)` for a whole shape (`size [2, 3]`, naturals only), and

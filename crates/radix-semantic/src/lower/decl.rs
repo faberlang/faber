@@ -173,7 +173,7 @@ impl Lowerer<'_> {
     /// default types lower in the scope that was already active. Sibling parameters in this
     /// newly allocated row are not yet visible to those defaults. Missing defaults stay `None`;
     /// the parser, not this helper, enforces the default's type-versus-size variant. A recovered
-    /// default type does not alter the float constraint recorded by its source marker.
+    /// default type does not alter the numeric constraint recorded by its source marker.
     fn lower_type_params(&mut self, params: &[TypeParam]) -> Vec<HirTypeParam> {
         params
             .iter()
@@ -182,10 +182,13 @@ impl Lowerer<'_> {
                 kind: param.kind,
                 name: param.name.name,
                 span: param.span,
-                constraint: if param.float_marker.is_some() {
-                    HirTypeParamConstraint::Float
-                } else {
-                    HirTypeParamConstraint::Any
+                constraint: match param.numeric_marker.map(|marker| marker.kind) {
+                    Some(radix_syntax::NumericParamKind::Float) => HirTypeParamConstraint::Float,
+                    Some(radix_syntax::NumericParamKind::Signed) => HirTypeParamConstraint::Signed,
+                    Some(radix_syntax::NumericParamKind::Unsigned) => {
+                        HirTypeParamConstraint::Unsigned
+                    }
+                    None => HirTypeParamConstraint::Any,
                 },
                 // The parser guarantees the default variant matches the
                 // declared sort, so lowering maps the payload without

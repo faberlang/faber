@@ -2273,6 +2273,10 @@ mod nucleum_head_test;
 mod generic_float_param_test;
 
 #[cfg(test)]
+#[path = "generic_integer_param_test.rs"]
+mod generic_integer_param_test;
+
+#[cfg(test)]
 #[path = "annotation_locale_test.rs"]
 mod annotation_locale_test;
 

@@ -986,9 +986,12 @@ impl Lowerer<'_> {
             let mut allowed = match &type_params[param_index].constraint {
                 HirTypeParamConstraint::Any => Vec::new(),
                 HirTypeParamConstraint::OneOf(existing) => existing.clone(),
-                // A closed type list and a contract or float bound use distinct
+                // A closed type list and a contract or numeric-family bound use distinct
                 // constraint variants; reject the combination rather than overwrite the bound.
-                HirTypeParamConstraint::Implet(_) | HirTypeParamConstraint::Float => {
+                HirTypeParamConstraint::Implet(_)
+                | HirTypeParamConstraint::Float
+                | HirTypeParamConstraint::Signed
+                | HirTypeParamConstraint::Unsigned => {
                     self.current_span = param_field.span;
                     self.error("radix_typus_bounded_param");
                     continue;

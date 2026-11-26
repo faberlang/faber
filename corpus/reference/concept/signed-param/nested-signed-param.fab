@@ -1,0 +1,36 @@
++++ toml
+term = "signed-param-nested"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "unsigned_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "call_type_args", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "An enclosing signed I or unsigned U parameter is itself an admitted witness for a nested parameter of the same family."
+syntax = "fn outer<signed I>(I v) → I { return inner<I>(v) }"
+related = ["signed-param", "unsigned-param"]
+locale = "en"
+
++++ faber
+fn inner<signed J>(J value) → J {
+    return value
+}
+
+fn outer<signed I>(I value) → I {
+    return inner<I>(value)
+}
+
+fn inner_u<unsigned V>(V value) → V {
+    return value
+}
+
+fn outer_u<unsigned U>(U value) → U {
+    return inner_u(value)
+}
+
+main {
+    print outer(-7 ↦ i16)
+    print outer_u(9 ↦ u64)
+}
+
++++ text stdout
+-7
+9

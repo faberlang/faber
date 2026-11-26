@@ -729,7 +729,10 @@ fn rewrite_template(
             HirTypeParamConstraint::Implet(_) => {
                 return Err(FileInterfaceError::FieldWalkTemplateUnsupported);
             }
-            HirTypeParamConstraint::Any | HirTypeParamConstraint::Float => {}
+            HirTypeParamConstraint::Any
+            | HirTypeParamConstraint::Float
+            | HirTypeParamConstraint::Signed
+            | HirTypeParamConstraint::Unsigned => {}
         }
         if let Some(default) = &mut type_param.default {
             match default {

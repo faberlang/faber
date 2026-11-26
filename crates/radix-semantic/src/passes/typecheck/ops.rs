@@ -550,13 +550,11 @@ impl TypeChecker<'_> {
                     family: IntFamily::Policy(*policy),
                 })
             }
-            Type::Param(sym) if self.current_float_type_params.contains(sym) => {
-                Some(NumericShape {
-                    prim: Primitive::Fractus,
-                    width: None,
-                    family: IntFamily::FloatParam(*sym),
-                })
-            }
+            Type::Param(sym) if self.is_float_param_symbol(*sym) => Some(NumericShape {
+                prim: Primitive::Fractus,
+                width: None,
+                family: IntFamily::FloatParam(*sym),
+            }),
             Type::Alias(_, target) => self.numeric_shape(*target),
             _ => None,
         }

@@ -2066,7 +2066,9 @@ impl TypeTable {
     ) -> bool {
         match (a, b) {
             (TypeParamConstraint::Any, TypeParamConstraint::Any) => true,
-            (TypeParamConstraint::Float, TypeParamConstraint::Float) => true,
+            (TypeParamConstraint::Float, TypeParamConstraint::Float)
+            | (TypeParamConstraint::Signed, TypeParamConstraint::Signed)
+            | (TypeParamConstraint::Unsigned, TypeParamConstraint::Unsigned) => true,
             (TypeParamConstraint::OneOf(a_types), TypeParamConstraint::OneOf(b_types)) => {
                 self.union_members_equal(a_types, b_types)
             }
@@ -3480,7 +3482,10 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
                 && type_in_bounds(&sig.ret)
                 && sig.err.is_none_or(|e| type_in_bounds(&e))
                 && sig.type_params.iter().all(|param| match &param.constraint {
-                    TypeParamConstraint::Any | TypeParamConstraint::Float => true,
+                    TypeParamConstraint::Any
+                    | TypeParamConstraint::Float
+                    | TypeParamConstraint::Signed
+                    | TypeParamConstraint::Unsigned => true,
                     TypeParamConstraint::OneOf(ids) => ids.iter().all(type_in_bounds),
                     TypeParamConstraint::Implet(refs) => refs
                         .iter()
@@ -3653,8 +3658,12 @@ pub enum TypeParamConstraint {
     /// contract with these arguments. Arguments may mention the callable's
     /// own type parameters.
     Implet(Vec<ContractRef>),
-    /// `T fractus`: the argument must be a float type.
+    /// `fractus F`: the argument must be a binary float type.
     Float,
+    /// `signatus I`: the argument must be a fixed-width signed integer (`i8`..`i64`).
+    Signed,
+    /// `insignatus U`: the argument must be a fixed-width unsigned integer (`u8`..`u64`).
+    Unsigned,
 }
 
 /// One contract named by an `implet` clause, with its type arguments.

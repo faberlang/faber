@@ -1,0 +1,28 @@
++++ toml
+term = "unsigned-param"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "unsigned_param", "generic_type_default", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = true
+summary = "An unsigned-integer generic type parameter stays opaque while accepting u8 through u64 witnesses."
+syntax = "fn keep<unsigned U>(U value) → U — the word `unsigned` constrains U to u8, u16, u32 or u64"
+related = ["generic", "generic-defaults", "float-param", "signed-param"]
+locale = "en"
+
++++ faber
+fn keep<unsigned U = u32>(U value) → U {
+    return value
+}
+
+main {
+    let u8 byte ← 255
+    let u64 big ← 18000000000000000000
+    print keep(byte)
+    print keep(big)
+    print keep<u16>(65535)
+}
+
++++ text stdout
+255
+18000000000000000000
+65535

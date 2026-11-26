@@ -30,6 +30,8 @@ iacit = "iacit"
 immutata = "immutata"
 interna = "interna"
 magnitudo = "magnitudo"
+signatus = "signatus"
+insignatus = "insignatus"
 optiones = "optiones"
 privata = "privata"
 protecta = "protecta"
@@ -3422,6 +3424,22 @@ help = "pass a binary float width (f16, bf16, f32, f64, or float) for this float
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "default type {rejected} is not a binary float for float-constrained parameter {param}"
 help = "use a binary float width (f16, bf16, f32, f64, or float) as the default for a float-constrained generic parameter"
+
+[diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
+message = "type argument {rejected} is not a fixed signed integer width for signed parameter {param}"
+help = "pass a fixed signed integer width (i8, i16, i32 or i64) for this signed generic parameter"
+
+[diagnostics.SEM011.issues.signed_param_default_not_signed]
+message = "default type {rejected} is not a fixed signed integer width for signed parameter {param}"
+help = "use a fixed signed integer width (i8, i16, i32 or i64) as the default for a signed generic parameter"
+
+[diagnostics.SEM011.issues.unsigned_param_type_arg_not_unsigned]
+message = "type argument {rejected} is not a fixed unsigned integer width for unsigned parameter {param}"
+help = "pass a fixed unsigned integer width (u8, u16, u32 or u64) for this unsigned generic parameter"
+
+[diagnostics.SEM011.issues.unsigned_param_default_not_unsigned]
+message = "default type {rejected} is not a fixed unsigned integer width for unsigned parameter {param}"
+help = "use a fixed unsigned integer width (u8, u16, u32 or u64) as the default for an unsigned generic parameter"
 
 [diagnostics.SEM011.issues.float_param_cross_module_unspecialized]
 message = "vocatio trans modulos ad functionem genericam fractus {callee} in scopis exsecutabilibus nondum sustinetur"

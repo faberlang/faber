@@ -899,9 +899,9 @@ pub struct FunctionProvenanceTableWire {
 /// hook-expanded semantic test bodies, word-origin division routes per binary site, affine
 /// range bounds, the renamed await HIR variants `Await` and `ReturnAwait`, implied range-head
 /// presentation witnesses, and family predicate HIR patterns (`Record`/`Tensor`, optional binding
-/// and resolved member), float generic constraints, and lockstep reduction sources and binders and
-/// synthetic walk-coordinate bindings.
-pub const SCHEMA_VERSION: u32 = 82;
+/// and resolved member), float and fixed-width signed/unsigned integer generic constraints, and
+/// lockstep reduction sources and binders and synthetic walk-coordinate bindings.
+pub const SCHEMA_VERSION: u32 = 83;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

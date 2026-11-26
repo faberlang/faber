@@ -1287,11 +1287,25 @@ impl super::FaberCodegen<'_> {
             }
             match param.kind {
                 GenericParamKind::Typus => {
-                    if param.constraint == HirTypeParamConstraint::Float {
-                        writer.write(
-                            surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus)),
-                        );
-                        writer.write(" ");
+                    match param.constraint {
+                        HirTypeParamConstraint::Float => {
+                            writer.write(
+                                surface
+                                    .type_surface(TypeBindingKind::Primitive(Primitive::Fractus)),
+                            );
+                            writer.write(" ");
+                        }
+                        HirTypeParamConstraint::Signed => {
+                            writer.write(surface.keyword(TokenKind::Signatus));
+                            writer.write(" ");
+                        }
+                        HirTypeParamConstraint::Unsigned => {
+                            writer.write(surface.keyword(TokenKind::Insignatus));
+                            writer.write(" ");
+                        }
+                        HirTypeParamConstraint::Any
+                        | HirTypeParamConstraint::OneOf(_)
+                        | HirTypeParamConstraint::Implet(_) => {}
                     }
                     writer.write(&self.symbol_to_string(param.name));
                     if let HirTypeParamConstraint::Implet(bounds) = &param.constraint {

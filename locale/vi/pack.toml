@@ -25,6 +25,8 @@ iacit = "ném_lỗi"
 immutata = "bất_biến"
 interna = "nội_bộ"
 magnitudo = "kích_thước"
+signatus = "có_dấu"
+insignatus = "không_dấu"
 iuncta = "bộ"
 optiones = "lựa_chọn"
 praefixum = "tiền_tố"
@@ -2589,6 +2591,22 @@ help = "truyền độ rộng số thực nhị phân (f16, bf16, f32, f64 hoặ
 [diagnostics.SEM011.issues.float_param_default_not_float]
 message = "kiểu mặc định {rejected} không phải là số thực nhị phân cho tham số ràng buộc số thực {param}"
 help = "dùng độ rộng số thực nhị phân (f16, bf16, f32, f64 hoặc float) làm mặc định cho tham số generic ràng buộc số thực"
+
+[diagnostics.SEM011.issues.signed_param_type_arg_not_signed]
+message = "đối số kiểu {rejected} không phải là độ rộng số nguyên có dấu cố định cho tham số có dấu {param}"
+help = "truyền độ rộng số nguyên có dấu cố định (i8, i16, i32 hoặc i64) cho tham số generic có dấu này"
+
+[diagnostics.SEM011.issues.signed_param_default_not_signed]
+message = "kiểu mặc định {rejected} không phải là độ rộng số nguyên có dấu cố định cho tham số có dấu {param}"
+help = "dùng độ rộng số nguyên có dấu cố định (i8, i16, i32 hoặc i64) làm mặc định cho tham số generic có dấu"
+
+[diagnostics.SEM011.issues.unsigned_param_type_arg_not_unsigned]
+message = "đối số kiểu {rejected} không phải là độ rộng số nguyên không dấu cố định cho tham số không dấu {param}"
+help = "truyền độ rộng số nguyên không dấu cố định (u8, u16, u32 hoặc u64) cho tham số generic không dấu này"
+
+[diagnostics.SEM011.issues.unsigned_param_default_not_unsigned]
+message = "kiểu mặc định {rejected} không phải là độ rộng số nguyên không dấu cố định cho tham số không dấu {param}"
+help = "dùng độ rộng số nguyên không dấu cố định (u8, u16, u32 hoặc u64) làm mặc định cho tham số generic không dấu"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "lời gọi builtin GPU chỉ hợp lệ bên trong các hàm thiết bị"

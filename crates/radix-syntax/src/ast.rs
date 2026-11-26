@@ -390,9 +390,10 @@ pub struct TypeParam {
     pub kind: GenericParamKind,
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
-    /// Source span of the float type marker (`fractus` / locale spelling), when authored.
-    /// The marker constrains this otherwise ordinary type parameter to float witnesses.
-    pub float_marker: Option<Span>,
+    /// Numeric-family marker (`fractus`, `signatus`, `insignatus` / locale spelling), when
+    /// authored. The marker constrains this otherwise ordinary type parameter to the
+    /// fixed-width witnesses of its family.
+    pub numeric_marker: Option<NumericParamMarker>,
     /// Declared `=` default, or `None` when omitted. Parser construction matches
     /// its variant to the declared generic sort, so consumers need not infer
     /// whether the default is a type or an index from the payload's shape.
@@ -401,6 +402,26 @@ pub struct TypeParam {
     /// Empty when the parameter is unbounded.
     pub bounds: Vec<ContractRefExpr>,
     /// Source byte span covering this construct.
+    pub span: Span,
+}
+
+/// Numeric family a marked generic type parameter admits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NumericParamKind {
+    /// `fractus F` (en `float F`): binary float widths.
+    Float,
+    /// `signatus I` (en `signed I`): fixed-width signed integers.
+    Signed,
+    /// `insignatus U` (en `unsigned U`): fixed-width unsigned integers.
+    Unsigned,
+}
+
+/// Authored numeric-family marker before a generic type parameter name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NumericParamMarker {
+    /// Family the marker admits.
+    pub kind: NumericParamKind,
+    /// Source span of the marker word.
     pub span: Span,
 }
 
