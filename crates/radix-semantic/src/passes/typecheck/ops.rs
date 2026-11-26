@@ -555,6 +555,19 @@ impl TypeChecker<'_> {
                 width: None,
                 family: IntFamily::FloatParam(*sym),
             }),
+            Type::Param(sym) => match self.numeric_param_family(*sym)? {
+                radix_syntax::NumericParamKind::Signed => Some(NumericShape {
+                    prim: Primitive::Numerus,
+                    width: None,
+                    family: IntFamily::IntegerParam(*sym, true),
+                }),
+                radix_syntax::NumericParamKind::Unsigned => Some(NumericShape {
+                    prim: Primitive::Numerus,
+                    width: None,
+                    family: IntFamily::IntegerParam(*sym, false),
+                }),
+                radix_syntax::NumericParamKind::Float => None,
+            },
             Type::Alias(_, target) => self.numeric_shape(*target),
             _ => None,
         }
@@ -632,7 +645,10 @@ impl TypeChecker<'_> {
         {
             return self.types.ranged_int_base(rhs);
         }
-        if matches!(shape.family, IntFamily::FloatParam(_)) {
+        if matches!(
+            shape.family,
+            IntFamily::FloatParam(_) | IntFamily::IntegerParam(..)
+        ) {
             return self.types.peel_access_marker(lhs).1;
         }
         match shape.prim {
@@ -1421,6 +1437,10 @@ impl TypeChecker<'_> {
                 if !self.is_numeric(operand_ty) {
                     self.invalid_operand_types(NUMERIC_OPERAND_REQUIRED, operand.span);
                 }
+                if self.is_unsigned_param_type(operand_ty) {
+                    self.invalid_operand_types(UNSIGNED_PARAM_NEGATION_REFUSED, operand.span);
+                    return self.error_type;
+                }
                 self.unary_range_type(op, operand, operand_ty)
                     .unwrap_or(operand_ty)
             }
@@ -1623,11 +1643,13 @@ impl TypeChecker<'_> {
         Some(self.check_expr_with_expected(expr, Some(elem)))
     }
 
-    /// Recheck an untyped numeric literal or constant integer beside a `FloatParam` peer.
+    /// Recheck an untyped numeric literal or constant integer beside a numeric-parameter peer.
     ///
     /// Allows `x < 1.0`, `1.0 < x`, `x == 0`, `x ≅ 1.0`, and `x ≈ 1.0` where `x: F`
     /// (`float F`) to adopt `F` and validate the constant against `F`'s admitted widths.
-    pub(super) fn check_literal_beside_float_param(
+    /// Beside `signed I` / `unsigned U` an integer constant adopts the parameter: a
+    /// comparison is not a store, so its value is not capped at definition time.
+    pub(super) fn check_literal_beside_numeric_param(
         &mut self,
         expr: &mut HirExpression,
         peer_ty: TypeId,
@@ -1636,7 +1658,11 @@ impl TypeChecker<'_> {
             return None;
         }
         let peer_resolved = self.resolve_inferred_type(peer_ty);
-        if !self.is_float_param_type(peer_resolved) {
+        let integer_peer = self.is_integer_param_type(peer_resolved);
+        if integer_peer && !integer_range::is_const_int(expr) {
+            return None;
+        }
+        if !(integer_peer || self.is_float_param_type(peer_resolved)) {
             return None;
         }
         let hint = self.numeric_expected_type(peer_resolved);
@@ -1892,6 +1918,12 @@ impl TypeChecker<'_> {
             }
             HirBinOp::TrueDiv => {
                 let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
+                if self.is_integer_param_type(lhs_ty) || self.is_integer_param_type(rhs_ty) {
+                    // WHY: integer `÷` yields `f32` for 8/16-bit and `f64` for 32/64-bit
+                    // operands, so a width-generic body has no single result type.
+                    self.invalid_operand_types(INTEGER_PARAM_TRUE_DIVISION_REFUSED, lhs.span);
+                    return self.error_type;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -2012,10 +2044,10 @@ impl TypeChecker<'_> {
             .check_literal_beside_aggregate(lhs, rhs_ty)
             .unwrap_or(lhs_ty);
         let rhs_ty = self
-            .check_literal_beside_float_param(rhs, lhs_ty)
+            .check_literal_beside_numeric_param(rhs, lhs_ty)
             .unwrap_or(rhs_ty);
         let lhs_ty = self
-            .check_literal_beside_float_param(lhs, rhs_ty)
+            .check_literal_beside_numeric_param(lhs, rhs_ty)
             .unwrap_or(lhs_ty);
         if let Some(result) = self.check_list_compare(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
@@ -3466,6 +3498,10 @@ const INTEGER_OPERANDS_REQUIRED: &str = "integer_operands_required";
 const SAME_WIDTH_INTEGER_OPERANDS_REQUIRED: &str = "same_width_integer_operands_required";
 const POSTFIX_INC_DEC_NUMBER_OPERAND: &str = "postfix_inc_dec_numerus_operand";
 const NUMERIC_OPERAND_REQUIRED: &str = "numeric_operand_required";
+/// Unary `-` on an `unsigned U` generic value: no instance has negative values.
+const UNSIGNED_PARAM_NEGATION_REFUSED: &str = "unsigned_param_negation_refused";
+/// `÷` on a `signed I` / `unsigned U` value: its float result width depends on the instance.
+const INTEGER_PARAM_TRUE_DIVISION_REFUSED: &str = "integer_param_true_division_refused";
 const BOOLEAN_OPERAND_REQUIRED: &str = "boolean_operand_required";
 const INTEGER_OPERAND_REQUIRED: &str = "integer_operand_required";
 const STRING_OPERANDS_REQUIRED: &str = "string_operands_required";
@@ -3517,6 +3553,9 @@ pub(super) enum IntFamily {
     Policy(radix_types::FloatPolicy),
     /// A `float`-constrained generic type parameter; unifies only with itself.
     FloatParam(Symbol),
+    /// A `signed I` / `unsigned U` generic type parameter; unifies only with itself.
+    /// The payload records the parameter and whether it is signed.
+    IntegerParam(Symbol, bool),
 }
 
 /// Container identity retained by positional arithmetic; queues and stacks never mix.

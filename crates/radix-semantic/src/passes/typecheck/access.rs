@@ -484,7 +484,7 @@ impl TypeChecker<'_> {
             if !crate::numeric_width::is_integer_index_vector(self.types, resolved_idx) {
                 self.invalid_operand_types(ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS, index_span);
             }
-        } else if crate::numeric_width::is_integer_index_scalar(self.types, resolved_idx) {
+        } else if self.is_index_scalar(resolved_idx) {
             // A scalar addresses one axis, so a known rank must be one. Rank-N
             // tensors require a coordinate list. An unresolved shape produces no
             // rank diagnostic here; later enforcement for that case is not verified.

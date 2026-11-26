@@ -128,9 +128,10 @@ struct GenericCallSite {
 pub enum SpecializationSelector {
     /// Generic AIR-lane functions (specialized before `air_unroll` / `air_purity`).
     AirLane,
-    /// Host functions with at least one `Float`-constrained type parameter that are
-    /// neither kernels nor already on the AIR lane (specialized in `qualify_for_target`).
-    FloatHost,
+    /// Host functions with at least one numeric-family (`float F`, `signed I`, `unsigned U`)
+    /// type parameter that are neither kernels nor already on the AIR lane (specialized in
+    /// `qualify_for_target`).
+    NumericHost,
 }
 
 /// Materialize concrete generic AIR instances discovered from direct calls in `hir`.
@@ -172,12 +173,12 @@ pub fn specialize(
     )
 }
 
-/// Materialize concrete instances of float-generic non-kernel host functions.
+/// Materialize concrete instances of numeric-generic non-kernel host functions.
 ///
-/// Selects functions with at least one `Float`-constrained type parameter that are
+/// Selects functions with at least one `float F`, `signed I` or `unsigned U` type parameter that are
 /// neither kernels nor already on the AIR lane, names each clone `<name>__<width>`,
 /// retargets concrete calls, and removes templates with no remaining non-retargeted call site.
-pub fn specialize_float_hosts(
+pub fn specialize_numeric_hosts(
     hir: &mut HirModule,
     lanes: &mut RadixLaneMetadata,
     types: &mut TypeTable,
@@ -189,7 +190,7 @@ pub fn specialize_float_hosts(
         types,
         interner,
         &[],
-        SpecializationSelector::FloatHost,
+        SpecializationSelector::NumericHost,
     )
 }
 
@@ -311,6 +312,8 @@ fn specialize_with_requests(
             let (type_map, index_map) = binding_maps(&bindings);
             let size_values =
                 concrete_size_values(&template.function.type_params, &bindings, types);
+            let integer_envelopes =
+                integer_param_envelopes(&template.function.type_params, &type_map, types);
             let mut function = template.function.clone();
             function.type_params.clear();
             // Clearing the binders makes this clone eligible for the concrete-only unroll
@@ -321,13 +324,14 @@ fn specialize_with_requests(
                 &type_map,
                 &index_map,
                 &size_values,
+                &integer_envelopes,
                 types,
                 interner,
                 &mut ids,
             );
-            if selector == SpecializationSelector::FloatHost {
+            if selector == SpecializationSelector::NumericHost {
                 function.name =
-                    float_instance_name(template.function.name, &bindings, types, interner);
+                    numeric_instance_name(template.function.name, &bindings, types, interner);
             }
             let item = HirItem {
                 annotations: template.annotations.clone(),
@@ -387,8 +391,8 @@ fn specialize_with_requests(
         }
     }
 
-    if selector == SpecializationSelector::FloatHost {
-        remove_unused_float_templates(hir, &templates);
+    if selector == SpecializationSelector::NumericHost {
+        remove_unused_numeric_templates(hir, &templates);
     }
 
     report
@@ -420,12 +424,13 @@ fn collect_templates(
                     lanes.lane_for(item.def_id) == Some(RadixLane::Air)
                         && !function.type_params.is_empty()
                 }
-                SpecializationSelector::FloatHost => {
+                SpecializationSelector::NumericHost => {
                     lanes.lane_for(item.def_id) != Some(RadixLane::Air)
                         && !function.is_kernel
-                        && function.type_params.iter().any(|param| {
-                            matches!(param.constraint, radix_hir::HirTypeParamConstraint::Float)
-                        })
+                        && function
+                            .type_params
+                            .iter()
+                            .any(|param| param.constraint.numeric_family().is_some())
                 }
             };
             matches.then(|| {
@@ -442,8 +447,9 @@ fn collect_templates(
         .collect()
 }
 
-/// Intern `<name>__<width>` for a concrete float-generic clone.
-fn float_instance_name(
+/// Intern `<name>__<width>` (one suffix per binding, e.g. `<name>__f32__i32`) for a concrete
+/// numeric-generic clone.
+fn numeric_instance_name(
     template_name: Symbol,
     bindings: &[ResolvedGenericBinding],
     types: &TypeTable,
@@ -463,9 +469,9 @@ fn float_instance_name(
     interner.intern(&format!("{base}__{suffixes}"))
 }
 
-/// Remove float-generic templates that have no remaining non-retargeted call site
+/// Remove numeric-generic templates that have no remaining non-retargeted call site
 /// reachable from the entry block or any non-template item.
-fn remove_unused_float_templates(
+fn remove_unused_numeric_templates(
     hir: &mut HirModule,
     templates: &FxHashMap<DefId, GenericAirTemplate>,
 ) {
@@ -973,11 +979,13 @@ fn concrete_size_values(
     values
 }
 
+#[allow(clippy::too_many_arguments)]
 fn substitute_function(
     function: &mut HirFunction,
     type_map: &FxHashMap<Symbol, TypeId>,
     index_map: &FxHashMap<Symbol, IndexId>,
     size_values: &FxHashMap<DefId, u64>,
+    integer_envelopes: &FxHashMap<Symbol, TypeId>,
     types: &mut TypeTable,
     interner: &mut Interner,
     ids: &mut IdAllocator,
@@ -998,6 +1006,7 @@ fn substitute_function(
         type_map,
         index_map,
         size_values,
+        integer_envelopes,
         types,
         interner,
         next_hir: &mut ids.next_hir_id,
@@ -1019,6 +1028,10 @@ struct InstanceRewriter<'a> {
     /// substituted tensor shapes carry; an instance that kept the template's
     /// symbolic `Path` would have no AIR carrier for it.
     size_values: &'a FxHashMap<DefId, u64>,
+    /// Exact-arithmetic envelope for each `signed I` / `unsigned U` parameter, keyed by the
+    /// template's parameter symbol. A computed value typed by the parameter takes this type
+    /// in the instance, so only its store narrows to the concrete width (Ruling 51).
+    integer_envelopes: &'a FxHashMap<Symbol, TypeId>,
     /// Extended with rewritten structural types and substituted index expressions.
     types: &'a mut TypeTable,
     /// Extended only when a size witness needs a concrete generic-argument spelling.
@@ -1027,9 +1040,80 @@ struct InstanceRewriter<'a> {
     next_hir: &'a mut u32,
 }
 
+impl InstanceRewriter<'_> {
+    /// The envelope a computed `signed I` / `unsigned U` value takes in this instance.
+    ///
+    /// Arithmetic, bitwise, shift and unary results and integer constants typed by the
+    /// parameter are exact values, not cells; reads, calls and store nodes keep `I`.
+    fn integer_envelope(&self, expr: &HirExpression) -> Option<TypeId> {
+        let Type::Param(symbol) = self.types.get(expr.ty?) else {
+            return None;
+        };
+        let envelope = self.integer_envelopes.get(symbol).copied()?;
+        let computed = match &expr.kind {
+            HirExpressionKind::Binary(op, ..) => matches!(
+                op,
+                radix_hir::HirBinOp::Add
+                    | radix_hir::HirBinOp::Sub
+                    | radix_hir::HirBinOp::Mul
+                    | radix_hir::HirBinOp::Div
+                    | radix_hir::HirBinOp::Mod
+                    | radix_hir::HirBinOp::BitAnd
+                    | radix_hir::HirBinOp::BitOr
+                    | radix_hir::HirBinOp::BitXor
+                    | radix_hir::HirBinOp::Shl
+                    | radix_hir::HirBinOp::Shr
+            ),
+            HirExpressionKind::Unary(op, _) => {
+                matches!(op, radix_hir::HirUnOp::Neg | radix_hir::HirUnOp::BitNot)
+            }
+            HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::BigInt(_)) => true,
+            _ => false,
+        };
+        computed.then_some(envelope)
+    }
+}
+
+/// Exact-arithmetic envelope per integer-family parameter of an instance: `int` for every
+/// witness except `u64`, whose values already fill the envelope's unsigned half.
+fn integer_param_envelopes(
+    params: &[radix_hir::HirTypeParam],
+    type_map: &FxHashMap<Symbol, TypeId>,
+    types: &mut TypeTable,
+) -> FxHashMap<Symbol, TypeId> {
+    params
+        .iter()
+        .filter(|param| {
+            matches!(
+                param.constraint,
+                radix_hir::HirTypeParamConstraint::Signed
+                    | radix_hir::HirTypeParamConstraint::Unsigned
+            )
+        })
+        .filter_map(|param| {
+            let witness = *type_map.get(&param.name)?;
+            let envelope = if matches!(
+                types.get(witness),
+                Type::SizedNumeric(
+                    radix_types::Primitive::Numerus,
+                    radix_types::NumericWidth::U64
+                )
+            ) {
+                witness
+            } else {
+                types.primitive(radix_types::Primitive::Numerus)
+            };
+            Some((param.name, envelope))
+        })
+        .collect()
+}
+
 impl HirVisitorMut for InstanceRewriter<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         expr.id = HirId(next_id(self.next_hir));
+        if let Some(envelope) = self.integer_envelope(expr) {
+            expr.ty = Some(envelope);
+        }
         expr.ty = expr.ty.map(|ty| {
             substitute_type(ty, self.type_map, self.index_map, self.types, self.interner)
         });
@@ -1055,6 +1139,20 @@ impl HirVisitorMut for InstanceRewriter<'_> {
                         self.interner,
                     );
                 }
+            }
+            // EDGE: a `↦` target (including an implicit store node's slot) names the
+            // template's parameters too; the instance converts to the concrete witness.
+            HirExpressionKind::Conversio {
+                target: radix_hir::HirConversioTarget::Type(target),
+                ..
+            } => {
+                *target = substitute_type(
+                    *target,
+                    self.type_map,
+                    self.index_map,
+                    self.types,
+                    self.interner,
+                );
             }
             _ => {}
         }

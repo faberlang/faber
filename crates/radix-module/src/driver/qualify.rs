@@ -125,7 +125,7 @@ pub fn qualify_for_target(
             .collect());
     }
     let float_instances = if !keeps_authored_form(target) {
-        crate::semantic::passes::float_specialize::specialize(
+        crate::semantic::passes::numeric_specialize::specialize(
             &mut unit.hir,
             &unit.resolver,
             &mut unit.radix_lanes,

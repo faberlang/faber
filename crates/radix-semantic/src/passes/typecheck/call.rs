@@ -1251,6 +1251,7 @@ impl TypeChecker<'_> {
         // rather than an inferred result that every emitter prints as a verbatim call.
         if super::intrinsics::receiver_supports_intrinsics(resolved_receiver)
             || self.is_float_param_type(receiver_carrier)
+            || self.is_integer_param_type(receiver_carrier)
         {
             if let Some(result) = super::intrinsics::check_intrinsic_method_call(
                 self,

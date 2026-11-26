@@ -1404,10 +1404,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
                     None => ty,
                     Some(existing) => checker.array_common_type(existing, ty, part.span),
                 });
-                if !crate::numeric_width::is_integer_index_scalar(
-                    checker.types,
-                    checker.resolve_inferred_type(ty),
-                ) {
+                if !checker.is_index_scalar(checker.resolve_inferred_type(ty)) {
                     checker
                         .invalid_operand_types("tensor_bracket_slot_integer_or_range", part.span);
                 }
@@ -1417,10 +1414,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
                 checker.allow_intervallum_step = true;
                 let step_ty = checker.check_expr(step_expr);
                 checker.allow_intervallum_step = previous;
-                if !crate::numeric_width::is_integer_index_scalar(
-                    checker.types,
-                    checker.resolve_inferred_type(step_ty),
-                ) {
+                if !checker.is_index_scalar(checker.resolve_inferred_type(step_ty)) {
                     checker.invalid_operand_types(
                         "tensor_bracket_slot_integer_or_range",
                         step_expr.span,
@@ -1476,10 +1470,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
                 None => slot_ty,
                 Some(existing) => checker.array_common_type(existing, slot_ty, slot.span),
             });
-            if !crate::numeric_width::is_integer_index_scalar(
-                checker.types,
-                checker.resolve_inferred_type(slot_ty),
-            ) {
+            if !checker.is_index_scalar(checker.resolve_inferred_type(slot_ty)) {
                 checker.invalid_operand_types("tensor_bracket_slot_integer_or_range", slot.span);
             }
             if let (Some(bounds), Some(value)) = (matrix_bounds, static_signed_number_literal(slot))
@@ -1619,10 +1610,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
                     None => ty,
                     Some(existing) => checker.array_common_type(existing, ty, part.span),
                 });
-                if !crate::numeric_width::is_integer_index_scalar(
-                    checker.types,
-                    checker.resolve_inferred_type(ty),
-                ) {
+                if !checker.is_index_scalar(checker.resolve_inferred_type(ty)) {
                     checker
                         .invalid_operand_types("tensor_bracket_slot_integer_or_range", part.span);
                 }
@@ -1632,10 +1620,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
                 checker.allow_intervallum_step = true;
                 let step_ty = checker.check_expr(step_expr);
                 checker.allow_intervallum_step = previous;
-                if !crate::numeric_width::is_integer_index_scalar(
-                    checker.types,
-                    checker.resolve_inferred_type(step_ty),
-                ) {
+                if !checker.is_index_scalar(checker.resolve_inferred_type(step_ty)) {
                     checker.invalid_operand_types(
                         "tensor_bracket_slot_integer_or_range",
                         step_expr.span,
@@ -1697,10 +1682,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
                 None => slot_ty,
                 Some(existing) => checker.array_common_type(existing, slot_ty, slot.span),
             });
-            if !crate::numeric_width::is_integer_index_scalar(
-                checker.types,
-                checker.resolve_inferred_type(slot_ty),
-            ) {
+            if !checker.is_index_scalar(checker.resolve_inferred_type(slot_ty)) {
                 checker.invalid_operand_types("tensor_bracket_slot_integer_or_range", slot.span);
             }
             if let (Some(bound), Some(value)) = (
@@ -2028,7 +2010,7 @@ pub(super) fn check_tensor_bracket_range_index(
     }
     let start_ty = checker.check_expr(start);
     let start_ty = checker.resolve_inferred_type(start_ty);
-    if !crate::numeric_width::is_integer_index_scalar(checker.types, start_ty) {
+    if !checker.is_index_scalar(start_ty) {
         checker.invalid_operand_types(
             super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
             start.span,
@@ -2036,7 +2018,7 @@ pub(super) fn check_tensor_bracket_range_index(
     }
     let end_ty = checker.check_expr(end);
     let end_ty = checker.resolve_inferred_type(end_ty);
-    if !crate::numeric_width::is_integer_index_scalar(checker.types, end_ty) {
+    if !checker.is_index_scalar(end_ty) {
         checker.invalid_operand_types(
             super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
             end.span,
@@ -2051,7 +2033,7 @@ pub(super) fn check_tensor_bracket_range_index(
         let step_ty = checker.check_expr(step_expr);
         checker.allow_intervallum_step = prev;
         let step_ty = checker.resolve_inferred_type(step_ty);
-        if !crate::numeric_width::is_integer_index_scalar(checker.types, step_ty) {
+        if !checker.is_index_scalar(step_ty) {
             checker.invalid_operand_types(
                 super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
                 step_expr.span,
@@ -2119,7 +2101,7 @@ pub(super) fn check_vector_bracket_range_index(
     let range_kind = *kind;
     let start_ty = checker.check_expr(start);
     let start_ty = checker.resolve_inferred_type(start_ty);
-    if !crate::numeric_width::is_integer_index_scalar(checker.types, start_ty) {
+    if !checker.is_index_scalar(start_ty) {
         checker.invalid_operand_types(
             super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
             start.span,
@@ -2127,7 +2109,7 @@ pub(super) fn check_vector_bracket_range_index(
     }
     let end_ty = checker.check_expr(end);
     let end_ty = checker.resolve_inferred_type(end_ty);
-    if !crate::numeric_width::is_integer_index_scalar(checker.types, end_ty) {
+    if !checker.is_index_scalar(end_ty) {
         checker.invalid_operand_types(
             super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
             end.span,
@@ -2142,7 +2124,7 @@ pub(super) fn check_vector_bracket_range_index(
         let step_ty = checker.check_expr(step_expr);
         checker.allow_intervallum_step = prev;
         let step_ty = checker.resolve_inferred_type(step_ty);
-        if !crate::numeric_width::is_integer_index_scalar(checker.types, step_ty) {
+        if !checker.is_index_scalar(step_ty) {
             checker.invalid_operand_types(
                 super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
                 step_expr.span,
@@ -2876,7 +2858,7 @@ fn index_term_for_shape_expression(
         }
         if let Some(binding) = checker.lookup_binding(*def_id) {
             let ty = checker.resolve_inferred_type(binding.ty);
-            if crate::numeric_width::is_integer_index_scalar(checker.types, ty) {
+            if checker.is_index_scalar(ty) {
                 // The same scalar binding can occur in both a tensor type
                 // annotation and a constructor shape list. Preserve its
                 // binding identity so the constructor result witnesses the
@@ -2888,10 +2870,7 @@ fn index_term_for_shape_expression(
         }
     }
     let ty = expr.ty?;
-    if !crate::numeric_width::is_integer_index_scalar(
-        checker.types,
-        checker.resolve_inferred_type(ty),
-    ) {
+    if !checker.is_index_scalar(checker.resolve_inferred_type(ty)) {
         return None;
     }
     let runtime = radix_types::RuntimeExtentId::ScalarExpression {

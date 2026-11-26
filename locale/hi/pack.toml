@@ -2587,6 +2587,14 @@ help = "इस अचिह्नित जेनेरिक पैरामी
 message = "डिफ़ॉल्ट प्रकार {rejected}, अचिह्नित पैरामीटर {param} के लिए निश्चित अचिह्नित पूर्णांक चौड़ाई नहीं है"
 help = "अचिह्नित जेनेरिक पैरामीटर के डिफ़ॉल्ट के रूप में निश्चित अचिह्नित पूर्णांक चौड़ाई (u8, u16, u32 या u64) का उपयोग करें"
 
+[diagnostics.SEM011.issues.unsigned_param_negation_refused]
+message = "अचिह्नित जेनेरिक पैरामीटर मानों पर एकल - अस्वीकृत है"
+help = "अचिह्नित जेनेरिक मान का कोई ऋणात्मक नहीं होता; नकारने से पहले इसे चिह्नित चौड़ाई में बदलें"
+
+[diagnostics.SEM011.issues.integer_param_true_division_refused]
+message = "चिह्नित या अचिह्नित जेनेरिक पैरामीटर मानों पर ÷ अस्वीकृत है"
+help = "पहले दोनों ऑपरेंड को फ़्लोट में बदलें, जैसे (a ↦ F) / (b ↦ F)"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call केवल device functions के भीतर मान्य है"
 help = "GPU builtins को केवल @ nucleum या @ nucleum fragment functions के भीतर call करें"

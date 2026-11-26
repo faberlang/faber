@@ -2587,6 +2587,14 @@ help = "ส่งความกว้างจำนวนเต็มไม่
 message = "ชนิดข้อมูลเริ่มต้น {rejected} ไม่ใช่ความกว้างจำนวนเต็มไม่มีเครื่องหมายแบบคงที่สำหรับพารามิเตอร์ไม่มีเครื่องหมาย {param}"
 help = "ใช้ความกว้างจำนวนเต็มไม่มีเครื่องหมายแบบคงที่ (u8, u16, u32 หรือ u64) เป็นค่าเริ่มต้นของพารามิเตอร์ generic ไม่มีเครื่องหมาย"
 
+[diagnostics.SEM011.issues.unsigned_param_negation_refused]
+message = "ไม่อนุญาตเครื่องหมายลบเอกภาคบนค่าพารามิเตอร์ generic ไม่มีเครื่องหมาย"
+help = "ค่า generic ไม่มีเครื่องหมายไม่มีค่าลบ แปลงเป็นความกว้างมีเครื่องหมายก่อนทำให้เป็นลบ"
+
+[diagnostics.SEM011.issues.integer_param_true_division_refused]
+message = "ไม่อนุญาต ÷ บนค่าพารามิเตอร์ generic มีเครื่องหมายหรือไม่มีเครื่องหมาย"
+help = "แปลงตัวถูกดำเนินการทั้งสองเป็นทศนิยมก่อน เช่น (a ↦ F) / (b ↦ F)"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "การเรียก GPU builtin ใช้ได้เฉพาะภายในฟังก์ชัน device"
 help = "เรียก GPU builtin เฉพาะภายในฟังก์ชัน @ nucleum หรือ @ nucleum fragment"

@@ -955,11 +955,7 @@ impl TypeChecker<'_> {
         match self.types.get_index(index) {
             IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(def_id)) => {
                 self.lookup_binding(*def_id).is_some_and(|binding| {
-                    !binding.mutable
-                        && crate::numeric_width::is_integer_index_scalar(
-                            self.types,
-                            self.resolve_inferred_type(binding.ty),
-                        )
+                    !binding.mutable && self.is_index_scalar(self.resolve_inferred_type(binding.ty))
                 })
             }
             IndexExpr::Affine { base, .. } => self.index_has_immutable_scalar_witness(*base),

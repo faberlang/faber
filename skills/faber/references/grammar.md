@@ -193,7 +193,13 @@ Parameter and field markers:
 - integer-width type parameters take `signed` (la `signatus`, witnesses `i8`..`i64`) or `unsigned`
   (la `insignatus`, witnesses `u8`..`u64`) before the name: `fn sum<signed I>(list<I> xs) → I`.
   Like `float`, the word is a marker only before a parameter name; defaults are allowed
-  (`<signed I = i32>`), `implet` bounds and `@ radix typus` are not.
+  (`<signed I = i32>`), `implet` bounds and `@ radix typus` are not. In the body `I op I → I`
+  for `+ - * / %`, bitwise and shifts; arithmetic is exact and only a store into `I` applies the
+  instance's width, so `let I x ← 960` is a compile error for an `i8` instance only
+  (`SEM010 store_constant_out_of_range`). Constants in comparisons are not stores. Mixing `I`
+  with a concrete width or another parameter is refused; `÷` on `I`/`U`
+  (`integer_param_true_division_refused`) and unary `-` on `U`
+  (`unsigned_param_negation_refused`) too. Methods, `↦`, `for range 0 ‥ n` and `t[[i]]` work.
 - explicit generic arguments at a call echo the kind the signature declares: an explicit size
   carries the `size` marker (la `magnitudo`), `mk<int, size 4>(xs)` for `fn mk<T, size N>`,
   `tensor.construct<int, size [4]>(xs)` for a whole shape (`size [2, 3]`, naturals only), and

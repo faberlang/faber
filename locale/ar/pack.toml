@@ -2572,6 +2572,14 @@ help = "مرّر عرض عدد صحيح بلا إشارة ثابتًا (u8 أو 
 message = "النوع الافتراضي {rejected} ليس عرض عدد صحيح بلا إشارة ثابتًا للمعامل بلا إشارة {param}"
 help = "استخدم عرض عدد صحيح بلا إشارة ثابتًا (u8 أو u16 أو u32 أو u64) افتراضيًا لمعامل عام بلا إشارة"
 
+[diagnostics.SEM011.issues.unsigned_param_negation_refused]
+message = "السالب الأحادي - مرفوض على قيم المعامل العام بلا إشارة"
+help = "القيمة العامة بلا إشارة ليس لها سالب؛ حوّلها إلى عرض بإشارة قبل النفي"
+
+[diagnostics.SEM011.issues.integer_param_true_division_refused]
+message = "÷ مرفوض على قيم المعاملات العامة بإشارة أو بلا إشارة"
+help = "حوّل المعاملين إلى عدد عشري أولًا، مثل (a ↦ F) / (b ↦ F)"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call صالح فقط داخل device functions"
 help = "استدع GPU builtins فقط داخل دوال @ nucleum أو @ nucleum fragment"

@@ -1,0 +1,75 @@
++++ toml
+term = "integer-param-body"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "unsigned_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "A signed I or unsigned U body computes exact integer math once for every width; only stores apply the instance's width."
+syntax = "fn mid<signed I>(I a, I b) → I { return (a + b) / 2 }"
+related = ["signed-param", "unsigned-param", "generic"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# integer-param-body — one body, every integer width
+# =============================================================================
+#
+# What this teaches:
+#   • `I op I` is `I`: + - * / % and the bitwise and shift operators
+#   • arithmetic is exact in the ether; the store into `I` applies the width,
+#     so (100 + 100) / 2 over i8 is 100 even though 200 does not fit i8
+#   • comparisons against a constant are not stores: `a ≤ 960` is fine at i8
+#   • methods, `↦` conversions and `for range 0 ‥ n` work on `I` and `U`
+#
+# Common mistakes:
+#   • mixing `I` with a concrete width (`I + i32`) or another parameter
+#   • `÷` on `I` (its float width depends on the instance) and `-` on `U`
+# =============================================================================
+
+fn mid<signed I>(I a, I b) → I {
+    return (a + b) / 2
+}
+
+fn mix<signed I>(I a, I b) → I {
+    let I masked ← (a ∧ b) ∨ (a ⊻ b)
+    let I shifted ← (masked ⇐ 1) ⇒ 1
+    return shifted - a.abs() + (a % b)
+}
+
+fn small<signed I>(I a) → bool {
+    return a ≤ 960
+}
+
+fn sum_to<unsigned U>(U n) → U {
+    mut U total ← 0
+
+    for range 0 ‥ n let k {
+        total ← total + k
+    }
+
+    return total
+}
+
+fn widen<unsigned U>(U a) → f64 {
+    let u64 wide ← a ↦ u64
+    return wide ↦ f64
+}
+
+main {
+    print mid(100 ↦ i8, 100 ↦ i8)
+    print mid(-7 ↦ i64, 3 ↦ i64)
+    print mix(-6 ↦ i16, 4 ↦ i16)
+    print small(1 ↦ i8)
+    print sum_to(5 ↦ u8)
+    print sum_to(100 ↦ u32)
+    print widen(7 ↦ u16)
+}
+
++++ text stdout
+100
+-2
+-6
+true
+10
+4950
+7.0

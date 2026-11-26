@@ -2608,6 +2608,14 @@ help = "truyền độ rộng số nguyên không dấu cố định (u8, u16, u
 message = "kiểu mặc định {rejected} không phải là độ rộng số nguyên không dấu cố định cho tham số không dấu {param}"
 help = "dùng độ rộng số nguyên không dấu cố định (u8, u16, u32 hoặc u64) làm mặc định cho tham số generic không dấu"
 
+[diagnostics.SEM011.issues.unsigned_param_negation_refused]
+message = "phép - một ngôi bị từ chối trên giá trị tham số generic không dấu"
+help = "giá trị generic không dấu không có số âm; hãy chuyển sang độ rộng có dấu trước khi đổi dấu"
+
+[diagnostics.SEM011.issues.integer_param_true_division_refused]
+message = "÷ bị từ chối trên giá trị tham số generic có dấu hoặc không dấu"
+help = "hãy chuyển cả hai toán hạng sang số thực trước, ví dụ (a ↦ F) / (b ↦ F)"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "lời gọi builtin GPU chỉ hợp lệ bên trong các hàm thiết bị"
 help = "chỉ gọi builtin GPU bên trong các hàm @ nucleum hoặc @ nucleum fragment"

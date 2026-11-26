@@ -2612,6 +2612,14 @@ help = "為此無號泛型參數傳入固定寬度無號整數（u8、u16、u32 
 message = "預設型別 {rejected} 不是無號參數 {param} 所需的固定寬度無號整數"
 help = "使用固定寬度無號整數（u8、u16、u32 或 u64）作為無號泛型參數的預設值"
 
+[diagnostics.SEM011.issues.unsigned_param_negation_refused]
+message = "無號泛型參數值不允許一元 -"
+help = "無號泛型值沒有負數；取負前先轉換為有號寬度"
+
+[diagnostics.SEM011.issues.integer_param_true_division_refused]
+message = "有號或無號泛型參數值不允許 ÷"
+help = "先把兩個運算元轉換為浮點數，例如 (a ↦ F) / (b ↦ F)"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU 內建呼叫僅能在裝置函式內使用"
 help = "僅在 @ nucleum 或 @ nucleum fragment 函式內呼叫 GPU 內建項目"

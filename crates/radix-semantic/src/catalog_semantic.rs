@@ -953,8 +953,15 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "use a fixed unsigned integer width (u8, u16, u32 or u64) as the default for an unsigned generic parameter"
                 .to_owned(),
         ),
-        "float_param_cross_module_unspecialized" => Some(
-            "define the float-generic function in the calling module or use a concrete float signature"
+        "unsigned_param_negation_refused" => Some(
+            "an unsigned generic value has no negative; convert it to a signed width before negating"
+                .to_owned(),
+        ),
+        "integer_param_true_division_refused" => Some(
+            "convert both operands to a float first, for example (a ↦ F) / (b ↦ F)".to_owned(),
+        ),
+        "numeric_param_cross_module_unspecialized" => Some(
+            "define the numeric-generic function in the calling module or use a concrete signature"
                 .to_owned(),
         ),
         "size_slot_bare_value_name" => Some("write `size ` followed by the value name to use it as a size witness".to_owned()),

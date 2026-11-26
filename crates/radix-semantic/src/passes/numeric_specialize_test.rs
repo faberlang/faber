@@ -89,7 +89,7 @@ incipit {
         &mut types,
         &mut interner,
     )
-    .expect("float_specialize succeeds");
+    .expect("numeric_specialize succeeds");
 
     assert_eq!(report.instances.len(), 2);
     let names = function_names(&hir, &interner);
@@ -140,7 +140,7 @@ incipit {
         &mut types,
         &mut interner,
     )
-    .expect("float_specialize succeeds");
+    .expect("numeric_specialize succeeds");
 
     let names = function_names(&hir, &interner);
     assert_eq!(names, vec!["scale__f64".to_owned()]);
@@ -178,7 +178,7 @@ incipit {
         &mut types,
         &mut interner,
     )
-    .expect("float_specialize succeeds");
+    .expect("numeric_specialize succeeds");
 
     assert_eq!(report.instances.len(), 2);
     let names = function_names(&hir, &interner);
@@ -239,7 +239,7 @@ incipit {
         &mut types,
         &mut interner,
     )
-    .expect("float_specialize succeeds");
+    .expect("numeric_specialize succeeds");
 
     let names = function_names(&hir, &interner);
     assert!(
@@ -335,7 +335,7 @@ incipit {
     assert_eq!(errors[0].kind, SemanticErrorKind::OperandTypesInvalid);
     assert_eq!(
         errors[0].issue(),
-        Some("float_param_cross_module_unspecialized")
+        Some("numeric_param_cross_module_unspecialized")
     );
 }
 
@@ -375,6 +375,6 @@ incipit {
     assert_eq!(errors[0].kind, SemanticErrorKind::OperandTypesInvalid);
     assert_eq!(
         errors[0].issue(),
-        Some("float_param_cross_module_unspecialized")
+        Some("numeric_param_cross_module_unspecialized")
     );
 }

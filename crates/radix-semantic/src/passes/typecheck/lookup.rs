@@ -343,8 +343,9 @@ impl TypeChecker<'_> {
 
     /// Recognize integer carriers after resolving aliases/inference and peeling access markers.
     ///
-    /// Includes sized `numerus`, policy words, and both ranged integer forms; does not
-    /// distinguish decimal widths from other sized numerics. Raw bits are excluded.
+    /// Includes sized `numerus`, policy words, both ranged integer forms, and active
+    /// `signed I` / `unsigned U` parameters; does not distinguish decimal widths from
+    /// other sized numerics. Raw bits are excluded.
     pub fn is_integer(&self, ty: TypeId) -> bool {
         let (_, payload) = self
             .types
@@ -357,7 +358,7 @@ impl TypeChecker<'_> {
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }
                 | Type::WitnessRangedInt { .. }
-        )
+        ) || self.is_integer_param_type(payload)
     }
 
     /// Numeric family of an active rigid generic parameter named `symbol`, if it has one.
@@ -371,6 +372,50 @@ impl TypeChecker<'_> {
     /// Whether `symbol` names an active rigid `float F` parameter.
     pub(super) fn is_float_param_symbol(&self, symbol: Symbol) -> bool {
         self.numeric_param_family(symbol) == Some(radix_syntax::NumericParamKind::Float)
+    }
+
+    /// Whether `symbol` names an active rigid `signed I` or `unsigned U` parameter.
+    pub(super) fn is_integer_param_symbol(&self, symbol: Symbol) -> bool {
+        matches!(
+            self.numeric_param_family(symbol),
+            Some(radix_syntax::NumericParamKind::Signed | radix_syntax::NumericParamKind::Unsigned)
+        )
+    }
+
+    /// Recognize `signed I` / `unsigned U` parameters through aliases and access markers.
+    pub(super) fn is_integer_param_type(&self, ty: TypeId) -> bool {
+        let (_, mut payload) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(ty));
+        while let Type::Alias(_, inner) = self.types.get(payload) {
+            payload = *inner;
+        }
+        matches!(
+            self.types.get(payload),
+            Type::Param(sym) if self.is_integer_param_symbol(*sym)
+        )
+    }
+
+    /// Whether `ty` is an admitted integer index scalar, including an active `signed I` /
+    /// `unsigned U` parameter (each instance's width is then judged as a concrete index).
+    pub(super) fn is_index_scalar(&self, ty: TypeId) -> bool {
+        crate::numeric_width::is_integer_index_scalar(self.types, ty)
+            || self.is_integer_param_type(ty)
+    }
+
+    /// Recognize an `unsigned U` parameter through aliases and access markers.
+    pub(super) fn is_unsigned_param_type(&self, ty: TypeId) -> bool {
+        let (_, mut payload) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(ty));
+        while let Type::Alias(_, inner) = self.types.get(payload) {
+            payload = *inner;
+        }
+        matches!(
+            self.types.get(payload),
+            Type::Param(sym)
+                if self.numeric_param_family(*sym) == Some(radix_syntax::NumericParamKind::Unsigned)
+        )
     }
 
     /// Recognize `float`-constrained generic type parameters through aliases and access markers.
@@ -1029,6 +1074,9 @@ impl TypeChecker<'_> {
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. } => Some(expected),
             Type::SizedNumeric(Primitive::Numerus, width) if !width.is_decimal() => Some(expected),
+            // WHY: an integer constant beside or stored into `signed I` / `unsigned U`
+            // takes the parameter's type; whether it fits is judged per instantiation.
+            Type::Param(sym) if self.is_integer_param_symbol(*sym) => Some(expected),
             _ => None,
         }
     }

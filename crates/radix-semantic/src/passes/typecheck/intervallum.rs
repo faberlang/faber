@@ -91,8 +91,19 @@ impl TypeChecker<'_> {
         step: &mut Option<Box<HirExpression>>,
         span: radix_lexer::Span,
     ) -> TypeId {
-        let start_ty = self.check_expr(start);
-        let end_ty = self.check_expr(end);
+        let mut start_ty = self.check_expr(start);
+        let mut end_ty = self.check_expr(end);
+        // A constant endpoint beside a `signed I` / `unsigned U` endpoint adopts the
+        // parameter (`0 ‥ n`), as a constant beside any integer peer does.
+        if self.is_integer_param_type(end_ty)
+            && let Some(ty) = self.check_literal_beside_numeric_param(start, end_ty)
+        {
+            start_ty = ty;
+        } else if self.is_integer_param_type(start_ty)
+            && let Some(ty) = self.check_literal_beside_numeric_param(end, start_ty)
+        {
+            end_ty = ty;
+        }
         if let Some(step_expr) = step {
             let step_ty = self.check_expr(step_expr);
             if self.is_infer(self.resolve_inferred_type(step_ty)) {
@@ -207,7 +218,8 @@ impl TypeChecker<'_> {
             self.unify_assign_issue(ty, number, span, ISSUE_INTERVALLUM_BOUND_REQUIRED);
             return;
         }
-        if !is_intervallum_bound_type(self.types, resolved) {
+        if !is_intervallum_bound_type(self.types, resolved) && !self.is_integer_param_type(resolved)
+        {
             self.invalid_operand_types(ISSUE_INTERVALLUM_BOUND_REQUIRED, span);
         }
     }

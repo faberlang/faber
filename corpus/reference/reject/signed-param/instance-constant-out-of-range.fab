@@ -1,0 +1,25 @@
++++ toml
+term = "signed-param-instance-constant-out-of-range"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a generic integer body refuses a constant store that does not fit one instance with SEM010:store_constant_out_of_range."
+syntax = "let I x ← 960"
+related = ["signed-param", "integer-param-body"]
+locale = "en"
+diagnostics = ["SEM010:store_constant_out_of_range"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn lift<signed I>(I a) → I {
+    let I x ← 960
+    return x + a
+}
+
+main {
+    print lift(1 ↦ i16)
+    print lift(1 ↦ i8)
+}

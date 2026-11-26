@@ -158,7 +158,10 @@ impl IntSlot {
             let word = match self.family {
                 IntFamily::Modular => "wrapping",
                 IntFamily::Saturating => "saturating",
-                IntFamily::Plain | IntFamily::Policy(_) | IntFamily::FloatParam(_) => "trapping",
+                IntFamily::Plain
+                | IntFamily::Policy(_)
+                | IntFamily::FloatParam(_)
+                | IntFamily::IntegerParam(..) => "trapping",
             };
             return format!("{word}<{width}, {} … {}>", self.range.0, self.range.1);
         }
@@ -167,7 +170,7 @@ impl IntSlot {
             IntFamily::Modular => format!("wrapping<{width}>"),
             IntFamily::Saturating => format!("saturating<{width}>"),
             IntFamily::Policy(policy) => format!("{}<{width}>", policy.word()),
-            IntFamily::FloatParam(_) => width,
+            IntFamily::FloatParam(_) | IntFamily::IntegerParam(..) => width,
         }
     }
 }
@@ -531,6 +534,7 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
     ) -> Option<TypeId> {
         self.store_narrowing_target(ty, slot_ty)
+            .or_else(|| self.integer_param_store_target(expr, ty, slot_ty))
             .or_else(|| self.capped_store_target(expr, ty, slot_ty))
             .or_else(|| self.word_store_target(ty, slot_ty))
             .or_else(|| self.trapping_float_store_target(expr, ty, slot_ty))
@@ -1128,6 +1132,36 @@ impl TypeChecker<'_> {
         let (dst_ty, dst) = self.store_int_target(slot_ty)?;
         let plain_i64 = |s: IntSlot| s.family == IntFamily::Plain && s.width == NumericWidth::I64;
         (plain_i64(src) && plain_i64(dst) && self.exceeds_i64(expr, ty)).then_some(dst_ty)
+    }
+
+    /// The `signed I` / `unsigned U` slot a computed value of that same parameter lands in.
+    ///
+    /// WHY: generic bodies type `I op I` as `I`, but the value is exact math in the ether
+    /// (Ruling 51); only the store applies `I`'s width. Arithmetic, unary and constant
+    /// sources therefore take an implicit store node here, which becomes the concrete
+    /// width's checked narrowing once the body is specialized. A plain read of an `I`
+    /// value already fits and stays node-free.
+    fn integer_param_store_target(
+        &self,
+        expr: &HirExpression,
+        ty: TypeId,
+        slot_ty: TypeId,
+    ) -> Option<TypeId> {
+        let slot = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(slot_ty))
+            .1;
+        if !self.is_integer_param_type(slot)
+            || !self.types.equals(self.resolve_inferred_type(ty), slot)
+        {
+            return None;
+        }
+        let computed = integer_range::is_const_int(expr)
+            || matches!(
+                expr.kind,
+                HirExpressionKind::Binary(..) | HirExpressionKind::Unary(..)
+            );
+        computed.then_some(slot)
     }
 
     /// Whether the resolved slot has neither an outer inference hole nor an infer-union hole.

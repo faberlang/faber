@@ -2620,6 +2620,14 @@ help = "为此无符号泛型参数传入固定宽度无符号整数（u8、u16�
 message = "默认类型 {rejected} 不是无符号参数 {param} 所需的固定宽度无符号整数"
 help = "使用固定宽度无符号整数（u8、u16、u32 或 u64）作为无符号泛型参数的默认值"
 
+[diagnostics.SEM011.issues.unsigned_param_negation_refused]
+message = "无符号泛型参数值不允许一元 -"
+help = "无符号泛型值没有负数；取负前先转换为有符号宽度"
+
+[diagnostics.SEM011.issues.integer_param_true_division_refused]
+message = "有符号或无符号泛型参数值不允许 ÷"
+help = "先把两个操作数转换为浮点数，例如 (a ↦ F) / (b ↦ F)"
+
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin 调用仅在 device 函数内有效"
 help = "仅在 @ nucleum 或 @ nucleum fragment 函数内调用 GPU builtins"

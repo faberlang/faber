@@ -195,7 +195,8 @@ pub(super) fn receiver_families(receiver_ty: &Type) -> &'static [IntrinsicReceiv
 }
 
 /// Intrinsic receiver families for a resolved value type, admitting `float`-constrained
-/// generic type parameters as `[Fractus, Numeric]`.
+/// generic type parameters as `[Fractus, Numeric]` and `signed I` / `unsigned U` as the
+/// families of plain `numerus`.
 fn receiver_families_for_id(
     checker: &TypeChecker<'_>,
     payload_ty: TypeId,
@@ -203,10 +204,16 @@ fn receiver_families_for_id(
 ) -> &'static [IntrinsicReceiver] {
     if checker.is_float_param_type(payload_ty) {
         &[IntrinsicReceiver::Fractus, IntrinsicReceiver::Numeric]
+    } else if checker.is_integer_param_type(payload_ty) {
+        receiver_families(&Type::Primitive(Primitive::Numerus))
     } else {
         receiver_families(resolved)
     }
 }
+
+/// Sign-negating `Numeric` methods an `unsigned U` body cannot call: its instances have no
+/// negative values to produce.
+const UNSIGNED_PARAM_REFUSED_METHODS: &[&str] = &["nega", "negativa"];
 
 /// Whether a normalized value type has at least one compiler-owned method family.
 ///
@@ -354,6 +361,13 @@ fn lookup_intrinsic_row_for_id(
 ) -> Option<&'static MethodIntrinsic> {
     if checker.is_float_param_type(payload_ty) {
         lookup_intrinsic_row(&Type::Primitive(Primitive::Fractus), method, arg_count)
+    } else if checker.is_integer_param_type(payload_ty) {
+        if checker.is_unsigned_param_type(payload_ty)
+            && UNSIGNED_PARAM_REFUSED_METHODS.contains(&method)
+        {
+            return None;
+        }
+        lookup_intrinsic_row(&Type::Primitive(Primitive::Numerus), method, arg_count)
     } else {
         lookup_intrinsic_row(resolved, method, arg_count)
     }
@@ -2260,7 +2274,7 @@ fn validate_edge_policy_callback_signature(
     let Type::Vector(coordinate_element, width) = checker.types.get(coordinate) else {
         return None;
     };
-    if !crate::numeric_width::is_integer_index_scalar(checker.types, *coordinate_element)
+    if !checker.is_index_scalar(*coordinate_element)
         || radix_types::evaluate_index_dimension(*width, checker.types)
             .ok()
             .flatten()
@@ -2322,10 +2336,7 @@ fn check_tensor_shape_hole_argument(checker: &mut TypeChecker<'_>, arg: &mut Hir
         match element {
             HirArrayElement::Expr(expr) => {
                 let ty = checker.check_expr(expr);
-                if !crate::numeric_width::is_integer_index_scalar(
-                    checker.types,
-                    checker.resolve_inferred_type(ty),
-                ) {
+                if !checker.is_index_scalar(checker.resolve_inferred_type(ty)) {
                     checker.invalid_operand_types(
                         ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS,
                         expr.span,

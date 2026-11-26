@@ -1,0 +1,23 @@
++++ toml
+term = "signed-param-concrete-width-mixing"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a generic integer body refuses mixing I with a concrete integer width with SEM011:numeric_arithmetic_operands_identical."
+syntax = "a + b"
+related = ["signed-param", "integer-param-body"]
+locale = "en"
+diagnostics = ["SEM011:numeric_arithmetic_operands_identical"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn add<signed I>(I a, i32 b) → I {
+    return a + b
+}
+
+main {
+    print add(1 ↦ i16, 2 ↦ i32)
+}

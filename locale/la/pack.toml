@@ -3441,7 +3441,15 @@ help = "pass a fixed unsigned integer width (u8, u16, u32 or u64) for this unsig
 message = "default type {rejected} is not a fixed unsigned integer width for unsigned parameter {param}"
 help = "use a fixed unsigned integer width (u8, u16, u32 or u64) as the default for an unsigned generic parameter"
 
-[diagnostics.SEM011.issues.float_param_cross_module_unspecialized]
+[diagnostics.SEM011.issues.unsigned_param_negation_refused]
+message = "unary - is refused on unsigned generic parameter values"
+help = "an unsigned generic value has no negative; convert it to a signed width before negating"
+
+[diagnostics.SEM011.issues.integer_param_true_division_refused]
+message = "÷ is refused on signed or unsigned generic parameter values"
+help = "convert both operands to a float first, for example (a ↦ F) / (b ↦ F)"
+
+[diagnostics.SEM011.issues.numeric_param_cross_module_unspecialized]
 message = "vocatio trans modulos ad functionem genericam fractus {callee} in scopis exsecutabilibus nondum sustinetur"
 help = "functionem genericam fractus in eodem modulo defini aut signaturam fractus concretam adhibe"
 

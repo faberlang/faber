@@ -1,0 +1,23 @@
++++ toml
+term = "unsigned-param-negation-refused"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "unsigned_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a generic integer body refuses unary - on an unsigned value with SEM011:unsigned_param_negation_refused."
+syntax = "-a"
+related = ["unsigned-param", "integer-param-body"]
+locale = "en"
+diagnostics = ["SEM011:unsigned_param_negation_refused"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn flip<unsigned U>(U a) → U {
+    return -a
+}
+
+main {
+    print flip(1 ↦ u8)
+}
