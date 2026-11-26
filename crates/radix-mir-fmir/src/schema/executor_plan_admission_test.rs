@@ -1175,12 +1175,29 @@ fn gea2_block_program_rejects_missing_edges_or_undeclared_intermediates() {
 
 const GEA3_LAYER_COUNT: usize = 32;
 const GEA3_BLOCK_LAUNCHES: usize = 64;
+const GEA3_FOLDED_DECODE_BLOCK_LAUNCHES: usize = 59;
 const GEA3_HISTORY_CAPACITY: u64 = 76;
 const GEA3_KV_WIDTH: u64 = 320;
 const GEA3_VOCAB: u64 = 49_152;
 const GEA3_PREFILL_ROWS: u64 = 36;
 
-fn gea3_block_entries(prefill: bool) -> Vec<&'static str> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gea3ScoreKeyMode {
+    /// Standalone `*_key_transpose` stages producing `[H, d, C]` before `*_score_gemm`.
+    StandaloneTranspose,
+    /// Folded resident-layout `[H, C, d]` keys consumed directly by `decode_score_gemm`
+    /// without a preceding `decode_key_transpose` stage.
+    FoldedResidentKeys,
+}
+
+fn gea3_block_entries(prefill: bool, score_key_mode: Gea3ScoreKeyMode) -> Vec<&'static str> {
+    if prefill {
+        assert_eq!(
+            score_key_mode,
+            Gea3ScoreKeyMode::StandaloneTranspose,
+            "prefill fixtures use standalone prefill_key_transpose"
+        );
+    }
     let (
         rmsnorm,
         projection,
@@ -1229,14 +1246,20 @@ fn gea3_block_entries(prefill: bool) -> Vec<&'static str> {
         )
     };
     let mut entries = vec![rmsnorm, projection, kv, kv, rope_q, rope_k];
-    entries.extend(std::iter::repeat_n(transpose, 5));
+    if score_key_mode == Gea3ScoreKeyMode::StandaloneTranspose {
+        entries.extend(std::iter::repeat_n(transpose, 5));
+    }
     entries.extend(std::iter::repeat_n(score, 15));
     entries.extend(std::iter::repeat_n(softmax, 15));
     entries.extend(std::iter::repeat_n(context, 15));
     entries.extend([
         projection, residual, rmsnorm, gate_up, gate_up, swiglu, down, residual,
     ]);
-    assert_eq!(entries.len(), GEA3_BLOCK_LAUNCHES);
+    let expected = match score_key_mode {
+        Gea3ScoreKeyMode::StandaloneTranspose => GEA3_BLOCK_LAUNCHES,
+        Gea3ScoreKeyMode::FoldedResidentKeys => GEA3_FOLDED_DECODE_BLOCK_LAUNCHES,
+    };
+    assert_eq!(entries.len(), expected);
     entries
 }
 
@@ -1338,8 +1361,10 @@ fn gea3_append_kernel(
     launch_id
 }
 
-fn gea3_full_model_program(prefill: bool) -> WireDeviceProgram {
-    let expected_launches = GEA3_LAYER_COUNT * GEA3_BLOCK_LAUNCHES + 3;
+fn gea3_full_model_program(prefill: bool, score_key_mode: Gea3ScoreKeyMode) -> WireDeviceProgram {
+    let block_entries = gea3_block_entries(prefill, score_key_mode);
+    let block_launches = block_entries.len();
+    let expected_launches = GEA3_LAYER_COUNT * block_launches + 3;
     let result_count = if prefill {
         GEA3_PREFILL_ROWS * GEA3_VOCAB
     } else {
@@ -1361,12 +1386,8 @@ fn gea3_full_model_program(prefill: bool) -> WireDeviceProgram {
     let mut dependencies = Vec::new();
 
     for index in 0..expected_launches {
-        let layer = index
-            .checked_sub(1)
-            .map(|offset| offset / GEA3_BLOCK_LAUNCHES);
-        let ordinal = index
-            .checked_sub(1)
-            .map(|offset| offset % GEA3_BLOCK_LAUNCHES);
+        let layer = index.checked_sub(1).map(|offset| offset / block_launches);
+        let ordinal = index.checked_sub(1).map(|offset| offset % block_launches);
         let entry = if index == 0 {
             "embedding_gather"
         } else if index == expected_launches - 2 {
@@ -1374,7 +1395,7 @@ fn gea3_full_model_program(prefill: bool) -> WireDeviceProgram {
         } else if index == expected_launches - 1 {
             "lm_head_gemv"
         } else {
-            gea3_block_entries(prefill)[ordinal.expect("GEA3 block ordinal")]
+            block_entries[ordinal.expect("GEA3 block ordinal")]
         };
         let is_result = index == expected_launches - 1;
         let output_count = if is_result { result_count } else { 960 };
@@ -1499,9 +1520,58 @@ fn gea3_full_model_program(prefill: bool) -> WireDeviceProgram {
 }
 
 fn admit_gea3_full_model_program(program: &WireDeviceProgram, prefill: bool) -> Result<(), String> {
-    let expected = GEA3_LAYER_COUNT * GEA3_BLOCK_LAUNCHES + 3;
-    if program.kernels.len() != expected || program.launches.len() != expected {
+    let standalone_expected = GEA3_LAYER_COUNT * GEA3_BLOCK_LAUNCHES + 3;
+    let folded_decode_expected = GEA3_LAYER_COUNT * GEA3_FOLDED_DECODE_BLOCK_LAUNCHES + 3;
+    let (expected, block_launches, folded) = if program.kernels.len() == standalone_expected
+        && program.launches.len() == standalone_expected
+    {
+        (standalone_expected, GEA3_BLOCK_LAUNCHES, false)
+    } else if !prefill
+        && program.kernels.len() == folded_decode_expected
+        && program.launches.len() == folded_decode_expected
+    {
+        (
+            folded_decode_expected,
+            GEA3_FOLDED_DECODE_BLOCK_LAUNCHES,
+            true,
+        )
+    } else {
         return Err("GEA3 program launch count drifted".to_owned());
+    };
+    let (transpose_entry, score_entry) = if prefill {
+        ("prefill_key_transpose", "prefill_score_gemm")
+    } else {
+        ("decode_key_transpose", "decode_score_gemm")
+    };
+    for layer in 0..GEA3_LAYER_COUNT {
+        let block = &program.kernels[1 + layer * block_launches..1 + (layer + 1) * block_launches];
+        let mut transpose_count = 0_usize;
+        let mut score_count = 0_usize;
+        let mut saw_score = false;
+        for kernel in block {
+            if kernel.entry == transpose_entry {
+                if saw_score {
+                    return Err(format!(
+                        "layer {layer} {transpose_entry} appeared after {score_entry}"
+                    ));
+                }
+                transpose_count += 1;
+            } else if kernel.entry == score_entry {
+                saw_score = true;
+                score_count += 1;
+            }
+        }
+        if score_count != 15 {
+            return Err(format!(
+                "layer {layer} {score_entry} count {score_count} drifted"
+            ));
+        }
+        let expected_transposes = if folded { 0 } else { 5 };
+        if transpose_count != expected_transposes {
+            return Err(format!(
+                "layer {layer} {transpose_entry} count {transpose_count} != {expected_transposes}"
+            ));
+        }
     }
     let buffers = program
         .kernels
@@ -1600,22 +1670,68 @@ fn admit_gea3_full_model_program(program: &WireDeviceProgram, prefill: bool) -> 
 
 #[test]
 fn gea3_full_model_program_admits_complete_plan() {
-    for prefill in [false, true] {
-        let program = gea3_full_model_program(prefill);
+    for (prefill, score_key_mode, expected_block_launches) in [
+        (
+            false,
+            Gea3ScoreKeyMode::StandaloneTranspose,
+            GEA3_BLOCK_LAUNCHES,
+        ),
+        (
+            true,
+            Gea3ScoreKeyMode::StandaloneTranspose,
+            GEA3_BLOCK_LAUNCHES,
+        ),
+        (
+            false,
+            Gea3ScoreKeyMode::FoldedResidentKeys,
+            GEA3_FOLDED_DECODE_BLOCK_LAUNCHES,
+        ),
+    ] {
+        let program = gea3_full_model_program(prefill, score_key_mode);
         admit_gea3_full_model_program(&program, prefill)
-            .expect("complete GEA3 two-program graph admits");
+            .expect("complete GEA3 full-model graph admits");
         assert_eq!(
             program.kernels.len(),
-            GEA3_LAYER_COUNT * GEA3_BLOCK_LAUNCHES + 3
+            GEA3_LAYER_COUNT * expected_block_launches + 3
         );
         assert_eq!(program.dependencies.len(), program.kernels.len() - 1);
         assert_eq!(program.roots, vec![1]);
+        let expected_transposes = match score_key_mode {
+            Gea3ScoreKeyMode::StandaloneTranspose => GEA3_LAYER_COUNT * 5,
+            Gea3ScoreKeyMode::FoldedResidentKeys => 0,
+        };
+        let transpose_entry = if prefill {
+            "prefill_key_transpose"
+        } else {
+            "decode_key_transpose"
+        };
+        let score_entry = if prefill {
+            "prefill_score_gemm"
+        } else {
+            "decode_score_gemm"
+        };
+        assert_eq!(
+            program
+                .kernels
+                .iter()
+                .filter(|kernel| kernel.entry == transpose_entry)
+                .count(),
+            expected_transposes
+        );
+        assert_eq!(
+            program
+                .kernels
+                .iter()
+                .filter(|kernel| kernel.entry == score_entry)
+                .count(),
+            GEA3_LAYER_COUNT * 15
+        );
     }
 }
 
 #[test]
 fn gea3_program_rejects_missing_edges_or_undeclared_facts() {
-    let complete = gea3_full_model_program(false);
+    let complete = gea3_full_model_program(false, Gea3ScoreKeyMode::StandaloneTranspose);
 
     let mut missing_edge = complete.clone();
     missing_edge.dependencies.pop();
@@ -1659,6 +1775,17 @@ fn gea3_program_rejects_missing_edges_or_undeclared_facts() {
     let mut wrong_shape = complete.clone();
     wrong_shape.kernels[1].resources[0].version.element_count = 0;
     assert!(admit_gea3_full_model_program(&wrong_shape, false).is_err());
+
+    let mut folded_with_transpose =
+        gea3_full_model_program(false, Gea3ScoreKeyMode::FoldedResidentKeys);
+    // Replacing a non-score stage in a 59-launch folded decode block with
+    // `decode_key_transpose` violates the folded-block contract and must fail.
+    folded_with_transpose.kernels[6].entry = "decode_key_transpose".to_owned();
+    assert!(admit_gea3_full_model_program(&folded_with_transpose, false).is_err());
+
+    // Prefill must not admit the folded decode launch count.
+    let folded_for_prefill = gea3_full_model_program(false, Gea3ScoreKeyMode::FoldedResidentKeys);
+    assert!(admit_gea3_full_model_program(&folded_for_prefill, true).is_err());
 
     let mut wrong_geometry = complete;
     let WireCollectionKernelPlan::RmsNormalization(plan) = &mut wrong_geometry.kernels[1].plan
