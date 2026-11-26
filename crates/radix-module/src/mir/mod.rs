@@ -95,6 +95,9 @@ mod float_generic_kernel_test;
 #[path = "index_proof_test.rs"]
 mod index_proof_test;
 #[cfg(test)]
+#[path = "integer_generic_kernel_test.rs"]
+mod integer_generic_kernel_test;
+#[cfg(test)]
 #[path = "word_route_test.rs"]
 mod word_route_test;
 

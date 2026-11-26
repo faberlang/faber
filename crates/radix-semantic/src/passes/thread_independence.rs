@@ -173,7 +173,7 @@ struct Aliases {
     /// Roots whose field facts a call may rewrite.
     poisoned_roots: FxHashSet<DefId>,
     /// Numeric-constrained generic parameters of the enclosing function.
-    numeric_params: FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// Whole-body loss of trust: opaque effects or failure to settle the bounded equations.
     uncertain: bool,
 }
@@ -197,7 +197,7 @@ impl Aliases {
         mode: ParamRoots,
         scan: Option<&Module<'_>>,
         receiver: Option<&Receiver>,
-        numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+        numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     ) -> Self {
         let mut result = Self::build_aliases(
             params,
@@ -229,7 +229,7 @@ impl Aliases {
         mode: ParamRoots,
         scan: Option<&Module<'_>>,
         receiver: Option<&Receiver>,
-        numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+        numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     ) -> Self {
         let mut declarations = Declarations::default();
         declarations.visit_block(body);
@@ -680,7 +680,7 @@ fn is_access_intrinsic(
     argc: usize,
     types: &TypeTable,
     interner: &Interner,
-    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 ) -> bool {
     let raw_name = interner.resolve(name);
     let lookup_name = raw_name
@@ -696,17 +696,20 @@ fn lookup_method_with_numeric_params(
     types: &TypeTable,
     lookup_name: &str,
     argc: usize,
-    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 ) -> Option<&'static radix_intrinsics::MethodIntrinsic> {
     let (_, peeled) = types.peel_access_marker(ty);
     if let Type::Param(sym) = types.get(peeled)
-        && let Some(Some(prim)) = numeric_params.get(sym)
+        && let Some(&kind) = numeric_params.get(sym)
     {
-        return radix_intrinsics::lookup_method_for_type(
-            &Type::Primitive(*prim),
-            lookup_name,
-            argc,
-        );
+        let proxy = match kind {
+            radix_syntax::NumericParamKind::Float => Type::Primitive(crate::Primitive::Fractus),
+            radix_syntax::NumericParamKind::Signed | radix_syntax::NumericParamKind::Unsigned => {
+                Type::Primitive(crate::Primitive::Numerus)
+            }
+            radix_syntax::NumericParamKind::Bits => Type::Bits(radix_types::BitsWidth::B64),
+        };
+        return radix_intrinsics::lookup_method_for_type(&proxy, lookup_name, argc);
     }
     radix_intrinsics::lookup_method_for_type_id(ty, types, lookup_name, argc)
 }
@@ -737,7 +740,7 @@ fn is_pure_value_method(
     argc: usize,
     types: &TypeTable,
     interner: &Interner,
-    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 ) -> bool {
     let raw_name = interner.resolve(name);
     let is_rounding_glyph = raw_name.starts_with("__faber_glyph_round:");
@@ -773,15 +776,22 @@ fn builtin_edge_policy(type_args: &[TypeId], types: &TypeTable) -> bool {
 /// are always scalar values, never aliasing storage aggregates.
 fn numeric_type_params(
     type_params: &[HirTypeParam],
-) -> FxHashMap<Symbol, Option<crate::Primitive>> {
+) -> FxHashMap<Symbol, radix_syntax::NumericParamKind> {
     type_params
         .iter()
         .filter_map(|param| match param.constraint {
-            HirTypeParamConstraint::Float => Some((param.name, Some(crate::Primitive::Fractus))),
-            HirTypeParamConstraint::Signed | HirTypeParamConstraint::Unsigned => {
-                Some((param.name, Some(crate::Primitive::Numerus)))
+            HirTypeParamConstraint::Float => {
+                Some((param.name, radix_syntax::NumericParamKind::Float))
             }
-            HirTypeParamConstraint::Bits => Some((param.name, None)),
+            HirTypeParamConstraint::Signed => {
+                Some((param.name, radix_syntax::NumericParamKind::Signed))
+            }
+            HirTypeParamConstraint::Unsigned => {
+                Some((param.name, radix_syntax::NumericParamKind::Unsigned))
+            }
+            HirTypeParamConstraint::Bits => {
+                Some((param.name, radix_syntax::NumericParamKind::Bits))
+            }
             _ => None,
         })
         .collect()
@@ -791,7 +801,7 @@ fn numeric_type_params(
 fn is_aggregate(
     types: &TypeTable,
     ty: TypeId,
-    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 ) -> bool {
     let (_, ty) = types.peel_access_marker(ty);
     if let Type::Param(sym) = types.get(ty)
@@ -1514,7 +1524,7 @@ struct BodyProof<'a> {
     interner: &'a Interner,
     /// Numeric-constrained type parameters (`float F`, `signed I`, `unsigned U`) of the
     /// enclosing function, which are scalar values rather than aliasing aggregates.
-    numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// Every `filum` loop met so far; `stack` is the chain around the cursor.
     loops: Vec<LoopCtx>,
     /// Indices of the enclosing lane chain, innermost last.
@@ -2196,7 +2206,7 @@ fn prove(
     module: &Module,
     types: &TypeTable,
     interner: &Interner,
-    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 ) -> Vec<SemanticError> {
     let mut proof = BodyProof::new(aliases, module, types, interner, numeric_params, ISSUE);
     if let HirExpressionKind::Intervallum {
@@ -2460,7 +2470,7 @@ struct Loops<'a> {
     module: &'a Module<'a>,
     types: &'a TypeTable,
     interner: &'a Interner,
-    numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// Independence findings for each nest, followed by that nest's statement-exit findings.
     errors: Vec<SemanticError>,
 }
@@ -2534,7 +2544,7 @@ impl Scopes<'_> {
     fn check_body(
         &mut self,
         params: &[HirParam],
-        numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+        numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
         body: &HirBlock,
     ) {
         let mut finder = NeedsProof::default();

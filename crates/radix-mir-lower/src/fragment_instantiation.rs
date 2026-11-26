@@ -901,6 +901,7 @@ fn is_device_safe_type(types: &TypeTable, ty: TypeId) -> bool {
         Type::Primitive(Primitive::Textus | Primitive::Ascii | Primitive::Octeti | Primitive::Ignotum) => false,
         Type::Primitive(_)
         | Type::SizedNumeric(_, _)
+        | Type::Bits(_)
         | Type::ModularWord(_)
         | Type::SizedInstans(_)
         | Type::Tensor(_, _)

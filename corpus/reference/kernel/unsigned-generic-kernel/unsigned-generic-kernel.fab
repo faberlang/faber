@@ -1,0 +1,55 @@
++++ toml
+term = "unsigned-generic kernel"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "kernel_decl", "param_list", "parameter", "generic_params", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt", "incipit_stmt", "array_literal", "literal"]
+category = "kernel"
+summary = "An unsigned-generic kernel axpy<unsigned U, size N> specializes to u32 and u64, passes CPU and Metal execution, and emits Metal."
+related = ["nucleum", "tensor", "unsigned", "size"]
+locale = "en"
+
++++ faber
+@ public
+kernel axpy<unsigned U, size N>(
+    U alpha,
+    tensor<U, [N]> x,
+    tensor<U, [N]> y,
+    mut tensor<U, [N]> out
+) → void {
+    for from x at [i] thread lane let xi {
+        let U bias ← 3
+        let U idx ← i ↦ U
+        out[[i]] ← alpha * xi + y[[i]] + bias + idx
+    }
+}
+
+main {
+    let size N ← 4
+    let list<u32> xu ← [1, 2, 3, 4]
+    let list<u32> yu ← [10, 20, 30, 40]
+    let tensor<u32, [size N]> x ← xu ↦ tensor<u32, [size N]>
+    let tensor<u32, [size N]> y ← yu ↦ tensor<u32, [size N]>
+    mut tensor<u32, [size N]> out ← yu ↦ tensor<u32, [size N]>
+    let u32 alpha ← 2
+    axpy(alpha, x, y, mut out)
+    let u32 got ← out.sum()
+    let u32 expected ← 138
+
+    let list<u64> xu64 ← [1, 2, 3, 4]
+    let list<u64> yu64 ← [10, 20, 30, 40]
+    let tensor<u64, [size N]> x64 ← xu64 ↦ tensor<u64, [size N]>
+    let tensor<u64, [size N]> y64 ← yu64 ↦ tensor<u64, [size N]>
+    mut tensor<u64, [size N]> out64 ← yu64 ↦ tensor<u64, [size N]>
+    let u64 alpha64 ← 2
+    axpy(alpha64, x64, y64, mut out64)
+    let u64 got64 ← out64.sum()
+    let u64 expected64 ← 138
+
+    if got ≡ expected and got64 ≡ expected64 {
+        print "ok"
+    } else {
+        print "fail"
+    }
+}
+
++++ text stdout
+ok

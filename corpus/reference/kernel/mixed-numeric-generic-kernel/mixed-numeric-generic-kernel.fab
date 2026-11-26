@@ -1,0 +1,42 @@
++++ toml
+term = "mixed-numeric-generic kernel"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "kernel_decl", "param_list", "parameter", "generic_params", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt", "incipit_stmt", "array_literal", "literal"]
+category = "kernel"
+summary = "A mixed-numeric kernel scale<float F, signed I, size N> specializes to f32 and i32, passes CPU and Metal execution, and emits Metal."
+related = ["nucleum", "tensor", "float", "signed", "size"]
+locale = "en"
+
++++ faber
+@ public
+kernel scale<float F, signed I, size N>(
+    F factor,
+    tensor<I, [N]> x,
+    mut tensor<F, [N]> out
+) → void {
+    for from x at [i] thread lane let xi {
+        let F xf ← xi ↦ F
+        out[[i]] ← xf * factor
+    }
+}
+
+main {
+    let size N ← 4
+    let list<i32> xi ← [-1, 2, -3, 4]
+    let tensor<i32, [size N]> x ← xi ↦ tensor<i32, [size N]>
+    let list<f32> fl ← [0.0, 0.0, 0.0, 0.0]
+    mut tensor<f32, [size N]> out ← fl ↦ tensor<f32, [size N]>
+    let f32 factor ← 2.5
+    scale(factor, x, mut out)
+    let f32 got ← out.sum()
+    let f32 expected ← 5.0
+
+    if (got - expected).abs() ≺ 0.001 {
+        print "ok"
+    } else {
+        print "fail"
+    }
+}
+
++++ text stdout
+ok

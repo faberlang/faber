@@ -844,7 +844,7 @@ impl FunctionBuilder<'_> {
     /// sources whose lowered MIR operand already carries the plain integer carrier; preserve other
     /// source types.
     pub(super) fn lowered_conversio_source_ty(
-        &self,
+        &mut self,
         source: &HirExpression,
         source_operand: &MirOperand,
         source_type_id: TypeId,
@@ -858,6 +858,28 @@ impl FunctionBuilder<'_> {
             )
         ) {
             return MirType::semantic(target);
+        }
+        // Integer literals typed as a numeric-family parameter (`signed I`, `unsigned U`) lower
+        // to untyped `MirConstant::Int` (or `MirConstant::UInt` above `i64::MAX` for `unsigned U`)
+        // operands whose MIR types are `Primitive::Numerus` / `u64`.
+        if let HirExpressionKind::Literal(HirLiteral::Int(value)) = &source.kind
+            && let Type::Param(sym) = self.normalized_type(source_type_id)
+            && let Some(&kind) = self.numeric_params.get(sym)
+            && matches!(
+                kind,
+                radix_syntax::NumericParamKind::Signed | radix_syntax::NumericParamKind::Unsigned
+            )
+        {
+            if i64::try_from(*value).is_ok() {
+                return MirType::semantic(self.types.primitive(Primitive::Numerus));
+            }
+            if kind == radix_syntax::NumericParamKind::Unsigned {
+                return MirType::semantic(
+                    self.types
+                        .find_sized_numeric(Primitive::Numerus, NumericWidth::U64)
+                        .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
+                );
+            }
         }
         if let Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } =
             self.normalized_type(source_type_id)

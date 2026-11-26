@@ -12,8 +12,16 @@ impl FunctionBuilder<'_> {
         match literal {
             HirLiteral::Int(value) => {
                 // Bare integer constants lose raw-bit width and display identity. Use a typed temp
-                // with zero-extended `UInt` so `bN` parameters validate.
-                if let Some(bits_ty) = ty.filter(|ty| matches!(self.normalized_type(*ty), Type::Bits(_))) {
+                // with zero-extended `UInt` so `bN` (and generic `bits B`) parameters validate.
+                if let Some(bits_ty) = ty.filter(|ty| {
+                    matches!(
+                        self.normalized_type(*ty),
+                        Type::Bits(_)
+                    ) || matches!(
+                        self.normalized_type(*ty),
+                        Type::Param(sym) if self.numeric_params.get(sym) == Some(&radix_syntax::NumericParamKind::Bits)
+                    )
+                }) {
                     return Some(self.assign_temp(
                         MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(*value))),
                         MirType::semantic(bits_ty),
@@ -28,8 +36,16 @@ impl FunctionBuilder<'_> {
                 if let Ok(value) = i64::try_from(*value) {
                     return Some(MirOperand::Constant(MirConstant::Int(value)));
                 }
-                // An `inf` slot holds the upper half of u64 exactly as `UInt`.
-                if self.literal_ty_is_unbounded(ty) {
+                // An `inf` slot or `unsigned U` parameter holds the upper half of u64 exactly as `UInt`.
+                if self.literal_ty_is_unbounded(ty)
+                    || ty.is_some_and(|ty| {
+                        matches!(
+                            self.normalized_type(ty),
+                            Type::Param(sym)
+                                if self.numeric_params.get(sym) == Some(&radix_syntax::NumericParamKind::Unsigned)
+                        )
+                    })
+                {
                     return Some(MirOperand::Constant(MirConstant::UInt(*value)));
                 }
                 // Upper-half u64 magnitude may not be sign-encoded into `Int(i64)`; semantic

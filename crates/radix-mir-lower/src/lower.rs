@@ -2452,17 +2452,16 @@ fn size_param_names(params: &[HirTypeParam]) -> FxHashMap<DefId, Symbol> {
         .collect()
 }
 
-/// Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`, `bits B`) are always
-/// scalar values, never resource-bearing aggregates.
-fn numeric_param_names(params: &[HirTypeParam]) -> FxHashMap<Symbol, Option<Primitive>> {
+/// Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`, `bits B`) are
+/// always scalar values, never resource-bearing aggregates.
+fn numeric_param_names(params: &[HirTypeParam]) -> FxHashMap<Symbol, radix_syntax::NumericParamKind> {
     params
         .iter()
         .filter_map(|param| match param.constraint {
-            radix_hir::HirTypeParamConstraint::Float => Some((param.name, Some(Primitive::Fractus))),
-            radix_hir::HirTypeParamConstraint::Signed | radix_hir::HirTypeParamConstraint::Unsigned => {
-                Some((param.name, Some(Primitive::Numerus)))
-            }
-            radix_hir::HirTypeParamConstraint::Bits => Some((param.name, None)),
+            radix_hir::HirTypeParamConstraint::Float => Some((param.name, radix_syntax::NumericParamKind::Float)),
+            radix_hir::HirTypeParamConstraint::Signed => Some((param.name, radix_syntax::NumericParamKind::Signed)),
+            radix_hir::HirTypeParamConstraint::Unsigned => Some((param.name, radix_syntax::NumericParamKind::Unsigned)),
+            radix_hir::HirTypeParamConstraint::Bits => Some((param.name, radix_syntax::NumericParamKind::Bits)),
             _ => None,
         })
         .collect()
@@ -3087,7 +3086,7 @@ pub struct FunctionBuilder<'a> {
     size_params: FxHashMap<DefId, Symbol>,
     /// Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`, `bits B`) of
     /// the enclosing callable, which are always scalar values.
-    numeric_params: FxHashMap<Symbol, Option<Primitive>>,
+    numeric_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// Immutable locals that directly preserve a size parameter's extent value.
     size_parameter_aliases: FxHashMap<DefId, DefId>,
     /// Size parameters known positive while lowering a lane body over a domain

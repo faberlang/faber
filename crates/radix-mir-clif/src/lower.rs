@@ -542,13 +542,12 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::D64) => {
             Some(device_abi::DENSE_KIND_I64)
         }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8) => Some(device_abi::DENSE_KIND_U8),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32) => {
-            Some(device_abi::DENSE_KIND_U32)
-        }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => {
-            Some(device_abi::DENSE_KIND_U64)
-        }
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
+        | Type::Bits(radix_types::BitsWidth::B8) => Some(device_abi::DENSE_KIND_U8),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+        | Type::Bits(radix_types::BitsWidth::B32) => Some(device_abi::DENSE_KIND_U32),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        | Type::Bits(radix_types::BitsWidth::B64) => Some(device_abi::DENSE_KIND_U64),
         // A wrapping cell carries its own bits: the host value rep is already
         // the signed/unsigned integer carrier, so no conversion wraps the cell.
         Type::ModularWord(width)

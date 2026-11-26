@@ -77,7 +77,7 @@ pub(super) struct Helper<'a> {
     owned: FxHashSet<DefId>,
     /// Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`)
     /// of this helper, which are scalar values rather than aliasing aggregates.
-    numeric_params: FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// Whether a call can leave the caller's alias facts as they were: the
     /// body rebinds no parameter, stores into no field of parameter storage,
     /// and calls only inert helpers.
@@ -331,7 +331,7 @@ struct Reach<'a> {
     helpers: &'a FxHashSet<DefId>,
     types: &'a TypeTable,
     interner: &'a Interner,
-    numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// Set once the body does anything the caller's facts would have to
     /// survive rather than recompute.
     disturbs: bool,
@@ -472,7 +472,7 @@ pub(super) struct Frame<'a> {
     /// so a body never changes the value a parameter names.
     coords: FxHashMap<DefId, Option<Coordinate>>,
     /// Numeric-constrained generic parameters of the inlined callee.
-    pub(super) numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
+    pub(super) numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 }
 
 impl<'a> BodyProof<'a> {
@@ -487,7 +487,7 @@ impl<'a> BodyProof<'a> {
         module: &'a Module<'a>,
         types: &'a TypeTable,
         interner: &'a Interner,
-        numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
+        numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
         issue: &'static str,
     ) -> Self {
         Self {
@@ -830,7 +830,7 @@ pub(super) fn reduction_term_errors(
     module: &Module<'_>,
     types: &TypeTable,
     interner: &Interner,
-    numeric_params: &FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 ) -> Vec<SemanticError> {
     let mut scan = ReductionTerms {
         aliases,
@@ -852,7 +852,7 @@ struct ReductionTerms<'a> {
     module: &'a Module<'a>,
     types: &'a TypeTable,
     interner: &'a Interner,
-    numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// Accumulated call-analysis refusals and writes outside a term's owned storage.
     errors: Vec<SemanticError>,
 }
@@ -1006,7 +1006,7 @@ pub(super) struct EffectScan<'a> {
     /// call through a closure value.
     locals: &'a FxHashSet<DefId>,
     /// Numeric-constrained generic parameters of the analysed function.
-    numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
+    numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// At least one effect cannot be bounded by named-call argument storage.
     /// The parent folds this into whole-body alias uncertainty; it never clears.
     pub(super) opaque: bool,
@@ -1028,7 +1028,7 @@ impl<'a> EffectScan<'a> {
         types: &'a TypeTable,
         interner: &'a Interner,
         locals: &'a FxHashSet<DefId>,
-        numeric_params: &'a FxHashMap<Symbol, Option<crate::Primitive>>,
+        numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     ) -> Self {
         Self {
             module,

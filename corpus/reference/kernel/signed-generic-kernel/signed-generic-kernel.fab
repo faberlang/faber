@@ -1,0 +1,45 @@
++++ toml
+term = "signed-generic kernel"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "kernel_decl", "param_list", "parameter", "generic_params", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt", "incipit_stmt", "array_literal", "literal"]
+category = "kernel"
+summary = "A signed-generic kernel axpy<signed I, size N> specializes to i32, passes CPU and Metal execution, and emits Metal."
+related = ["nucleum", "tensor", "signed", "size"]
+locale = "en"
+
++++ faber
+@ public
+kernel axpy<signed I, size N>(
+    I alpha,
+    tensor<I, [N]> x,
+    tensor<I, [N]> y,
+    mut tensor<I, [N]> out
+) → void {
+    for from x at [i] thread lane let xi {
+        let I bias ← 3
+        let I neg ← -xi
+        out[[i]] ← alpha * neg.abs() + y[[i]] + bias
+    }
+}
+
+main {
+    let size N ← 4
+    let list<i32> xi ← [-1, 2, -3, 4]
+    let list<i32> yi ← [10, 20, 30, 40]
+    let tensor<i32, [size N]> x ← xi ↦ tensor<i32, [size N]>
+    let tensor<i32, [size N]> y ← yi ↦ tensor<i32, [size N]>
+    mut tensor<i32, [size N]> out ← yi ↦ tensor<i32, [size N]>
+    let i32 alpha ← 2
+    axpy(alpha, x, y, mut out)
+    let i32 got ← out.sum()
+    let i32 expected ← 132
+
+    if got ≡ expected {
+        print "ok"
+    } else {
+        print "fail"
+    }
+}
+
++++ text stdout
+ok

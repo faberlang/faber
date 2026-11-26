@@ -1208,9 +1208,16 @@ impl FunctionBuilder<'_> {
         arg_count: usize,
     ) -> Option<&'static radix_intrinsics::MethodIntrinsic> {
         if let Type::Param(sym) = payload
-            && let Some(Some(prim)) = self.numeric_params.get(sym)
+            && let Some(&kind) = self.numeric_params.get(sym)
         {
-            return radix_intrinsics::lookup_method_for_type(&Type::Primitive(*prim), method_name, arg_count);
+            let proxy = match kind {
+                radix_syntax::NumericParamKind::Float => Type::Primitive(Primitive::Fractus),
+                radix_syntax::NumericParamKind::Signed | radix_syntax::NumericParamKind::Unsigned => {
+                    Type::Primitive(Primitive::Numerus)
+                }
+                radix_syntax::NumericParamKind::Bits => Type::Bits(radix_types::BitsWidth::B64),
+            };
+            return radix_intrinsics::lookup_method_for_type(&proxy, method_name, arg_count);
         }
         radix_intrinsics::lookup_method_for_type(payload, method_name, arg_count)
     }

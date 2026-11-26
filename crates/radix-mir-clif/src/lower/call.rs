@@ -471,6 +471,7 @@ impl FunctionLower<'_, '_> {
             if !matches!(
                 rep,
                 Rep::Int
+                    | Rep::Bits(_)
                     | Rep::Float
                     | Rep::Bool
                     | Rep::Tensor
@@ -757,6 +758,7 @@ impl FunctionLower<'_, '_> {
             if !matches!(
                 rep,
                 Rep::Int
+                    | Rep::Bits(_)
                     | Rep::Float
                     | Rep::Bool
                     | Rep::Tensor

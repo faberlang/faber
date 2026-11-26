@@ -144,11 +144,12 @@ pub(super) fn read_text_cell(bits: i64) -> String {
     String::from_utf8_lossy(slice).into_owned()
 }
 
-/// Decode integer payloads without conflating unsigned patterns with signed integers.
+/// Decode integer and raw-bits payloads without conflating unsigned patterns with signed integers.
 pub(super) fn integer_cell_value(tag: i32, bits: i64) -> Option<Value> {
-    if i64::from(tag) == abi::TAG_INT {
+    let tag_i64 = i64::from(tag);
+    if tag_i64 == abi::TAG_INT {
         Some(Value::Int(bits))
-    } else if i64::from(tag) == abi::TAG_U64 {
+    } else if tag_i64 == abi::TAG_U64 || (abi::TAG_BITS..=(abi::TAG_BITS + 3)).contains(&tag_i64) {
         Some(Value::UInt(u64::from_ne_bytes(bits.to_ne_bytes())))
     } else {
         None

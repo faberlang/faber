@@ -1,0 +1,51 @@
++++ toml
+term = "bits-generic kernel"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "kernel_decl", "param_list", "parameter", "generic_params", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt", "incipit_stmt", "array_literal", "literal"]
+category = "kernel"
+summary = "A bits-generic kernel bit_mask<bits B, size N> specializes to b32 and b64, passes CPU and Metal execution, and emits Metal."
+related = ["nucleum", "tensor", "bits", "size"]
+locale = "en"
+
++++ faber
+@ public
+kernel bit_mask<bits B, size N>(
+    B mask,
+    tensor<B, [N]> x,
+    mut tensor<B, [N]> out
+) → void {
+    for from x at [i] thread lane let xi {
+        let B lo ← xi ∧ 0xff
+        out[[i]] ← (lo ⊻ mask) ∨ 1
+    }
+}
+
+main {
+    let size N ← 3
+    let list<b32> xb32 ← [(0x112 ↦ u32) ↦ b32, (0x224 ↦ u32) ↦ b32, (0x338 ↦ u32) ↦ b32]
+    let tensor<b32, [size N]> x32 ← xb32 ↦ tensor<b32, [size N]>
+    mut tensor<b32, [size N]> out32 ← xb32 ↦ tensor<b32, [size N]>
+    let b32 m32 ← (0x0f ↦ u32) ↦ b32
+    bit_mask(m32, x32, mut out32)
+
+    let list<b64> xb64 ← [(0x112 ↦ u64) ↦ b64, (0x224 ↦ u64) ↦ b64, (0x338 ↦ u64) ↦ b64]
+    let tensor<b64, [size N]> x64 ← xb64 ↦ tensor<b64, [size N]>
+    mut tensor<b64, [size N]> out64 ← xb64 ↦ tensor<b64, [size N]>
+    let b64 m64 ← (0x0f ↦ u64) ↦ b64
+    bit_mask(m64, x64, mut out64)
+
+    let u32 sum32 ← (out32[[0]] ↦ u32) + (out32[[1]] ↦ u32) + (out32[[2]] ↦ u32)
+    let u64 sum64 ← (out64[[0]] ↦ u64) + (out64[[1]] ↦ u64) + (out64[[2]] ↦ u64)
+
+    let u32 expected32 ← 127
+    let u64 expected64 ← 127
+
+    if sum32 ≡ expected32 and sum64 ≡ expected64 {
+        print "ok"
+    } else {
+        print "fail"
+    }
+}
+
++++ text stdout
+ok
