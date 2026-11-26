@@ -21,6 +21,9 @@ impl KeywordPack for EnPack {
             "answer" => Some("responsum"),
             "fn" => Some("functio"),
             "public" => Some("publica"),
+            "let" => Some("sit"),
+            "var" => Some("varia"),
+            "return" => Some("redde"),
             _ => None,
         }
     }
@@ -31,6 +34,9 @@ impl KeywordPack for EnPack {
             "responsum" => Some("answer"),
             "functio" => Some("fn"),
             "publica" => Some("public"),
+            "sit" => Some("let"),
+            "varia" => Some("var"),
+            "redde" => Some("return"),
             _ => None,
         }
     }
@@ -60,6 +66,9 @@ impl KeywordPack for LaPack {
             "ad" => Some("responsum"),
             "functio" => Some("functio"),
             "publica" => Some("publica"),
+            "sit" => Some("sit"),
+            "varia" => Some("varia"),
+            "redde" => Some("redde"),
             _ => None,
         }
     }
@@ -70,6 +79,9 @@ impl KeywordPack for LaPack {
             "responsum" => Some("ad"),
             "functio" => Some("functio"),
             "publica" => Some("publica"),
+            "sit" => Some("sit"),
+            "varia" => Some("varia"),
+            "redde" => Some("redde"),
             _ => None,
         }
     }
@@ -207,4 +219,17 @@ fn wrong_locale_ad_spellings_are_rejected() {
         &parse_en("@ ad 'x:y'\nfn f() { }"),
         "wrong_locale_annotation",
     );
+}
+
+#[test]
+fn answer_and_responsum_are_legal_plain_binding_names() {
+    let en = parse_en(
+        "var _ answer ← 1\nanswer ← answer + 1\n@ answer 'x:y'\nfn f() { let _ x ← answer\nreturn x }",
+    );
+    assert!(en.success(), "en parse errors: {:?}", en.errors);
+
+    let la = parse_la(
+        "varia _ responsum ← 1\nresponsum ← responsum + 1\n@ ad 'x:y'\nfunctio f() { sit _ x ← responsum\nredde x }",
+    );
+    assert!(la.success(), "la parse errors: {:?}", la.errors);
 }

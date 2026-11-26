@@ -1262,12 +1262,13 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
     // WHY: the `@ '<route>'` handler annotation owns a registry identity apart
     // from the route-expression word so a reader pack can spell the two ends
     // differently (en spells the annotation `answer` and keeps `call` for the
-    // opener). Declared before `ad` so a pack spelling both with one word (la
-    // keeps `ad` for both) wins the surface→key reverse cache for this row,
-    // and so the token-identity reverse lookup still reports `ad`.
+    // opener). Tokenless (`token_kind: None`) like `commune`: `responsum` is
+    // claimed only after `@` (`ANNOTATION_NAME`), so `answer` / `responsum`
+    // remain ordinary identifiers in declarations and expressions instead of
+    // dispatching as `TokenKind::Ad` route expressions.
     KeywordSpec {
         text: "responsum",
-        token_kind: Some(TokenKind::Ad),
+        token_kind: None,
         scope: KeywordScope::Contextual(ANNOTATION_NAME),
         category: KeywordKind::Endpoint,
     },
