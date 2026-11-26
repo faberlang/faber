@@ -308,6 +308,8 @@ impl TypeChecker<'_> {
             || expected.type_params.len() != found.type_params.len()
             || expected.is_async != found.is_async
             || expected.is_generator != found.is_generator
+            || (expected.is_free && !found.is_free)
+            || (expected.is_pure && !found.is_pure)
         {
             return false;
         }

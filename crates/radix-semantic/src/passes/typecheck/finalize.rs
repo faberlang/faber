@@ -238,6 +238,8 @@ impl TypeChecker<'_> {
                     err,
                     is_async: sig.is_async,
                     is_generator: sig.is_generator,
+                    is_free: sig.is_free,
+                    is_pure: sig.is_pure,
                 })
             }
             Type::Tensor(elem, shape) => {

@@ -214,6 +214,8 @@ fn empty_function(
         test: None,
         field_walk_template: false,
         field_walk_instance: false,
+        is_free: false,
+        is_pure: false,
     }
 }
 

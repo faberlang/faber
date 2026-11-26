@@ -83,6 +83,8 @@ fn emits_basic_function_and_entry() {
         field_walk_instance: false,
 
         test: None,
+        is_free: false,
+        is_pure: false,
     };
 
     let program = HirModule {
@@ -136,6 +138,8 @@ fn emits_alternate_exit_signature() {
                 test: None,
                 field_walk_template: false,
                 field_walk_instance: false,
+                is_free: false,
+                is_pure: false,
             })),
             span: span(),
         }],
@@ -199,6 +203,8 @@ fn emits_post_name_declaration_markers_for_params_and_fields() {
                     test: None,
                     field_walk_template: false,
                     field_walk_instance: false,
+                    is_free: false,
+                    is_pure: false,
                 })),
                 span: span(),
             },
@@ -405,6 +411,8 @@ fn emits_parameter_references_with_original_names() {
         field_walk_instance: false,
 
         test: None,
+        is_free: false,
+        is_pure: false,
     };
 
     let program = HirModule {
@@ -543,6 +551,8 @@ fn emits_if_elif_else_chain_with_then_return() {
         field_walk_instance: false,
 
         test: None,
+        is_free: false,
+        is_pure: false,
     };
 
     let program = HirModule {
@@ -646,6 +656,8 @@ fn canonical_if_continuations_start_on_new_lines() {
         field_walk_instance: false,
 
         test: None,
+        is_free: false,
+        is_pure: false,
     };
 
     let program = HirModule {
@@ -1059,6 +1071,8 @@ fn emits_synthetic_test_functions_as_test_cases() {
             case_body: None,
             span: span(),
         }),
+        is_free: false,
+        is_pure: false,
     };
 
     let program = HirModule {
@@ -1461,6 +1475,8 @@ fn emits_async_posture_word_from_hir() {
         field_walk_template: false,
         field_walk_instance: false,
         test: None,
+        is_free: false,
+        is_pure: false,
     };
 
     let program = HirModule {
@@ -1821,6 +1837,8 @@ fn re_emits_self_as_self_keyword_not_type_name() {
             field_walk_template: false,
             field_walk_instance: false,
             test: None,
+            is_free: false,
+            is_pure: false,
         },
         receiver: HirReceiver::None,
         span: span(),

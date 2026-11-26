@@ -3282,6 +3282,8 @@ fn optional_parameter_function_value_declines() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     }));
     let program = optional_parameter_program(
         &types,

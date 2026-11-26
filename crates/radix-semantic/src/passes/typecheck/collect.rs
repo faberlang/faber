@@ -142,6 +142,8 @@ impl TypeChecker<'_> {
             err,
             is_async: func.is_async,
             is_generator: func.is_generator,
+            is_free: func.is_free,
+            is_pure: func.is_pure,
         }
     }
 
@@ -358,6 +360,8 @@ impl TypeChecker<'_> {
                         err,
                         is_async: method.posture.is_async(),
                         is_generator: method.posture.is_stream(),
+                        is_free: method.is_free,
+                        is_pure: method.is_pure,
                     },
                     axis: method
                         .params

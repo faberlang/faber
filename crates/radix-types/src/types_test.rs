@@ -1362,6 +1362,8 @@ fn f004_func_sig_equals_includes_type_params() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
     let sig_u = FuncSig {
         type_params: vec![type_param(radix_lexer::Symbol(200))], // "U"
@@ -1375,6 +1377,8 @@ fn f004_func_sig_equals_includes_type_params() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
 
     let id_t = types.function(sig_t);
@@ -1409,6 +1413,8 @@ fn f004_func_sig_equal_when_type_params_match() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
     let sig_b = FuncSig {
         type_params: vec![type_param(radix_lexer::Symbol(42))], // same "T"
@@ -1422,6 +1428,8 @@ fn f004_func_sig_equal_when_type_params_match() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
 
     let id_a = types.function(sig_a);
@@ -1546,6 +1554,8 @@ fn gpd2_func_sig_equals_includes_sort_and_default() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
 
     let bare_id = types.function(sig_of(None, GenericParamSort::Typus));
@@ -1593,6 +1603,8 @@ fn float_type_param_constraint_equals_only_itself() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
 
     let float_id = types.function(sig_of(TypeParamConstraint::Float));
@@ -2450,12 +2462,61 @@ fn func_sig_params_differing_only_in_sponte_are_not_equal() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
     let sponte_fn = types.function(sig_of(true));
     let defaulted_fn = types.function(sig_of(false));
     assert!(!types.equals(sponte_fn, defaulted_fn));
     let sponte_again = types.function(sig_of(true));
     assert!(types.equals(sponte_fn, sponte_again));
+}
+
+#[test]
+fn func_sig_free_and_pure_subtyping_lattice() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Numerus);
+    let mut sig_of = |is_free: bool, is_pure: bool| {
+        types.function(FuncSig {
+            type_params: Vec::new(),
+            params: vec![ParamType {
+                ty: number,
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            }],
+            ret: number,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_free,
+            is_pure,
+        })
+    };
+
+    let bare = sig_of(false, false);
+    let free_only = sig_of(true, false);
+    let pure_only = sig_of(false, true);
+    let free_pure = sig_of(true, true);
+
+    assert!(!types.equals(free_only, bare));
+    assert!(!types.equals(pure_only, bare));
+    assert!(!types.equals(free_pure, free_only));
+
+    // free <: capturing, pure <: impure
+    assert!(types.is_assignable(free_only, bare));
+    assert!(!types.is_assignable(bare, free_only));
+    assert!(types.is_assignable(pure_only, bare));
+    assert!(!types.is_assignable(bare, pure_only));
+
+    // free pure <: free, pure, and bare
+    assert!(types.is_assignable(free_pure, free_only));
+    assert!(types.is_assignable(free_pure, pure_only));
+    assert!(types.is_assignable(free_pure, bare));
+    assert!(!types.is_assignable(free_only, free_pure));
+    assert!(!types.is_assignable(pure_only, free_pure));
+    assert!(!types.is_assignable(free_only, pure_only));
+    assert!(!types.is_assignable(pure_only, free_only));
 }
 
 // --- Direct behavior coverage for type-table helpers with boundary paths ---

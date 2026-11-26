@@ -3688,11 +3688,19 @@ impl Parser {
             if self.check(&TokenKind::Arrow)
                 || self.check(&TokenKind::Colon)
                 || self.check(&TokenKind::LBrace)
+                || self.check_keyword_ident(TokenKind::Liber)
+                || self.check_keyword_ident(TokenKind::Purus)
             {
                 break;
             }
 
             params.push(self.parse_clausura_param()?);
+
+            if self.check_keyword_ident(TokenKind::Liber)
+                || self.check_keyword_ident(TokenKind::Purus)
+            {
+                break;
+            }
 
             if !self.consume_item_separator_before(
                 &[TokenKind::Arrow, TokenKind::Colon, TokenKind::LBrace],
@@ -3702,6 +3710,7 @@ impl Parser {
             }
         }
 
+        let (is_free, is_pure) = self.parse_callable_purity_modifiers()?;
         let (ret, err) = self.parse_optional_clausura_signature()?;
 
         let body = if self.eat(&TokenKind::Colon) {
@@ -3718,6 +3727,8 @@ impl Parser {
             id,
             kind: ExprKind::Clausura(Box::new(ClausuraExpr {
                 params,
+                is_free,
+                is_pure,
                 ret,
                 err,
                 body,
@@ -3842,6 +3853,7 @@ impl Parser {
             vec![self.parse_clausura_param()?]
         };
 
+        let (is_free, is_pure) = self.parse_callable_purity_modifiers()?;
         let (ret, err) = self.parse_optional_clausura_signature()?;
         if self.check_keyword_ident(TokenKind::Ergo) {
             return Err(ParseError::structured(
@@ -3858,6 +3870,8 @@ impl Parser {
             id,
             kind: ExprKind::Clausura(Box::new(ClausuraExpr {
                 params,
+                is_free,
+                is_pure,
                 ret,
                 err,
                 body,

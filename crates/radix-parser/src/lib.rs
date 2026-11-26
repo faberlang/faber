@@ -1114,6 +1114,35 @@ impl Parser {
         self.current_keyword_ident() == Some(identity)
     }
 
+    /// Parse optional `liber`/`purus` (`free`/`pure`) postfix modifiers in any order,
+    /// rejecting duplicates of either modifier.
+    fn parse_callable_purity_modifiers(&mut self) -> Result<(bool, bool), ParseError> {
+        let mut is_free = false;
+        let mut is_pure = false;
+        loop {
+            if self.eat_keyword_ident(TokenKind::Liber) {
+                if is_free {
+                    return Err(ParseError::structured(
+                        ParseErrorKind::ModifierDuplicate,
+                        self.previous_span(),
+                    ));
+                }
+                is_free = true;
+            } else if self.eat_keyword_ident(TokenKind::Purus) {
+                if is_pure {
+                    return Err(ParseError::structured(
+                        ParseErrorKind::ModifierDuplicate,
+                        self.previous_span(),
+                    ));
+                }
+                is_pure = true;
+            } else {
+                break;
+            }
+        }
+        Ok((is_free, is_pure))
+    }
+
     /// Whether the current word is a generator posture, in either spelling.
     ///
     /// Entry points and suite hooks complete once, so they refuse both the
@@ -2219,6 +2248,8 @@ mod tests;
 #[cfg(test)]
 #[path = "async_surface_retired_test.rs"]
 mod async_surface_retired_test;
+#[cfg(test)]
+mod callable_purity_test;
 
 #[cfg(test)]
 #[path = "size_extent_test.rs"]

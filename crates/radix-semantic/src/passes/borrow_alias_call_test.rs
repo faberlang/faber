@@ -545,6 +545,8 @@ fn imported_mutator_interface() -> crate::file_interface::FileInterface {
             is_generator: false,
             eligibility: None,
             device: None,
+            is_free: false,
+            is_pure: false,
         },
         visibility: radix_syntax::MemberVisibility::Publica,
         unavailable: Vec::new(),

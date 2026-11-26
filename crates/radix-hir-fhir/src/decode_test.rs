@@ -266,6 +266,8 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
                                 err: None,
                                 is_async: false,
                                 is_generator: false,
+                                is_free: false,
+                                is_pure: false,
                             },
                             visibility: radix_syntax::MemberVisibility::Publica,
                             unavailable: Vec::new(),

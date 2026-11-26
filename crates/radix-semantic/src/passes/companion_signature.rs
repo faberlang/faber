@@ -146,6 +146,8 @@ pub fn attach_signatures(
             err: None,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         };
 
         // Symbol queries and typecheck's separate function table must observe the same signature.

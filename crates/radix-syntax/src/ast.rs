@@ -525,8 +525,12 @@ pub enum FuncModifier {
     Iacit,
     /// Authored `immutata` callable modifier, interpreted after parsing.
     Immutata,
+    /// `liber` capture-free callable modifier (`en: free`).
+    Liber,
     /// `optiones NAME` option-binding modifier.
     Optiones(Ident),
+    /// `purus` effect-free callable modifier (`en: pure`).
+    Purus,
 }
 
 /// Authored exit-status modifier payload; resolving a name or checking a status is deferred.
@@ -2317,6 +2321,10 @@ pub struct FingeFieldInit {
 pub struct ClausuraExpr {
     /// Value parameters in declaration order; empty for a zero-parameter signature.
     pub params: Vec<ClausuraParam>,
+    /// Capture-free modifier (`liber` / `free`).
+    pub is_free: bool,
+    /// Effect-free modifier (`purus` / `pure`).
+    pub is_pure: bool,
     /// Written success-result type, or `None` when omitted; inference/defaulting is semantic
     /// policy.
     pub ret: Option<TypeExpr>,
@@ -2825,6 +2833,10 @@ pub enum TypeExprKind {
 pub struct FuncTypeExpr {
     /// Parameter types in order; empty for a zero-parameter function type.
     pub params: Vec<TypeExpr>,
+    /// Capture-free modifier (`liber` / `free`).
+    pub is_free: bool,
+    /// Effect-free modifier (`purus` / `pure`).
+    pub is_pure: bool,
     /// Required written success-result type.
     pub ret: Box<TypeExpr>,
     /// Optional written error-channel type; `None` when no alternate-exit type is present.

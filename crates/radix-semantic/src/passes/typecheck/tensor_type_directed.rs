@@ -283,6 +283,8 @@ impl TypeChecker<'_> {
             err: None,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         };
         let mut bind_args = Vec::new();
         // The empty signature binds the target before values are inspected. This avoids

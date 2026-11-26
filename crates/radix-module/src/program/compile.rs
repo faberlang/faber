@@ -2624,6 +2624,14 @@ fn func_export_from_stmt(
             tensor_edge_policy_requirements: Vec::new(),
             eligibility: None,
             device,
+            is_free: decl
+                .modifiers
+                .iter()
+                .any(|m| matches!(m, crate::syntax::FuncModifier::Liber)),
+            is_pure: decl
+                .modifiers
+                .iter()
+                .any(|m| matches!(m, crate::syntax::FuncModifier::Purus)),
         }),
     })
 }
@@ -2726,6 +2734,14 @@ fn class_export_from_stmt(
                     tensor_edge_policy_requirements: Vec::new(),
                     eligibility: None,
                     device: None,
+                    is_free: method
+                        .modifiers
+                        .iter()
+                        .any(|m| matches!(m, crate::syntax::FuncModifier::Liber)),
+                    is_pure: method
+                        .modifiers
+                        .iter()
+                        .any(|m| matches!(m, crate::syntax::FuncModifier::Purus)),
                 },
                 visibility: match member_visibility(&member.annotations, interner) {
                     crate::syntax::MemberVisibility::Publica => member_visibility(&method.annotations, interner),
@@ -3281,6 +3297,8 @@ fn interface_type_from_type_expr(
                 tensor_edge_policy_requirements: Vec::new(),
                 eligibility: None,
                 device: None,
+                is_free: func.is_free,
+                is_pure: func.is_pure,
             }))
         }
         TypeExprKind::PromissumFailable(success, alternate) => {
@@ -3660,6 +3678,14 @@ fn interface_method_from_ast(
             tensor_edge_policy_requirements: Vec::new(),
             eligibility: None,
             device: None,
+            is_free: method
+                .modifiers
+                .iter()
+                .any(|m| matches!(m, crate::syntax::FuncModifier::Liber)),
+            is_pure: method
+                .modifiers
+                .iter()
+                .any(|m| matches!(m, crate::syntax::FuncModifier::Purus)),
         },
         visibility: crate::syntax::MemberVisibility::Publica,
         unavailable: Vec::new(),

@@ -188,6 +188,8 @@ pub(super) fn check_sort_expr(
             err: None,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         };
         checker.types.function(selector);
     }

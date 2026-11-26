@@ -763,3 +763,80 @@ fn unknown_library_module_diagnostic_line_counts_frontmatter() {
         format!("{}:5", diagnostic.file)
     );
 }
+
+#[test]
+fn cross_module_pure_export_preserves_purity_and_rejects_impure() {
+    let dir = temp_root("cross-module-pure");
+    let module = dir.join("helper.fab");
+    fs::write(
+        &module,
+        r#"
+@ public
+fn add_one(int x) pure → int {
+    return x + 1
+}
+
+@ public
+fn log_and_add(int x) → int {
+    print x
+    return x + 1
+}
+"#,
+    )
+    .expect("write helper");
+
+    let good_entry = dir.join("good_main.fab");
+    fs::write(
+        &good_entry,
+        r#"
+import from "./helper" helper
+
+fn caller(int x) pure → int {
+    return helper.add_one(x)
+}
+
+main {
+    print caller(1)
+}
+"#,
+    )
+    .expect("write good_main");
+
+    let good = analyze_package(&Config::default(), &good_entry, &test_seams())
+        .expect("pure caller calling imported pure fn must succeed");
+    assert!(
+        !good
+            .diagnostics
+            .iter()
+            .any(radix_module::Diagnostic::is_error),
+        "expected no errors calling imported pure fn, got {:?}",
+        good.diagnostics
+    );
+
+    let bad_entry = dir.join("bad_main.fab");
+    fs::write(
+        &bad_entry,
+        r#"
+import from "./helper" helper
+
+fn caller(int x) pure → int {
+    return helper.log_and_add(x)
+}
+
+main {
+    print caller(1)
+}
+"#,
+    )
+    .expect("write bad_main");
+
+    let err = analyze_package(&Config::default(), &bad_entry, &test_seams())
+        .err()
+        .expect("pure caller calling imported impure fn must fail");
+    assert!(
+        err.iter()
+            .any(|d| d.issue() == Some("pure_impure_call_forbidden")),
+        "expected pure_impure_call_forbidden, got {err:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -85,6 +85,8 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
             err: None,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         });
         let symbol = Symbol {
             def_id,

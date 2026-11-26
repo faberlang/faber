@@ -288,11 +288,18 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
                 .map(|p| format_faber_type(p.ty, types, interner, resolve_def))
                 .collect();
             let ret = format_faber_type(sig.ret, types, interner, resolve_def);
+            let mut qualifiers = String::new();
+            if sig.is_free {
+                qualifiers.push_str(" liber");
+            }
+            if sig.is_pure {
+                qualifiers.push_str(" purus");
+            }
             if let Some(err) = sig.err {
                 let err = format_faber_type(err, types, interner, resolve_def);
-                format!("({}) → {} ⇥ {}", params.join(", "), ret, err)
+                format!("({}){} → {} ⇥ {}", params.join(", "), qualifiers, ret, err)
             } else {
-                format!("({}) → {}", params.join(", "), ret)
+                format!("({}){} → {}", params.join(", "), qualifiers, ret)
             }
         }
 

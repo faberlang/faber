@@ -1,0 +1,25 @@
++++ toml
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "A pure callable cannot perform host I/O."
+syntax = "fn f(int x) pure → int { print x; return x } — rejected"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM010:pure_host_effect_forbidden"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn noisy(int x) pure → int {
+    print x
+    return x
+}
+
+main {
+    print noisy(1)
+}

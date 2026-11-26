@@ -672,6 +672,10 @@ pub struct InterfaceCallable {
     pub is_async: bool,
     /// Whether return-shape reconstruction uses a generator result.
     pub is_generator: bool,
+    /// Whether the callable is capture-free (`liber` / `free`).
+    pub is_free: bool,
+    /// Whether the callable is effect-free (`purus` / `pure`).
+    pub is_pure: bool,
     /// Closed typed-body proof, independent of authored device roles.
     ///
     /// `None` means no proof was attached, not that the body was rejected. Function-type and
@@ -2115,6 +2119,8 @@ fn import_interface_callable_inner(
         err,
         is_async: callable.is_async,
         is_generator: callable.is_generator,
+        is_free: callable.is_free,
+        is_pure: callable.is_pure,
     })
 }
 
@@ -2268,6 +2274,8 @@ fn snapshot_interface_callable_inner(
             .transpose()?,
         is_async: sig.is_async,
         is_generator: sig.is_generator,
+        is_free: sig.is_free,
+        is_pure: sig.is_pure,
         // A semantic `FuncSig` carries neither a body proof nor an authored device role.
         // Export builders with analyzed bodies attach proofs separately from role/body channels;
         // inferring either here would turn a matching signature into an unjustified body claim.

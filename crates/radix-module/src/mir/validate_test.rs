@@ -59,6 +59,8 @@ fn function_typed_value_callee_program(types: &mut TypeTable, args: Vec<MirOpera
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     }));
     MirProgram {
         functions: vec![MirFunction {

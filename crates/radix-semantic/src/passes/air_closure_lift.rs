@@ -282,6 +282,8 @@ impl<'a> LiftVisitor<'a> {
             test: None,
             field_walk_template: false,
             field_walk_instance: false,
+            is_free: false,
+            is_pure: false,
         };
         let item_id = self.fresh_hir_id();
         self.pending.push(HirItem {

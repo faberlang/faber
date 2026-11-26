@@ -97,6 +97,8 @@ fn program_with_annotated_function() -> HirModule {
         test: None,
         field_walk_template: false,
         field_walk_instance: false,
+        is_free: false,
+        is_pure: false,
     };
     HirModule {
         items: vec![HirItem {
@@ -362,6 +364,8 @@ fn program_with_interface_methods() -> HirModule {
         err_ty: None,
         posture: radix_syntax::CallablePosture::SyncFinite,
         span: Span::default(),
+        is_free: false,
+        is_pure: false,
     };
     HirModule {
         items: vec![HirItem {

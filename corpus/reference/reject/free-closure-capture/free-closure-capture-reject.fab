@@ -1,0 +1,22 @@
++++ toml
+term = "liber"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "A free closure cannot capture bindings from an enclosing scope."
+syntax = "let (int) free → int f ← (int x) free → int ∴ x + outer — rejected"
+related = ["liber"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM010:free_closure_capture_forbidden"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let int outer ← 10
+    let (int) free → int f ← (int x) free → int ∴ x + outer
+    print f(5)
+}

@@ -606,6 +606,8 @@ fn walk_clausura_fac_walks_catch_binding_and_body() {
         id: 0,
         kind: ExprKind::Clausura(Box::new(ClausuraExpr {
             params: vec![],
+            is_free: false,
+            is_pure: false,
             ret: None,
             err: None,
             body: ClausuraBody::Fac(FacStmt {
@@ -642,6 +644,8 @@ fn walk_type_expr_func_walks_err() {
         mode: None,
         kind: TypeExprKind::Func(FuncTypeExpr {
             params: vec![named_type(1)],
+            is_free: false,
+            is_pure: false,
             ret: Box::new(named_type(2)),
             err: Some(Box::new(named_type(3))),
         }),

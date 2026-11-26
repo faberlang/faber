@@ -71,6 +71,10 @@ pub mod borrow;
 pub mod borrow_region;
 /// Construct HIR control-flow locations and edges for region inference, not MIR.
 pub mod borrow_region_cfg;
+/// Enforce `liber` (`free`) capture-freedom and `purus` (`pure`) effect-freedom.
+pub mod callable_purity;
+#[cfg(test)]
+mod callable_purity_test;
 /// Register top-level AST declarations in the resolver before body resolution.
 pub mod collect;
 /// Reserve generated backward-companion names and identities before resolution.

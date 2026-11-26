@@ -2345,6 +2345,13 @@ impl Lowerer<'_> {
                 true,
             )
         });
+        self.resolver.record_clausura_qualifiers(
+            owner,
+            crate::scope::CallableQualifiers {
+                is_free: closure.is_free,
+                is_pure: closure.is_pure,
+            },
+        );
         HirExpressionKind::Clausura(params, ret, err, Box::new(body))
     }
 

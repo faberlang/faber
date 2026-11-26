@@ -387,6 +387,8 @@ impl TypeChecker<'_> {
             err: None,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         }
     }
 
@@ -1437,6 +1439,8 @@ impl TypeChecker<'_> {
             err: None,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         };
         let mut bind_args = Vec::new();
         let payload_ty =
@@ -1769,6 +1773,8 @@ impl TypeChecker<'_> {
             err: None,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         };
         self.check_rigid_method_call(&sig, args, span)
     }

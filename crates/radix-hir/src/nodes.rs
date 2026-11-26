@@ -484,6 +484,14 @@ pub struct HirFunction {
     /// Generator callable (`fiunt`/`fient` / `cursor`).
     pub is_generator: bool,
 
+    /// Capture-free callable (`liber` / `free`).
+    #[serde(default)]
+    pub is_free: bool,
+
+    /// Effect-free callable (`purus` / `pure`).
+    #[serde(default)]
+    pub is_pure: bool,
+
     /// Device classification (`@ nucleum`), shared by every device lane; the
     /// [`NucleumRole::Entry`] half. Launch eligibility is the visibility
     /// gate, not this bit.
@@ -1006,6 +1014,14 @@ pub struct HirInterfaceMethod {
 
     /// Canonical callable posture (four-cell identity).
     pub posture: CallablePosture,
+
+    /// Capture-free callable (`liber` / `free`).
+    #[serde(default)]
+    pub is_free: bool,
+
+    /// Effect-free callable (`purus` / `pure`).
+    #[serde(default)]
+    pub is_pure: bool,
 
     /// Source span of the method signature.
     pub span: Span,

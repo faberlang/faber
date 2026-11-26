@@ -190,6 +190,8 @@ impl TypeChecker<'_> {
             err: Some(text),
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         };
         // Use the ordinary call checks so the builtin shares argument-store and
         // alternate-exit rules with declared functions, without a nominal method row.
@@ -237,6 +239,8 @@ impl TypeChecker<'_> {
             err: Some(self.types.primitive(Primitive::Textus)),
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         };
         self.reject_failable_call(&sig, span);
         Some(ret)

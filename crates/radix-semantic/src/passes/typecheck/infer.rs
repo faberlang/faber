@@ -850,7 +850,7 @@ impl TypeChecker<'_> {
                 return self.types.intervallum_with_step(inner, b_step);
             }
             (Type::Func(sig_a), Type::Func(sig_b)) => {
-                return self.unify_function_signatures(&sig_a, &sig_b, span, issue);
+                return self.unify_function_signatures(&sig_a, &sig_b, span, issue, policy);
             }
             _ => match policy {
                 UnifyPolicy::Join => {
@@ -1119,6 +1119,7 @@ impl TypeChecker<'_> {
         sig_b: &FuncSig,
         span: radix_lexer::Span,
         issue: &'static str,
+        policy: UnifyPolicy,
     ) -> TypeId {
         if sig_a.params.len() != sig_b.params.len() {
             self.error_issue(SemanticErrorKind::ArityMismatch, issue, span);
@@ -1128,6 +1129,26 @@ impl TypeChecker<'_> {
             self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
             return self.error_type;
         }
+        let (is_free, is_pure) = match policy {
+            UnifyPolicy::Assign => {
+                if (!sig_a.is_free && sig_b.is_free) || (!sig_a.is_pure && sig_b.is_pure) {
+                    self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                    return self.error_type;
+                }
+                (sig_b.is_free, sig_b.is_pure)
+            }
+            UnifyPolicy::Invariant => {
+                if sig_a.is_free != sig_b.is_free || sig_a.is_pure != sig_b.is_pure {
+                    self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                    return self.error_type;
+                }
+                (sig_b.is_free, sig_b.is_pure)
+            }
+            UnifyPolicy::Join => (
+                sig_a.is_free && sig_b.is_free,
+                sig_a.is_pure && sig_b.is_pure,
+            ),
+        };
         let mut params = Vec::with_capacity(sig_a.params.len());
         for (param_a, param_b) in sig_a.params.iter().zip(sig_b.params.iter()) {
             if param_a.mode != param_b.mode
@@ -1169,6 +1190,8 @@ impl TypeChecker<'_> {
             err,
             is_async: sig_a.is_async,
             is_generator: sig_a.is_generator,
+            is_free,
+            is_pure,
         })
     }
 

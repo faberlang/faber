@@ -53,6 +53,8 @@ fn verb_callable(failable: bool) -> InterfaceCallable {
         is_generator: false,
         eligibility: None,
         device: None,
+        is_free: false,
+        is_pure: false,
     }
 }
 
@@ -415,6 +417,8 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
                     is_generator: false,
                     eligibility: None,
                     device: None,
+                    is_free: false,
+                    is_pure: false,
                 },
                 visibility: radix_syntax::MemberVisibility::Publica,
                 unavailable: Vec::new(),

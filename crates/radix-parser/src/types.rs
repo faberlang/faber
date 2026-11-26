@@ -716,6 +716,7 @@ impl Parser {
         }
 
         self.expect_issue(&TokenKind::RParen, "function_type_parameters_end")?;
+        let (is_free, is_pure) = self.parse_callable_purity_modifiers()?;
         self.expect_issue(&TokenKind::Arrow, "function_type_return_arrow")?;
 
         let ret = Box::new(self.parse_type()?);
@@ -725,7 +726,13 @@ impl Parser {
             None
         };
 
-        Ok(FuncTypeExpr { params, ret, err })
+        Ok(FuncTypeExpr {
+            params,
+            is_free,
+            is_pure,
+            ret,
+            err,
+        })
     }
 
     /// Expand an already-consumed list-width head into `list` with one bare-width element.

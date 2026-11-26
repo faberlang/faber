@@ -287,6 +287,7 @@ impl TypeChecker<'_> {
     #[allow(clippy::needless_pass_by_value)]
     pub fn check_closure(
         &mut self,
+        hir_id: radix_hir::HirId,
         params: &mut Vec<HirParam>,
         ret: Option<&mut TypeId>,
         err: Option<&mut TypeId>,
@@ -387,6 +388,7 @@ impl TypeChecker<'_> {
         self.pop_scope();
         self.range_flow.restore(&ranges_outside);
 
+        let qualifiers = self.resolver.clausura_qualifiers(hir_id);
         let sig = FuncSig {
             type_params: Vec::new(),
             params: params
@@ -402,6 +404,8 @@ impl TypeChecker<'_> {
             err: explicit_err,
             is_async: false,
             is_generator: false,
+            is_free: qualifiers.is_free,
+            is_pure: qualifiers.is_pure,
         };
         self.types.function(sig)
     }

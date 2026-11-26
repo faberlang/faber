@@ -261,6 +261,8 @@ pub enum TokenKind {
     Immutata,
     /// Keyword identity `interna` for visibility in import, annotation, or member slots.
     Interna,
+    /// Keyword identity `liber` for a capture-free closure/callable modifier (`en: free`).
+    Liber,
     /// Keyword identity `optiones` for a named function options modifier.
     Optiones,
     /// Keyword identity `privata` for visibility claims and removed-syntax diagnostics.
@@ -269,6 +271,8 @@ pub enum TokenKind {
     Protecta,
     /// Keyword identity `publica` for visibility in import, annotation, or member slots.
     Publica,
+    /// Keyword identity `purus` for an effect-free callable modifier (`en: pure`).
+    Purus,
     // === Keywords: Control flow ===
     /// Keyword identity `apud` in control-flow syntax.
     Apud,

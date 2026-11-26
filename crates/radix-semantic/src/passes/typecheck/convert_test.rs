@@ -585,6 +585,8 @@ impl RowHarness {
             err: None,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         }
     }
 
@@ -601,6 +603,8 @@ impl RowHarness {
             err,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         }
     }
 }

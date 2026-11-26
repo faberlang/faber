@@ -908,6 +908,8 @@ functio count_fields<T>(T res) → numerus {
             is_generator: false,
             eligibility: None,
             device: None,
+            is_free: false,
+            is_pure: false,
         }),
     });
 
@@ -1015,6 +1017,8 @@ fn cross_package_template_call_without_body_reports_template_call_unresolved() {
             is_generator: false,
             eligibility: None,
             device: None,
+            is_free: false,
+            is_pure: false,
         }),
     });
 
@@ -1235,6 +1239,8 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
         test: None,
         field_walk_template: true,
         field_walk_instance: false,
+        is_free: false,
+        is_pure: false,
     };
 
     let resolver = crate::Resolver::new();

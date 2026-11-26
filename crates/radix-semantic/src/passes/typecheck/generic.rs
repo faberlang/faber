@@ -1236,6 +1236,8 @@ impl TypeChecker<'_> {
             err: sig.err,
             is_async: sig.is_async,
             is_generator: sig.is_generator,
+            is_free: sig.is_free,
+            is_pure: sig.is_pure,
         }
     }
 
@@ -1505,6 +1507,8 @@ impl TypeChecker<'_> {
                 .map(|err| self.substitute_type_params(err, vars, shape_vars)),
             is_async: sig.is_async,
             is_generator: sig.is_generator,
+            is_free: sig.is_free,
+            is_pure: sig.is_pure,
         }
     }
 

@@ -296,6 +296,8 @@ impl Lowerer<'_> {
             err,
             is_async: false,
             is_generator: false,
+            is_free: func.is_free,
+            is_pure: func.is_pure,
         })
     }
 

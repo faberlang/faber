@@ -472,7 +472,8 @@ Type forms:
 - nullable values: `T ∪ none` (la `T ∪ nihil`; not `T?`). The null *type* and null *value* are different words: type `none` (la `nihil`), value `null` (la `nulla`); `T ∪ null` is `PARSE040 null_value_in_type_position`, and `is`/`not is` (la `est`/`non est`) is a type test only (`x is none`; `x is true` is `SEM011 est_value_rhs`, use `≡`)
 - inline unions: `T ∪ U`
 - tagged unions: `union`
-- function types: `(A) → B`, optionally `(A) → B ⇥ E`
+- function types: `(A) → B`, optionally `(A) free pure → B ⇥ E` (la `liber`, `purus`)
+- `free` (la `liber`) and `pure` (la `purus`) postfix modifiers after `(...)` and before `→` on `fn`, closure literals, and function types (`free <: capturing`, `pure <: impure`): `free` forbids capturing enclosing bindings; `pure` forbids `async`/`generator`, host I/O/ambient effects, and calling non-`pure` callables, while permitting local `mut`, explicit `mut` params, `⇥ E`, and runtime-checked traps
 - ownership prefixes on types: `ref T`, `mut T`
 - inferred binding type: `let _ name ← value`, `mut _ name ← value`, `ref _ name ← place`, `const _ NAME = value`; there is no type-omitted declaration (`let name ← value`, `mut name`, `ref name`, `const name` are `PARSE010 binding_type_slot_required`); binders take no type slot
 - type holes: `_` fills a type or shape slot (`let _ name`, `_ { … }`, `tf32[_]`, `_ /pattern/`); `∪` is a standalone finite-union hole. Count slots use `size _` for the capacity hole (`list<T, size _>`, `string<size _>`, `vector<T, size _>`); bare `_` in a count slot is `SEM008 capacity_hole_requires_size`. `_` also remains the catch-all match pattern (`case _`).

@@ -1484,6 +1484,22 @@ impl Resolver {
         interface.device_contracts.get(&key)
     }
 
+    /// Return whether an imported namespace function export is marked `purus` (`pure`).
+    #[must_use]
+    pub fn namespace_export_is_pure(
+        &self,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) -> Option<bool> {
+        let interface = self.file_interfaces.get(&namespace)?;
+        let key = Self::file_interface_export_key_for_canonical(interface, member)?;
+        let export = interface.exports.get(&key)?;
+        match export {
+            ImportedFileExport::Function(sig, _) => Some(sig.is_pure),
+            _ => None,
+        }
+    }
+
     /// Ordinary-callable eligibility assertion for a post-HIR canonical imported member.
     ///
     /// Returns `None` for an unknown namespace/member, known declaration-tier rejection, or no

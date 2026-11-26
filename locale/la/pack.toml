@@ -29,6 +29,8 @@ generis = "generis"
 iacit = "iacit"
 immutata = "immutata"
 interna = "interna"
+liber = "liber"
+purus = "purus"
 magnitudo = "magnitudo"
 signatus = "signatus"
 insignatus = "insignatus"
@@ -6470,6 +6472,22 @@ help = "clavem integram e sententia gregationis redde"
 [diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
 message = "valores ASCII finiti uno caractere latiores ad textum convertendi sunt"
 help = "valorem per `↦ textus` converte antequam parametris textus tradatur"
+
+[diagnostics.SEM010.issues.pure_async_forbidden]
+message = "vocabile `{purus}` asynchronum aut fluens esse non potest"
+help = "`{purus}` remove aut habitum asynchronum/fluentem et operationes expectationis remove"
+
+[diagnostics.SEM010.issues.pure_host_effect_forbidden]
+message = "vocabile `{purus}` effectus hospitis aut I/O exercere non potest"
+help = "`{purus}` remove aut effectus hospitis extra vocabile purum move"
+
+[diagnostics.SEM010.issues.pure_impure_call_forbidden]
+message = "vocabile `{purus}` functionem aut clausuram impuram vocare non potest"
+help = "vocatum `{purus}` nota aut `{purus}` a vocante remove"
+
+[diagnostics.SEM010.issues.free_closure_capture_forbidden]
+message = "clausura `{liber}` ligamina e ambitu includente capere non potest"
+help = "valorem ut parametrum trade aut `{liber}` remove"
 
 [diagnostics.SEM008.issues.nucleum_int_not_allowed]
 message = "nucleum '{numerus}' ({site}) adhibere non potest; numeri integri in nucleo latitudinem expressam requirunt"

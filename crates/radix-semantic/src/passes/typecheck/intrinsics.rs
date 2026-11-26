@@ -919,6 +919,8 @@ fn check_registered_intrinsic(
             err: None,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         };
         checker.check_instantiated_call(&sig, explicit_type_args, args, span, None)
     } else if matches!(
@@ -945,6 +947,8 @@ fn check_registered_intrinsic(
                         err: Some(err),
                         is_async: false,
                         is_generator: false,
+                        is_free: false,
+                        is_pure: false,
                     };
                     checker.reject_failable_call(&sig, span);
                 }
@@ -993,6 +997,8 @@ fn check_registered_intrinsic(
                                 err: Some(err),
                                 is_async: false,
                                 is_generator: false,
+                                is_free: false,
+                                is_pure: false,
                             };
                             checker.reject_failable_call(&sig, span);
                         }
@@ -1015,6 +1021,8 @@ fn check_registered_intrinsic(
                             err: Some(err),
                             is_async: false,
                             is_generator: false,
+                            is_free: false,
+                            is_pure: false,
                         };
                         checker.reject_failable_call(&sig, span);
                     }
@@ -1041,6 +1049,8 @@ fn check_registered_intrinsic(
                 err: Some(err),
                 is_async: false,
                 is_generator: false,
+                is_free: false,
+                is_pure: false,
             };
             checker.reject_failable_call(&sig, span);
         }
@@ -1056,6 +1066,8 @@ fn check_registered_intrinsic(
             err: Some(err),
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         };
         checker.check_instantiated_call(&sig, &[], args, span, None)
     } else {
@@ -1268,6 +1280,8 @@ fn simple_sig(params: Vec<TypeId>, ret: TypeId) -> FuncSig {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     }
 }
 

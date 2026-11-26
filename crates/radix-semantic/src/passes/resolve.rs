@@ -4185,6 +4185,8 @@ fn lower_type_expr_with_context(
                 err,
                 is_async: false,
                 is_generator: false,
+                is_free: func.is_free,
+                is_pure: func.is_pure,
             })
         }
         TypeExprKind::Intersection(members) => {

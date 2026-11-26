@@ -67,6 +67,8 @@ fn imported_calls_interface() -> FileInterface {
                     visibility: InterfaceDeviceVisibility::Public,
                     body: InterfaceBodyChannel::Source,
                 }),
+                is_free: false,
+                is_pure: false,
             }),
         });
     }

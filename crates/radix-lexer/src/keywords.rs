@@ -674,6 +674,18 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
+        text: "liber",
+        token_kind: Some(TokenKind::Liber),
+        scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
+        category: KeywordKind::Modifier,
+    },
+    KeywordSpec {
+        text: "purus",
+        token_kind: Some(TokenKind::Purus),
+        scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
+        category: KeywordKind::Modifier,
+    },
+    KeywordSpec {
         text: "magnitudo",
         token_kind: Some(TokenKind::Magnitudo),
         scope: KeywordScope::Contextual(TYPE_PARAMETER),

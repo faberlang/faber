@@ -1752,9 +1752,13 @@ impl Parser {
                 modifiers.push(FuncModifier::Immutata);
             } else if self.eat_keyword_ident(TokenKind::Iacit) {
                 modifiers.push(FuncModifier::Iacit);
+            } else if self.eat_keyword_ident(TokenKind::Liber) {
+                modifiers.push(FuncModifier::Liber);
             } else if self.eat_keyword_ident(TokenKind::Optiones) {
                 let name = self.parse_ident()?;
                 modifiers.push(FuncModifier::Optiones(name));
+            } else if self.eat_keyword_ident(TokenKind::Purus) {
+                modifiers.push(FuncModifier::Purus);
             } else {
                 break;
             }

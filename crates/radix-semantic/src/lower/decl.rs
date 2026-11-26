@@ -609,6 +609,7 @@ impl Lowerer<'_> {
             Self::nucleum_role_bits(&annotations, self.interner);
         let body = body.map(|body| self.prepend_modifier_locals(body, modifier_locals));
         let posture = self.resolve_callable_posture(decl.posture, &annotations, stmt.span);
+        let qualifiers = callable_qualifiers_from_modifiers(&decl.modifiers);
 
         if let Some(marker_span) = stmt
             .annotations
@@ -643,6 +644,8 @@ impl Lowerer<'_> {
             test: None,
             field_walk_template: false,
             field_walk_instance: false,
+            is_free: qualifiers.is_free,
+            is_pure: qualifiers.is_pure,
         };
 
         Some(HirItem {
@@ -910,6 +913,7 @@ impl Lowerer<'_> {
         self.pop_type_params();
 
         let posture = self.resolve_callable_posture(method.posture, &annotations, member.span);
+        let qualifiers = callable_qualifiers_from_modifiers(&method.modifiers);
         let (nucleum_entry, nucleum_fragment) =
             Self::nucleum_role_bits(&annotations, self.interner);
 
@@ -929,6 +933,8 @@ impl Lowerer<'_> {
             test: None,
             field_walk_template: false,
             field_walk_instance: false,
+            is_free: qualifiers.is_free,
+            is_pure: qualifiers.is_pure,
         };
 
         let method_def_id = self.next_def_id();
@@ -1174,6 +1180,7 @@ impl Lowerer<'_> {
     fn lower_interface_method(&mut self, method: &InterfaceMethod) -> HirInterfaceMethod {
         let annotations = self.lower_annotations(&method.annotations);
         let posture = self.resolve_callable_posture(method.posture, &annotations, method.span);
+        let qualifiers = callable_qualifiers_from_modifiers(&method.modifiers);
         HirInterfaceMethod {
             def_id: self.next_def_id(),
             availability: self.lower_availability_from_annotations(&annotations),
@@ -1194,6 +1201,8 @@ impl Lowerer<'_> {
             ret_ty: method.ret.as_ref().map(|ty| self.lower_signature_type(ty)),
             err_ty: method.err.as_ref().map(|ty| self.lower_signature_type(ty)),
             posture,
+            is_free: qualifiers.is_free,
+            is_pure: qualifiers.is_pure,
             span: method.span,
         }
     }
@@ -1670,6 +1679,21 @@ impl HirVisitor for ConversionPurityGate {
             _ => walk_expr(self, expr),
         }
     }
+}
+
+/// Extract `liber` (`free`) and `purus` (`pure`) qualifiers from parsed function modifiers.
+fn callable_qualifiers_from_modifiers(
+    modifiers: &[radix_syntax::FuncModifier],
+) -> crate::scope::CallableQualifiers {
+    let mut qualifiers = crate::scope::CallableQualifiers::default();
+    for modifier in modifiers {
+        match modifier {
+            radix_syntax::FuncModifier::Liber => qualifiers.is_free = true,
+            radix_syntax::FuncModifier::Purus => qualifiers.is_pure = true,
+            _ => {}
+        }
+    }
+    qualifiers
 }
 
 #[cfg(test)]

@@ -745,6 +745,8 @@ tree_sitter_missing = []
 # | Params | `errata` | error channel |
 # | Params | `exitus` | exit code |
 # | Params | `immutata` | immutable modifier |
+# | Params | `liber` | capture-free closure/callable modifier (en `free`) |
+# | Params | `purus` | effect-free callable modifier (en `pure`) |
 # | Params | `omnia` | all reduction operator / glob |
 # | Params | `optiones` | options modifier |
 # | Params | `sparge` | spread |
@@ -1139,7 +1141,8 @@ call_type_arg   := type_annotation | call_size_arg
 call_size_arg   := NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
 dimension_tail  := ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
 parameter    := 'ceteri'? 'axis'? type_annotation name_slot 'sponte'? ('ut' IDENTIFIER)? ('vel' expression)?
-func_modifier := 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'immutata' | 'iacit' | 'optiones' IDENTIFIER
+func_modifier := 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'immutata' | 'iacit' | 'liber' | 'optiones' IDENTIFIER | 'purus'
+callable_purity := ('liber' | 'purus')+
 callable_posture := ('fiet' 'fiunt'?) | 'fiunt' | 'fient'
 return_clause := '→' type_annotation
 alternate_exit_clause := '⇥' type_annotation
@@ -1147,9 +1150,9 @@ ergo_joint  := 'ergo'
 clausura_joint  := '∴'
 clausura_expr   := compact_clausura_expr | clausura_legacy_expr
 compact_clausura_expr := clausura_signature clausura_joint (expression | fac_block)
-clausura_signature := (clausura_param | '(' clausura_params? ')') return_clause? alternate_exit_clause?
+clausura_signature := (clausura_param | '(' clausura_params? ')') callable_purity? return_clause? alternate_exit_clause?
 fac_block := 'fac' fac_modifier? block_stmt cape_clause?
-clausura_legacy_expr := 'clausura' clausura_params? ('→' type_annotation)? (':' expression | block_stmt)
+clausura_legacy_expr := 'clausura' clausura_params? callable_purity? ('→' type_annotation)? (':' expression | block_stmt)
 clausura_params := clausura_param (',' clausura_param)*
 clausura_param  := type_annotation name_slot
 
@@ -1393,7 +1396,7 @@ lift_extent     := '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '
 figura_product  := figura_primary ('/' NATURAL)*
 figura_primary  := '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
 figura_list     := figura (',' (figura | range_argument))*
-function_type   := '(' type_list? ')' '→' type_annotation alternate_exit_clause?
+function_type   := '(' type_list? ')' callable_purity? '→' type_annotation alternate_exit_clause?
 type_list       := type_annotation (',' type_annotation)*
 
 si_stmt     := 'si' si_tail

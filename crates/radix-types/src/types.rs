@@ -1956,40 +1956,9 @@ impl TypeTable {
             (Type::Alias(_, a_inner), _) => self.type_equal_with_seen(self.get(*a_inner), b, seen),
             (_, Type::Alias(_, b_inner)) => self.type_equal_with_seen(a, self.get(*b_inner), seen),
             (Type::Func(a_sig), Type::Func(b_sig)) => {
-                a_sig.type_params.len() == b_sig.type_params.len()
-                    && a_sig.type_params.iter().zip(b_sig.type_params.iter()).all(
-                        |(a_param, b_param)| {
-                            a_param.name == b_param.name
-                                && a_param.sort == b_param.sort
-                                && self.type_param_constraint_equal(
-                                    &a_param.constraint,
-                                    &b_param.constraint,
-                                )
-                                && self.generic_param_defaults_equal(
-                                    a_param.default.as_ref(),
-                                    b_param.default.as_ref(),
-                                )
-                        },
-                    )
-                    && a_sig.params.len() == b_sig.params.len()
-                    && a_sig
-                        .params
-                        .iter()
-                        .zip(b_sig.params.iter())
-                        .all(|(a_param, b_param)| {
-                            a_param.mode == b_param.mode
-                                && a_param.optional == b_param.optional
-                                && a_param.sponte == b_param.sponte
-                                && self.equals(a_param.ty, b_param.ty)
-                        })
-                    && self.equals(a_sig.ret, b_sig.ret)
-                    && match (a_sig.err, b_sig.err) {
-                        (Some(a_err), Some(b_err)) => self.equals(a_err, b_err),
-                        (None, None) => true,
-                        _ => false,
-                    }
-                    && a_sig.is_async == b_sig.is_async
-                    && a_sig.is_generator == b_sig.is_generator
+                a_sig.is_free == b_sig.is_free
+                    && a_sig.is_pure == b_sig.is_pure
+                    && self.func_sig_base_equal(a_sig, b_sig)
             }
             (Type::Param(a_name), Type::Param(b_name)) => a_name == b_name,
             (Type::Applied(a_base, a_args), Type::Applied(b_base, b_args)) => {
@@ -2437,8 +2406,53 @@ impl TypeTable {
                 self.bounded_ascii_capacity_is_one(*capacity)
             }
 
+            // Function subtyping: `free <: capturing` and `pure <: impure`.
+            (Type::Func(from_sig), Type::Func(to_sig)) => {
+                (!to_sig.is_free || from_sig.is_free)
+                    && (!to_sig.is_pure || from_sig.is_pure)
+                    && self.func_sig_base_equal(from_sig, to_sig)
+            }
+
             _ => false,
         }
+    }
+
+    /// Compare two function signatures ignoring `is_free` and `is_pure` qualifiers.
+    fn func_sig_base_equal(&self, a_sig: &FuncSig, b_sig: &FuncSig) -> bool {
+        a_sig.type_params.len() == b_sig.type_params.len()
+            && a_sig
+                .type_params
+                .iter()
+                .zip(b_sig.type_params.iter())
+                .all(|(a_param, b_param)| {
+                    a_param.name == b_param.name
+                        && a_param.sort == b_param.sort
+                        && self
+                            .type_param_constraint_equal(&a_param.constraint, &b_param.constraint)
+                        && self.generic_param_defaults_equal(
+                            a_param.default.as_ref(),
+                            b_param.default.as_ref(),
+                        )
+                })
+            && a_sig.params.len() == b_sig.params.len()
+            && a_sig
+                .params
+                .iter()
+                .zip(b_sig.params.iter())
+                .all(|(a_param, b_param)| {
+                    a_param.mode == b_param.mode
+                        && a_param.optional == b_param.optional
+                        && a_param.sponte == b_param.sponte
+                        && self.equals(a_param.ty, b_param.ty)
+                })
+            && self.equals(a_sig.ret, b_sig.ret)
+            && match (a_sig.err, b_sig.err) {
+                (Some(a_err), Some(b_err)) => self.equals(a_err, b_err),
+                (None, None) => true,
+                _ => false,
+            }
+            && a_sig.is_async == b_sig.is_async
+            && a_sig.is_generator == b_sig.is_generator
     }
 
     /// `ascii<N>` widens into `ascii<M>` only when both capacities are
@@ -3715,6 +3729,12 @@ pub struct FuncSig {
     pub is_async: bool,
     /// Whether the callable produces a stream (the `fiunt`/`fient` postures).
     pub is_generator: bool,
+    /// Whether the closure/callable is capture-free (`liber` / `free`).
+    #[serde(default)]
+    pub is_free: bool,
+    /// Whether the callable is effect-free (`purus` / `pure`).
+    #[serde(default)]
+    pub is_pure: bool,
 }
 
 /// Declared sort of one generic parameter.

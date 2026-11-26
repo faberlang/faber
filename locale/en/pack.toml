@@ -25,6 +25,8 @@ generis = "static"
 iacit = "throws"
 immutata = "readonly"
 interna = "internal"
+liber = "free"
+purus = "pure"
 magnitudo = "size"
 signatus = "signed"
 insignatus = "unsigned"
@@ -6146,6 +6148,22 @@ help = "Use the async return form in a `{fiet}` function to await a promise and 
 [diagnostics.SEM010.issues.tacebit_requires_async_context]
 message = "{tacebit} requires an async context"
 help = "Use `{tacebit}` in an `async` or `async generator` function, or in `main async`"
+
+[diagnostics.SEM010.issues.pure_async_forbidden]
+message = "`{purus}` callable cannot be async or generator"
+help = "remove `{purus}` or remove async/generator posture and await/yield operations"
+
+[diagnostics.SEM010.issues.pure_host_effect_forbidden]
+message = "`{purus}` callable cannot perform I/O or ambient host effects"
+help = "remove `{purus}` or move host I/O outside the pure callable"
+
+[diagnostics.SEM010.issues.pure_impure_call_forbidden]
+message = "`{purus}` callable cannot call an impure function or closure"
+help = "mark the callee `{purus}` or remove `{purus}` from the caller"
+
+[diagnostics.SEM010.issues.free_closure_capture_forbidden]
+message = "`{liber}` closure cannot capture bindings from an enclosing scope"
+help = "pass the value as a parameter or remove `{liber}`"
 
 [diagnostics.SEM010.issues.intervallum_value_step_unsupported]
 message = "value step is not supported for this range"

@@ -670,6 +670,8 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
                 test: None,
                 field_walk_template: false,
                 field_walk_instance: false,
+                is_free: false,
+                is_pure: false,
             })),
             span: test_span(),
         }],
@@ -759,6 +761,8 @@ fn duplico_import_contract() -> (
             is_async: false,
             is_generator: false,
             device: None,
+            is_free: false,
+            is_pure: false,
         }),
     });
     let tiers = BTreeMap::from([("duplico".to_owned(), VisibilityTier::Publica)]);
@@ -1574,6 +1578,8 @@ fn eot_selective_test_interface() -> crate::file_interface::FileInterface {
         tensor_edge_policy_requirements: Vec::new(),
         eligibility: None,
         device: None,
+        is_free: false,
+        is_pure: false,
     };
     let mut interface = crate::file_interface::FileInterface::new();
     interface.insert(FileExport {
@@ -1671,6 +1677,8 @@ fn imported_omittable_param_interface(sponte: bool) -> crate::file_interface::Fi
             tensor_edge_policy_requirements: Vec::new(),
             eligibility: None,
             device: None,
+            is_free: false,
+            is_pure: false,
         }),
     });
     interface

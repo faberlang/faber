@@ -1,0 +1,322 @@
+//! Decidable semantic enforcement for `liber` (`free`) and `purus` (`pure`) callables.
+//!
+//! - `liber` (`free`): capture-free closure. No binding declared in an enclosing
+//!   function, method, entry block, or outer closure may be referenced inside the
+//!   `free` closure body. Module-level functions, types, and namespaces do not
+//!   require a closure environment and remain permitted.
+//! - `purus` (`pure`): effect-free callable. Forbids `async`/`generator` posture and
+//!   suspension/yield forms (`cede`, `yield`, `await`, `reddet`, `tacebit`), host
+//!   I/O and ambient conversation effects (`scribe`, `read_line`, `ad`), and calls
+//!   to non-`pure` functions, methods, or callable values. Deterministic local `mut`
+//!   bindings, explicit `mut` parameters (isolated by `SEM065`), `⇥ E` error
+//!   channels, and ordinary runtime-checked traps (`xs[i]`, overflow, `mori`) remain
+//!   permitted.
+
+use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type, TypeId, TypeTable};
+use handroll::FxHashMap;
+use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local};
+use radix_hir::{
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirLocal,
+    HirModule,
+};
+use radix_lexer::{Span, Symbol};
+
+const ISSUE_PURE_ASYNC_FORBIDDEN: &str = "pure_async_forbidden";
+const ISSUE_PURE_HOST_EFFECT_FORBIDDEN: &str = "pure_host_effect_forbidden";
+const ISSUE_PURE_IMPURE_CALL_FORBIDDEN: &str = "pure_impure_call_forbidden";
+const ISSUE_FREE_CLOSURE_CAPTURE_FORBIDDEN: &str = "free_closure_capture_forbidden";
+
+/// Check all functions, struct methods, interface methods, and nested closures in
+/// `hir` for `liber` (`free`) capture-freedom and `purus` (`pure`) effect-freedom.
+#[must_use]
+pub fn check(hir: &HirModule, resolver: &Resolver, types: &TypeTable) -> Vec<SemanticError> {
+    let mut func_purity: FxHashMap<DefId, bool> = FxHashMap::default();
+    let mut method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
+    let mut interface_method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
+
+    for item in &hir.items {
+        match &item.kind {
+            HirItemKind::Function(func) => {
+                func_purity.insert(item.def_id, func.is_pure);
+            }
+            HirItemKind::Struct(struct_item) => {
+                for method in &struct_item.methods {
+                    method_purity.insert((item.def_id, method.func.name), method.func.is_pure);
+                }
+            }
+            HirItemKind::Interface(iface) => {
+                for method in &iface.methods {
+                    interface_method_purity.insert((item.def_id, method.name), method.is_pure);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut checker = PurityChecker {
+        resolver,
+        types,
+        func_purity,
+        method_purity,
+        interface_method_purity,
+        diagnostics: Vec::new(),
+        declared: FxHashMap::default(),
+        closure_depth: 0,
+        free_depths: Vec::new(),
+        in_pure: false,
+    };
+
+    for item in &hir.items {
+        match &item.kind {
+            HirItemKind::Function(func) => {
+                checker.check_function(func, item.span);
+            }
+            HirItemKind::Struct(struct_item) => {
+                for method in &struct_item.methods {
+                    checker.check_function(&method.func, method.span);
+                }
+            }
+            HirItemKind::Interface(iface) => {
+                for method in &iface.methods {
+                    if method.is_pure && (method.posture.is_async() || method.posture.is_stream()) {
+                        checker.report(ISSUE_PURE_ASYNC_FORBIDDEN, method.span);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(entry) = &hir.entry {
+        checker.reset_body_state(false);
+        checker.visit_block(entry);
+    }
+
+    checker.diagnostics
+}
+
+struct PurityChecker<'a> {
+    resolver: &'a Resolver,
+    types: &'a TypeTable,
+    func_purity: FxHashMap<DefId, bool>,
+    method_purity: FxHashMap<(DefId, Symbol), bool>,
+    interface_method_purity: FxHashMap<(DefId, Symbol), bool>,
+    diagnostics: Vec<SemanticError>,
+    declared: FxHashMap<DefId, u32>,
+    closure_depth: u32,
+    free_depths: Vec<u32>,
+    in_pure: bool,
+}
+
+impl PurityChecker<'_> {
+    fn reset_body_state(&mut self, in_pure: bool) {
+        self.declared.clear();
+        self.closure_depth = 0;
+        self.free_depths.clear();
+        self.in_pure = in_pure;
+    }
+
+    fn check_function(&mut self, func: &HirFunction, span: Span) {
+        if func.is_pure && (func.is_async || func.is_generator) {
+            self.report(ISSUE_PURE_ASYNC_FORBIDDEN, span);
+        }
+        let Some(body) = &func.body else {
+            return;
+        };
+        self.reset_body_state(func.is_pure);
+        for param in &func.params {
+            self.declared.insert(param.def_id, 0);
+        }
+        if let Some(cli_args) = &func.cli_args {
+            self.declared.insert(cli_args.def_id, 0);
+        }
+        self.visit_block(body);
+    }
+
+    fn report(&mut self, issue: &'static str, span: Span) {
+        self.diagnostics.push(
+            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
+                .with_arg("issue", issue),
+        );
+    }
+
+    fn func_sig_from_type(&self, mut ty: TypeId) -> Option<&radix_types::FuncSig> {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Option(inner) => ty = *inner,
+                Type::Func(sig) => return Some(sig),
+                _ => return None,
+            }
+        }
+    }
+
+    fn struct_def_from_type(&self, mut ty: TypeId) -> Option<DefId> {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Applied(base, _) => ty = *base,
+                Type::Struct(def_id) => return Some(*def_id),
+                _ => return None,
+            }
+        }
+    }
+
+    fn interface_def_from_type(&self, mut ty: TypeId) -> Option<DefId> {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                Type::Applied(base, _) => ty = *base,
+                Type::Interface(def_id) => return Some(*def_id),
+                _ => return None,
+            }
+        }
+    }
+
+    fn check_call_target(&mut self, callee: &HirExpression, call_span: Span) {
+        if let HirExpressionKind::Path(def_id) = &callee.kind {
+            if let Some(&is_pure) = self.func_purity.get(def_id) {
+                if !is_pure {
+                    self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, call_span);
+                }
+                return;
+            }
+            if let Some(ty) = callee.ty
+                && let Some(sig) = self.func_sig_from_type(ty)
+            {
+                if !sig.is_pure {
+                    self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, call_span);
+                }
+                return;
+            }
+            if let Some(symbol) = self.resolver.get_symbol(*def_id)
+                && let Some(ty) = symbol.ty
+                && let Some(sig) = self.func_sig_from_type(ty)
+                && !sig.is_pure
+            {
+                self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, call_span);
+            }
+            return;
+        }
+
+        if let Some(ty) = callee.ty
+            && let Some(sig) = self.func_sig_from_type(ty)
+            && !sig.is_pure
+        {
+            self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, call_span);
+        }
+    }
+
+    fn check_method_call_target(
+        &mut self,
+        receiver: &HirExpression,
+        method: Symbol,
+        call_span: Span,
+    ) {
+        if let HirExpressionKind::Path(def_id) = &receiver.kind
+            && let Some(symbol) = self.resolver.get_symbol(*def_id)
+            && symbol.kind == SymbolKind::Module
+        {
+            if let Some(false) = self.resolver.namespace_export_is_pure(symbol.name, method) {
+                self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, call_span);
+            }
+            return;
+        }
+
+        let Some(receiver_ty) = receiver.ty else {
+            return;
+        };
+        if let Some(struct_def) = self.struct_def_from_type(receiver_ty) {
+            if let Some(&is_pure) = self.method_purity.get(&(struct_def, method))
+                && !is_pure
+            {
+                self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, call_span);
+            }
+            return;
+        }
+        if let Some(iface_def) = self.interface_def_from_type(receiver_ty)
+            && let Some(&is_pure) = self.interface_method_purity.get(&(iface_def, method))
+            && !is_pure
+        {
+            self.report(ISSUE_PURE_IMPURE_CALL_FORBIDDEN, call_span);
+        }
+    }
+}
+
+impl HirVisitor for PurityChecker<'_> {
+    fn visit_def(&mut self, def_id: DefId, _name: Symbol) {
+        self.declared.entry(def_id).or_insert(self.closure_depth);
+    }
+
+    fn visit_local(&mut self, local: &HirLocal) {
+        if self.in_pure && local.is_await {
+            let span = local
+                .init
+                .as_ref()
+                .map_or(Span::default(), |init| init.span);
+            self.report(ISSUE_PURE_ASYNC_FORBIDDEN, span);
+        }
+        walk_local(self, local);
+    }
+
+    fn visit_block(&mut self, block: &HirBlock) {
+        walk_block(self, block);
+    }
+
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Clausura(params, _, _, body) = &expr.kind {
+            let qualifiers = self.resolver.clausura_qualifiers(expr.id);
+            let prev_pure = self.in_pure;
+            self.in_pure = qualifiers.is_pure;
+            self.closure_depth += 1;
+            if qualifiers.is_free {
+                self.free_depths.push(self.closure_depth);
+            }
+            for param in params {
+                self.declared.insert(param.def_id, self.closure_depth);
+            }
+            self.visit_expr(body);
+            if qualifiers.is_free {
+                self.free_depths.pop();
+            }
+            self.closure_depth -= 1;
+            self.in_pure = prev_pure;
+            return;
+        }
+
+        if let HirExpressionKind::Path(def_id) = &expr.kind
+            && !self.free_depths.is_empty()
+            && let Some(&decl_depth) = self.declared.get(def_id)
+            && self
+                .free_depths
+                .iter()
+                .any(|&free_depth| decl_depth < free_depth)
+        {
+            self.report(ISSUE_FREE_CLOSURE_CAPTURE_FORBIDDEN, expr.span);
+        }
+
+        if self.in_pure {
+            match &expr.kind {
+                HirExpressionKind::Scribe(..)
+                | HirExpressionKind::ReadLine(_)
+                | HirExpressionKind::Ad { .. } => {
+                    self.report(ISSUE_PURE_HOST_EFFECT_FORBIDDEN, expr.span);
+                }
+                HirExpressionKind::Cede(_)
+                | HirExpressionKind::Yield(_)
+                | HirExpressionKind::ReturnAwait(_)
+                | HirExpressionKind::Await(_) => {
+                    self.report(ISSUE_PURE_ASYNC_FORBIDDEN, expr.span);
+                }
+                HirExpressionKind::Call(callee, _, _, _) => {
+                    self.check_call_target(callee, expr.span);
+                }
+                HirExpressionKind::MethodCall(receiver, method, _, _, _) => {
+                    self.check_method_call_target(receiver, *method, expr.span);
+                }
+                _ => {}
+            }
+        }
+
+        walk_expr(self, expr);
+    }
+}

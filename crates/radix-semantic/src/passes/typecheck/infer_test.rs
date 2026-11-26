@@ -152,6 +152,8 @@ fn function_type_join_uses_contravariant_params() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
     let func_a = types.function(sig_a.clone());
 
@@ -168,6 +170,8 @@ fn function_type_join_uses_contravariant_params() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
     let func_b = types.function(sig_b);
 
@@ -186,6 +190,8 @@ fn function_type_join_uses_contravariant_params() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     });
 
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
@@ -249,6 +255,8 @@ fn function_unify_rejects_params_differing_only_in_sponte() {
             err: None,
             is_async: false,
             is_generator: false,
+            is_free: false,
+            is_pure: false,
         })
     };
     let sponte_fn = sig_of(true);
@@ -298,6 +306,8 @@ fn occurs_in_detects_var_in_type_param_constraints() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
     let func_ty = checker.types.function(sig);
 
@@ -328,6 +338,8 @@ fn occurs_in_ignores_any_constraint() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     };
     let func_ty = checker.types.function(sig);
 

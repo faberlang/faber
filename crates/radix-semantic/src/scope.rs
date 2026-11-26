@@ -932,6 +932,15 @@ pub(crate) enum BuiltinWord {
     Output(&'static str),
 }
 
+/// Authored purity and capture-freedom qualifiers on a closure expression.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallableQualifiers {
+    /// Capture-free modifier (`liber` / `free`).
+    pub is_free: bool,
+    /// Effect-free modifier (`purus` / `pure`).
+    pub is_pure: bool,
+}
+
 #[derive(Clone)]
 pub struct Resolver {
     /// Append-only frames; each resolver-created `Scope.id` equals its vector index.
@@ -946,6 +955,8 @@ pub struct Resolver {
     /// named types. HIR lowering uses this identity-keyed row when applying a
     /// trailing default suffix to a type application.
     generic_param_descriptors: FxHashMap<DefId, Vec<radix_types::GenericParamDescriptor>>,
+    /// Authored `liber`/`purus` (`free`/`pure`) qualifiers for lowered closure expressions.
+    clausura_qualifiers: FxHashMap<radix_hir::HirId, CallableQualifiers>,
     /// Active chain endpoint; only entering and exiting scopes change it.
     current_scope: ScopeId,
     /// Allocation is independent of symbol insertion; unbound imports consume IDs too.
@@ -1137,6 +1148,7 @@ impl Resolver {
             symbols: FxHashMap::default(),
             generic_param_kinds: FxHashMap::default(),
             generic_param_descriptors: FxHashMap::default(),
+            clausura_qualifiers: FxHashMap::default(),
             current_scope: ScopeId(0),
             next_def_id: USER_DEF_ID_BASE,
             next_builtin_def_id: BUILTIN_DEF_ID_BASE,
@@ -1192,6 +1204,26 @@ impl Resolver {
             imported_enum_type_params: FxHashMap::default(),
             imported_contract_roles: FxHashMap::default(),
         }
+    }
+
+    /// Record authored `liber`/`purus` qualifiers for a lowered closure expression.
+    pub(crate) fn record_clausura_qualifiers(
+        &mut self,
+        hir_id: radix_hir::HirId,
+        qualifiers: CallableQualifiers,
+    ) {
+        if qualifiers.is_free || qualifiers.is_pure {
+            self.clausura_qualifiers.insert(hir_id, qualifiers);
+        }
+    }
+
+    /// Return authored `liber`/`purus` qualifiers for a lowered closure expression.
+    #[must_use]
+    pub fn clausura_qualifiers(&self, hir_id: radix_hir::HirId) -> CallableQualifiers {
+        self.clausura_qualifiers
+            .get(&hir_id)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Replace the module-scope static-size snapshots visible to declaration types.
