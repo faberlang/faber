@@ -1,6 +1,5 @@
 +++ toml
 term = "free"
-explains = ["free", "pure"]
 kind = "modifier"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "expression", "literal", "nota_stmt"]
 category = "function"
