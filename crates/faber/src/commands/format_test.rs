@@ -219,6 +219,56 @@ class Proba {
     assert!(!formatted.contains('≠'), "{formatted}");
 }
 
+#[test]
+fn canonical_format_prefers_glyph_heads_and_therefore_while_keeping_bare_methods() {
+    let dir = std::env::temp_dir().join("faber-format-reducta-glyphs");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create scratch");
+    let path = dir.join("proba.fab");
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+fn demo(tf32[4] a) → f32 {
+    let f32 bare ← a.sum()
+    let f32 summed ← reduce via sum from a at [i] let x {
+        return 2.0 * x
+    }
+    let f32 prod ← (∏ from a at [i] let x ∴ x + 1.0) + 1.0
+    let bool ok ← reduce via all from a at [i] let x {
+        return x ≻ 0.0
+    }
+    let bool any_big ← reduce via any from a at [i] let x {
+        return x ≻ 2.0
+    }
+    if ok and any_big {
+        return bare + summed + prod
+    }
+    return 0.0
+}
+"#;
+    fs::write(&path, source).expect("write");
+    let formatted = canonical_cli_pipeline(&path);
+    let _ = fs::remove_dir_all(&dir);
+    assert!(formatted.contains("a.sum()"), "{formatted}");
+    assert!(
+        formatted.contains("∑ from a at [i] let x ∴ 2.0 * x"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("(∏ from a at [i] let x ∴ x + 1.0) + 1.0"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("∀ from a at [i] let x ∴ x ≻ 0.0"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("∃ from a at [i] let x ∴ x ≻ 2.0"),
+        "{formatted}"
+    );
+}
+
 /// The retired `≠` (U+2260) is refused with the named diagnostic and the
 /// canonical format does not migrate the source.
 #[test]

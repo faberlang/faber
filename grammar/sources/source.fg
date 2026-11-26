@@ -355,7 +355,35 @@ glyph = "∴"
 codepoint = "U+2234"
 unicode_name = "THEREFORE"
 role = "closure_joint"
-claiming_slots = ["clausura_joint"]
+claiming_slots = ["clausura_joint", "reducta_body"]
+
+[[glyphs]]
+glyph = "∑"
+codepoint = "U+2211"
+unicode_name = "N-ARY SUMMATION"
+role = "reduction_head"
+claiming_slots = ["reducta_head"]
+
+[[glyphs]]
+glyph = "∏"
+codepoint = "U+220F"
+unicode_name = "N-ARY PRODUCT"
+role = "reduction_head"
+claiming_slots = ["reducta_head"]
+
+[[glyphs]]
+glyph = "∀"
+codepoint = "U+2200"
+unicode_name = "FOR ALL"
+role = "reduction_head"
+claiming_slots = ["reducta_head"]
+
+[[glyphs]]
+glyph = "∃"
+codepoint = "U+2203"
+unicode_name = "THERE EXISTS"
+role = "reduction_head"
+claiming_slots = ["reducta_head"]
 
 [[glyphs]]
 glyph = "∷"
@@ -1756,7 +1784,8 @@ lege_expr      := 'lege' 'lineam'?
 # The body is claimed only by `(fixum | varia) IDENTIFIER ('et' IDENTIFIER)* '{'`,
 # so a following declaration remains a separate statement. `reducta` and its
 # operator words stay ordinary identifiers outside their grammar slots.
-reducta_expr := 'reducta' 'via' reducta_op ('ex' reducta_source | implied_range_tight) ('et' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_head := 'reducta' 'via' reducta_op | '∑' | '∏' | '∀' | '∃'
+reducta_expr := reducta_head ('ex' reducta_source | implied_range_tight) ('et' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 reducta_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
 reducta_source := vel_rhs | implied_range_tight
 # The reduction form follows `vel_range_tail`: unary bounds keep following operators
@@ -1764,10 +1793,10 @@ reducta_source := vel_rhs | implied_range_tight
 implied_range_tight := ('ante' | 'usque') unary_expr ('per' unary_expr)?
 reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key := unary_expr
-reducta_body := ('sit' | 'varia') IDENTIFIER ('et' IDENTIFIER)* ('si' expression)* block_stmt
+reducta_body := ('sit' | 'varia') IDENTIFIER ('et' IDENTIFIER)* ('si' expression)* (block_stmt | '∴' expression)
 # A carried reduction folds each term into an explicit accumulator initialized
 # before the walk. `siste` is a contextual statement only inside its block.
-carried_reducta_expr := 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'cum' expression 'ut' IDENTIFIER ('varia' itera_binding | 'sit'? itera_binding)? ('si' expression)* block_stmt
+carried_reducta_expr := 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'cum' expression 'ut' IDENTIFIER ('varia' itera_binding | 'sit'? itera_binding)? ('si' expression)* (block_stmt | '∴' expression)
 # Ordered prefix scan. `vel` is parsed at the ordinary outer expression level,
 # so a trailing coalesce wraps the complete source-shaped scan result and is
 # never captured as an accumulator seed. The total mode defaults to inclusive;

@@ -1520,11 +1520,26 @@ impl super::FaberCodegen<'_> {
                 mutable,
                 ..
             } => {
-                writer.write(surface.contextual_keyword("reducta"));
-                writer.write(" ");
-                writer.write(surface.keyword(TokenKind::Via));
-                writer.write(" ");
-                writer.write(surface.contextual_keyword(op.keyword_key()));
+                let glyph_head = if body.is_some() || filter.is_some() {
+                    match op {
+                        radix_hir::HirReductionOp::Sum => Some("∑"),
+                        radix_hir::HirReductionOp::Product => Some("∏"),
+                        radix_hir::HirReductionOp::All => Some("∀"),
+                        radix_hir::HirReductionOp::Any => Some("∃"),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some(glyph) = glyph_head {
+                    writer.write(glyph);
+                } else {
+                    writer.write(surface.contextual_keyword("reducta"));
+                    writer.write(" ");
+                    writer.write(surface.keyword(TokenKind::Via));
+                    writer.write(" ");
+                    writer.write(surface.contextual_keyword(op.keyword_key()));
+                }
                 writer.write(" ");
                 let implied_range = if self.implied_range_starts.contains(&source.id) {
                     match &source.kind {
@@ -1567,6 +1582,7 @@ impl super::FaberCodegen<'_> {
                     filter.as_deref(),
                     body.as_ref(),
                     *mutable,
+                    identity.is_none(),
                     names,
                     surface,
                     writer,
@@ -1627,6 +1643,7 @@ impl super::FaberCodegen<'_> {
                     None,
                     Some(body),
                     false,
+                    false,
                     names,
                     surface,
                     writer,
@@ -1657,6 +1674,7 @@ impl super::FaberCodegen<'_> {
                     None,
                     body.as_ref(),
                     *mutable,
+                    false,
                     names,
                     surface,
                     writer,
@@ -1896,12 +1914,14 @@ impl super::FaberCodegen<'_> {
     /// mutable/immutable binder plus the body and its end trivia; either missing
     /// emits nothing, without diagnosing a mismatched pair. Callers must not use
     /// this omission as validation of malformed HIR.
+    #[allow(clippy::too_many_arguments)]
     fn write_binder_body_clause(
         &self,
         binding: Option<(DefId, Symbol)>,
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         mutable: bool,
+        allow_compact_therefore: bool,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
@@ -1916,6 +1936,11 @@ impl super::FaberCodegen<'_> {
                 writer.write(surface.keyword(TokenKind::Si));
                 writer.write(" ");
                 self.write_expr(filter, names, surface, writer);
+            }
+            if allow_compact_therefore && let Some(compact_expr) = self.ergo_return_expr(body) {
+                writer.write(" ∴ ");
+                self.write_expr(compact_expr, names, surface, writer);
+                return;
             }
             writer.writeln(" {");
             writer.indented(|writer| {

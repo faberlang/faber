@@ -594,3 +594,51 @@ fn for_and_reduce_heads_accept_repeatable_filter_guards() {
     assert!(inner.filters.is_empty());
     assert!(inner.body.is_none());
 }
+
+#[test]
+fn parses_glyph_heads_and_compact_therefore_bodies() {
+    for (source, expected_op) in [
+        ("∑ ex xs sit x ∴ 2 * x", ReductaOp::Sum),
+        ("∏ ex xs sit x ∴ x + 1", ReductaOp::Product),
+        ("∀ ex xs sit x ∴ x ≻ 0", ReductaOp::All),
+        ("∃ ex xs sit x ∴ x ≡ 0", ReductaOp::Any),
+    ] {
+        let result = parse_ok_la(source);
+        let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+            panic!("expected Reducta for {source}");
+        };
+        assert_eq!(reduction.op, expected_op);
+        let body = reduction.body.as_ref().expect("compact body");
+        assert_eq!(body.statements.len(), 1);
+        assert!(matches!(body.statements[0].kind, StmtKind::Redde(_)));
+    }
+
+    let en = parse_ok_en("∑ from s and t let x and y ∴ x * y");
+    let ExprKind::Reducta(lockstep) = &expression_statement(&en).kind else {
+        panic!("expected lockstep Reducta");
+    };
+    assert_eq!(lockstep.op, ReductaOp::Sum);
+    assert_eq!(lockstep.lockstep.len(), 1);
+    assert_eq!(lockstep.lockstep_bindings.len(), 1);
+    let body = lockstep.body.as_ref().expect("compact body");
+    assert_eq!(body.statements.len(), 1);
+    assert!(matches!(body.statements[0].kind, StmtKind::Redde(_)));
+}
+
+#[test]
+fn parses_glyph_head_without_body_and_with_implied_range() {
+    let bare = parse_ok_en("∀ from flags");
+    let ExprKind::Reducta(reduction) = &expression_statement(&bare).kind else {
+        panic!("expected Reducta");
+    };
+    assert_eq!(reduction.op, ReductaOp::All);
+    assert!(reduction.body.is_none());
+
+    let ranged = parse_ok_en("∑ exclusive n let k ∴ k * k");
+    let ExprKind::Reducta(reduction) = &expression_statement(&ranged).kind else {
+        panic!("expected Reducta");
+    };
+    assert_eq!(reduction.op, ReductaOp::Sum);
+    assert!(matches!(reduction.source.kind, ExprKind::Intervallum(_)));
+    assert!(reduction.body.is_some());
+}

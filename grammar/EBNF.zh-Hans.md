@@ -530,129 +530,131 @@ praefixum_expr ::= '前缀' block_stmt
 scriptum_expr ::= '格式化' '(' STRING (',' expression)* ')'
 # [260] lege_expr
 lege_expr ::= '读取' '行'?
-# [261] reducta_expr
-reducta_expr ::= '归约' '经由' reducta_op ('取自' reducta_source | implied_range_tight) ('且' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [262] reducta_op
+# [261] reducta_head
+reducta_head ::= '归约' '经由' reducta_op | '∑' | '∏' | '∀' | '∃'
+# [262] reducta_expr
+reducta_expr ::= reducta_head ('取自' reducta_source | implied_range_tight) ('且' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
+# [263] reducta_op
 reducta_op ::= '求和' | '求积' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '计数' | '第一个'
-# [263] reducta_source
+# [264] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [264] implied_range_tight
+# [265] implied_range_tight
 implied_range_tight ::= ('迄' | '到') unary_expr ('步' unary_expr)?
-# [265] reducta_group
+# [266] reducta_group
 reducta_group ::= '按' (group_key | '[' expression (',' expression)* ']')
-# [266] group_key
+# [267] group_key
 group_key ::= unary_expr
-# [267] reducta_body
-reducta_body ::= ('设' | '变量') IDENTIFIER ('且' IDENTIFIER)* ('如果' expression)* block_stmt
-# [268] carried_reducta_expr
-carried_reducta_expr ::= '归约' (itera_clause (',' itera_clause)* | '借自' expression) apud_clause? '携带' expression '作为' IDENTIFIER ('变量' itera_binding | '设'? itera_binding)? ('如果' expression)* block_stmt
-# [269] scan_expr
+# [268] reducta_body
+reducta_body ::= ('设' | '变量') IDENTIFIER ('且' IDENTIFIER)* ('如果' expression)* (block_stmt | '∴' expression)
+# [269] carried_reducta_expr
+carried_reducta_expr ::= '归约' (itera_clause (',' itera_clause)* | '借自' expression) apud_clause? '携带' expression '作为' IDENTIFIER ('变量' itera_binding | '设'? itera_binding)? ('如果' expression)* (block_stmt | '∴' expression)
+# [270] scan_expr
 scan_expr ::= 'scan' '经由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '设' IDENTIFIER block_stmt
-# [270] scan_op
+# [271] scan_op
 scan_op ::= '求和' | '求积' | '最大' | '最小' | '全部' | '任一' | '计数'
-# [271] scan_group
+# [272] scan_group
 scan_group ::= '按' expression
-# [272] scan_order_clause
+# [273] scan_order_clause
 scan_order_clause ::= 'order' ('升序' | '降序')
-# [273] sort_expr
+# [274] sort_expr
 sort_expr ::= '排序' '经由' sort_direction ('取自' | '借自') expression sort_body?
-# [274] sort_direction
+# [275] sort_direction
 sort_direction ::= '升序' | '降序'
-# [275] sort_body
+# [276] sort_body
 sort_body ::= ('设' | '变量') IDENTIFIER block_stmt
-# [276] filum_clause
+# [277] filum_clause
 filum_clause ::= '线程' IDENTIFIER
-# [277] capta_expr
+# [278] capta_expr
 capta_expr ::= '陷阱' block_stmt
-# [278] object_pattern
+# [279] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [279] pattern_property
+# [280] pattern_property
 pattern_property ::= '其余'? IDENTIFIER ('作为' IDENTIFIER)?
-# [280] array_pattern
+# [281] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [281] array_pattern_element
+# [282] array_pattern_element
 array_pattern_element ::= '?' | '其余'? name_slot
-# [282] nota_stmt
+# [283] nota_stmt
 nota_stmt ::= ('显示' | '查看' | '警告' | '写入') expression (',' expression)*
-# [283] entry_header
+# [284] entry_header
 entry_header ::= ('参数' IDENTIFIER)? '异步'? ('退出' expression)?
-# [284] incipit_stmt
+# [285] incipit_stmt
 incipit_stmt ::= '入口' entry_header block_stmt
-# [285] incipiet_stmt
+# [286] incipiet_stmt
 incipiet_stmt ::= '异步入口' entry_header block_stmt
-# [286] probandum_decl
+# [287] probandum_decl
 probandum_decl ::= '验题' STRING proba_modifier* '{' probandum_body '}'
-# [287] probandum_body
+# [288] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [288] proba_stmt
+# [289] proba_stmt
 proba_stmt ::= '测试' STRING proba_modifier* block_stmt
-# [289] proba_modifier
+# [290] proba_modifier
 proba_modifier ::= '预期失败' | '跳过' STRING | '预期' STRING | '仅' | '标签' STRING | '时限' NATURAL | '计量' | '重复' NATURAL | '易碎' NATURAL | '仅于' STRING
-# [290] praepara_block
+# [291] praepara_block
 praepara_block ::= ('备置' | '异步备置' | '收尾' | '异步收尾') '全部'? '异步'? block_stmt
-# [291] fac_stmt
+# [292] fac_stmt
 fac_stmt ::= '执行' fac_modifier? block_stmt cape_clause? ('当' expression)?
-# [292] fac_modifier
+# [293] fac_modifier
 fac_modifier ::= '全部' | 'gregatim' | '设备' | '合格'
-# [293] IDENTIFIER
+# [294] IDENTIFIER
 IDENTIFIER ::=
-# [294] MATH_WORD
+# [295] MATH_WORD
 MATH_WORD ::=
-# [295] NUMBER
+# [296] NUMBER
 NUMBER ::=
-# [296] NATURAL
+# [297] NATURAL
 NATURAL ::=
-# [297] STRING
+# [298] STRING
 STRING ::=
-# [298] ASCII_STRING
+# [299] ASCII_STRING
 ASCII_STRING ::=
-# [299] BACKTICK_STRING
+# [300] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [300] OCTETI_STRING
+# [301] OCTETI_STRING
 OCTETI_STRING ::=
-# [301] REGEX_TYPE_WORD
+# [302] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [302] REGEX_BODY
+# [303] REGEX_BODY
 REGEX_BODY ::=
-# [303] NEWLINE
+# [304] NEWLINE
 NEWLINE ::=
-# [304] WIDTH_MARKER
+# [305] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [305] WORDS_SUGAR
+# [306] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [306] PAGES_SUGAR
+# [307] PAGES_SUGAR
 PAGES_SUGAR ::=
-# [307] LISTA_WIDTH_SUGAR
+# [308] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [308] TENSOR_WIDTH_SUGAR
+# [309] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [309] SPARSA_WIDTH_SUGAR
+# [310] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [310] VECTOR_WIDTH_SUGAR
+# [311] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [311] MATRIX_WIDTH_SUGAR
+# [312] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [312] FRONTMATTER_DELIMITER
+# [313] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [313] TOML_LINES
+# [314] TOML_LINES
 TOML_LINES ::=
-# [314] TOML_MARKER
+# [315] TOML_MARKER
 TOML_MARKER ::=
-# [315] FABER_MARKER
+# [316] FABER_MARKER
 FABER_MARKER ::=
-# [316] FABER_TEST_MARKER
+# [317] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [317] STREAM_MARKER
+# [318] STREAM_MARKER
 STREAM_MARKER ::=
-# [318] STREAM_LINES
+# [319] STREAM_LINES
 STREAM_LINES ::=
-# [319] ANNOTATION_NAME
+# [320] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [320] ANNOTATION_FIELD_NAME
+# [321] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [321] NON_NEWLINE_TOKEN
+# [322] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [322] NO_NEWLINE
+# [323] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -950,6 +952,7 @@ NO_NEWLINE ::=
 | [`praefixum_expr`](#praefixum-expr) | `#praefixum-expr` | live |
 | [`scriptum_expr`](#scriptum-expr) | `#scriptum-expr` | live |
 | [`lege_expr`](#lege-expr) | `#lege-expr` | live |
+| [`reducta_head`](#reducta-head) | `#reducta-head` | live |
 | [`reducta_expr`](#reducta-expr) | `#reducta-expr` | live |
 | [`reducta_op`](#reducta-op) | `#reducta-op` | live |
 | [`reducta_source`](#reducta-source) | `#reducta-source` | live |

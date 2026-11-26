@@ -1135,8 +1135,8 @@ fn reduction_sum_reemits_source_shape() {
         "functio total(tensor<f32, [8]> a) → f32 {\n    redde reducta via summa ex a apud [i] sit s { redde s }\n}\n",
     );
     assert!(
-        code.contains("reducta via summa ex a apud [i] sit s"),
-        "sum reduction must re-emit its source shape:\n{code}"
+        code.contains("∑ ex a apud [i] sit s ∴ s"),
+        "sum reduction with body must re-emit with glyph head and compact body:\n{code}"
     );
 }
 

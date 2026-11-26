@@ -2311,7 +2311,7 @@ impl Parser {
         let filters = self.parse_loop_filters()?;
         let previous_depth = self.carried_body_depth;
         self.carried_body_depth = previous_depth.saturating_add(1);
-        let body_result = self.parse_block();
+        let body_result = self.parse_reducta_body();
         self.carried_body_depth = previous_depth;
         let body = body_result?;
         if self.is_keyword_key("vel") {
@@ -2363,6 +2363,12 @@ impl Parser {
             _ => return Err(self.reducta_operator_error("reducta_unknown_operator")),
         };
         self.advance();
+        self.parse_reducta_after_op(start, op)
+    }
+
+    /// Parse the reduction clauses after the operator (`reducta via Op` or a
+    /// glyph head `Σ` / `Π` / `∀` / `∃`).
+    fn parse_reducta_after_op(&mut self, start: Span, op: ReductaOp) -> Result<Expr, ParseError> {
         // Captured before the source parses (see `parse_sort_expr`): a loop
         // head's `fixum name {` binder is not this expression's body.
         let body_barred = self.sort_body_barred_at == Some(self.expression_contexts);
@@ -2440,7 +2446,7 @@ impl Parser {
             }
             let binding = Some(binders.remove(0));
             let filters = self.parse_loop_filters()?;
-            let body = Some(self.parse_block()?);
+            let body = Some(self.parse_reducta_body()?);
             (mutability, binding, binders, filters, body)
         } else {
             (AstMutability::Immutable, None, Vec::new(), Vec::new(), None)
@@ -2749,8 +2755,35 @@ impl Parser {
             && self.peek_at(2).kind == TokenKind::LBrace
     }
 
+    /// Parse a reduction body: either a braced block or compact `∴ expr` (`{ return expr }`).
+    fn parse_reducta_body(&mut self) -> Result<BlockStmt, ParseError> {
+        if self.eat(&TokenKind::Therefore) {
+            let start = self.previous_span();
+            let expr = self.parse_expression()?;
+            let span = start.merge(expr.span);
+            let return_stmt = Stmt {
+                id: self.next_id(),
+                kind: StmtKind::Redde(ReddeStmt {
+                    value: Some(Box::new(expr)),
+                }),
+                span,
+                annotations: Vec::new(),
+                leading_trivia: Vec::new(),
+                trailing_comment: None,
+            };
+            Ok(BlockStmt {
+                statements: vec![return_stmt],
+                end_trivia: Vec::new(),
+                opener_comment: None,
+                span,
+            })
+        } else {
+            self.parse_block()
+        }
+    }
+
     /// Whether a binder-mutability word, one or more `IDENTIFIER` binders joined
-    /// by `et`, and `{` start at the cursor.
+    /// by `et`, and `{` or `∴` start at the cursor.
     ///
     /// A lockstep reduction body binds one name per source; the caller keeps
     /// the loop-body bar and checks the binder/source arity by name.
@@ -2760,8 +2793,10 @@ impl Parser {
         }
         let mut offset = 2;
         loop {
-            if self.peek_at(offset).kind == TokenKind::LBrace
-                || self.keyword_ident_at(offset) == Some(TokenKind::Si)
+            if matches!(
+                self.peek_at(offset).kind,
+                TokenKind::LBrace | TokenKind::Therefore
+            ) || self.keyword_ident_at(offset) == Some(TokenKind::Si)
             {
                 return true;
             }
@@ -2881,6 +2916,17 @@ impl Parser {
         }
         if self.is_keyword_key("reducta") && self.keyword_ident_at(1) == Some(TokenKind::Via) {
             return self.parse_reducta_expr();
+        }
+        if let Some(op) = match self.peek().kind {
+            TokenKind::Sigma => Some(ReductaOp::Sum),
+            TokenKind::Pi => Some(ReductaOp::Product),
+            TokenKind::ForAll => Some(ReductaOp::All),
+            TokenKind::Exists => Some(ReductaOp::Any),
+            _ => None,
+        } {
+            let start = self.current_span();
+            self.advance();
+            return self.parse_reducta_after_op(start, op);
         }
         if self.is_keyword_key("reducta")
             && matches!(

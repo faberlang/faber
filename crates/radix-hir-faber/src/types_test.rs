@@ -417,8 +417,12 @@ fn closure_params_preserve_sponte_and_defaults() {
         posture: radix_syntax::CallablePosture::SyncFinite,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
         is_kernel: false,
         nucleum_fragment: false,
+        field_walk_instance: false,
+        field_walk_template: false,
         test: None,
     };
 

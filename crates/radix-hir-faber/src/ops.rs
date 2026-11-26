@@ -75,11 +75,22 @@ impl super::FaberCodegen<'_> {
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => 2,
-            // A reduction's source is one operand or a written range, and a body
-            // or its clauses end it (ruling 2026-11-16), so an operator after it
-            // applies to its result: it is a bare operand. Only a postfix owner
-            // still groups it.
-            HirExpressionKind::Reduction { .. } => 13,
+            // A reduction's source is one operand or a written range, and a braced
+            // body or its clauses end it (ruling 2026-11-16), so an operator after it
+            // applies to its result: it is a bare operand. A compact `∴ expr` body
+            // ends in an open expression tail, so it shares the open-tail level 2.
+            HirExpressionKind::Reduction { body, identity, .. } => {
+                if identity.is_none()
+                    && body
+                        .as_ref()
+                        .and_then(|block| self.ergo_return_expr(block))
+                        .is_some()
+                {
+                    2
+                } else {
+                    13
+                }
+            }
             HirExpressionKind::Binary(op, _, _) => self.binop_precedence(*op),
             // TypeCheck (`expr est <type>`) behaves like Is (precedence 4):
             // both are relational-style checks spelled with `est`.

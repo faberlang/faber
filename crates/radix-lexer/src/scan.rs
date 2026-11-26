@@ -431,6 +431,12 @@ impl<'a> Lexer<'a> {
             // Postfix gradient selection (tensor-glyphs family).
             '∇' => TokenKind::Nabla,
 
+            // Reduction glyph heads (Mathematical Operators block).
+            '∑' => TokenKind::Sigma,
+            '∏' => TokenKind::Pi,
+            '∀' => TokenKind::ForAll,
+            '∃' => TokenKind::Exists,
+
             '∴' => TokenKind::Therefore,
             '∪' => TokenKind::Cup,
             '∩' => TokenKind::Cap,

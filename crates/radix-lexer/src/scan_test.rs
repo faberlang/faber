@@ -2529,6 +2529,26 @@ fn heavy_ballot_lookalike_suggests_ballot_x() {
 }
 
 #[test]
+fn lexes_reduction_glyph_heads() {
+    let result = lex("∑ ∏ ∀ ∃ ∴");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.tokens[0].kind, TokenKind::Sigma);
+    assert_eq!(result.tokens[1].kind, TokenKind::Pi);
+    assert_eq!(result.tokens[2].kind, TokenKind::ForAll);
+    assert_eq!(result.tokens[3].kind, TokenKind::Exists);
+    assert_eq!(result.tokens[4].kind, TokenKind::Therefore);
+    assert!(result.reader_keyword_latin_keys.is_empty());
+}
+
+#[test]
+fn greek_sigma_and_pi_lex_as_identifiers() {
+    let result = lex("Σ Π");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert!(matches!(result.tokens[0].kind, TokenKind::Ident(_)));
+    assert!(matches!(result.tokens[1].kind, TokenKind::Ident(_)));
+}
+
+#[test]
 fn lexes_pilcrow_format_operator() {
     // D2.1: `value ¶ "spec"` uses U+00B6 PILCROW SIGN; one spelling in every
     // locale, no word twin.

@@ -631,6 +631,16 @@ pub enum TokenKind {
     /// Postfix gradient-selection glyph `∇`.
     Nabla, // ∇ U+2207 postfix gradient operator: `call(...) ∇ [places]`
 
+    // === Reduction glyph heads ===
+    /// Sum reduction glyph head `∑` (`U+2211`, `reducta via summa`).
+    Sigma, // ∑ U+2211
+    /// Product reduction glyph head `∏` (`U+220F`, `reducta via factum`).
+    Pi, // ∏ U+220F
+    /// Universal quantifier / all reduction glyph head `∀` (`U+2200`, `reducta via omnia`).
+    ForAll, // ∀ U+2200
+    /// Existential quantifier / any reduction glyph head `∃` (`U+2203`, `reducta via quilibet`).
+    Exists, // ∃ U+2203
+
     // === Comparison ===
     /// ASCII equals `=`; grammar selects declaration or operator use.
     Eq, // =

@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+term = "reducta-glyph-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_head", "reducta_expr", "reducta_body"]
+canonical = true
+
++++ faber
+fn double_sum(tf32[4] a) → f32 {
+    return ∑ from a at [i] let x ∴ 2.0 * x
+}
+
+fn shifted_product(tf32[4] a) → f32 {
+    return ∏ from a at [i] let x ∴ x + 1.0
+}
+
+fn all_pos(tf32[4] a) → bool {
+    return ∀ from a at [i] let x ∴ x ≻ 0.0
+}
+
+fn any_huge(tf32[4] a) → bool {
+    return ∃ from a at [i] let x ∴ x ≻ 2.5
+}
+
+fn range_squares(int n) → int {
+    return ∑ exclusive n let k ∴ k * k
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    let tf32[4] a ← flat ↦ tensor<f32, [4]>
+    print double_sum(a)
+    print shifted_product(a)
+    print all_pos(a)
+    print any_huge(a)
+    print range_squares(4)
+}
+
++++ text stdout
+20.0
+120.0
+true
+true
+14
