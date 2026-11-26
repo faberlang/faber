@@ -2695,3 +2695,105 @@ main {}
         "witness-ranged apud binder `i: trapping<i32, 0 ‥ N>` must propagate symbolic bounds `0 .. N - 1` into KernelExtentCondition: {row:?}"
     );
 }
+
+#[test]
+fn inner_counted_loop_preserves_invariant_mut_local_ranges_and_widens_mutated() {
+    let invariant = analyze_en(
+        r"
+@ kernel
+@ public
+fn invariant_across_inner_loop<size N>(
+    tensor<i32, [N]> idx,
+    tensor<f32, [10, 2]> ph,
+    mut tensor<f32, [N]> out
+) → void {
+    for from idx at [i] thread lane let raw {
+        mut i32 k ← raw
+        if k ≺ 0 {
+            k ← 0
+        }
+        if k ≥ 10 {
+            k ← 9
+        }
+        mut f32 acc ← 0.0
+        for exclusive 8 let g {
+            acc ← acc + 0.5 * (g ↦ f32)
+        }
+        out[[i]] ← acc + ph[[k, 0]]
+    }
+}
+main {}
+",
+    );
+    assert!(invariant.is_ok(), "{:?}", invariant.diagnostics);
+    assert!(
+        !has_diagnostic_identity(&invariant, "SEM008", "nucleum_wide_intermediate"),
+        "non-mutated clamped local must keep its 0..9 range across the inner loop: {:?}",
+        invariant.diagnostics
+    );
+
+    let outer_while_with_inner_for = analyze_en(
+        r"
+@ kernel
+@ public
+fn outer_while_inner_for<size N>(
+    tensor<i32, [N]> src,
+    tensor<f32, [10, 2]> ph,
+    mut tensor<f32, [N]> out
+) → void {
+    for from src at [i] thread lane let s {
+        mut i32 p ← 0
+        mut f32 acc ← 0.0
+        while p ≺ 10 {
+            if p ≺ 0 {
+                p ← 0
+            }
+            let f32 rate ← ph[[p, 0]]
+            mut f32 vi ← 1.0
+            for exclusive 8 let g {
+                vi ← 0.5 * (vi + rate)
+            }
+            acc ← acc + vi
+            p ← p + 1
+            if p ≺ 10 {
+                acc ← acc + ph[[p, 1]]
+            }
+        }
+        out[[i]] ← acc
+    }
+}
+main {}
+",
+    );
+    assert!(
+        outer_while_with_inner_for.is_ok(),
+        "{:?}",
+        outer_while_with_inner_for.diagnostics
+    );
+
+    let mutated = analyze_en(
+        r"
+@ kernel
+@ public
+fn mutated_inside_inner_loop<size N>(
+    tensor<i32, [N]> idx,
+    tensor<f32, [10, 2]> ph,
+    mut tensor<f32, [N]> out
+) → void {
+    for from idx at [i] thread lane let raw {
+        mut i32 k ← 0
+        for exclusive 8 let g {
+            k ← k + g
+        }
+        out[[i]] ← ph[[k, 0]]
+    }
+}
+main {}
+",
+    );
+    assert!(
+        has_diagnostic_identity(&mutated, "SEM008", "nucleum_wide_intermediate"),
+        "variable mutated inside the inner loop must still be widened: {:?}",
+        mutated.diagnostics
+    );
+}

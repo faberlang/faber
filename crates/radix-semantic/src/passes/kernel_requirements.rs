@@ -38,11 +38,11 @@ use crate::{
     SymbolKind, TensorEdgePolicyTable, Type, TypeId, TypeTable, WarningKind,
 };
 use handroll::{FxHashMap, FxHashSet};
-use radix_hir::visit::{HirVisitor, walk_expr};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
 use radix_hir::{
-    DefId, HirAnnotation, HirArrayElement, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
-    HirFunction, HirId, HirIncDecOp, HirItemKind, HirLocal, HirModule, HirReductionLockstep,
-    HirStatement, HirStatementKind, HirUnOp, KernelTier,
+    DefId, HirAnnotation, HirArgMarker, HirArrayElement, HirBinOp, HirBlock, HirExpression,
+    HirExpressionKind, HirFunction, HirId, HirIncDecOp, HirItemKind, HirLocal, HirModule,
+    HirReductionLockstep, HirStatement, HirStatementKind, HirUnOp, KernelTier,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_target::Target;
@@ -2792,27 +2792,28 @@ impl BodyFacts<'_> {
                 })
             }
             HirExpressionKind::Dum(cond, body) => {
-                // Each iteration starts from any value the checked local cell
-                // can hold, not merely the value observed on its first pass.
-                // The body is still scanned once, then loop joins discard
-                // changed facts as before.
+                // Only locals mutated by the loop condition or body can change
+                // across iterations; loop-invariant bindings keep their
+                // incoming range facts through and after the loop.
+                let mutated = mutated_bindings_in_loop(Some(cond), body);
                 let before = self.ranges.clone();
-                self.widen_checked_local_ranges();
+                self.widen_mutated_loop_ranges(&mutated);
                 self.evaluate(cond);
                 self.refine_condition(cond, true);
                 self.visit_block_stateful(body);
                 let after = self.ranges.clone();
-                self.ranges = merge_loop_ranges(before, &after);
+                self.ranges = merge_loop_ranges(before, &after, &mutated);
                 expr.ty.map_or_else(AbstractRange::unknown, |ty| {
                     AbstractRange::from_type(ty, self.types)
                 })
             }
             HirExpressionKind::Loop(body) => {
+                let mutated = mutated_bindings_in_loop(None, body);
                 let before = self.ranges.clone();
-                self.widen_checked_local_ranges();
+                self.widen_mutated_loop_ranges(&mutated);
                 self.visit_block_stateful(body);
                 let after = self.ranges.clone();
-                self.ranges = merge_loop_ranges(before, &after);
+                self.ranges = merge_loop_ranges(before, &after, &mutated);
                 expr.ty.map_or_else(AbstractRange::unknown, |ty| {
                     AbstractRange::from_type(ty, self.types)
                 })
@@ -2858,8 +2859,9 @@ impl BodyFacts<'_> {
                 for range in ranges {
                     self.evaluate(range);
                 }
+                let mutated = mutated_bindings_in_loop(None, body);
                 let before = self.ranges.clone();
-                self.widen_checked_local_ranges();
+                self.widen_mutated_loop_ranges(&mutated);
                 for (index, (def_id, _)) in bindings.iter().enumerate() {
                     let range = ranges
                         .get(index)
@@ -2870,7 +2872,7 @@ impl BodyFacts<'_> {
                 }
                 self.visit_block_stateful(body);
                 let after = self.ranges.clone();
-                self.ranges = merge_loop_ranges(before, &after);
+                self.ranges = merge_loop_ranges(before, &after, &mutated);
                 expr.ty.map_or_else(AbstractRange::unknown, |ty| {
                     AbstractRange::from_type(ty, self.types)
                 })
@@ -3338,8 +3340,9 @@ impl BodyFacts<'_> {
         group: Option<&HirExpression>,
         lane_domain: bool,
     ) {
+        let mutated = mutated_bindings_in_loop(None, body);
         let before = self.ranges.clone();
-        self.widen_checked_local_ranges();
+        self.widen_mutated_loop_ranges(&mutated);
         // A single counted range lowers as Itera, not IteraRange. Its
         // binder has the interval's bounds, not a tensor element's range.
         if matches!(iter.kind, HirExpressionKind::Intervallum { .. }) {
@@ -3349,7 +3352,7 @@ impl BodyFacts<'_> {
             self.range_only_bindings.insert(binding);
             self.visit_block_stateful(body);
             let after = self.ranges.clone();
-            self.ranges = merge_loop_ranges(before, &after);
+            self.ranges = merge_loop_ranges(before, &after, &mutated);
             return;
         }
         self.bind_tensor_coordinates(iter, coordinates, body.span);
@@ -3373,7 +3376,7 @@ impl BodyFacts<'_> {
         self.visit_block_stateful(body);
         self.lane_positive_extents = previous_positive_extents;
         let after = self.ranges.clone();
-        self.ranges = merge_loop_ranges(before, &after);
+        self.ranges = merge_loop_ranges(before, &after, &mutated);
     }
 
     /// Lockstep loop over several sources: coordinates come from the first
@@ -3386,8 +3389,9 @@ impl BodyFacts<'_> {
         bindings: &[(DefId, Symbol)],
         body: &HirBlock,
     ) {
+        let mutated = mutated_bindings_in_loop(None, body);
         let before = self.ranges.clone();
-        self.widen_checked_local_ranges();
+        self.widen_mutated_loop_ranges(&mutated);
         let dims = first
             .ty
             .map_or_else(Vec::new, |ty| shape_dimensions(ty, self.types));
@@ -3417,7 +3421,7 @@ impl BodyFacts<'_> {
         }
         self.visit_block_stateful(body);
         let after = self.ranges.clone();
-        self.ranges = merge_loop_ranges(before, &after);
+        self.ranges = merge_loop_ranges(before, &after, &mutated);
     }
 
     /// Refine conjunctions known true, disjunctions known false, and negated
@@ -4086,16 +4090,19 @@ impl BodyFacts<'_> {
         }
     }
 
-    /// Widen checked mutable locals before analyzing a loop body. A loop can
-    /// revisit the body with any value in a local's cell even though this
-    /// structural walk scans only one iteration; condition refinement then
-    /// narrows that declared interval without assuming the first iteration's
-    /// value repeats.
-    fn widen_checked_local_ranges(&mut self) {
-        for (def_id, ty) in &self.local_slot_types {
-            if self.local_stores_bounded.get(def_id) == Some(&true) {
+    /// Widen mutable bindings actually mutated by a loop before analyzing its
+    /// body. Loop-invariant locals retain their incoming narrowed ranges across
+    /// the loop; mutated locals with bounded stores widen to their cell type,
+    /// and any other mutated binding drops its pre-loop narrowing.
+    fn widen_mutated_loop_ranges(&mut self, mutated: &FxHashSet<DefId>) {
+        for def_id in mutated {
+            if let Some(ty) = self.local_slot_types.get(def_id)
+                && self.local_stores_bounded.get(def_id) == Some(&true)
+            {
                 self.ranges
                     .insert(*def_id, AbstractRange::from_type(*ty, self.types));
+            } else if self.ranges.contains_key(def_id) {
+                self.ranges.insert(*def_id, AbstractRange::unknown());
             }
         }
     }
@@ -5115,18 +5122,77 @@ fn merge_abstract_ranges(ranges: &[AbstractRange]) -> AbstractRange {
     AbstractRange(Some(merged))
 }
 
-/// A loop may execute any number of times. Keep an incoming fact only when
-/// the body leaves it unchanged; one-iteration propagation is not a proof for
-/// a backedge.
+/// Collect every local/parameter binding directly mutated inside a loop
+/// condition or body (assignments, conversion-assignments, `↑`/`↓`, and
+/// `mut` call arguments).
+fn mutated_bindings_in_loop(cond: Option<&HirExpression>, body: &HirBlock) -> FxHashSet<DefId> {
+    struct MutatedCollector {
+        defs: FxHashSet<DefId>,
+    }
+
+    impl MutatedCollector {
+        fn record_target(&mut self, target: &HirExpression) {
+            let mut expr = target;
+            while let HirExpressionKind::NonNull(inner, _) = &expr.kind {
+                expr = inner;
+            }
+            if let HirExpressionKind::Path(def_id) = expr.kind {
+                self.defs.insert(def_id);
+            }
+        }
+    }
+
+    impl HirVisitor for MutatedCollector {
+        fn visit_stmt(&mut self, stmt: &HirStatement) {
+            if let HirStatementKind::IncDec(inc_dec) = &stmt.kind {
+                self.record_target(&inc_dec.target);
+            }
+            walk_stmt(self, stmt);
+        }
+
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Assign(target, _)
+                | HirExpressionKind::ConversioAssign { target, .. } => {
+                    self.record_target(target);
+                }
+                HirExpressionKind::Call(_, _, args, _)
+                | HirExpressionKind::MethodCall(_, _, _, args, _) => {
+                    for arg in args {
+                        if arg.marker == Some(HirArgMarker::Mut) {
+                            self.record_target(&arg.expr);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut collector = MutatedCollector {
+        defs: FxHashSet::default(),
+    };
+    if let Some(cond) = cond {
+        collector.visit_expr(cond);
+    }
+    collector.visit_block(body);
+    collector.defs
+}
+
+/// A loop may execute any number of times. Preserve incoming facts for any
+/// binding not mutated by the loop, and keep mutated bindings only when the
+/// body leaves them unchanged; one-iteration propagation is not a proof for a
+/// backedge.
 fn merge_loop_ranges(
     before: FxHashMap<DefId, AbstractRange>,
     after: &FxHashMap<DefId, AbstractRange>,
+    mutated: &FxHashSet<DefId>,
 ) -> FxHashMap<DefId, AbstractRange> {
     before
         .into_iter()
         .map(|(def_id, original)| {
-            let next = after.get(&def_id);
-            let merged = if next == Some(&original) {
+            let merged = if !mutated.contains(&def_id) || after.get(&def_id) == Some(&original) {
                 original
             } else {
                 AbstractRange::unknown()
