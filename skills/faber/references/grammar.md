@@ -207,6 +207,8 @@ Parameter and field markers:
   constant must fit each instance (`let B m ← 0x1ff` refuses `b8`), and `B ↦ u32`,
   `list<b8> ↦ list<B>` (with or without `via le|be`) and `list<B> ↦ string` are judged per
   instance.
+- word type parameters take `word` (la `verbum`, witnesses `w1`..`w32` / `words<size N>`):
+  `fn xor_fold<word W>(list<W> xs) → W`; other witnesses are `SEM011 word_param_type_arg_not_word`.
 - `at [j]` coordinates and `size N` value reads are widthless dimensions (`0 ‥ E`): beside a
   `signed I` / `unsigned U` value they adopt its type (`let I jj ← j % (2 * h)`), and an
   expression of only dimensions and constants stores into `I` / `U` through the checked store

@@ -956,6 +956,14 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "use a raw-bits width (b8, b16, b32 or b64) as the default for a bits generic parameter"
                 .to_owned(),
         ),
+        "word_param_type_arg_not_word" => Some(
+            "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+                .to_owned(),
+        ),
+        "word_param_default_not_word" => Some(
+            "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
+                .to_owned(),
+        ),
         "unsigned_param_default_not_unsigned" => Some(
             "use a fixed unsigned integer width (u8, u16, u32 or u64) as the default for an unsigned generic parameter"
                 .to_owned(),

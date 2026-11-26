@@ -1307,6 +1307,10 @@ impl super::FaberCodegen<'_> {
                             writer.write(surface.keyword(TokenKind::Bits));
                             writer.write(" ");
                         }
+                        HirTypeParamConstraint::Word => {
+                            writer.write(surface.keyword(TokenKind::Verbum));
+                            writer.write(" ");
+                        }
                         HirTypeParamConstraint::Any
                         | HirTypeParamConstraint::OneOf(_)
                         | HirTypeParamConstraint::Implet(_) => {}

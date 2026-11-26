@@ -1216,6 +1216,7 @@ impl FunctionBuilder<'_> {
                     Type::Primitive(Primitive::Numerus)
                 }
                 radix_syntax::NumericParamKind::Bits => Type::Bits(radix_types::BitsWidth::B64),
+                radix_syntax::NumericParamKind::Word => Type::Words { count: radix_types::IndexId(0) },
             };
             return radix_intrinsics::lookup_method_for_type(&proxy, method_name, arg_count);
         }

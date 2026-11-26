@@ -937,6 +937,8 @@ pub enum InterfaceTypeParamConstraint {
     Unsigned,
     /// A raw-bits type argument.
     Bits,
+    /// A word-aligned type argument (`w1`..`w32`).
+    Word,
 }
 
 /// Parameter type and passing mode for a callable snapshot.
@@ -2291,6 +2293,7 @@ fn import_type_param_constraint(
         InterfaceTypeParamConstraint::Signed => Ok(TypeParamConstraint::Signed),
         InterfaceTypeParamConstraint::Unsigned => Ok(TypeParamConstraint::Unsigned),
         InterfaceTypeParamConstraint::Bits => Ok(TypeParamConstraint::Bits),
+        InterfaceTypeParamConstraint::Word => Ok(TypeParamConstraint::Word),
     }
 }
 
@@ -2315,6 +2318,7 @@ fn snapshot_type_param_constraint(
         TypeParamConstraint::Signed => Ok(InterfaceTypeParamConstraint::Signed),
         TypeParamConstraint::Unsigned => Ok(InterfaceTypeParamConstraint::Unsigned),
         TypeParamConstraint::Bits => Ok(InterfaceTypeParamConstraint::Bits),
+        TypeParamConstraint::Word => Ok(InterfaceTypeParamConstraint::Word),
         // Without a portable contract-bound shape, rejection is safer than an unbounded export.
         TypeParamConstraint::Implet(_) => Err(FileInterfaceError::NominalTypeUnsupported {
             kind: InterfaceNominalKind::Interface,

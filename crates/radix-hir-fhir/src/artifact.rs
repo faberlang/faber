@@ -901,7 +901,7 @@ pub struct FunctionProvenanceTableWire {
 /// presentation witnesses, and family predicate HIR patterns (`Record`/`Tensor`, optional binding
 /// and resolved member), float, fixed-width signed/unsigned integer and raw-bits generic
 /// constraints, and lockstep reduction sources and binders and synthetic walk-coordinate bindings.
-pub const SCHEMA_VERSION: u32 = 86;
+pub const SCHEMA_VERSION: u32 = 87;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

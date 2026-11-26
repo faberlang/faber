@@ -1,0 +1,17 @@
++++ toml
+term = "words"
+kind = "reject"
+grammar = ["fab_file", "generic_params", "generic_param", "word_param"]
+category = "word-param"
+canonical = false
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:word_param_default_not_word"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn id<word W = b32>(W x) → W {
+    return x
+}

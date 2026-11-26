@@ -77,7 +77,7 @@ type_param_list ::= generic_param (',' generic_param)*
 # [033] size_param_list
 size_param_list ::= size_param (',' size_param)*
 # [034] generic_param
-generic_param ::= float_param | signed_param | unsigned_param | bits_param | IDENTIFIER generic_bound? generic_type_default?
+generic_param ::= float_param | signed_param | unsigned_param | bits_param | word_param | IDENTIFIER generic_bound? generic_type_default?
 # [035] float_param
 float_param ::= 'भिन्न' IDENTIFIER generic_type_default?
 # [036] signed_param
@@ -86,567 +86,569 @@ signed_param ::= 'चिह्नित' IDENTIFIER generic_type_default?
 unsigned_param ::= 'अचिह्नित' IDENTIFIER generic_type_default?
 # [038] bits_param
 bits_param ::= 'बिट' IDENTIFIER generic_type_default?
-# [039] size_param
+# [039] word_param
+word_param ::= 'शब्द' IDENTIFIER generic_type_default?
+# [040] size_param
 size_param ::= 'आकार' IDENTIFIER generic_size_default?
-# [040] generic_bound
+# [041] generic_bound
 generic_bound ::= 'लागूकरता' contract_ref ('∩' contract_ref)*
-# [041] contract_ref
+# [042] contract_ref
 contract_ref ::= IDENTIFIER ('<' type_annotation (',' type_annotation)* '>')?
-# [042] generic_type_default
+# [043] generic_type_default
 generic_type_default ::= '=' type_annotation
-# [043] generic_size_default
+# [044] generic_size_default
 generic_size_default ::= '=' NATURAL
-# [044] call_type_args
+# [045] call_type_args
 call_type_args ::= '<' call_type_arg (',' call_type_arg)* '>'
-# [045] call_type_arg
+# [046] call_type_arg
 call_type_arg ::= type_annotation | call_size_arg
-# [046] call_size_arg
+# [047] call_size_arg
 call_size_arg ::= NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
-# [047] dimension_tail
+# [048] dimension_tail
 dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
-# [048] parameter
+# [049] parameter
 parameter ::= 'बाकी'? 'अक्ष'? type_annotation name_slot 'स्वेच्छा'? ('रूपमें' IDENTIFIER)? ('डिफ़ॉल्ट' expression)?
-# [049] func_modifier
+# [050] func_modifier
 func_modifier ::= 'तर्क' IDENTIFIER | 'त्रुटि' IDENTIFIER | 'निर्गम' (IDENTIFIER | NATURAL) | 'अपरिवर्तित' | 'फेंकता' | 'चयन' IDENTIFIER
-# [050] callable_posture
+# [051] callable_posture
 callable_posture ::= ('async' 'जनक'?) | 'जनक' | 'async_जनक'
-# [051] return_clause
+# [052] return_clause
 return_clause ::= '→' type_annotation
-# [052] alternate_exit_clause
+# [053] alternate_exit_clause
 alternate_exit_clause ::= '⇥' type_annotation
-# [053] ergo_joint
+# [054] ergo_joint
 ergo_joint ::= 'अतः'
-# [054] clausura_joint
+# [055] clausura_joint
 clausura_joint ::= '∴'
-# [055] clausura_expr
+# [056] clausura_expr
 clausura_expr ::= compact_clausura_expr | clausura_legacy_expr
-# [056] compact_clausura_expr
+# [057] compact_clausura_expr
 compact_clausura_expr ::= clausura_signature clausura_joint (expression | fac_block)
-# [057] clausura_signature
+# [058] clausura_signature
 clausura_signature ::= (clausura_param | '(' clausura_params? ')') return_clause? alternate_exit_clause?
-# [058] fac_block
+# [059] fac_block
 fac_block ::= 'करो' fac_modifier? block_stmt cape_clause?
-# [059] clausura_legacy_expr
+# [060] clausura_legacy_expr
 clausura_legacy_expr ::= 'समापन' clausura_params? ('→' type_annotation)? (':' expression | block_stmt)
-# [060] clausura_params
+# [061] clausura_params
 clausura_params ::= clausura_param (',' clausura_param)*
-# [061] clausura_param
+# [062] clausura_param
 clausura_param ::= type_annotation name_slot
-# [062] genus_decl
+# [063] genus_decl
 genus_decl ::= 'वर्ग' IDENTIFIER generic_params? ('लागूकरता' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
-# [063] genus_member
+# [064] genus_member
 genus_member ::= annotation* (genus_field_decl | functio_method_decl) | kernel_decl | nondum_method_decl
-# [064] nondum_method_decl
+# [065] nondum_method_decl
 nondum_method_decl ::= annotation* nondum_annotation annotation* 'फलन' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [065] genus_field_decl
+# [066] genus_field_decl
 genus_field_decl ::= (('बैठा' | 'चर') type_annotation IDENTIFIER 'स्वेच्छा'? ('=' const_init)?) | genus_const_decl
-# [066] genus_const_decl
+# [067] genus_const_decl
 genus_const_decl ::= 'स्थिर' type_annotation IDENTIFIER '=' const_init
-# [067] field_decl
+# [068] field_decl
 field_decl ::= (('बैठा' | 'चर')? type_annotation IDENTIFIER 'स्वेच्छा'? ('=' const_init)?) | genus_const_decl
-# [068] functio_method_decl
+# [069] functio_method_decl
 functio_method_decl ::= 'फलन' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
-# [069] annotation
+# [070] annotation
 annotation ::= nucleum_annotation | radix_annotation | braced_annotation | annotation_sugar
-# [070] annotation_name
+# [071] annotation_name
 annotation_name ::= ANNOTATION_NAME
-# [071] braced_annotation
+# [072] braced_annotation
 braced_annotation ::= '@' annotation_name '{' annotation_field_list? '}'
-# [072] annotation_field_list
+# [073] annotation_field_list
 annotation_field_list ::= annotation_field (',' annotation_field)*
-# [073] annotation_field
+# [074] annotation_field
 annotation_field ::= ANNOTATION_FIELD_NAME '=' (expression | concrete_type)
-# [074] annotation_sugar
+# [075] annotation_sugar
 annotation_sugar ::= '@' annotation_name NON_NEWLINE_TOKEN* NEWLINE
-# [075] nucleum_annotation
+# [076] nucleum_annotation
 nucleum_annotation ::= nucleum_sugar | nucleum_braced
-# [076] nucleum_sugar
+# [077] nucleum_sugar
 nucleum_sugar ::= '@' 'कर्नेल' nucleum_modifier? NEWLINE
-# [077] nucleum_braced
+# [078] nucleum_braced
 nucleum_braced ::= '@' 'कर्नेल' '{' nucleum_field_list? '}'
-# [078] nucleum_modifier
+# [079] nucleum_modifier
 nucleum_modifier ::= 'खंड' | nucleum_tier
-# [079] nucleum_tier
+# [080] nucleum_tier
 nucleum_tier ::= 'शिथिल' | 'असुरक्षित'
-# [080] nucleum_field_list
+# [081] nucleum_field_list
 nucleum_field_list ::= nucleum_field (',' nucleum_field)*
-# [081] nucleum_field
+# [082] nucleum_field
 nucleum_field ::= 'खंड' '=' ('सत्य' | 'असत्य')
-# [082] radix_annotation
+# [083] radix_annotation
 radix_annotation ::= '@' 'radix' radix_directive NEWLINE
-# [083] radix_directive
+# [084] radix_directive
 radix_directive ::= 'लेन' STRING | 'backward' STRING | 'contract' STRING | 'प्रकार' IDENTIFIER 'में' concrete_type+
-# [084] ad_annotation
+# [085] ad_annotation
 ad_annotation ::= '@' ('सेवा' | 'उत्तर') ASCII_STRING NEWLINE
-# [085] nondum_annotation
+# [086] nondum_annotation
 nondum_annotation ::= '@' 'अस्थिर' NON_NEWLINE_TOKEN* NEWLINE | '@' 'अस्थिर' '{' annotation_field_list? '}'
-# [086] implendum_decl
+# [087] implendum_decl
 implendum_decl ::= 'अनुबन्ध' IDENTIFIER generic_params? '{' implendum_method_decl* '}'
-# [087] implendum_method_decl
+# [088] implendum_method_decl
 implendum_method_decl ::= annotation* 'फलन' IDENTIFIER '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [088] typus_decl
+# [089] typus_decl
 typus_decl ::= 'प्रकार' IDENTIFIER generic_params? '=' type_annotation
-# [089] ordo_decl
+# [090] ordo_decl
 ordo_decl ::= 'क्रम' IDENTIFIER '{' enum_member (',' enum_member)* '}'
-# [090] enum_member
+# [091] enum_member
 enum_member ::= IDENTIFIER ('=' ('-'? NUMBER | STRING))?
-# [091] discretio_decl
+# [092] discretio_decl
 discretio_decl ::= 'विभेद' IDENTIFIER generic_params? '{' union_fields? variant (',' variant)* '}'
-# [092] union_fields
+# [093] union_fields
 union_fields ::= annotation+ field_decl union_member*
-# [093] union_member
+# [094] union_member
 union_member ::= annotation* field_decl
-# [094] variant
+# [095] variant
 variant ::= IDENTIFIER ('{' variant_fields '}')?
-# [095] variant_fields
+# [096] variant_fields
 variant_fields ::= (type_annotation IDENTIFIER)*
-# [096] schema_decl
+# [097] schema_decl
 schema_decl ::= 'स्कीमा' IDENTIFIER '{' (schema_column (NEWLINE schema_column)*)? '}'
-# [097] schema_column
+# [098] schema_column
 schema_column ::= 'कॉलम' type_annotation IDENTIFIER (':' IDENTIFIER)?
-# [098] importa_decl
+# [099] importa_decl
 importa_decl ::= importa_record | importa_sugar
-# [099] importa_record
+# [100] importa_record
 importa_record ::= 'आयात' '{' import_field_list '}'
-# [100] import_field_list
+# [101] import_field_list
 import_field_list ::= import_field (',' import_field)*
-# [101] import_field
+# [102] import_field
 import_field ::= ex_field | visibilitas_field | nomen_field | ut_field | omnia_field
-# [102] ex_field
+# [103] ex_field
 ex_field ::= 'सेवन' '=' STRING
-# [103] visibilitas_field
+# [104] visibilitas_field
 visibilitas_field ::= 'दृश्यता' '=' publica
-# [104] nomen_field
+# [105] nomen_field
 nomen_field ::= 'नाम' '=' IDENTIFIER
-# [105] ut_field
+# [106] ut_field
 ut_field ::= 'रूपमें' '=' IDENTIFIER
-# [106] omnia_field
+# [107] omnia_field
 omnia_field ::= 'सभी' '=' IDENTIFIER
-# [107] importa_sugar
+# [108] importa_sugar
 importa_sugar ::= 'आयात' 'सेवन' STRING publica? (named_import | wildcard_import | selective_import)? | 'आयात' import_target STRING publica? (named_import | wildcard_import | selective_import)?
-# [108] import_target
+# [109] import_target
 import_target ::= IDENTIFIER
-# [109] publica
+# [110] publica
 publica ::= 'सार्वजनिक'
-# [110] named_import
+# [111] named_import
 named_import ::= 'बैठा' IDENTIFIER | IDENTIFIER ('रूपमें' IDENTIFIER)?
-# [111] wildcard_import
+# [112] wildcard_import
 wildcard_import ::= '*' 'रूपमें' IDENTIFIER
-# [112] selective_import
+# [113] selective_import
 selective_import ::= 'बैठा' object_pattern | 'स्थिर' import_value_binding (',' import_value_binding)*
-# [113] import_value_binding
+# [114] import_value_binding
 import_value_binding ::= IDENTIFIER ('रूपमें' IDENTIFIER)?
-# [114] type_annotation
+# [115] type_annotation
 type_annotation ::= union_hole_type | concrete_type
-# [115] concrete_type
+# [116] concrete_type
 concrete_type ::= intersection_type ('∪' intersection_type)*
-# [116] union_hole_type
+# [117] union_hole_type
 union_hole_type ::= ('से' | 'चर' | 'स्वामित्व' | 'प्रतिलिपि')? '∪'
-# [117] intersection_type
+# [118] intersection_type
 intersection_type ::= owned_type ('∩' owned_type)*
-# [118] owned_type
+# [119] owned_type
 owned_type ::= ('से' | 'चर' | 'स्वामित्व' | 'प्रतिलिपि')? base_type
-# [119] base_type
+# [120] base_type
 base_type ::= hole_type | function_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
-# [120] failable_promissum_type
+# [121] failable_promissum_type
 failable_promissum_type ::= IDENTIFIER '<' type_annotation alternate_exit_clause '>'
-# [121] ratio_type
+# [122] ratio_type
 ratio_type ::= 'ratio' '<' ('*' | labeled_type_argument (',' labeled_type_argument)*) '>'
-# [122] hole_type
+# [123] hole_type
 hole_type ::= '_'
-# [123] qualified_type
+# [124] qualified_type
 qualified_type ::= type_head ('.' IDENTIFIER)*
-# [124] type_head
+# [125] type_head
 type_head ::= IDENTIFIER | 'मॉड्यूल'
-# [125] type_arguments
+# [126] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
-# [126] type_argument
+# [127] type_argument
 type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
-# [127] labeled_type_argument
+# [128] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
-# [128] range_argument
+# [129] range_argument
 range_argument ::= range_bound range_glyph range_bound
-# [129] sized_range_argument
+# [130] sized_range_argument
 sized_range_argument ::= 'आकार' range_argument
-# [130] range_glyph
+# [131] range_glyph
 range_glyph ::= '‥' | '…'
-# [131] range_bound
+# [132] range_bound
 range_bound ::= '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'आकार'? IDENTIFIER (('+' | '-') NATURAL)?
-# [132] width_type_sugar
+# [133] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | WORDS_SUGAR | PAGES_SUGAR | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
-# [133] shape_suffix
+# [134] shape_suffix
 shape_suffix ::= '[' figura_list? ']'
-# [134] figura
+# [135] figura
 figura ::= spelled_lift | figura_product (('+' | '-') NATURAL)*
-# [135] spelled_lift
+# [136] spelled_lift
 spelled_lift ::= 'आकार' lift_extent
-# [136] lift_extent
+# [137] lift_extent
 lift_extent ::= '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
-# [137] figura_product
+# [138] figura_product
 figura_product ::= figura_primary ('/' NATURAL)*
-# [138] figura_primary
+# [139] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-# [139] figura_list
+# [140] figura_list
 figura_list ::= figura (',' (figura | range_argument))*
-# [140] function_type
+# [141] function_type
 function_type ::= '(' type_list? ')' '→' type_annotation alternate_exit_clause?
-# [141] type_list
+# [142] type_list
 type_list ::= type_annotation (',' type_annotation)*
-# [142] si_stmt
+# [143] si_stmt
 si_stmt ::= 'यदि' si_tail
-# [143] si_tail
+# [144] si_tail
 si_tail ::= expression arm ('अन्यथायदि' si_tail | secus_clause)?
-# [144] secus_clause
+# [145] secus_clause
 secus_clause ::= 'अन्यथा' else_arm
-# [145] arm
+# [146] arm
 arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [146] else_arm
+# [147] else_arm
 else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [147] dum_stmt
+# [148] dum_stmt
 dum_stmt ::= 'जबतक' expression (block_stmt | ergo_joint statement) cape_clause?
-# [148] itera_stmt
+# [149] itera_stmt
 itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? ('चर' itera_binding | 'बैठा'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
-# [149] itera_clause
+# [150] itera_clause
 itera_clause ::= ('सेवन' | 'सीमा') expression ('और' expression)* | implied_range ('और' (implied_range | expression))*
-# [150] implied_range
+# [151] implied_range
 implied_range ::= ('पहले' | 'तक') additive_expr ('प्रति' additive_expr)?
-# [151] itera_binding
+# [152] itera_binding
 itera_binding ::= array_pattern | object_pattern | name_slot (('और' name_slot) | (',' name_slot))*
-# [152] apud_clause
+# [153] apud_clause
 apud_clause ::= 'पर' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [153] elige_stmt
+# [154] elige_stmt
 elige_stmt ::= 'चुनो' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [154] casu_elige_clause
+# [155] casu_elige_clause
 casu_elige_clause ::= 'स्थिति' expression (block_stmt | ergo_joint statement)
-# [155] ceterum_clause
+# [156] ceterum_clause
 ceterum_clause ::= 'अन्यतम' (block_stmt | ergo_joint statement)
-# [156] discerne_stmt
+# [157] discerne_stmt
 discerne_stmt ::= 'मिलाओ' 'सभी'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [157] discriminants
+# [158] discriminants
 discriminants ::= subject_path ('और' subject_path)*
-# [158] subject_path
+# [159] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [159] casu_variant_clause
+# [160] casu_variant_clause
 casu_variant_clause ::= 'स्थिति' patterns (block_stmt | ergo_joint statement)
-# [160] patterns
+# [161] patterns
 patterns ::= pattern ('और' pattern)*
-# [161] pattern
+# [162] pattern
 pattern ::= pattern_atom ('या' pattern_atom)*
-# [162] pattern_atom
+# [163] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [163] negated_number
+# [164] negated_number
 negated_number ::= '-' NUMBER
-# [164] type_pattern
+# [165] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [165] ut_pattern
+# [166] ut_pattern
 ut_pattern ::= ('रूपमें' IDENTIFIER) | (('बैठा' | 'चर') pattern_binding (',' pattern_binding)*)
-# [166] pattern_binding
+# [167] pattern_binding
 pattern_binding ::= (IDENTIFIER ('रूपमें' IDENTIFIER)?) | '?'
-# [167] custodi_stmt
+# [168] custodi_stmt
 custodi_stmt ::= 'रक्षक' '{' si_guard_clause+ '}'
-# [168] si_guard_clause
+# [169] si_guard_clause
 si_guard_clause ::= 'यदि' expression (block_stmt | ergo_joint statement)
-# [169] ex_stmt
+# [170] ex_stmt
 ex_stmt ::= 'सेवन' expression ('बैठा' | 'चर') extract_fields
-# [170] extract_fields
+# [171] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [171] extract_field
+# [172] extract_field
 extract_field ::= IDENTIFIER ('रूपमें' IDENTIFIER)?
-# [172] ceteri_field
+# [173] ceteri_field
 ceteri_field ::= 'बाकी' IDENTIFIER
-# [173] redde_stmt
+# [174] redde_stmt
 redde_stmt ::= 'लौटाओ' ('धागा' expression? | expression?)
-# [174] reddet_stmt
+# [175] reddet_stmt
 reddet_stmt ::= 'रुको_लौटाओ' expression
-# [175] tacebit_stmt
+# [176] tacebit_stmt
 tacebit_stmt ::= 'रुको' expression
-# [176] cede_stmt
+# [177] cede_stmt
 cede_stmt ::= 'आगेबढ़ो' expression
-# [177] rumpe_stmt
+# [178] rumpe_stmt
 rumpe_stmt ::= 'तोड़ो'
-# [178] perge_stmt
+# [179] perge_stmt
 perge_stmt ::= 'जारी'
-# [179] tacet_stmt
+# [180] tacet_stmt
 tacet_stmt ::= 'मौन'
-# [180] siste_stmt
+# [181] siste_stmt
 siste_stmt ::= 'रुकें'
-# [181] iace_stmt
+# [182] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [182] iace_expr
+# [183] iace_expr
 iace_expr ::= ('इधरफेंको' | 'मरोजाओ') expression
-# [183] iace_guarded_expr
+# [184] iace_guarded_expr
 iace_guarded_expr ::= ('इधरफेंको' | 'मरोजाओ') expression NO_NEWLINE 'यदि' expression
-# [184] cape_clause
+# [185] cape_clause
 cape_clause ::= 'पकड़ो' IDENTIFIER block_stmt
-# [185] adfirma_stmt
+# [186] adfirma_stmt
 adfirma_stmt ::= 'पुष्टि' expression ('मरोजाओ' expression)?
-# [186] requirit_stmt
+# [187] requirit_stmt
 requirit_stmt ::= 'आवश्यक' expression 'इधरफेंको' expression
-# [187] reice_stmt
+# [188] reice_stmt
 reice_stmt ::= 'अस्वीकार' expression 'इधरफेंको' expression
-# [188] expression
+# [189] expression
 expression ::= assignment
-# [189] transfer
+# [190] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [190] value_marker
+# [191] value_marker
 value_marker ::= 'स्वामित्व' | 'प्रतिलिपि'
-# [191] assignment
+# [192] assignment
 assignment ::= transfer ('←' 'प्रतिलिपि'? assignment | '↤' assignment via_clause? inline_default?)?
-# [192] inc_dec_stmt
+# [193] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [193] place
+# [194] place
 place ::= call_expr
-# [194] ternary
+# [195] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [195] aut_expr
+# [196] aut_expr
 aut_expr ::= et_expr (('या') et_expr)*
-# [196] et_expr
+# [197] et_expr
 et_expr ::= equality (('और') equality)*
-# [197] equality
+# [198] equality
 equality ::= comparison equality_tail*
-# [198] equality_tail
+# [199] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('है' | 'नहीं' 'है') type_annotation
-# [199] comparison
+# [200] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [200] format_expr
+# [201] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [201] bitwise_or_expr
+# [202] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [202] bitwise_xor_expr
+# [203] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [203] bitwise_and_expr
+# [204] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [204] shift_expr
+# [205] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [205] range_expr
+# [206] range_expr
 range_expr ::= additive_expr range_tail?
-# [206] range_tail
+# [207] range_tail
 range_tail ::= ('‥' | '…' | 'पहले' | 'तक') additive_expr ('प्रति' additive_expr)?
-# [207] additive_expr
+# [208] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [208] multiplicative_expr
+# [209] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [209] vel_expr
+# [210] vel_expr
 vel_expr ::= unary_expr ('डिफ़ॉल्ट' 'प्रत्येक'? vel_rhs)*
-# [210] vel_rhs
+# [211] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [211] vel_range_tail
+# [212] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'पहले' | 'तक') unary_expr ('प्रति' unary_expr)?
-# [212] unary_expr
+# [213] unary_expr
 unary_expr ::= ('-' | '¬' | 'नहीं' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [213] rounding_expr
+# [214] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [214] gradient_expr
+# [215] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [215] gradient_selection
+# [216] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [216] gradient_place
+# [217] gradient_place
 gradient_place ::= expression
-# [217] cast_expr
+# [218] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [218] conversio_expr
+# [219] conversio_expr
 conversio_expr ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [219] interval_target
+# [220] interval_target
 interval_target ::= range_expr
-# [220] via_clause
+# [221] via_clause
 via_clause ::= 'द्वारा' IDENTIFIER
-# [221] inline_default
+# [222] inline_default
 inline_default ::= '⊥' unary_expr
-# [222] call_expr
+# [223] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [223] call_suffix
+# [224] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [224] member_suffix
+# [225] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [225] transpose_suffix
+# [226] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [226] optional_suffix
+# [227] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [227] non_null_suffix
+# [228] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [228] argument_list
+# [229] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [229] argument
+# [230] argument
 argument ::= template_argument | (call_marker | 'अक्ष')? 'फैलाओ'? expression
-# [230] call_marker
+# [231] call_marker
 call_marker ::= 'से' | 'चर' | 'स्वामित्व' | 'प्रतिलिपि'
-# [231] template_argument
+# [232] template_argument
 template_argument ::= 'फैलाओ'? IDENTIFIER ':' expression
-# [232] literal
+# [233] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'सत्य' | 'असत्य' | 'अभाव' | '∞' | 'nan' | 'π' | 'ℯ'
-# [233] regex_literal
+# [234] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [234] primary
+# [235] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'मैं' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [235] ad_expr
+# [236] ad_expr
 ad_expr ::= 'सेवा' ASCII_STRING ad_opener?
-# [236] ad_opener
+# [237] ad_opener
 ad_opener ::= '(' expression ')'
-# [237] array_literal
+# [238] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [238] array_element_list
+# [239] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [239] array_element
+# [240] array_element
 array_element ::= argument | '_'
-# [240] iuncta_expr
+# [241] iuncta_expr
 iuncta_expr ::= 'टपल' type_arguments '[' argument_list? ']'
-# [241] json_literal
+# [242] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [242] json_member
+# [243] json_member
 json_member ::= STRING ':' json_value
-# [243] typed_constructor
+# [244] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [244] field_list
+# [245] field_list
 field_list ::= field_init (',' field_init)*
-# [245] field_init
+# [246] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [246] field_key
+# [247] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [247] construction_source
+# [248] construction_source
 construction_source ::= 'सेवन' call_expr
-# [248] json_value
+# [249] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [249] json_object
+# [250] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [250] json_array
+# [251] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [251] json_string
+# [252] json_string
 json_string ::= STRING
-# [252] json_number
+# [253] json_number
 json_number ::= NUMBER
-# [253] finge_expr
+# [254] finge_expr
 finge_expr ::= 'गढ़ो' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [254] qualified_ident
+# [255] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [255] praefixum_expr
+# [256] praefixum_expr
 praefixum_expr ::= 'उपसर्ग' block_stmt
-# [256] scriptum_expr
+# [257] scriptum_expr
 scriptum_expr ::= 'लिखित' '(' STRING (',' expression)* ')'
-# [257] lege_expr
+# [258] lege_expr
 lege_expr ::= 'पढ़ो' 'पंक्ति'?
-# [258] reducta_expr
+# [259] reducta_expr
 reducta_expr ::= 'समेटो' 'द्वारा' reducta_op ('सेवन' reducta_source | implied_range_tight) ('और' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [259] reducta_op
+# [260] reducta_op
 reducta_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'argmax' | 'argmin' | 'सभी' | 'कोई' | 'गिनती' | 'पहला'
-# [260] reducta_source
+# [261] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [261] implied_range_tight
+# [262] implied_range_tight
 implied_range_tight ::= ('पहले' | 'तक') unary_expr ('प्रति' unary_expr)?
-# [262] reducta_group
+# [263] reducta_group
 reducta_group ::= 'अनुसार' (group_key | '[' expression (',' expression)* ']')
-# [263] group_key
+# [264] group_key
 group_key ::= unary_expr
-# [264] reducta_body
+# [265] reducta_body
 reducta_body ::= ('बैठा' | 'चर') IDENTIFIER ('और' IDENTIFIER)* block_stmt
-# [265] carried_reducta_expr
+# [266] carried_reducta_expr
 carried_reducta_expr ::= 'समेटो' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? 'साथ' expression 'रूपमें' IDENTIFIER ('चर' itera_binding | 'बैठा'? itera_binding)? block_stmt
-# [266] scan_expr
+# [267] scan_expr
 scan_expr ::= 'scan' 'द्वारा' scan_op ('total' ('inclusive' | 'exclusive'))? 'सेवन' expression apud_clause scan_group? scan_order_clause? filum_clause 'बैठा' IDENTIFIER block_stmt
-# [267] scan_op
+# [268] scan_op
 scan_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'सभी' | 'कोई' | 'गिनती'
-# [268] scan_group
+# [269] scan_group
 scan_group ::= 'अनुसार' expression
-# [269] scan_order_clause
+# [270] scan_order_clause
 scan_order_clause ::= 'order' ('आरोही' | 'अवरोही')
-# [270] sort_expr
+# [271] sort_expr
 sort_expr ::= 'क्रमबद्ध_करो' 'द्वारा' sort_direction ('सेवन' | 'से') expression sort_body?
-# [271] sort_direction
+# [272] sort_direction
 sort_direction ::= 'आरोही' | 'अवरोही'
-# [272] sort_body
+# [273] sort_body
 sort_body ::= ('बैठा' | 'चर') IDENTIFIER block_stmt
-# [273] filum_clause
+# [274] filum_clause
 filum_clause ::= 'धागा' IDENTIFIER
-# [274] capta_expr
+# [275] capta_expr
 capta_expr ::= 'जाल' block_stmt
-# [275] object_pattern
+# [276] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [276] pattern_property
+# [277] pattern_property
 pattern_property ::= 'बाकी'? IDENTIFIER ('रूपमें' IDENTIFIER)?
-# [277] array_pattern
+# [278] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [278] array_pattern_element
+# [279] array_pattern_element
 array_pattern_element ::= '?' | 'बाकी'? name_slot
-# [279] nota_stmt
+# [280] nota_stmt
 nota_stmt ::= ('दिखाओ' | 'देखो' | 'चेताओ' | 'लिखो') expression (',' expression)*
-# [280] entry_header
+# [281] entry_header
 entry_header ::= ('तर्क' IDENTIFIER)? 'async'? ('निर्गम' expression)?
-# [281] incipit_stmt
+# [282] incipit_stmt
 incipit_stmt ::= 'आरंभ' entry_header block_stmt
-# [282] incipiet_stmt
+# [283] incipiet_stmt
 incipiet_stmt ::= 'आरंभasync' entry_header block_stmt
-# [283] probandum_decl
+# [284] probandum_decl
 probandum_decl ::= 'परीक्षणसमूह' STRING proba_modifier* '{' probandum_body '}'
-# [284] probandum_body
+# [285] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [285] proba_stmt
+# [286] proba_stmt
 proba_stmt ::= 'परीक्षण' STRING proba_modifier* block_stmt
-# [286] proba_modifier
+# [287] proba_modifier
 proba_modifier ::= 'अपेक्षित_विफलता' | 'छोड़ो' STRING | 'लंबित' STRING | 'केवल' | 'टैग' STRING | 'समय' NATURAL | 'मापो' | 'पुनरावृत्ति' NATURAL | 'नाज़ुक' NATURAL | 'केवलमें' STRING
-# [287] praepara_block
+# [288] praepara_block
 praepara_block ::= ('पूर्वतैयार' | 'पूर्वतैयारasync' | 'पश्चतैयार' | 'पश्चतैयारasync') 'सभी'? 'async'? block_stmt
-# [288] fac_stmt
+# [289] fac_stmt
 fac_stmt ::= 'करो' fac_modifier? block_stmt cape_clause? ('जबतक' expression)?
-# [289] fac_modifier
+# [290] fac_modifier
 fac_modifier ::= 'सभी' | 'gregatim' | 'उपकरण' | 'योग्य'
-# [290] IDENTIFIER
+# [291] IDENTIFIER
 IDENTIFIER ::=
-# [291] MATH_WORD
+# [292] MATH_WORD
 MATH_WORD ::=
-# [292] NUMBER
+# [293] NUMBER
 NUMBER ::=
-# [293] NATURAL
+# [294] NATURAL
 NATURAL ::=
-# [294] STRING
+# [295] STRING
 STRING ::=
-# [295] ASCII_STRING
+# [296] ASCII_STRING
 ASCII_STRING ::=
-# [296] BACKTICK_STRING
+# [297] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [297] OCTETI_STRING
+# [298] OCTETI_STRING
 OCTETI_STRING ::=
-# [298] REGEX_TYPE_WORD
+# [299] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [299] REGEX_BODY
+# [300] REGEX_BODY
 REGEX_BODY ::=
-# [300] NEWLINE
+# [301] NEWLINE
 NEWLINE ::=
-# [301] WIDTH_MARKER
+# [302] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [302] WORDS_SUGAR
+# [303] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [303] PAGES_SUGAR
+# [304] PAGES_SUGAR
 PAGES_SUGAR ::=
-# [304] LISTA_WIDTH_SUGAR
+# [305] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [305] TENSOR_WIDTH_SUGAR
+# [306] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [306] SPARSA_WIDTH_SUGAR
+# [307] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [307] VECTOR_WIDTH_SUGAR
+# [308] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [308] MATRIX_WIDTH_SUGAR
+# [309] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [309] FRONTMATTER_DELIMITER
+# [310] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [310] TOML_LINES
+# [311] TOML_LINES
 TOML_LINES ::=
-# [311] TOML_MARKER
+# [312] TOML_MARKER
 TOML_MARKER ::=
-# [312] FABER_MARKER
+# [313] FABER_MARKER
 FABER_MARKER ::=
-# [313] FABER_TEST_MARKER
+# [314] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [314] STREAM_MARKER
+# [315] STREAM_MARKER
 STREAM_MARKER ::=
-# [315] STREAM_LINES
+# [316] STREAM_LINES
 STREAM_LINES ::=
-# [316] ANNOTATION_NAME
+# [317] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [317] ANNOTATION_FIELD_NAME
+# [318] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [318] NON_NEWLINE_TOKEN
+# [319] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [319] NO_NEWLINE
+# [320] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -722,6 +724,7 @@ NO_NEWLINE ::=
 | [`signed_param`](#signed-param) | `#signed-param` | live |
 | [`unsigned_param`](#unsigned-param) | `#unsigned-param` | live |
 | [`bits_param`](#bits-param) | `#bits-param` | live |
+| [`word_param`](#word-param) | `#word-param` | live |
 | [`size_param`](#size-param) | `#size-param` | live |
 | [`generic_bound`](#generic-bound) | `#generic-bound` | live |
 | [`contract_ref`](#contract-ref) | `#contract-ref` | live |
@@ -1173,6 +1176,7 @@ productions. It is not a second keyword authority.
 | Declarations | `चर` | mutable binding |
 | Async | `रुको_चर` | await-bind mutable |
 | Boolean | `डिफ़ॉल्ट` | nullable default |
+| Declarations | `शब्द` | word-aligned generic type parameter marker (contextual) |
 | Boolean | `सत्य` | true |
 | Conversion | `द्वारा` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
 | Diagnostics | `देखो` | debug |

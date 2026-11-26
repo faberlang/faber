@@ -526,10 +526,15 @@ fn numeric_instance_name(
     let suffixes = bindings
         .iter()
         .filter_map(|binding| match binding.witness {
-            GenericWitness::Typus(ty) => Some(
-                radix_types::effective_width(types, ty)
+            GenericWitness::Typus(ty) => Some(match types.get(ty) {
+                Type::Words { count } => match types.get_index(*count) {
+                    radix_types::IndexExpr::Literal(n) => format!("w{n}"),
+                    _ => format!("t{}", ty.0),
+                },
+                Type::Bits(width) => width.faber_marker().to_owned(),
+                _ => radix_types::effective_width(types, ty)
                     .map_or_else(|| format!("t{}", ty.0), |w| w.faber_marker().to_owned()),
-            ),
+            }),
             GenericWitness::Magnitudo(index) => {
                 concrete_size_value(index, types).map(|v| v.to_string())
             }

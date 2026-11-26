@@ -28,6 +28,7 @@ magnitudo = "ขนาด"
 signatus = "มีเครื่องหมาย"
 insignatus = "ไม่มีเครื่องหมาย"
 bits = "บิต"
+verbum = "คำ"
 iuncta = "ทูเพิล"
 optiones = "ทางเลือก"
 praefixum = "นำหน้า"
@@ -2604,6 +2605,14 @@ help = "ส่งความกว้างบิตดิบ (b8, b16, b32 ห
 [diagnostics.SEM011.issues.bits_param_default_not_bits]
 message = "ชนิดข้อมูลเริ่มต้น {rejected} ไม่ใช่ความกว้างบิตดิบสำหรับพารามิเตอร์ bits {param}"
 help = "ใช้ความกว้างบิตดิบ (b8, b16, b32 หรือ b64) เป็นค่าเริ่มต้นของพารามิเตอร์ generic bits"
+
+[diagnostics.SEM011.issues.word_param_type_arg_not_word]
+message = "type argument {rejected} is not a word width for word parameter {param}"
+help = "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+
+[diagnostics.SEM011.issues.word_param_default_not_word]
+message = "default type {rejected} is not a word width for word parameter {param}"
+help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "การเรียก GPU builtin ใช้ได้เฉพาะภายในฟังก์ชัน device"

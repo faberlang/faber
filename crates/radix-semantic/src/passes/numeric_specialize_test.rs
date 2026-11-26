@@ -493,3 +493,82 @@ incipit {
         vec![inf_ty.clone(), inf_ty]
     );
 }
+
+#[test]
+fn word_generic_host_function_specializes_to_w8_and_w2() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+functio id<verbum W>(W x) → W {
+    redde x
+}
+
+functio caller(w8 a, w2 b) → vacuum {
+    sit w8 r1 ← id(a)
+    sit w2 r2 ← id(b)
+    tacet
+}
+"#,
+        Target::HirRust,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let mut hir = fixture.hir.take().expect("typed HIR");
+    let mut lanes = fixture.radix_lanes.clone();
+    let mut types = fixture.types.clone();
+    let mut interner = fixture.interner.clone();
+
+    let report = super::specialize(
+        &mut hir,
+        &fixture.resolver,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+    )
+    .expect("specialize");
+    assert_eq!(report.instance_defs.len(), 2);
+
+    let names = function_names(&hir, &interner);
+    assert!(names.contains(&"id__w8".to_owned()), "names: {names:?}");
+    assert!(names.contains(&"id__w2".to_owned()), "names: {names:?}");
+    assert!(
+        !names.contains(&"id".to_owned()),
+        "template should be removed: {names:?}"
+    );
+}
+
+#[test]
+fn word_generic_conversion_width_mismatch_refused_at_specialization() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+functio to_u32<verbum W>(W x) → u32 {
+    redde x ↦ u32
+}
+
+functio caller(w4 a) → u32 {
+    redde to_u32(a)
+}
+"#,
+        Target::HirRust,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let mut hir = fixture.hir.take().expect("typed HIR");
+    let mut lanes = fixture.radix_lanes.clone();
+    let mut types = fixture.types.clone();
+    let mut interner = fixture.interner.clone();
+
+    let errors = super::specialize(
+        &mut hir,
+        &fixture.resolver,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+    )
+    .expect_err("w4 -> u32 must fail at specialization");
+    assert!(
+        errors.iter().any(|err| {
+            err.args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "bits_conversion_width_mismatch")
+        }),
+        "expected bits_conversion_width_mismatch, got: {errors:?}"
+    );
+}

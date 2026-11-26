@@ -416,6 +416,8 @@ pub enum NumericParamKind {
     Unsigned,
     /// `bits B`: raw-bits widths `b8`, `b16`, `b32`, `b64`.
     Bits,
+    /// `verbum W` (en `word W`): 32-bit word-aligned `w1`..`w32` / `verba<magnitudo N>` widths.
+    Word,
 }
 
 /// Authored numeric-family marker before a generic type parameter name.

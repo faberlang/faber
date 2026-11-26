@@ -225,6 +225,8 @@ pub enum TokenKind {
     Insignatus,
     /// Keyword identity `bits` for raw-bits generic parameter markers.
     Bits,
+    /// Keyword identity `verbum` for word generic parameter markers.
+    Verbum,
     /// Keyword identity `modulus` in type-name syntax.
     Modulus,
     /// Keyword identity `ordo` for an enumeration declaration.

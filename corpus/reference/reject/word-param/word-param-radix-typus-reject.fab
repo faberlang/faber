@@ -1,0 +1,18 @@
++++ toml
+term = "words"
+kind = "reject"
+grammar = ["fab_file", "generic_params", "generic_param", "word_param"]
+category = "word-param"
+canonical = false
+locale = "la"
+no_expected = "rejects"
+diagnostic = "SEM008:radix_typus_bounded_param"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix typus W in w4 w8
+functio bad<verbum W>(W a) → W {
+    redde a
+}

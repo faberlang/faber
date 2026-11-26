@@ -28,6 +28,7 @@ magnitudo = "尺寸"
 signatus = "有號"
 insignatus = "無號"
 bits = "位元"
+verbum = "詞"
 iuncta = "元組"
 optiones = "可選項"
 praefixum = "前綴"
@@ -2629,6 +2630,14 @@ help = "為此 bits 泛型參數傳入原始位元寬度（b8、b16、b32 或 b6
 [diagnostics.SEM011.issues.bits_param_default_not_bits]
 message = "預設型別 {rejected} 不是 bits 參數 {param} 所需的原始位元寬度"
 help = "使用原始位元寬度（b8、b16、b32 或 b64）作為 bits 泛型參數的預設值"
+
+[diagnostics.SEM011.issues.word_param_type_arg_not_word]
+message = "type argument {rejected} is not a word width for word parameter {param}"
+help = "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+
+[diagnostics.SEM011.issues.word_param_default_not_word]
+message = "default type {rejected} is not a word width for word parameter {param}"
+help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU 內建呼叫僅能在裝置函式內使用"

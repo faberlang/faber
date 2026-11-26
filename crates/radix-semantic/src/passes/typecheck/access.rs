@@ -387,6 +387,10 @@ impl TypeChecker<'_> {
                     self.invalid_operand_types(ISSUE_WINDOW_REQUIRES_LIST, object_span);
                     return self.error_type;
                 }
+                _ if self.words_key_of(object_ty).is_some() => {
+                    self.invalid_operand_types(ISSUE_WINDOW_REQUIRES_LIST, object_span);
+                    return self.error_type;
+                }
                 _ => {}
             }
         }
@@ -401,7 +405,7 @@ impl TypeChecker<'_> {
             }
             return elem;
         }
-        if let Type::Words { .. } = resolved_kind {
+        if self.words_key_of(object_ty).is_some() {
             if !self.is_integer(idx_ty) {
                 self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
             }

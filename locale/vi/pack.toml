@@ -28,6 +28,7 @@ magnitudo = "kích_thước"
 signatus = "có_dấu"
 insignatus = "không_dấu"
 bits = "bit"
+verbum = "từ_máy"
 iuncta = "bộ"
 optiones = "lựa_chọn"
 praefixum = "tiền_tố"
@@ -2625,6 +2626,14 @@ help = "truyền độ rộng bit thô (b8, b16, b32 hoặc b64) cho tham số g
 [diagnostics.SEM011.issues.bits_param_default_not_bits]
 message = "kiểu mặc định {rejected} không phải là độ rộng bit thô cho tham số bits {param}"
 help = "dùng độ rộng bit thô (b8, b16, b32 hoặc b64) làm mặc định cho tham số generic bits"
+
+[diagnostics.SEM011.issues.word_param_type_arg_not_word]
+message = "type argument {rejected} is not a word width for word parameter {param}"
+help = "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+
+[diagnostics.SEM011.issues.word_param_default_not_word]
+message = "default type {rejected} is not a word width for word parameter {param}"
+help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "lời gọi builtin GPU chỉ hợp lệ bên trong các hàm thiết bị"

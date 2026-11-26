@@ -28,6 +28,7 @@ magnitudo = "维度"
 signatus = "有符号"
 insignatus = "无符号"
 bits = "位"
+verbum = "词"
 iuncta = "元组"
 optiones = "可选项"
 praefixum = "前缀"
@@ -2637,6 +2638,14 @@ help = "为此 bits 泛型参数传入原始位宽（b8、b16、b32 或 b64）"
 [diagnostics.SEM011.issues.bits_param_default_not_bits]
 message = "默认类型 {rejected} 不是 bits 参数 {param} 所需的原始位宽"
 help = "使用原始位宽（b8、b16、b32 或 b64）作为 bits 泛型参数的默认值"
+
+[diagnostics.SEM011.issues.word_param_type_arg_not_word]
+message = "type argument {rejected} is not a word width for word parameter {param}"
+help = "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+
+[diagnostics.SEM011.issues.word_param_default_not_word]
+message = "default type {rejected} is not a word width for word parameter {param}"
+help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin 调用仅在 device 函数内有效"

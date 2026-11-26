@@ -59,6 +59,10 @@ const ISSUE_UNSIGNED_PARAM_DEFAULT_NOT_UNSIGNED: &str = "unsigned_param_default_
 const ISSUE_BITS_PARAM_TYPE_ARG_NOT_BITS: &str = "bits_param_type_arg_not_bits";
 /// A `bits B` default that is not `b8`, `b16`, `b32` or `b64`.
 const ISSUE_BITS_PARAM_DEFAULT_NOT_BITS: &str = "bits_param_default_not_bits";
+/// A `word W` type argument that is not a `w1`..`w32` / `words<size N>` type.
+const ISSUE_WORD_PARAM_TYPE_ARG_NOT_WORD: &str = "word_param_type_arg_not_word";
+/// A `word W` default that is not a `w1`..`w32` / `words<size N>` type.
+const ISSUE_WORD_PARAM_DEFAULT_NOT_WORD: &str = "word_param_default_not_word";
 
 /// Type-argument and default refusal issues for one numeric parameter family.
 fn numeric_param_issues(family: NumericParamKind) -> (&'static str, &'static str) {
@@ -78,6 +82,10 @@ fn numeric_param_issues(family: NumericParamKind) -> (&'static str, &'static str
         NumericParamKind::Bits => (
             ISSUE_BITS_PARAM_TYPE_ARG_NOT_BITS,
             ISSUE_BITS_PARAM_DEFAULT_NOT_BITS,
+        ),
+        NumericParamKind::Word => (
+            ISSUE_WORD_PARAM_TYPE_ARG_NOT_WORD,
+            ISSUE_WORD_PARAM_DEFAULT_NOT_WORD,
         ),
     }
 }
@@ -997,7 +1005,7 @@ impl TypeChecker<'_> {
                     width,
                     NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
                 ),
-                NumericParamKind::Float | NumericParamKind::Bits => false,
+                NumericParamKind::Float | NumericParamKind::Bits | NumericParamKind::Word => false,
             },
             Type::Param(symbol) => {
                 matches!(
@@ -1017,6 +1025,19 @@ impl TypeChecker<'_> {
                 self.is_fixed_integer_type_witness(family, ty)
             }
             NumericParamKind::Bits => self.is_bits_type_witness(ty),
+            NumericParamKind::Word => self.is_words_type_witness(ty),
+        }
+    }
+
+    /// Whether `ty` resolves to a word-aligned width (`w1`..`w32` / `verba<magnitudo N>`) or
+    /// an active rigid `word W` parameter.
+    pub(super) fn is_words_type_witness(&self, ty: TypeId) -> bool {
+        match self.types.get(self.resolve_inferred_type(ty)) {
+            Type::Words { .. } => true,
+            Type::Param(symbol) => {
+                self.numeric_param_family(*symbol) == Some(NumericParamKind::Word)
+            }
+            _ => false,
         }
     }
 
@@ -1096,6 +1117,9 @@ impl TypeChecker<'_> {
             ),
             TypeParamConstraint::Bits => {
                 self.reject_numeric_family_type_arg(NumericParamKind::Bits, param, witness, span)
+            }
+            TypeParamConstraint::Word => {
+                self.reject_numeric_family_type_arg(NumericParamKind::Word, param, witness, span)
             }
             TypeParamConstraint::OneOf(allowed) => {
                 if allowed
@@ -1995,6 +2019,7 @@ impl TypeChecker<'_> {
             TypeParamConstraint::Signed => Some(NumericParamKind::Signed),
             TypeParamConstraint::Unsigned => Some(NumericParamKind::Unsigned),
             TypeParamConstraint::Bits => Some(NumericParamKind::Bits),
+            TypeParamConstraint::Word => Some(NumericParamKind::Word),
             TypeParamConstraint::Any
             | TypeParamConstraint::OneOf(_)
             | TypeParamConstraint::Implet(_) => None,

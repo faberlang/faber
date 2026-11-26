@@ -657,10 +657,10 @@ impl TypeChecker<'_> {
                     width: None,
                     family: IntFamily::IntegerParam(*sym, false),
                 }),
-                // Raw bits are not numbers; `bits B` has no numeric shape.
-                radix_syntax::NumericParamKind::Float | radix_syntax::NumericParamKind::Bits => {
-                    None
-                }
+                // Raw bits and words are not numbers; `bits B` / `word W` have no numeric shape.
+                radix_syntax::NumericParamKind::Float
+                | radix_syntax::NumericParamKind::Bits
+                | radix_syntax::NumericParamKind::Word => None,
             },
             Type::Alias(_, target) => self.numeric_shape(*target),
             _ => None,
@@ -1591,8 +1591,8 @@ impl TypeChecker<'_> {
                     // `¬` flips exactly N bits and keeps the `bN` (or `B`).
                     return self.numeric_expected_type(operand_resolved);
                 }
-                if self.words_count_of(operand_resolved).is_some() {
-                    // `¬` flips all N 32-bit words and keeps `wN`.
+                if self.words_key_of(operand_resolved).is_some() {
+                    // `¬` flips all N 32-bit words and keeps `wN` (or `W`).
                     return self.numeric_expected_type(operand_resolved);
                 }
                 if self.pages_count_of(operand_resolved).is_some() {

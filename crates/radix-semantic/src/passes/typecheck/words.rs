@@ -27,9 +27,18 @@ enum WordsScalarKind {
     Unsupported,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum WordsKey {
+    /// A concrete `w1`..`w32` / `verba<magnitudo N>`.
+    Count(IndexId),
+    /// A rigid `word W` parameter, whose word count is fixed only per instance.
+    Param(Symbol),
+}
+
 impl TypeChecker<'_> {
-    /// Returns the word count `IndexId` if `ty` resolves to `Type::Words`.
-    pub(super) fn words_count_of(&self, ty: TypeId) -> Option<IndexId> {
+    /// Returns the words pairing key of `ty`, through outer inference, aliases, and access
+    /// markers, including an active `word W` parameter.
+    pub(super) fn words_key_of(&self, ty: TypeId) -> Option<WordsKey> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
         let mut current = peeled;
@@ -37,21 +46,43 @@ impl TypeChecker<'_> {
             current = *inner;
         }
         match self.types.get(current) {
-            Type::Words { count } => Some(*count),
+            Type::Words { count } => Some(WordsKey::Count(*count)),
+            Type::Param(symbol)
+                if self.numeric_param_family(*symbol)
+                    == Some(radix_syntax::NumericParamKind::Word) =>
+            {
+                Some(WordsKey::Param(*symbol))
+            }
             _ => None,
         }
     }
 
-    /// Refuses unary negation `-x` on a `wN` operand.
+    fn words_keys_equal(&self, a: WordsKey, b: WordsKey) -> bool {
+        match (a, b) {
+            (WordsKey::Count(ca), WordsKey::Count(cb)) => self.types.index_equals(ca, cb),
+            (WordsKey::Param(pa), WordsKey::Param(pb)) => pa == pb,
+            _ => false,
+        }
+    }
+
+    /// Returns the word count `IndexId` if `ty` resolves to `Type::Words`.
+    pub(super) fn words_count_of(&self, ty: TypeId) -> Option<IndexId> {
+        match self.words_key_of(ty) {
+            Some(WordsKey::Count(count)) => Some(count),
+            _ => None,
+        }
+    }
+
+    /// Refuses unary negation `-x` on a `wN` or `word W` operand.
     pub(super) fn words_negation(&mut self, operand_ty: TypeId, span: Span) -> Option<TypeId> {
-        if self.words_count_of(operand_ty).is_some() {
+        if self.words_key_of(operand_ty).is_some() {
             self.invalid_operand_types(WORDS_ARITHMETIC_REFUSED, span);
             return Some(self.error_type);
         }
         None
     }
 
-    /// Checks binary operations when either operand is `Type::Words`.
+    /// Checks binary operations when either operand is `Type::Words` or `word W`.
     pub(super) fn words_binary(
         &mut self,
         op: HirBinOp,
@@ -59,15 +90,15 @@ impl TypeChecker<'_> {
         rhs_ty: TypeId,
         span: Span,
     ) -> Option<TypeId> {
-        let lhs_count = self.words_count_of(lhs_ty);
-        let rhs_count = self.words_count_of(rhs_ty);
-        if lhs_count.is_none() && rhs_count.is_none() {
+        let lhs_key = self.words_key_of(lhs_ty);
+        let rhs_key = self.words_key_of(rhs_ty);
+        if lhs_key.is_none() && rhs_key.is_none() {
             return None;
         }
         let either_error = self.types.equals(lhs_ty, self.error_type)
             || self.types.equals(rhs_ty, self.error_type);
         let same_width =
-            matches!((lhs_count, rhs_count), (Some(a), Some(b)) if self.types.index_equals(a, b));
+            matches!((lhs_key, rhs_key), (Some(a), Some(b)) if self.words_keys_equal(a, b));
 
         match op {
             HirBinOp::Add
@@ -220,11 +251,11 @@ impl TypeChecker<'_> {
         true
     }
 
-    fn list_words_count(&self, ty: TypeId) -> Option<IndexId> {
+    fn list_words_key(&self, ty: TypeId) -> Option<WordsKey> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
         if let Type::Array(elem) = self.types.get(peeled) {
-            self.words_count_of(*elem)
+            self.words_key_of(*elem)
         } else {
             None
         }
@@ -276,9 +307,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Checks explicit conversions (`↦`) involving `Type::Words` or `list<wN>`.
+    /// Checks explicit conversions (`↦`) involving `Type::Words`, `word W`, or `list<wN>` / `list<W>`.
     ///
-    /// Returns `None` when neither source nor target involves `Type::Words`.
+    /// Returns `None` when neither source nor target involves `Type::Words` or `word W`.
     pub(super) fn check_words_conversion(
         &mut self,
         source_ty: TypeId,
@@ -287,10 +318,10 @@ impl TypeChecker<'_> {
         recovery: Option<&mut HirExpression>,
         span: Span,
     ) -> Option<TypeId> {
-        let src_words = self.words_count_of(source_ty);
-        let dst_words = self.words_count_of(target);
-        let src_list_words = self.list_words_count(source_ty);
-        let dst_list_words = self.list_words_count(target);
+        let src_words = self.words_key_of(source_ty);
+        let dst_words = self.words_key_of(target);
+        let src_list_words = self.list_words_key(source_ty);
+        let dst_list_words = self.list_words_key(target);
 
         if src_words.is_none()
             && dst_words.is_none()
@@ -300,9 +331,11 @@ impl TypeChecker<'_> {
             return None;
         }
 
-        // 1. wN ↔ wM
+        // 1. wN ↔ wM (including word W)
         if let (Some(sc), Some(dc)) = (src_words, dst_words) {
-            if !self.types.index_equals(sc, dc) {
+            if let (WordsKey::Count(sc_idx), WordsKey::Count(dc_idx)) = (sc, dc)
+                && !self.types.index_equals(sc_idx, dc_idx)
+            {
                 self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
                 return Some(self.error_type);
             }
@@ -339,7 +372,7 @@ impl TypeChecker<'_> {
         }
 
         // 3. wN ↔ peer
-        let (count, from_words, peer) = if let Some(sc) = src_words {
+        let (key, from_words, peer) = if let Some(sc) = src_words {
             (sc, true, target)
         } else {
             (dst_words?, false, source_ty)
@@ -347,9 +380,16 @@ impl TypeChecker<'_> {
 
         // 3a. wN ↔ scalar
         if let Some(scalar) = self.classify_words_scalar_peer(peer) {
-            let literal_count = self.words_literal_count(count);
-            match (scalar, literal_count) {
-                (WordsScalarKind::Word32, Some(1)) => {
+            match (scalar, key) {
+                (WordsScalarKind::Unsupported, _) => {
+                    self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                    return Some(self.error_type);
+                }
+                (WordsScalarKind::Word32, WordsKey::Count(count)) => {
+                    if self.words_literal_count(count) != Some(1) {
+                        self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                        return Some(self.error_type);
+                    }
                     if !self.check_words_via_none(params, span) {
                         return Some(self.error_type);
                     }
@@ -357,7 +397,19 @@ impl TypeChecker<'_> {
                         self.finish_words_conversion(source_ty, target, false, recovery, span),
                     );
                 }
-                (WordsScalarKind::Word64, Some(2)) => {
+                (WordsScalarKind::Word32, WordsKey::Param(_)) => {
+                    if !self.check_words_via_none(params, span) {
+                        return Some(self.error_type);
+                    }
+                    return Some(
+                        self.finish_words_conversion(source_ty, target, false, recovery, span),
+                    );
+                }
+                (WordsScalarKind::Word64, WordsKey::Count(count)) => {
+                    if self.words_literal_count(count) != Some(2) {
+                        self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                        return Some(self.error_type);
+                    }
                     if !self.check_words_via_endian(params, span) {
                         return Some(self.error_type);
                     }
@@ -365,16 +417,39 @@ impl TypeChecker<'_> {
                         self.finish_words_conversion(source_ty, target, false, recovery, span),
                     );
                 }
-                _ => {
-                    self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
-                    return Some(self.error_type);
+                (WordsScalarKind::Word64, WordsKey::Param(_)) => {
+                    if !self.check_words_via_endian(params, span) {
+                        return Some(self.error_type);
+                    }
+                    return Some(
+                        self.finish_words_conversion(source_ty, target, false, recovery, span),
+                    );
                 }
             }
+        }
+        let peer_numeric_resolved = self.numeric_expected_type(self.resolve_inferred_type(peer));
+        if let Type::Param(sym) = self.types.get(peer_numeric_resolved)
+            && let Some(family) = self.numeric_param_family(*sym)
+            && family != radix_syntax::NumericParamKind::Word
+        {
+            if let WordsKey::Count(count) = key
+                && !matches!(self.words_literal_count(count), Some(1 | 2))
+            {
+                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                return Some(self.error_type);
+            }
+            if !params.is_empty() && !self.conversion_is_byte_order_only(params) {
+                self.invalid_conversion(UNSUPPORTED_CONVERSIO, span);
+                return Some(self.error_type);
+            }
+            return Some(self.finish_words_conversion(source_ty, target, false, recovery, span));
         }
 
         // 3b. wN ↔ list<b32, size N> and checked wN ↔ list<b32>
         if let Some(cap) = self.bounded_b32_list_capacity(peer) {
-            if !self.types.index_equals(count, cap) {
+            if let WordsKey::Count(count) = key
+                && !self.types.index_equals(count, cap)
+            {
                 self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
                 return Some(self.error_type);
             }
@@ -393,7 +468,9 @@ impl TypeChecker<'_> {
 
         // 3c. wN ↔ list<b8, size 4 * N> and checked wN ↔ list<b8>
         if let Some(cap) = self.bounded_b8_list_capacity(peer) {
-            if !self.words_scaled_index_matches(count, cap, 4) {
+            if let WordsKey::Count(count) = key
+                && !self.words_scaled_index_matches(count, cap, 4)
+            {
                 self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
                 return Some(self.error_type);
             }
@@ -424,7 +501,9 @@ impl TypeChecker<'_> {
                 if !self.check_words_via_hex(params, span) {
                     return Some(self.error_type);
                 }
-                if !self.words_scaled_index_matches(count, capacity, 8) {
+                if let WordsKey::Count(count) = key
+                    && !self.words_scaled_index_matches(count, capacity, 8)
+                {
                     self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
                     return Some(self.error_type);
                 }

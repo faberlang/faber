@@ -2135,7 +2135,8 @@ impl TypeTable {
             (TypeParamConstraint::Float, TypeParamConstraint::Float)
             | (TypeParamConstraint::Signed, TypeParamConstraint::Signed)
             | (TypeParamConstraint::Unsigned, TypeParamConstraint::Unsigned)
-            | (TypeParamConstraint::Bits, TypeParamConstraint::Bits) => true,
+            | (TypeParamConstraint::Bits, TypeParamConstraint::Bits)
+            | (TypeParamConstraint::Word, TypeParamConstraint::Word) => true,
             (TypeParamConstraint::OneOf(a_types), TypeParamConstraint::OneOf(b_types)) => {
                 self.union_members_equal(a_types, b_types)
             }
@@ -3571,7 +3572,8 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
                     | TypeParamConstraint::Float
                     | TypeParamConstraint::Signed
                     | TypeParamConstraint::Unsigned
-                    | TypeParamConstraint::Bits => true,
+                    | TypeParamConstraint::Bits
+                    | TypeParamConstraint::Word => true,
                     TypeParamConstraint::OneOf(ids) => ids.iter().all(type_in_bounds),
                     TypeParamConstraint::Implet(refs) => refs
                         .iter()
@@ -3754,6 +3756,8 @@ pub enum TypeParamConstraint {
     Unsigned,
     /// `bits B`: the argument must be a raw-bits width (`b8`..`b64`).
     Bits,
+    /// `verbum W` (en `word W`): the argument must be a word-aligned width (`w1`..`w32` / `verba<magnitudo N>`).
+    Word,
 }
 
 /// One contract named by an `implet` clause, with its type arguments.

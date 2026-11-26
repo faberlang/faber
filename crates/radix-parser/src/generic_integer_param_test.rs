@@ -30,6 +30,8 @@ impl KeywordPack for IntegerParamPack {
             "signed" => Some("signatus"),
             "unsigned" => Some("insignatus"),
             "bits" => Some("bits"),
+            "word" => Some("verbum"),
+            "let" => Some("sit"),
             _ => None,
         }
     }
@@ -182,6 +184,32 @@ fn bits_marker_records_the_bits_family_and_stays_a_name_alone() {
         vec![Some(NumericParamKind::Bits)]
     );
     let lone = parse_with_surface("fn f<bits>(bits x) → bits {}", true);
+    assert!(lone.success(), "parse errors: {:?}", lone.errors);
+    assert_eq!(marker_kinds(only_function(&lone, 0)), vec![None]);
+}
+
+#[test]
+fn word_marker_records_the_word_family_and_stays_a_name_alone() {
+    let english = parse_with_surface("fn f<word W = w8>(W x) → W { return x }", true);
+    assert!(
+        english.success(),
+        "English parse errors: {:?}",
+        english.errors
+    );
+    assert_eq!(
+        marker_kinds(only_function(&english, 0)),
+        vec![Some(NumericParamKind::Word)]
+    );
+    let latin = parse_with_surface("functio f<verbum W>(W x) → W { redde x }", false);
+    assert!(latin.success(), "Latin parse errors: {:?}", latin.errors);
+    assert_eq!(
+        marker_kinds(only_function(&latin, 0)),
+        vec![Some(NumericParamKind::Word)]
+    );
+    let lone = parse_with_surface(
+        "fn f<word>(word x) → word { let i32 word ← 1\n return x }",
+        true,
+    );
     assert!(lone.success(), "parse errors: {:?}", lone.errors);
     assert_eq!(marker_kinds(only_function(&lone, 0)), vec![None]);
 }
