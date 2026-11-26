@@ -1,4 +1,5 @@
-//! Integer `potentia` carrier selection for a signed base with an unsigned result.
+//! Integer `potentia` carrier selection for a signed base with an unsigned result, and the
+//! failable shift helpers' policy keying.
 //!
 //! An even power's range-typed result is unsigned (`numerus.potentia(4)` is
 //! `u64`), but the receiver's values can still be negative. The lowered loop
@@ -154,5 +155,96 @@ fn zero_power_starts_from_the_identity_without_a_base_store() {
         base.kind,
         MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
         "the loop starts from one, so no negative base enters the unsigned carrier"
+    );
+}
+
+/// Lower the failable shift helper for a receiver whose return type equals the receiver's own
+/// type, and return the builder (the synthetic function is its last one).
+fn lower_shift_helper(types: &TypeTable, receiver_ty: TypeId, arg_ty: TypeId) -> FunctionBuilder<'_> {
+    let mut builder = FunctionBuilder::new(types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let textus = MirType::semantic(types.primitive(Primitive::Textus));
+    builder.push_scalar_arith_helper(
+        ScalarArithOp::Shl,
+        MirType::semantic(receiver_ty),
+        MirType::semantic(arg_ty),
+        MirType::semantic(receiver_ty),
+        textus,
+        Span::default(),
+    );
+    builder
+}
+
+#[test]
+fn wrapping_shift_helper_reduces_instead_of_reporting_overflow() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let word = types.intern(Type::ModularWord(NumericWidth::U8));
+    let builder = lower_shift_helper(&types, word, numerus);
+    let helper = builder
+        .synthetic_functions
+        .last()
+        .expect("the shift helper is synthesized");
+    // The empty test context renders every diagnostic symbol as the same sentinel, so the
+    // error blocks are counted: a wrapping receiver's helper reports only the negative count.
+    let error_exits = helper
+        .blocks
+        .iter()
+        .filter(|block| matches!(block.terminator.kind, MirTerminatorKind::ReturnError(_)))
+        .count();
+    assert_eq!(
+        error_exits, 1,
+        "a wrapping receiver's shift reports nothing but a negative count"
+    );
+    assert!(
+        helper
+            .blocks
+            .iter()
+            .any(|block| block.statements.iter().any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(&value.kind, MirValueKind::Binary { op: MirBinOp::Shl, .. })
+                        && value.ty.semantic_id() == word
+            ))),
+        "the wrapping shift computes on the receiver's word-typed ring"
+    );
+}
+
+#[test]
+fn plain_shift_helper_bounds_the_carrier_not_the_cell() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let u8_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8));
+    let builder = lower_shift_helper(&types, u8_ty, numerus);
+    let helper = builder
+        .synthetic_functions
+        .last()
+        .expect("the shift helper is synthesized");
+    let shr_bound = |bound: i64| {
+        helper.blocks.iter().any(|block| {
+            block.statements.iter().any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign { value, .. }
+                        if matches!(
+                            &value.kind,
+                            MirValueKind::Binary {
+                                op: MirBinOp::Shr,
+                                lhs: MirOperand::Constant(MirConstant::Int(bound_value)),
+                                ..
+                            } if *bound_value == bound
+                        )
+                )
+            })
+        })
+    };
+    assert!(
+        shr_bound(i64::MAX),
+        "the u8 shift checks its exact value against the signed 64-bit carrier"
+    );
+    assert!(
+        !shr_bound(i64::from(u8::MAX)),
+        "the u8 shift never checks against the 255 cell bound: only the store applies the slot's policy"
     );
 }
