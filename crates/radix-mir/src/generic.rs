@@ -406,7 +406,8 @@ fn try_bind_generic_type_witness(
                     seen,
                 )
         }
-        (Type::Map(expected_key, expected_value), Type::Map(actual_key, actual_value)) => {
+        (Type::Map(expected_key, expected_value), Type::Map(actual_key, actual_value))
+        | (Type::Ledger(expected_key, expected_value), Type::Ledger(actual_key, actual_value)) => {
             try_bind_generic_type_witness(
                 types,
                 *expected_key,
@@ -494,6 +495,9 @@ fn try_bind_generic_type_witness(
             shape_bindings,
             seen,
         ),
+        (Type::Intersection(expected_members), _) => {
+            try_bind_intersection_witness(types, expected_members, actual, generic_bindings)
+        }
         (Type::Func(expected_sig), Type::Func(actual_sig)) => try_bind_function_signature(
             types,
             expected_sig,
@@ -506,6 +510,61 @@ fn try_bind_generic_type_witness(
         // directional compatibility rules rather than requiring identical arena handles.
         _ => types.is_assignable(actual, expected),
     }
+}
+
+/// Infer the single parameter member of a nominal intersection expected type.
+///
+/// `T ∩ Nomen` against an operand binds `T` so that a later substitution rebuilds the
+/// operand's own flat intersection: an intersection operand consumes each concrete expected
+/// member by identity and binds the parameter to the one member left over, while a nominal
+/// operand binds the parameter to itself (its conformance was proved by the semantic check;
+/// nominal identities are leaves here, with no definition table to re-derive it). An
+/// expected intersection with no parameter member, with several, or without exactly one
+/// unconsumed operand member is not inferred by this helper; the caller's ordinary
+/// compatibility fallback applies. No binding is inserted on a refused pair.
+fn try_bind_intersection_witness(
+    types: &TypeTable,
+    expected_members: &[TypeId],
+    actual: TypeId,
+    generic_bindings: &mut MirGenericBindings,
+) -> bool {
+    let mut parameter = None;
+    for &member in expected_members {
+        if let Type::Param(symbol) = types.get(member)
+            && parameter.replace(*symbol).is_some()
+        {
+            return false;
+        }
+    }
+    let Some(parameter) = parameter else {
+        return false;
+    };
+    if let Type::Intersection(actual_members) = types.get(actual) {
+        let mut remaining = actual_members.clone();
+        let carried = expected_members.iter().all(|&member| {
+            if matches!(types.get(member), Type::Param(_)) {
+                return true;
+            }
+            match remaining
+                .iter()
+                .position(|&candidate| types.equals(candidate, member))
+            {
+                Some(position) => {
+                    remaining.remove(position);
+                    true
+                }
+                None => false,
+            }
+        });
+        if !carried {
+            return false;
+        }
+        let [leftover] = remaining.as_slice() else {
+            return false;
+        };
+        return bind_type_param(types, parameter, *leftover, generic_bindings);
+    }
+    bind_type_param(types, parameter, actual, generic_bindings)
 }
 
 /// Bind a type parameter without overwriting an earlier witness.

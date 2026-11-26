@@ -126,6 +126,10 @@ impl TypeChecker<'_> {
             self.invalid_conversion(ISSUE_TENSOR_ELEMENT_MISMATCH, span);
             return Some(self.error_type);
         }
+        // The MIR bridge rows flatten the tensor through a `lista<elem>` carrier; intern it
+        // here like the flat list→tensor row does for `lista<numerus>`, so immutable lowering
+        // finds the element list type even when no source spelled it.
+        self.types.ensure_array(target_elem);
         self.settle_conversion_result(recovery, source_ty, target_resolved, span);
         Some(target_resolved)
     }

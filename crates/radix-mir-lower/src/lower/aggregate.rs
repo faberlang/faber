@@ -461,7 +461,7 @@ impl FunctionBuilder<'_> {
             _ => None,
         };
         if let Some(def_id) = applied_struct {
-            return self.lower_verte_struct(def_id, target, entries, expr);
+            return self.lower_verte_struct(def_id, source, target, entries, expr);
         }
         // Typed matrix zeros arrive as `verte` over nested rows, not a runtime conversion.
         // Preserve the register aggregate here, as the explicit conversion path does.
@@ -479,7 +479,7 @@ impl FunctionBuilder<'_> {
                 if entries.is_none() && source.ty == Some(target) {
                     return self.lower_expr_value(source);
                 }
-                self.lower_verte_struct(def_id, target, entries, expr)
+                self.lower_verte_struct(def_id, source, target, entries, expr)
             }
             Type::Record(field_tys) => {
                 let field_tys = field_tys.clone();
@@ -554,7 +554,22 @@ impl FunctionBuilder<'_> {
                 let ty = MirType::semantic(target);
                 Some(self.construct_temp(MirAggregateKind::Set, MirAggregateFields::Ordered(fields), ty, expr.span))
             }
-            Type::Enum(_) => {
+            Type::Enum(enum_def) => {
+                // A value already of the target enum — the enum itself, or one of its
+                // variants narrowed by `discerne`/`adfirma` — needs no construction: the
+                // ascription re-types the same runtime value into the target.
+                if entries.is_none()
+                    && let Some(source_ty) = source.ty
+                    && match self.normalized_type(source_ty) {
+                        Type::Enum(source_enum) => *source_enum == *enum_def,
+                        Type::Struct(variant_def) => self.context.variant_parents.get(variant_def) == Some(enum_def),
+                        _ => false,
+                    }
+                {
+                    let operand = self.lower_expr_value(source)?;
+                    let ty = MirType::semantic(target);
+                    return Some(self.assign_temp(MirValueKind::Operand(operand), ty, expr.span));
+                }
                 let HirExpressionKind::Call(callee, _, args, _) = &source.kind else {
                     self.errors.push(MirError::unsupported(
                         expr.span,
@@ -581,12 +596,21 @@ impl FunctionBuilder<'_> {
                     lowered_args.push(self.lower_expr_value(&arg.expr)?);
                 }
                 let fields = self.variant_payload(*def_id, lowered_args, expr.span);
-                Some(self.construct_temp(
-                    MirAggregateKind::EnumVariant(*def_id),
-                    fields,
-                    MirType::semantic(target),
-                    expr.span,
-                ))
+                // A generic enum written bare (`∷ Cista`) carries the raw head in `target`;
+                // the checker's contextual instantiation records the applied type
+                // (`Cista<numerus>`) on the expression. Construct at the applied type so
+                // validation can substitute payload parameters, mirroring the struct path.
+                let ty = self
+                    .expr_ty(expr)
+                    .filter(|ty| match self.types.get(ty.semantic_id()) {
+                        Type::Applied(base, _) => matches!(
+                            self.types.get(*base),
+                            Type::Enum(applied_enum) if *applied_enum == *enum_def
+                        ),
+                        _ => false,
+                    })
+                    .unwrap_or(MirType::semantic(target));
+                Some(self.construct_temp(MirAggregateKind::EnumVariant(*def_id), fields, ty, expr.span))
             }
             _ => {
                 if entries.is_some() {
@@ -612,17 +636,27 @@ impl FunctionBuilder<'_> {
     /// Lower a struct construction whose cast target is the struct (or the
     /// struct applied to type/size arguments) to a struct aggregate.
     ///
-    /// Requires object entries. A matching applied expression type overrides a
-    /// bare target so later specialization sees inferred arguments. Missing
-    /// expression typing is diagnosed even if the target supplies a fallback.
-    /// Field merging precedes construction and the optional `creo` call.
+    /// Requires object entries, except for a source already typed as the target:
+    /// that ascription is the value and lowers as itself. A matching applied
+    /// expression type overrides a bare target so later specialization sees
+    /// inferred arguments. Missing expression typing is diagnosed even if the
+    /// target supplies a fallback. Field merging precedes construction and the
+    /// optional `creo` call.
     fn lower_verte_struct(
         &mut self,
         def_id: DefId,
+        source: &HirExpression,
         target: TypeId,
         entries: Option<&Vec<HirObjectField>>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        // A value already of the target type (`mk(1) ∷ Box<numerus>`, a literal
+        // `C { … } ∷ C<numerus>`) has no entries to construct from: it is the value,
+        // whether the target was written bare or applied. The caller's bare-struct
+        // arm short-circuits the same fact for `TypeId`-identical pairs.
+        if entries.is_none() && source.ty.is_some_and(|ty| self.types.equals(ty, target)) {
+            return self.lower_expr_value(source);
+        }
         let Some(entries) = entries else {
             self.errors.push(MirError::unsupported(
                 expr.span,

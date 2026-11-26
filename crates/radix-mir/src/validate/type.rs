@@ -1049,7 +1049,10 @@ impl Validator<'_, '_> {
 
     /// Use semantic assignability, with context-supplied struct conformance.
     /// For a direct struct-to-interface pair, membership in `struct_contracts`
-    /// is authoritative and a missing entry means `false`. All other pairs use
+    /// is authoritative and a missing entry means `false`. An intersection
+    /// target demands every member (each member re-enters this ladder, so
+    /// struct-to-interface conformance keeps applying per member); an
+    /// identical pair stays an identity. All other pairs use
     /// `TypeTable::is_assignable`; layout annotations are ignored.
     pub(crate) fn assignable(&self, from: MirType, to: MirType) -> bool {
         let types = self.context.types.as_table();
@@ -1061,6 +1064,12 @@ impl Validator<'_, '_> {
                 .struct_contracts
                 .get(strukt)
                 .is_some_and(|contracts| contracts.contains(contract));
+        }
+        if let Type::Intersection(members) = types.get(to.semantic_id()) {
+            return types.equals(from.semantic_id(), to.semantic_id())
+                || members
+                    .iter()
+                    .all(|&member| self.assignable(from, MirType::semantic(member)));
         }
         types.is_assignable(from.semantic_id(), to.semantic_id())
     }

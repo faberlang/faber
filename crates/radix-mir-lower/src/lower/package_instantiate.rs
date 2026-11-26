@@ -1119,6 +1119,16 @@ impl PackageInstantiate<'_> {
             return false;
         }
         for (param, concrete) in type_params.iter().zip(type_args.iter().copied()) {
+            // A written inference hole (`id<_>(42)`) is an explicit omission, not a witness:
+            // it occupies its slot for the arity check above, and the argument and destination
+            // witnesses below solve it. Binding the unsolved hole here would conflict with
+            // every later concrete witness for the same parameter.
+            if matches!(
+                self.types.get(concrete.semantic_id()),
+                Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. }
+            ) {
+                continue;
+            }
             type_bindings.insert(param.name, concrete);
         }
         true
