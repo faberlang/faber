@@ -134,6 +134,11 @@ pub struct TypeTable {
     /// Updated on every `intern` that inserts a `Words` when unset. Snapshot
     /// restore recomputes from the types arena so the flag stays consistent.
     first_authored_words: Option<IndexId>,
+    /// First interned [`Type::Pages`] count, if any.
+    ///
+    /// Updated on every `intern` that inserts a `Pages` when unset. Snapshot
+    /// restore recomputes from the types arena so the flag stays consistent.
+    first_authored_pages: Option<IndexId>,
     /// Raw-bits widths interned through [`Self::intern`] (bit 0 `b8` .. bit 3
     /// `b64`). The `lista<b8>` the `octeti` word names is seeded without
     /// setting a bit, so a module that never writes a `bN` marker has none.
@@ -314,6 +319,7 @@ impl TypeTable {
             find_equal_memo: RefCell::new(FxHashMap::default()),
             first_modular_word: None,
             first_authored_words: None,
+            first_authored_pages: None,
             authored_bits: 0,
             default_record_holes: FxHashSet::default(),
             default_empty_record_holes: FxHashSet::default(),
@@ -402,6 +408,11 @@ impl TypeTable {
         {
             self.first_authored_words = Some(*count);
         }
+        if self.first_authored_pages.is_none()
+            && let Type::Pages { count } = &ty
+        {
+            self.first_authored_pages = Some(*count);
+        }
         let id = TypeId(self.types.len() as u32);
         self.types.push(ty.clone());
         self.intern_map.insert(ty, id);
@@ -422,6 +433,14 @@ impl TypeTable {
     #[must_use]
     pub fn first_authored_words(&self) -> Option<IndexId> {
         self.first_authored_words
+    }
+
+    /// Page count of the first interned [`Type::Pages`] type, if any.
+    ///
+    /// O(1) probe used by backend rejection (`pages_gate`).
+    #[must_use]
+    pub fn first_authored_pages(&self) -> Option<IndexId> {
+        self.first_authored_pages
     }
 
     /// First interned [`Type::PolicyFloat`] cell, if any.
@@ -608,6 +627,7 @@ impl TypeTable {
         let mut intern_map = FxHashMap::default();
         let mut first_modular_word = None;
         let mut first_authored_words = None;
+        let mut first_authored_pages = None;
         // The arena cannot tell an authored `b8` from the seeded `octeti` byte
         // list, so the snapshot carries which widths were authored.
         let authored_bits = snapshot.authored_bits;
@@ -623,6 +643,11 @@ impl TypeTable {
                 && let Type::Words { count } = ty
             {
                 first_authored_words = Some(*count);
+            }
+            if first_authored_pages.is_none()
+                && let Type::Pages { count } = ty
+            {
+                first_authored_pages = Some(*count);
             }
         }
         let interval_step_one = snapshot
@@ -643,6 +668,7 @@ impl TypeTable {
             find_equal_memo: RefCell::new(FxHashMap::default()),
             first_modular_word,
             first_authored_words,
+            first_authored_pages,
             authored_bits,
             default_record_holes: FxHashSet::default(),
             default_empty_record_holes: FxHashSet::default(),
@@ -756,6 +782,7 @@ impl TypeTable {
                 | Type::SizedNumeric(_, _)
                 | Type::Bits(_)
                 | Type::Words { .. }
+                | Type::Pages { .. }
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }
@@ -1044,7 +1071,8 @@ impl TypeTable {
             | Type::Set(_)
             | Type::Tensor(..)
             | Type::Sparsa(..)
-            | Type::BoundedOcteti { .. } => true,
+            | Type::BoundedOcteti { .. }
+            | Type::Pages { .. } => true,
             _ => false,
         }
     }
@@ -1066,7 +1094,8 @@ impl TypeTable {
             | Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedQueue { .. }
-            | Type::BoundedStack { .. } => true,
+            | Type::BoundedStack { .. }
+            | Type::Pages { .. } => true,
             _ => false,
         }
     }
@@ -1574,6 +1603,11 @@ impl TypeTable {
         self.intern(Type::Words { count })
     }
 
+    /// Allocate a 4 KiB page-aligned buffer `paginae<magnitudo N>` / `pN` type.
+    pub fn pages(&mut self, count: IndexId) -> TypeId {
+        self.intern(Type::Pages { count })
+    }
+
     /// Allocate `lista<b8>`, the type the retired `octeti` word, the
     /// `|de ad be ef|` literal and `insere` of a file produce.
     pub fn octeti_list(&mut self) -> TypeId {
@@ -1874,7 +1908,8 @@ impl TypeTable {
             (Type::BoundedTextus { capacity: ac }, Type::BoundedTextus { capacity: bc })
             | (Type::BoundedAscii { capacity: ac }, Type::BoundedAscii { capacity: bc })
             | (Type::BoundedOcteti { capacity: ac }, Type::BoundedOcteti { capacity: bc })
-            | (Type::Words { count: ac }, Type::Words { count: bc }) => self.index_equals(*ac, *bc),
+            | (Type::Words { count: ac }, Type::Words { count: bc })
+            | (Type::Pages { count: ac }, Type::Pages { count: bc }) => self.index_equals(*ac, *bc),
             (Type::PromissumFailable(at, ae), Type::PromissumFailable(bt, be)) => {
                 self.equals(*at, *bt) && self.equals(*ae, *be)
             }
@@ -2374,7 +2409,8 @@ impl TypeTable {
                 Type::BoundedOcteti { capacity: from_cap },
                 Type::BoundedOcteti { capacity: to_cap },
             )
-            | (Type::Words { count: from_cap }, Type::Words { count: to_cap }) => {
+            | (Type::Words { count: from_cap }, Type::Words { count: to_cap })
+            | (Type::Pages { count: from_cap }, Type::Pages { count: to_cap }) => {
                 self.index_equals(*from_cap, *to_cap)
             }
             (
@@ -2570,6 +2606,13 @@ pub enum Type {
     /// 32-bit word-aligned multi-word value family (`verba<magnitudo N>`, `w1`..`w32`).
     /// Value-class (not an aliasing container), backed uniformly by `N` 32-bit words.
     Words {
+        count: IndexId,
+    },
+
+    /// 4 KiB page-aligned buffer family (`paginae<magnitudo N>`, `p1`..`p32`).
+    /// Buffer-class (aliasing container / bounded buffer), backed by `N` 4 KiB pages
+    /// (`32 * N` `w32` blocks / `1024 * N` `b32` words / `4096 * N` bytes).
+    Pages {
         count: IndexId,
     },
 
@@ -2769,7 +2812,7 @@ impl Hash for Type {
                 w.hash(state);
             }
             Self::Bits(w) => w.hash(state),
-            Self::Words { count } => count.hash(state),
+            Self::Words { count } | Self::Pages { count } => count.hash(state),
             Self::ModularWord(w) | Self::SaturatingWord(w) => w.hash(state),
             Self::RangedInt {
                 policy,
@@ -3547,7 +3590,8 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         Type::BoundedTextus { capacity }
         | Type::BoundedAscii { capacity }
         | Type::BoundedOcteti { capacity }
-        | Type::Words { count: capacity } => index_in_bounds(capacity),
+        | Type::Words { count: capacity }
+        | Type::Pages { count: capacity } => index_in_bounds(capacity),
         Type::Primitive(_)
         | Type::TensorEdgePolicy(_)
         | Type::SizedNumeric(_, _)

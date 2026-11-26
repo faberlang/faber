@@ -236,6 +236,7 @@ series = "ซีรีส์"
 census = "สำมะโน"
 ratio = "บันทึก"
 verba = "คำ"
+paginae = "หน้า"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "ช่องทาง"
@@ -2707,6 +2708,26 @@ help = "เลื่อนเลน b32 ทีละเลนด้วย x[i] �
 [diagnostics.SEM011.issues.words_operand_mismatch]
 message = "ตัวดำเนินการคำต้องมีความกว้างเท่ากันและห้ามปนกับตัวเลข"
 help = "ใช้ค่าสองค่าที่มีความกว้าง wN เท่ากัน"
+
+[diagnostics.SEM011.issues.pages_count_out_of_range]
+message = "จำนวนหน้า {count} อยู่นอกช่วงที่อนุญาต 1..=32"
+help = "ใช้จำนวนหน้าคงที่ตั้งแต่ 1 ถึง 32 (p1 ถึง p32 หรือ หน้า<ขนาด N>)"
+
+[diagnostics.SEM011.issues.pages_arithmetic_refused]
+message = "หน้าไม่มีการคำนวณทางคณิตศาสตร์"
+help = "ดึงบล็อก w32 ด้วย x[i] หรือแปลงด้วย ↦ ก่อน"
+
+[diagnostics.SEM011.issues.pages_ordering_refused]
+message = "หน้าไม่มีการเรียงลำดับโดยนัย"
+help = "เปรียบเทียบเลนแยกกันหรือแปลงอย่างชัดเจนก่อน"
+
+[diagnostics.SEM011.issues.pages_shift_refused]
+message = "หน้าไม่มีการเลื่อนบิตข้ามหน้า"
+help = "เลื่อนเลน b32 แยกกันผ่าน x[i][j] แทน"
+
+[diagnostics.SEM011.issues.pages_operand_mismatch]
+message = "ตัวดำเนินการหน้าต้องมีความกว้างเท่ากันและห้ามปนกับตัวเลข"
+help = "ใช้ค่าสองค่าที่มีความกว้าง pN เท่ากัน"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "การเพิ่ม/ลดค่าแบบ postfix ต้องใช้อ็อปแรนด์ numerus"

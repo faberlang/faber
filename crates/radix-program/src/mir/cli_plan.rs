@@ -1932,6 +1932,10 @@ pub(super) fn import_semantic_type_with_nominal(
             let count = import_index_expr_with_nominal(source, target, count, nominal);
             target.words(count)
         }
+        Type::Pages { count } => {
+            let count = import_index_expr_with_nominal(source, target, count, nominal);
+            target.pages(count)
+        }
         Type::SaturatingWord(width) => target.intern(Type::SaturatingWord(width)),
         Type::PolicyFloat(policy, width) => target.intern(Type::PolicyFloat(policy, width)),
         Type::RangedFloat {

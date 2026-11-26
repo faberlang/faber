@@ -236,6 +236,7 @@ series = "سلسلة"
 census = "تعداد"
 ratio = "سجل"
 verba = "كلمات"
+paginae = "صفحات"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "قناة"
@@ -2692,6 +2693,26 @@ help = "أزح خانات b32 الفردية عبر x[i] بدلاً من ذلك"
 [diagnostics.SEM011.issues.words_operand_mismatch]
 message = "يجب أن يكون لمعاملات الكلمات نفس العرض ولا تختلط مع الأرقام"
 help = "استخدم قيمتين من نفس العرض wN"
+
+[diagnostics.SEM011.issues.pages_count_out_of_range]
+message = "عدد الصفحات {count} خارج النطاق المسموح 1..=32"
+help = "استخدم عدداً ثابتاً من 1 إلى 32 (p1 إلى p32 أو صفحات<حجم N>)"
+
+[diagnostics.SEM011.issues.pages_arithmetic_refused]
+message = "لا توجد عمليات حسابية على الصفحات"
+help = "استخرج كتلة w32 عبر x[i] أو حوّل عبر ↦ أولاً"
+
+[diagnostics.SEM011.issues.pages_ordering_refused]
+message = "لا يوجد ترتيب ضمني للصفحات"
+help = "قارن الخانات الفردية أو حوّل صراحةً أولاً"
+
+[diagnostics.SEM011.issues.pages_shift_refused]
+message = "لا توجد إزاحة عبر الصفحات"
+help = "أزح خانات b32 الفردية عبر x[i][j] بدلاً من ذلك"
+
+[diagnostics.SEM011.issues.pages_operand_mismatch]
+message = "يجب أن يكون لمعاملات الصفحات نفس العرض ولا تختلط مع الأرقام"
+help = "استخدم قيمتين من نفس العرض pN"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "postfix increment/decrement يتطلب {numerus} operand"

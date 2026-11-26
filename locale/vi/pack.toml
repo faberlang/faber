@@ -236,6 +236,7 @@ series = "chuỗi"
 census = "điều_tra"
 ratio = "bản_ghi"
 verba = "từ_máy"
+paginae = "trang"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "kênh"
@@ -2728,6 +2729,26 @@ help = "hãy dịch từng làn b32 bằng x[i] thay thế"
 [diagnostics.SEM011.issues.words_operand_mismatch]
 message = "toán hạng từ máy phải cùng độ rộng và không thể trộn với số"
 help = "dùng hai giá trị cùng độ rộng wN"
+
+[diagnostics.SEM011.issues.pages_count_out_of_range]
+message = "số lượng trang {count} nằm ngoài phạm vi cho phép 1..=32"
+help = "dùng số lượng trang tĩnh từ 1 đến 32 (p1 đến p32 hoặc trang<kích_thước N>)"
+
+[diagnostics.SEM011.issues.pages_arithmetic_refused]
+message = "trang không có phép toán số học"
+help = "trích xuất khối w32 bằng x[i] hoặc chuyển đổi bằng ↦ trước"
+
+[diagnostics.SEM011.issues.pages_ordering_refused]
+message = "trang không có thứ tự ngầm định"
+help = "so sánh từng làn riêng lẻ hoặc chuyển đổi tường minh trước"
+
+[diagnostics.SEM011.issues.pages_shift_refused]
+message = "trang không có phép dịch bit xuyên trang"
+help = "hãy dịch từng làn b32 qua x[i][j] thay thế"
+
+[diagnostics.SEM011.issues.pages_operand_mismatch]
+message = "toán hạng trang phải cùng độ rộng và không thể trộn với số"
+help = "dùng hai giá trị cùng độ rộng pN"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "tăng/giảm hậu tố cần toán hạng numerus"

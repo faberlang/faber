@@ -3127,10 +3127,11 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
             | crate::Type::Tensor(..)
             | crate::Type::Param(_)
             | crate::Type::Alias(..)
-            // `bN` / `wN` conversions: the checker refuses the hint by name when
+            // `bN` / `wN` / `pN` conversions: the checker refuses the hint by name when
             // the width stays the same.
             | crate::Type::Bits(_)
             | crate::Type::Words { .. }
+            | crate::Type::Pages { .. }
             | crate::Type::Error => return true,
             // `lista<bN> ↔ lista<number>` takes `via le|be` exactly when the
             // width changes; the checker owns that rule, since only it sees

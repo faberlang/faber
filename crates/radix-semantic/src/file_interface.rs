@@ -516,6 +516,8 @@ pub enum InterfaceTypeSnapshot {
     Bits(radix_types::BitsWidth),
     /// Multi-word value family (`verba<magnitudo N>` / `w1`–`w32`).
     Words(InterfaceIndexSnapshot),
+    /// 4 KiB page-aligned buffer family (`paginae<magnitudo N>` / `p1`–`p32`).
+    Pages(InterfaceIndexSnapshot),
     /// Wrapping integer word at the stated width.
     ModularWord(NumericWidth),
     /// Saturating integer word at the stated width.
@@ -1362,6 +1364,9 @@ fn snapshot_interface_type_inner(
         Type::Words { count } => Ok(InterfaceTypeSnapshot::Words(snapshot_interface_index(
             *count, types, interner,
         )?)),
+        Type::Pages { count } => Ok(InterfaceTypeSnapshot::Pages(snapshot_interface_index(
+            *count, types, interner,
+        )?)),
         Type::ModularWord(width) => Ok(InterfaceTypeSnapshot::ModularWord(*width)),
         Type::SaturatingWord(width) => Ok(InterfaceTypeSnapshot::SaturatingWord(*width)),
         Type::RangedInt {
@@ -1778,6 +1783,10 @@ fn import_interface_type_inner(
         InterfaceTypeSnapshot::Words(count) => {
             let count = import_interface_index(count, types, interner)?;
             Ok(types.words(count))
+        }
+        InterfaceTypeSnapshot::Pages(count) => {
+            let count = import_interface_index(count, types, interner)?;
+            Ok(types.pages(count))
         }
         InterfaceTypeSnapshot::ModularWord(width) => Ok(types.intern(Type::ModularWord(*width))),
         InterfaceTypeSnapshot::SaturatingWord(width) => {

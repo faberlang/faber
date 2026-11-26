@@ -1408,6 +1408,7 @@ impl Parser {
         // pattern such as `casu u8` would become an ordinary name pattern.
         if radix_types::numeric_width::is_numeric_width_type_sugar(source)
             || radix_types::numeric_width::parse_words_sugar_count(source).is_some()
+            || radix_types::numeric_width::parse_pages_sugar_count(source).is_some()
         {
             return true;
         }
@@ -2438,6 +2439,10 @@ mod name_hole_test;
 #[cfg(test)]
 #[path = "words_test.rs"]
 mod words_test;
+
+#[cfg(test)]
+#[path = "pages_test.rs"]
+mod pages_test;
 
 #[cfg(test)]
 #[path = "underscore_name_test.rs"]

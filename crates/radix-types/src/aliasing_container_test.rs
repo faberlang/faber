@@ -89,3 +89,21 @@ fn optional_vector_is_not_an_aliasing_container() {
     assert!(!types.is_aliasing_container_through_option(optional_vector));
     assert!(!types.binds_by_sharing_through_option(optional_vector));
 }
+
+#[test]
+fn pages_is_buffer_class_and_words_is_value_class() {
+    let mut types = TypeTable::new();
+    let count = types.intern_index(IndexExpr::Literal(4));
+    let words = types.words(count);
+    let pages = types.pages(count);
+
+    assert!(!types.is_aliasing_container(words));
+    assert!(!types.is_bounded_buffer(words));
+    assert!(!types.binds_by_sharing(words));
+
+    assert!(types.is_aliasing_container(pages));
+    assert!(types.is_bounded_buffer(pages));
+    assert!(types.binds_by_sharing(pages));
+    assert!(!types.is_scalar_for_access_marker(pages));
+    assert_eq!(types.first_authored_pages(), Some(count));
+}

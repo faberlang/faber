@@ -155,6 +155,7 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::ModularWord(_)
         | Type::Bits(_)
         | Type::Words { .. }
+        | Type::Pages { .. }
         | Type::RangedInt { .. }
         | Type::WitnessRangedInt { .. }
         | Type::SaturatingWord(_) => Bucket::Physical,

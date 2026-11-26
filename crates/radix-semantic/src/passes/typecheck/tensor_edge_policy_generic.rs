@@ -788,6 +788,7 @@ fn type_contains_param(
         | Type::BoundedAscii { .. }
         | Type::BoundedOcteti { .. }
         | Type::Words { .. }
+        | Type::Pages { .. }
         | Type::SizedNumeric(_, _)
         | Type::Bits(_)
         | Type::ModularWord(_)

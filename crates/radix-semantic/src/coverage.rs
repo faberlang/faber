@@ -388,6 +388,7 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         | Type::SizedNumeric(_, _)
         | Type::Bits(_)
         | Type::Words { .. }
+        | Type::Pages { .. }
         | Type::ModularWord(_)
         | Type::SaturatingWord(_)
         | Type::RangedInt { .. }

@@ -273,7 +273,7 @@ range_glyph ::= '‥' | '…'
 # [131] range_bound
 range_bound ::= '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'kích_thước'? IDENTIFIER (('+' | '-') NATURAL)?
 # [132] width_type_sugar
-width_type_sugar ::= WIDTH_MARKER | WORDS_SUGAR | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
+width_type_sugar ::= WIDTH_MARKER | WORDS_SUGAR | PAGES_SUGAR | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
 # [133] shape_suffix
 shape_suffix ::= '[' figura_list? ']'
 # [134] figura
@@ -614,37 +614,39 @@ NEWLINE ::=
 WIDTH_MARKER ::=
 # [302] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [303] LISTA_WIDTH_SUGAR
+# [303] PAGES_SUGAR
+PAGES_SUGAR ::=
+# [304] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [304] TENSOR_WIDTH_SUGAR
+# [305] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [305] SPARSA_WIDTH_SUGAR
+# [306] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [306] VECTOR_WIDTH_SUGAR
+# [307] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [307] MATRIX_WIDTH_SUGAR
+# [308] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [308] FRONTMATTER_DELIMITER
+# [309] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [309] TOML_LINES
+# [310] TOML_LINES
 TOML_LINES ::=
-# [310] TOML_MARKER
+# [311] TOML_MARKER
 TOML_MARKER ::=
-# [311] FABER_MARKER
+# [312] FABER_MARKER
 FABER_MARKER ::=
-# [312] FABER_TEST_MARKER
+# [313] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [313] STREAM_MARKER
+# [314] STREAM_MARKER
 STREAM_MARKER ::=
-# [314] STREAM_LINES
+# [315] STREAM_LINES
 STREAM_LINES ::=
-# [315] ANNOTATION_NAME
+# [316] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [316] ANNOTATION_FIELD_NAME
+# [317] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [317] NON_NEWLINE_TOKEN
+# [318] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [318] NO_NEWLINE
+# [319] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -665,6 +667,7 @@ NO_NEWLINE ::=
 | [`NEWLINE`](#newline) | `#newline` | capture-pending |
 | [`WIDTH_MARKER`](#width-marker) | `#width-marker` | capture-pending |
 | [`WORDS_SUGAR`](#words-sugar) | `#words-sugar` | capture-pending |
+| [`PAGES_SUGAR`](#pages-sugar) | `#pages-sugar` | capture-pending |
 | [`LISTA_WIDTH_SUGAR`](#lista-width-sugar) | `#lista-width-sugar` | capture-pending |
 | [`TENSOR_WIDTH_SUGAR`](#tensor-width-sugar) | `#tensor-width-sugar` | capture-pending |
 | [`SPARSA_WIDTH_SUGAR`](#sparsa-width-sugar) | `#sparsa-width-sugar` | capture-pending |
@@ -991,6 +994,7 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `NEWLINE` | `capture-pending` | scan.rs scan_line_break; LF or CRLF; TokenKind::Newline |
 | `WIDTH_MARKER` | `capture-pending` | parser type-position identifier i8/i16/i32/i64/u8/u16/u32/u64 and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i8 … u64 (modulus; no d64, no float); every integer width i8 … u64 and float width f16 … f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token |
 | `WORDS_SUGAR` | `capture-pending` | parser type-position identifier w1..w32 (1 <= N <= 32, locale-invariant, type-position only so value identifiers w1/w2 stay unreserved); long form verba<magnitudo N> (en words<size N>); not a lexer token |
+| `PAGES_SUGAR` | `capture-pending` | parser type-position identifier p1..p32 (1 <= N <= 32, locale-invariant, type-position only so value identifiers p1/p2 stay unreserved); long form paginae<magnitudo N> (en pages<size N>); not a lexer token |
 | `LISTA_WIDTH_SUGAR` | `capture-pending` | parser type-position l + numeric WIDTH_MARKER (except inf) or b8/b16/b32/b64: lb8/lb16/lb32/lb64 denote lista<b8>/lista<b16>/lista<b32>/lista<b64>; other collection prefixes do not accept bits widths; not a lexer token |
 | `TENSOR_WIDTH_SUGAR` | `capture-pending` | parser type-position t + WIDTH_MARKER; not a lexer token |
 | `SPARSA_WIDTH_SUGAR` | `capture-pending` | parser type-position s + WIDTH_MARKER; not a lexer token |

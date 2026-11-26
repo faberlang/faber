@@ -1157,6 +1157,7 @@ impl Lowerer<'_> {
             | Type::BoundedAscii { .. }
             | Type::BoundedOcteti { .. }
             | Type::Words { .. }
+            | Type::Pages { .. }
             | Type::SizedNumeric(..)
             | Type::Bits(_)
             | Type::ModularWord(_)

@@ -772,6 +772,13 @@ impl TypeChecker<'_> {
                 };
                 return self.types.words(count);
             }
+            (Type::Pages { count: ca }, Type::Pages { count: cb }) => {
+                let Ok(count) = super::tensor_index::unify_tensor_shape_indices(self, ca, cb, span)
+                else {
+                    return self.error_type;
+                };
+                return self.types.pages(count);
+            }
             (
                 Type::BoundedArray {
                     element: ea,

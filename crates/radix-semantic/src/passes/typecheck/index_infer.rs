@@ -1098,6 +1098,7 @@ impl TypeChecker<'_> {
             | Type::BoundedTextus { capacity }
             | Type::BoundedOcteti { capacity }
             | Type::Words { count: capacity }
+            | Type::Pages { count: capacity }
             | Type::BoundedArray { capacity, .. } => *capacity,
             _ => return false,
         };
@@ -1186,7 +1187,8 @@ fn collect_value_parameter_extents(
         Type::BoundedTextus { capacity }
         | Type::BoundedAscii { capacity }
         | Type::BoundedOcteti { capacity }
-        | Type::Words { count: capacity } => {
+        | Type::Words { count: capacity }
+        | Type::Pages { count: capacity } => {
             check_index(*capacity, seen_indices, out);
         }
         Type::Map(key, value) | Type::Ledger(key, value) => {

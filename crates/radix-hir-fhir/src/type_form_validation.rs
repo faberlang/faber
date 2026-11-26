@@ -1705,9 +1705,11 @@ fn validate_type_form(
                         validate_policy_range(form, ty, site, check_symbol)?;
                     }
                 }
-                radix_types::Type::Bits(_) | radix_types::Type::Words { .. } => {
-                    // A bare width word (`b8`, `w4`) is authored at SHORT level; the
-                    // long form remains legal for a spelled-out head (`words<size N>`).
+                radix_types::Type::Bits(_)
+                | radix_types::Type::Words { .. }
+                | radix_types::Type::Pages { .. } => {
+                    // A bare width word (`b8`, `w4`, `p4`) is authored at SHORT level; the
+                    // long form remains legal for a spelled-out head (`words<size N>`, `pages<size N>`).
                     if !matches!(level.0, 0 | 1) || !form.args.is_empty() {
                         return Err(type_presentation_issue("semantic_level_or_arity", site));
                     }

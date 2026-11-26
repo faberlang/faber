@@ -1061,6 +1061,21 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "words_operand_mismatch" => Some(
             "use two values of the same wN width; a wN does not mix with numbers or other widths".to_owned(),
         ),
+        "pages_count_out_of_range" => Some(
+            "use a static page count from 1 to 32 (p1 through p32, or pages<size N>)".to_owned(),
+        ),
+        "pages_arithmetic_refused" => Some(
+            "pages have no arithmetic; extract a w32 block with x[i] or convert with ↦ first".to_owned(),
+        ),
+        "pages_ordering_refused" => Some(
+            "pages have no implicit ordering; compare individual lanes or convert explicitly first".to_owned(),
+        ),
+        "pages_shift_refused" => Some(
+            "pages have no cross-page shift; shift individual b32 lanes via x[i][j] instead".to_owned(),
+        ),
+        "pages_operand_mismatch" => Some(
+            "use two values of the same pN width; a pN does not mix with numbers or other widths".to_owned(),
+        ),
         "same_width_integer_operands_required" => {
             Some("convert integer operands to the same width before applying this operator".to_owned())
         }

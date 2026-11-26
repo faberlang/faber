@@ -34,6 +34,7 @@ impl KeywordSurface for LaSurface {
             TypeBindingKind::Primitive(Primitive::Octeti) => "octeti",
             TypeBindingKind::Ratio => "ratio",
             TypeBindingKind::Words => "verba",
+            TypeBindingKind::Pages => "paginae",
             TypeBindingKind::TrappingWord => "exactus",
             TypeBindingKind::SaturatingWord => "saturatus",
             TypeBindingKind::Collection(CollectionKind::Lista) => "lista",

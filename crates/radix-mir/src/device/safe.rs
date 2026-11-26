@@ -467,6 +467,7 @@ impl<'a> DeviceSafeClassifier<'a> {
                     | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
                     | Type::Bits(_)
                     | Type::Words { .. }
+                    | Type::Pages { .. }
             )
         };
         conversion.store.is_none()
@@ -509,6 +510,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::WitnessRangedInt { .. }
             | Type::Bits(_)
             | Type::Words { .. }
+            | Type::Pages { .. }
             | Type::Atomic(_)
             | Type::Tensor(_, _)
             | Type::Vector(_, _)

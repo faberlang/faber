@@ -336,6 +336,7 @@ impl Parser {
             } else if path.len() == 1 {
                 if radix_types::numeric_width::is_standalone_width_name(&name_str)
                     || radix_types::numeric_width::parse_words_sugar_count(&name_str).is_some()
+                    || radix_types::numeric_width::parse_pages_sugar_count(&name_str).is_some()
                 {
                     form = TypeFormLevel::SHORT;
                 }

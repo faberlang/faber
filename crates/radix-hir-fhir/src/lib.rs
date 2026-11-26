@@ -38,6 +38,10 @@ mod validate;
 #[path = "words_test.rs"]
 mod words_test;
 
+#[cfg(test)]
+#[path = "pages_test.rs"]
+mod pages_test;
+
 /// Unit snapshot schema and portable semantic fact records.
 ///
 /// Construct records from one coherent analyzed module and its arenas; public fields and serde

@@ -117,6 +117,7 @@ impl KeywordSurface for LatinSurface {
             TypeBindingKind::ModularWord => "modulus",
             TypeBindingKind::Ratio => "ratio",
             TypeBindingKind::Words => "verba",
+            TypeBindingKind::Pages => "paginae",
             _ => "ignotum",
         }
     }

@@ -248,6 +248,7 @@ series = "series"
 census = "census"
 ratio = "ratio"
 verba = "verba"
+paginae = "paginae"
 # Conversation family (DECISIONS D6.16). The meus/tuus rows also spell
 # the sermo view methods `s.meus<T>()` / `s.tuus<T>()`.
 sermo = "sermo"
@@ -3577,6 +3578,26 @@ help = "transmove singula b32 per x[i] potius"
 [diagnostics.SEM011.issues.words_operand_mismatch]
 message = "operandi verborum eandem magnitudinem habere debent neque cum numeris misceri possunt"
 help = "adhibe duos valores eiusdem magnitudinis wN"
+
+[diagnostics.SEM011.issues.pages_count_out_of_range]
+message = "numerus paginarum {count} extra fines admissos 1..=32 est"
+help = "adhibe numerum paginarum staticum inter 1 et 32 (p1 usque ad p32, aut paginae<magnitudo N>)"
+
+[diagnostics.SEM011.issues.pages_arithmetic_refused]
+message = "paginae arithmeticam non habent"
+help = "extrahe w32 per x[i] aut verte per ↦ prius"
+
+[diagnostics.SEM011.issues.pages_ordering_refused]
+message = "paginae ordinem implicitum non habent"
+help = "compara singula w32/b32 aut verte explicite prius"
+
+[diagnostics.SEM011.issues.pages_shift_refused]
+message = "paginae translationem trans paginas non habent"
+help = "transmove singula b32 per x[i][j] potius"
+
+[diagnostics.SEM011.issues.pages_operand_mismatch]
+message = "operandi paginarum eandem magnitudinem habere debent neque cum numeris misceri possunt"
+help = "adhibe duos valores eiusdem magnitudinis pN"
 
 [diagnostics.SEM011.issues.postfix_inc_dec_numerus_operand]
 message = "postfix increment/decrement requires numerus operand"

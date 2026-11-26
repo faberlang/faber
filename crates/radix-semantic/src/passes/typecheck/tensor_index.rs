@@ -1173,6 +1173,16 @@ pub(super) fn classify_static_index_range(
             };
             vec![*value]
         }
+        Type::Pages { count } => {
+            let count = checker.resolve_index(count);
+            let IndexExpr::Literal(value) = checker.types.get_index(count) else {
+                return StaticIndexRange::Unknown;
+            };
+            let Some(blocks) = value.checked_mul(32) else {
+                return StaticIndexRange::Unknown;
+            };
+            vec![blocks]
+        }
         Type::Tensor(_, shape) | Type::Matrix(_, shape) => static_tensor_bounds(checker, shape),
         _ => return StaticIndexRange::Unknown,
     };

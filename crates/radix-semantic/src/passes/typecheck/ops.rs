@@ -1516,6 +1516,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.words_negation(operand_ty, operand.span) {
                     return result;
                 }
+                if let Some(result) = self.pages_negation(operand_ty, operand.span) {
+                    return result;
+                }
                 if self.is_infer(self.resolve_inferred_type(operand_ty)) {
                     let number = self.number_type();
                     return self.unify_assign_issue(
@@ -1590,6 +1593,10 @@ impl TypeChecker<'_> {
                 }
                 if self.words_count_of(operand_resolved).is_some() {
                     // `¬` flips all N 32-bit words and keeps `wN`.
+                    return self.numeric_expected_type(operand_resolved);
+                }
+                if self.pages_count_of(operand_resolved).is_some() {
+                    // `¬` flips all 1024 * N 32-bit words and keeps `pN`.
                     return self.numeric_expected_type(operand_resolved);
                 }
                 if self.integer_shape(operand_resolved).is_none() {
@@ -1918,6 +1925,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
+                if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -1964,6 +1974,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
+                if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -1994,6 +2007,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
+                if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -2018,6 +2034,9 @@ impl TypeChecker<'_> {
                 if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
+                if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
@@ -2038,6 +2057,9 @@ impl TypeChecker<'_> {
                     return self.error_type;
                 }
                 if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
+                if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
@@ -2109,6 +2131,9 @@ impl TypeChecker<'_> {
                     return self.error_type;
                 }
                 if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+                    return result;
+                }
+                if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
                     return result;
                 }
                 if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
@@ -2231,6 +2256,9 @@ impl TypeChecker<'_> {
         if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
+        if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
+            return result;
+        }
         if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
@@ -2288,6 +2316,9 @@ impl TypeChecker<'_> {
             return self.types.primitive(Primitive::Ignotum);
         }
         if let Some(result) = self.words_binary(op, lhs_ty, rhs_ty, lhs.span) {
+            return result;
+        }
+        if let Some(result) = self.pages_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
         if let Some(result) = self.bits_binary(op, lhs_ty, rhs_ty, lhs.span) {

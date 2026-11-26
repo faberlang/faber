@@ -1072,6 +1072,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             | Type::SizedNumeric(_, _)
             | Type::Bits(_)
             | Type::Words { .. }
+            | Type::Pages { .. }
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }

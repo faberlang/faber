@@ -1068,6 +1068,10 @@ impl Lowerer<'_> {
             return Some(self.lower_words_type(params));
         }
 
+        if name_str == "paginae" {
+            return Some(self.lower_pages_type(params));
+        }
+
         if let Some(word_count) = crate::numeric_width::parse_words_sugar_count(name_str) {
             if !params.is_empty() {
                 self.error(crate::numeric_width::WidthLowerIssue::Params.issue());
@@ -1086,6 +1090,26 @@ impl Lowerer<'_> {
             }
             let count = self.types.intern_index(IndexExpr::Literal(word_count));
             return Some(self.types.words(count));
+        }
+
+        if let Some(page_count) = crate::numeric_width::parse_pages_sugar_count(name_str) {
+            if !params.is_empty() {
+                self.error(crate::numeric_width::WidthLowerIssue::Params.issue());
+                return Some(self.types.intern(Type::Error));
+            }
+            if page_count == 0 || page_count > radix_types::numeric_width::MAX_PAGES_COUNT {
+                self.push_error(
+                    crate::SemanticErrorKind::OperandTypesInvalid,
+                    vec![
+                        DiagnosticArg::new("issue", "pages_count_out_of_range"),
+                        DiagnosticArg::new("count", page_count.to_string()),
+                    ],
+                    self.current_span,
+                );
+                return Some(self.types.intern(Type::Error));
+            }
+            let count = self.types.intern_index(IndexExpr::Literal(page_count));
+            return Some(self.types.pages(count));
         }
 
         if crate::numeric_width::is_standalone_width_name(name_str) {
@@ -1348,6 +1372,7 @@ impl Lowerer<'_> {
             }
             crate::locale::TypeBindingKind::Ratio => Some(self.lower_ratio_type(params)),
             crate::locale::TypeBindingKind::Words => Some(self.lower_words_type(params)),
+            crate::locale::TypeBindingKind::Pages => Some(self.lower_pages_type(params)),
             // Shape families require dedicated TypeExprKind nodes, not a flat argument list.
             // Other rows have no direct constructor in this locale dispatcher and continue
             // through canonical-name lookup. In particular, bare series keeps its dynamic
@@ -1433,6 +1458,34 @@ impl Lowerer<'_> {
                     return self.types.intern(Type::Error);
                 }
                 self.types.words(count)
+            }
+            _ => {
+                self.error("primitive_params");
+                self.types.intern(Type::Error)
+            }
+        }
+    }
+
+    fn lower_pages_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
+        match params {
+            [count_arg] => {
+                let Some(count) = self.lower_generic_index_arg(count_arg) else {
+                    return self.types.intern(Type::Error);
+                };
+                if let IndexExpr::Literal(n) = self.types.get_index(count)
+                    && (*n == 0 || *n > radix_types::numeric_width::MAX_PAGES_COUNT)
+                {
+                    self.push_error(
+                        crate::SemanticErrorKind::OperandTypesInvalid,
+                        vec![
+                            DiagnosticArg::new("issue", "pages_count_out_of_range"),
+                            DiagnosticArg::new("count", n.to_string()),
+                        ],
+                        self.current_span,
+                    );
+                    return self.types.intern(Type::Error);
+                }
+                self.types.pages(count)
             }
             _ => {
                 self.error("primitive_params");

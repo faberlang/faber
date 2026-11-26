@@ -382,7 +382,8 @@ impl TypeChecker<'_> {
                 | Type::Vector(..)
                 | Type::Tuple(_)
                 | Type::Primitive(_)
-                | Type::Words { .. } => {
+                | Type::Words { .. }
+                | Type::Pages { .. } => {
                     self.invalid_operand_types(ISSUE_WINDOW_REQUIRES_LIST, object_span);
                     return self.error_type;
                 }
@@ -405,6 +406,13 @@ impl TypeChecker<'_> {
                 self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
             }
             return self.types.bits(radix_types::BitsWidth::B32);
+        }
+        if let Type::Pages { .. } = resolved_kind {
+            if !self.is_integer(idx_ty) {
+                self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
+            }
+            let w32_count = self.types.intern_index(radix_types::IndexExpr::Literal(32));
+            return self.types.words(w32_count);
         }
         let kind = match resolved_kind {
             Type::Array(elem)

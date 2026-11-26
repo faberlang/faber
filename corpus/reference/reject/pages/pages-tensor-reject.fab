@@ -1,0 +1,17 @@
++++ toml
+term = "pages"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "base_type"]
+category = "pages"
+canonical = false
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM016:unsupported_conversio"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(p1 a) → tensor<u32, [1024]> {
+    return a ↦ tensor<u32, [1024]>
+}

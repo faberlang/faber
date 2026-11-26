@@ -252,6 +252,7 @@ mod loop_shape;
 mod member_privacy;
 /// Scalar numeric method normalization and canonical method names for presentation consumers.
 mod numeric_twin;
+mod pages;
 /// Source-family admission and key/result typing for sort expressions.
 mod sort_expr;
 #[cfg(test)]

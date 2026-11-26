@@ -467,6 +467,18 @@ impl super::FaberCodegen<'_> {
                     self.list_count_to_faber(*count, surface)
                 ),
             },
+            Type::Pages { count } => match self.types.get_index(*count) {
+                IndexExpr::Literal(n)
+                    if (1..=radix_types::numeric_width::MAX_PAGES_COUNT).contains(n) =>
+                {
+                    format!("p{n}")
+                }
+                _ => format!(
+                    "{}<{}>",
+                    surface.type_surface(TypeBindingKind::Pages),
+                    self.list_count_to_faber(*count, surface)
+                ),
+            },
         }
     }
 
@@ -868,6 +880,20 @@ impl super::FaberCodegen<'_> {
                     )),
                 }
             }
+            // Pages short sugar (`p1`..`p32`) is bare, locale-neutral.
+            Type::Pages { count } => {
+                Self::expect_no_form_args(form)?;
+                match self.types.get_index(*count) {
+                    IndexExpr::Literal(n)
+                        if (1..=radix_types::numeric_width::MAX_PAGES_COUNT).contains(n) =>
+                    {
+                        Ok(format!("p{n}"))
+                    }
+                    _ => Err(malformed_type_form(
+                        "short pages form requires a literal count in 1..=32".to_owned(),
+                    )),
+                }
+            }
             Type::Array(_) => Ok(format!("l{}", self.fused_width_marker(form)?)),
             Type::Tensor(_, shape) => match form.args.as_slice() {
                 [HirTypeFormArg::Type(child), HirTypeFormArg::Size(index)]
@@ -1007,6 +1033,14 @@ impl super::FaberCodegen<'_> {
                 Ok(format!(
                     "{}<{}>",
                     surface.type_surface(TypeBindingKind::Words),
+                    self.list_count_to_faber(*count, surface)
+                ))
+            }
+            Type::Pages { count } => {
+                Self::expect_no_form_args(form)?;
+                Ok(format!(
+                    "{}<{}>",
+                    surface.type_surface(TypeBindingKind::Pages),
                     self.list_count_to_faber(*count, surface)
                 ))
             }

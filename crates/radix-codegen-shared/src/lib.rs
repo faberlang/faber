@@ -64,6 +64,8 @@ pub mod list_window_gate;
 pub mod lista_lift_gate;
 /// HIR declaration spelling recovery and lexical binding classification.
 pub mod names;
+/// 4 KiB page-aligned buffer (`p1`–`p32` / `paginae<magnitudo N>`) admission checks.
+pub mod pages_gate;
 /// Type admission and unlowered ranged-value rejection; see the module contracts.
 pub mod ranged_int_gate;
 /// Shared runtime call-label vocabulary; see the owning module.
@@ -468,6 +470,8 @@ pub use leaf_gate::{collect_ad_routes, reject_unsupported_leaf};
 pub use ledger_gate::reject_ledger_type;
 /// List-window admission, owned by [`list_window_gate`].
 pub use list_window_gate::reject_list_window;
+/// Page-buffer type admission, owned by [`pages_gate`].
+pub use pages_gate::reject_pages_type;
 /// Ranged-value rejection helpers, owned by [`ranged_int_gate`].
 pub use ranged_int_gate::{
     reject_ranged_float_type, reject_ranged_int_type, reject_ranged_list_type,

@@ -383,6 +383,7 @@ pub(super) fn portable_tensor_edge_type_identity(
         // Bits have no tensor-edge provider identity.
         | Type::Bits(_)
         | Type::Words { .. }
+        | Type::Pages { .. }
         | Type::Func(_)
         | Type::Param(_)
         | Type::Infer(_)

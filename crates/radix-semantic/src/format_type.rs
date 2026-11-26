@@ -111,6 +111,14 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             }
             _ => format!("verba<{}>", format_capacity(*count, types, interner)),
         },
+        Type::Pages { count } => match types.get_index(*count) {
+            radix_types::IndexExpr::Literal(n)
+                if (1..=radix_types::numeric_width::MAX_PAGES_COUNT).contains(n) =>
+            {
+                format!("p{n}")
+            }
+            _ => format!("paginae<{}>", format_capacity(*count, types, interner)),
+        },
 
         Type::Map(key, value) => format!(
             "tabula<{}, {}>",

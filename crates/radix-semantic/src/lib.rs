@@ -1516,6 +1516,7 @@ fn register_locale_pack_type_spellings(
                 | TypeBindingKind::Relational(_)
                 | TypeBindingKind::Ratio
                 | TypeBindingKind::Words
+                | TypeBindingKind::Pages
                 | TypeBindingKind::Erratum
                 | TypeBindingKind::Trapped
                 | TypeBindingKind::Frame(_)

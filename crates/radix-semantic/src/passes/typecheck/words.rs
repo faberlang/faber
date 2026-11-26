@@ -128,7 +128,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn words_scaled_index_matches(
+    pub(super) fn words_scaled_index_matches(
         &mut self,
         count: IndexId,
         target_cap: IndexId,
@@ -171,7 +171,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn finish_words_conversion(
+    pub(super) fn finish_words_conversion(
         &mut self,
         source_ty: TypeId,
         target: TypeId,
@@ -188,7 +188,7 @@ impl TypeChecker<'_> {
         result
     }
 
-    fn check_words_via_none(&mut self, params: &[Symbol], span: Span) -> bool {
+    pub(super) fn check_words_via_none(&mut self, params: &[Symbol], span: Span) -> bool {
         if !params.is_empty() {
             self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
             return false;
@@ -196,7 +196,7 @@ impl TypeChecker<'_> {
         true
     }
 
-    fn check_words_via_endian(&mut self, params: &[Symbol], span: Span) -> bool {
+    pub(super) fn check_words_via_endian(&mut self, params: &[Symbol], span: Span) -> bool {
         if params.is_empty() {
             self.invalid_conversion(BITS_VIA_CLAUSE_REQUIRED, span);
             return false;
@@ -230,7 +230,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn is_unbounded_b32_list(&self, ty: TypeId) -> bool {
+    pub(super) fn is_unbounded_b32_list(&self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
         matches!(
@@ -239,7 +239,7 @@ impl TypeChecker<'_> {
         )
     }
 
-    fn bounded_b32_list_capacity(&self, ty: TypeId) -> Option<IndexId> {
+    pub(super) fn bounded_b32_list_capacity(&self, ty: TypeId) -> Option<IndexId> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
         match self.types.get(peeled) {
@@ -252,7 +252,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn is_unbounded_b8_list(&self, ty: TypeId) -> bool {
+    pub(super) fn is_unbounded_b8_list(&self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
         match self.types.get(peeled) {
@@ -262,7 +262,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn bounded_b8_list_capacity(&self, ty: TypeId) -> Option<IndexId> {
+    pub(super) fn bounded_b8_list_capacity(&self, ty: TypeId) -> Option<IndexId> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
         match self.types.get(peeled) {

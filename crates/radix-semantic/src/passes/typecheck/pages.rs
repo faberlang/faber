@@ -1,0 +1,233 @@
+//! Semantic typechecking for the `p1`–`p32` / `paginae<magnitudo N>` 4 KiB page-aligned buffer family.
+//!
+//! Covers:
+//! - Admitted whole-value equality (`≡`, `≢`) and word-wise bitwise ops (`∧`, `∨`, `⊻`, `¬`).
+//! - Refused numeric arithmetic (`+`, `-`, `*`, `/`, `%`, `÷`, unary `-`),
+//!   implicit ordering (`≺`, `≤`, `≻`, `≥`), and cross-word/cross-page shifts (`⇐`, `⇒`).
+//! - Explicit conversions (`↦`) per `#2559` (amended `#2555`).
+
+use super::TypeChecker;
+use radix_hir::{HirBinOp, HirExpression};
+use radix_lexer::{Span, Symbol};
+use radix_types::{IndexExpr, IndexId, Type, TypeId};
+
+const PAGES_ARITHMETIC_REFUSED: &str = "pages_arithmetic_refused";
+const PAGES_ORDERING_REFUSED: &str = "pages_ordering_refused";
+const PAGES_SHIFT_REFUSED: &str = "pages_shift_refused";
+const PAGES_OPERAND_MISMATCH: &str = "pages_operand_mismatch";
+
+const BITS_CONVERSION_WIDTH_MISMATCH: &str = "bits_conversion_width_mismatch";
+const UNSUPPORTED_CONVERSIO: &str = "unsupported_conversio";
+
+impl TypeChecker<'_> {
+    /// Returns the page count `IndexId` if `ty` resolves to `Type::Pages`.
+    pub(super) fn pages_count_of(&self, ty: TypeId) -> Option<IndexId> {
+        let resolved = self.resolve_inferred_type(ty);
+        let (_, peeled) = self.types.peel_access_marker(resolved);
+        let mut current = peeled;
+        while let Type::Alias(_, inner) = self.types.get(current) {
+            current = *inner;
+        }
+        match self.types.get(current) {
+            Type::Pages { count } => Some(*count),
+            _ => None,
+        }
+    }
+
+    /// Refuses unary negation `-x` on a `pN` operand.
+    pub(super) fn pages_negation(&mut self, operand_ty: TypeId, span: Span) -> Option<TypeId> {
+        if self.pages_count_of(operand_ty).is_some() {
+            self.invalid_operand_types(PAGES_ARITHMETIC_REFUSED, span);
+            return Some(self.error_type);
+        }
+        None
+    }
+
+    /// Checks binary operations when either operand is `Type::Pages`.
+    pub(super) fn pages_binary(
+        &mut self,
+        op: HirBinOp,
+        lhs_ty: TypeId,
+        rhs_ty: TypeId,
+        span: Span,
+    ) -> Option<TypeId> {
+        let lhs_count = self.pages_count_of(lhs_ty);
+        let rhs_count = self.pages_count_of(rhs_ty);
+        if lhs_count.is_none() && rhs_count.is_none() {
+            return None;
+        }
+        let either_error = self.types.equals(lhs_ty, self.error_type)
+            || self.types.equals(rhs_ty, self.error_type);
+        let same_width =
+            matches!((lhs_count, rhs_count), (Some(a), Some(b)) if self.types.index_equals(a, b));
+
+        match op {
+            HirBinOp::Add
+            | HirBinOp::Sub
+            | HirBinOp::Mul
+            | HirBinOp::Div
+            | HirBinOp::Mod
+            | HirBinOp::TrueDiv => {
+                if !either_error {
+                    self.invalid_operand_types(PAGES_ARITHMETIC_REFUSED, span);
+                }
+                Some(self.error_type)
+            }
+            HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq => {
+                if !either_error {
+                    self.invalid_operand_types(PAGES_ORDERING_REFUSED, span);
+                }
+                Some(self.error_type)
+            }
+            HirBinOp::Shl | HirBinOp::Shr => {
+                if !either_error {
+                    self.invalid_operand_types(PAGES_SHIFT_REFUSED, span);
+                }
+                Some(self.error_type)
+            }
+            HirBinOp::Eq | HirBinOp::NotEq | HirBinOp::StrictEq | HirBinOp::StrictNotEq => {
+                if !either_error && !same_width {
+                    self.invalid_operand_types(PAGES_OPERAND_MISMATCH, span);
+                }
+                Some(self.bool_type())
+            }
+            HirBinOp::BitAnd | HirBinOp::BitOr | HirBinOp::BitXor => {
+                if either_error {
+                    return Some(self.error_type);
+                }
+                if !same_width {
+                    self.invalid_operand_types(PAGES_OPERAND_MISMATCH, span);
+                    return Some(self.error_type);
+                }
+                Some(self.resolve_inferred_type(lhs_ty))
+            }
+            _ => None,
+        }
+    }
+
+    fn is_w32_type(&mut self, ty: TypeId) -> bool {
+        let Some(count) = self.words_count_of(ty) else {
+            return false;
+        };
+        let resolved = self.resolve_index(count);
+        matches!(self.types.get_index(resolved), IndexExpr::Literal(32))
+    }
+
+    fn is_unbounded_w32_list(&mut self, ty: TypeId) -> bool {
+        let resolved = self.resolve_inferred_type(ty);
+        let (_, peeled) = self.types.peel_access_marker(resolved);
+        match self.types.get(peeled).clone() {
+            Type::Array(elem) => self.is_w32_type(elem),
+            _ => false,
+        }
+    }
+
+    fn bounded_w32_list_capacity(&mut self, ty: TypeId) -> Option<IndexId> {
+        let resolved = self.resolve_inferred_type(ty);
+        let (_, peeled) = self.types.peel_access_marker(resolved);
+        match self.types.get(peeled).clone() {
+            Type::BoundedArray { element, capacity } if self.is_w32_type(element) => Some(capacity),
+            _ => None,
+        }
+    }
+
+    /// Checks explicit conversions (`↦`) involving `Type::Pages`.
+    ///
+    /// Returns `None` when neither source nor target involves `Type::Pages`.
+    pub(super) fn check_pages_conversion(
+        &mut self,
+        source_ty: TypeId,
+        target: TypeId,
+        params: &[Symbol],
+        recovery: Option<&mut HirExpression>,
+        span: Span,
+    ) -> Option<TypeId> {
+        let src_pages = self.pages_count_of(source_ty);
+        let dst_pages = self.pages_count_of(target);
+
+        if src_pages.is_none() && dst_pages.is_none() {
+            return None;
+        }
+
+        // 1. pN ↔ pM
+        if let (Some(sc), Some(dc)) = (src_pages, dst_pages) {
+            if !self.types.index_equals(sc, dc) {
+                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                return Some(self.error_type);
+            }
+            if !self.check_words_via_none(params, span) {
+                return Some(self.error_type);
+            }
+            return Some(self.finish_words_conversion(source_ty, target, false, recovery, span));
+        }
+
+        // 2. pN ↔ peer
+        let (count, from_pages, peer) = if let Some(sc) = src_pages {
+            (sc, true, target)
+        } else {
+            (dst_pages?, false, source_ty)
+        };
+
+        // 2a. pN ↔ list<w32, size 32 * N> and checked pN ↔ list<w32> (no via)
+        if let Some(cap) = self.bounded_w32_list_capacity(peer) {
+            if !self.words_scaled_index_matches(count, cap, 32) {
+                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                return Some(self.error_type);
+            }
+            if !self.check_words_via_none(params, span) {
+                return Some(self.error_type);
+            }
+            return Some(self.finish_words_conversion(source_ty, target, false, recovery, span));
+        }
+        if self.is_unbounded_w32_list(peer) {
+            if !self.check_words_via_none(params, span) {
+                return Some(self.error_type);
+            }
+            let failable = !from_pages;
+            return Some(self.finish_words_conversion(source_ty, target, failable, recovery, span));
+        }
+
+        // 2b. pN ↔ list<b32, size 1024 * N> and checked pN ↔ list<b32> (no via)
+        if let Some(cap) = self.bounded_b32_list_capacity(peer) {
+            if !self.words_scaled_index_matches(count, cap, 1024) {
+                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                return Some(self.error_type);
+            }
+            if !self.check_words_via_none(params, span) {
+                return Some(self.error_type);
+            }
+            return Some(self.finish_words_conversion(source_ty, target, false, recovery, span));
+        }
+        if self.is_unbounded_b32_list(peer) {
+            if !self.check_words_via_none(params, span) {
+                return Some(self.error_type);
+            }
+            let failable = !from_pages;
+            return Some(self.finish_words_conversion(source_ty, target, failable, recovery, span));
+        }
+
+        // 2c. pN ↔ list<b8, size 4096 * N> and checked pN ↔ list<b8> (requires via le|be)
+        if let Some(cap) = self.bounded_b8_list_capacity(peer) {
+            if !self.words_scaled_index_matches(count, cap, 4096) {
+                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                return Some(self.error_type);
+            }
+            if !self.check_words_via_endian(params, span) {
+                return Some(self.error_type);
+            }
+            return Some(self.finish_words_conversion(source_ty, target, false, recovery, span));
+        }
+        if self.is_unbounded_b8_list(peer) {
+            if !self.check_words_via_endian(params, span) {
+                return Some(self.error_type);
+            }
+            let failable = !from_pages;
+            return Some(self.finish_words_conversion(source_ty, target, failable, recovery, span));
+        }
+
+        // All other conversions (direct pN ↔ string, scalar or single wM ↔ pN,
+        // pN ↔ list<b16|b64|u32>, pN ↔ tensor<…>) are refused per #2559.
+        self.invalid_conversion(UNSUPPORTED_CONVERSIO, span);
+        Some(self.error_type)
+    }
+}

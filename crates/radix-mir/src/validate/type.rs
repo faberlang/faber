@@ -933,6 +933,12 @@ impl Validator<'_, '_> {
                     "MIR type `words` is not yet supported in MIR lowering",
                 );
             }
+            Type::Pages { .. } => {
+                self.error(
+                    span,
+                    "MIR type `pages` is not yet supported in MIR lowering",
+                );
+            }
             Type::Array(inner)
             | Type::Set(inner)
             | Type::Promissum(inner)
