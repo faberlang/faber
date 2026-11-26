@@ -1806,21 +1806,7 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let target_family = self.bytes_conversion_family(target_resolved);
-        // A bounded `octeti<N>` source is the read inverse of the write row
-        // (`W ↦ octeti<N> via be|le`): route it to the endian-decode rows when
-        // the target is a numeric scalar. Every other pair (bool, text,
-        // ascii) keeps its ordinary family below.
-        let source_family = match self.types.get(self.resolve_inferred_type(source_ty)) {
-            Type::BoundedOcteti { .. }
-                if matches!(
-                    target_family,
-                    PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
-                ) =>
-            {
-                PrimitiveConversionFamily::Bytes
-            }
-            _ => self.bytes_conversion_family(source_ty),
-        };
+        let source_family = self.source_bytes_family_for_scalar_read(source_ty, &target_family);
         let issue = match (source_family, target_family) {
             (
                 PrimitiveConversionFamily::Number
@@ -2434,6 +2420,39 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether `ty` is `lista<u8>` (or `lista<u8, size N>`): an unsigned 8-bit
+    /// integer list that decodes as a scalar with `via le|be` just like `octeti`.
+    fn is_u8_byte_list(&self, ty: TypeId) -> bool {
+        match self.types.get(self.resolve_inferred_type(ty)) {
+            Type::Array(element) | Type::BoundedArray { element, .. } => matches!(
+                self.types.get(self.resolve_inferred_type(*element)),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
+            ),
+            _ => false,
+        }
+    }
+
+    /// A bounded `octeti<N>` or `lista<u8>` source routes to the endian-decode
+    /// rows when the target is a numeric scalar; every other pair (bool, text,
+    /// ascii, list-to-list) keeps its ordinary family.
+    fn source_bytes_family_for_scalar_read(
+        &self,
+        source_ty: TypeId,
+        target_family: &PrimitiveConversionFamily,
+    ) -> PrimitiveConversionFamily {
+        let resolved = self.resolve_inferred_type(source_ty);
+        if matches!(
+            target_family,
+            PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
+        ) && (matches!(self.types.get(resolved), Type::BoundedOcteti { .. })
+            || self.is_u8_byte_list(source_ty))
+        {
+            PrimitiveConversionFamily::Bytes
+        } else {
+            self.bytes_conversion_family(source_ty)
+        }
+    }
+
     /// Whether a `via` hint that reached the scalar fallback belongs to one
     /// of its remaining hint-bearing rows (`inf ↔ bytes via le|be`,
     /// `bytes ↦ numeric via le|be`, or `text ↦ integer via hex|bin|oct`).
@@ -2445,17 +2464,7 @@ impl TypeChecker<'_> {
     ) -> bool {
         let source_resolved = self.resolve_inferred_type(source_ty);
         let target_family = self.bytes_conversion_family(target_resolved);
-        let source_family = match self.types.get(source_resolved) {
-            Type::BoundedOcteti { .. }
-                if matches!(
-                    target_family,
-                    PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
-                ) =>
-            {
-                PrimitiveConversionFamily::Bytes
-            }
-            _ => self.bytes_conversion_family(source_ty),
-        };
+        let source_family = self.source_bytes_family_for_scalar_read(source_ty, &target_family);
         if self.is_inf_type(source_ty)
             && matches!(target_family, PrimitiveConversionFamily::Bytes)
             && self.conversion_has_endian_hint(params)

@@ -541,6 +541,14 @@ pub(crate) fn byte_element(table: &TypeTable) -> Option<TypeId> {
     table.find_equal(&Type::Bits(BitsWidth::B8))
 }
 
+/// Whether `element` is an 8-bit raw byte or unsigned byte integer (`b8` or `u8`).
+fn is_byte_scalar(table: &TypeTable, element: TypeId) -> bool {
+    matches!(
+        resolve(table, element),
+        Type::Bits(BitsWidth::B8) | Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
+    )
+}
+
 /// Use semantic table equality rather than assuming equal types have the same numeric ID.
 fn same_type(table: &TypeTable, a: TypeId, b: TypeId) -> bool {
     table.equals(a, b)
@@ -957,8 +965,7 @@ pub(crate) fn bytes_u64_read(table: &TypeTable, source: TypeId, target: TypeId) 
     matches!(
         resolve(table, target),
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
-    ) && list_element(table, source)
-        .is_some_and(|element| matches!(resolve(table, element), Type::Bits(BitsWidth::B8)))
+    ) && list_element(table, source).is_some_and(|element| is_byte_scalar(table, element))
 }
 
 /// The target interval when `source ↦ target` converts an exact `u64` to a trapping integer: the
@@ -1043,9 +1050,8 @@ pub(crate) fn sequence_conversion(
             | Type::BoundedOcteti { .. }
             | Type::Primitive(Primitive::Octeti),
             scalar,
-        ) if list_element(table, source).is_some_and(|element| {
-            matches!(resolve(table, element), Type::Bits(BitsWidth::B8))
-        }) && read_scalar(scalar).is_some() =>
+        ) if list_element(table, source).is_some_and(|element| is_byte_scalar(table, element))
+            && read_scalar(scalar).is_some() =>
         {
             read_scalar(scalar)
         }

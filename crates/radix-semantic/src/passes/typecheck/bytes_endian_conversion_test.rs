@@ -24,3 +24,25 @@ fn bounded_bytes_endian_read_accepts_all_widths() {
         }
     }
 }
+
+#[test]
+fn u8_list_endian_read_accepts_all_widths() {
+    for ty in ["u16", "i16", "u32", "i32", "f32", "u64", "i64", "f64"] {
+        for hint in ["le", "be"] {
+            let source = format!("functio r(lista<u8> b) → {ty} {{ redde b ↦ {ty} via {hint} }}");
+            test_support::assert_accepts_la(&source);
+        }
+    }
+}
+
+#[test]
+fn u8_list_endian_read_requires_endian_hint_and_rejects_u8() {
+    test_support::assert_rejects_with_issue_la(
+        "functio r(lista<u8> b) → u16 { redde b ↦ u16 }",
+        "octeti_to_numerus_unspecified",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio r(lista<u8> b) → u8 { redde b ↦ u8 via le }",
+        "octeti_to_numerus_unspecified",
+    );
+}

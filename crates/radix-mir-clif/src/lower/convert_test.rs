@@ -722,6 +722,62 @@ fn byte_lists_read_as_endian_scalars_and_not_as_u64() {
 }
 
 #[test]
+fn u8_lists_read_as_endian_scalars_and_u64_uses_wide_read() {
+    let mut f = Fixture::new();
+    let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
+    let bytes = f.types.array(u8_);
+    let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);
+    let u32_ = f.sized(Primitive::Numerus, NumericWidth::U32);
+    let i16_ = f.sized(Primitive::Numerus, NumericWidth::I16);
+    let i64_ = f.sized(Primitive::Numerus, NumericWidth::I64);
+    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
+    let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
+    let plan = |f: &Fixture, to| sequence_conversion(&f.types, bytes, to);
+    assert_eq!(
+        plan(&f, u16_),
+        Some(Seq::ReadScalar {
+            bytes: 2,
+            signed: false,
+            float: false
+        })
+    );
+    assert_eq!(
+        plan(&f, u32_),
+        Some(Seq::ReadScalar {
+            bytes: 4,
+            signed: false,
+            float: false
+        })
+    );
+    assert_eq!(
+        plan(&f, i16_),
+        Some(Seq::ReadScalar {
+            bytes: 2,
+            signed: true,
+            float: false
+        })
+    );
+    assert_eq!(
+        plan(&f, i64_),
+        Some(Seq::ReadScalar {
+            bytes: 8,
+            signed: true,
+            float: false
+        })
+    );
+    assert_eq!(
+        plan(&f, f32_),
+        Some(Seq::ReadScalar {
+            bytes: 4,
+            signed: false,
+            float: true
+        })
+    );
+    assert_eq!(plan(&f, u64_), None);
+    assert!(super::bytes_u64_read(&f.types, bytes, u64_));
+}
+
+#[test]
 fn integer_intervals_are_values_and_others_are_not() {
     let mut f = Fixture::new();
     let int = f.primitive(Primitive::Numerus);
