@@ -506,13 +506,18 @@ impl TypeChecker<'_> {
             (None, Some(width)) => (width, source_cell),
             (None, None) => return None,
         };
+        // A one-byte list element has no byte order, so a lone `via le` / `via be` on
+        // `list<b8>` against `list<b8|u8|i8>` is an optional no-op (the 8-bit instance of
+        // width-generic byte regrouping). Wider same-width rows and scalars still refuse it.
+        let byte_order_noop =
+            lists && width == BitsWidth::B8 && self.conversion_is_byte_order_only(params);
         // Let general conversion dispatch own identity conversions, but reject hints first:
         // otherwise its identity fast path would silently ignore an inapplicable clause.
         if self.types.equals(
             self.resolve_inferred_type(source_ty),
             self.resolve_inferred_type(target),
         ) {
-            if has_hint {
+            if has_hint && !byte_order_noop {
                 self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
                 return Some(self.error_type);
             }
@@ -521,7 +526,9 @@ impl TypeChecker<'_> {
         // Unrecognized representations belong to general conversion dispatch, not the
         // width-mismatch diagnostic shared by the fixed binary representations below.
         let issue = match self.bits_conversion_peer(width, other)? {
-            BitsConversionPeer::SameWidth if has_hint => BITS_VIA_CLAUSE_NOT_ALLOWED,
+            BitsConversionPeer::SameWidth if has_hint && !byte_order_noop => {
+                BITS_VIA_CLAUSE_NOT_ALLOWED
+            }
             BitsConversionPeer::SameWidth => return Some(self.resolve_inferred_type(target)),
             BitsConversionPeer::OtherWidth if lists && self.conversion_has_endian_hint(params) => {
                 return Some(self.resolve_inferred_type(target));

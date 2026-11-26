@@ -36,11 +36,11 @@ fn eight_bit_element_takes_no_clause() {
 }
 
 #[test]
-fn eight_bit_element_with_a_clause_is_refused() {
+fn eight_bit_element_takes_an_optional_byte_order_clause() {
     for source in [
         "functio f(lista<b8> a) → tensor<u8, [4]> ⇥ textus { redde a ↦ tensor<u8, [4]> via le }",
         "functio f(lista<b8> a) → tensor<i8, [4]> ⇥ textus { redde a ↦ tensor<i8, [4]> via be }",
     ] {
-        test_support::assert_rejects_with_issue_la(source, "bits_via_clause_not_allowed");
+        test_support::assert_accepts_la(source);
     }
 }

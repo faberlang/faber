@@ -1891,6 +1891,14 @@ impl TypeChecker<'_> {
             .any(|param| matches!(interner.resolve(*param), "be" | "Be"))
     }
 
+    /// Whether the clause is exactly one byte-order hint (`via le` / `via be`).
+    ///
+    /// One-byte rows accept this clause as an optional no-op; any other hint list on them
+    /// stays refused.
+    pub(super) fn conversion_is_byte_order_only(&self, params: &[Symbol]) -> bool {
+        params.len() == 1 && self.conversion_has_endian_hint(params)
+    }
+
     /// Whether any `via` parameter names `be`, `Be`, `le`, or `Le`.
     ///
     /// Symbols must come from the checker's interner. An empty slice or absent

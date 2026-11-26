@@ -126,13 +126,12 @@ fn missing_hint_is_unspecified() {
 }
 
 #[test]
-fn one_byte_elements_take_no_hint_and_refuse_one() {
+fn one_byte_elements_take_an_optional_byte_order_clause() {
     assert_accepts_la("incipit { sit _ t ← |00 01| ↦ tensor<u8, [2]> }");
     for hint in ["le", "be"] {
-        assert_rejects_with_issue_la(
-            &format!("incipit {{ sit _ t ← |00 01| ↦ tensor<u8, [2]> via {hint} }}"),
-            "bits_via_clause_not_allowed",
-        );
+        assert_accepts_la(&format!(
+            "incipit {{ sit _ t ← |00 01| ↦ tensor<u8, [2]> via {hint} }}"
+        ));
     }
 }
 
@@ -232,15 +231,12 @@ fn tensor_to_bytes_is_accepted_for_every_element_and_order_and_is_infallible() {
 }
 
 #[test]
-fn tensor_to_bytes_refuses_a_clause_on_one_byte_elements() {
+fn tensor_to_bytes_takes_an_optional_byte_order_clause_on_one_byte_elements() {
     for element in ["u8", "i8"] {
         for hint in ["le", "be"] {
-            assert_rejects_with_issue_la(
-                &format!(
-                    "functio w(tensor<{element}, [2]> t) → lista<b8> {{ redde t ↦ lista<b8> via {hint} }}"
-                ),
-                "bits_via_clause_not_allowed",
-            );
+            assert_accepts_la(&format!(
+                "functio w(tensor<{element}, [2]> t) → lista<b8> {{ redde t ↦ lista<b8> via {hint} }}"
+            ));
         }
     }
 }

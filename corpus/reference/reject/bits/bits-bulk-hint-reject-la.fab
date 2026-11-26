@@ -4,8 +4,8 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
 category = "bits"
 canonical = false
-summary = "A via clause on an 8-bit element is refused."
-syntax = "list<b8> ↦ list<u8> via le — rejected"
+summary = "A via clause on a multi-byte same-width list conversion is refused."
+syntax = "list<b16> ↦ list<u16> via be — rejected"
 related = ["bits", "↦"]
 locale = "la"
 no_expected = "rejects"
@@ -16,14 +16,16 @@ check_only = true
 
 +++ faber
 # =============================================================================
-# bits — A via clause on an 8-bit element is refused.
+# bits — A via clause on a multi-byte same-width list conversion is refused.
 # =============================================================================
 #
 # What this teaches:
-#   • a same-width list conversion takes no via clause, at any width
+#   • a same-width list conversion of b16, b32 or b64 elements takes no via clause:
+#     no bytes are regrouped, so a byte order would be misleading
+#   • on 8-bit elements `via le` / `via be` is an optional no-op instead
 #
 # Common mistakes:
-#   • writing via le on lista<b8> ↦ lista<u8> — an 8-bit element has no byte order
+#   • writing via be on lista<b16> ↦ lista<u16> and expecting a byte swap
 #
 # See also: bits-bulk
 # =============================================================================
@@ -33,7 +35,7 @@ check_only = true
 # This exemplum intentionally fails to compile.
 
 incipit {
-    sit lista<b8> raw ← [0x01, 0x02]
-    sit lista<u8> plain ← raw ↦ lista<u8> via le
+    sit lista<b16> raw ← [0x0102 ↦ b16]
+    sit lista<u16> plain ← raw ↦ lista<u16> via be
     nota plain
 }

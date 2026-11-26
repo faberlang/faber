@@ -61,12 +61,35 @@ fn list_width_change_with_a_byte_order_clause_is_accepted() {
 }
 
 #[test]
-fn list_clause_on_an_eight_bit_element_is_refused() {
+fn byte_order_clause_on_an_eight_bit_list_element_is_an_optional_no_op() {
     for source in [
         "functio f(lista<b8> a) → lista<u8> { redde a ↦ lista<u8> via le }",
         "functio f(lista<b8> a) → lista<i8> { redde a ↦ lista<i8> via be }",
         "functio f(lista<u8> a) → lista<b8> { redde a ↦ lista<b8> via be }",
+        "functio f(lista<i8> a) → lista<b8> { redde a ↦ lista<b8> via le }",
+        "functio f(lista<b8> a) → lista<b8> { redde a ↦ lista<b8> via le }",
+    ] {
+        test_support::assert_accepts_la(source);
+    }
+}
+
+#[test]
+fn byte_order_clause_on_a_wider_same_width_list_element_is_refused() {
+    for source in [
         "functio f(lista<b16> a) → lista<u16> { redde a ↦ lista<u16> via le }",
+        "functio f(lista<u32> a) → lista<b32> { redde a ↦ lista<b32> via be }",
+        "functio f(lista<b64> a) → lista<b64> { redde a ↦ lista<b64> via le }",
+    ] {
+        test_support::assert_rejects_with_issue_la(source, "bits_via_clause_not_allowed");
+    }
+}
+
+#[test]
+fn non_byte_order_clause_on_an_eight_bit_row_is_refused() {
+    for source in [
+        "functio f(lista<b8> a) → lista<u8> { redde a ↦ lista<u8> via hex }",
+        "functio f(lista<b8> a) → tensor<u8, [2]> ⇥ textus { redde a ↦ tensor<u8, [2]> via hex }",
+        "functio f(tensor<u8, [2]> t) → lista<b8> { redde t ↦ lista<b8> via hex }",
     ] {
         test_support::assert_rejects_with_issue_la(source, "bits_via_clause_not_allowed");
     }

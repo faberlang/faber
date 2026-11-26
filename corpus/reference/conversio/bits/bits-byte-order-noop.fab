@@ -1,0 +1,52 @@
++++ toml
+term = "bits-byte-order-noop"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
+category = "bits"
+canonical = false
+summary = "On 8-bit elements a via le or via be clause is an optional no-op, so width-generic byte decoding also holds at 8 bits."
+syntax = "list<b8> ↦ list<u8> via le | list<b8> ↦ tensor<u8, [N]> via le | tensor<u8, [N]> ↦ list<b8> via le"
+related = ["bits", "bits-bulk", "bits-tensor-bytes", "↦"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# bits — A byte order on one-byte elements changes nothing
+# =============================================================================
+#
+# What this teaches:
+#   • reversing one byte gives the same byte, so `via le` and `via be` are
+#     both accepted on 8-bit list and tensor rows and both mean the plain row
+#   • the same decoding shape (`list<b8> ↦ list<E> via le`) therefore works
+#     at every element width, 8 bits included
+#
+# Common mistakes:
+#   • expecting the clause to swap anything at 8 bits
+#   • writing it on a b16/b32/b64 same-width row, which is still refused
+#
+# See also: bits-bulk, bits-tensor-bytes
+# =============================================================================
+
+main {
+    let list<b8> raw ← [0x01, 0x02, 0xff]
+    let list<u8> little ← raw ↦ list<u8> via le
+    let list<u8> big ← raw ↦ list<u8> via be
+    let list<u8> plain ← raw ↦ list<u8>
+    let list<b8> same ← raw ↦ list<b8> via be
+    let tensor<u8, [3]> unsigned ← raw ↦ tensor<u8, [3]> via le
+    let list<b8> back ← unsigned ↦ list<b8> via be
+    print little
+    print big
+    print plain
+    print same
+    print unsigned
+    print back
+}
+
++++ text stdout
+[1, 2, 255]
+[1, 2, 255]
+[1, 2, 255]
+[0x01, 0x02, 0xff]
+[1, 2, 255]
+[0x01, 0x02, 0xff]

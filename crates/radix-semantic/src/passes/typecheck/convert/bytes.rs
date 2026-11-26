@@ -204,15 +204,15 @@ impl TypeChecker<'_> {
         else {
             return None;
         };
-        // An 8-bit element has no byte order, so it takes no `via` clause
-        // and a clause written on it is refused; every wider element still
-        // requires one.
+        // An 8-bit element has no byte order: a lone `via le` / `via be` is an
+        // optional no-op on it and any other clause is refused; every wider
+        // element still requires one.
         let one_byte = matches!(
             self.types.get(self.resolve_inferred_type(elem)),
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8)
         );
         if one_byte {
-            if !params.is_empty() {
+            if !params.is_empty() && !self.conversion_is_byte_order_only(params) {
                 self.invalid_conversion(super::super::bits::BITS_VIA_CLAUSE_NOT_ALLOWED, span);
                 return Some(self.error_type);
             }
@@ -276,15 +276,15 @@ impl TypeChecker<'_> {
             }
             return Some(target_resolved);
         }
-        // An 8-bit element has no byte order, so it takes no `via` clause
-        // and a clause written on it is refused; every wider element still
-        // requires one.
+        // An 8-bit element has no byte order: a lone `via le` / `via be` is an
+        // optional no-op on it and any other clause is refused; every wider
+        // element still requires one.
         let one_byte = matches!(
             self.types.get(self.resolve_inferred_type(elem)),
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8)
         );
         if one_byte {
-            if !params.is_empty() {
+            if !params.is_empty() && !self.conversion_is_byte_order_only(params) {
                 self.invalid_conversion(super::super::bits::BITS_VIA_CLAUSE_NOT_ALLOWED, span);
                 return Some(self.error_type);
             }
