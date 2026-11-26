@@ -1772,3 +1772,220 @@ fn failed_size_only_explicit_type_arg_reports_once() {
         "the more specific witness diagnostic wins: {errors:?}"
     );
 }
+
+#[test]
+fn seeded_monomorphization_preserves_uncarried_size_param_for_forwarded_call() {
+    const CALLER_SOURCE: DefId = DefId(101);
+    const CALLEE_SOURCE: DefId = DefId(102);
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let out_sym = interner.intern("Out");
+    let blocks_sym = interner.intern("Blocks");
+    let explicit_out =
+        MirType::semantic(types.intern(Type::Param(interner.intern(&radix_types::spell_explicit_size("Out")))));
+    let explicit_blocks =
+        MirType::semantic(types.intern(Type::Param(interner.intern(&radix_types::spell_explicit_size("Blocks")))));
+    let idx_out = types.intern_index(radix_semantic::IndexExpr::Param(out_sym));
+    let idx_3 = types.intern_index(radix_semantic::IndexExpr::Literal(3));
+    let idx_4 = types.intern_index(radix_semantic::IndexExpr::Literal(4));
+    let f32_ty = types.primitive(Primitive::Fractus);
+    let int_ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let generic_tensor = MirType::semantic(types.intern(Type::Tensor(f32_ty, idx_out)));
+    let concrete_tensor = MirType::semantic(types.intern(Type::Tensor(f32_ty, idx_3)));
+    let out_witness = types.intern_index(radix_semantic::IndexExpr::Runtime(
+        radix_types::RuntimeExtentId::FunctionParameterAxis { parameter: 0, axis: 0 },
+    ));
+    let blocks_witness = types.intern_index(radix_semantic::IndexExpr::Runtime(
+        radix_types::RuntimeExtentId::ScalarParameter { parameter: 1 },
+    ));
+
+    let make_params = |tensor_ty: MirType| {
+        vec![
+            crate::mir::MirParam {
+                local: crate::mir::MirLocalId(0),
+                name: None,
+                ty: tensor_ty,
+                mode: crate::mir::MirParamMode::Owned,
+                span: Span::default(),
+            },
+            crate::mir::MirParam {
+                local: crate::mir::MirLocalId(1),
+                name: Some(blocks_sym),
+                ty: int_ty,
+                mode: crate::mir::MirParamMode::Owned,
+                span: Span::default(),
+            },
+        ]
+    };
+    let make_locals = |tensor_ty: MirType| {
+        vec![
+            crate::mir::MirLocal {
+                id: crate::mir::MirLocalId(0),
+                name: None,
+                ty: tensor_ty,
+                mutable: false,
+                span: Span::default(),
+            },
+            crate::mir::MirLocal {
+                id: crate::mir::MirLocalId(1),
+                name: Some(blocks_sym),
+                ty: int_ty,
+                mutable: false,
+                span: Span::default(),
+            },
+        ]
+    };
+
+    let caller_template = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(CALLER_SOURCE),
+        name: None,
+        params: make_params(generic_tensor),
+        locals: make_locals(generic_tensor),
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: Span::default() },
+            span: Span::default(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let callee_template = MirFunction {
+        id: MirFunctionId(2),
+        source: Some(CALLEE_SOURCE),
+        name: None,
+        params: make_params(generic_tensor),
+        locals: make_locals(generic_tensor),
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: Span::default() },
+            span: Span::default(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let caller_instance = MirFunction {
+        id: MirFunctionId(1),
+        source: Some(CALLER_SOURCE),
+        name: None,
+        params: make_params(concrete_tensor),
+        locals: make_locals(concrete_tensor),
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Definition {
+                        source: CALLEE_SOURCE,
+                        type_args: vec![explicit_out, explicit_blocks],
+                    },
+                    args: vec![
+                        MirOperand::Place(crate::mir::MirPlace::local(crate::mir::MirLocalId(0))),
+                        MirOperand::Place(crate::mir::MirPlace::local(crate::mir::MirLocalId(1))),
+                    ],
+                },
+                span: Span::default(),
+            }],
+            terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: Span::default() },
+            span: Span::default(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let generic_params = vec![
+        (
+            CALLER_SOURCE,
+            vec![
+                MirGenericParam { name: out_sym, is_shape: true, runtime_witness: Some(out_witness) },
+                MirGenericParam { name: blocks_sym, is_shape: true, runtime_witness: Some(blocks_witness) },
+            ],
+        ),
+        (
+            CALLEE_SOURCE,
+            vec![
+                MirGenericParam { name: out_sym, is_shape: true, runtime_witness: Some(out_witness) },
+                MirGenericParam { name: blocks_sym, is_shape: true, runtime_witness: Some(blocks_witness) },
+            ],
+        ),
+    ];
+    let templates = vec![caller_template, callee_template];
+
+    // Without seeded monomorphizations, `key_from_instance` drops `caller_instance` because
+    // `Blocks` does not appear in any parameter or return tensor shape.
+    let mut unseeded_program = MirProgram { functions: vec![caller_instance.clone()] };
+    let unseeded_errors = instantiate_merged_generic_calls(
+        &mut unseeded_program,
+        &templates,
+        &generic_params,
+        &mut types,
+        &interner,
+        None,
+    )
+    .expect_err("unseeded pass loses uncarried size binding");
+    assert_eq!(
+        unseeded_errors[0].issue,
+        "invalid_mir_generic_call_type_argument_does_not_match_parameter_kind"
+    );
+
+    // With the seeded monomorphization record, `PackageInstantiate` retains `caller_instance`'s
+    // `[Out = 3, Blocks = 4]` key and instantiates `CALLEE_SOURCE` with `[3, 4]`.
+    let mut seeded_program = MirProgram { functions: vec![caller_instance] };
+    let existing = vec![crate::mir::MirMonomorphization {
+        key: crate::mir::MirMonomorphizationKey {
+            source: CALLER_SOURCE,
+            type_args: Vec::new(),
+            shape_args: vec![idx_3, idx_4],
+        },
+        function: MirFunctionId(1),
+    }];
+    let mut metadata = crate::mir::device::MirDeviceFunctionMetadataMap::default();
+    let (monomorphizations, _) = instantiate_merged_generic_calls_with_existing_monomorphizations(
+        &mut seeded_program,
+        &templates,
+        &generic_params,
+        &mut types,
+        &interner,
+        None,
+        &mut metadata,
+        &ImportedDeviceIndex::default(),
+        &HashMap::new(),
+        &std::collections::HashSet::new(),
+        &MirTensorEdgePolicyMetadata::default(),
+        true,
+        &existing,
+    )
+    .expect("seeded monomorphization must preserve uncarried size bindings");
+
+    assert!(
+        monomorphizations
+            .iter()
+            .any(|mono| { mono.key.source == CALLEE_SOURCE && mono.key.shape_args == vec![idx_3, idx_4] }),
+        "callee must instantiate with [3, 4], got {monomorphizations:?}"
+    );
+    let MirStatementKind::Call { callee, .. } = &seeded_program.functions[0].blocks[0].statements[0].kind else {
+        panic!("expected rewritten call statement");
+    };
+    assert!(
+        matches!(callee, MirCallee::Function(_)),
+        "forwarded call must rewrite to concrete function, got {callee:?}"
+    );
+}

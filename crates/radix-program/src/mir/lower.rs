@@ -1133,6 +1133,11 @@ pub(super) fn rewrite_lowered_type_ids<'a>(
             rewrite_type_id(&mut capture.ty, rewrites);
         }
     }
+    for mono in &mut lowered.monomorphizations {
+        for ty in &mut mono.key.type_args {
+            rewrite_type_id(ty, rewrites);
+        }
+    }
     let target_snapshot = TypeTable::from_snapshot(target_types.snapshot())
         .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
     let target_snapshot: &'static TypeTable = Box::leak(Box::new(target_snapshot));
@@ -1204,6 +1209,18 @@ fn rewrite_lowered_shape_size_indices<'a>(
                     record_field_symbols,
                 );
             }
+        }
+    }
+    for mono in &mut lowered.monomorphizations {
+        for shape in &mut mono.key.shape_args {
+            let remapped = import_shape_size_index(
+                source_types,
+                target_types,
+                *shape,
+                param_symbols,
+                record_field_symbols,
+            );
+            *shape = radix_mir::generic::canonical_index(target_types, remapped);
         }
     }
     let target_snapshot = TypeTable::from_snapshot(target_types.snapshot())
@@ -1515,6 +1532,9 @@ fn rewrite_generic_identity<'a>(
     for site in &mut lowered.tensor_edge_policy_metadata.generic_limes {
         site.source = rewrite_def(site.source);
     }
+    for mono in &mut lowered.monomorphizations {
+        mono.key.source = rewrite_def(mono.key.source);
+    }
     for provider in &mut lowered.tensor_edge_policy_metadata.providers {
         if let MirTensorEdgePolicySelector::Custom {
             policy_def,
@@ -1662,6 +1682,22 @@ fn joined_imported_device_routes<'routes>(
     joined
 }
 
+/// Append monomorphization records whose `(function, key)` pair is not yet recorded.
+fn merge_monomorphizations(
+    target: &mut Vec<radix_mir::MirMonomorphization>,
+    incoming: Vec<radix_mir::MirMonomorphization>,
+) {
+    for mono in incoming {
+        if target
+            .iter()
+            .any(|existing| existing.function == mono.function && existing.key == mono.key)
+        {
+            continue;
+        }
+        target.push(mono);
+    }
+}
+
 /// Append registrations whose specialization key has not already been registered.
 ///
 /// Existing entries win key conflicts, even if the incoming registration's other fields differ.
@@ -1759,7 +1795,7 @@ fn instantiate_package_generics<'a>(
     let joined_validation =
         extra_validation.map(|validation| validation.joined_with_context(&prior_context));
     let (extra, registrations) =
-        radix_mir_lower::lower::instantiate_merged_generic_calls_with_tensor_edge_policy(
+        radix_mir_lower::lower::instantiate_merged_generic_calls_with_existing_monomorphizations(
             &mut program,
             &templates,
             &generic_params,
@@ -1775,6 +1811,7 @@ fn instantiate_package_generics<'a>(
             consumer_launch_entries,
             &merged.tensor_edge_policy_metadata,
             true,
+            &merged.monomorphizations,
         )
         .map_err(|errors| {
             errors
@@ -1784,7 +1821,7 @@ fn instantiate_package_generics<'a>(
                 .map(|error| mir_error_diag(diagnostic_path, error))
                 .collect::<Vec<_>>()
         })?;
-    merged.monomorphizations.extend(extra);
+    merge_monomorphizations(&mut merged.monomorphizations, extra);
     merge_imported_device_registrations(&mut merged.imported_device_registrations, registrations);
     merged.generic_templates = templates;
     merged.generic_params = generic_params;
@@ -2432,6 +2469,7 @@ fn append_shifted_program<'merged>(
         tensor_edge_policy_metadata: incoming.tensor_edge_policy_metadata,
         device_function_metadata: incoming.device_function_metadata,
         display_tokens: incoming_context.display_tokens,
+        monomorphizations: incoming.monomorphizations,
     };
     let (merged, parts, offset) = append_shifted_library_parts(
         merged,
@@ -2504,6 +2542,11 @@ fn append_shifted_library_parts<'a>(
         &mut merged.tensor_edge_policy_metadata,
         &library.tensor_edge_policy_metadata,
     );
+    let mut shifted_monomorphizations = std::mem::take(&mut library.monomorphizations);
+    for mono in &mut shifted_monomorphizations {
+        mono.function = checked_shifted_function_id(mono.function, offset, diagnostic_path)?;
+    }
+    merge_monomorphizations(&mut merged.monomorphizations, shifted_monomorphizations);
     if !prior_templates.is_empty() || !library.templates.is_empty() {
         let mut current_templates = library.templates.clone();
         shift_templates(&mut current_templates, offset);
@@ -2514,7 +2557,7 @@ fn append_shifted_library_parts<'a>(
         let mut types = TypeTable::from_snapshot(context.types.snapshot())
             .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
         let (monomorphizations, registrations) =
-            radix_mir_lower::lower::instantiate_merged_generic_calls_with_tensor_edge_policy(
+            radix_mir_lower::lower::instantiate_merged_generic_calls_with_existing_monomorphizations(
                 &mut merged_program,
                 &templates,
                 &generic_params,
@@ -2527,6 +2570,7 @@ fn append_shifted_library_parts<'a>(
                 consumer_launch_entries,
                 &merged.tensor_edge_policy_metadata,
                 false,
+                &merged.monomorphizations,
             )
             .map_err(|errors| {
                 errors
@@ -2534,7 +2578,7 @@ fn append_shifted_library_parts<'a>(
                     .map(|error| mir_error_diag(diagnostic_path, error))
                     .collect::<Vec<_>>()
             })?;
-        merged.monomorphizations.extend(monomorphizations);
+        merge_monomorphizations(&mut merged.monomorphizations, monomorphizations);
         merge_imported_device_registrations(
             &mut merged.imported_device_registrations,
             registrations,

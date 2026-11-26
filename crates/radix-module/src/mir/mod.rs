@@ -181,6 +181,7 @@ pub use lower::{
     MirTensorLimesTemplate, PackageStructMetadata, RangeGuardI64Edges, dump_analyzed_unit, holds_print_site,
     instantiate_merged_generic_calls, instantiate_merged_generic_calls_with_devices,
     instantiate_merged_generic_calls_with_devices_and_metadata,
+    instantiate_merged_generic_calls_with_existing_monomorphizations,
     instantiate_merged_generic_calls_with_tensor_edge_policy, lower_analyzed_unit,
 };
 /// Host boundary ABI validation and prepared-region carriers owned by `radix_mir::boundary_abi`.

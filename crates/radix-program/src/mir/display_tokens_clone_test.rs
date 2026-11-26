@@ -99,6 +99,7 @@ fn library_unit_display_tokens_survive_the_link() {
         tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata::default(),
         device_function_metadata: MirDeviceFunctionMetadataMap::default(),
         display_tokens: table,
+        monomorphizations: Vec::new(),
     }];
     // Only function 3 (source 103) is reachable; it becomes function 0.
     let mut reachable: HashSet<DefId> = [DefId(103)].into_iter().collect();

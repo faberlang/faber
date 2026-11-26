@@ -128,6 +128,7 @@ pub use package_instantiate::{
     ImportedDeviceIndex, ImportedDeviceRegistration, ImportedDeviceRoute, PackageStructMetadata,
     instantiate_merged_generic_calls, instantiate_merged_generic_calls_with_devices,
     instantiate_merged_generic_calls_with_devices_and_metadata,
+    instantiate_merged_generic_calls_with_existing_monomorphizations,
     instantiate_merged_generic_calls_with_tensor_edge_policy,
 };
 use runtime::SyntheticHelperKey;

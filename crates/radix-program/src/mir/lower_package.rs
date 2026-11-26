@@ -775,6 +775,7 @@ pub(crate) fn lower_package_units<'a>(
                     generic_params: lowered.generic_params,
                     tensor_edge_policy_metadata: lowered.tensor_edge_policy_metadata,
                     device_function_metadata: lowered.device_function_metadata,
+                    monomorphizations: lowered.monomorphizations,
                 });
                 Ok(())
             },

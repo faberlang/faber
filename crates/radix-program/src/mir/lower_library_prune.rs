@@ -94,6 +94,8 @@ pub(super) struct LibraryMirParts {
     /// The unit's display-token table, keyed by the unit's own function ids
     /// (absorbed with the merge shift like the program itself).
     pub(super) display_tokens: radix_mir::MirDisplayTokens,
+    /// Single-unit generic instances recorded before package linking.
+    pub(super) monomorphizations: Vec<radix_mir::MirMonomorphization>,
 }
 
 /// Prune library bodies using a global fixpoint over linked definition-source edges.
@@ -168,6 +170,9 @@ pub(super) fn prune_unreachable_library_functions(
             library
                 .environments
                 .retain(|environment| referenced_environments.contains(&environment.id));
+            library
+                .monomorphizations
+                .retain(|mono| keep.contains(&mono.function));
             // Keep retained program IDs dense for subsequent package transformations. The
             // append offset itself uses the maximum reserved ID, not the function count.
             reindex_function_ids(
@@ -176,6 +181,7 @@ pub(super) fn prune_unreachable_library_functions(
                 &mut library.environments,
                 &mut library.device_function_metadata,
                 &mut library.display_tokens,
+                &mut library.monomorphizations,
             );
             library.templates.retain(|template| {
                 template
@@ -187,6 +193,10 @@ pub(super) fn prune_unreachable_library_functions(
                     .templates
                     .iter()
                     .any(|template| template.source == Some(*source))
+                    || library
+                        .monomorphizations
+                        .iter()
+                        .any(|mono| mono.key.source == *source)
             });
         }
         break;
@@ -212,6 +222,7 @@ fn reindex_function_ids(
     environments: &mut [MirClosureEnvironment],
     device_function_metadata: &mut MirDeviceFunctionMetadataMap,
     display_tokens: &mut radix_mir::MirDisplayTokens,
+    monomorphizations: &mut Vec<radix_mir::MirMonomorphization>,
 ) {
     let mut remap = HashMap::new();
     for (function, index) in program.functions.iter().zip(0_u32..) {
@@ -222,6 +233,7 @@ fn reindex_function_ids(
         .into_iter()
         .map(|(function, id)| (remap.get(&function).copied().unwrap_or(function), id))
         .collect();
+    monomorphizations.retain(|mono| remap.contains_key(&mono.function));
     let contiguous = program
         .functions
         .iter()
@@ -229,6 +241,9 @@ fn reindex_function_ids(
         .all(|(function, index)| function.id.0 == index);
     if contiguous {
         return;
+    }
+    for mono in monomorphizations {
+        mono.function = remap[&mono.function];
     }
     for function in &mut program.functions {
         function.id = remap[&function.id];

@@ -82,6 +82,7 @@ fn library(
         tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata::default(),
         device_function_metadata,
         display_tokens: radix_mir::MirDisplayTokens::default(),
+        monomorphizations: Vec::new(),
     }
 }
 

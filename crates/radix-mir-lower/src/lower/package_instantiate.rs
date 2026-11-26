@@ -418,6 +418,54 @@ pub fn instantiate_merged_generic_calls_with_tensor_edge_policy(
     tensor_edge_policy_metadata: &MirTensorEdgePolicyMetadata,
     require_tensor_edge_resolution: bool,
 ) -> Result<(Vec<MirMonomorphization>, Vec<ImportedDeviceRegistration>), Vec<MirError>> {
+    instantiate_merged_generic_calls_with_existing_monomorphizations(
+        program,
+        templates,
+        generic_params,
+        types,
+        interner,
+        struct_metadata,
+        device_function_metadata,
+        imported_devices,
+        consumer_roles,
+        consumer_launch_entries,
+        tensor_edge_policy_metadata,
+        require_tensor_edge_resolution,
+        &[],
+    )
+}
+
+/// Variant of [`instantiate_merged_generic_calls_with_tensor_edge_policy`] that seeds known
+/// concrete monomorphization records before signature-based key recovery.
+///
+/// Functions with uncarried `size` parameters cannot always reconstruct their full
+/// [`MirMonomorphizationKey`] from parameter and return types alone. Supplying existing records
+/// from earlier unit or incremental package passes keeps their shape bindings intact for nested
+/// generic calls and deferred tensor-policy resolution.
+///
+/// # Errors
+///
+/// Inherits all error conditions from [`instantiate_merged_generic_calls_with_tensor_edge_policy`].
+///
+/// # Panics
+///
+/// Inherits all panic conditions from [`instantiate_merged_generic_calls_with_tensor_edge_policy`].
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
+    program: &mut MirProgram,
+    templates: &[MirFunction],
+    generic_params: &[(DefId, Vec<MirGenericParam>)],
+    types: &mut TypeTable,
+    interner: &Interner,
+    struct_metadata: Option<&PackageStructMetadata<'_>>,
+    device_function_metadata: &mut MirDeviceFunctionMetadataMap,
+    imported_devices: &ImportedDeviceIndex,
+    consumer_roles: &HashMap<DefId, radix_mir::MirDeviceRole>,
+    consumer_launch_entries: &std::collections::HashSet<DefId>,
+    tensor_edge_policy_metadata: &MirTensorEdgePolicyMetadata,
+    require_tensor_edge_resolution: bool,
+    existing_monomorphizations: &[MirMonomorphization],
+) -> Result<(Vec<MirMonomorphization>, Vec<ImportedDeviceRegistration>), Vec<MirError>> {
     if templates.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -485,6 +533,7 @@ pub fn instantiate_merged_generic_calls_with_tensor_edge_policy(
     };
     // Key recovery must precede policy resolution and call rewriting: existing callees should be
     // reused, and nested calls need the calling instance's shape key for symbolic forwarding.
+    state.seed_existing_monomorphizations(&program.functions, existing_monomorphizations);
     state.index_existing_instances(&program.functions);
     if !state.errors.is_empty() {
         return Err(state.errors);
@@ -735,10 +784,58 @@ enum ExplicitShapeWitness {
 }
 
 impl PackageInstantiate<'_> {
+    /// Seed known concrete instances before signature-based recovery so instances with uncarried
+    /// `size` parameters keep their bindings across incremental package passes.
+    fn seed_existing_monomorphizations(&mut self, functions: &[MirFunction], existing: &[MirMonomorphization]) {
+        if existing.is_empty() {
+            return;
+        }
+        let functions_by_id: FxHashMap<MirFunctionId, &MirFunction> = functions
+            .iter()
+            .map(|function| (function.id, function))
+            .collect();
+        let mut seen_functions: FxHashSet<MirFunctionId> = self
+            .monomorphizations
+            .iter()
+            .map(|mono| mono.function)
+            .collect();
+        for mono in existing {
+            let Some(&function) = functions_by_id.get(&mono.function) else {
+                continue;
+            };
+            if function.source != Some(mono.key.source) {
+                continue;
+            }
+            if super::monomorphize::function_contains_param(self.types, function) {
+                continue;
+            }
+            if !seen_functions.insert(mono.function) {
+                continue;
+            }
+            let mut key = mono.key.clone();
+            for shape in &mut key.shape_args {
+                *shape = canonical_index(self.types, *shape);
+            }
+            self.instance_index
+                .entry(key.clone())
+                .or_insert(mono.function);
+            self.monomorphizations
+                .push(MirMonomorphization { key, function: mono.function });
+        }
+    }
+
     /// Reconstruct reusable keys from non-generic source-backed functions with retained templates.
     /// Functions without recoverable keys are skipped, leaving final validity to the caller.
     fn index_existing_instances(&mut self, functions: &[MirFunction]) {
+        let seeded: FxHashSet<MirFunctionId> = self
+            .monomorphizations
+            .iter()
+            .map(|mono| mono.function)
+            .collect();
         for function in functions {
+            if seeded.contains(&function.id) {
+                continue;
+            }
             let Some(source) = function.source else {
                 continue;
             };
@@ -751,7 +848,9 @@ impl PackageInstantiate<'_> {
             let Some(key) = self.key_from_instance(function) else {
                 continue;
             };
-            self.instance_index.insert(key.clone(), function.id);
+            self.instance_index
+                .entry(key.clone())
+                .or_insert(function.id);
             self.monomorphizations
                 .push(MirMonomorphization { key, function: function.id });
         }
@@ -773,7 +872,13 @@ impl PackageInstantiate<'_> {
             {
                 continue;
             }
-            let Some(key) = self.key_from_instance(function) else {
+            let Some(key) = self
+                .monomorphizations
+                .iter()
+                .find(|mono| mono.function == function.id)
+                .map(|mono| mono.key.clone())
+                .or_else(|| self.key_from_instance(function))
+            else {
                 continue;
             };
             let span = function.span;
