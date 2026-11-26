@@ -893,11 +893,11 @@ impl TypeChecker<'_> {
     /// Substitute an applied generic nominal's arguments into a field type.
     ///
     /// `object_ty`, `struct_def`, and `field_ty` must identify the same nominal
-    /// declaration and arena. Only a directly resolved `Type::Applied` receiver
-    /// with registered parameters is substituted; other receivers or absent
-    /// bindings return `field_ty` unchanged. Type and size arguments bind their
-    /// respective substitution maps, potentially interning a projected type.
-    /// Argument arity/kind validation belongs to construction/type application.
+    /// declaration and arena. Any access marker on `object_ty` is peeled before
+    /// matching `Type::Applied`; non-applied receivers or absent bindings return
+    /// `field_ty` unchanged. Type and size arguments bind their respective
+    /// substitution maps, potentially interning a projected type. Argument
+    /// arity/kind validation belongs to construction/type application.
     pub(super) fn applied_field_type(
         &mut self,
         object_ty: TypeId,
@@ -905,6 +905,7 @@ impl TypeChecker<'_> {
         field_ty: TypeId,
     ) -> TypeId {
         let resolved = self.resolve_inferred_type(object_ty);
+        let (_, resolved) = self.types.peel_access_marker(resolved);
         let Type::Applied(_, args) = self.types.get(resolved).clone() else {
             return field_ty;
         };

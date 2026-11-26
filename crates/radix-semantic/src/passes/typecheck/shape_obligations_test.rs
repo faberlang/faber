@@ -933,3 +933,45 @@ fn functions_own_size_param_returns_with_its_identity_and_no_relation() {
         "N == N is a compile-time identity, not a runtime return relation"
     );
 }
+
+#[test]
+fn concrete_function_kernel_call_over_applied_class_fields_succeeds() {
+    let source = r#"
+class Workspace<size D> {
+    mut tensor<f32, [D]> xn
+    let tensor<f32, [D]> w
+    mut tensor<f32, [D]> q
+}
+
+@ kernel
+@ public
+fn fixed_scale(tensor<f32, [4]> x, mut tensor<f32, [4]> o) → void {
+    o ⇇ x * 2.0
+}
+
+@ kernel
+@ public
+fn generic_scale<size D>(tensor<f32, [D]> w, tensor<f32, [D]> x, mut tensor<f32, [D]> o) → void {
+    o ⇇ x + w
+}
+
+@ public
+fn step_mut(mut Workspace<4> ws, tensor<f32, [4]> w) → void {
+    fixed_scale(ws.xn, mut ws.q)
+    generic_scale(w, ws.xn, mut ws.q)
+}
+
+@ public
+fn step_ref(ref Workspace<4> ws, mut tensor<f32, [4]> out) → void {
+    fixed_scale(ws.xn, mut out)
+    generic_scale(ws.w, ws.xn, mut out)
+}
+"#;
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let result = crate::test_support::analyze_source_with_config(source, config);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}

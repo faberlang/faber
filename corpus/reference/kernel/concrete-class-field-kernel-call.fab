@@ -1,0 +1,70 @@
++++ toml
+term = "concrete-class-field-kernel-call"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_decl", "generic_params", "generic_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "type_arguments", "type_argument", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "typed_constructor", "literal", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "Concrete (non-size-generic) functions call fixed-size and size-generic kernels over typed fields of an access-marked generic class."
+related = ["class", "tensor", "kernel", "mut", "ref"]
+locale = "en"
+
++++ faber
+class Workspace<size D> {
+    mut tensor<f32, [D]> xn
+    let tensor<f32, [D]> w
+    mut tensor<f32, [D]> q
+}
+
+@ kernel
+@ public
+fn fill_const<size D>(mut tensor<f32, [D]> fout, f32 fval) → void {
+    for from fout at [i] thread lane let ? {
+        fout[[i]] ← fval
+    }
+}
+
+@ kernel
+@ public
+fn fixed_scale(tensor<f32, [4]> fx, mut tensor<f32, [4]> fo) → void {
+    fo ⇇ fx * 2.0
+}
+
+@ kernel
+@ public
+fn generic_add<size D>(tensor<f32, [D]> gw, tensor<f32, [D]> gx, mut tensor<f32, [D]> go) → void {
+    go ⇇ gx + gw
+}
+
+@ public
+fn step_mut(mut Workspace<4> ws, tensor<f32, [4]> w) → void {
+    fixed_scale(ws.xn, mut ws.q)
+    generic_add(w, ws.xn, mut ws.q)
+}
+
+@ public
+fn step_ref(ref Workspace<4> ws, mut tensor<f32, [4]> out) → void {
+    fixed_scale(ws.xn, mut out)
+    generic_add(ws.w, ws.xn, mut out)
+}
+
+main {
+    mut tensor<f32, [4]> a ← tf32[4] {}
+    mut tensor<f32, [4]> b ← tf32[4] {}
+    mut tensor<f32, [4]> c ← tf32[4] {}
+    let tensor<f32, [4]> d ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    fill_const(mut a, 3.0)
+    fill_const(mut b, 4.0)
+    mut Workspace<4> ws ← Workspace<4> {
+        xn = a,
+        w = b,
+        q = c
+    }
+    step_mut(mut ws, d)
+    print ws.q[[0]]
+    step_ref(ref ws, mut out)
+    print out[[0]]
+}
+
++++ text stdout
+3.0
+7.0
