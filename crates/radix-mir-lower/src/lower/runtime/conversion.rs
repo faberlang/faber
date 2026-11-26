@@ -120,8 +120,9 @@ impl FunctionBuilder<'_> {
         } else {
             declared_target
         };
-        let conversion_source_ty = self.lowered_conversio_source_ty(source, source_type_id, target);
-        let source = self.lower_conversio_source(source, target)?;
+        let source_operand = self.lower_conversio_source(source, target)?;
+        let conversion_source_ty = self.lowered_conversio_source_ty(source, &source_operand, source_type_id, target);
+        let source = source_operand;
         let shape = if runtime_extent_tensor {
             Some(self.lower_octeti_tensor_shape(source.clone(), declared_target, expr.span)?)
         } else {
@@ -839,10 +840,13 @@ impl FunctionBuilder<'_> {
         self.switch_to(join_block);
     }
 
-    /// Match a JSON literal materialized as `valor` to that type; preserve other source types.
+    /// Match a JSON literal materialized as `valor` to that type, and unwrap ranged coordinate
+    /// sources whose lowered MIR operand already carries the plain integer carrier; preserve other
+    /// source types.
     pub(super) fn lowered_conversio_source_ty(
         &self,
         source: &HirExpression,
+        source_operand: &MirOperand,
         source_type_id: TypeId,
         target: TypeId,
     ) -> MirType {
@@ -855,7 +859,36 @@ impl FunctionBuilder<'_> {
         ) {
             return MirType::semantic(target);
         }
+        if let Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } =
+            self.normalized_type(source_type_id)
+        {
+            let carrier = if *width == radix_types::NumericWidth::I64 {
+                self.types.primitive(Primitive::Numerus)
+            } else {
+                self.types
+                    .find_sized_numeric(Primitive::Numerus, *width)
+                    .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+            };
+            if self
+                .operand_storage_ty(source_operand)
+                .is_some_and(|ty| ty.semantic_id() == carrier)
+            {
+                return MirType::semantic(carrier);
+            }
+        }
         MirType::semantic(source_type_id)
+    }
+
+    fn operand_storage_ty(&self, operand: &MirOperand) -> Option<MirType> {
+        match operand {
+            MirOperand::Place(place) => self.place_ty(place),
+            MirOperand::Temp(id) => self
+                .temps
+                .iter()
+                .find(|temp| temp.id == *id)
+                .map(|temp| temp.ty),
+            MirOperand::Constant(_) | MirOperand::Value(_) => None,
+        }
     }
 
     /// Collect defaults for a `valor`/`json` source's target, once per struct definition.

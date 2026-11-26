@@ -101,6 +101,43 @@ fn lane_coordinate_adapter_preserves_ranged_and_witness_ranged_i32_views() {
             .find(|decl| decl.id == temp)
             .expect("adapted coordinate temp");
         assert_eq!(decl.ty, MirType::semantic(expected_ty));
+        assert_eq!(
+            builder.lowered_conversio_source_ty(&source, &adapted, expected_ty, numerus),
+            MirType::semantic(expected_ty),
+            "lane-adapted coordinate temp keeps its ranged source type"
+        );
     }
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+}
+
+#[test]
+fn host_coordinate_conversion_source_ty_unwraps_to_plain_integer_carrier() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let fractus = types.primitive(Primitive::Fractus);
+    let ranged = types.ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I64, 0, 9);
+    let zero = types.intern_index(radix_types::IndexExpr::Literal(0));
+    let sym = types.intern_index(radix_types::IndexExpr::Runtime(
+        radix_types::RuntimeExtentId::FunctionParameterAxis { parameter: 0, axis: 0 },
+    ));
+    let witness = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I64, zero, sym);
+
+    let coordinate_def = DefId(19);
+    let mut builder = FunctionBuilder::new(&types);
+    let coordinate_local = builder.add_test_binding(coordinate_def, MirType::semantic(numerus), false);
+    let place_operand = MirOperand::Place(MirPlace::local(coordinate_local));
+
+    for source_ty in [ranged, witness] {
+        let source = HirExpression {
+            id: HirId(3),
+            kind: HirExpressionKind::Path(coordinate_def),
+            ty: Some(source_ty),
+            span: Span::default(),
+        };
+        assert_eq!(
+            builder.lowered_conversio_source_ty(&source, &place_operand, source_ty, fractus),
+            MirType::semantic(numerus),
+            "host coordinate local carries plain numerus, so conversion.source_ty must match"
+        );
+    }
 }

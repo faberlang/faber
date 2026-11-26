@@ -1445,7 +1445,7 @@ impl FunctionBuilder<'_> {
     /// `None` means unknown storage or an unsupported projection, not necessarily an invalid place.
     /// Non-null lowering uses a known nonnullable result to avoid unwrapping raw optional-field
     /// slots.
-    fn place_ty(&self, place: &MirPlace) -> Option<MirType> {
+    pub(in crate::lower) fn place_ty(&self, place: &MirPlace) -> Option<MirType> {
         let mut ty = match place.base {
             MirPlaceBase::Local(id) => self
                 .locals
