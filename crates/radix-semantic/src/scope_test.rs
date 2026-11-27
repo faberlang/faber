@@ -327,6 +327,40 @@ fn indexed_variant_lookups_match_linear_reference() {
     assert_eq!(resolver.variant_child(union_c, y_name), Some(c_y));
 }
 
+#[test]
+fn bare_variant_lookup_prefers_user_parents_over_builtin_ones() {
+    let mut resolver = Resolver::new();
+    let builtin_union = resolver.fresh_builtin_def_id();
+    let user_union = resolver.fresh_def_id();
+    let second_user_union = resolver.fresh_def_id();
+    let x_name = LexSymbol(107);
+
+    let builtin_x = resolver
+        .define_variant(builtin_union, x_name, Span::default())
+        .expect("builtin union registers X");
+    let user_x = resolver
+        .define_variant(user_union, x_name, Span::default())
+        .expect("user union registers X");
+    assert!(builtin_union.is_builtin());
+    assert!(!user_union.is_builtin());
+
+    // A user union's existing bare spelling is not made ambiguous by the
+    // compiler-installed prelude parent.
+    assert_eq!(
+        resolver.lookup_variant_bare(x_name),
+        super::BareVariantLookup::Single(user_x)
+    );
+    assert_ne!(user_x, builtin_x);
+
+    resolver
+        .define_variant(second_user_union, x_name, Span::default())
+        .expect("second user union registers X");
+    assert_eq!(
+        resolver.lookup_variant_bare(x_name),
+        super::BareVariantLookup::Ambiguous { defining_unions: 2 }
+    );
+}
+
 /// Producer-shaped interface whose exported enum carries one well-formed
 /// variant and one whose payload field names a nominal the consumer cannot
 /// resolve. The second variant's row stays in the enum's table but is flagged

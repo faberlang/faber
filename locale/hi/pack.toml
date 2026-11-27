@@ -194,6 +194,13 @@ scan_inclusive = "inclusive"
 scan_exclusive = "exclusive"
 
 [types]
+# Built-in fault unions resolve through the implicit prelude; the family
+# words use the shared source spelling in every reader pack.
+ConversioFault = "ConversioFault"
+IndexFault = "IndexFault"
+MapFault = "MapFault"
+RangeFault = "RangeFault"
+ArithmeticaFault = "ArithmeticaFault"
 ascii = "ascii"
 textus = "पाठ"
 numerus = "संख्या"

@@ -208,6 +208,13 @@ ascendens = "asc"
 descendens = "desc"
 
 [types]
+# Built-in fault unions resolve through the implicit prelude; the la
+# registry names keep their spellings, two families re-spell for readers.
+ConversioFault = "ConversionFault"
+IndexFault = "IndexFault"
+MapFault = "MapFault"
+RangeFault = "RangeFault"
+ArithmeticaFault = "ArithmeticFault"
 ascii = "ascii"
 textus = "string"
 numerus = "int"

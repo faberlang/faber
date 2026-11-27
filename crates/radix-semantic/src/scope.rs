@@ -2263,19 +2263,24 @@ impl Resolver {
             .copied()
     }
 
-    /// Resolve a bare variant name from registered parent/name indexes, preferring local parents.
+    /// Prefer user declarations over compiler-installed parents, then imported ones.
     ///
     /// A parent absent from the imported-enum table counts as local, including builtin parents.
-    /// If any local candidate exists, imported candidates do not contribute to ambiguity.
-    /// Otherwise the imported candidates participate. Under the once-per-variant registration
-    /// invariant, each candidate represents one defining union: zero is a miss, one is a single
-    /// identity, and more than one is ambiguity.
+    /// Among local parents, a user (ordinary-band) union outranks a builtin-range one, so a
+    /// prelude union whose variant shares a spelling with a user union never makes the user's
+    /// bare use ambiguous — the same promise the import precedence makes for imports. If any
+    /// user-local candidate exists, builtin-local and imported candidates do not contribute to
+    /// ambiguity. Otherwise builtin-local candidates outrank imported ones. Under the
+    /// once-per-variant registration invariant, each candidate represents one defining union:
+    /// zero is a miss, one is a single identity, and more than one is ambiguity.
     ///
     /// This does not filter by lexical scope or imported `payload_unresolved` flags. Callers
     /// resolve ordinary names through [`Self::lookup`] first so values and other ordinary
     /// bindings can shadow variants; qualified membership/payload admission is a separate query.
     #[must_use]
     pub fn lookup_variant_bare(&self, name: LexSymbol) -> BareVariantLookup {
+        let mut user_variant: Option<DefId> = None;
+        let mut user_unions = 0usize;
         let mut local_variant: Option<DefId> = None;
         let mut local_unions = 0usize;
         let mut single: Option<DefId> = None;
@@ -2293,12 +2298,25 @@ impl Resolver {
                 if !self.imported_enum_variants.contains_key(&parent_def_id) {
                     local_unions += 1;
                     local_variant = Some(variant_def_id);
+                    if !parent_def_id.is_builtin() {
+                        user_unions += 1;
+                        user_variant = Some(variant_def_id);
+                    }
                 }
             }
         }
-        // Prefer local declarations before counting imported candidates; otherwise an import
-        // with a coincidentally matching variant would make a local bare use ambiguous. The
-        // single-local arm also carries that variant's identity because the loop sets both.
+        // Prefer user declarations before counting builtin-local and imported candidates; a
+        // prelude registration or an import with a coincidentally matching variant would
+        // otherwise make a user's bare use ambiguous. The single-local arm also carries that
+        // variant's identity because the loop sets both.
+        if user_unions > 0 {
+            return match user_variant {
+                Some(def_id) if user_unions == 1 => BareVariantLookup::Single(def_id),
+                _ => BareVariantLookup::Ambiguous {
+                    defining_unions: user_unions,
+                },
+            };
+        }
         if local_unions > 0 {
             return match local_variant {
                 Some(def_id) if local_unions == 1 => BareVariantLookup::Single(def_id),

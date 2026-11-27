@@ -1517,6 +1517,7 @@ fn register_locale_pack_type_spellings(
                 | TypeBindingKind::TensorEdgePolicy(_)
                 | TypeBindingKind::Erratum
                 | TypeBindingKind::Trapped
+                | TypeBindingKind::FaultFamily(_)
         ) {
             continue;
         }
@@ -1544,6 +1545,7 @@ fn register_locale_pack_type_spellings(
                 | TypeBindingKind::Pages
                 | TypeBindingKind::Erratum
                 | TypeBindingKind::Trapped
+                | TypeBindingKind::FaultFamily(_)
                 | TypeBindingKind::Frame(_)
                 | TypeBindingKind::TensorEdgePolicy(_)
                 | TypeBindingKind::ValueClass => None,

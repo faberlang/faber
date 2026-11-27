@@ -3674,7 +3674,12 @@ impl Parser {
 
         // Qualified variant path: `finge Bonum { … }` or `finge pkg.Bonum { … }`
         // (imported union under an alias). Terminal segment names the variant.
-        let mut variant = vec![self.parse_ident()?];
+        // The head canonicalizes through the reader pack, so a localized
+        // surface (`variant ConversionFault.Failed { … }`) constructs the same
+        // prelude-registered union identity as its annotation or pattern path;
+        // unmapped heads stay authored (ordinary namespaces).
+        let head = self.parse_ident()?;
+        let mut variant = vec![self.canonical_type_ident(head)];
         while self.eat(&TokenKind::Dot) {
             variant.push(self.parse_ident()?);
         }

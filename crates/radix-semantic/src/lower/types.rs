@@ -1424,6 +1424,7 @@ impl Lowerer<'_> {
             | crate::locale::TypeBindingKind::Relational(_)
             | crate::locale::TypeBindingKind::Erratum
             | crate::locale::TypeBindingKind::Trapped
+            | crate::locale::TypeBindingKind::FaultFamily(_)
             // A value class names no type. `est finitus` is intercepted at the
             // `est` target; any other type position fails the canonical-name
             // lookup below rather than inventing a type.

@@ -201,6 +201,13 @@ ascendens = "ascendens"
 descendens = "descendens"
 
 [types]
+# Built-in fault unions resolve through the implicit prelude; the family
+# names use their canonical source spelling on the Latin surface.
+ConversioFault = "ConversioFault"
+IndexFault = "IndexFault"
+MapFault = "MapFault"
+RangeFault = "RangeFault"
+ArithmeticaFault = "ArithmeticaFault"
 ascii = "ascii"
 textus = "textus"
 numerus = "numerus"

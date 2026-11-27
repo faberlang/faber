@@ -1126,6 +1126,7 @@ fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
         // its readers (`la` `interceptum`), exactly as `erratum`'s identity
         // stays `erratum` under the en surface `error`.
         TypeBindingKind::Trapped => "trapped",
+        TypeBindingKind::FaultFamily(kind) => kind.latin(),
         TypeBindingKind::Frame(kind) => kind.latin(),
         TypeBindingKind::ValueClass => "finitus",
     }
@@ -1341,6 +1342,12 @@ pub enum TypeBindingKind {
     /// Compiler-owned trap-result carrier `trapped<R, T>`: the two-variant
     /// genus a `trap { … }` block returns.
     Trapped,
+    /// Compiler-owned built-in fault union resolved through the implicit
+    /// prelude (`ConversioFault`, `IndexFault`, `MapFault`, `RangeFault`,
+    /// `ArithmeticaFault`). The row carries the family identity; resolution
+    /// goes through the prelude-registered union symbol, and the en pack
+    /// re-spells two families (`ConversionFault`, `ArithmeticFault`).
+    FaultFamily(crate::builtins::faults::FaultFamilyKind),
     /// Compiler-owned conversation family (`sermo`, `scrinium`, and the
     /// `meus`/`tuus` directional views). The view rows also spell the sermo
     /// view methods `s.meus<T>()` / `s.tuus<T>()`.
@@ -1875,6 +1882,21 @@ fn insert_latin_extra_types(types: &mut BTreeMap<String, TypeBinding>) {
             kind: TypeBindingKind::Trapped,
         },
     );
+    // The built-in fault unions keep their registry spelling in the la
+    // scaffold: the implicit prelude registers the canonical names, and the
+    // identity rows carry the same `[types]` keys every installed pack must
+    // own (the en pack re-spells two families for its readers).
+    for kind in crate::builtins::faults::FaultFamilyKind::ALL {
+        types.insert(
+            kind.latin().to_owned(),
+            TypeBinding {
+                key: kind.latin().to_owned(),
+                canonical: kind.latin().to_owned(),
+                aliases: Vec::new(),
+                kind: TypeBindingKind::FaultFamily(kind),
+            },
+        );
+    }
     // Identity rows so the la scaffold carries the same `[types]` keys every
     // installed pack must own (completeness gates compare key sets against
     // this scaffold).
@@ -3439,6 +3461,31 @@ fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
         "paginae" => return Some(TypeBindingKind::Pages),
         "erratum" => return Some(TypeBindingKind::Erratum),
         "trapped" => return Some(TypeBindingKind::Trapped),
+        "ConversioFault" => {
+            return Some(TypeBindingKind::FaultFamily(
+                crate::builtins::faults::FaultFamilyKind::Conversio,
+            ));
+        }
+        "IndexFault" => {
+            return Some(TypeBindingKind::FaultFamily(
+                crate::builtins::faults::FaultFamilyKind::Index,
+            ));
+        }
+        "MapFault" => {
+            return Some(TypeBindingKind::FaultFamily(
+                crate::builtins::faults::FaultFamilyKind::Map,
+            ));
+        }
+        "RangeFault" => {
+            return Some(TypeBindingKind::FaultFamily(
+                crate::builtins::faults::FaultFamilyKind::Range,
+            ));
+        }
+        "ArithmeticaFault" => {
+            return Some(TypeBindingKind::FaultFamily(
+                crate::builtins::faults::FaultFamilyKind::Arithmetica,
+            ));
+        }
         "sermo" => return Some(TypeBindingKind::Frame(FrameTypeKind::Sermo)),
         "scrinium" => return Some(TypeBindingKind::Frame(FrameTypeKind::Scrinium)),
         "meus" => return Some(TypeBindingKind::Frame(FrameTypeKind::Meus)),

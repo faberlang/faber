@@ -146,7 +146,12 @@ impl Parser {
         if let TokenKind::Ident(_) = self.peek().kind {
             let start = self.current_span();
             let mut segments = Vec::new();
-            segments.push(self.parse_ident()?);
+            // The path head canonicalizes through the reader pack, so a
+            // localized surface (`case ConversionFault.Failed`) matches the
+            // same prelude-registered union identity as its annotation and
+            // construction; unmapped heads stay authored (ordinary unions).
+            let head = self.parse_ident()?;
+            segments.push(self.canonical_type_ident(head));
 
             while self.eat(&TokenKind::Dot) {
                 segments.push(self.parse_ident()?);

@@ -2,7 +2,7 @@
 //!
 //! This gateway owns phase order and usage gates; leaf modules own canonical identities, type
 //! shapes, and synthesis details. `analyze_with_cli` registers `forma`, GPU calls, `erratum`,
-//! `trapped`, and conversion rows before user declaration collection. Builtin
+//! `trapped`, the fault-union prelude, and conversion rows before user declaration collection. Builtin
 //! IDs are allocated sequentially from a separate low range, so this order is deterministic and
 //! does not advance the ordinary definition counter. Frame registration uses a conservative
 //! syntax scan; imported interfaces can also install frame identities for their metadata.
@@ -22,6 +22,8 @@
 
 /// Error-channel carrier identity and generic payload-struct injection.
 pub mod erratum;
+/// Built-in fault-union prelude identity, embedded-source reader, and per-family declaration injection.
+pub mod faults;
 /// Captured-template identity, conservative usage scan, and fixed struct declaration.
 pub mod forma;
 /// Frame stream identities, conversation type helpers, and conditional HIR shells.
@@ -54,6 +56,7 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
     gpu::register(resolver, types, interner);
     erratum::register(resolver, types, interner);
     trapped::register(resolver, types, interner);
+    faults::register(resolver, types, interner);
     register_builtin_conversion_rows(resolver, types);
 }
 
@@ -136,6 +139,7 @@ pub fn inject_hir_items(
     }
     erratum::inject_hir_item(items, resolver, types, interner);
     trapped::inject_hir_item(items, resolver, types, interner);
+    faults::inject_hir_items(items, program, resolver, types, interner);
     // Imported interface installation may register these identities so its
     // private field/signature snapshots can be remapped. Registration alone is
     // not a source-level use: injecting all five HIR items here leaks the
