@@ -560,14 +560,33 @@ impl FunctionBuilder<'_> {
                 // ascription re-types the same runtime value into the target.
                 if entries.is_none()
                     && let Some(source_ty) = source.ty
-                    && match self.normalized_type(source_ty) {
+                    && (match self.normalized_type(source_ty) {
                         Type::Enum(source_enum) => *source_enum == *enum_def,
+                        Type::Applied(base, _) => {
+                            matches!(
+                                self.normalized_type(*base),
+                                Type::Enum(source_enum) if source_enum == enum_def
+                            ) && expr
+                                .ty
+                                .is_some_and(|result_ty| self.types.equals(result_ty, source_ty))
+                        }
                         Type::Struct(variant_def) => self.context.variant_parents.get(variant_def) == Some(enum_def),
                         _ => false,
-                    }
+                    })
                 {
                     let operand = self.lower_expr_value(source)?;
-                    let ty = MirType::semantic(target);
+                    // A bare generic enum target is contextual: retain the applied
+                    // result type recorded by checking rather than erasing its witness.
+                    let ty = if let Some(source_ty) = source.ty
+                        && matches!(self.normalized_type(source_ty), Type::Applied(..))
+                        && expr
+                            .ty
+                            .is_some_and(|result_ty| self.types.equals(result_ty, source_ty))
+                    {
+                        MirType::semantic(source_ty)
+                    } else {
+                        MirType::semantic(target)
+                    };
                     return Some(self.assign_temp(MirValueKind::Operand(operand), ty, expr.span));
                 }
                 let HirExpressionKind::Call(callee, _, args, _) = &source.kind else {
@@ -654,8 +673,44 @@ impl FunctionBuilder<'_> {
         // `C { … } ∷ C<numerus>`) has no entries to construct from: it is the value,
         // whether the target was written bare or applied. The caller's bare-struct
         // arm short-circuits the same fact for `TypeId`-identical pairs.
-        if entries.is_none() && source.ty.is_some_and(|ty| self.types.equals(ty, target)) {
-            return self.lower_expr_value(source);
+        // A generic struct literal may still carry its bare nominal source type,
+        // while the checked ascription records the inferred application on the
+        // enclosing expression. Lower that literal directly at the checked type
+        // so its named fields validate against substituted field carriers.
+        if entries.is_none()
+            && let HirExpressionKind::Struct(source_def, fields) = &source.kind
+            && *source_def == def_id
+            && let Some(source_ty) = source.ty
+            && matches!(self.normalized_type(source_ty), Type::Struct(source_type_def) if *source_type_def == def_id)
+            && matches!(self.normalized_type(target), Type::Applied(base, _)
+                if matches!(self.normalized_type(*base), Type::Struct(target_def) if *target_def == def_id))
+            && expr
+                .ty
+                .is_some_and(|result_ty| self.types.equals(result_ty, target))
+        {
+            return self.lower_struct_literal(def_id, fields, expr);
+        }
+        if entries.is_none()
+            && let Some(source_ty) = source.ty
+            && (self.types.equals(source_ty, target)
+                || (matches!(self.normalized_type(source_ty), Type::Applied(base, _)
+                    if matches!(self.normalized_type(*base), Type::Struct(source_def) if *source_def == def_id))
+                    && expr
+                        .ty
+                        .is_some_and(|result_ty| self.types.equals(result_ty, source_ty)))
+                || (matches!(self.normalized_type(source_ty), Type::Struct(source_def) if *source_def == def_id)
+                    && matches!(self.normalized_type(target), Type::Applied(base, _)
+                        if matches!(self.normalized_type(*base), Type::Struct(target_def) if *target_def == def_id))
+                    && expr
+                        .ty
+                        .is_some_and(|result_ty| self.types.equals(result_ty, target))))
+        {
+            let operand = self.lower_expr_value(source)?;
+            if !self.types.equals(source_ty, target) {
+                let ty = self.expr_ty(expr)?;
+                return Some(self.assign_temp(MirValueKind::Operand(operand), ty, expr.span));
+            }
+            return Some(operand);
         }
         let Some(entries) = entries else {
             self.errors.push(MirError::unsupported(
