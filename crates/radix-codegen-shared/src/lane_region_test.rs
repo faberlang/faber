@@ -108,7 +108,7 @@ fn selects_only_top_level_lane_regions() {
     let result = select_lane_region(&input);
     let selected = result.expect("valid selection").expect("region");
     assert_eq!(selected.expression.id, HirId(1));
-    assert_eq!(selected.lane_binding, Some((DefId(4), Symbol(5))));
+    assert!(selected.filum_authored);
     assert_eq!(selected.kind, LaneRegionKind::Iteration);
     for candidate in [
         iteration(3, HirIteraMode::Ex, None, Span::new(3, 4)),
@@ -284,7 +284,7 @@ fn coalesce_reduction_keeps_outer_expression_and_inner_binder() {
         .expect("scan")
         .expect("coalesced region");
     assert_eq!(selected.expression.id, HirId(31));
-    assert_eq!(selected.lane_binding, Some((DefId(7), Symbol(8))));
+    assert!(selected.filum_authored);
     assert_eq!(selected.kind, LaneRegionKind::Reduction);
 }
 
@@ -341,7 +341,7 @@ fn grouped_sum_count_max_and_min_are_selected_in_local_and_return_positions() {
         .expect("unbound scan")
         .expect("an unbound grouped reduction is a region");
     assert_eq!(selected.expression.id, HirId(50));
-    assert_eq!(selected.lane_binding, None);
+    assert!(!selected.filum_authored);
 
     let non_sum = reduction(45, HirReductionOp::Product, true, Span::new(1, 3));
     assert!(
@@ -390,7 +390,7 @@ fn an_ungrouped_reduction_is_selected_in_the_return_position() {
             .expect("an ungrouped returned reduction is a region");
         assert_eq!(selected.expression.id, HirId(60));
         assert_eq!(selected.kind, LaneRegionKind::Reduction);
-        assert_eq!(selected.lane_binding, Some((DefId(7), Symbol(8))));
+        assert!(selected.filum_authored);
     }
 
     // Only a `thread lane` reduction is a grid: a sequential one stays an ordinary fold.

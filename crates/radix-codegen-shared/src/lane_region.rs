@@ -6,10 +6,10 @@
 //! It constructs no MIR, renders no diagnostics, stores no persistent analysis, and performs no I/O.
 
 use radix_hir::{
-    DefId, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirIteraMode, HirReductionOp,
+    HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirIteraMode, HirReductionOp,
     HirStatement, HirStatementKind,
 };
-use radix_lexer::{Span, Symbol};
+use radix_lexer::Span;
 
 /// Structural category of a selected top-level lane region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,10 +25,9 @@ pub enum LaneRegionKind {
 pub struct LaneRegionSelection<'hir> {
     /// Original outer region-bearing expression, including supported wrappers.
     pub expression: &'hir HirExpression,
-    /// Underlying lane binder identity and interned name. `None` for a grouped reduction
-    /// written without `thread lane let … { … }`: its term is the element itself, and no source
-    /// name refers to the lane.
-    pub lane_binding: Option<(DefId, Symbol)>,
+    /// Whether the region's head authored the `thread lane` directive. The directive binds no
+    /// name: the lowering names the lane parameter itself, and no source name refers to the lane.
+    pub filum_authored: bool,
     /// Whether the expression is an iteration or reduction.
     pub kind: LaneRegionKind,
 }
@@ -100,25 +99,25 @@ pub fn select_lane_region(
             statement_span,
         });
     }
-    let (kind, lane_binding) = if let Some(reduction) = grid_reduction_from_expr(first) {
+    let (kind, filum_authored) = if let Some(reduction) = grid_reduction_from_expr(first) {
         let HirExpressionKind::Reduction { filum, .. } = &reduction.kind else {
             return Ok(None);
         };
-        (LaneRegionKind::Reduction, *filum)
+        (LaneRegionKind::Reduction, filum.is_some())
     } else {
         let HirExpressionKind::Itera {
-            filum: Some(binding),
+            filum: Some(_),
             mode: HirIteraMode::Ex,
             ..
         } = &first.kind
         else {
             return Ok(None);
         };
-        (LaneRegionKind::Iteration, Some(*binding))
+        (LaneRegionKind::Iteration, true)
     };
     Ok(Some(LaneRegionSelection {
         expression: first,
-        lane_binding,
+        filum_authored,
         kind,
     }))
 }

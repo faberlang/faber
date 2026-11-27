@@ -65,13 +65,8 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Bind a declared lane as a lane-mode parameter, preserving its declared type.
-    pub(super) fn add_lane_param(&mut self, def_id: DefId, name: radix_lexer::Symbol, ty: TypeId, span: Span) {
-        self.add_lane_param_with_mode(def_id, name, ty, span, MirParamMode::Lane);
-    }
-
-    /// Allocate the lane parameter of a region no source name refers to (a grouped reduction
-    /// written without a `thread lane` binder).
+    /// Allocate the lane parameter of a region no source name refers to (`thread lane` is a
+    /// directive, not a binding, so no source name ever refers to the lane).
     pub(super) fn add_unbound_lane_param(&mut self, ty: TypeId, span: Span) {
         let local = self.next_local_id();
         let mir_ty = MirType::semantic(ty);

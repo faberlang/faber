@@ -195,11 +195,9 @@ impl FunctionBuilder<'_> {
             return;
         };
         let lane = self.next_local_id();
-        match selection.lane_binding {
-            Some((def_id, name)) => self.add_lane_param(def_id, name, lane_ty, first.span),
-            // A grouped reduction without a `thread lane` binder: no source name reads the lane.
-            None => self.add_unbound_lane_param(lane_ty, first.span),
-        }
+        // `thread lane` is a directive, not a binding: the lowering names the lane parameter
+        // itself, and no source name reads the lane.
+        self.add_unbound_lane_param(lane_ty, first.span);
         self.lane_region = Some(LaneRegion { id: first.id, lane, coordinate_locals: None, source_local: None });
         // Record that this body's grid result is a whole-grid reduction, so a device call body can
         // be lowered for the callers that cannot use that grid.
