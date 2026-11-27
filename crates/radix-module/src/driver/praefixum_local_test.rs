@@ -70,6 +70,28 @@ fn rejection(source: &str, issue: &str) -> Diagnostic {
 
 const HELPER: &str = "functio septem() → numerus {\n    redde 7\n}\n";
 
+fn analyze_english_ok(source: &str) -> AnalyzedModule {
+    let session = Session::new(Config::default().with_dev_locale_root());
+    analyze_source(&session, "praefixum_local.fab", source, AnalyzeRequest::default())
+        .unwrap_or_else(|diagnostics| panic!("analysis failed: {diagnostics:?}"))
+}
+
+fn assert_fhir_loads(unit: &AnalyzedModule) {
+    let artifact = crate::hir::serialize::from_analyzed(unit, "test", "praefixum_local.fab");
+    let bytes = radix_hir_fhir::encode(&artifact).expect("encode HIR artifact");
+    crate::hir::artifact::load_fhir(&bytes).expect("FHIR validation and load");
+}
+
+#[test]
+fn folded_local_prunes_implied_range_witness_and_loads_in_fhir() {
+    let unit = analyze_english_ok(
+        "main {\n    const int result = comptime {\n        mut int total ← 0\n        for exclusive 5 let i {\n            total ← total + i\n        }\n        return total\n    }\n    print result\n}\n",
+    );
+    assert_eq!(local_int(&unit, "result"), 10);
+    assert!(unit.presentation.implied_range_starts.is_empty());
+    assert_fhir_loads(&unit);
+}
+
 #[test]
 fn entry_local_evaluates_through_a_callee() {
     let unit = analyze_ok(&format!(

@@ -380,6 +380,9 @@ mod evaluation {
     /// waits until the whole literal exists. On success, dead presentation and local-use facts
     /// are pruned; a module constant's `statica` metadata alone retains the authored body.
     fn install_value(unit: &mut AnalyzedModule, def_id: DefId, span: Span, value: &Value) -> Result<(), SemanticError> {
+        let is_module_constant = unit.hir.items.iter().any(|item| {
+            item.def_id == def_id && matches!(&item.kind, HirItemKind::Constant(constant) if constant.statica.is_some())
+        });
         let literal = {
             let declared = with_initializer_mut(unit, def_id, |init| init.ty)
                 .flatten()
@@ -397,6 +400,13 @@ mod evaluation {
         unit.presentation
             .guard_si_ids
             .retain(|id| !dead.hirs.contains(id));
+        // Module constants retain their authored body for Faber re-emission;
+        // its implied-range witnesses remain live through `statica.authored`.
+        if !is_module_constant {
+            unit.presentation
+                .implied_range_starts
+                .retain(|id| !dead.hirs.contains(id));
+        }
         unit.presentation
             .elige_expr_ids
             .retain(|id| !dead.hirs.contains(id));

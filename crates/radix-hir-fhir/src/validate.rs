@@ -362,6 +362,18 @@ fn validate_implied_range_starts(
 ) -> Result<(), HirArtifactError> {
     let mut collector = ImpliedRangeStartCollector::default();
     radix_hir::visit::walk_program(&mut collector, &artifact.hir);
+    // Folded module constants keep their authored body for source re-emission.
+    // Its implied-range witnesses must validate against that retained tree too.
+    for item in &artifact.hir.items {
+        if let radix_hir::HirItemKind::Constant(constant) = &item.kind
+            && let Some(authored) = constant
+                .statica
+                .as_ref()
+                .and_then(|statica| statica.authored.as_deref())
+        {
+            radix_hir::visit::HirVisitor::visit_expr(&mut collector, authored);
+        }
+    }
     let mut seen = FxHashSet::default();
     for id in &presentation.implied_range_starts {
         checks.check_hir(*id)?;

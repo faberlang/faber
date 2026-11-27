@@ -7,7 +7,8 @@
 #![cfg(feature = "mir-clif")]
 
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
-use crate::hir::{HirExpressionKind, HirItemKind, HirLiteral};
+use crate::hir::visit::HirVisitor;
+use crate::hir::{HirExpression, HirExpressionKind, HirItemKind, HirLiteral};
 
 fn analyze_ok(source: &str) -> AnalyzedModule {
     let session = Session::new(Config::default().with_latin_locale().with_dev_locale_root());
@@ -30,6 +31,55 @@ fn int_of(unit: &AnalyzedModule, name: &str) -> u64 {
 }
 
 const HELPER: &str = "functio septem() → numerus {\n    redde 7\n}\n";
+
+fn analyze_english_ok(source: &str) -> AnalyzedModule {
+    let session = Session::new(Config::default().with_dev_locale_root());
+    analyze_source(&session, "module_constant.fab", source, AnalyzeRequest::default())
+        .unwrap_or_else(|diagnostics| panic!("analysis failed: {diagnostics:?}"))
+}
+
+fn assert_fhir_loads(unit: &AnalyzedModule) {
+    let artifact = crate::hir::serialize::from_analyzed(unit, "test", "module_constant.fab");
+    let bytes = radix_hir_fhir::encode(&artifact).expect("encode HIR artifact");
+    crate::hir::artifact::load_fhir(&bytes).expect("FHIR validation and load");
+}
+
+#[test]
+fn folded_module_constant_retains_implied_range_for_authored_body_and_loads_in_fhir() {
+    let unit = analyze_english_ok(
+        "const int TOTAL = comptime {\n    mut int total ← 0\n    for exclusive 5 let i {\n        total ← total + i\n    }\n    return total\n}\nmain {\n    print TOTAL\n}\n",
+    );
+    assert_eq!(int_of(&unit, "TOTAL"), 10);
+    assert_eq!(unit.presentation.implied_range_starts.len(), 1);
+    let authored_range_id = unit.presentation.implied_range_starts[0];
+    let authored = unit
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Constant(constant) if unit.interner.resolve(constant.name) == "TOTAL" => {
+                constant.statica.as_ref()?.authored.as_deref()
+            }
+            _ => None,
+        })
+        .expect("retained authored body");
+    struct FindRange {
+        id: crate::hir::HirId,
+        found: bool,
+    }
+    impl HirVisitor for FindRange {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if expr.id == self.id && matches!(expr.kind, HirExpressionKind::Intervallum { .. }) {
+                self.found = true;
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut range = FindRange { id: authored_range_id, found: false };
+    range.visit_expr(authored);
+    assert!(range.found, "range witness remains on the authored constant body");
+    assert_fhir_loads(&unit);
+}
 
 #[test]
 fn const_comptime_evaluates_at_build_time() {
