@@ -1723,17 +1723,19 @@ marks a top-level `वर्ग` as a compile-time annotation contract. Ordinary
 are not annotation schemas. Applications use `@ ContractName { field = constant }`
 and resolve through local declarations or imported file-interface exports.
 Resolved applications lower to `HirAnnotation` with `contract_id: Some(DefId)`
-and constant field values. v1 attachment target is `फलन` only; payload
-scalars are `textus`, `numerus`, `भिन्न`, and `bivalens` (optional via
+and constant field values. A contract may declare `target = fn` or opt in to
+`target = field`; only `target = field` permits attachment to class fields.
+Payload scalars are `textus`, `numerus`, `भिन्न`, and `bivalens` (optional via
 `स्वेच्छा` or `T ∪ nihil`). Web, HTTP, controller, and framework route families
 are not compiler-owned; they are built as libraries, from annotation contracts
 or on top of `@ सेवा`. The one exception is `@ सेवा` itself: it is the
 compiler-owned serving half of `सेवा` (see Capability Calls).
 
-User annotations are metadata. Their consumers are tools, such as product
-packaging. They never change compilation, and Faber code never reads them at
-run time. An annotation that changes compilation is compiler-owned (`@ json`,
-`@ सेवा`, `@ radix`).
+User annotations are metadata and never change what a program means. A contract
+bound in its declaring library's target manifest may select that target's
+emission form for the annotated declaration. Unbound contracts, and every other
+target, stay metadata only. Any other annotation that changes compilation is
+compiler-owned (`@ json`, `@ सेवा`, `@ radix`).
 
 **JSON genera:** `@ json` on a `वर्ग` is a compiler-owned data-model contract,
 not a generic annotation schema. Fields must be JSON-safe (`textus`, `ascii`,
