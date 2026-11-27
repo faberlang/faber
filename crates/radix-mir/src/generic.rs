@@ -510,6 +510,7 @@ fn try_bind_generic_type_witness(
         ),
         (Type::Intersection(expected_members), _) => {
             try_bind_intersection_witness(types, expected_members, actual, generic_bindings)
+                || types.is_assignable(actual, expected)
         }
         (Type::Func(expected_sig), Type::Func(actual_sig)) => try_bind_function_signature(
             types,

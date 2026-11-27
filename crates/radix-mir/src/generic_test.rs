@@ -1869,3 +1869,53 @@ fn one_held_index_serves_a_batch_exactly_like_an_index_per_call() {
         );
     }
 }
+
+#[test]
+fn concrete_intersection_witness_uses_assignability_fallback() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let marker = types.primitive(Primitive::Bivalens);
+    let expected_intersection = types.intern(Type::Intersection(vec![number, marker]));
+    let actual_intersection = expected_intersection;
+    let param = types.intern(Type::Param(Symbol(301)));
+    let expected = types.intern(Type::Tuple(vec![expected_intersection, param]));
+    let actual = types.intern(Type::Tuple(vec![actual_intersection, text]));
+    let mut bindings = MirGenericBindings::default();
+
+    assert!(bind_generic_type_witness(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(actual),
+        &mut bindings,
+    ));
+    assert_eq!(
+        bindings
+            .get(&Symbol(301))
+            .copied()
+            .map(MirType::semantic_id),
+        Some(text)
+    );
+}
+
+#[test]
+fn concrete_intersection_fallback_rejects_an_unassignable_type() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let marker = types.primitive(Primitive::Bivalens);
+    let expected_intersection = types.intern(Type::Intersection(vec![number, marker]));
+    let actual_intersection = types.intern(Type::Intersection(vec![text, marker]));
+    let param = types.intern(Type::Param(Symbol(302)));
+    let expected = types.intern(Type::Tuple(vec![expected_intersection, param]));
+    let actual = types.intern(Type::Tuple(vec![actual_intersection, text]));
+    let mut bindings = MirGenericBindings::default();
+
+    assert!(!bind_generic_type_witness(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(actual),
+        &mut bindings,
+    ));
+    assert!(bindings.is_empty());
+}
