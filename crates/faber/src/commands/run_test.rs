@@ -1833,3 +1833,128 @@ fn amd_is_a_device_choice_on_the_command_line() {
     crate::cli::Cli::try_parse_from(["faber", "check", "--device", "amd", "."])
         .expect("faber check accepts --device amd");
 }
+
+#[test]
+fn record_tensor_lane_kernel_executes_on_cpu_via_le_and_helper_calls() {
+    let dir = temp_dir("record-tensor-cpu-lane");
+    let entry = dir.join("blocks.fab");
+    std::fs::write(
+        &entry,
+        r#"+++
+locale = "en"
++++
+
+@ public
+class Block {
+    let f16 scale
+    let list<i8, size 4> quants
+}
+
+@ kernel
+fn decode_lane(Block b, i32 k) → f32 {
+    let f16 s ← b.scale
+    let i8 q ← b.quants[k]
+    return (s ↦ f32) * (q ↦ f32)
+}
+
+@ public
+kernel sum_blocks(tensor<Block, [2]> blocks, mut tensor<f32, [2]> out) → void {
+    for from blocks at [i] thread lane let b {
+        mut f32 acc ← 0.0 ↦ f32
+        for exclusive 4 let k {
+            acc ← acc + decode_lane(b, k ↦ i32)
+        }
+        out[[i]] ← acc
+    }
+}
+
+@ public
+kernel direct_and_view_sum(tensor<Block, [2]> blocks, mut tensor<f32, [2]> out) → void {
+    for from out at [i] thread lane let ? {
+        let Block b ← blocks[[i]]
+        let f32 first ← (blocks[[i]].scale ↦ f32) * (blocks[[i]].quants[0] ↦ f32)
+        let f32 last ← (b.scale ↦ f32) * (b.quants[3] ↦ f32)
+        out[[i]] ← first + last
+    }
+}
+
+main {
+    let list<b8> raw ← |00 3e 02 ff 03 04 00 b8 fe 04 06 fd|
+    let tensor<Block, [2]> blocks ← raw ↦ tensor<Block, [2]> via le
+    mut tensor<f32, [2]> out ← tf32[2] {}
+    sum_blocks(blocks, mut out)
+    print out[[0]]
+    print out[[1]]
+    direct_and_view_sum(blocks, mut out)
+    print out[[0]]
+    print out[[1]]
+}
+"#,
+    )
+    .expect("write record-tensor cpu lane fixture");
+
+    let (result, stdout) = run_single_file_under(&entry, DeviceSelection::Cpu, Vec::new());
+    assert!(result.is_ok(), "CPU device run failed: {result:?}");
+    assert_eq!(
+        stdout,
+        vec![
+            "12.0".to_owned(),
+            "-2.5".to_owned(),
+            "9.0".to_owned(),
+            "2.5".to_owned()
+        ]
+    );
+
+    let corpus_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/record-tensor");
+    for (case, expected) in [
+        ("kernel-q8-block-via-le", vec!["12.0", "-2.5"]),
+        ("kernel-helper-and-narrow-locals", vec!["11.0", "-33.0"]),
+    ] {
+        let case_path = corpus_root.join(case).join("main.fab");
+        let (result, stdout) = run_single_file_under(&case_path, DeviceSelection::Cpu, Vec::new());
+        assert!(result.is_ok(), "CPU corpus {case} failed: {result:?}");
+        assert_eq!(stdout, expected, "CPU corpus {case}");
+    }
+}
+
+#[test]
+fn record_tensor_array_index_past_capacity_faults_on_cpu() {
+    let dir = temp_dir("record-tensor-cpu-oob");
+    let entry = dir.join("oob.fab");
+    std::fs::write(
+        &entry,
+        r#"+++
+locale = "en"
++++
+
+@ public
+class Block {
+    let f16 scale
+    let list<i8, size 4> quants
+}
+
+@ public
+kernel read_oob(tensor<Block, [2]> blocks, i32 k, mut tensor<f32, [2]> out) → void {
+    for from blocks at [i] thread lane let b {
+        out[[i]] ← (b.scale ↦ f32) * (b.quants[k] ↦ f32)
+    }
+}
+
+main {
+    let list<b8> raw ← |00 3e 02 ff 03 04 00 b8 fe 04 06 fd|
+    let tensor<Block, [2]> blocks ← raw ↦ tensor<Block, [2]> via le
+    mut tensor<f32, [2]> out ← tf32[2] {}
+    read_oob(blocks, 4 ↦ i32, mut out)
+    print out[[0]]
+}
+"#,
+    )
+    .expect("write record-tensor cpu oob fixture");
+
+    let (result, _stdout) = run_single_file_under(&entry, DeviceSelection::Cpu, Vec::new());
+    assert!(
+        result.is_err(),
+        "out-of-bounds array field read must fail on CPU device"
+    );
+}
