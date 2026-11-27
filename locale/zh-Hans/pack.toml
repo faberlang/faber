@@ -5228,6 +5228,94 @@ help = "检查此资源在系统上是否可用。"
 message = "操作已取消"
 help = "仅在操作可安全重复时重试。"
 
+[diagnostics.ERR016]
+message = "转换失败"
+help = "检查转换的值和目标类型。"
+
+[diagnostics.ERR017]
+message = "转换值超出范围"
+help = "检查值是否在目标类型的范围内。"
+
+[diagnostics.ERR018]
+message = "期望非负整数索引"
+help = "使用不小于零的索引。"
+
+[diagnostics.ERR019]
+message = "数组索引越界"
+help = "索引前检查数组长度。"
+
+[diagnostics.ERR020]
+message = "数组窗口越界"
+help = "检查窗口是否在数组范围内。"
+
+[diagnostics.ERR021]
+message = "文本索引越界"
+help = "索引前检查文本长度。"
+
+[diagnostics.ERR022]
+message = "文本窗口越界"
+help = "检查窗口是否在文本范围内。"
+
+[diagnostics.ERR023]
+message = "字节列表索引越界"
+help = "索引前检查字节列表长度。"
+
+[diagnostics.ERR024]
+message = "张量存储越界"
+help = "存储前检查张量边界。"
+
+[diagnostics.ERR025]
+message = "映射键不存在"
+help = "读取前检查键是否存在。"
+
+[diagnostics.ERR026]
+message = "迭代期间映射大小已改变"
+help = "迭代映射时不要修改它。"
+
+[diagnostics.ERR027]
+message = "有界集合已达容量仍尝试推入"
+help = "推入前检查容量或先移除元素。"
+
+[diagnostics.ERR028]
+message = "范围步长必须为正"
+help = "使用大于零的范围步长。"
+
+[diagnostics.ERR029]
+message = "区间步长必须为正"
+help = "使用大于零的区间步长。"
+
+[diagnostics.ERR030]
+message = "区间边界必须单调"
+help = "使区间起点小于或等于终点。"
+
+[diagnostics.ERR031]
+message = "区间钳制产生空区间"
+help = "钳制前检查区间边界。"
+
+[diagnostics.ERR032]
+message = "整数除以零"
+help = "除法前检查除数。"
+
+[diagnostics.ERR033]
+message = "整数溢出"
+help = "运算前检查操作数是否溢出。"
+
+[diagnostics.ERR034]
+message = "取模除以零"
+help = "取模前检查除数。"
+
+[diagnostics.ERR035]
+message = "移位数为负"
+help = "使用非负的移位数。"
+
+[diagnostics.ERR036]
+message = "移位数过大"
+help = "使用不超过类型宽度的移位数。"
+
+[diagnostics.ERR037]
+message = "整数幂运算失败：负指数"
+help = "整数幂运算使用非负指数。"
+
 [diagnostics.SEM010.issues.reducta_identity_not_applicable]
 message = '此归约具有单位元，因此不接受 `{vel}` 值'
 help = '请移除 `{vel}` 值；只有 `{maxima}`、`{minima}`、`{argmaxima}` 和 `{argminima}` 归约才接受此值。'

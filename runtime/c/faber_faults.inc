@@ -42,9 +42,28 @@ static const struct {
     {"IoFault", "Unset", "ERR013"},
     {"IoFault", "Unavailable", "ERR014"},
     {"IoFault", "Cancelled", "ERR015"},
-    /* The built-in failure families (runtime/faults.fab, proposed in
-       docs/design/built-in-error-codes.md) carry no rows yet: their ERR codes
-       are issued only when the operator approves that note. */
+    {"ConversioFault", "Failed", "ERR016"},
+    {"ConversioFault", "OutOfRange", "ERR017"},
+    {"IndexFault", "NegativeIndex", "ERR018"},
+    {"IndexFault", "ListIndexOutOfBounds", "ERR019"},
+    {"IndexFault", "ListWindowOutOfBounds", "ERR020"},
+    {"IndexFault", "TextIndexOutOfBounds", "ERR021"},
+    {"IndexFault", "TextWindowOutOfBounds", "ERR022"},
+    {"IndexFault", "BytesIndexOutOfBounds", "ERR023"},
+    {"IndexFault", "TensorStoreOutOfBounds", "ERR024"},
+    {"MapFault", "MissingKey", "ERR025"},
+    {"MapFault", "ChangedDuringIteration", "ERR026"},
+    {"MapFault", "PushAtCapacity", "ERR027"},
+    {"RangeFault", "RangeStep", "ERR028"},
+    {"RangeFault", "IntervalStep", "ERR029"},
+    {"RangeFault", "IntervalBoundsMonotonic", "ERR030"},
+    {"RangeFault", "IntervalClampEmpty", "ERR031"},
+    {"ArithmeticaFault", "DivideByZero", "ERR032"},
+    {"ArithmeticaFault", "Overflow", "ERR033"},
+    {"ArithmeticaFault", "ModulusDivideByZero", "ERR034"},
+    {"ArithmeticaFault", "NegativeShiftCount", "ERR035"},
+    {"ArithmeticaFault", "ShiftCountTooLarge", "ERR036"},
+    {"ArithmeticaFault", "NegativeExponent", "ERR037"},
 };
 
 /* The code registered for an exact (family, variant) pair, NULL otherwise. */

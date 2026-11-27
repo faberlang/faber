@@ -24,13 +24,13 @@
 //! `TRAP_TABLE`. Output written before the failure is kept.
 //!
 //! For a built-in family failure whose fault code is registered, the
-//! proposed stderr line is `error[ERRnnn]: <text>` ([`trap_line_with_code`],
+//! stderr line is `error[ERRnnn]: <text>` ([`trap_line_with_code`],
 //! [`Trap::line`]). That form is what `docs/design/built-in-error-codes.md`
-//! proposes (status: proposed, awaiting the operator's ruling; that ruling
-//! would also retire the separate `F####` space this module once named), and
-//! no route emits it yet: the built-in family rows are withheld from the
-//! registry (a number is fixed once it is published), so every line rendered
-//! today is the plain `error: <text>` form, and a registered
+//! rules (approved 2026-11-25, which also retired the separate `F####` space
+//! this module once named), and every family-named failure has its registry
+//! row, so [`Trap::line`] renders the coded form for all of them. The routes
+//! that render the plain `error: <text>` form from the failure text keep
+//! doing so until they adopt this formatter, and a registered
 //! compiler-managed fault carries its code as the first word of its abort
 //! reason instead (`abort: ERR001 ...`, see `abort_exit_class`). Whichever
 //! form a route renders, the code travels on stderr and never in the exit
@@ -768,12 +768,10 @@ impl Trap {
     /// by any route — the runner and the emitters render [`trap_line`] from
     /// the failure text. A failure whose fault code is registered carries
     /// the code on the line (`error[ERRnnn]: <text>`,
-    /// [`trap_line_with_code`]); with the built-in family rows still
-    /// withheld from the registry, the coded branch returns the plain prefix
-    /// form today. Only the `error` failures name a family, so the coded
-    /// form never applies to the fatal aborts (`mori`, a failed `adfirma`):
-    /// they keep their [`ABORT_LINE_PREFIX`] line. The lookup stands so the
-    /// surfaces that adopt this formatter need no rework when the rows land.
+    /// [`trap_line_with_code`]); every family-named failure has its row, so
+    /// the coded form is the rule for the `error` failures, and it never
+    /// applies to the fatal aborts (`mori`, a failed `adfirma`): they keep
+    /// their [`ABORT_LINE_PREFIX`] line.
     #[must_use]
     pub fn line(&self) -> String {
         match self.fault_code() {
@@ -783,7 +781,7 @@ impl Trap {
     }
 
     /// The fault identity of the failure: the `(family, variant)` pair as
-    /// declared in `runtime/faults.fab` (the family unions proposed in
+    /// declared in `runtime/faults.fab` (the family unions of
     /// `docs/design/built-in-error-codes.md`). `None` for the failures no
     /// family names: the fatal `mori`, a failed `adfirma`, an unhandled
     /// failable call, and `UnwrapOfNihil`.
@@ -819,11 +817,9 @@ impl Trap {
     }
 
     /// The stable `ERRnnn` code of the failure, looked up in the registry
-    /// ([`fault_identity`]). `None` for every `Trap` today: the registry
-    /// carries no built-in family rows yet — a number is fixed once it
-    /// reaches main, so the rows are issued only when the operator approves
-    /// the design note. The lookup stands so the surfaces that will consume
-    /// the code need no rework when the rows land.
+    /// ([`fault_identity`]). `None` for the failures no family names (the
+    /// fatal `mori`, a failed `adfirma`, an unhandled failable call, and
+    /// `UnwrapOfNihil`): every family-named failure has its registry row.
     #[must_use]
     pub fn fault_code(&self) -> Option<&'static str> {
         let (family, variant) = self.fault_identity()?;

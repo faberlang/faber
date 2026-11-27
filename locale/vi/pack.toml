@@ -5228,6 +5228,94 @@ help = "Kiểm tra tài nguyên có khả dụng trên hệ thống."
 message = "thao tác đã bị hủy"
 help = "Chỉ thử lại nếu thao tác an toàn khi lặp lại."
 
+[diagnostics.ERR016]
+message = "chuyển đổi thất bại"
+help = "Kiểm tra giá trị và kiểu đích của phép chuyển đổi."
+
+[diagnostics.ERR017]
+message = "giá trị chuyển đổi ngoài phạm vi"
+help = "Kiểm tra giá trị có nằm trong phạm vi của kiểu đích."
+
+[diagnostics.ERR018]
+message = "chỉ số nguyên không âm được yêu cầu"
+help = "Dùng chỉ số không nhỏ hơn không."
+
+[diagnostics.ERR019]
+message = "chỉ số mảng ngoài phạm vi"
+help = "Kiểm tra độ dài mảng trước khi truy cập."
+
+[diagnostics.ERR020]
+message = "cửa sổ mảng ngoài phạm vi"
+help = "Kiểm tra cửa sổ nằm trong phạm vi mảng."
+
+[diagnostics.ERR021]
+message = "chỉ số văn bản ngoài phạm vi"
+help = "Kiểm tra độ dài văn bản trước khi truy cập."
+
+[diagnostics.ERR022]
+message = "cửa sổ văn bản ngoài phạm vi"
+help = "Kiểm tra cửa sổ nằm trong phạm vi văn bản."
+
+[diagnostics.ERR023]
+message = "chỉ số danh sách byte ngoài phạm vi"
+help = "Kiểm tra độ dài danh sách byte trước khi truy cập."
+
+[diagnostics.ERR024]
+message = "lưu tensor ngoài phạm vi"
+help = "Kiểm tra biên tensor trước khi lưu."
+
+[diagnostics.ERR025]
+message = "không tìm thấy khóa trong map"
+help = "Kiểm tra khóa tồn tại trước khi đọc."
+
+[diagnostics.ERR026]
+message = "map đổi kích thước trong khi lặp"
+help = "Không thay đổi map khi đang lặp qua nó."
+
+[diagnostics.ERR027]
+message = "đẩy vào bộ sưu tập có giới hạn đã đầy"
+help = "Kiểm tra dung lượng hoặc xóa phần tử trước khi đẩy."
+
+[diagnostics.ERR028]
+message = "bước của range phải dương"
+help = "Dùng bước range lớn hơn không."
+
+[diagnostics.ERR029]
+message = "bước của khoảng phải dương"
+help = "Dùng bước khoảng lớn hơn không."
+
+[diagnostics.ERR030]
+message = "biên của khoảng phải đơn điệu"
+help = "Cho điểm đầu của khoảng nhỏ hơn hoặc bằng điểm cuối."
+
+[diagnostics.ERR031]
+message = "kẹp khoảng tạo ra khoảng rỗng"
+help = "Kiểm tra biên khoảng trước khi kẹp."
+
+[diagnostics.ERR032]
+message = "chia số nguyên cho không"
+help = "Kiểm tra số chia trước khi chia."
+
+[diagnostics.ERR033]
+message = "tràn số nguyên"
+help = "Kiểm tra các toán hạng có thể tràn trước khi tính."
+
+[diagnostics.ERR034]
+message = "lấy phần dư với số chia bằng không"
+help = "Kiểm tra số chia trước khi lấy phần dư."
+
+[diagnostics.ERR035]
+message = "số lần dịch âm"
+help = "Dùng số lần dịch không âm."
+
+[diagnostics.ERR036]
+message = "số lần dịch quá lớn"
+help = "Dùng số lần dịch không vượt quá độ rộng kiểu."
+
+[diagnostics.ERR037]
+message = "lũy thừa số nguyên thất bại: số mũ âm"
+help = "Dùng số mũ không âm trong lũy thừa số nguyên."
+
 [diagnostics.SEM010.issues.reducta_identity_not_applicable]
 message = 'Phép rút gọn này có phần tử đơn vị nên không nhận giá trị `{vel}`'
 help = 'Bỏ giá trị `{vel}`; chỉ các phép rút gọn `{maxima}`, `{minima}`, `{argmaxima}` và `{argminima}` mới nhận giá trị này.'

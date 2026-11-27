@@ -21,10 +21,10 @@ const IO_FAULT_VARIANTS: &[&str] = &[
     "Cancelled",
 ];
 
-/// The built-in families proposed in `docs/design/built-in-error-codes.md`
-/// and declared in `runtime/faults.fab`, with the variants `Trap` names. No
-/// row may exist for any of them: a number is fixed once it reaches main, so
-/// the rows are issued only when the operator approves the note.
+/// The built-in families of `docs/design/built-in-error-codes.md`
+/// (approved 2026-11-25), declared in `runtime/faults.fab`, with the
+/// variants `Trap` names. Each pair has its registry row, issued in this
+/// declaration order from `ERR016`.
 const BUILTIN_FAULT_PAIRS: &[(&str, &str)] = &[
     ("ConversioFault", "Failed"),
     ("ConversioFault", "OutOfRange"),
@@ -141,21 +141,16 @@ fn fault_codes_every_iofault_variant_has_a_code() {
 }
 
 #[test]
-fn fault_codes_proposed_builtin_families_are_not_registered_yet() {
-    for (family, variant) in BUILTIN_FAULT_PAIRS {
+fn fault_codes_builtin_families_are_registered_from_err016_in_order() {
+    for (index, (family, variant)) in BUILTIN_FAULT_PAIRS.iter().enumerate() {
+        let expected = format!("ERR{:03}", index + 16);
         assert_eq!(
             fault_code(family, variant),
-            None,
-            "{family}/{variant} is registered before the operator approves \
-             docs/design/built-in-error-codes.md"
+            Some(expected.as_str()),
+            "{family}/{variant} is not registered in declaration order \
+             from ERR016"
         );
     }
-    let highest = FAULT_CODES
-        .iter()
-        .map(|entry| code_number(entry.code))
-        .max()
-        .expect("registry is not empty");
-    assert_eq!(highest, 15, "the registry ends at the IoFault rows");
 }
 
 /// The C runtime repeats the registry as a static table; drift on either side

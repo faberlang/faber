@@ -5221,6 +5221,94 @@ help = "检查此资源在系统上是否可用。"
 message = "操作已取消"
 help = "仅在操作可安全重复时重试。"
 
+[diagnostics.ERR016]
+message = "轉換失敗"
+help = "檢查轉換的值和目標類型。"
+
+[diagnostics.ERR017]
+message = "轉換值超出范围"
+help = "檢查值是否在目標類型的範圍內。"
+
+[diagnostics.ERR018]
+message = "期望非負整數索引"
+help = "使用不小於零的索引。"
+
+[diagnostics.ERR019]
+message = "陣列索引越界"
+help = "索引前檢查陣列長度。"
+
+[diagnostics.ERR020]
+message = "陣列視窗越界"
+help = "檢查視窗是否在陣列範圍內。"
+
+[diagnostics.ERR021]
+message = "文字索引越界"
+help = "索引前檢查文字長度。"
+
+[diagnostics.ERR022]
+message = "文字視窗越界"
+help = "檢查視窗是否在文字範圍內。"
+
+[diagnostics.ERR023]
+message = "位元組清單索引越界"
+help = "索引前檢查位元組清單長度。"
+
+[diagnostics.ERR024]
+message = "張量儲存越界"
+help = "儲存前檢查張量邊界。"
+
+[diagnostics.ERR025]
+message = "映射鍵不存在"
+help = "讀取前檢查鍵是否存在。"
+
+[diagnostics.ERR026]
+message = "疊代期間映射大小已改變"
+help = "疊代映射時不要修改它。"
+
+[diagnostics.ERR027]
+message = "有界集合已達容量仍嘗試推入"
+help = "推入前檢查容量或先移除元素。"
+
+[diagnostics.ERR028]
+message = "範圍步長必須為正"
+help = "使用大於零的範圍步長。"
+
+[diagnostics.ERR029]
+message = "區間步長必須為正"
+help = "使用大於零的區間步長。"
+
+[diagnostics.ERR030]
+message = "區間邊界必須單調"
+help = "使區間起點小於或等於終點。"
+
+[diagnostics.ERR031]
+message = "區間鉗制產生空區間"
+help = "鉗制前檢查區間邊界。"
+
+[diagnostics.ERR032]
+message = "整數除以零"
+help = "除法前檢查除數。"
+
+[diagnostics.ERR033]
+message = "整數溢位"
+help = "運算前檢查運算元是否溢位。"
+
+[diagnostics.ERR034]
+message = "取模除以零"
+help = "取模前檢查除數。"
+
+[diagnostics.ERR035]
+message = "移位數為負"
+help = "使用非負的移位數。"
+
+[diagnostics.ERR036]
+message = "移位數過大"
+help = "使用不超過類型寬度的移位數。"
+
+[diagnostics.ERR037]
+message = "整數冪運算失敗：負指數"
+help = "整數冪運算使用非負指數。"
+
 [diagnostics.SEM010.issues.reducta_identity_not_applicable]
 message = '此歸約具有單位元，因此不接受 `{vel}` 值'
 help = '請移除 `{vel}` 值；只有 `{maxima}`、`{minima}`、`{argmaxima}` 和 `{argminima}` 歸約才接受此值。'

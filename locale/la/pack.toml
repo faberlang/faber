@@ -6446,6 +6446,94 @@ help = "Inspice utrum subsidium in hoc systemate praesto sit."
 message = "operatio cancellata est"
 help = "Itera tantum si operatio tuto iterari potest."
 
+[diagnostics.ERR016]
+message = "conversio defecit"
+help = "Inspice valorem et genus destinationis conversionis."
+
+[diagnostics.ERR017]
+message = "valor conversionis extra fines"
+help = "Inspice utrum valor fines generis destinationis capiat."
+
+[diagnostics.ERR018]
+message = "index integer non negativus expectatur"
+help = "Utere indice non minore quam nihil."
+
+[diagnostics.ERR019]
+message = "index ordinis extra fines"
+help = "Inspice longitudinem ordinis ante indicem."
+
+[diagnostics.ERR020]
+message = "fenestra ordinis extra fines"
+help = "Inspice utrum fenestra intra ordinem maneat."
+
+[diagnostics.ERR021]
+message = "index textus extra fines"
+help = "Inspice longitudinem textus ante indicem."
+
+[diagnostics.ERR022]
+message = "fenestra textus extra fines"
+help = "Inspice utrum fenestra intra textum maneat."
+
+[diagnostics.ERR023]
+message = "index elenchi b8 extra fines"
+help = "Inspice longitudinem elenchi b8 ante indicem."
+
+[diagnostics.ERR024]
+message = "repositio tensoris extra fines"
+help = "Inspice fines tensoris ante repositionem."
+
+[diagnostics.ERR025]
+message = "clavis tabulae non inventa"
+help = "Inspice utrum clavis exstat ante lectionem."
+
+[diagnostics.ERR026]
+message = "tabula magnitudinem inter iterationem mutavit"
+help = "Noli mutare tabulam dum per eam iteras."
+
+[diagnostics.ERR027]
+message = "impetus collectionis finitae capacitatem attigit"
+help = "Inspice capacitatem aut tolle elementa ante impetum."
+
+[diagnostics.ERR028]
+message = "gradus range positivus esse debet"
+help = "Utere gradu range maiore quam nihil."
+
+[diagnostics.ERR029]
+message = "gradus intervalli positivus esse debet"
+help = "Utere gradu intervalli maiore quam nihil."
+
+[diagnostics.ERR030]
+message = "fines intervalli monotonici esse debent"
+help = "Fac initium intervalli minus vel aequale fini."
+
+[diagnostics.ERR031]
+message = "coercitio intervalli intervallum vacuum reddidit"
+help = "Inspice fines intervalli ante coercionem."
+
+[diagnostics.ERR032]
+message = "divisio integri per nihil"
+help = "Inspice divisorem ante divisionem."
+
+[diagnostics.ERR033]
+message = "integer captum suum superavit"
+help = "Inspice operandos antequam operatio fiat."
+
+[diagnostics.ERR034]
+message = "divisio moduli per nihil"
+help = "Inspice divisorem antequam modulum capias."
+
+[diagnostics.ERR035]
+message = "numerus shift negativus est"
+help = "Utere numero shift non negativo."
+
+[diagnostics.ERR036]
+message = "numerus shift nimis magnus est"
+help = "Utere numero shift intra latitudinem generis."
+
+[diagnostics.ERR037]
+message = "potentia integra defecit: exponentia negativa"
+help = "Utere exponentia non negativa in potentiis integris."
+
 [diagnostics.SEM010.issues.reducta_identity_not_applicable]
 message = 'Haec reductio identitatem habet, ergo valorem `{vel}` non accipit'
 help = 'Remove `{vel}`; tantum reductiones `{maxima}`, `{minima}`, `{argmaxima}` et `{argminima}` eum accipiunt.'

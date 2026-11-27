@@ -29,12 +29,6 @@ pub struct FaultCode {
 /// or printed code must keep naming the fault it named when it was issued.
 /// Removed variants move their code to [`RETIRED_CODES`].
 ///
-/// The built-in failure families proposed in
-/// `docs/design/built-in-error-codes.md` are deliberately **not** registered:
-/// the note is awaiting operator approval, and a number is fixed once it
-/// reaches main. Their variants are declared in `runtime/faults.fab` and
-/// named by `Trap::fault_identity`; their rows are issued from this space,
-/// in creation order after the last row, only when that approval lands.
 // One row per code; without this rustfmt expands each entry to five lines.
 #[rustfmt::skip]
 pub const FAULT_CODES: &[FaultCode] = &[
@@ -53,6 +47,28 @@ pub const FAULT_CODES: &[FaultCode] = &[
     FaultCode { code: "ERR013", family: "IoFault", variant: "Unset" },
     FaultCode { code: "ERR014", family: "IoFault", variant: "Unavailable" },
     FaultCode { code: "ERR015", family: "IoFault", variant: "Cancelled" },
+    FaultCode { code: "ERR016", family: "ConversioFault", variant: "Failed" },
+    FaultCode { code: "ERR017", family: "ConversioFault", variant: "OutOfRange" },
+    FaultCode { code: "ERR018", family: "IndexFault", variant: "NegativeIndex" },
+    FaultCode { code: "ERR019", family: "IndexFault", variant: "ListIndexOutOfBounds" },
+    FaultCode { code: "ERR020", family: "IndexFault", variant: "ListWindowOutOfBounds" },
+    FaultCode { code: "ERR021", family: "IndexFault", variant: "TextIndexOutOfBounds" },
+    FaultCode { code: "ERR022", family: "IndexFault", variant: "TextWindowOutOfBounds" },
+    FaultCode { code: "ERR023", family: "IndexFault", variant: "BytesIndexOutOfBounds" },
+    FaultCode { code: "ERR024", family: "IndexFault", variant: "TensorStoreOutOfBounds" },
+    FaultCode { code: "ERR025", family: "MapFault", variant: "MissingKey" },
+    FaultCode { code: "ERR026", family: "MapFault", variant: "ChangedDuringIteration" },
+    FaultCode { code: "ERR027", family: "MapFault", variant: "PushAtCapacity" },
+    FaultCode { code: "ERR028", family: "RangeFault", variant: "RangeStep" },
+    FaultCode { code: "ERR029", family: "RangeFault", variant: "IntervalStep" },
+    FaultCode { code: "ERR030", family: "RangeFault", variant: "IntervalBoundsMonotonic" },
+    FaultCode { code: "ERR031", family: "RangeFault", variant: "IntervalClampEmpty" },
+    FaultCode { code: "ERR032", family: "ArithmeticaFault", variant: "DivideByZero" },
+    FaultCode { code: "ERR033", family: "ArithmeticaFault", variant: "Overflow" },
+    FaultCode { code: "ERR034", family: "ArithmeticaFault", variant: "ModulusDivideByZero" },
+    FaultCode { code: "ERR035", family: "ArithmeticaFault", variant: "NegativeShiftCount" },
+    FaultCode { code: "ERR036", family: "ArithmeticaFault", variant: "ShiftCountTooLarge" },
+    FaultCode { code: "ERR037", family: "ArithmeticaFault", variant: "NegativeExponent" },
 ];
 
 /// Codes whose variant was removed. A retired code is never handed out again,

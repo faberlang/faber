@@ -6,7 +6,7 @@ use super::{
     abort_exit_class, abort_exit_status, exit_class, exit_status, fault_code_kind, io_fault_kind,
     trap_line, trap_line_with_code,
 };
-use crate::fault_codes::FAULT_CODES;
+use crate::fault_codes::{FAULT_CODES, fault_code};
 
 /// Every kind, listed exhaustively: adding a variant breaks this match.
 fn all_kinds() -> Vec<TrapKind> {
@@ -354,55 +354,69 @@ fn language_traps_render_their_full_error_lines() {
     let cases = [
         (
             Trap::NumerusDivisionByZero,
-            "error: integer division failed",
+            "error[ERR032]: integer division failed",
         ),
-        (Trap::NumerusOverflow, "error: integer overflow"),
+        (Trap::NumerusOverflow, "error[ERR033]: integer overflow"),
         (
             Trap::ModulusDivisionByZero,
-            "error: modulus division failed",
+            "error[ERR034]: modulus division failed",
         ),
-        (Trap::NegativeShiftCount, "error: negative shift count"),
-        (Trap::ShiftCountTooLarge, "error: integer overflow"),
+        (
+            Trap::NegativeShiftCount,
+            "error[ERR035]: negative shift count",
+        ),
+        (Trap::ShiftCountTooLarge, "error[ERR036]: integer overflow"),
         (
             Trap::NegativeExponent,
-            "error: integer power failed: negative exponent",
+            "error[ERR037]: integer power failed: negative exponent",
         ),
         (
             Trap::NegativeIndex,
-            "error: expected non-negative integer index",
+            "error[ERR018]: expected non-negative integer index",
         ),
         (
             Trap::ListIndexOutOfBounds,
-            "error: array index out of bounds",
+            "error[ERR019]: array index out of bounds",
         ),
         (
             Trap::TextIndexOutOfBounds,
-            "error: text index out of bounds",
+            "error[ERR021]: text index out of bounds",
         ),
-        (Trap::BytesIndexOutOfBounds, "error: list<b8> index trap"),
-        (Trap::MapMissingKey, "error: tabula missing key"),
+        (
+            Trap::BytesIndexOutOfBounds,
+            "error[ERR023]: list<b8> index trap",
+        ),
+        (Trap::MapMissingKey, "error[ERR025]: tabula missing key"),
         (
             Trap::MapChangedDuringIteration,
-            "error: map changed size during iteration",
+            "error[ERR026]: map changed size during iteration",
         ),
         (
             Trap::BoundedCollectionPushAtCapacity,
-            "error: bounded collection push at capacity",
+            "error[ERR027]: bounded collection push at capacity",
         ),
-        (Trap::RangeStep, "error: range step must be positive"),
-        (Trap::IntervalStep, "error: interval step must be positive"),
+        (
+            Trap::RangeStep,
+            "error[ERR028]: range step must be positive",
+        ),
+        (
+            Trap::IntervalStep,
+            "error[ERR029]: interval step must be positive",
+        ),
         (
             Trap::IntervalBoundsMonotonic,
-            "error: interval bounds must be monotonic (start ≤ end)",
+            "error[ERR030]: interval bounds must be monotonic (start ≤ end)",
         ),
         (
             Trap::IntervalClampEmpty,
-            "error: interval clamp produced an empty interval",
+            "error[ERR031]: interval clamp produced an empty interval",
         ),
         (Trap::UnwrapOfNihil, "error: unwrap of nihil"),
     ];
     for (trap, expected) in cases {
         assert_eq!(trap.prefix(), TRAP_LINE_PREFIX, "{trap:?}");
+        // Every family-named failure carries its registry code on the line;
+        // `UnwrapOfNihil` names no family and stays plain.
         assert_eq!(trap.line(), expected, "{trap:?}");
     }
 }
@@ -450,7 +464,7 @@ fn window_traps_render_their_bounds_inside_the_error_line() {
             len: 3,
         }
         .line(),
-        "error: list range 0‥9 outside 0‥3",
+        "error[ERR020]: list range 0‥9 outside 0‥3",
     );
     assert_eq!(
         Trap::TextWindowOutOfBounds {
@@ -459,7 +473,7 @@ fn window_traps_render_their_bounds_inside_the_error_line() {
             len: 4,
         }
         .line(),
-        "error: text range -1‥2 outside 0‥4",
+        "error[ERR022]: text range -1‥2 outside 0‥4",
     );
 }
 
@@ -486,7 +500,18 @@ fn conversion_traps_render_the_shared_conversion_texts() {
     for (conversion, expected) in cases {
         let trap = Trap::Conversion(conversion);
         assert_eq!(trap.prefix(), TRAP_LINE_PREFIX, "{trap:?}");
-        assert_eq!(trap.line(), format!("error: {expected}"), "{trap:?}");
+        // ConversioFault.Failed (ERR016) and ConversioFault.OutOfRange
+        // (ERR017) carry their code on the line.
+        let code = if expected == text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE {
+            "ERR017"
+        } else {
+            "ERR016"
+        };
+        assert_eq!(
+            trap.line(),
+            format!("error[{code}]: {expected}"),
+            "{trap:?}"
+        );
     }
 }
 
@@ -631,19 +656,19 @@ fn familied_traps() -> Vec<(&'static str, Trap, (&'static str, &'static str))> {
 
 #[test]
 fn every_family_failure_carries_its_declared_identity() {
-    // The identity is the declared (family, variant) pair. The registry
-    // carries no rows for the built-in families yet — they are issued only
-    // when the operator approves `docs/design/built-in-error-codes.md`, and
-    // a number is fixed once it reaches main — so no failure has a code.
+    // The identity is the declared (family, variant) pair, and every pair
+    // has its registry row: the fault code is present and the line is the
+    // coded form, never the plain prefix. The code is display-only
+    // plumbing; the exit status never carries it.
     for (what, trap, identity) in familied_traps() {
+        let (family, variant) = identity;
+        let code = fault_code(family, variant)
+            .unwrap_or_else(|| panic!("{what}: {family}/{variant} has no registry row"));
         assert_eq!(trap.fault_identity(), Some(identity), "{what}");
-        assert_eq!(trap.fault_code(), None, "{what}");
-        // With the built-in rows withheld, the line stays the plain prefix
-        // form: no bracketed code may appear before the operator registers
-        // the rows.
+        assert_eq!(trap.fault_code(), Some(code), "{what}");
         assert_eq!(
             trap.line(),
-            format!("{}{}", trap.prefix(), trap.text()),
+            trap_line_with_code(code, &trap.text()),
             "{what}"
         );
     }

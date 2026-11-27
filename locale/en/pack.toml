@@ -7040,6 +7040,94 @@ help = "Check whether the resource is available on this system."
 message = "operation was cancelled"
 help = "Retry only if the operation is safe to repeat."
 
+[diagnostics.ERR016]
+message = "conversion failed"
+help = "Check the value and the target type of the conversion."
+
+[diagnostics.ERR017]
+message = "conversion value out of range"
+help = "Check that the value fits the target type's range."
+
+[diagnostics.ERR018]
+message = "expected non-negative integer index"
+help = "Use an index of zero or greater."
+
+[diagnostics.ERR019]
+message = "array index out of bounds"
+help = "Check the length of the array before indexing."
+
+[diagnostics.ERR020]
+message = "array window out of bounds"
+help = "Check that the window stays within the array."
+
+[diagnostics.ERR021]
+message = "text index out of bounds"
+help = "Check the length of the text before indexing."
+
+[diagnostics.ERR022]
+message = "text window out of bounds"
+help = "Check that the window stays within the text."
+
+[diagnostics.ERR023]
+message = "byte list index out of bounds"
+help = "Check the length of the byte list before indexing."
+
+[diagnostics.ERR024]
+message = "tensor store out of bounds"
+help = "Check the tensor bounds before storing."
+
+[diagnostics.ERR025]
+message = "map key not found"
+help = "Check that the key exists before reading it."
+
+[diagnostics.ERR026]
+message = "map changed size during iteration"
+help = "Do not change a map while iterating over it."
+
+[diagnostics.ERR027]
+message = "bounded collection push at capacity"
+help = "Check the capacity or remove elements before pushing."
+
+[diagnostics.ERR028]
+message = "range step must be positive"
+help = "Use a range step greater than zero."
+
+[diagnostics.ERR029]
+message = "interval step must be positive"
+help = "Use an interval step greater than zero."
+
+[diagnostics.ERR030]
+message = "interval bounds must be monotonic"
+help = "Make the interval start less than or equal to its end."
+
+[diagnostics.ERR031]
+message = "interval clamp produced an empty interval"
+help = "Check the interval bounds before clamping."
+
+[diagnostics.ERR032]
+message = "integer division by zero"
+help = "Guard the divisor before dividing."
+
+[diagnostics.ERR033]
+message = "integer overflow"
+help = "Check the operands for overflow before the operation."
+
+[diagnostics.ERR034]
+message = "remainder division by zero"
+help = "Guard the divisor before taking a remainder."
+
+[diagnostics.ERR035]
+message = "negative shift count"
+help = "Use a non-negative shift count."
+
+[diagnostics.ERR036]
+message = "shift count too large"
+help = "Use a shift count within the width of the type."
+
+[diagnostics.ERR037]
+message = "integer power failed: negative exponent"
+help = "Use a non-negative exponent in integer powers."
+
 [diagnostics.SEM010.issues.reducta_identity_not_applicable]
 message = 'This reduction has an identity, so it takes no `{vel}` value'
 help = 'Remove `{vel}`; it is only taken by `{maxima}`, `{minima}`, `{argmaxima}` and `{argminima}` reductions.'
