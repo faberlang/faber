@@ -1,0 +1,55 @@
++++ toml
+term = "ref-bounded-view"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "fixum_decl", "varia_decl", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "sized_range_argument", "range_argument", "range_glyph", "range_bound", "array_literal", "assignment", "transfer", "place", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "binding"
+summary = "A ref view over a bounded buffer reads zero-copy: the source is frozen while the view is live, and mutates again after the view's last use."
+syntax = "ref list<T, size N> <name> ← <place>"
+related = ["ref", "list<T, size lo ‥ hi>", "de", "mut"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# ref-bounded-view — a read-only, zero-copy view over a bounded buffer
+# =============================================================================
+#
+# What this teaches:
+#   • `ref list<int, size 4> b ← a` borrows the bounded buffer in place: the
+#     view reads through `a`'s storage, no copy is taken on any target.
+#   • read-only — a write through the view is refused (SEM056
+#     assign_through_ref; see ref-bounded-view-write-through-reject).
+#   • source frozen while live — while `b` is still in use, a write to `a` is
+#     refused (SEM052 write_while_borrowed; see
+#     ref-bounded-view-write-source-reject), and so is `own a` (SEM053
+#     cannot_move_while_borrowed; see ref-bounded-view-own-reject).
+#   • unfreezes after last use — the read `b[1]` is `b`'s last use. After it,
+#     `a` may be written again in the same block, and the view observes
+#     nothing stale: it is a borrow, not a snapshot.
+#
+# Common mistakes:
+#   • writing to the source before the view's last read — the borrow is still
+#     live there, so it is refused
+#   • expecting `ref` to snapshot the buffer — it borrows; mutate only after
+#     the view's last use
+#
+# EXPECTED OUTPUT:
+#   The view reads element 1 of the buffer, then the source shows the write
+#   that followed the view's last use: 2, 30.
+#   2
+#   30
+# =============================================================================
+
+incipit {
+    varia lista<numerus, magnitudo 4> a ← [1, 2, 3, 4]
+
+    de lista<numerus, magnitudo 4> b ← a
+    nota b[1]
+
+    # `b`'s last use was the read above, so `a` unfreezes and may be written.
+    a[1] ← 30
+    nota a[1]
+}
+
++++ text stdout
+2
+30

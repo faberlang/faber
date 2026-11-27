@@ -1,0 +1,31 @@
++++ toml
+term = "ref-bounded-view-own"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "fixum_decl", "varia_decl", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "sized_range_argument", "range_argument", "range_glyph", "range_bound", "array_literal", "value_marker", "assignment", "transfer", "place", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "binding"
+summary = "An own transfer of the view's source while the view is live is refused once: cannot_move_while_borrowed."
+syntax = "ref list<int, size 4> b ← a; let list<int, size 4> c ← own a"
+related = ["ref", "own", "list<T, size lo ‥ hi>", "de", "sit"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM053:cannot_move_while_borrowed"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# mutabilitas — no `own` of the source while a `ref` view of it is live
+# =============================================================================
+# A whole-value transfer of the source would leave the view dangling, so an
+# `own` bind of `a` while `b` is still in use is refused. The single
+# diagnostic is `cannot_move_while_borrowed`.
+
+main {
+    mut list<int, size 4> a ← [1, 2, 3, 4]
+
+    ref list<int, size 4> b ← a
+    let list<int, size 4> c ← own a
+    print b[0]
+}

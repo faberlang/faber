@@ -307,3 +307,7 @@ fn extent_source_path(expr: &HirExpression) -> Option<DefId> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "bindings_test.rs"]
+mod bindings_test;

@@ -1,0 +1,31 @@
++++ toml
+term = "ref-bounded-view-write"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "fixum_decl", "varia_decl", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "sized_range_argument", "range_argument", "range_glyph", "range_bound", "array_literal", "assignment", "transfer", "place", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "binding"
+summary = "A write through a ref view over a bounded buffer is refused once: assign_through_ref."
+syntax = "ref list<int, size 4> b ← a; b[0] ← 9"
+related = ["ref", "list<T, size lo ‥ hi>", "de", "varia"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM056:assign_through_ref"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# mutabilitas — no write through a `ref` view of a bounded buffer
+# =============================================================================
+# `ref list<int, size 4> b ← a` is a read-only, zero-copy borrow. The single
+# diagnostic for the write is `assign_through_ref`; the read-only discipline
+# is ref-bounded-view.
+
+main {
+    mut list<int, size 4> a ← [1, 2, 3, 4]
+
+    ref list<int, size 4> b ← a
+    b[0] ← 9
+    print b[0]
+}
