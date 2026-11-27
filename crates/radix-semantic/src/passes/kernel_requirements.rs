@@ -3109,6 +3109,9 @@ impl BodyFacts<'_> {
             if lockstep.is_empty() {
                 self.visit_tensor_loop(source, &coordinates, binding.0, body, group, false);
             } else {
+                // `group` is intentionally not evaluated: typecheck refuses
+                // lockstep with grouping (`reducta_lockstep_unsupported`), so a
+                // lockstep reduction can never carry one.
                 let mut bindings = vec![*binding];
                 bindings.extend(lockstep.iter().map(|extra| extra.binding));
                 self.visit_tensor_loop_many(source, &coordinates, &bindings, body);

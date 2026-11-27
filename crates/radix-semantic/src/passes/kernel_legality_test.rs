@@ -790,6 +790,22 @@ functio witness_lane<magnitudo A>(exactus<i32, 0‥A> row) → exactus<i32, 0‥
 }
 
 #[test]
+fn ranged_float_kernel_parameters_are_refused_until_the_policy_is_built() {
+    let err = expect_kernel_error(
+        r"
+@ nucleum
+@ publica
+functio clamp_unit(exactus<f32, 0.0…1.0> x) → f32 {
+    redde 0.0
+}
+",
+        "nucleum_ranged_policy_not_built",
+        &[("site", "parameter")],
+    );
+    assert_eq!(err.kind, SemanticErrorKind::LoweringError);
+}
+
+#[test]
 fn module_const_bounded_list_and_tensor_admitted_and_unbounded_list_refused() {
     assert_accepts_la(
         r"

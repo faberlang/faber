@@ -851,12 +851,7 @@ fn field_argument_borrows_release_at_the_call_scope() {
     let found = pair_errors(
         "    mut Pair p ← Pair { a = t, b = u }\n    f(mut p.a, mut p.b)\n    f(mut p.a, mut p.b)",
     );
-    assert!(
-        !found
-            .iter()
-            .any(|(_, issue)| issue == "mutable_borrow_conflict"),
-        "{found:?}"
-    );
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -864,12 +859,7 @@ fn local_bindings_of_distinct_record_fields_are_accepted() {
     let found = pair_errors(
         "    mut Pair p ← Pair { a = t, b = u }\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.b\n    f(mut pa, mut pb)",
     );
-    assert!(
-        !found
-            .iter()
-            .any(|(_, issue)| issue == "mutable_borrow_conflict"),
-        "{found:?}"
-    );
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]

@@ -935,8 +935,9 @@ impl Lowerer<'_> {
     /// Merge `radix` closed domains into an already lowered callable generic row.
     ///
     /// Parameters are matched by symbol in this row, not by resolver lookup. Unknown names,
-    /// non-type parameters, contract-bounded parameters, and non-concrete members diagnose at
-    /// the offending field. Invalid members are skipped while valid members still accumulate;
+    /// non-type parameters, contract-bounded and float-constrained parameters, and
+    /// non-concrete members diagnose at the offending field. Invalid members are skipped while
+    /// valid members still accumulate;
     /// an empty result is `OneOf([])`, not an unconstrained `Any` parameter. Annotations lacking
     /// a symbol-valued `param`, and fields with unrecognized names/value tags, are ignored.
     ///
@@ -945,8 +946,9 @@ impl Lowerer<'_> {
     /// IDs, not expanded type trees, and their order is the sorted order rather than source
     /// order. Diagnostics do not roll back earlier changes to the row.
     ///
-    /// Callers must already have installed callable bounds so an `Implet` constraint can be
-    /// rejected rather than overwritten. On error, `current_span` remains at the last rejected
+    /// Callers must already have installed callable bounds so an `Implet` or `Float`
+    /// constraint can be rejected rather than overwritten. On error, `current_span` remains at
+    /// the last rejected
     /// field; callers needing a different default diagnostic location must establish it again.
     pub(super) fn apply_type_param_constraints_from_annotations(
         &mut self,
