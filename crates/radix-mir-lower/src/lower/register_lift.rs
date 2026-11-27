@@ -664,8 +664,9 @@ impl FunctionBuilder<'_> {
     /// The result shape bounds the unrolling and the receiver is read once as matrix storage.
     /// Each cell reaches the same scalar collection call tensor lifting uses: `Abs` lifts as
     /// `Absolute`, which keeps integer cells exact, and every other function lifts as
-    /// `ScalarMath` of itself, which analysis has already restricted to float elements. The
-    /// per-cell result keeps the receiver element type, so no store policy applies here.
+    /// `ScalarMath` of itself, which analysis has already restricted to float elements. Each
+    /// cell is typed as the result element; `|x|` fits the refined width, so no checked store
+    /// is needed.
     /// Returns `None` for a failed shape/source/type lookup or a non-matrix receiver.
     pub(super) fn lower_matrix_math(
         &mut self,

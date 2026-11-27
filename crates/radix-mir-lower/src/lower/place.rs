@@ -377,6 +377,22 @@ impl FunctionBuilder<'_> {
         )
     }
 
+    /// Unwrap a `RangedInt` or `WitnessRangedInt` type to its underlying plain integer carrier.
+    pub(super) fn unwrap_ranged_int_carrier(&self, ty: TypeId) -> TypeId {
+        match self.normalized_type(ty) {
+            Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => {
+                if *width == NumericWidth::I64 {
+                    self.types.primitive(Primitive::Numerus)
+                } else {
+                    self.types
+                        .find_sized_numeric(Primitive::Numerus, *width)
+                        .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+                }
+            }
+            _ => ty,
+        }
+    }
+
     /// Emit a row-major tensor index, `((i0 * e1 + i1) * e2 + i2) ...`.
     ///
     /// Callers must provide nonempty coordinates and an equally long extent slice in axis order.
@@ -396,34 +412,6 @@ impl FunctionBuilder<'_> {
     /// # Panics
     ///
     /// Panics if `elements` is empty.
-    /// Unwrap a `RangedInt` or `WitnessRangedInt` type to its underlying plain integer carrier.
-    pub(super) fn unwrap_ranged_int_carrier(&self, ty: TypeId) -> TypeId {
-        match self.normalized_type(ty) {
-            Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => {
-                if *width == NumericWidth::I64 {
-                    self.types.primitive(Primitive::Numerus)
-                } else {
-                    self.types
-                        .find_sized_numeric(Primitive::Numerus, *width)
-                        .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
-                }
-            }
-            _ => ty,
-        }
-    }
-
-    /// Resolve the plain integer carrier for row-major linear index arithmetic.
-    ///
-    /// Coordinate expressions may carry `RangedInt` or `WitnessRangedInt` bounds for a single axis,
-    /// but `TensorExtent` and the flattened linear offset `i * extent + j` require the underlying
-    /// plain integer type rather than one axis's range cell.
-    fn linear_index_arithmetic_ty(&self, ty: Option<TypeId>, fallback: MirType) -> MirType {
-        match ty {
-            Some(ty) => MirType::semantic(self.unwrap_ranged_int_carrier(ty)),
-            None => fallback,
-        }
-    }
-
     pub(super) fn lower_row_major_linear_index(
         &mut self,
         base: &MirPlace,
@@ -438,6 +426,18 @@ impl FunctionBuilder<'_> {
             coordinates.push(self.lower_expr_value(element)?);
         }
         self.lower_row_major_linear_index_operands(base, &coordinates, ty, extents, span)
+    }
+
+    /// Resolve the plain integer carrier for row-major linear index arithmetic.
+    ///
+    /// Coordinate expressions may carry `RangedInt` or `WitnessRangedInt` bounds for a single axis,
+    /// but `TensorExtent` and the flattened linear offset `i * extent + j` require the underlying
+    /// plain integer type rather than one axis's range cell.
+    fn linear_index_arithmetic_ty(&self, ty: Option<TypeId>, fallback: MirType) -> MirType {
+        match ty {
+            Some(ty) => MirType::semantic(self.unwrap_ranged_int_carrier(ty)),
+            None => fallback,
+        }
     }
 
     /// Emit the row-major fold over already-lowered coordinates.

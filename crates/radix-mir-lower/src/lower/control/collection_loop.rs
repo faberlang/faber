@@ -1084,7 +1084,7 @@ impl FunctionBuilder<'_> {
         let text = MirType::semantic(self.types.primitive(Primitive::Textus));
 
         let after = self.fresh_block(expr.span);
-        let mut entries: Vec<_> = steps.iter().map(|_| self.fresh_block(expr.span)).collect();
+        let entries: Vec<_> = steps.iter().map(|_| self.fresh_block(expr.span)).collect();
         // A walk with no instance fields has no step to enter: jump straight to
         // the shared exit so the entry block is still terminated.
         let first = entries.first().copied().unwrap_or(after);
@@ -1136,7 +1136,6 @@ impl FunctionBuilder<'_> {
                 self.switch_to(next);
             }
         }
-        entries.clear();
         self.switch_to(after);
         Some(MirOperand::Constant(MirConstant::Unit))
     }
