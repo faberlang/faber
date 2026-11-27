@@ -1026,6 +1026,17 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().isplit(value)
     }
 
+    /// Whether one split `I128` value is the sign extension of its low `I64` half.
+    ///
+    /// The halves come from [`Self::split_wide`] on one wide value, so equality with the shifted
+    /// low half proves the mathematical value fits `i64`. The result is a `bool` carrier; no
+    /// blocks are created and the input values are unchanged.
+    fn low_is_sign_extension(&mut self, low: Value, high: Value) -> Value {
+        let sixty_three = self.builder.ins().iconst(types::I64, 63);
+        let sign = self.builder.ins().sshr(low, sixty_three);
+        self.builder.ins().icmp(IntCC::Equal, sign, high)
+    }
+
     /// Emit a wide-runtime call followed by high-half retrieval, returning one `I128` value.
     ///
     /// `symbol`/`args` must use the ABI in which the ordinary C return is the low `I64` half and
@@ -1106,10 +1117,31 @@ impl FunctionLower<'_, '_> {
                     let b64 = self.builder.ins().ireduce(types::I64, b);
                     return self.floor_div_exact(a64, b64, remainder, zero_message);
                 }
+                // PERF: an operand without the static sign-extension proof is an `i64`
+                // at run time in nearly every division, so a dynamic carrier check
+                // routes the common case to the inline floor path and leaves the
+                // runtime `i128` divide to values that are wide in fact.
                 let (alo, ahi) = self.split_wide(a);
                 let (blo, bhi) = self.split_wide(b);
+                let a_fits = self.low_is_sign_extension(alo, ahi);
+                let b_fits = self.low_is_sign_extension(blo, bhi);
+                let fits = self.builder.ins().band(a_fits, b_fits);
+                let slow = self.builder.create_block();
+                let join = self.builder.create_block();
+                self.builder.append_block_param(join, types::I128);
+                let fast = self.builder.create_block();
+                self.builder.ins().brif(fits, fast, &[], slow, &[]);
+                self.builder.switch_to_block(fast);
+                let a64 = self.builder.ins().ireduce(types::I64, a);
+                let b64 = self.builder.ins().ireduce(types::I64, b);
+                let inline = self.floor_div_exact(a64, b64, remainder, zero_message)?;
+                self.builder.ins().jump(join, &[inline.into()]);
+                self.builder.switch_to_block(slow);
                 let flag = self.builder.ins().iconst(types::I32, i64::from(remainder));
-                return self.runtime_wide(&abi::WIDE_DIV, &[alo, ahi, blo, bhi, flag]);
+                let runtime = self.runtime_wide(&abi::WIDE_DIV, &[alo, ahi, blo, bhi, flag])?;
+                self.builder.ins().jump(join, &[runtime.into()]);
+                self.builder.switch_to_block(join);
+                return Ok(self.builder.block_params(join)[0]);
             }
             MirBinOp::BitAnd => self.builder.ins().band(a, b),
             MirBinOp::BitOr => self.builder.ins().bor(a, b),

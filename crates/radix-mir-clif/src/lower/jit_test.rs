@@ -880,6 +880,217 @@ fn unit_parameter_is_erased_from_the_host_abi() {
     assert_eq!(cell, [crate::abi::TAG_INT, 42]);
 }
 
+static WIDE_DIV_CALLS: AtomicI64 = AtomicI64::new(0);
+static WIDE_DIV_HIGH: AtomicI64 = AtomicI64::new(0);
+
+/// Floor quotient or remainder over the runtime `wide_div` ABI: the low half returns, the
+/// high half parks in the `WIDE_HI`-shaped slot, and every call is counted so a test can
+/// tell the inline floor path from the runtime one.
+unsafe extern "C" fn wide_div_value(
+    _arena: *const std::ffi::c_void,
+    alo: i64,
+    ahi: i64,
+    blo: i64,
+    bhi: i64,
+    remainder: i32,
+) -> i64 {
+    WIDE_DIV_CALLS.fetch_add(1, Ordering::SeqCst);
+    let a = (i128::from(ahi) << 64) | i128::from(alo as u64);
+    let b = (i128::from(bhi) << 64) | i128::from(blo as u64);
+    let quotient = a / b;
+    let floored = if a % b != 0 && ((a < 0) != (b < 0)) {
+        quotient - 1
+    } else {
+        quotient
+    };
+    let value = if remainder == 0 {
+        floored
+    } else {
+        a - b * floored
+    };
+    WIDE_DIV_HIGH.store((value >> 64) as i64, Ordering::Relaxed);
+    value as i64
+}
+
+unsafe extern "C" fn wide_hi_value(_arena: *const std::ffi::c_void) -> i64 {
+    WIDE_DIV_HIGH.load(Ordering::Relaxed)
+}
+
+/// Run `(a * b) op c` through an entry calling a three-parameter callee and return the
+/// entry's result cell. The product lands in a wide temp without the static
+/// sign-extension proof, so the division routes by its dynamic carrier; the stub counter
+/// distinguishes the inline floor path from the runtime `i128` divide.
+fn run_wide_division_image(a: i64, b: i64, c: i64, op: MirBinOp) -> [i64; 2] {
+    let types = TypeTable::new();
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(id)),
+            value: MirValue {
+                id: MirValueId(id),
+                kind: MirValueKind::Binary { op, lhs, rhs },
+                ty: integer,
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    let callee = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![
+            owned_param(0, integer),
+            owned_param(1, integer),
+            owned_param(2, integer),
+        ],
+        locals: vec![
+            integer_local(0, integer),
+            integer_local(1, integer),
+            integer_local(2, integer),
+        ],
+        temps: (0..2)
+            .map(|id| MirTemp {
+                id: MirTempId(id),
+                ty: integer,
+                span: Span::default(),
+            })
+            .collect(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                binary(
+                    0,
+                    MirBinOp::Mul,
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ),
+                binary(
+                    1,
+                    op,
+                    MirOperand::Temp(MirTempId(0)),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: integer,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: integer,
+            span: Span::default(),
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![
+                        MirOperand::Constant(MirConstant::Int(a)),
+                        MirOperand::Constant(MirConstant::Int(b)),
+                        MirOperand::Constant(MirConstant::Int(c)),
+                    ],
+                },
+                span: Span::default(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: integer,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![entry, callee],
+    };
+    unsafe extern "C" fn boundary(_arena: *const std::ffi::c_void) {}
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            probe_tokens as *const u8,
+        ),
+        (crate::abi::CALL_ENTER.name, boundary as *const u8),
+        (crate::abi::CALL_LEAVE.name, boundary as *const u8),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::WIDE_DIV.name, wide_div_value as *const u8),
+        (crate::abi::WIDE_HI.name, wide_hi_value as *const u8),
+    ];
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &symbols)
+        .expect("a wide division entry crosses the erased host ABI");
+    let mut probe = EmptyEntryProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: the token callback uses the hidden arena only as this live probe, and `cell` has
+    // room for the two words the shim stores.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    cell
+}
+
+/// A division whose wide temp dividend is an `i64` at run time divides inline with the
+/// floor results of the static narrow path (remainder following the divisor's sign) and
+/// no runtime call, while a dividend beyond `i64` but inside the exact interval stays on
+/// the runtime `i128` divide with the same floor results.
+#[test]
+fn wide_division_routes_by_its_dynamic_carrier() {
+    WIDE_DIV_CALLS.store(0, Ordering::SeqCst);
+    let cell = run_wide_division_image(101, 7, 5, MirBinOp::Mod);
+    assert_eq!(cell, [crate::abi::TAG_INT, 2]);
+    let cell = run_wide_division_image(101, 7, 5, MirBinOp::Div);
+    assert_eq!(cell, [crate::abi::TAG_INT, 141]);
+    let cell = run_wide_division_image(0 - 101, 7, 5, MirBinOp::Mod);
+    assert_eq!(cell, [crate::abi::TAG_INT, 3]);
+    let cell = run_wide_division_image(101, 7, 0 - 5, MirBinOp::Div);
+    assert_eq!(cell, [crate::abi::TAG_INT, -142]);
+    assert_eq!(WIDE_DIV_CALLS.load(Ordering::SeqCst), 0);
+
+    // A dividend beyond `i64` but inside the exact interval stays on the runtime `i128`
+    // divide, with the same floor results the inline path produces for narrow operands.
+    let cell = run_wide_division_image(4_000_000_000, 3_000_000_000, 7, MirBinOp::Mod);
+    assert_eq!(cell, [crate::abi::TAG_INT, 5]);
+    let cell = run_wide_division_image(4_000_000_000, 3_000_000_000, 7, MirBinOp::Div);
+    assert_eq!(cell, [crate::abi::TAG_INT, 1_714_285_714_285_714_285]);
+    let cell = run_wide_division_image(4_000_000_000, 3_000_000_000, 0 - 7, MirBinOp::Mod);
+    assert_eq!(cell, [crate::abi::TAG_INT, -2]);
+    let cell = run_wide_division_image(4_000_000_000, 3_000_000_000, 0 - 7, MirBinOp::Div);
+    assert_eq!(cell, [crate::abi::TAG_INT, -1_714_285_714_285_714_286]);
+    assert_eq!(WIDE_DIV_CALLS.load(Ordering::SeqCst), 4);
+}
+
 /// A tensor-valued MIR unary (the generated backward companion's gelu) crosses to the
 /// elementwise tensor bridge instead of declining as a scalar-only operation.
 #[test]
