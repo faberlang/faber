@@ -59,6 +59,47 @@ fn package_with_provider_module(root: &Path, home: &str, module: &str, function:
 }
 
 #[test]
+fn check_package_resolves_plain_provider_imports_through_the_library_home_flag() {
+    let work = TempDir::new("faber-libhome-check-flag", "dispatch");
+    // Library home holding a plain (non-norma) provider checkout; the embedded
+    // Norma fallback cannot serve it, so the run only passes when the
+    // `--library-home` flag reaches the consumer check's resolver.
+    let home = work.join("vendor");
+    write(
+        &home.join("gradus/faber.toml"),
+        "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    );
+    write(
+        &home.join("gradus/src/gradient.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → int {\n    return 1\n}\n",
+    );
+    // Consumer tool package: no `[paths] library_home`, so resolution relies
+    // entirely on the CLI flag.
+    let consumer = work.join("consumer");
+    write(
+        &consumer.join("faber.toml"),
+        "[package]\nname = \"consumer\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    );
+    write(
+        &consumer.join("src/main.fab"),
+        "import from \"gradus:gradient\" gradient\n\nmain {\n    print gradient.marker()\n}\n",
+    );
+    let output = faber()
+        .args(["check", "--no-diagnostics"])
+        .arg("--library-home")
+        .arg(&home)
+        .arg(&consumer)
+        .current_dir(&*work)
+        .output()
+        .expect("check consumer package with --library-home");
+    assert!(
+        output.status.success(),
+        "check must resolve plain provider imports through the --library-home flag: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn configured_library_home_layers_embedded_norma_and_keeps_local_precedence() {
     let work = TempDir::new("faber-libhome-embedded-norma", "dispatch");
 
