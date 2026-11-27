@@ -22,6 +22,8 @@ locale = "en"
 #
 # Verify:
 #   faber corpus corpus/reference/kernel/lane-local-tensor --target clif-jit --device cpu
+#   faber corpus corpus/reference/kernel/lane-local-tensor --target clif-jit --device metal
+#   faber corpus corpus/reference/kernel/lane-local-tensor --target clif-jit --device cuda
 # =============================================================================
 
 @ public
