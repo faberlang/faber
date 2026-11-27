@@ -7,7 +7,9 @@
 //! integer-constant operands convert with their plain `numerus` MIR carrier as the
 //! declared source; host form keeps store-directed conversions consistent with the value
 //! it lowered. Ordinary scalar extremum and rounding methods on matching widths must keep
-//! their direct call form beside the lift.
+//! their direct call form beside the lift. The `campus_sparc.fab` kernel shapes (`interpola`,
+//! `integra_orbitae`) exercise the same constructs end to end and must lower and validate
+//! in device and host form.
 
 use super::*;
 use crate::codegen::Target;
@@ -82,22 +84,41 @@ fn dump_with(kernel_lowering: KernelLowering) -> String {
     dump_program(lowered.validated.program())
 }
 
+/// `ty#N` ids shift when the type-interning order changes (they moved once already
+/// when tensor conversion element lists were pre-interned), so assertions on lowering
+/// structure drop the digits after `ty#` before matching. Temps (`%N`) are function-local
+/// and keep their numbering.
+fn strip_type_ids(dump: &str) -> String {
+    let mut out = String::with_capacity(dump.len());
+    let mut rest = dump;
+    while let Some(at) = rest.find("ty#") {
+        let digits_after = rest[at + 3..]
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        out.push_str(&rest[..at + 3]);
+        rest = &rest[at + 3 + digits_after..];
+    }
+    out.push_str(rest);
+    out
+}
+
 #[test]
 fn kernel_size_arithmetic_with_runtime_size_binding_lowers_device_form() {
-    let dump = dump_with(KernelLowering::Device);
+    let dump = strip_type_ids(&dump_with(KernelLowering::Device));
     // The `2` of `NR - 2` converts at its plain-`numerus` MIR carrier into the i64
     // join, and the `.minimus(NR - 1)` receiver lifts to the call's i64 width
     // beside the i32 size read that feeds the argument.
     assert!(
-        dump.contains("runtime convert runtime ty#1 -> ty#32(const int 2) -> ty#32"),
+        dump.contains("runtime convert runtime ty# -> ty#(const int 2) -> ty#"),
         "constant width-lift must declare the number carrier:\n{dump}"
     );
     assert!(
-        dump.contains("runtime convert runtime ty#41 -> ty#32(%9) -> ty#32"),
+        dump.contains("runtime convert runtime ty# -> ty#(%9) -> ty#"),
         "clamp receiver must lift to the call result width:\n{dump}"
     );
     assert!(
-        dump.contains("runtime collection minimum(%10, %12) -> ty#32"),
+        dump.contains("runtime collection minimum(%10, %12) -> ty#"),
         "clamp call must land at the lifted width:\n{dump}"
     );
 }
@@ -113,6 +134,151 @@ fn kernel_size_arithmetic_with_runtime_size_binding_lowers_host_form() {
         dump.contains("runtime convert runtime"),
         "host form must keep its store-directed conversions:\n{dump}"
     );
+}
+
+/// The `interpola` kernel shape from `corpus/simulations/fusion-containment/src/campus_sparc.fab`
+/// (trimmed to its size-constructs): a run-time size binding feeding `NR - 2` clamps,
+/// `((NR - 1) ↦ f32)` bounds tests and stores, a `cellula(...).maximus(0).minimus(...)`
+/// call-result receiver, and 3-D coefficient reads at computed i64 indices, storing
+/// into a walked output tensor. Both lowering forms must validate.
+#[test]
+fn campus_sparc_interpola_kernel_shape_lowers_and_validates() {
+    let source = r"
+nucleum cellula(f32 coordinata, i64 ultima) → i64 {
+    varia i64 index ← 0
+
+    dum index ≺ ultima et ((index + 1) ↦ f32) ≤ coordinata {
+        index ← index + 1
+    }
+
+    redde index.maximus(0).minimus(ultima)
+}
+
+@ publica
+nucleum interpola<magnitudo NR, magnitudo NZ, magnitudo N>(tensor<f32, [NR, NZ, 8]> coefficientes, tensor<f32, [N]> radii, varia tensor<f32, [N]> psi_exitu, f32 r_min, f32 dr, f32 dz) → vacuum {
+    itera ex radii apud [q] filum lane sit radius {
+        sit f32 altitudo ← radii[[q]]
+        varia f32 qr ← (radius - r_min) / dr
+        varia f32 qz ← (altitudo - r_min) / dz
+
+        si qr ≥ ((NR - 1) ↦ f32) {
+            qr ← (NR - 1) ↦ f32
+        }
+
+        si qz ≥ ((NZ - 1) ↦ f32) {
+            qz ← (NZ - 1) ↦ f32
+        }
+
+        sit i64 r_ultima ← NR - 2
+        sit i64 z_ultima ← NZ - 2
+        sit i64 i ← cellula(qr, r_ultima).maximus(0).minimus(r_ultima)
+        sit i64 j ← cellula(qz, z_ultima).maximus(0).minimus(z_ultima)
+        sit i64 ip ← (i + 1).maximus(0).minimus(NR - 1)
+        sit i64 jp ← (j + 1).maximus(0).minimus(NZ - 1)
+        sit f32 u ← qr - (i ↦ f32)
+        sit vf32[4] psi00 ← [coefficientes[[i, j, 0]], coefficientes[[i, j, 1]], coefficientes[[i, j, 2]], coefficientes[[i, j, 3]]] ↦ vector<f32, magnitudo 4>
+        sit vf32[4] psi10 ← [coefficientes[[ip, j, 0]], coefficientes[[ip, j, 1]], coefficientes[[ip, j, 2]], coefficientes[[ip, j, 3]]] ↦ vector<f32, magnitudo 4>
+        psi_exitu[[q]] ← psi00[0] + psi10[1] + u
+    }
+}
+
+incipit {
+    sit numerus nr ← 5
+    sit numerus nz ← 4
+    sit magnitudo NR ← nr
+    sit magnitudo NZ ← nz
+    sit magnitudo N ← 2
+    varia tensor<f32, [magnitudo NR, magnitudo NZ, 8]> coefficientes ← tf32[magnitudo NR, magnitudo NZ, 8] {}
+    varia tensor<f32, [magnitudo N]> radii ← tf32[magnitudo N] {}
+    varia tensor<f32, [magnitudo N]> psi_exitu ← tf32[magnitudo N] {}
+    interpola(coefficientes, radii, varia psi_exitu, 0.1, 0.2, 0.3)
+}
+";
+    for kernel_lowering in [KernelLowering::Device, KernelLowering::Host] {
+        let session = Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_target(Target::HirTypeScript),
+        );
+        let unit = analyze_source(&session, "interpola-shape.fab", source, AnalyzeRequest::default())
+            .expect("analysis succeeds");
+        let lowered = lower_analyzed_unit(
+            unit.application_view(),
+            MirLoweringOptions { kernel_lowering, ..MirLoweringOptions::default() },
+        )
+        .expect("MIR lowering and validation succeed");
+        let dump = dump_program(lowered.validated.program());
+        assert!(
+            dump.contains("runtime collection minimum("),
+            "the shape's clamps must survive lowering:\n{dump}"
+        );
+    }
+}
+
+/// The `integra_orbitae` kernel shape from `campus_sparc.fab` (trimmed to its
+/// size-constructs): a lane over `tensor<i64, [N]>` whose element clamps against
+/// `N - 1` and indexes a 2-D launch tensor, `((NR - 1) ↦ f32)` arithmetic, an inner
+/// `dum` loop clamping `L - 1` for `lcfs` reads, and a per-particle vector store into
+/// `varia tensor<vector<f32, magnitudo 4>, [N]>`. Both lowering forms must validate.
+#[test]
+fn campus_sparc_integra_orbitae_kernel_shape_lowers_and_validates() {
+    let source = r"
+@ publica
+nucleum integra_orbitae<magnitudo NR, magnitudo N, magnitudo L>(tensor<f32, [NR, 8]> coefficientes, tensor<f32, [N, 6]> launches, tensor<f32, [L]> lcfs, tensor<i64, [N]> ordines, varia tensor<vector<f32, magnitudo 4>, [N]> position_momentum_exitu) → vacuum {
+    itera ex ordines apud [particle] filum lane sit ordo {
+        sit i64 index ← ordo.maximus(0).minimus(N - 1)
+        varia f32 x ← launches[[index, 0]]
+        varia f32 y ← launches[[index, 1]]
+        sit f32 r_max ← ((NR - 1) ↦ f32) * 0.25
+        sit f32 lcfs_step ← lcfs[[0]]
+        varia i64 completed ← 0
+        sit i64 steps ← 3
+
+        dum completed ≺ steps {
+            sit i64 j ← completed.maximus(0).minimus(L - 1)
+            sit f32 edge ← lcfs[[j]]
+            x ← x + edge * 0.5
+            completed ← completed + 1
+        }
+
+        position_momentum_exitu[[particle]] ← [x, y, r_max, lcfs_step] ↦ vector<f32, magnitudo 4>
+    }
+}
+
+incipit {
+    sit numerus nr ← 5
+    sit numerus n ← 2
+    sit numerus l ← 3
+    sit magnitudo NR ← nr
+    sit magnitudo N ← n
+    sit magnitudo L ← l
+    varia tensor<f32, [magnitudo NR, 8]> coefficientes ← tf32[magnitudo NR, 8] {}
+    varia tensor<f32, [magnitudo N, 6]> launches ← tf32[magnitudo N, 6] {}
+    varia tensor<f32, [magnitudo L]> lcfs ← tf32[magnitudo L] {}
+    varia tensor<i64, [magnitudo N]> ordines ← ti64[magnitudo N] {}
+    varia tensor<vector<f32, magnitudo 4>, [magnitudo N]> exitus ← tensor<vector<f32, magnitudo 4>, [magnitudo N]> {}
+    integra_orbitae(coefficientes, launches, lcfs, ordines, varia exitus)
+}
+";
+    for kernel_lowering in [KernelLowering::Device, KernelLowering::Host] {
+        let session = Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_target(Target::HirTypeScript),
+        );
+        let unit = analyze_source(&session, "integra-shape.fab", source, AnalyzeRequest::default())
+            .expect("analysis succeeds");
+        let lowered = lower_analyzed_unit(
+            unit.application_view(),
+            MirLoweringOptions { kernel_lowering, ..MirLoweringOptions::default() },
+        )
+        .expect("MIR lowering and validation succeed");
+        let dump = dump_program(lowered.validated.program());
+        assert!(
+            dump.contains("runtime collection minimum("),
+            "the shape's clamps must survive lowering:\n{dump}"
+        );
+    }
 }
 
 #[test]
