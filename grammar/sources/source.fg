@@ -1444,7 +1444,12 @@ dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding)? ('si' expression)* (block_stmt | ergo_joint statement) cape_clause?
 itera_clause := ('ex' | 'ab') expression ('et' expression)* | implied_range ('et' (implied_range | expression))*
 implied_range := ('ante' | 'usque') additive_expr ('per' additive_expr)?
-itera_binding := array_pattern | object_pattern | name_slot (('et' name_slot) | (',' name_slot))*
+# Per the 2026-11-26 ruling on #2173: a named loop-head binder may carry a
+# conversion tail by reusing `conversio_expr` (`let j ↦ f32`, meaning a hidden
+# binder plus a leading `↦` local at the top of the body). Pattern and name-hole
+# binders take no tail and are refused by name; `carried_reducta_expr` shares
+# this production and refuses a written tail (`reducta_carry_binder_conversio_refused`).
+itera_binding := array_pattern | object_pattern | name_slot conversio_expr? (('et' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # `apud` (C7, D3.1-D3.4): one name binds a `lista` position, a `tabula` key,
 # or (for a composite `tabula<iuncta<K1, …, Kn>, V>`) N names for the parts of
 # the `iuncta` key, in addition to the tensor/matrix axis coordinates above.
@@ -1796,6 +1801,8 @@ group_key := unary_expr
 reducta_body := ('sit' | 'varia') IDENTIFIER ('et' IDENTIFIER)* ('si' expression)* (block_stmt | '∴' expression)
 # A carried reduction folds each term into an explicit accumulator initialized
 # before the walk. `siste` is a contextual statement only inside its block.
+# `carried_reducta_expr` shares `itera_binding`, so a head binder tail parses
+# here and is refused by name, never silently dropped.
 carried_reducta_expr := 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'cum' expression 'ut' IDENTIFIER ('varia' itera_binding | 'sit'? itera_binding)? ('si' expression)* (block_stmt | '∴' expression)
 # Ordered prefix scan. `vel` is parsed at the ordinary outer expression level,
 # so a trailing coalesce wraps the complete source-shaped scan result and is

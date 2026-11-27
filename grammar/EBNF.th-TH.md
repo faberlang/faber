@@ -317,7 +317,7 @@ itera_clause ::= ('ออก' | 'ช่วง') expression ('และ' expressi
 # [153] implied_range
 implied_range ::= ('ก่อน' | 'จนถึง') additive_expr ('ต่อ' additive_expr)?
 # [154] itera_binding
-itera_binding ::= array_pattern | object_pattern | name_slot (('และ' name_slot) | (',' name_slot))*
+itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('และ' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # [155] apud_clause
 apud_clause ::= 'ที่' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [156] elige_stmt

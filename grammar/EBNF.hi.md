@@ -317,7 +317,7 @@ itera_clause ::= ('सेवन' | 'सीमा') expression ('और' expressi
 # [153] implied_range
 implied_range ::= ('पहले' | 'तक') additive_expr ('प्रति' additive_expr)?
 # [154] itera_binding
-itera_binding ::= array_pattern | object_pattern | name_slot (('और' name_slot) | (',' name_slot))*
+itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('और' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # [155] apud_clause
 apud_clause ::= 'पर' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [156] elige_stmt

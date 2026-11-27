@@ -62,10 +62,15 @@
 # 2026-11-27: +4 each for the PARSE001.issues.thread_mode_unknown and
 # thread_mode_missing rows (message + help each); en/la carry them, translated
 # packs budget the absent translation.
+# 2026-11-27: +6 each for the itera head-tail rows (PARSE001.issues.
+# itera_binder_conversio_requires_name, PARSE001.issues.reducta_carry_binder_
+# conversio_refused and SEM008.issues.itera_binder_conversio_series_pending,
+# message + help each); en/la carry them, translated packs budget the absent
+# translation.
 [budget]
-ar = 885
-hi = 886
-"th-TH" = 886
-vi = 887
-"zh-Hans" = 892
-"zh-Hant" = 894
+ar = 891
+hi = 892
+"th-TH" = 892
+vi = 893
+"zh-Hans" = 898
+"zh-Hant" = 900

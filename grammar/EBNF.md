@@ -317,7 +317,7 @@ itera_clause ::= ('ex' | 'ab') expression ('et' expression)* | implied_range ('e
 # [153] implied_range
 implied_range ::= ('ante' | 'usque') additive_expr ('per' additive_expr)?
 # [154] itera_binding
-itera_binding ::= array_pattern | object_pattern | name_slot (('et' name_slot) | (',' name_slot))*
+itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('et' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # [155] apud_clause
 apud_clause ::= 'apud' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [156] elige_stmt

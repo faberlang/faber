@@ -3,7 +3,7 @@ use crate::test_support::{
 };
 use crate::{ParseError, ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
-use radix_syntax::{BindingPattern, ExprKind, IteraMode, StmtKind};
+use radix_syntax::{BindingPattern, ExprKind, IfBody, IteraMode, StmtKind};
 
 struct LoopHeadEnPack;
 
@@ -717,4 +717,125 @@ fn untyped_binder_heads_do_not_report_the_type_before_name_issue() {
             result.errors
         );
     }
+}
+
+// Head-binder conversion tails (2026-11-26 ruling): a named binder may carry
+// the ordinary `↦` tail; every other binder kind refuses it by name.
+
+#[test]
+fn parses_named_binder_conversion_tails_in_every_head_form() {
+    for source in [
+        "itera ante 16 sit j ↦ f32 { tacet }",
+        "itera ex xs sit j ↦ u32 via hex { tacet }",
+        "itera ex xs sit j ↦ i32 ⊥ d { tacet }",
+        "itera ex xs sit j ↦ 0‥10 { tacet }",
+        "itera ex xs et ys sit x ↦ f32 et y { tacet }",
+        "itera ex xs, ante 5 sit j ↦ f32, i { tacet }",
+        "itera ante 16 varia j ↦ f32 { tacet }",
+        "itera ante 16 sit j ↦ f32 ergo tacet",
+    ] {
+        let result = parse_program_la(source);
+        let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected itera for {source}");
+        };
+        assert!(
+            result.success(),
+            "expected {source} to parse, got {:?}",
+            result.errors
+        );
+        assert_eq!(
+            stmt.conversions.len(),
+            stmt.bindings.len(),
+            "conversions must mirror the binder groups for {source}"
+        );
+        assert!(
+            stmt.conversions[0][0].is_some(),
+            "first binder of {source} must carry a tail"
+        );
+    }
+}
+
+#[test]
+fn tail_clauses_stop_before_the_body_block() {
+    // Each head ends its tail before `{`: the recovery, the interval target,
+    // and the via hint must not swallow the body block.
+    for source in [
+        "itera ex xs sit j ↦ i32 ⊥ d { tacet }",
+        "itera ex xs sit j ↦ 0‥10 { tacet }",
+        "itera ex xs sit j ↦ u32 via hex { tacet }",
+    ] {
+        let result = parse_program_la(source);
+        let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected itera for {source}");
+        };
+        assert!(
+            result.success(),
+            "expected {source} to parse, got {:?}",
+            result.errors
+        );
+        assert!(
+            matches!(stmt.body, IfBody::Block(_)),
+            "body block must survive the tail for {source}"
+        );
+    }
+}
+
+#[test]
+fn lockstep_tail_sits_only_on_its_own_binder() {
+    let result = parse_program_la("itera ex xs et ys sit x ↦ f32 et y { tacet }");
+    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected itera");
+    };
+    assert!(stmt.conversions[0][0].is_some());
+    assert!(stmt.conversions[0][1].is_none());
+}
+
+#[test]
+fn comma_nest_keeps_tails_in_their_own_clause() {
+    let result = parse_program_la("itera ex xs, ante 5 sit j ↦ f32, i { tacet }");
+    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected itera");
+    };
+    assert!(stmt.conversions[0][0].is_some());
+    assert!(stmt.conversions[1][0].is_none());
+}
+
+#[test]
+fn tail_after_a_pattern_or_hole_binder_is_refused_by_name() {
+    for source in [
+        "itera ex xs sit [a, b] ↦ f32 { tacet }",
+        "itera ex xs sit {a} ↦ f32 { tacet }",
+        "itera ex xs sit ? ↦ f32 { tacet }",
+    ] {
+        assert_parse_error_matches_la(
+            source,
+            ParseExpectation::Args(&[("issue", "itera_binder_conversio_requires_name")]),
+        );
+    }
+}
+
+#[test]
+fn carried_reducta_refuses_a_binder_tail() {
+    assert_parse_error_matches_la(
+        "redde reducta ex xs cum 0 ut s sit s ↦ f32 { tacet }",
+        ParseExpectation::Args(&[("issue", "reducta_carry_binder_conversio_refused")]),
+    );
+}
+
+#[test]
+fn type_before_name_still_reports_the_conversion_form() {
+    assert_parse_error_matches_la(
+        "itera ante 16 sit f32 j { tacet }",
+        ParseExpectation::Args(&[("issue", "itera_binder_type_before_name")]),
+    );
+}
+
+#[test]
+fn postfix_conversion_expression_parses_unchanged() {
+    let result = parse_program_la("sit _ x ← 0 ↦ f32");
+    assert!(
+        result.success(),
+        "expected expression conversion parse, got {:?}",
+        result.errors
+    );
 }

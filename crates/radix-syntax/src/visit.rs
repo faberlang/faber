@@ -34,9 +34,9 @@ use std::cell::Cell;
 use super::ast::{
     AdExpr, ArrayElement, ArrayExpr, AssignExpr, BinaryExpr, BindingPattern, BlockStmt,
     CallDefaultExpr, CallExpr, CapeClause, CarriedReductaExpr, ClassMemberKind, ClausuraBody,
-    ClausuraExpr, ConversioExpr, ConversioTarget, CopyIntoExpr, Expr, ExprKind, FacStmt,
-    FiguraExpr, FingeExpr, FuncDecl, GenericArgExpr, GenericParamDefault, GradientExpr, Ident,
-    IfBody, ImportKind, IndexExpr, IntervallumExpr, IunctaExpr, LiftExtent, MemberExpr,
+    ClausuraExpr, ConversioExpr, ConversioTail, ConversioTarget, CopyIntoExpr, Expr, ExprKind,
+    FacStmt, FiguraExpr, FingeExpr, FuncDecl, GenericArgExpr, GenericParamDefault, GradientExpr,
+    Ident, IfBody, ImportKind, IndexExpr, IntervallumExpr, IunctaExpr, LiftExtent, MemberExpr,
     NonNullExpr, NonNullKind, ObjectExpr, OptionalChainExpr, OptionalChainKind, Pattern,
     PatternBind, Program, RangeBoundExpr, ReductaExpr, ScanExpr, ScriptumExpr, SecusClause,
     SortExpr, Stmt, StmtKind, TernaryExpr, TypeCheckExpr, TypeExpr, TypeExprKind, TypeParam,
@@ -293,6 +293,11 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
             for group in &iter_stmt.bindings {
                 for binding in group {
                     walk_binding_pattern(visitor, binding);
+                }
+            }
+            for group in &iter_stmt.conversions {
+                for tail in group.iter().flatten() {
+                    walk_conversio_tail(visitor, tail);
                 }
             }
             for filter in &iter_stmt.filters {
@@ -662,6 +667,19 @@ fn walk_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ConversioExpr) {
         ConversioTarget::Intervallum(operand) => visitor.visit_expr(operand),
     }
     if let Some(recovery) = &conversio.recovery {
+        visitor.visit_expr(recovery);
+    }
+}
+
+/// The head-binder conversion tail's target, then the recovery expression when
+/// one was written. Helper of [`walk_stmt`].
+#[inline(never)]
+fn walk_conversio_tail<V: Visitor>(visitor: &mut V, tail: &ConversioTail) {
+    match &tail.target {
+        ConversioTarget::Explicit(ty) => visitor.visit_type_expr(ty),
+        ConversioTarget::Intervallum(operand) => visitor.visit_expr(operand),
+    }
+    if let Some(recovery) = &tail.recovery {
         visitor.visit_expr(recovery);
     }
 }

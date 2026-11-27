@@ -1,0 +1,100 @@
+//! Head-binder conversion tails (`itera … sit j ↦ f32`, part 1 of the
+//! 2026-11-26 ruling): lowering on the single-binder paths, the shared SEM016
+//! conversion check, and the named series-site refusals.
+
+use crate::test_support::{AnalyzedFixture, analyze_ok_la, assert_rejects_with_issue_la};
+use radix_hir::{HirExpression, HirExpressionKind, HirStatementKind};
+
+/// The first `Itera` expression statement in the entry block.
+fn entry_itera(unit: &AnalyzedFixture) -> &HirExpression {
+    let hir = unit.hir.as_ref().expect("hir");
+    let entry = hir.entry.as_ref().expect("entry");
+    entry
+        .statements
+        .iter()
+        .find_map(|stmt| match &stmt.kind {
+            HirStatementKind::Expr(expr) => match &expr.kind {
+                HirExpressionKind::Itera { .. } => Some(expr),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("entry itera")
+}
+
+/// `for exclusive 16 let j ↦ f32` lowers to an `Itera` over a hidden
+/// `__itera_element_0` binder whose body's first statement is a `Local j`
+/// initialized with a `Conversio` reading the hidden binder's path.
+#[test]
+fn exclusive_range_head_tail_lowers_hidden_binder_and_leading_local() {
+    let unit =
+        analyze_ok_la("incipit {\n    itera ante 16 sit j ↦ f32 {\n        nota j\n    }\n}");
+    let itera = entry_itera(&unit);
+    let HirExpressionKind::Itera {
+        binding,
+        binding_name,
+        body,
+        ..
+    } = &itera.kind
+    else {
+        panic!("expected itera");
+    };
+    assert_eq!(unit.interner.resolve(*binding_name), "__itera_element_0");
+    let first = body.statements.first().expect("body statements");
+    let HirStatementKind::Local(local) = &first.kind else {
+        panic!("expected a leading Local, got {:?}", first.kind);
+    };
+    assert_eq!(unit.interner.resolve(local.name), "j");
+    let Some(init) = &local.init else {
+        panic!("local j needs an init");
+    };
+    let HirExpressionKind::Conversio { source, .. } = &init.kind else {
+        panic!("expected a Conversio init, got {:?}", init.kind);
+    };
+    let HirExpressionKind::Path(source_def) = source.kind else {
+        panic!("expected a Path source, got {:?}", source.kind);
+    };
+    assert_eq!(
+        source_def, *binding,
+        "conversion must read the hidden binder"
+    );
+}
+
+/// The head conversion is the ordinary `↦`: float to integer still requires
+/// rounding, exactly as the body form does.
+#[test]
+fn head_tail_float_to_integer_requires_rounding_like_the_body_form() {
+    assert_rejects_with_issue_la(
+        "functio proba(f32 v) → vacuum {\n    itera ex [v, v] sit y ↦ numerus {\n        tacet\n    }\n}",
+        "float_to_integer_requires_rounding",
+    );
+}
+
+/// Series loop shapes keep the pending refusal: a tail on a lockstep binder,
+/// a range-product binder, or a nested multi-binder clause reports SEM008 and
+/// is never silently dropped.
+#[test]
+fn series_sites_refuse_head_tails_by_name() {
+    assert_rejects_with_issue_la(
+        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    itera ex xs et ys sit x ↦ f32 et y {\n        tacet\n    }\n}",
+        "itera_binder_conversio_series_pending",
+    );
+    assert_rejects_with_issue_la(
+        "incipit {\n    itera ante 4 sit i ↦ f32 et j {\n        tacet\n    }\n}",
+        "itera_binder_conversio_series_pending",
+    );
+    assert_rejects_with_issue_la(
+        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    sit _ vs ← [5, 6]\n    itera ex xs et ys, ex vs sit a et b ↦ f32, c {\n        tacet\n    }\n}",
+        "itera_binder_conversio_series_pending",
+    );
+}
+
+/// A `⊥` default resolves while only earlier binders are in scope, so it
+/// cannot read the binder the tail itself declares.
+#[test]
+fn tail_default_cannot_name_its_own_binder() {
+    assert_rejects_with_issue_la(
+        "incipit {\n    sit _ xs ← [1, 2]\n    itera ex xs sit j ↦ numerus ⊥ j {\n        tacet\n    }\n}",
+        "undefined_name",
+    );
+}

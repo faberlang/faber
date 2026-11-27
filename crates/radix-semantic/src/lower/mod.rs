@@ -1719,5 +1719,8 @@ mod dotted_receiver_test;
 #[path = "implied_range_test.rs"]
 mod implied_range_test;
 #[cfg(test)]
+#[path = "itera_conversio_test.rs"]
+mod itera_conversio_test;
+#[cfg(test)]
 #[path = "radical_glyph_test.rs"]
 mod radical_glyph_test;

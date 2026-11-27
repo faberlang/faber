@@ -52,6 +52,17 @@ pub(super) struct LoopClauses {
     pub(super) de_mode: bool,
 }
 
+/// The binder series parsed from an `itera` or carried-`reducta` head.
+pub(super) struct LoopBinders {
+    /// Authored reassignment policy for the introduced bindings.
+    pub(super) mutability: AstMutability,
+    /// One binder group per clause, paired with the clause's sources.
+    pub(super) bindings: Vec<Vec<BindingPattern>>,
+    /// Per-binder conversion tails, same shape as `bindings`; `Some` only
+    /// after a [`BindingPattern::Ident`] binder that wrote a `↦` tail.
+    pub(super) conversions: Vec<Vec<Option<ConversioTail>>>,
+}
+
 // CONDITIONAL STATEMENTS
 
 impl Parser {
@@ -226,7 +237,11 @@ impl Parser {
             None
         };
 
-        let (mutability, bindings) = self.parse_loop_binders(&clauses, de_mode)?;
+        let LoopBinders {
+            mutability,
+            bindings,
+            conversions,
+        } = self.parse_loop_binders(&clauses, de_mode)?;
         let filters = self.parse_loop_filters()?;
 
         for clause in &clauses {
@@ -265,6 +280,7 @@ impl Parser {
         Ok(StmtKind::Itera(IteraStmt {
             clauses,
             bindings,
+            conversions,
             apud,
             filum: thread,
             mutability,
@@ -385,7 +401,7 @@ impl Parser {
         &mut self,
         clauses: &[IteraClause],
         de_mode: bool,
-    ) -> Result<(AstMutability, Vec<Vec<BindingPattern>>), ParseError> {
+    ) -> Result<LoopBinders, ParseError> {
         let mutability_span = self.current_span();
         let has_mutability_word = matches!(
             self.peek().kind,
@@ -395,8 +411,8 @@ impl Parser {
             || self.check_keyword_ident(TokenKind::Fixum)
             || self.check_keyword_ident(TokenKind::De));
         let no_binder = self.check(&TokenKind::LBrace) || self.check_keyword_ident(TokenKind::Ergo);
-        let (mutability, bindings) = if no_binder {
-            let bindings = clauses
+        let (mutability, bindings, conversions) = if no_binder {
+            let bindings: Vec<Vec<BindingPattern>> = clauses
                 .iter()
                 .map(|clause| {
                     clause
@@ -406,7 +422,11 @@ impl Parser {
                         .collect()
                 })
                 .collect();
-            (AstMutability::Immutable, bindings)
+            let conversions: Vec<Vec<Option<ConversioTail>>> = bindings
+                .iter()
+                .map(|group| (0..group.len()).map(|_| None).collect())
+                .collect();
+            (AstMutability::Immutable, bindings, conversions)
         } else {
             let mutability = if has_mutability_word {
                 self.parse_binder_mutability()?
@@ -430,17 +450,43 @@ impl Parser {
             }
 
             let mut binder_groups = Vec::new();
+            let mut conversion_groups: Vec<Vec<Option<ConversioTail>>> = Vec::new();
             loop {
-                let mut group = vec![self.parse_itera_binding()?];
-                while self.eat_keyword_ident(TokenKind::Et) {
-                    group.push(self.parse_itera_binding()?);
+                let mut group = Vec::new();
+                let mut tails: Vec<Option<ConversioTail>> = Vec::new();
+                loop {
+                    let binding = self.parse_itera_binding()?;
+                    let tail = if self.check(&TokenKind::Conversio) {
+                        match &binding {
+                            BindingPattern::Ident(_) => {
+                                let arrow_span = self.current_span();
+                                self.advance();
+                                Some(self.parse_conversion_tail(arrow_span)?)
+                            }
+                            _ => {
+                                return Err(ParseError::structured(
+                                    ParseErrorKind::Expected,
+                                    self.current_span(),
+                                )
+                                .with_arg("issue", "itera_binder_conversio_requires_name"));
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    tails.push(tail);
+                    group.push(binding);
+                    if !self.eat_keyword_ident(TokenKind::Et) {
+                        break;
+                    }
                 }
                 binder_groups.push(group);
+                conversion_groups.push(tails);
                 if !self.eat(&TokenKind::Comma) {
                     break;
                 }
             }
-            (mutability, binder_groups)
+            (mutability, binder_groups, conversion_groups)
         };
 
         if mutability == AstMutability::Mutable
@@ -454,7 +500,11 @@ impl Parser {
                 &self.keyword_surface("varia"),
             ));
         }
-        Ok((mutability, bindings))
+        Ok(LoopBinders {
+            mutability,
+            bindings,
+            conversions,
+        })
     }
 
     /// In itera heads a top-level `_` is not a binder: the head may omit the

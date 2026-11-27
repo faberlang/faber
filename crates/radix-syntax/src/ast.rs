@@ -1161,6 +1161,11 @@ pub struct IteraStmt {
     /// Binders grouped clause-by-clause. A group count mismatch is preserved
     /// for the semantic named refusal rather than repaired by the parser.
     pub bindings: Vec<Vec<BindingPattern>>,
+    /// Per-binder conversion tails, same shape as `bindings`: `conversions[c][b]
+    /// is `Some` only when binder `b` of clause `c` is a [`BindingPattern::Ident`]
+    /// with a written `↦` tail (`let j ↦ f32`). The parser refuses a tail after
+    /// any other binder kind, and carried `reducta` heads refuse every tail.
+    pub conversions: Vec<Vec<Option<ConversioTail>>>,
     /// Coordinate names grouped by clause, in outer-to-inner order.
     pub apud: Vec<Vec<Ident>>,
     /// Directive word from the optional `filum` clause (always `lane`);
@@ -2461,6 +2466,22 @@ pub struct ConversioExpr {
     pub via: Option<Ident>,
     /// Inline `⊥` fallback expression, or `None` when no fallback was written.
     pub recovery: Option<Box<Expr>>,
+}
+
+/// A conversion tail on an `itera` head binder (`let j ↦ f32`).
+///
+/// Same clauses as [`ConversioExpr`] minus the operand, which the head supplies
+/// as the hidden binder. Meaning and checking are the ordinary `↦` conversion.
+#[derive(Debug)]
+pub struct ConversioTail {
+    /// Written target type or clamp-range expression.
+    pub target: ConversioTarget,
+    /// Optional `via` hint (`j ↦ u32 via hex`), absent when not written.
+    pub via: Option<Ident>,
+    /// Inline `⊥` fallback expression, or `None` when no fallback was written.
+    pub recovery: Option<Box<Expr>>,
+    /// Source byte span covering the tail from its `↦` to the last written token.
+    pub span: Span,
 }
 
 /// Target of a conversio expression.

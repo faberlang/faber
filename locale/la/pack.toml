@@ -506,6 +506,10 @@ help = "add sit or varia before the binding name"
 message = "itera de bindings are always fixed; use {expected}"
 help = "de binds an index or key, not a mutable element; use the sit form"
 
+[diagnostics.PARSE001.issues.itera_binder_conversio_requires_name]
+message = "cauda conversionis capitis iterationis nomen ligaminis eget"
+help = "Scribe caudam `↦` post nomen ligaminis simplex, ut `itera ante 16 sit j ↦ f32`; formae `[a, b]`, `{a}` et `?` caudam non accipiunt"
+
 [diagnostics.PARSE001.issues.duplicate_rest_pattern]
 message = "rest pattern already specified"
 help = "keep only one '{keyword}' rest binding"
@@ -5809,6 +5813,10 @@ help = "Post `{cum} initialisatio` scribe `{ut} nomen` ante nomina et corpus."
 message = "nomina reductionis translatae formam fontium imitari debent"
 help = "Pro fonte quoque intra clausulam unum nomen scribe, iuncturas `{et}` et commata capitis servans."
 
+[diagnostics.PARSE001.issues.reducta_carry_binder_conversio_refused]
+message = "reductio translata caudam conversionis ligaminis non accipit"
+help = "Caudam `↦` e ligamine reductionis translatae tolle, aut intra corpus reductionis converte."
+
 [diagnostics.PARSE001.issues.reducta_carry_coalesce_refused]
 message = "reductio translata conflationem finalem non parenthesizatam accipere non potest"
 help = "Reductionem translata uncis claude ante `{vel}` ut eam coniungas, aut conflationem tolle."
@@ -6323,6 +6331,10 @@ message = "recusatur nucleum `{kernel}` in machina linearum interpretata currere
 [diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
 message = "iterae vinculorum greges clausularum numerum non congruunt"
 help = "unum vinculi comma separatum gregem pro unaquaque clausula scribe"
+
+[diagnostics.SEM008.issues.itera_binder_conversio_series_pending]
+message = "caudae conversionis capitis iterationis in hac forma series nondum demittuntur"
+help = "Ligamen capitis simplex serva et in summo corporis converte, ut `sit j ↦ f32`"
 
 
 [diagnostics.SEM010.issues.itera_lockstep_length_unproven]

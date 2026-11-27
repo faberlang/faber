@@ -37,7 +37,7 @@
 //! lowering and `radix-semantic/src/passes/typecheck/` for checks required before MIR
 //! lowering or backend consumption.
 
-use super::stmt::LoopClauses;
+use super::stmt::{LoopBinders, LoopClauses};
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::{KeywordOwner, KeywordScope, Span, Symbol, TokenKind, lookup_keyword_spec};
 #[allow(clippy::wildcard_imports)]
@@ -1880,6 +1880,31 @@ impl Parser {
         span_start: Span,
     ) -> Result<Expr, ParseError> {
         self.advance();
+        let tail = self.parse_conversion_tail(span_start)?;
+        let span = tail.span;
+        let id = self.next_id();
+        Ok(Expr {
+            id,
+            kind: ExprKind::Conversio(ConversioExpr {
+                expr: Box::new(operand),
+                target: tail.target,
+                via: tail.via,
+                recovery: tail.recovery,
+            }),
+            span,
+        })
+    }
+
+    /// Parse a conversion tail once the `↦` has been advanced past: the target,
+    /// the retired-hint check, the optional `via` hint, the `⇥` and `vel`
+    /// refusals, and the optional `⊥` default. Shared by the postfix expression
+    /// form and the `itera` head-binder tail; `span_start` is what the tail's
+    /// span extends from (the operand for the expression form, the `↦` itself
+    /// for a head binder).
+    pub(super) fn parse_conversion_tail(
+        &mut self,
+        span_start: Span,
+    ) -> Result<ConversioTail, ParseError> {
         let target = self.parse_conversion_target()?;
         if let ConversioTarget::Explicit(ty) = &target {
             self.reject_retired_conversion_hint(ty)?;
@@ -1893,15 +1918,10 @@ impl Parser {
             return Err(self.invalid_expression_error("conversio_recovery_uses_vel"));
         }
         let span = span_start.merge(self.previous_span());
-        let id = self.next_id();
-        Ok(Expr {
-            id,
-            kind: ExprKind::Conversio(ConversioExpr {
-                expr: Box::new(operand),
-                target,
-                via,
-                recovery,
-            }),
+        Ok(ConversioTail {
+            target,
+            via,
+            recovery,
             span,
         })
     }
@@ -2299,7 +2319,18 @@ impl Parser {
             return Err(self.reducta_named_error("reducta_carry_requires_as"));
         }
         let carry = self.parse_ident()?;
-        let (mutability, bindings) = self.parse_loop_binders(&clauses, de_mode)?;
+        let LoopBinders {
+            mutability,
+            bindings,
+            conversions,
+        } = self.parse_loop_binders(&clauses, de_mode)?;
+        // The binder tail is refused here, not dropped: the carried reduction
+        // has no element-conversion lowering of its own.
+        if let Some(tail) = conversions.iter().flatten().flatten().next() {
+            return Err(
+                self.reducta_named_error_at("reducta_carry_binder_conversio_refused", tail.span)
+            );
+        }
         let mirrors_head = bindings.len() == clauses.len()
             && bindings
                 .iter()

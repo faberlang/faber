@@ -317,7 +317,7 @@ itera_clause ::= ('取自' | '范围') expression ('且' expression)* | implied_
 # [153] implied_range
 implied_range ::= ('迄' | '到') additive_expr ('步' additive_expr)?
 # [154] itera_binding
-itera_binding ::= array_pattern | object_pattern | name_slot (('且' name_slot) | (',' name_slot))*
+itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('且' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # [155] apud_clause
 apud_clause ::= '在' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [156] elige_stmt

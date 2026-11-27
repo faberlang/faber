@@ -1247,6 +1247,57 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lower a head-binder conversion tail into the authored name's local.
+    ///
+    /// Called while only the hidden binder and earlier names are in scope: the
+    /// tail's target, hint, and recovery lower first, then the authored name
+    /// gets its own definition and is scope-bound. The returned local
+    /// initializes it with the conversion over the hidden binder's path; the
+    /// caller splices it at the top of the clause's own body.
+    fn lower_itera_conversio_tail(
+        &mut self,
+        authored: &radix_syntax::Ident,
+        hidden: radix_hir::DefId,
+        tail: &radix_syntax::ConversioTail,
+        mutable: bool,
+    ) -> HirStatement {
+        let span = tail.span;
+        let source = HirExpression {
+            id: self.next_hir_id(),
+            kind: HirExpressionKind::Path(hidden),
+            ty: None,
+            span,
+        };
+        let kind = self.lower_conversion_parts(
+            source,
+            &tail.target,
+            tail.via.as_ref(),
+            tail.recovery.as_deref(),
+        );
+        let def_id = self.next_def_id();
+        self.bind_local(authored.name, def_id);
+        HirStatement {
+            id: self.next_hir_id(),
+            kind: HirStatementKind::Local(radix_hir::HirLocal {
+                def_id,
+                name: authored.name,
+                ty: None,
+                init: Some(HirExpression {
+                    id: self.next_hir_id(),
+                    kind,
+                    ty: None,
+                    span,
+                }),
+                mutable,
+                is_await: false,
+                runtime_provided: false,
+                await_store: None,
+                size: radix_hir::HirLocalSize::None,
+            }),
+            span,
+        }
+    }
+
     /// Copy a directly named iterable's annotated element labels to its loop binding.
     ///
     /// Only a bare identifier with a `list_element_labels` row is recognized;
@@ -1344,7 +1395,16 @@ impl Lowerer<'_> {
     }
 
     fn lower_itera(&mut self, iter_stmt: &radix_syntax::IteraStmt) -> HirStatementKind {
-        if iter_stmt.clauses.is_empty() || iter_stmt.bindings.len() != iter_stmt.clauses.len() {
+        let conversions_match = iter_stmt.conversions.len() == iter_stmt.bindings.len()
+            && iter_stmt
+                .conversions
+                .iter()
+                .zip(&iter_stmt.bindings)
+                .all(|(tails, group)| tails.len() == group.len());
+        if iter_stmt.clauses.is_empty()
+            || iter_stmt.bindings.len() != iter_stmt.clauses.len()
+            || !conversions_match
+        {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
                     "issue",
@@ -1421,8 +1481,23 @@ impl Lowerer<'_> {
             return HirStatementKind::Expr(error_expr(self, iter.span));
         };
         let binding_span = binding_pattern_span(first_binding);
+        // A named binder's conversion tail hides the element under a synthetic
+        // name and rebinds the authored name through a leading local; binders
+        // that cannot carry a tail ignore the slot (the parser refuses them).
+        let tail = iter_stmt
+            .conversions
+            .first()
+            .and_then(|group| group.first())
+            .and_then(|tail| tail.as_ref())
+            .filter(|_| matches!(first_binding, radix_syntax::BindingPattern::Ident(_)));
         let binding_name = match first_binding {
-            radix_syntax::BindingPattern::Ident(ident) => ident.name,
+            radix_syntax::BindingPattern::Ident(ident) => {
+                if tail.is_some() {
+                    self.fresh_itera_binding_name(first_binding)
+                } else {
+                    ident.name
+                }
+            }
             radix_syntax::BindingPattern::NameHole(_)
             | radix_syntax::BindingPattern::Array { .. }
             | radix_syntax::BindingPattern::Object { .. } => {
@@ -1454,10 +1529,13 @@ impl Lowerer<'_> {
             self,
             iter_stmt,
             clause,
-            first_binding,
-            binding_name,
-            binding,
-            &binding_expr,
+            IteraElement {
+                pattern: first_binding,
+                name: binding_name,
+                def: binding,
+                syntax: &binding_expr,
+                tail,
+            },
         );
         let expr = HirExpression {
             id: self.next_hir_id(),
@@ -1584,8 +1662,20 @@ impl Lowerer<'_> {
         if ordinary {
             let first_binding = &bindings[0];
             let binding_span = binding_pattern_span(first_binding);
+            let tail = iter_stmt
+                .conversions
+                .get(index)
+                .and_then(|group| group.first())
+                .and_then(|tail| tail.as_ref())
+                .filter(|_| matches!(first_binding, radix_syntax::BindingPattern::Ident(_)));
             let binding_name = match first_binding {
-                radix_syntax::BindingPattern::Ident(ident) => ident.name,
+                radix_syntax::BindingPattern::Ident(ident) => {
+                    if tail.is_some() {
+                        self.fresh_itera_binding_name(first_binding)
+                    } else {
+                        ident.name
+                    }
+                }
                 radix_syntax::BindingPattern::NameHole(_)
                 | radix_syntax::BindingPattern::Array { .. }
                 | radix_syntax::BindingPattern::Object { .. } => {
@@ -1627,6 +1717,16 @@ impl Lowerer<'_> {
             if matches!(first_binding, radix_syntax::BindingPattern::Object { .. }) {
                 self.record_itera_element_labels(&clause.sources[0], binding);
             }
+            // A named binder's tail lowers with the hidden binder (and earlier
+            // names) in scope, then rebinds the authored name through a local
+            // spliced before the nested loop below.
+            let tail_local = match (tail, first_binding) {
+                (Some(tail), radix_syntax::BindingPattern::Ident(ident)) => {
+                    let mutable = iter_stmt.mutability == radix_syntax::AstMutability::Mutable;
+                    Some(self.lower_itera_conversio_tail(ident, binding, tail, mutable))
+                }
+                _ => None,
+            };
             let pattern_locals = match first_binding {
                 radix_syntax::BindingPattern::Array { .. } => self.lower_array_destructure_pattern(
                     first_binding,
@@ -1646,7 +1746,9 @@ impl Lowerer<'_> {
                 | radix_syntax::BindingPattern::NameHole(_) => Vec::new(),
             };
             let mut body = next_body(self);
-            body.statements.splice(0..0, pattern_locals);
+            let mut head_locals = pattern_locals;
+            head_locals.extend(tail_local);
+            body.statements.splice(0..0, head_locals);
             self.pop_scope();
             let mode = match clause.mode {
                 radix_syntax::IteraMode::Ex => radix_hir::HirIteraMode::Ex,
@@ -1669,6 +1771,23 @@ impl Lowerer<'_> {
                 ty: None,
                 span,
             };
+        }
+
+        // Series shapes cannot lower a head conversion yet; refuse by name
+        // instead of silently dropping the tail.
+        if let Some(tail) = iter_stmt
+            .conversions
+            .get(index)
+            .and_then(|group| group.iter().flatten().next())
+        {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_binder_conversio_series_pending",
+                )],
+                tail.span,
+            );
+            return error_expr(self, self.current_span);
         }
 
         if matches!(clause.mode, radix_syntax::IteraMode::Ab) {
@@ -1772,6 +1891,22 @@ impl Lowerer<'_> {
     /// catch wraps the whole loop. Count equality and coordinate cardinality are
     /// left to typecheck; this helper neither truncates nor pads mismatched lists.
     fn lower_lockstep_itera(&mut self, iter_stmt: &radix_syntax::IteraStmt) -> HirStatementKind {
+        // Series shapes cannot lower a head conversion yet; refuse by name
+        // instead of silently dropping the tail.
+        if let Some(tail) = iter_stmt
+            .conversions
+            .first()
+            .and_then(|group| group.iter().flatten().next())
+        {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_binder_conversio_series_pending",
+                )],
+                tail.span,
+            );
+            return HirStatementKind::Expr(error_expr(self, self.current_span));
+        }
         // The series node carries no lane-binder metadata; a declared `filum`
         // clause declines whole instead of silently dropping the binder.
         if let Some(lane) = iter_stmt.filum.as_ref() {
@@ -1879,6 +2014,22 @@ impl Lowerer<'_> {
         &mut self,
         iter_stmt: &radix_syntax::IteraStmt,
     ) -> HirStatementKind {
+        // Series shapes cannot lower a head conversion yet; refuse by name
+        // instead of silently dropping the tail.
+        if let Some(tail) = iter_stmt
+            .conversions
+            .first()
+            .and_then(|group| group.iter().flatten().next())
+        {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "itera_binder_conversio_series_pending",
+                )],
+                tail.span,
+            );
+            return HirStatementKind::Expr(error_expr(self, self.current_span));
+        }
         if let Some(coordinate) = iter_stmt.apud.iter().flatten().next() {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
@@ -2797,6 +2948,17 @@ type IteraScopeResult = (
     HirBlock,
 );
 
+/// The lowered element binding [`enter_itera_scope` installs]: its pattern,
+/// chosen (possibly hidden) name, definition, synthetic identifier syntax
+/// referring to that name, and the binder's optional conversion tail.
+struct IteraElement<'a> {
+    pattern: &'a radix_syntax::BindingPattern,
+    name: radix_lexer::Symbol,
+    def: radix_hir::DefId,
+    syntax: &'a radix_syntax::Expr,
+    tail: Option<&'a radix_syntax::ConversioTail>,
+}
+
 /// Lower a single-source loop body under its coordinate, lane, and element bindings.
 ///
 /// The caller supplies the chosen element name/ID and synthetic syntax referring
@@ -2815,11 +2977,15 @@ fn enter_itera_scope(
     lowerer: &mut Lowerer,
     iter_stmt: &radix_syntax::IteraStmt,
     clause: &radix_syntax::IteraClause,
-    first_binding: &radix_syntax::BindingPattern,
-    binding_name: radix_lexer::Symbol,
-    binding: radix_hir::DefId,
-    binding_expr: &radix_syntax::Expr,
+    element: IteraElement<'_>,
 ) -> IteraScopeResult {
+    let IteraElement {
+        pattern: first_binding,
+        name: binding_name,
+        def: binding,
+        syntax: binding_expr,
+        tail,
+    } = element;
     lowerer.push_scope();
     let coordinate_bindings = iter_stmt
         .apud
@@ -2863,8 +3029,17 @@ fn enter_itera_scope(
         | radix_syntax::BindingPattern::Wildcard(_)
         | radix_syntax::BindingPattern::NameHole(_) => Vec::new(),
     };
+    let tail_local = match (tail, first_binding) {
+        (Some(tail), radix_syntax::BindingPattern::Ident(ident)) => {
+            let mutable = iter_stmt.mutability == radix_syntax::AstMutability::Mutable;
+            Some(lowerer.lower_itera_conversio_tail(ident, binding, tail, mutable))
+        }
+        _ => None,
+    };
     let mut body = lowerer.lower_itera_body_with_filters(&iter_stmt.body, &iter_stmt.filters);
-    body.statements.splice(0..0, pattern_locals);
+    let mut head_locals = pattern_locals;
+    head_locals.extend(tail_local);
+    body.statements.splice(0..0, head_locals);
     lowerer.pop_scope();
     (coordinate_bindings, thread_binding, body)
 }

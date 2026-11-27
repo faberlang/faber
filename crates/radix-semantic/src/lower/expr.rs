@@ -2397,8 +2397,26 @@ impl Lowerer<'_> {
     /// `params`, but the conversion node remains.
     fn lower_conversion(&mut self, conversion: &radix_syntax::ConversioExpr) -> HirExpressionKind {
         let source = lower_expr(self, &conversion.expr);
+        self.lower_conversion_parts(
+            source,
+            &conversion.target,
+            conversion.via.as_ref(),
+            conversion.recovery.as_deref(),
+        )
+    }
+
+    /// Lower the target, hint, and recovery clauses of a conversion over an
+    /// already-lowered source expression. Shared by the `↦` postfix expression
+    /// form and the `itera` head-binder conversion tail.
+    pub(super) fn lower_conversion_parts(
+        &mut self,
+        source: HirExpression,
+        target: &radix_syntax::ConversioTarget,
+        via: Option<&radix_syntax::Ident>,
+        recovery: Option<&radix_syntax::Expr>,
+    ) -> HirExpressionKind {
         let mut params = Vec::new();
-        let target = match &conversion.target {
+        let target = match target {
             radix_syntax::ConversioTarget::Explicit(ty) => {
                 HirConversioTarget::Type(lower_conversion_target_type(self, ty, &mut params))
             }
@@ -2406,13 +2424,10 @@ impl Lowerer<'_> {
                 HirConversioTarget::Intervallum(Box::new(lower_expr(self, expr)))
             }
         };
-        if let Some(via) = &conversion.via {
+        if let Some(via) = via {
             self.lower_via_hint(via, &target, &mut params);
         }
-        let recovery = conversion
-            .recovery
-            .as_ref()
-            .map(|fb| Box::new(lower_expr(self, fb)));
+        let recovery = recovery.map(|fb| Box::new(lower_expr(self, fb)));
         HirExpressionKind::Conversio {
             route: None,
             source: Box::new(source),

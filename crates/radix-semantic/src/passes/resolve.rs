@@ -947,7 +947,18 @@ fn resolve_itera_clauses(
         }
     }
     if let Some(bindings) = stmt.bindings.get(index) {
-        for binding in bindings {
+        for (position, binding) in bindings.iter().enumerate() {
+            // A head-binder conversion tail resolves before its binder is
+            // defined, so a `⊥` default sees earlier binders but not the
+            // binder's own name.
+            if let Some(tail) = stmt
+                .conversions
+                .get(index)
+                .and_then(|tails| tails.get(position))
+                .and_then(|tail| tail.as_ref())
+            {
+                resolve_conversio_tail(resolver, interner, tail, errors);
+            }
             define_binding_pattern(
                 resolver,
                 binding,
@@ -959,8 +970,16 @@ fn resolve_itera_clauses(
     if index + 1 < stmt.clauses.len() {
         resolve_itera_clauses(resolver, interner, stmt, index + 1, errors);
     } else {
-        for bindings in stmt.bindings.iter().skip(index + 1) {
-            for binding in bindings {
+        for (group_index, bindings) in stmt.bindings.iter().enumerate().skip(index + 1) {
+            for (position, binding) in bindings.iter().enumerate() {
+                if let Some(tail) = stmt
+                    .conversions
+                    .get(group_index)
+                    .and_then(|tails| tails.get(position))
+                    .and_then(|tail| tail.as_ref())
+                {
+                    resolve_conversio_tail(resolver, interner, tail, errors);
+                }
                 define_binding_pattern(
                     resolver,
                     binding,
@@ -975,6 +994,27 @@ fn resolve_itera_clauses(
         resolve_if_body(resolver, interner, &stmt.body, errors);
     }
     resolver.exit_scope();
+}
+
+/// Resolve a head-binder conversion tail's target and recovery. The tail has
+/// no operand of its own: the hidden loop binder is supplied at lowering.
+fn resolve_conversio_tail(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    tail: &radix_syntax::ConversioTail,
+    errors: &mut Vec<SemanticError>,
+) {
+    match &tail.target {
+        ConversioTarget::Explicit(ty) => {
+            resolve_conversion_target_type(resolver, interner, ty, errors);
+        }
+        ConversioTarget::Intervallum(operand) => {
+            resolve_expr(resolver, interner, operand, errors);
+        }
+    }
+    if let Some(recovery) = &tail.recovery {
+        resolve_expr(resolver, interner, recovery, errors);
+    }
 }
 
 /// Dispatch an else clause while preserving the scope of its actual AST form.

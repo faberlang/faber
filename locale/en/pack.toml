@@ -826,6 +826,10 @@ help = "add let or mut before the binding name"
 message = "`{itera}` `{de}` bindings are always fixed; use {expected}"
 help = "de binds an index or key, not a mutable element; use the let form"
 
+[diagnostics.PARSE001.issues.itera_binder_conversio_requires_name]
+message = "a loop-head conversion tail needs a named binder"
+help = "Write the `↦` tail after a plain name binder, as in `for exclusive 16 let j ↦ f32`; array, object and `?` binders take no tail"
+
 [diagnostics.PARSE001.issues.duplicate_rest_pattern]
 message = "rest pattern already specified"
 help = "keep only one '{keyword}' rest binding"
@@ -2670,6 +2674,10 @@ help = "Use a plain name for each range or lockstep source; destructuring works 
 [diagnostics.SEM008.issues.itera_binder_clause_shape_mismatch]
 message = "iteration binder groups do not match the clause count"
 help = "write one comma-separated binder group for each loop clause"
+
+[diagnostics.SEM008.issues.itera_binder_conversio_series_pending]
+message = "loop-head conversion tails are not lowered on this series loop shape yet"
+help = "Keep the head binder plain and convert at the top of the loop body, as in `let j ↦ f32`"
 
 
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
@@ -6524,6 +6532,10 @@ help = "After `{cum} initializer`, write `{ut} carry` before the binders and bod
 [diagnostics.PARSE001.issues.reducta_carry_binder_arity]
 message = "carried-reduction binders must mirror the source layout"
 help = "Write one binder for each source in its clause, preserving the head's `and` and comma groups."
+
+[diagnostics.PARSE001.issues.reducta_carry_binder_conversio_refused]
+message = "a carried reduction does not accept a binder conversion tail"
+help = "Remove the `↦` tail from the carried-reduction binder, or convert inside the reduction body."
 
 [diagnostics.PARSE001.issues.reducta_carry_coalesce_refused]
 message = "a carried reduction cannot have an unparenthesized trailing coalesce"

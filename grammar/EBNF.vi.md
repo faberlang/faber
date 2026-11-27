@@ -317,7 +317,7 @@ itera_clause ::= ('từ' | 'khoảng') expression ('và' expression)* | implied_
 # [153] implied_range
 implied_range ::= ('trước' | 'tới') additive_expr ('qua' additive_expr)?
 # [154] itera_binding
-itera_binding ::= array_pattern | object_pattern | name_slot (('và' name_slot) | (',' name_slot))*
+itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('và' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # [155] apud_clause
 apud_clause ::= 'tại' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [156] elige_stmt
