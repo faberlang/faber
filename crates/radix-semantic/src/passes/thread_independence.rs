@@ -2246,6 +2246,22 @@ fn lane_invariant_part(loops: &[LoopCtx], coord: &Coordinate) -> Coordinate {
     }
 }
 
+/// Split `coord` into the two parts of a flattened row: the lane-invariant
+/// terms with no constant offset, and the lane-local terms carrying `coord`'s
+/// constant offset. The parts' terms partition `coord`'s terms.
+fn split_lane_parts(loops: &[LoopCtx], coord: &Coordinate) -> (Coordinate, Coordinate) {
+    (
+        Coordinate {
+            offset: 0,
+            ..lane_invariant_part(loops, coord)
+        },
+        Coordinate {
+            offset: coord.offset,
+            ..lane_terms_only(loops, coord)
+        },
+    )
+}
+
 /// Whether `leading`, the leading storage coordinate of a write of a
 /// one-coordinate lane loop, is that lane's own flattened row: `lane * pitch`
 /// plus a lane-invariant offset (zero constant offset) and a lane-varying
@@ -2271,24 +2287,7 @@ fn flattened_row_pitch(
         return None;
     }
     let without_lane = leading.clone().without(lane);
-    let offset = Coordinate {
-        terms: without_lane
-            .terms
-            .iter()
-            .copied()
-            .filter(|(variable, _)| is_lane_invariant_var(loops, *variable))
-            .collect(),
-        offset: 0,
-    };
-    let local = Coordinate {
-        terms: without_lane
-            .terms
-            .iter()
-            .copied()
-            .filter(|(variable, _)| !is_lane_invariant_var(loops, *variable))
-            .collect(),
-        offset: without_lane.offset,
-    };
+    let (offset, local) = split_lane_parts(loops, &without_lane);
     local
         .interval(ranges)
         .is_some_and(|(lo, hi)| lo >= 0 && hi < pitch)

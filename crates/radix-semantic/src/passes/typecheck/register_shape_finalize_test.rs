@@ -1,6 +1,7 @@
 //! VEC-2 pins: finalize canonicalizes the width/shape of register families
 //! (`vector`, `matrix`, `sparsa`) so a solved index hole never survives in a
-//! generic call's result type.
+//! generic call's result type. The file also pins canonicalization of
+//! `Type::Applied` size arguments.
 
 use super::*;
 use crate::{Resolver, TypeTable};

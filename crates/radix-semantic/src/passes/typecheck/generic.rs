@@ -1960,6 +1960,8 @@ impl TypeChecker<'_> {
                         } else if let Some(SemanticGenericParamDefault::Typus(default_ty)) =
                             param.default
                         {
+                            // A `None` return suppresses binding resolution: the bad
+                            // default already reported its diagnostic.
                             let bound = self.bind_type_param_default(
                                 var_ty,
                                 &param.constraint,

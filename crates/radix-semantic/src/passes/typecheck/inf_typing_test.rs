@@ -8,8 +8,9 @@
 use super::test_support::{self, entry_local_tys};
 use crate::types::{Primitive, Type};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
-use radix_hir::{HirExpression, HirExpressionKind};
+use radix_hir::{HirConversioTarget, HirExpression, HirExpressionKind};
 use radix_types::NumericWidth::{self, I64, Inf, U64};
+use radix_types::TypeId;
 use radix_types::numeric_width::numerus_integer_width;
 
 const INF: &str = "sit inf x ← 3\nsit inf y ← 4";
@@ -251,14 +252,23 @@ fn inf_widens_into_nothing_implicitly_a_bounded_slot_takes_a_checked_narrowing()
     test_support::assert_accepts_la("functio f(inf a) → u8 {\nsit u8 z ← a\nredde z\n}\n");
     test_support::assert_accepts_la("functio f(inf a) → numerus {\nredde a\n}\n");
     // Policy-word slots take the destination-keyed store: the implicit node
-    // applies the slot's own wrap or clamp.
-    for slot in ["modulus<u8>", "saturatus<u8>"] {
+    // applies the slot's own wrap or clamp, and its target is the slot type,
+    // as store_policy_test pins.
+    for (slot, slot_ty) in [
+        ("modulus<u8>", Type::ModularWord(NumericWidth::U8)),
+        ("saturatus<u8>", Type::SaturatingWord(NumericWidth::U8)),
+    ] {
         let source = format!("functio f(inf a) → numerus {{\nsit {slot} z ← a\nredde 0\n}}\n");
         let fixture = test_support::analyze_ok_la(&source);
         let hir = fixture.hir.as_ref().expect("hir");
         let mut stores = ImplicitStores::default();
         walk_program(&mut stores, hir);
         assert_eq!(stores.count, 1, "the store into {slot} carries its node");
+        assert_eq!(
+            *fixture.types.get(stores.targets[0]),
+            slot_ty,
+            "the store into {slot} targets the slot's type"
+        );
     }
 }
 
@@ -328,18 +338,19 @@ fn an_inf_store_into_a_bounded_slot_is_an_implicit_checked_narrowing() {
 #[derive(Default)]
 struct ImplicitStores {
     count: usize,
+    targets: Vec<TypeId>,
 }
 
 impl HirVisitor for ImplicitStores {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(
-            &expr.kind,
-            HirExpressionKind::Conversio {
-                implicit: Some(_),
-                ..
-            }
-        ) {
+        if let HirExpressionKind::Conversio {
+            target: HirConversioTarget::Type(target),
+            implicit: Some(_),
+            ..
+        } = &expr.kind
+        {
             self.count += 1;
+            self.targets.push(*target);
         }
         walk_expr(self, expr);
     }
