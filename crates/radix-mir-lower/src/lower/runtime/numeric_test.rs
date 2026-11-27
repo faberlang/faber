@@ -321,6 +321,62 @@ fn modular_signed_div_and_mod_helpers_error_only_on_zero_divisor() {
 }
 
 #[test]
+fn value_form_shift_computes_in_the_widened_result_type() {
+    // The analyzer types `u8.sinistrata(1)` as `u16`; the value form must
+    // compute in that widened carrier so only the store checks the narrow
+    // slot, exactly like the in-place twin and the `HirBinOp` shift.
+    let mut types = TypeTable::new();
+    let u8_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8));
+    let u16_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16));
+    let receiver = int_literal(200, u8_ty, HirId(1));
+    let argument = HirCallArg {
+        name: None,
+        spread: false,
+        marker: None,
+        expr: int_literal(1, u8_ty, HirId(2)),
+        span: Span::default(),
+    };
+    let expr = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::MethodCall(
+            Box::new(receiver.clone()),
+            Symbol(0),
+            Vec::new(),
+            vec![argument.clone()],
+            None,
+        ),
+        ty: Some(u16_ty),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let result = builder
+        .lower_numeric_operator_method(&receiver, "sinistrata", &[argument], &expr)
+        .expect("value-form shift lowers");
+    let MirOperand::Temp(temp) = result else {
+        panic!("the value-form shift yields a result temp");
+    };
+    let temp_ty = builder.temps[usize::try_from(temp.0).expect("temp index")].ty;
+    assert_eq!(temp_ty.semantic_id(), u16_ty, "the call result carries the widened result type");
+    let helper = builder
+        .synthetic_functions
+        .last()
+        .expect("shift helper synthesized");
+    assert!(
+        helper.blocks.iter().any(|block| block
+            .statements
+            .iter()
+            .any(|statement| matches!(&statement.kind,
+                MirStatementKind::Assign { value, .. }
+                    if matches!(&value.kind,
+                        MirValueKind::Binary { op: MirBinOp::Shl, .. })
+                            && value.ty.semantic_id() == u16_ty))),
+        "the shift computes into the widened carrier, not the u8 cell"
+    );
+}
+
+#[test]
 fn saturating_word_shift_helper_bounds_the_64bit_carrier_not_the_cell() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);

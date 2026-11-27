@@ -898,7 +898,8 @@ impl TypeChecker<'_> {
         })
     }
 
-    /// Refine a resolved `absolutum`/`potentia` intrinsic's registry result by integer range.
+    /// Refine a resolved `absolutum`/`potentia`/`sinistrata`/`divisa` intrinsic's registry
+    /// result by integer range.
     ///
     /// Inputs are checked receiver/argument types from this arena; `result` is the
     /// registry's fallback type. Host plain bounded integers use their declared interval;
@@ -907,8 +908,11 @@ impl TypeChecker<'_> {
     ///
     /// A constant exponent in the range helper's supported domain computes a power
     /// interval; all other exponents use the sign-sensitive 64-bit cap. Negative constant
-    /// exponents must be rejected separately. This helper interns result types but does
-    /// not diagnose or insert a store check.
+    /// exponents must be rejected separately. The value-form shift and division twins are
+    /// not normalized to `HirBinOp` (they stay failable method calls), so this helper gives
+    /// them the binary operator's interval estimate: the widened result type makes the
+    /// store insert its checked narrowing node instead of trusting the receiver's width.
+    /// This helper interns result types but neither diagnoses nor inserts a store check.
     pub(super) fn integer_method_range_type(
         &mut self,
         entry: &radix_intrinsics::MethodIntrinsic,
@@ -927,8 +931,10 @@ impl TypeChecker<'_> {
         {
             return self.tensor_abs_range_type(receiver_ty, result);
         }
-        if !matches!(entry.faber_name, "abs" | "potentia")
-            || !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)
+        if !matches!(
+            entry.faber_name,
+            "abs" | "potentia" | "sinistrata" | "divisa"
+        ) || !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)
             || self.current_device_function
         {
             return result;
@@ -940,17 +946,35 @@ impl TypeChecker<'_> {
         else {
             return result;
         };
-        let range = if entry.faber_name == "abs" {
-            range::abs(base)
-        } else {
-            match args.first().and_then(|arg| const_int_value(&arg.expr)) {
+        let range = match entry.faber_name {
+            "abs" => range::abs(base),
+            "potentia" => match args.first().and_then(|arg| const_int_value(&arg.expr)) {
                 Some(exponent) if (0..=range::MAX_CONST_EXPONENT).contains(&exponent) => {
                     range::pow_const(base, exponent)
                 }
                 _ => range::pow_unbounded(base),
-            }
+            },
+            // The failable value twins of `<<` and `/`: exact-carrier computation
+            // with the store checking the slot, like the `HirBinOp` twins.
+            "sinistrata" => range::shl(base, Self::method_arg_range(base, args)),
+            "divisa" => range::floor_div(base, Self::method_arg_range(base, args)),
+            // The gate above admits only the four refined names.
+            _ => return result,
         };
         self.width_type(range::smallest_width(range))
+    }
+
+    /// The interval of a scalar method's first integer argument for result typing.
+    ///
+    /// A foldable constant contributes its exact value; any other argument carries the
+    /// receiver's inner type, so its declared interval is the receiver's own. Runtime
+    /// validity (zero divisors, negative shift counts) is the failable helper's job, and a
+    /// negative constant count acts as zero here exactly as it does in `range::shl`.
+    fn method_arg_range(base: IntRange, args: &[radix_hir::HirCallArg]) -> IntRange {
+        match args.first().and_then(|arg| const_int_value(&arg.expr)) {
+            Some(value) => (value, value),
+            None => base,
+        }
     }
 
     /// Refine an absolute value by the scalar bounded-integer element interval.

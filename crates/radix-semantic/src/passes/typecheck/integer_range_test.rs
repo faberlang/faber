@@ -176,6 +176,38 @@ fn integer_widths_beyond_i8_are_reachable() {
 }
 
 #[test]
+fn failable_value_twins_type_by_range_like_their_operators() {
+    // `divisa`/`sinistrata` stay failable method calls (no `HirBinOp` twin),
+    // so their result keeps the receiver's width unless refined here; the
+    // widened type is what makes a narrow store take its checked node.
+    assert_eq!(width_of(U8S, "a.divisa(b)"), Some(U8));
+    assert_eq!(width_of(U8S, "a.divisa(2)"), Some(U8));
+    assert_eq!(width_of(U8S, "a.sinistrata(1)"), Some(U16));
+    assert_eq!(width_of(U8S, "a.sinistrata(b)"), Some(U64));
+    let decls = "sit i8 a ← 100\nsit i8 b ← 3";
+    assert_eq!(width_of(decls, "a.divisa(b)"), Some(I16));
+    assert_eq!(width_of(decls, "a.divisa(-1)"), Some(I16));
+    assert_eq!(width_of(decls, "a.sinistrata(1)"), Some(I16));
+    assert_eq!(width_of(decls, "a.sinistrata(20)"), Some(I32));
+    let decls = "sit i32 a ← 100000\nsit i32 b ← 3";
+    assert_eq!(width_of(decls, "a.sinistrata(20)"), Some(I64));
+    assert_eq!(width_of(decls, "a.divisa(b)"), Some(I64));
+    // The 64-bit widths and unbounded carriers keep the registry result.
+    let decls = "sit i64 a ← 1\nsit i64 b ← 1";
+    assert_eq!(width_of(decls, "a.divisa(b)"), Some(I64));
+    assert_eq!(width_of(decls, "a.sinistrata(20)"), Some(I64));
+    let decls = "sit inf a ← 1\nsit inf b ← 1";
+    assert_eq!(width_of(decls, "a.divisa(b)"), Some(NumericWidth::Inf));
+    assert_eq!(width_of(decls, "a.sinistrata(2)"), Some(NumericWidth::Inf));
+    // Word rings and float receivers are outside the plain-integer rule.
+    let decls = "sit modulus<u8> a ← 200\nsit modulus<u8> b ← 100";
+    let source = format!("incipit {{\n{decls}\nsit _ r ← a.divisa(b)\n}}\n");
+    let result = test_support::analyze_ok_la(&source);
+    let ty = *entry_local_tys(&result).last().expect("locals");
+    assert!(matches!(result.types.get(ty), Type::ModularWord(U8)));
+}
+
+#[test]
 fn range_endpoints_join_like_a_binary_pair() {
     // An untyped constant joins the typed endpoint by value (ruling 12).
     for source in [
