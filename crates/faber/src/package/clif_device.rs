@@ -1444,9 +1444,10 @@ fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
     i32::try_from(tag).ok()
 }
 
-/// Collect the by-value struct parameters of every dispatch target. A struct whose fields are
-/// not all scalar cells is omitted (no spec), which the bridge reports by name if a call
-/// actually marshals it.
+/// Collect packed dense row layouts and host cell schemas for every struct element type of a
+/// tensor in the program. A struct with `f16`/`bf16`/vector/bits fields still registers its
+/// [`RecordLayout`] so `raw -> tensor<Struct, [...]>` byte reinterpretation works even when host
+/// cell unboxing omits `RecordCellSpec` (the bridge reports by name if a call actually unboxes it).
 fn record_tensor_specs(
     validated: &radix_mir::ValidatedMir<'_>,
     interner: &radix::module::lexer::Interner,
@@ -1474,6 +1475,7 @@ fn record_tensor_specs(
             continue;
         };
         let def = layout.def();
+        layouts.insert(*element, Arc::new(layout));
         let Some(order) = context.struct_field_order.get(&def) else {
             continue;
         };
@@ -1524,7 +1526,6 @@ fn record_tensor_specs(
                 fields: cell_fields,
             },
         );
-        layouts.insert(*element, Arc::new(layout));
     }
     (layouts, cells)
 }

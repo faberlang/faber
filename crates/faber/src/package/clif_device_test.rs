@@ -1791,3 +1791,84 @@ fn view_bridge_symbols_are_installed_once() {
         assert!(!entries[0].1.is_null());
     }
 }
+
+#[test]
+fn record_tensor_specs_keeps_layout_for_narrow_float_and_bits_fields() {
+    use radix::module::lexer::{Interner, Span};
+    use radix_mir::{
+        MirBlock, MirBlockId, MirFunction, MirFunctionId, MirLocalId, MirParam, MirParamMode,
+        MirProgram, MirTerminator, MirTerminatorKind, MirValidationContext, ValidatedMir,
+    };
+    use radix_mir_values::dense::DenseStorage;
+    use radix_types::{DefId, IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let f16_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
+    let i8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let quants_ty = types.bounded_array(i8_ty, four);
+    let def = DefId(90_010);
+    let block_ty = types.intern(Type::Struct(def));
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let tensor_ty = types.intern(Type::Tensor(block_ty, two));
+    let void = types.primitive(Primitive::Vacuum);
+    let mut interner = Interner::new();
+    let scale = interner.intern("scale");
+    let quants = interner.intern("quants");
+    let mut context = MirValidationContext::new(&types);
+    context.struct_fields.insert(
+        def,
+        handroll::FxHashMap::from_iter([
+            (scale, MirType::semantic(f16_ty)),
+            (quants, MirType::semantic(quants_ty)),
+        ]),
+    );
+    context.struct_field_order.insert(def, vec![scale, quants]);
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: MirType::semantic(tensor_ty),
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            }],
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: MirType::semantic(void),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let validated = ValidatedMir::new(program, context).expect("valid f16 block MIR");
+    let (record_layouts, record_cells) = record_tensor_specs(&validated, &interner);
+    let layout = record_layouts
+        .get(&block_ty)
+        .expect("f16 record tensor layout must remain registered for byte reinterpretation");
+    assert_eq!(layout.size(), 6);
+    assert!(
+        !record_cells.contains_key(&def),
+        "host cell schema stays omitted when a field has no CLIF ABI tag"
+    );
+    let storage = DenseStorage::from_record_bytes(
+        Arc::clone(layout),
+        vec![0x00, 0x3e, 2, 0xff, 3, 4, 0x00, 0xb8, 0xfe, 4, 6, 0xfd],
+    )
+    .expect("two packed rows build dense record storage");
+    assert_eq!(storage.len(), 2);
+}
