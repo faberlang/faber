@@ -58,6 +58,7 @@ fn synthetic_device_metadata_attaches_to_source_less_functions() {
             refused_backends: Default::default(),
             width_refusal: None,
             tier: radix_mir::device::KernelTier::Default,
+            prelaunch: None,
         },
     )]
     .into_iter()

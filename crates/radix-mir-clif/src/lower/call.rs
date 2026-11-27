@@ -9,6 +9,7 @@ use super::{
     Slot, StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value,
     abi, cranelift_error, member_tests, param_value_type, rep_of, resolve, trap_text, types,
 };
+use cranelift_codegen::ir::FuncRef;
 
 #[derive(Clone, Copy)]
 struct DeviceTryCall<'a> {
@@ -419,6 +420,147 @@ impl FunctionLower<'_, '_> {
         }
     }
 
+    fn prepare_prelaunch_call(
+        &mut self,
+        prelaunch_id: MirFunctionId,
+        args: &[MirOperand],
+    ) -> Lowered<(FuncRef, Option<Rep>, Vec<Value>)> {
+        let prelaunch = self
+            .state
+            .input
+            .program
+            .functions
+            .iter()
+            .find(|function| function.id == prelaunch_id)
+            .ok_or_else(|| Decline::new("unknown prelaunch check"))?;
+        let prelaunch_error_rep = prelaunch
+            .error_ty
+            .map(|error_ty| rep_of(self.state.input.types, error_ty))
+            .transpose()?;
+        let param_reps = prelaunch
+            .params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| {
+                rep_of(
+                    self.state.input.types,
+                    self.state.param_type(prelaunch_id, index, param.ty),
+                )
+            })
+            .collect::<Lowered<Vec<_>>>()?;
+        let reference = self.function_ref(prelaunch_id)?;
+        let mut values = Vec::with_capacity(args.len() + 1);
+        values.push(
+            self.arena
+                .ok_or_else(|| Decline::new("arena entry parameter"))?,
+        );
+        let by_address = vec![false; param_reps.len()];
+        let _staged = self.call_arguments(
+            &by_address,
+            args,
+            &param_reps,
+            Some(prelaunch_id),
+            &mut values,
+        )?;
+        Ok((reference, prelaunch_error_rep, values))
+    }
+
+    /// Run a kernel's host prelaunch check before non-try device dispatch; any failure traps on
+    /// host without issuing a device launch.
+    fn emit_device_prelaunch_check(
+        &mut self,
+        prelaunch_id: MirFunctionId,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let (reference, prelaunch_error_rep, values) =
+            self.prepare_prelaunch_call(prelaunch_id, args)?;
+        self.trap_pending_shape_error()?;
+        self.publish_tensors();
+        let call = self.builder.ins().call(reference, &values);
+        if let Some(err_rep) = prelaunch_error_rep {
+            let results = self.builder.inst_results(call).to_vec();
+            let status = *results
+                .first()
+                .ok_or_else(|| Decline::new("failable prelaunch status"))?;
+            let payload = *results
+                .last()
+                .ok_or_else(|| Decline::new("failable prelaunch payload"))?;
+            let failed = self.builder.create_block();
+            let succeeded = self.builder.create_block();
+            self.builder.ins().brif(status, failed, &[], succeeded, &[]);
+            self.builder.switch_to_block(failed);
+            if matches!(err_rep, Rep::Text | Rep::Char | Rep::Opt) {
+                let error = self.element_value(payload, err_rep);
+                self.trap_with_text(error)?;
+            } else {
+                self.trap_if(status, "kernel prelaunch rejected call")?;
+                self.builder.ins().jump(succeeded, &[]);
+            }
+            self.builder.switch_to_block(succeeded);
+        }
+        Ok(())
+    }
+
+    /// Run a kernel's host prelaunch check before try-device dispatch, routing any prelaunch
+    /// `require ... throw` error directly to `error_block` with zero device launches.
+    fn emit_try_device_prelaunch_check(
+        &mut self,
+        prelaunch_id: MirFunctionId,
+        args: &[MirOperand],
+        error_place: &MirPlace,
+        error_block: MirBlockId,
+        expected_error_rep: Rep,
+    ) -> Lowered<()> {
+        let (reference, Some(prelaunch_error_rep), values) =
+            self.prepare_prelaunch_call(prelaunch_id, args)?
+        else {
+            return self.emit_device_prelaunch_check(prelaunch_id, args);
+        };
+        let error_target = self.block(error_block)?;
+        let call_block = self.builder.create_block();
+        if let Some(shape_error) = self.pending_shape_error.take() {
+            let error_branch = self.builder.create_block();
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, shape_error, zero);
+            self.builder
+                .ins()
+                .brif(failed, error_branch, &[], call_block, &[]);
+            self.builder.switch_to_block(error_branch);
+            if matches!(expected_error_rep, Rep::Text | Rep::Char | Rep::Opt) {
+                let (variable, slot_rep) = self.place_slot(error_place)?;
+                let error = self.coerce(shape_error, Rep::Text, expected_error_rep)?;
+                let error = self.coerce(error, expected_error_rep, slot_rep)?;
+                self.define_slot(variable, error);
+                self.builder.ins().jump(error_target, &[]);
+            } else {
+                self.trap_with_text(shape_error)?;
+            }
+        } else {
+            self.builder.ins().jump(call_block, &[]);
+        }
+        self.builder.switch_to_block(call_block);
+        self.publish_tensors();
+        let call = self.builder.ins().call(reference, &values);
+        let results = self.builder.inst_results(call).to_vec();
+        let status = *results
+            .first()
+            .ok_or_else(|| Decline::new("failable prelaunch status"))?;
+        let payload = *results
+            .last()
+            .ok_or_else(|| Decline::new("failable prelaunch payload"))?;
+        let failed = self.builder.create_block();
+        let succeeded = self.builder.create_block();
+        self.builder.ins().brif(status, failed, &[], succeeded, &[]);
+        self.builder.switch_to_block(failed);
+        let (variable, slot_rep) = self.place_slot(error_place)?;
+        let error = self.element_value(payload, prelaunch_error_rep);
+        let error = self.coerce(error, prelaunch_error_rep, slot_rep)?;
+        self.define_slot(variable, error);
+        self.builder.ins().jump(error_target, &[]);
+        self.builder.switch_to_block(succeeded);
+        Ok(())
+    }
+
     /// Route one call to a dispatch target through the bridge's device-call symbol.
     ///
     /// Arguments become one tagged cell per declared parameter (integers, floats and
@@ -450,6 +592,14 @@ impl FunctionLower<'_, '_> {
                 "failable_device_call",
                 "failable device call"
             ));
+        }
+        if let Some(prelaunch_id) = self
+            .state
+            .input
+            .device
+            .and_then(|device| device.prelaunch_checks.get(&id).copied())
+        {
+            self.emit_device_prelaunch_check(prelaunch_id, args)?;
         }
         // Lane parameters are launch builtins the dispatcher seeds, never call
         // arguments; the interpreter filters them the same way before dispatch.
@@ -730,6 +880,20 @@ impl FunctionLower<'_, '_> {
             result_rep,
             error_rep,
         } = request;
+        if let Some(prelaunch_id) = self
+            .state
+            .input
+            .device
+            .and_then(|device| device.prelaunch_checks.get(&id).copied())
+        {
+            self.emit_try_device_prelaunch_check(
+                prelaunch_id,
+                args,
+                error_place,
+                error_block,
+                error_rep,
+            )?;
+        }
         let callee = self
             .state
             .input

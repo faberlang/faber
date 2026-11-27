@@ -141,6 +141,22 @@ fn lower_through(strict: bool, via: Option<&Endpoint>) -> Option<Endpoint> {
     via.map(|endpoint| Endpoint::new(endpoint.key.clone(), strict || endpoint.strict))
 }
 
+fn peel_implicit_integer_path(mut expr: &HirExpression) -> Option<DefId> {
+    loop {
+        match &expr.kind {
+            HirExpressionKind::Path(def_id) => return Some(*def_id),
+            HirExpressionKind::Widen { operand, .. } => expr = operand,
+            HirExpressionKind::Conversio {
+                source,
+                target: radix_hir::HirConversioTarget::Type(_),
+                implicit: Some(_),
+                ..
+            } => expr = source,
+            _ => return None,
+        }
+    }
+}
+
 impl TypeChecker<'_> {
     /// The type an expression's value has. A binding read keeps the binding's
     /// declared type: the node's own type can be the slot it is stored into. Other expressions
@@ -364,17 +380,27 @@ impl TypeChecker<'_> {
         Some(BoundKey::Axis(AxisIdentity::Param(name)))
     }
 
+    /// Whether `def_id` denotes a value binding or a size parameter that interval guards refine.
+    fn is_refinable_subject(&self, def_id: DefId) -> bool {
+        self.lookup_binding(def_id).is_some() || self.size_param_bound(def_id).is_some()
+    }
+
     /// Combine a path's active flow fact with its stable identity when available.
     /// Size parameters have a nonnegative floor. Mutable values get only current facts;
     /// immutable values may use their own binding key for a side with no stronger fact.
     fn path_range(&self, def_id: DefId) -> IntRange {
         if let Some(key) = self.size_param_bound(def_id) {
-            let mut range = IntRange::exact(key);
-            range.lo = Some(Endpoint::new(
-                BoundKey::Const(i128::from(self.lane_positive_size_params.contains(&def_id))),
-                false,
-            ));
-            return range;
+            let base = IntRange {
+                lo: Some(Endpoint::new(
+                    BoundKey::Const(i128::from(self.lane_positive_size_params.contains(&def_id))),
+                    false,
+                )),
+                hi: Some(Endpoint::new(key, false)),
+            };
+            return self
+                .range_flow
+                .get(def_id)
+                .map_or(base.clone(), |fact| base.meet(fact));
         }
         let Some(binding) = self.lookup_binding(def_id) else {
             return IntRange::default();
@@ -704,6 +730,52 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
             return None;
         };
+        if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
+            if !self.is_integer_expr(lhs) {
+                return None;
+            }
+            let subject = peel_implicit_integer_path(lhs)?;
+            if !self.is_refinable_subject(subject) {
+                return None;
+            }
+            let HirExpressionKind::Intervallum {
+                start,
+                end,
+                step,
+                kind,
+            } = &rhs.kind
+            else {
+                return None;
+            };
+            if step
+                .as_deref()
+                .and_then(crate::passes::const_int_value)
+                .is_some_and(|step| step <= 0)
+            {
+                return None;
+            }
+            if step.as_deref().is_some_and(|step| {
+                !self
+                    .range_of_expr(step)
+                    .proves_at_least(&BoundKey::Const(1), false)
+            }) {
+                return None;
+            }
+            let lo = lower_from(&self.range_of_expr(start), false);
+            let hi = upper_from(&self.range_of_expr(end), *kind == HirRangeKind::Exclusive);
+            let range = IntRange {
+                lo: lo.lo,
+                hi: hi.hi,
+            }
+            .normalized();
+            let fact = (!range.is_unbounded())
+                .then(|| (FactKey::Binding(subject), FactValue::range(range)));
+            return Some(if *op == HirBinOp::InRange {
+                (fact, None)
+            } else {
+                (None, fact)
+            });
+        }
         if !matches!(
             op,
             HirBinOp::Lt
@@ -719,15 +791,14 @@ impl TypeChecker<'_> {
         {
             return None;
         }
-        // The subject is the binding operand; the comparison is read with it
+        // The subject is the binding or size parameter operand; the comparison is read with it
         // on the left.
-        let (subject, other, op) = match (&lhs.kind, &rhs.kind) {
-            (HirExpressionKind::Path(def), _) if self.lookup_binding(*def).is_some() => {
-                (*def, rhs, *op)
-            }
-            (_, HirExpressionKind::Path(def)) if self.lookup_binding(*def).is_some() => {
-                (*def, lhs, flipped(*op))
-            }
+        let (subject, other, op) = match (
+            peel_implicit_integer_path(lhs),
+            peel_implicit_integer_path(rhs),
+        ) {
+            (Some(def), _) if self.is_refinable_subject(def) => (def, rhs, *op),
+            (_, Some(def)) if self.is_refinable_subject(def) => (def, lhs, flipped(*op)),
             _ => return None,
         };
         let bound = self.range_of_expr(other);

@@ -1243,6 +1243,28 @@ fn analyze_kernel(
         const_values,
         resolver,
         ranges: FxHashMap::default(),
+        size_params_by_name: function
+            .type_params
+            .iter()
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+            .map(|param| (param.name, param.def_id))
+            .collect(),
+        launch_uniform_locals: function
+            .type_params
+            .iter()
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+            .map(|param| param.def_id)
+            .chain(function.params.iter().filter_map(|param| {
+                (is_integer_value_type(Some(param.ty), types)
+                    || matches!(
+                        types.get(types.peel_access_marker(param.ty).1),
+                        Type::Primitive(Primitive::Fractus | Primitive::Bivalens)
+                            | Type::SizedNumeric(..)
+                    ))
+                .then_some(param.def_id)
+            }))
+            .collect(),
+        in_prelaunch_prefix: coordinate_ranges.is_none(),
         parameter_types: FxHashMap::default(),
         parameter_aliases: FxHashMap::default(),
         local_slot_types: FxHashMap::default(),
@@ -1417,6 +1439,7 @@ fn analyze_region(
     interner: &Interner,
     tensor_edge_policies: &TensorEdgePolicyTable,
 ) -> DeviceRegionRequirement {
+    let region_facts = super::device_region::region_facts(resolver, types, outer, interner, region);
     let mut base = BodyFacts {
         types,
         facts,
@@ -1425,6 +1448,9 @@ fn analyze_region(
         const_values,
         resolver,
         ranges: FxHashMap::default(),
+        size_params_by_name: FxHashMap::default(),
+        launch_uniform_locals: FxHashSet::default(),
+        in_prelaunch_prefix: false,
         parameter_types: FxHashMap::default(),
         parameter_aliases: FxHashMap::default(),
         local_slot_types: FxHashMap::default(),
@@ -1444,7 +1470,6 @@ fn analyze_region(
         widths: Vec::new(),
         return_type: None,
     };
-    let region_facts = super::device_region::region_facts(resolver, types, outer, interner, region);
     base.bind_captured_size_values(&region_facts.captured);
     for statement in region.statements {
         base.visit_statement_stateful(statement);
@@ -2087,6 +2112,13 @@ struct BodyFacts<'a> {
     resolver: &'a Resolver,
     /// The current abstract range per binding, updated as the walk proceeds.
     ranges: FxHashMap<DefId, AbstractRange>,
+    /// Kernel `size` parameter definitions keyed by symbol name, so shape axes
+    /// compose with dominating `assert`/`require` bounds on that `size` param.
+    size_params_by_name: FxHashMap<Symbol, DefId>,
+    /// Launch-uniform scalar and `size` definitions usable in host pre-launch checks.
+    launch_uniform_locals: FxHashSet<DefId>,
+    /// True while scanning top-of-kernel statements prior to non-prelaunch effects.
+    in_prelaunch_prefix: bool,
     /// The declared type of each kernel parameter: only these can be named
     /// by a launch-time condition.
     parameter_types: FxHashMap<DefId, TypeId>,
@@ -2160,6 +2192,10 @@ impl BodyFacts<'_> {
 
     /// Walk one statement, keeping `ranges` flow-sensitive.
     fn visit_statement_stateful(&mut self, stmt: &HirStatement) {
+        if self.in_prelaunch_prefix && self.try_handle_prelaunch_stmt(stmt) {
+            return;
+        }
+        self.in_prelaunch_prefix = false;
         match &stmt.kind {
             HirStatementKind::Local(local) => self.visit_local_stateful(local),
             HirStatementKind::Expr(expr) => {
@@ -2773,20 +2809,36 @@ impl BodyFacts<'_> {
                 else_block,
             } => {
                 // Each branch is walked with the condition refined to its own
-                // truth value; the join takes the hull of both outcomes.
+                // truth value; diverging arms drop out of the continuation join.
                 self.evaluate(cond);
                 let before = self.ranges.clone();
                 self.ranges.clone_from(&before);
                 self.refine_condition(cond, true);
                 self.visit_block_stateful(then_block);
                 let then_ranges = self.ranges.clone();
+                let then_diverges = block_always_diverges(then_block);
                 self.ranges.clone_from(&before);
                 self.refine_condition(cond, false);
                 if let Some(else_block) = else_block {
                     self.visit_block_stateful(else_block);
                 }
                 let else_ranges = self.ranges.clone();
-                self.ranges = merge_ranges(&then_ranges, else_ranges);
+                let else_diverges = else_block.as_ref().is_some_and(block_always_diverges);
+                self.ranges = match (then_diverges, else_diverges) {
+                    (true, false) => else_ranges,
+                    (false, true) => then_ranges,
+                    _ => merge_ranges(&then_ranges, else_ranges),
+                };
+                expr.ty.map_or_else(AbstractRange::unknown, |ty| {
+                    AbstractRange::from_type(ty, self.types)
+                })
+            }
+            HirExpressionKind::Adfirma(cond, message) => {
+                self.evaluate(cond);
+                if let Some(message) = message {
+                    self.evaluate(message);
+                }
+                self.refine_condition(cond, true);
                 expr.ty.map_or_else(AbstractRange::unknown, |ty| {
                     AbstractRange::from_type(ty, self.types)
                 })
@@ -3309,9 +3361,7 @@ impl BodyFacts<'_> {
             let range = dims
                 .get(axis)
                 .copied()
-                .map_or_else(AbstractRange::unknown, |dim| {
-                    coordinate_range(dim, self.types)
-                });
+                .map_or_else(AbstractRange::unknown, |dim| self.coordinate_range_for(dim));
             if let Some(extent) = &range.0 {
                 self.check_intermediate_with_bounds(
                     span,
@@ -3399,9 +3449,7 @@ impl BodyFacts<'_> {
             let range = dims
                 .get(axis)
                 .copied()
-                .map_or_else(AbstractRange::unknown, |dim| {
-                    coordinate_range(dim, self.types)
-                });
+                .map_or_else(AbstractRange::unknown, |dim| self.coordinate_range_for(dim));
             if let Some(extent) = &range.0 {
                 self.check_intermediate_with_bounds(
                     body.span,
@@ -3563,14 +3611,147 @@ impl BodyFacts<'_> {
         }))
     }
 
+    /// Whether a statement at the top of a kernel is a pure launch-uniform
+    /// scalar/`size` pre-launch check or alias before device execution begins.
+    /// Returns `true` when the prefix stays open and handled here (refining flow
+    /// facts without recording GPU-lane numeric checks for host-executed guards).
+    fn try_handle_prelaunch_stmt(&mut self, stmt: &HirStatement) -> bool {
+        match &stmt.kind {
+            HirStatementKind::Tacet => true,
+            HirStatementKind::Local(local)
+                if !local.mutable
+                    && local
+                        .init
+                        .as_ref()
+                        .is_some_and(|init| self.is_prelaunch_uniform_expr(init)) =>
+            {
+                self.visit_local_stateful(local);
+                self.launch_uniform_locals.insert(local.def_id);
+                true
+            }
+            HirStatementKind::Expr(expr) => match &expr.kind {
+                HirExpressionKind::Adfirma(cond, message)
+                    if self.is_prelaunch_uniform_expr(cond)
+                        && message
+                            .as_deref()
+                            .is_none_or(|msg| self.is_prelaunch_uniform_expr(msg)) =>
+                {
+                    self.refine_condition(cond, true);
+                    true
+                }
+                HirExpressionKind::Si {
+                    cond,
+                    then_block,
+                    then_catch: None,
+                    else_block: None,
+                } => {
+                    let Some(err_expr) = single_throw_expr(then_block) else {
+                        return false;
+                    };
+                    if self.is_prelaunch_uniform_expr(cond)
+                        && self.is_prelaunch_uniform_expr(err_expr)
+                    {
+                        self.refine_condition(cond, false);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Whether `expr` depends solely on launch-uniform scalar/`size` bindings,
+    /// top-level constants, and literals without reading buffer contents or
+    /// mutating state.
+    fn is_prelaunch_uniform_expr(&self, expr: &HirExpression) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Literal(_) => true,
+            HirExpressionKind::Path(def_id) => {
+                self.launch_uniform_locals.contains(def_id)
+                    || self.const_values.contains_key(def_id)
+                    || self.size_params_by_name.values().any(|id| id == def_id)
+                    || self
+                        .resolver
+                        .get_symbol(*def_id)
+                        .is_some_and(|sym| sym.kind == SymbolKind::Module)
+            }
+            HirExpressionKind::Field(object, member) => {
+                imported_int_const(self.resolver, object, *member).is_some()
+            }
+            HirExpressionKind::Unary(_, inner) => self.is_prelaunch_uniform_expr(inner),
+            HirExpressionKind::Binary(_, lhs, rhs) => {
+                self.is_prelaunch_uniform_expr(lhs) && self.is_prelaunch_uniform_expr(rhs)
+            }
+            HirExpressionKind::Intervallum {
+                start, end, step, ..
+            } => {
+                self.is_prelaunch_uniform_expr(start)
+                    && self.is_prelaunch_uniform_expr(end)
+                    && step
+                        .as_deref()
+                        .is_none_or(|s| self.is_prelaunch_uniform_expr(s))
+            }
+            HirExpressionKind::Conversio {
+                source,
+                recovery: None,
+                params,
+                ..
+            } if params.is_empty() => self.is_prelaunch_uniform_expr(source),
+            HirExpressionKind::Widen { operand, .. } => self.is_prelaunch_uniform_expr(operand),
+            HirExpressionKind::Scriptum(_, args) => {
+                args.iter().all(|arg| self.is_prelaunch_uniform_expr(arg))
+            }
+            HirExpressionKind::Format { value, .. } => self.is_prelaunch_uniform_expr(value),
+            _ => false,
+        }
+    }
+
+    /// Coordinate range `[0, extent - 1]` incorporating refined `size` parameter
+    /// upper bounds when the dimension names a `size` parameter or runtime extent.
+    fn coordinate_range_for(&self, dimension: IndexId) -> AbstractRange {
+        let base = coordinate_range(dimension, self.types);
+        let Ok(None) = evaluate_index_dimension(dimension, self.types) else {
+            return base;
+        };
+        let refined_max = match self.types.get_index(dimension) {
+            IndexExpr::Param(name) => self
+                .size_params_by_name
+                .get(name)
+                .and_then(|def_id| self.ranges.get(def_id))
+                .and_then(|range| range.0.as_ref())
+                .map(|range| range.maximum.clone()),
+            IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarBinding(def_id)) => self
+                .ranges
+                .get(def_id)
+                .and_then(|range| range.0.as_ref())
+                .map(|range| range.maximum.clone()),
+            _ => None,
+        };
+        let Some(bound_max) = refined_max else {
+            return base;
+        };
+        let extent_max = if expr_contains_shape(&bound_max, dimension) {
+            bound_max
+        } else {
+            minimum(KernelRangeExpr::Shape(dimension), bound_max)
+        };
+        AbstractRange(Some(KernelValueRange {
+            minimum: KernelRangeExpr::Constant(0),
+            maximum: subtract(extent_max, KernelRangeExpr::Constant(1)),
+        }))
+    }
+
     /// An extent-derived value is positive inside a lane domain only when the
     /// value's upper bound names an axis in that active domain. A generic
-    /// extent is represented as `[0, Shape]`; runtime size witnesses may be
-    /// represented as `[Shape, Shape]`.
+    /// extent is represented as `[0, Shape]`, `Minimum(Shape, Bound)`, or
+    /// `[Shape, Shape]` for runtime size witnesses.
     fn positive_lane_extent(&self, range: &AbstractRange) -> Option<IndexId> {
         let range = range.0.as_ref()?;
         let dimension = match (&range.minimum, &range.maximum) {
-            (KernelRangeExpr::Constant(0), KernelRangeExpr::Shape(dimension)) => *dimension,
+            (KernelRangeExpr::Constant(0), max) => extract_shape(max)?,
             (KernelRangeExpr::Shape(minimum), KernelRangeExpr::Shape(maximum))
                 if minimum == maximum =>
             {
@@ -3585,7 +3766,7 @@ impl BodyFacts<'_> {
 
     /// Refine a path variable's range from a comparison against a bounded
     /// interval, on either side of the operator (normalized so the variable
-    /// is on the left). A non-path operand or unknown bound refines nothing.
+    /// is on the left), plus multiplicative equality narrowing (`a * b == c`).
     fn refine_comparison(
         &mut self,
         op: HirBinOp,
@@ -3593,6 +3774,14 @@ impl BodyFacts<'_> {
         rhs: &HirExpression,
         truth: bool,
     ) {
+        if matches!(
+            (op, truth),
+            (HirBinOp::Eq | HirBinOp::StrictEq, true)
+                | (HirBinOp::NotEq | HirBinOp::StrictNotEq, false)
+        ) {
+            self.refine_product_equality(lhs, rhs);
+            self.refine_product_equality(rhs, lhs);
+        }
         let (def_id, current, bound, normalized_op) =
             if let HirExpressionKind::Path(def_id) = lhs.kind {
                 let current = self.ranges.get(&def_id).cloned().unwrap_or_else(|| {
@@ -3626,6 +3815,59 @@ impl BodyFacts<'_> {
             return;
         };
         self.ranges.insert(def_id, AbstractRange(Some(next)));
+    }
+
+    /// Propagate bounds from an equality `lhs * rhs == product` to a path
+    /// factor when the product's range and the sibling factor's positive floor
+    /// bound that factor.
+    fn refine_product_equality(&mut self, mul_side: &HirExpression, product_side: &HirExpression) {
+        let HirExpressionKind::Binary(HirBinOp::Mul, f1, f2) = &mul_side.kind else {
+            return;
+        };
+        let Some(prod_range) = self.peek_range(product_side).0 else {
+            return;
+        };
+        let prod_lo = symbolic_bounds(&prod_range.minimum).minimum;
+        let prod_hi = symbolic_bounds(&prod_range.maximum).maximum;
+        for (target, other) in [(f1.as_ref(), f2.as_ref()), (f2.as_ref(), f1.as_ref())] {
+            let HirExpressionKind::Path(def_id) = target.kind else {
+                continue;
+            };
+            let Some(other_range) = self.peek_range(other).0 else {
+                continue;
+            };
+            let Some(current) = self
+                .ranges
+                .get(&def_id)
+                .cloned()
+                .or_else(|| target.ty.map(|ty| AbstractRange::from_type(ty, self.types)))
+                .and_then(|r| r.0)
+            else {
+                continue;
+            };
+            let other_lo = symbolic_bounds(&other_range.minimum).minimum;
+            let other_hi = symbolic_bounds(&other_range.maximum).maximum;
+            let mut updated = current;
+            if let (Some(max_prod), Some(min_other)) = (prod_hi, other_lo)
+                && prod_lo.is_some_and(|lo| lo >= 0)
+                && min_other >= 1
+                && let Some(q_max) = checked_floor_quotient(max_prod, min_other)
+            {
+                updated.maximum = minimum(updated.maximum, KernelRangeExpr::Constant(q_max));
+            }
+            if let (Some(min_prod), Some(max_other)) = (prod_lo, other_hi)
+                && min_prod >= 1
+                && other_lo.is_some_and(|lo| lo >= 1)
+                && max_other >= 1
+                && let Some(num) = min_prod
+                    .checked_add(max_other)
+                    .and_then(|n| n.checked_sub(1))
+                && let Some(q_min) = checked_floor_quotient(num, max_other)
+            {
+                updated.minimum = maximum(updated.minimum, KernelRangeExpr::Constant(q_min));
+            }
+            self.ranges.insert(def_id, AbstractRange(Some(updated)));
+        }
     }
 
     /// A path's range by precedence: a known flow fact; for checked mutable
@@ -5483,6 +5725,11 @@ fn refine_interval(
             ),
             maximum: current.maximum,
         },
+        (HirBinOp::Eq | HirBinOp::StrictEq, true)
+        | (HirBinOp::NotEq | HirBinOp::StrictNotEq, false) => KernelValueRange {
+            minimum: maximum(current.minimum, bound.minimum.clone()),
+            maximum: minimum(current.maximum, bound.maximum.clone()),
+        },
         _ => return None,
     };
     if constant(&range.minimum)
@@ -5492,6 +5739,72 @@ fn refine_interval(
         None
     } else {
         Some(range)
+    }
+}
+
+/// Whether a block unconditionally diverges (`redde`, `iace`, `mori`, or branching
+/// where every arm diverges), so a false guard `si cond { throw ... }` propagates.
+fn block_always_diverges(block: &HirBlock) -> bool {
+    if block.expr.as_deref().is_some_and(expr_always_diverges) {
+        return true;
+    }
+    block.statements.iter().any(|stmt| match &stmt.kind {
+        HirStatementKind::Redde(_) | HirStatementKind::ReddeFilum(_) => true,
+        HirStatementKind::Expr(expr) => expr_always_diverges(expr),
+        _ => false,
+    })
+}
+
+fn expr_always_diverges(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
+        HirExpressionKind::Block(block) => block_always_diverges(block),
+        HirExpressionKind::Si {
+            then_block,
+            else_block: Some(else_block),
+            ..
+        } => block_always_diverges(then_block) && block_always_diverges(else_block),
+        _ => false,
+    }
+}
+
+fn single_throw_expr(block: &HirBlock) -> Option<&HirExpression> {
+    if block.statements.is_empty()
+        && let Some(expr) = block.expr.as_deref()
+        && let HirExpressionKind::Throw(inner) = &expr.kind
+    {
+        return Some(inner);
+    }
+    if block.expr.is_none()
+        && let [stmt] = block.statements.as_slice()
+        && let HirStatementKind::Expr(expr) = &stmt.kind
+        && let HirExpressionKind::Throw(inner) = &expr.kind
+    {
+        return Some(inner);
+    }
+    None
+}
+
+fn expr_contains_shape(expr: &KernelRangeExpr, target: IndexId) -> bool {
+    match expr {
+        KernelRangeExpr::Shape(id) => *id == target,
+        KernelRangeExpr::Constant(_) | KernelRangeExpr::Parameter(_) => false,
+        KernelRangeExpr::Add(l, r)
+        | KernelRangeExpr::Subtract(l, r)
+        | KernelRangeExpr::Multiply(l, r)
+        | KernelRangeExpr::FloorDivide(l, r)
+        | KernelRangeExpr::Minimum(l, r)
+        | KernelRangeExpr::Maximum(l, r) => {
+            expr_contains_shape(l, target) || expr_contains_shape(r, target)
+        }
+    }
+}
+
+fn extract_shape(expr: &KernelRangeExpr) -> Option<IndexId> {
+    match expr {
+        KernelRangeExpr::Shape(dim) => Some(*dim),
+        KernelRangeExpr::Minimum(lhs, rhs) => extract_shape(lhs).or_else(|| extract_shape(rhs)),
+        _ => None,
     }
 }
 

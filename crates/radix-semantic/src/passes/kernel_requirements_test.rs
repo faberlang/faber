@@ -2797,3 +2797,85 @@ main {}
         mutated.diagnostics
     );
 }
+
+#[test]
+fn top_of_kernel_assert_and_require_seed_coordinate_and_loop_bounds() {
+    let proven = analyze_en(
+        r#"
+@ kernel
+@ public
+fn attn_strides<size H, size QD>(
+    tensor<f32, [H]> scale,
+    tensor<f32, [QD]> q,
+    trapping<i32, 1 … 960> dh,
+    mut tensor<f32, [H]> out
+) → void ⇥ string {
+    assert H ∈ 1 … 4096
+    require H * dh ≡ QD throw "qd mismatch"
+    for from scale at [h] thread lane let s {
+        mut f32 acc ← 0.0
+        for exclusive H let peer {
+            let i32 prod_h ← h * dh
+            let i32 prod_p ← peer * dh
+            acc ← acc + s + ((prod_h + prod_p) ↦ f32) + (q[[0]] * 0.0)
+        }
+        out[[h]] ← acc
+    }
+}
+main {}
+"#,
+    );
+    let proven_kernel = proven
+        .kernel_requirements
+        .kernels
+        .iter()
+        .find(|kernel| kernel.name == "attn_strides")
+        .expect("attn_strides requirement row");
+    assert!(
+        proven_kernel.carried_intermediates.is_empty(),
+        "top-of-kernel assert/require + ranged scalar must prove `h * dh` and `peer * dh` in i32 without carried intermediates: {:?}",
+        proven_kernel.carried_intermediates
+    );
+    for target in Target::DEVICE_TARGETS {
+        let row = target_row(&proven, "attn_strides", target);
+        assert!(
+            row.extent_conditions.is_empty(),
+            "{target:?} row should have zero extent_conditions when `H ∈ 1 … 4096`: {:?}",
+            row.extent_conditions
+        );
+        assert!(
+            !row.failures.iter().any(|failure| matches!(
+                failure,
+                KernelRequirementFailure::IntermediateOutOfRange { .. }
+                    | KernelRequirementFailure::UnsupportedIntegerRange { .. }
+            )),
+            "{target:?} row should see bounded `h * dh` inside i32 without wide carrier or overflow: {:?}",
+            row.failures
+        );
+    }
+
+    let unbounded = analyze_en(
+        r#"
+@ kernel
+@ public
+fn attn_strides_unbounded<size H>(
+    tensor<f32, [H]> scale,
+    trapping<i32, 1 … 960> dh,
+    mut tensor<f32, [H]> out
+) → void {
+    for from scale at [h] thread lane let s {
+        let i32 prod ← h * dh
+        out[[h]] ← s + (prod ↦ f32)
+    }
+}
+main {}
+"#,
+    );
+    for target in Target::DEVICE_TARGETS {
+        let row = target_row(&unbounded, "attn_strides_unbounded", target);
+        assert!(
+            !row.extent_conditions.is_empty(),
+            "without top-of-kernel `assert H ∈ 1 … 4096`, {target:?} must retain extent_conditions on `h * dh`"
+        );
+    }
+}

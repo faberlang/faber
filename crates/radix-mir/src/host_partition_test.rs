@@ -120,6 +120,7 @@ fn fixture_metadata(program: &MirProgram) -> MirDeviceFunctionMetadataMap {
                     refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: crate::device::KernelTier::Default,
+                    prelaunch: None,
                 },
             )
         })
@@ -901,6 +902,7 @@ fn synthetic_row(function_id: u32) -> (MirFunctionId, MirDeviceFunctionMetadata)
             refused_backends: MirRefusedBackends::default(),
             width_refusal: None,
             tier: crate::device::KernelTier::Default,
+            prelaunch: None,
         },
     )
 }

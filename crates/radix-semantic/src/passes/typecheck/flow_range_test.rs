@@ -562,3 +562,50 @@ fn a_rebound_binding_loses_its_fact_and_a_loop_that_calls_drops_entry_facts() {
         "the loop body calls: the pre-loop fact on mutable `m` does not enter it"
     );
 }
+
+#[test]
+fn assert_membership_seeds_dominating_range_and_retracts_at_block_end() {
+    let source = "functio f(numerus x, bivalens flag) → numerus {\n    varia numerus n ← 0\n    si flag {\n        adfirma x ∈ 1 … 4096\n        n ← x\n    }\n    n ← x\n    redde n\n}";
+    let seen = reads(source, "x");
+    let expected_range = at_least(1).meet(&IntRange::from_hi(c(4096), false));
+    assert_eq!(
+        seen,
+        vec![None, Some(expected_range), None],
+        "assert must dominate later reads in its block and not survive unconstrained else: {seen:?}"
+    );
+}
+
+#[test]
+fn require_and_assert_narrow_size_params_and_equal_list_lengths() {
+    let proven_size_src = "@ nucleum\nfunctio f<magnitudo H>(tensor<f32, [4096]> tabula, tensor<f32, [H]> scale, varia tensor<f32, [H]> out) → vacuum {\n    adfirma H ∈ 1 … 4096\n    itera ex scale apud [h] filum lane sit s {\n        out[[h]] ← s + tabula[[h]]\n    }\n}";
+    let size_ok = test_support::analyze_source_la(proven_size_src);
+    assert!(
+        size_ok
+            .diagnostics
+            .iter()
+            .all(|diag| diag.issue() != Some("unproven_kernel_index")),
+        "`adfirma H ∈ 1 … 4096` must narrow `H` so kernel coordinate `h ∈ [0, H-1]` proves `tabula[[h]]` in `[4096]`: {:?}",
+        size_ok.diagnostics
+    );
+
+    let unbounded_size_src = "@ nucleum\nfunctio f<magnitudo H>(tensor<f32, [4096]> tabula, tensor<f32, [H]> scale, varia tensor<f32, [H]> out) → vacuum {\n    itera ex scale apud [h] filum lane sit s {\n        out[[h]] ← s + tabula[[h]]\n    }\n}";
+    let size_err = test_support::analyze_source_la(unbounded_size_src);
+    assert!(
+        size_err
+            .diagnostics
+            .iter()
+            .any(|diag| diag.issue() == Some("unproven_kernel_index")),
+        "without `adfirma H ∈ 1 … 4096`, `tabula[[h]]` must warn as unproven: {:?}",
+        size_err.diagnostics
+    );
+
+    let eq_src = format!(
+        "{LIST}functio f(lista<numerus> a, lista<numerus> b, numerus i) → numerus ⇥ textus {{\n    requirit a.longitudo() ≡ b.longitudo() iace \"len\"\n    si i ≥ 0 et i ≺ a.longitudo() {{\n        redde b[i]\n    }}\n    redde 0\n}}"
+    );
+    let result = test_support::analyze_source_la(&eq_src);
+    assert!(
+        result.is_ok(),
+        "top-of-function require on lengths must unify `b.longitudo()` with `a.longitudo()`: {:?}",
+        result.diagnostics
+    );
+}

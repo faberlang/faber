@@ -127,6 +127,7 @@ impl MirLowerer<'_> {
                     target: CallableLoweringTarget::Function(&variant_body),
                     def_id,
                     kernel_slice_aliases_admitted: variant_body.is_kernel,
+                    skip_prelaunch_expr_ids: handroll::FxHashSet::default(),
                 },
             );
             if !parts.errors.is_empty() {
@@ -152,6 +153,7 @@ impl MirLowerer<'_> {
                     refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier,
+                    prelaunch: None,
                 },
             );
             self.push_function_with_synthetics(

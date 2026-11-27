@@ -112,14 +112,21 @@ impl TypeChecker<'_> {
         let Some(endpoint) = &range.hi else {
             return false;
         };
-        let BoundKey::Binding(intermediate) = &endpoint.key else {
-            return false;
+        let intermediate = match &endpoint.key {
+            BoundKey::Binding(intermediate) => *intermediate,
+            BoundKey::Axis(super::flow_range::AxisIdentity::Param(name)) => {
+                let Some(def_id) = self.current_size_param_by_name.get(name).copied() else {
+                    return false;
+                };
+                def_id
+            }
+            _ => return false,
         };
-        if !visited.insert(*intermediate) {
+        if !visited.insert(intermediate) {
             return false;
         }
-        self.range_flow.get(*intermediate).is_some_and(|next| {
-            self.range_proves_at_most(next, bound, strict || endpoint.strict, visited)
+        self.range_flow.get(intermediate).is_some_and(|next| {
+            self.range_proves_at_most(next, bound, strict && !endpoint.strict, visited)
         })
     }
 

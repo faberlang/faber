@@ -2431,6 +2431,9 @@ fn merge_shifted_device_function_metadata(
         let key = shift(*key)?;
         let mut row = *row;
         row.identity.parent = shift(row.identity.parent)?;
+        if let Some(prelaunch) = row.prelaunch.as_mut() {
+            *prelaunch = shift(*prelaunch)?;
+        }
         merged.insert(key, row);
     }
     Ok(())
@@ -2604,6 +2607,7 @@ fn template_metadata_function_ids<'a>(
     let mut ids = templates.map(|template| template.id).collect::<Vec<_>>();
     ids.extend(metadata.keys().copied());
     ids.extend(metadata.values().map(|row| row.identity.parent));
+    ids.extend(metadata.values().filter_map(|row| row.prelaunch));
     ids
 }
 

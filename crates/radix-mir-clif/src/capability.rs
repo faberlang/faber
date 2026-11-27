@@ -67,6 +67,8 @@ pub struct DeviceRoute {
     /// kernels and admitted whole-call entries. Calls to them lower to
     /// [`crate::abi::device::DEVICE_CALL`]; their bodies are skipped.
     pub dispatch_targets: FxHashSet<MirFunctionId>,
+    /// Optional host prelaunch check function paired with each dispatch target.
+    pub prelaunch_checks: FxHashMap<MirFunctionId, MirFunctionId>,
     /// Why a declared kernel is absent from `dispatch_targets`, by program function ID, as
     /// the device session recorded it. A host call to such a kernel is refused with this
     /// reason rather than an anonymous shader-function gap.
@@ -409,6 +411,15 @@ pub fn reachable_from(
     program: &MirProgram,
     entry: Option<MirFunctionId>,
 ) -> FxHashSet<MirFunctionId> {
+    reachable_from_with_device(program, entry, None)
+}
+
+#[must_use]
+pub fn reachable_from_with_device(
+    program: &MirProgram,
+    entry: Option<MirFunctionId>,
+    device: Option<&DeviceRoute>,
+) -> FxHashSet<MirFunctionId> {
     let sources: FxHashMap<DefId, MirFunctionId> = program
         .functions
         .iter()
@@ -419,6 +430,9 @@ pub fn reachable_from(
     while let Some(id) = work.pop() {
         if !seen.insert(id) {
             continue;
+        }
+        if let Some(prelaunch) = device.and_then(|route| route.prelaunch_checks.get(&id).copied()) {
+            work.push(prelaunch);
         }
         let Some(function) = program.functions.iter().find(|function| function.id == id) else {
             continue;
@@ -2453,7 +2467,7 @@ fn classify_clif_reachable_for_output(
         device,
         object_runtime,
     );
-    classifier.reachable = Some(reachable_from(program, entry));
+    classifier.reachable = Some(reachable_from_with_device(program, entry, device));
     classifier.classify_program(program)
 }
 

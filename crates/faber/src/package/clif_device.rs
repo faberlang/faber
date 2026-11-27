@@ -707,8 +707,15 @@ fn run_bound_clif_jit_on_device(
         .declined()
         .into_iter()
         .collect::<handroll::FxHashMap<_, _>>();
+    let prelaunch_checks = dispatcher
+        .dispatcher
+        .borrow()
+        .prelaunch_checks_map()
+        .into_iter()
+        .collect::<handroll::FxHashMap<_, _>>();
     let device_route = radix_mir_clif::capability::DeviceRoute {
         dispatch_targets: targets.clone(),
+        prelaunch_checks,
         declined,
     };
     let host_compile_started = Instant::now();
@@ -1278,8 +1285,15 @@ fn emit_test_case(
         .declined()
         .into_iter()
         .collect::<handroll::FxHashMap<_, _>>();
+    let prelaunch_checks = dispatcher
+        .dispatcher
+        .borrow()
+        .prelaunch_checks_map()
+        .into_iter()
+        .collect::<handroll::FxHashMap<_, _>>();
     let device_route = radix_mir_clif::capability::DeviceRoute {
         dispatch_targets: targets.clone(),
+        prelaunch_checks,
         declined,
     };
     let (record_layouts, record_cells) = record_tensor_specs(validated, interner);

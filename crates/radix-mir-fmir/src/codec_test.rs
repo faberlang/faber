@@ -290,6 +290,7 @@ fn a_kernel_call_body_origin_round_trips_through_the_binary_image() {
             refused_backends: MirRefusedBackends::default(),
             width_refusal: None,
             tier: KernelTier::Default,
+            prelaunch: None,
         },
     }];
 

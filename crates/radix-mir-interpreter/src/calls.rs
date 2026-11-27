@@ -15,6 +15,39 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// Text-compatible channels receive text; dynamic fault channels can receive structured
     /// leaf/database facts. No channel leaves the original error fatal; an incompatible channel
     /// is an internal error. Success pops the frame and forbids the caller's destination write.
+    pub(crate) fn run_kernel_prelaunch(
+        &mut self,
+        function: MirFunctionId,
+        arg_values: &[Value],
+        span: Span,
+    ) -> Result<Option<CallOutcome>, RunnerError> {
+        let Some(prelaunch_id) = self
+            .kernel_dispatcher
+            .as_ref()
+            .and_then(|dispatcher| dispatcher.borrow().prelaunch_check(function))
+        else {
+            return Ok(None);
+        };
+        let params: Vec<MirLocalId> = self
+            .function_by_id(prelaunch_id, span)?
+            .params
+            .iter()
+            .filter(|param| param.mode != MirParamMode::Lane)
+            .map(|param| param.local)
+            .collect();
+        if params.len() != arg_values.len() {
+            return Err(RunnerError::internal(
+                span,
+                "kernel prelaunch argument count mismatch",
+            ));
+        }
+        let locals = params.into_iter().zip(arg_values.iter().cloned()).collect();
+        match self.call_with_locals(prelaunch_id, locals)? {
+            CallOutcome::Ok(_) => Ok(None),
+            outcome @ CallOutcome::Err(_) => Ok(Some(outcome)),
+        }
+    }
+
     pub(crate) fn propagate_runtime_failure(
         &mut self,
         error: RunnerError,
@@ -252,6 +285,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 .collect::<Vec<_>>()
         });
         if dispatched {
+            if let Some(outcome) = self.run_kernel_prelaunch(func_id, &arg_values, span)? {
+                return Ok(outcome);
+            }
             let mut arg_values = arg_values;
             let owner = self.launch_owner();
             let value = self.dispatch_kernel_call(func_id, &mut arg_values, span)?;

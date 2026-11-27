@@ -502,6 +502,7 @@ impl FunctionBuilder<'_> {
                 refused_backends: radix_mir::device::MirRefusedBackends::default(),
                 width_refusal: None,
                 tier: radix_mir::device::KernelTier::Default,
+                prelaunch: None,
             },
         );
         Some(id)
@@ -637,6 +638,7 @@ impl FunctionBuilder<'_> {
                 refused_backends: radix_mir::device::MirRefusedBackends::default(),
                 width_refusal: None,
                 tier: radix_mir::device::KernelTier::Default,
+                prelaunch: None,
             },
         );
         let declaration = MirFilumReduceOp {

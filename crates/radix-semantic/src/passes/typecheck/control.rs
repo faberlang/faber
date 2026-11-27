@@ -74,6 +74,13 @@ struct FlowState {
     ranges: RangeSnapshot,
 }
 
+/// Per-block assertion undo records for intervals and equal-length assumptions.
+#[derive(Default)]
+pub(super) struct AssertRangeFrame {
+    undos: Vec<(DefId, super::flow_range::RangeUndo)>,
+    equal_lengths: Vec<((DefId, u32), (DefId, u32))>,
+}
+
 /// One leaf condition's `(then_fact, else_fact)` pair.
 ///
 /// Null probes, nominal member tests, and integer guards produce optional
@@ -1545,6 +1552,11 @@ impl TypeChecker<'_> {
         // A store re-points the cell: its interval and every fact bounded by
         // its old live length are dead whether or not a type fact existed.
         self.range_flow.drop_subject(def_id);
+        for frame in &mut self.assert_range_undos {
+            frame
+                .equal_lengths
+                .retain(|pair| pair.0.0 != def_id && pair.1.0 != def_id);
+        }
         let Some(current) = self.lookup_binding(def_id) else {
             return;
         };
@@ -1651,8 +1663,16 @@ impl TypeChecker<'_> {
             .filter(|source| self.is_list_source(*source))
             .collect();
         let shadow = &self.binding_shadow;
+        let size_params = &self.current_size_param_defs;
+        let resolver = &self.resolver;
         self.range_flow.kill_mutable_sources(
-            |def_id| shadow.get(&def_id).is_none_or(|info| info.mutable),
+            |def_id| {
+                !size_params.contains(&def_id)
+                    && !resolver
+                        .get_symbol(def_id)
+                        .is_some_and(|sym| sym.kind == crate::SymbolKind::IndexParam)
+                    && shadow.get(&def_id).is_none_or(|info| info.mutable)
+            },
             |def_id| lists.contains(&def_id),
         );
     }
@@ -1757,14 +1777,16 @@ impl TypeChecker<'_> {
     /// Open an empty assertion-undo frame for the block about to be checked.
     ///
     /// The block checker pairs this with `pop_assert_refinement_frame` before
-    /// popping the same lexical scope. Only binding-type overrides are saved;
-    /// intervals and field facts have separate lifetimes. Opening a frame does
-    /// not itself change any visible type or diagnose anything.
+    /// popping the same lexical scope. Binding-type overrides, intervals, and
+    /// equal-length assertions are saved for reverse unwinding; field facts are
+    /// not installed by assertions. Opening a frame does not itself change any
+    /// visible type or diagnose anything.
     pub fn push_assert_refinement_frame(&mut self) {
         self.assert_refinements.push(Vec::new());
+        self.assert_range_undos.push(AssertRangeFrame::default());
     }
 
-    /// Close the innermost assertion frame and restore its saved binding types.
+    /// Close the innermost assertion frame and restore its saved bindings and intervals.
     ///
     /// Restoration is in reverse registration order so repeated assertions on
     /// one binding unwind correctly. Entries removed by assignment invalidation
@@ -1780,20 +1802,27 @@ impl TypeChecker<'_> {
                 self.restore_binding(def_id, original);
             }
         }
+        if let Some(range_frame) = self.assert_range_undos.pop() {
+            for pair in range_frame.equal_lengths.into_iter().rev() {
+                self.range_flow.retract_equal_length(pair);
+            }
+            for (def_id, undo) in range_frame.undos.into_iter().rev() {
+                self.range_flow.retract(def_id, undo);
+            }
+        }
     }
 
     /// Apply an already-checked assertion's taken facts to the rest of its block.
     ///
-    /// A failed `adfirma` does not continue normally, so its taken-edge type
-    /// facts can guide subsequent statements. The statement checker invokes
-    /// this after checking the expression and before nested-store invalidation.
-    /// This helper does not check the condition again or test whether checking
-    /// produced diagnostics.
+    /// A failed `adfirma` does not continue normally, so its taken-edge type,
+    /// interval, and equal-length facts guide subsequent statements. The
+    /// statement checker invokes this after checking the expression and before
+    /// nested-store invalidation. This helper does not check the condition again
+    /// or test whether checking produced diagnostics.
     ///
     /// Non-assertion expressions and calls without an open assertion frame
-    /// produce no override. Only binding-keyed type halves are installed and
-    /// saved for reverse restoration; field and interval halves are ignored.
-    /// Assertions with no taken-edge facts therefore leave visible types alone.
+    /// produce no override. Field facts remain ignored; type, interval, and
+    /// equal-length halves are saved for reverse restoration on block exit.
     pub fn apply_assert_refinement(&mut self, expr: &HirExpression) {
         let HirExpressionKind::Adfirma(cond, _) = &expr.kind else {
             return;
@@ -1803,8 +1832,24 @@ impl TypeChecker<'_> {
             return;
         }
         for (key, value) in facts {
-            // Field facts are not carried through `adfirma`, and neither are
-            // interval facts: the assert frames restore binding types only.
+            match &key {
+                FactKey::EqualLengths { left, right } => {
+                    if let Some(pair) = self.range_flow.assume_equal_length(*left, *right)
+                        && let Some(frame) = self.assert_range_undos.last_mut()
+                    {
+                        frame.equal_lengths.push(pair);
+                    }
+                }
+                FactKey::Binding(def_id) => {
+                    if let Some(range) = &value.range {
+                        let undo = self.range_flow.assume(*def_id, range);
+                        if let Some(frame) = self.assert_range_undos.last_mut() {
+                            frame.undos.push((*def_id, undo));
+                        }
+                    }
+                }
+                FactKey::Field { .. } => {}
+            }
             let (FactKey::Binding(def_id), Some(ty)) = (key, value.ty) else {
                 continue;
             };

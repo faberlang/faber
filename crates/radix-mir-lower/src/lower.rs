@@ -726,7 +726,7 @@ pub fn lower_analyzed_unit(
         let mut program = MirProgram { functions };
         // Shape substitution interns the concrete shapes/types each instance carries into the
         // lowering-owned arena before layouts and validation read them back.
-        finalize_lowered_shapes(unit, &mut types, &mut program, &monomorphizations)?;
+        finalize_lowered_shapes(unit, &mut types, &mut program, &monomorphizations, &device_function_metadata)?;
         // Host form preserves ordinary copies/calls; only device form checks and composes
         // fragments.
         if kernel_lowering == KernelLowering::Device {
@@ -872,9 +872,15 @@ fn finalize_lowered_shapes(
     types: &mut TypeTable,
     program: &mut MirProgram,
     monomorphizations: &[MirMonomorphization],
+    device_function_metadata: &MirDeviceFunctionMetadataMap,
 ) -> Result<(), Vec<MirError>> {
-    let errors =
-        monomorphize::finalize_monomorphized_shapes(unit.hir, types, &mut program.functions, monomorphizations);
+    let errors = monomorphize::finalize_monomorphized_shapes_with_device_metadata(
+        unit.hir,
+        types,
+        &mut program.functions,
+        monomorphizations,
+        Some(device_function_metadata),
+    );
     if errors.is_empty() {
         return Ok(());
     }
@@ -1743,6 +1749,15 @@ struct CallableLoweringConfig<'input> {
     /// Whether the source body was checked as a declared kernel entry. Inferred variants may
     /// carry a kernel MIR role without having been checked under that admission context.
     kernel_slice_aliases_admitted: bool,
+    /// Top-of-kernel uniform `assert`/`require` expressions hoisted into a host prelaunch check.
+    skip_prelaunch_expr_ids: FxHashSet<HirId>,
+}
+
+struct PrelaunchPrefixPlan {
+    statements: Vec<HirStatement>,
+    skip_expr_ids: FxHashSet<HirId>,
+    has_throw: bool,
+    span: Span,
 }
 
 /// MIR storage form of a declared return type: access-discipline wrappers are ABI intent, not
@@ -1751,7 +1766,26 @@ fn return_storage_ty(types: &TypeTable, ty: TypeId) -> TypeId {
     types.peel_access_marker(ty).1
 }
 
+/// Scalar, enum, and text parameter types that can be evaluated uniformly on the host before
+/// launching a kernel.
+fn is_prelaunch_scalar_param_ty(types: &TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        match types.get(ty) {
+            Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+            Type::Primitive(
+                Primitive::Numerus | Primitive::Fractus | Primitive::Bivalens | Primitive::Textus | Primitive::Vacuum,
+            )
+            | Type::SizedNumeric(..)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::Enum(_) => return true,
+            _ => return false,
+        }
+    }
+}
+
 /// Source body and receiver metadata needed to share free-function and method construction.
+#[derive(Clone, Copy)]
 enum CallableLoweringTarget<'input> {
     Function(&'input HirFunction),
     Method {
@@ -2040,6 +2074,7 @@ impl<'a> MirLowerer<'a> {
         } else {
             device_role_for_function(function)
         };
+        let shader_stage = self.compute_shader_stage(function, def_id, span);
         // The host launches a public infallible kernel as a grid; every other lowering runs inside
         // a caller's invocation.
         let lane_role = if is_public_entry(annotations, self.interner) && error_ty.is_none() {
@@ -2047,6 +2082,14 @@ impl<'a> MirLowerer<'a> {
         } else {
             lane_form::LaneFormRole::Call
         };
+        let prelaunch_plan = (device_role == Some(MirDeviceRole::Kernel)
+            && self.options.kernel_lowering == KernelLowering::Device
+            && shader_stage.is_some())
+        .then(|| self.extract_kernel_prelaunch_plan(&target))
+        .flatten();
+        let skip_prelaunch_expr_ids = prelaunch_plan
+            .as_ref()
+            .map_or_else(FxHashSet::default, |plan| plan.skip_expr_ids.clone());
         let CallableLoweringParts {
             params,
             locals,
@@ -2069,6 +2112,7 @@ impl<'a> MirLowerer<'a> {
                 target,
                 def_id,
                 kernel_slice_aliases_admitted: function.is_kernel,
+                skip_prelaunch_expr_ids,
             },
         );
         // A launched body whose grid result is a whole-grid reduction needs a second, sequential
@@ -2083,31 +2127,6 @@ impl<'a> MirLowerer<'a> {
         self.device_function_metadata
             .extend(device_function_metadata);
 
-        let shader_stage = self.compute_shader_stage(function, def_id, span);
-        // Device consumers require explicit role/stage/visibility rows; record source visibility
-        // now so package consumers need not recover HIR.
-        if let (Some(role), Some(shader_stage)) = (device_role, shader_stage) {
-            self.device_function_metadata.insert(
-                parent_function_id,
-                MirDeviceFunctionMetadata {
-                    identity: MirSyntheticFunctionIdentity { parent: parent_function_id, ordinal: 0 },
-                    role,
-                    shader_stage,
-                    visibility: if is_public_entry(annotations, self.interner) {
-                        MirFunctionVisibility::Public
-                    } else {
-                        MirFunctionVisibility::Private
-                    },
-                    origin: MirFunctionOrigin::Source,
-                    lane_domain_local,
-                    refused_backends: radix_mir::device::MirRefusedBackends::default(),
-                    width_refusal: None,
-                    // The declared tier of the source kernel. The safe switch already lowered it in
-                    // analysis, so this is the effective tier the emitters read.
-                    tier: radix_hir::kernel_tier_of(annotations, self.interner),
-                },
-            );
-        }
         self.push_function_with_synthetics(
             MirFunction {
                 id: parent_function_id,
@@ -2126,6 +2145,275 @@ impl<'a> MirLowerer<'a> {
             },
             synthetics,
         );
+        let prelaunch = prelaunch_plan
+            .map(|plan| self.lower_kernel_prelaunch_function(def_id, span, error_ty, &target, body_ctx, plan));
+        // Device consumers require explicit role/stage/visibility rows; record source visibility
+        // now so package consumers need not recover HIR.
+        if let (Some(role), Some(shader_stage)) = (device_role, shader_stage) {
+            self.device_function_metadata.insert(
+                parent_function_id,
+                MirDeviceFunctionMetadata {
+                    identity: MirSyntheticFunctionIdentity { parent: parent_function_id, ordinal: 0 },
+                    role,
+                    shader_stage,
+                    visibility: if is_public_entry(annotations, self.interner) {
+                        MirFunctionVisibility::Public
+                    } else {
+                        MirFunctionVisibility::Private
+                    },
+                    origin: MirFunctionOrigin::Source,
+                    lane_domain_local,
+                    prelaunch,
+                    refused_backends: radix_mir::device::MirRefusedBackends::default(),
+                    width_refusal: None,
+                    // The declared tier of the source kernel. The safe switch already lowered it in
+                    // analysis, so this is the effective tier the emitters read.
+                    tier: radix_hir::kernel_tier_of(annotations, self.interner),
+                },
+            );
+        }
+    }
+
+    /// Collect the contiguous prefix of launch-uniform `assert` and `require ... throw` checks
+    /// at the top of a kernel body (including any immutable launch-uniform `Local` bindings they
+    /// depend on). Returned `skip_expr_ids` omits only the checks from device lowering while
+    /// keeping `Local`s in place for later lane statements.
+    fn extract_kernel_prelaunch_plan(&self, target: &CallableLoweringTarget<'_>) -> Option<PrelaunchPrefixPlan> {
+        let callable = target.hir_function();
+        let body = callable.body.as_ref()?;
+        let mut uniform_defs: FxHashSet<DefId> = callable
+            .type_params
+            .iter()
+            .filter(|param| !param.is_typus())
+            .map(|param| param.def_id)
+            .collect();
+        for item in &self.unit.hir.items {
+            if matches!(item.kind, HirItemKind::Constant(_)) {
+                uniform_defs.insert(item.def_id);
+            }
+        }
+        for param in &callable.params {
+            if is_prelaunch_scalar_param_ty(self.types, param.ty) {
+                uniform_defs.insert(param.def_id);
+            }
+        }
+
+        let mut statements = Vec::new();
+        let mut skip_expr_ids = FxHashSet::default();
+        let mut has_throw = false;
+        let mut last_check_len = 0usize;
+
+        for stmt in &body.statements {
+            match &stmt.kind {
+                HirStatementKind::Local(local)
+                    if !local.mutable
+                        && local
+                            .ty
+                            .is_none_or(|ty| is_prelaunch_scalar_param_ty(self.types, ty))
+                        && local
+                            .init
+                            .as_ref()
+                            .is_some_and(|init| self.is_prelaunch_uniform_expr(init, &uniform_defs)) =>
+                {
+                    uniform_defs.insert(local.def_id);
+                    statements.push(stmt.clone());
+                }
+                HirStatementKind::Expr(expr) => match &expr.kind {
+                    HirExpressionKind::Adfirma(cond, message)
+                        if self.is_prelaunch_uniform_expr(cond, &uniform_defs)
+                            && message
+                                .as_deref()
+                                .is_none_or(|msg| self.is_prelaunch_uniform_expr(msg, &uniform_defs)) =>
+                    {
+                        skip_expr_ids.insert(expr.id);
+                        statements.push(stmt.clone());
+                        last_check_len = statements.len();
+                    }
+                    HirExpressionKind::Si { cond, then_block, then_catch: None, else_block: None }
+                        if self.is_prelaunch_uniform_expr(cond, &uniform_defs)
+                            && then_block.expr.is_none()
+                            && matches!(
+                                then_block.statements.as_slice(),
+                                [only]
+                                    if matches!(
+                                        &only.kind,
+                                        HirStatementKind::Expr(inner)
+                                            if match &inner.kind {
+                                                HirExpressionKind::Throw(err) => {
+                                                    self.is_prelaunch_uniform_expr(err, &uniform_defs)
+                                                }
+                                                HirExpressionKind::Panic(msg) => {
+                                                    self.is_prelaunch_uniform_expr(msg, &uniform_defs)
+                                                }
+                                                _ => false,
+                                            }
+                                    )
+                            ) =>
+                    {
+                        if let [only] = then_block.statements.as_slice()
+                            && let HirStatementKind::Expr(inner) = &only.kind
+                            && matches!(inner.kind, HirExpressionKind::Throw(_))
+                        {
+                            has_throw = true;
+                        }
+                        skip_expr_ids.insert(expr.id);
+                        statements.push(stmt.clone());
+                        last_check_len = statements.len();
+                    }
+                    _ => break,
+                },
+                _ => break,
+            }
+        }
+
+        if last_check_len == 0 || skip_expr_ids.is_empty() {
+            return None;
+        }
+        statements.truncate(last_check_len);
+        Some(PrelaunchPrefixPlan { statements, skip_expr_ids, has_throw, span: body.span })
+    }
+
+    fn is_prelaunch_uniform_expr(&self, expr: &HirExpression, uniform_defs: &FxHashSet<DefId>) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Literal(_) | HirExpressionKind::Vacua => true,
+            HirExpressionKind::Path(def_id) => uniform_defs.contains(def_id),
+            HirExpressionKind::Field(object, _) => {
+                matches!(&object.kind, HirExpressionKind::Path(def_id)
+                    if self.unit.resolver.get_symbol(*def_id).is_some_and(|sym| sym.kind == radix_semantic::SymbolKind::Module))
+                    && expr
+                        .ty
+                        .is_none_or(|ty| is_prelaunch_scalar_param_ty(self.types, ty))
+            }
+            HirExpressionKind::Unary(_, inner) | HirExpressionKind::Marked { expr: inner, .. } => {
+                self.is_prelaunch_uniform_expr(inner, uniform_defs)
+            }
+            HirExpressionKind::Binary(_, lhs, rhs) => {
+                self.is_prelaunch_uniform_expr(lhs, uniform_defs) && self.is_prelaunch_uniform_expr(rhs, uniform_defs)
+            }
+            HirExpressionKind::Intervallum { start, end, step, .. } => {
+                self.is_prelaunch_uniform_expr(start, uniform_defs)
+                    && self.is_prelaunch_uniform_expr(end, uniform_defs)
+                    && step
+                        .as_deref()
+                        .is_none_or(|s| self.is_prelaunch_uniform_expr(s, uniform_defs))
+            }
+            HirExpressionKind::Conversio { source, recovery: None, params, .. } if params.is_empty() => {
+                self.is_prelaunch_uniform_expr(source, uniform_defs)
+            }
+            HirExpressionKind::Widen { operand, .. } => self.is_prelaunch_uniform_expr(operand, uniform_defs),
+            HirExpressionKind::Scriptum(_, args) => args
+                .iter()
+                .all(|arg| self.is_prelaunch_uniform_expr(arg, uniform_defs)),
+            HirExpressionKind::Format { value, .. } => self.is_prelaunch_uniform_expr(value, uniform_defs),
+            HirExpressionKind::Tuple(items, _) => items
+                .iter()
+                .all(|item| self.is_prelaunch_uniform_expr(item, uniform_defs)),
+            HirExpressionKind::Struct(_, fields) => fields
+                .iter()
+                .all(|(_, value)| self.is_prelaunch_uniform_expr(value, uniform_defs)),
+            _ => false,
+        }
+    }
+
+    fn lower_kernel_prelaunch_function(
+        &mut self,
+        def_id: DefId,
+        span: Span,
+        error_ty: Option<MirType>,
+        target: &CallableLoweringTarget<'_>,
+        body_ctx: &BodyLoweringContext<'_, '_>,
+        plan: PrelaunchPrefixPlan,
+    ) -> MirFunctionId {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "MirFunctionId is u32 by design; lowered function count is bounded by u32::MAX"
+        )]
+        let prelaunch_id = MirFunctionId(self.functions.len() as u32);
+        let prelaunch_error_ty = plan.has_throw.then_some(error_ty).flatten();
+        let context = self.builder_context(body_ctx);
+        let function_shape_relations = context
+            .shape_functions
+            .get(&def_id)
+            .cloned()
+            .unwrap_or_default();
+        let function_size_bindings = context
+            .function_size_bindings
+            .get(&def_id)
+            .cloned()
+            .unwrap_or_default();
+        let formal_parameter_offset = u32::from(matches!(target, CallableLoweringTarget::Method { .. }));
+        let callable = target.hir_function();
+        let vacuum = self.types.primitive(Primitive::Vacuum);
+        let mut builder =
+            FunctionBuilder::for_function(self.types, prelaunch_error_ty, context, prelaunch_id, None, None);
+        builder.declared_return = Some(MirType::semantic(vacuum));
+        builder.function_shape_relations = function_shape_relations;
+        builder.formal_parameter_offset = formal_parameter_offset;
+        builder.size_params = size_param_names(&callable.type_params);
+        builder.numeric_params = numeric_param_names(&callable.type_params);
+        for binding in function_size_bindings {
+            if let Some(parameter) = callable.type_params.get(binding.parameter as usize)
+                && !parameter.is_typus()
+            {
+                builder
+                    .size_param_sources
+                    .insert(parameter.def_id, binding.witness);
+            }
+        }
+        builder.bound_methods = self.bound_method_targets(&callable.type_params);
+        let prelaunch_mode = |mode: HirParamMode| match mode {
+            HirParamMode::In => HirParamMode::De,
+            other => other,
+        };
+        match target {
+            CallableLoweringTarget::Function(function) => {
+                for param in &function.params {
+                    builder.add_param(param.def_id, param.name, param.ty, prelaunch_mode(param.mode), param.span);
+                }
+            }
+            CallableLoweringTarget::Method { struct_item, strukt, method, receiver_ty } => {
+                builder.add_param(struct_item.def_id, strukt.name, *receiver_ty, HirParamMode::Owned, method.span);
+                for param in &method.func.params {
+                    builder.add_param(param.def_id, param.name, param.ty, prelaunch_mode(param.mode), param.span);
+                }
+            }
+        }
+        let prelaunch_block =
+            HirBlock { statements: plan.statements, expr: None, span: plan.span, breakable: None, end: None };
+        builder.shared_bindings = radix_hir::capture::CaptureFacts::for_block(&prelaunch_block).shared;
+        let entry = builder.fresh_block(prelaunch_block.span);
+        builder.switch_to(entry);
+        builder.emit_copy_param_entries();
+        builder.materialize_referenced_top_level_consts(&prelaunch_block);
+        builder.visit_block(&prelaunch_block);
+        builder.terminate_open_current(MirTerminatorKind::Return(None), prelaunch_block.span);
+        let blocks = builder.finish_blocks();
+        builder.discard_completed_witness_call_frames_from(0);
+        let synthetics = builder.take_synthetic_functions();
+        self.closure_environments
+            .extend(builder.take_closure_environments());
+        self.device_function_metadata
+            .extend(builder.take_device_function_metadata());
+        self.errors.extend(builder.errors);
+        self.push_function_with_synthetics(
+            MirFunction {
+                id: prelaunch_id,
+                source: None,
+                name: None,
+                params: builder.params,
+                locals: builder.locals,
+                temps: builder.temps,
+                blocks,
+                return_ty: MirType::semantic(vacuum),
+                error_ty: prelaunch_error_ty,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
+                span,
+            },
+            synthetics,
+        );
+        prelaunch_id
     }
 
     /// Clone shared maps into a body context, then install this analysis's shape, policy, and route
@@ -2190,6 +2478,7 @@ impl<'a> MirLowerer<'a> {
         builder.air_coordinates = self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic::RadixLane::Air);
         builder.declared_return = Some(MirType::semantic(config.declared_return_ty));
         builder.kernel_slice_aliases_admitted = config.kernel_slice_aliases_admitted;
+        builder.skip_prelaunch_expr_ids = config.skip_prelaunch_expr_ids.clone();
         builder.function_shape_relations = function_shape_relations;
         builder.formal_parameter_offset = formal_parameter_offset;
         builder.size_params = size_param_names(&callable.type_params);
@@ -3163,6 +3452,8 @@ pub struct FunctionBuilder<'a> {
     /// Least values that enclosing `si` conditions prove for immutable bindings
     /// while their then-blocks lower; range lowering reads them as bound facts.
     guard_floors: Vec<(DefId, i128)>,
+    /// Prelaunch `assert`/`require` statements already extracted to a host companion function.
+    skip_prelaunch_expr_ids: FxHashSet<HirId>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -3243,6 +3534,7 @@ impl<'a> FunctionBuilder<'a> {
             lane_region: None,
             returned_grid_reduction: false,
             guard_floors: Vec::new(),
+            skip_prelaunch_expr_ids: FxHashSet::default(),
         }
     }
 

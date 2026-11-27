@@ -299,6 +299,14 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             .collect::<Vec<_>>();
         let dispatched = self.dispatches_kernel(handler, &evaluated, span)?;
         if dispatched {
+            if let Some(CallOutcome::Err(_)) =
+                self.run_kernel_prelaunch(handler, &evaluated, span)?
+            {
+                return Err(RunnerError::internal(
+                    span,
+                    "kernel prelaunch rejected call",
+                ));
+            }
             let mut args = locals
                 .into_iter()
                 .map(|(_, value)| value)
@@ -339,7 +347,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     /// and removes remaining callee frames after a failure. Internal execution errors return `Err`;
     /// a handler alternate exit remains `CallOutcome::Err`, distinct from that channel. A missing
     /// normal return payload becomes unit.
-    fn call_with_locals(
+    pub(crate) fn call_with_locals(
         &mut self,
         function: MirFunctionId,
         locals: Vec<(radix_mir::MirLocalId, Value)>,

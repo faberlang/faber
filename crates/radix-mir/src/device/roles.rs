@@ -69,6 +69,10 @@ pub struct MirDeviceFunctionMetadata {
     /// fact for math and index checks. Source-less synthetic kernels currently carry
     /// [`KernelTier::Default`]; this module does not recompute the tier.
     pub tier: KernelTier,
+    /// Optional synthetic host function executing top-of-kernel launch-uniform `assert`/`require`
+    /// checks on the host before device dispatch, absent when no pre-launch guard was extracted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prelaunch: Option<MirFunctionId>,
 }
 
 /// A portable device backend that has a per-target kernel requirement row.

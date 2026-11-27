@@ -1840,6 +1840,12 @@ on the CPU device",
     // Emission may omit/refuse only some kernels. Keep their source-facing names so reaching
     // such a call fails explicitly instead of treating it as an undispatched host function.
     dispatcher.borrow_mut().set_omissions(omissions);
+    dispatcher.borrow_mut().set_prelaunch_checks(
+        lowered
+            .device_function_metadata
+            .iter()
+            .filter_map(|(function, row)| row.prelaunch.map(|prelaunch| (*function, prelaunch))),
+    );
     dispatcher.borrow_mut().set_refusals(refusals);
     dispatcher.borrow_mut().set_result_buffers(
         result_buffers

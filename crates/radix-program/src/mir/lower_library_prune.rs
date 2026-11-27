@@ -125,6 +125,7 @@ pub(super) fn prune_unreachable_library_functions(
             let (reachable, definitions) = reachable_library_function_set(
                 &library.program,
                 &library.templates,
+                &library.device_function_metadata,
                 reachable_seed,
             );
             keep_sets.push(reachable);
@@ -183,10 +184,26 @@ pub(super) fn prune_unreachable_library_functions(
                 &mut library.display_tokens,
                 &mut library.monomorphizations,
             );
+            let retained_prelaunch_templates: HashSet<MirFunctionId> = library
+                .templates
+                .iter()
+                .filter(|template| {
+                    template
+                        .source
+                        .is_some_and(|source| reachable_seed.contains(&source))
+                })
+                .filter_map(|template| {
+                    library
+                        .device_function_metadata
+                        .get(&template.id)
+                        .and_then(|row| row.prelaunch)
+                })
+                .collect();
             library.templates.retain(|template| {
                 template
                     .source
                     .is_some_and(|source| reachable_seed.contains(&source))
+                    || retained_prelaunch_templates.contains(&template.id)
             });
             library.generic_params.retain(|(source, _)| {
                 library
@@ -277,6 +294,9 @@ fn remap_device_function_metadata(
     let rows = std::mem::take(metadata);
     for (key, mut row) in rows {
         remap_function_id(&mut row.identity.parent, remap);
+        if let Some(prelaunch) = row.prelaunch.as_mut() {
+            remap_function_id(prelaunch, remap);
+        }
         let mut key = key;
         remap_function_id(&mut key, remap);
         metadata.insert(key, row);
@@ -495,6 +515,7 @@ fn remap_terminator_function_ids(
 fn reachable_library_function_set(
     program: &MirProgram,
     templates: &[MirFunction],
+    device_function_metadata: &MirDeviceFunctionMetadataMap,
     reachable_seed: &HashSet<DefId>,
 ) -> (HashSet<MirFunctionId>, Vec<DefId>) {
     let mut work: Vec<MirFunctionId> = Vec::new();
@@ -524,11 +545,32 @@ fn reachable_library_function_set(
                     definitions.push(definition);
                 }
             }
+            if let Some(prelaunch_id) = device_function_metadata
+                .get(&template.id)
+                .and_then(|row| row.prelaunch)
+                && let Some(prelaunch) = templates
+                    .iter()
+                    .find(|candidate| candidate.id == prelaunch_id)
+            {
+                let scan = scan_mir_function_body_references(prelaunch);
+                work.extend(scan.functions);
+                for definition in scan.definitions {
+                    if seen_definitions.insert(definition) {
+                        definitions.push(definition);
+                    }
+                }
+            }
         }
     }
     while let Some(function_id) = work.pop() {
         if !reachable.insert(function_id) {
             continue;
+        }
+        if let Some(prelaunch) = device_function_metadata
+            .get(&function_id)
+            .and_then(|row| row.prelaunch)
+        {
+            work.push(prelaunch);
         }
         let scan = scan_mir_function_references(program, function_id);
         work.extend(scan.functions);

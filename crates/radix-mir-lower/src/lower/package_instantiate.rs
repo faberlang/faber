@@ -484,17 +484,42 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
         .iter()
         .map(|template| template.id)
         .chain(device_function_metadata.keys().copied())
+        .chain(
+            device_function_metadata
+                .values()
+                .filter_map(|row| row.prelaunch),
+        )
     {
         if id.0 >= next_id.0 {
             next_id = MirFunctionId(id.0.checked_add(1).ok_or_else(exhausted)?);
         }
     }
+    let prelaunch_ids: FxHashSet<MirFunctionId> = device_function_metadata
+        .values()
+        .filter_map(|row| row.prelaunch)
+        .collect();
+    let prelaunch_templates: FxHashMap<MirFunctionId, MirFunction> = program
+        .functions
+        .iter()
+        .chain(templates.iter())
+        .filter(|function| function.source.is_none() && prelaunch_ids.contains(&function.id))
+        .map(|function| (function.id, function.clone()))
+        .collect();
+    let template_prelaunch_by_source: FxHashMap<DefId, MirFunctionId> = templates
+        .iter()
+        .filter_map(|template| {
+            let source = template.source?;
+            let prelaunch = device_function_metadata.get(&template.id)?.prelaunch?;
+            Some((source, prelaunch))
+        })
+        .collect();
     // Source-less synthetic functions that still carry generic params are
     // collected before `state` borrows `types`, so later passes can key them
     // without re-scanning the program.
     let synthetic_templates: FxHashMap<MirFunctionId, MirFunction> = program
         .functions
         .iter()
+        .chain(templates.iter())
         .filter(|function| function.source.is_none() && super::monomorphize::function_contains_param(&*types, function))
         .map(|function| (function.id, function.clone()))
         .collect();
@@ -508,6 +533,9 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
             .filter_map(|template| template.source.map(|source| (source, template.clone())))
             .collect(),
         synthetic_templates,
+        prelaunch_templates,
+        template_prelaunch_by_source,
+        instantiated_prelaunches: FxHashMap::default(),
         generic_params: generic_params.iter().cloned().collect(),
         tensor_limes_templates: tensor_edge_policy_metadata
             .generic_limes
@@ -571,17 +599,44 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
             Some((source, metadata))
         })
         .collect();
-    let created_metadata = program
-        .functions
-        .iter()
-        .filter(|function| !device_function_metadata.contains_key(&function.id))
-        .filter_map(|function| {
-            let source = function.source?;
-            let mut metadata = *template_metadata.get(&source)?;
-            metadata.identity.parent = function.id;
-            Some((function.id, metadata))
-        })
-        .collect::<Vec<_>>();
+    let pending_metadata_sources: Vec<(MirFunctionId, DefId, Span, radix_mir::device::MirDeviceFunctionMetadata)> =
+        program
+            .functions
+            .iter()
+            .filter(|function| !device_function_metadata.contains_key(&function.id))
+            .filter_map(|function| {
+                let source = function.source?;
+                let metadata = *template_metadata.get(&source)?;
+                Some((function.id, source, function.span, metadata))
+            })
+            .collect();
+    let mut extra_prelaunches = Vec::new();
+    let mut created_metadata = Vec::new();
+    for (function_id, source, span, mut metadata) in pending_metadata_sources {
+        metadata.identity.parent = function_id;
+        if metadata.prelaunch.is_some() {
+            if let Some(prelaunch_id) = state.instantiated_prelaunches.get(&function_id).copied() {
+                metadata.prelaunch = Some(prelaunch_id);
+            } else if let Some(mono) = state
+                .monomorphizations
+                .iter()
+                .chain(existing_monomorphizations.iter())
+                .find(|mono| mono.function == function_id)
+                .cloned()
+                && let Some(prelaunch) = state.instantiate_prelaunch_for_key(source, function_id, &mono.key, span)
+            {
+                metadata.prelaunch = Some(prelaunch.id);
+                extra_prelaunches.push(prelaunch);
+            } else {
+                metadata.prelaunch = None;
+            }
+        }
+        created_metadata.push((function_id, metadata));
+    }
+    if !state.errors.is_empty() {
+        return Err(state.errors);
+    }
+    program.functions.extend(extra_prelaunches);
     device_function_metadata.extend(created_metadata);
 
     // Compose only after shapes finalize: inlining must see the concrete signatures and bodies.
@@ -679,6 +734,12 @@ pub struct PackageInstantiate<'a> {
     /// Source-less, parameter-bearing helper bodies keyed by original lowered function ID.
     /// Concrete parents clone these on demand rather than call a still-generic helper.
     pub synthetic_templates: FxHashMap<MirFunctionId, MirFunction>,
+    /// Prelaunch check templates keyed by their template function ID.
+    pub prelaunch_templates: FxHashMap<MirFunctionId, MirFunction>,
+    /// Source template `DefId` to its prelaunch template function ID.
+    pub template_prelaunch_by_source: FxHashMap<DefId, MirFunctionId>,
+    /// Specialized instance ID to its instantiated prelaunch check function ID.
+    pub instantiated_prelaunches: FxHashMap<MirFunctionId, MirFunctionId>,
     /// Mixed type/shape declarations in source order for each merged generic source.
     pub generic_params: FxHashMap<DefId, Vec<MirGenericParam>>,
     /// Deferred limes sites keyed by template source and the template-local destination temp ID.
@@ -1625,8 +1686,73 @@ impl PackageInstantiate<'_> {
         self.monomorphizations
             .push(MirMonomorphization { key: key.clone(), function: id });
         self.created.push(instance);
+        if let Some(prelaunch) =
+            self.instantiate_prelaunch_with_bindings(key.source, id, key, type_bindings, &shape_bindings, span)
+        {
+            self.created.push(prelaunch);
+        }
         self.register_device_instance(key, id);
         Some(id)
+    }
+
+    fn instantiate_prelaunch_for_key(
+        &mut self,
+        source: DefId,
+        instance_id: MirFunctionId,
+        key: &MirMonomorphizationKey,
+        span: Span,
+    ) -> Option<MirFunction> {
+        let params = self.generic_params.get(&source)?;
+        let mut type_bindings = MirGenericBindings::default();
+        let mut type_args = key.type_args.iter();
+        for param in params {
+            if !param.is_shape {
+                type_bindings.insert(param.name, *type_args.next()?);
+            }
+        }
+        let shape_bindings = self.shape_bindings_from_key(key);
+        self.instantiate_prelaunch_with_bindings(source, instance_id, key, &type_bindings, &shape_bindings, span)
+    }
+
+    fn instantiate_prelaunch_with_bindings(
+        &mut self,
+        source: DefId,
+        instance_id: MirFunctionId,
+        _key: &MirMonomorphizationKey,
+        type_bindings: &MirGenericBindings,
+        shape_bindings: &MirShapeBindings,
+        span: Span,
+    ) -> Option<MirFunction> {
+        let prelaunch_tpl_id = self.template_prelaunch_by_source.get(&source).copied()?;
+        let mut prelaunch = self.prelaunch_templates.get(&prelaunch_tpl_id)?.clone();
+        let prelaunch_id = self.next_id;
+        self.next_id = MirFunctionId(self.next_id.0 + 1);
+        prelaunch.id = prelaunch_id;
+        if !self.substitute_function(&mut prelaunch, type_bindings, span) {
+            return None;
+        }
+        if !self.specialize_synthetic_callees(&mut prelaunch, type_bindings, span) {
+            return None;
+        }
+        if !finalize_function(
+            self.types,
+            &mut prelaunch,
+            self.interner,
+            FinalizeBindings { types: type_bindings, shapes: shape_bindings, index: &self.type_index },
+            &mut self.errors,
+        ) {
+            return None;
+        }
+        if super::monomorphize::function_contains_param(self.types, &prelaunch) {
+            self.errors.push(MirError::validation(
+                prelaunch.span,
+                format!("function f{} contains unresolved generic type parameter", prelaunch.id.0),
+            ));
+            return None;
+        }
+        self.instantiated_prelaunches
+            .insert(instance_id, prelaunch_id);
+        Some(prelaunch)
     }
 
     /// Specialize direct calls to parameter-bearing synthetic helpers (`source == None`).

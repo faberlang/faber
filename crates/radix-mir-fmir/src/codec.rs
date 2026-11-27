@@ -201,6 +201,11 @@ fn admit_function_metadata(
         let parent = functions
             .get(&metadata.identity.parent)
             .ok_or_else(|| invalid(format!("missing parent {}", metadata.identity.parent.0)))?;
+        if let Some(prelaunch) = metadata.prelaunch
+            && !functions.contains_key(&prelaunch)
+        {
+            return Err(invalid(format!("missing prelaunch {}", prelaunch.0)));
+        }
         let inferred = matches!(
             metadata.origin,
             MirFunctionOrigin::InferredKernelEntry | MirFunctionOrigin::InferredKernelHelper

@@ -428,18 +428,28 @@ impl RangeFlow {
     }
 
     /// Record that two current collection lengths are equal on this control-flow edge.
-    pub(super) fn assume_equal_length(&mut self, left: DefId, right: DefId) {
+    /// Returns the canonical versioned pair if it was newly inserted.
+    pub(super) fn assume_equal_length(
+        &mut self,
+        left: DefId,
+        right: DefId,
+    ) -> Option<((DefId, u32), (DefId, u32))> {
         let left = (left, self.version_of(left));
         let right = (right, self.version_of(right));
         if left == right {
-            return;
+            return None;
         }
         let pair = if (left.0.0, left.1) <= (right.0.0, right.1) {
             (left, right)
         } else {
             (right, left)
         };
-        self.now.equal_lengths.insert(pair);
+        self.now.equal_lengths.insert(pair).then_some(pair)
+    }
+
+    /// Take back a prior `assume_equal_length` insertion using the exact versioned pair.
+    pub(super) fn retract_equal_length(&mut self, pair: ((DefId, u32), (DefId, u32))) {
+        self.now.equal_lengths.remove(&pair);
     }
 
     /// Whether this edge carries an equality proof for the two current source lengths.

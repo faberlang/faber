@@ -104,6 +104,7 @@ pub(super) fn register_reference_candidates(
                 refused_backends: MirRefusedBackends::default(),
                 width_refusal: None,
                 tier: KernelTier::Default,
+                prelaunch: None,
             },
         );
     }
@@ -287,6 +288,7 @@ fn materialize_proven_with_roots(
                 refused_backends: MirRefusedBackends::default(),
                 width_refusal: None,
                 tier: KernelTier::Default,
+                prelaunch: None,
             },
         );
         program.functions.push(function);
@@ -707,6 +709,7 @@ impl MirLowerer<'_> {
                     target: CallableLoweringTarget::Function(&variant),
                     def_id: item.def_id,
                     kernel_slice_aliases_admitted: false,
+                    skip_prelaunch_expr_ids: handroll::FxHashSet::default(),
                 },
             );
             if !parts.errors.is_empty() {
@@ -754,6 +757,7 @@ impl MirLowerer<'_> {
                     refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: KernelTier::Default,
+                    prelaunch: None,
                 },
             );
             self.push_function_with_synthetics(

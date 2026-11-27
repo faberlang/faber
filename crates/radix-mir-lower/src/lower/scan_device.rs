@@ -455,6 +455,7 @@ fn scan_closure_metadata(parent: MirFunctionId, id: MirFunctionId) -> MirDeviceF
         refused_backends: radix_mir::device::MirRefusedBackends::default(),
         width_refusal: None,
         tier: radix_mir::device::KernelTier::Default,
+        prelaunch: None,
     }
 }
 

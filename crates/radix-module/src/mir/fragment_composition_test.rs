@@ -1769,6 +1769,7 @@ fn synthetic_row(function_id: u32, parent: u32, ordinal: u32) -> (MirFunctionId,
             refused_backends: Default::default(),
             width_refusal: None,
             tier: radix_mir::device::KernelTier::Default,
+            prelaunch: None,
         },
     )
 }

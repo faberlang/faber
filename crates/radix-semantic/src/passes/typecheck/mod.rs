@@ -935,6 +935,9 @@ pub(crate) struct TypeChecker<'a> {
     /// `adfirma r est M` can therefore narrow the rest of its block without escaping it.
     pub(crate) assert_refinements: Vec<Vec<(DefId, Option<BindingInfo>)>>,
 
+    /// Interval and equal-length assertion undo frames, paired with `assert_refinements`.
+    assert_range_undos: Vec<control::AssertRangeFrame>,
+
     /// Declared binding state remembered when a cross-statement fact first
     /// narrows a binding. Assignment invalidation restores this state instead
     /// of treating the narrowed type as the binding's new declaration.
@@ -1303,6 +1306,7 @@ impl<'a> TypeChecker<'a> {
             mark_chorda_scalar_closure_param: false,
             locale_pack: None,
             assert_refinements: Vec::new(),
+            assert_range_undos: Vec::new(),
             flow_bases: FxHashMap::default(),
             field_facts: FxHashMap::default(),
             range_flow: flow_range::RangeFlow::default(),

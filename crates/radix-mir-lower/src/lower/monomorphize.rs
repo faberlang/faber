@@ -452,7 +452,11 @@ impl MirLowerer<'_> {
         let tensor_limes_templates = state.tensor_limes_templates();
         MonomorphizeOutput {
             monomorphizations: state.monomorphizations,
-            templates: state.templates.into_values().collect(),
+            templates: state
+                .templates
+                .into_values()
+                .chain(state.prelaunch_templates.into_values())
+                .collect(),
             generic_params,
             tensor_limes_templates,
         }
@@ -467,6 +471,8 @@ struct MonomorphizationState<'lowerer, 'unit> {
     lowerer: &'lowerer mut MirLowerer<'unit>,
     /// Immutable originals keyed by source definition, not by instance ID.
     templates: FxHashMap<DefId, MirFunction>,
+    /// Prelaunch check templates keyed by their synthetic template function ID.
+    prelaunch_templates: FxHashMap<MirFunctionId, MirFunction>,
     /// Full declaration order, including both type and size parameters.
     generic_param_order: FxHashMap<DefId, Vec<OrderedParam>>,
     /// Field witnesses retained from the earlier context-building pass.
@@ -596,7 +602,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             ));
             Arc::new(FxHashMap::default())
         });
-        let templates = lowerer
+        let templates: FxHashMap<DefId, MirFunction> = lowerer
             .functions
             .iter()
             .filter_map(|function| {
@@ -604,6 +610,22 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 generic_param_order
                     .contains_key(&source)
                     .then_some((source, function.clone()))
+            })
+            .collect();
+        let prelaunch_templates: FxHashMap<MirFunctionId, MirFunction> = templates
+            .values()
+            .filter_map(|template| {
+                lowerer
+                    .device_function_metadata
+                    .get(&template.id)
+                    .and_then(|row| row.prelaunch)
+            })
+            .filter_map(|prelaunch_id| {
+                lowerer
+                    .functions
+                    .iter()
+                    .find(|function| function.id == prelaunch_id)
+                    .map(|function| (prelaunch_id, function.clone()))
             })
             .collect();
         let next_id = if let Ok(id) = MirProgram::allocate_function_id(&lowerer.functions) {
@@ -634,6 +656,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Self {
             lowerer,
             templates,
+            prelaunch_templates,
             type_index,
             generic_param_order,
             struct_fields,
@@ -1848,19 +1871,47 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             return None;
         }
 
+        let metadata_template = self
+            .lowerer
+            .device_function_metadata
+            .get(&template.id)
+            .copied();
+        let prelaunch_instance = if let Some(mut metadata) = metadata_template {
+            metadata.identity.parent = id;
+            if let Some(prelaunch_tpl_id) = metadata.prelaunch
+                && let Some(mut prelaunch) = self.prelaunch_templates.get(&prelaunch_tpl_id).cloned()
+            {
+                let prelaunch_id = self.next_id;
+                self.next_id = MirFunctionId(self.next_id.0 + 1);
+                prelaunch.id = prelaunch_id;
+                if !self.substitute_function(&mut prelaunch, &bindings, span) {
+                    return None;
+                }
+                if !self.specialize_synthetic_callees(&mut prelaunch, &bindings, span) {
+                    return None;
+                }
+                metadata.prelaunch = Some(prelaunch_id);
+                Some((metadata, Some(prelaunch)))
+            } else {
+                metadata.prelaunch = None;
+                Some((metadata, None))
+            }
+        } else {
+            None
+        };
+
         self.function_index.insert(id, self.lowerer.functions.len());
         self.lowerer.functions.push(instance);
         // Device-role rows are keyed by function id, so a minted instance
         // starts without the template's explicit facts. Copy (not move) the
         // template row with the instance as its parent — package
         // instantiation still reads the original template row.
-        if let Some(mut metadata) = self
-            .lowerer
-            .device_function_metadata
-            .get(&template.id)
-            .copied()
-        {
-            metadata.identity.parent = id;
+        if let Some((metadata, prelaunch)) = prelaunch_instance {
+            if let Some(prelaunch) = prelaunch {
+                self.function_index
+                    .insert(prelaunch.id, self.lowerer.functions.len());
+                self.lowerer.functions.push(prelaunch);
+            }
             self.lowerer.device_function_metadata.insert(id, metadata);
         }
         self.monomorphizations
@@ -2396,11 +2447,12 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// All non-template functions survive. This compacts the function vector,
     /// so the positional function index must not be used afterward.
     fn remove_templates(&mut self) {
-        let template_ids = self
+        let mut template_ids = self
             .templates
             .values()
             .map(|function| function.id)
             .collect::<FxHashSet<_>>();
+        template_ids.extend(self.prelaunch_templates.keys().copied());
         // A call site whose caller is param-polymorphic keeps the template's
         // source `DefId` (see `seed_worklist`), and the runner resolves a
         // `Definition` callee through that index. Dropping a still-referenced
@@ -2408,11 +2460,18 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         // retained. A concrete instance of the same source is appended after
         // its template, so the `DefId` index still prefers the concrete one.
         let retained_sources = self.referenced_template_sources(&template_ids);
+        let retained_prelaunch_ids: FxHashSet<MirFunctionId> = retained_sources
+            .iter()
+            .filter_map(|source| self.templates.get(source))
+            .filter_map(|template| self.lowerer.device_function_metadata.get(&template.id))
+            .filter_map(|metadata| metadata.prelaunch)
+            .collect();
         self.lowerer.functions.retain(|function| {
             !template_ids.contains(&function.id)
                 || function
                     .source
                     .is_some_and(|source| retained_sources.contains(&source))
+                || retained_prelaunch_ids.contains(&function.id)
         });
     }
 
@@ -3096,6 +3155,16 @@ pub fn finalize_monomorphized_shapes(
     functions: &mut [MirFunction],
     monomorphizations: &[MirMonomorphization],
 ) -> Vec<MirError> {
+    finalize_monomorphized_shapes_with_device_metadata(hir, types, functions, monomorphizations, None)
+}
+
+pub(super) fn finalize_monomorphized_shapes_with_device_metadata(
+    hir: &radix_hir::HirModule,
+    types: &mut TypeTable,
+    functions: &mut [MirFunction],
+    monomorphizations: &[MirMonomorphization],
+    device_function_metadata: Option<&super::MirDeviceFunctionMetadataMap>,
+) -> Vec<MirError> {
     let mut errors = Vec::new();
     let param_order = generic_param_order(hir);
     // Mutable indexed instantiation records its own arena additions. Reuse this
@@ -3106,24 +3175,32 @@ pub fn finalize_monomorphized_shapes(
         let Some(params) = param_order.get(&monomorphization.key.source) else {
             continue;
         };
-        let Some(function) = function_index.function_mut(functions, monomorphization.function) else {
-            continue;
-        };
-        // The instance's typus bindings, exactly as `ensure_instance` built
-        // them, so a body site the substitution pass left deferred (because its
-        // concrete type was not interned yet) re-substitutes against the same
-        // bindings and `finalize_type_shapes` interns the result.
         let type_bindings = type_bindings_for_key(params, &monomorphization.key.type_args);
         let shape_bindings = shape_bindings_for_key(params, &monomorphization.key.shape_args);
-        if !finalize_function_shapes(types, function, &type_bindings, &shape_bindings, &index, &mut errors) {
-            continue;
+        if let Some(function) = function_index.function_mut(functions, monomorphization.function)
+            && finalize_function_shapes(types, function, &type_bindings, &shape_bindings, &index, &mut errors)
+        {
+            fold_literal_tensor_extents(types, function);
+            if function_contains_param(types, function) {
+                errors.push(MirError::validation(
+                    function.span,
+                    format!("function f{} contains unresolved generic type parameter", function.id.0),
+                ));
+            }
         }
-        fold_literal_tensor_extents(types, function);
-        if function_contains_param(types, function) {
-            errors.push(MirError::validation(
-                function.span,
-                format!("function f{} contains unresolved generic type parameter", function.id.0),
-            ));
+        if let Some(prelaunch_id) = device_function_metadata
+            .and_then(|metadata| metadata.get(&monomorphization.function))
+            .and_then(|row| row.prelaunch)
+            && let Some(prelaunch) = function_index.function_mut(functions, prelaunch_id)
+            && finalize_function_shapes(types, prelaunch, &type_bindings, &shape_bindings, &index, &mut errors)
+        {
+            fold_literal_tensor_extents(types, prelaunch);
+            if function_contains_param(types, prelaunch) {
+                errors.push(MirError::validation(
+                    prelaunch.span,
+                    format!("function f{} contains unresolved generic type parameter", prelaunch.id.0),
+                ));
+            }
         }
     }
 

@@ -363,10 +363,17 @@ fn clif_jit_runs_f16_kernel_gemv_on_cpu_without_refusal() {
                 .declined()
                 .into_iter()
                 .collect::<handroll::FxHashMap<_, _>>();
+            let prelaunch_checks = dispatcher
+                .dispatcher
+                .borrow()
+                .prelaunch_checks_map()
+                .into_iter()
+                .collect::<handroll::FxHashMap<_, _>>();
             let mut symbols = faber_rt_clif::runtime_symbols();
             symbols.extend(bridge_symbols());
             let device_route = radix_mir_clif::capability::DeviceRoute {
                 dispatch_targets: targets.clone(),
+                prelaunch_checks,
                 declined,
             };
             let program =

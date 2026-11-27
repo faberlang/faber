@@ -60,6 +60,7 @@ fn root_metadata() -> MirDeviceFunctionMetadataMap {
             refused_backends: MirRefusedBackends::default(),
             width_refusal: None,
             tier: KernelTier::Default,
+            prelaunch: None,
         },
     )])
 }
@@ -426,6 +427,7 @@ fn prepared_variant_is_removed_with_an_attributable_rejection() {
             refused_backends: MirRefusedBackends::default(),
             width_refusal: None,
             tier: KernelTier::Default,
+            prelaunch: None,
         },
     );
     let mut program = MirProgram { functions: vec![parent.clone(), variant] };
@@ -474,6 +476,7 @@ fn prepared_variant_removal_preserves_each_dependency_reason_without_duplicates(
                 refused_backends: MirRefusedBackends::default(),
                 width_refusal: None,
                 tier: KernelTier::Default,
+                prelaunch: None,
             },
         );
         program.functions.push(variant);

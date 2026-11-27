@@ -405,6 +405,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             ));
         }
         if dispatched {
+            if let Some(CallOutcome::Err(_)) =
+                self.run_kernel_prelaunch(func_id, &arg_values, span)?
+            {
+                return Err(RunnerError::internal(
+                    span,
+                    "kernel prelaunch rejected call",
+                ));
+            }
             let mut arg_values = arg_values;
             return self.dispatch_kernel_call(func_id, &mut arg_values, span);
         }
