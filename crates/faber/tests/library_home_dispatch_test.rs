@@ -99,6 +99,67 @@ fn check_package_resolves_plain_provider_imports_through_the_library_home_flag()
     );
 }
 
+/// The `scripta/check-compile` consumer shape: a tool exemplum nested inside the
+/// provider checkout itself, checked from the provider root with `--library-home`
+/// naming the provider's parent. The library's modules self-import through the
+/// provider specifier, and the exemplum imports two of them.
+#[test]
+fn check_consumer_nested_in_provider_resolves_library_through_flag() {
+    let work = TempDir::new("faber-libhome-nested-consumer", "dispatch");
+    let home = work.join("vendor");
+    let provider = home.join("gradus");
+    write(
+        &provider.join("faber.toml"),
+        "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    );
+    write(
+        &provider.join("src/math.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn math_marker() → int {\n    return 1\n}\n",
+    );
+    // The library module self-imports a sibling through the provider specifier.
+    write(
+        &provider.join("src/gradient.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:math\" math\n\n@ public\nfn gradient_marker() → int {\n    return math.math_marker()\n}\n",
+    );
+    let consumer = provider.join("exempla/gradient-seam");
+    write(
+        &consumer.join("faber.toml"),
+        "[package]\nname = \"gradient-seam\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    );
+    write(
+        &consumer.join("src/main.fab"),
+        "import from \"gradus:gradient\" gradient\nimport from \"gradus:math\" math\n\nmain {\n    print gradient.gradient_marker()\n    print math.math_marker()\n}\n",
+    );
+    let output = faber()
+        .args(["check", "--no-diagnostics"])
+        .arg("--library-home")
+        .arg(&home)
+        .arg("exempla/gradient-seam")
+        .current_dir(&provider)
+        .output()
+        .expect("check nested exemplum with --library-home");
+    assert!(
+        output.status.success(),
+        "check must resolve provider imports for an exemplum nested in the provider: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // The same exemplum checked through its entry file keeps the same provider
+    // resolution: the single-file route also honors the flag's home.
+    let output = faber()
+        .args(["check", "--no-diagnostics"])
+        .arg("--library-home")
+        .arg(&home)
+        .arg("exempla/gradient-seam/src/main.fab")
+        .current_dir(&provider)
+        .output()
+        .expect("check nested exemplum entry file with --library-home");
+    assert!(
+        output.status.success(),
+        "single-file check must resolve provider imports for an exemplum nested in the provider: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn configured_library_home_layers_embedded_norma_and_keeps_local_precedence() {
     let work = TempDir::new("faber-libhome-embedded-norma", "dispatch");
