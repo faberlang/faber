@@ -42,6 +42,10 @@ mod cape_roundtrip_test;
 mod compile_time_local_roundtrip_test;
 
 #[cfg(test)]
+#[path = "praefixum_implied_range_reemission_test.rs"]
+mod praefixum_implied_range_reemission_test;
+
+#[cfg(test)]
 #[path = "ranged_policy_roundtrip_test.rs"]
 mod ranged_policy_roundtrip_test;
 
