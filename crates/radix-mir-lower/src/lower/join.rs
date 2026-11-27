@@ -1,8 +1,8 @@
 //! Join operands: list, queue, stack and decimal `+` operands and their targets.
 
 use super::{
-    FunctionBuilder, HirExpression, HirExpressionLoweringVisitor, MirConversion, MirConversionFlavor, MirIntrinsic,
-    MirOperand, MirType, MirValueKind, NumericWidth, Primitive, Type, TypeId,
+    FunctionBuilder, HirExpression, HirExpressionLoweringVisitor, MirConstant, MirConversion, MirConversionFlavor,
+    MirIntrinsic, MirOperand, MirType, MirValueKind, NumericWidth, Primitive, Type, TypeId,
 };
 
 impl FunctionBuilder<'_> {
@@ -168,6 +168,23 @@ impl FunctionBuilder<'_> {
         target_ty: TypeId,
         span: radix_lexer::Span,
     ) -> MirOperand {
+        // WHY: an integer constant's MIR carrier is plain `number` / `number<u64>`, not its
+        // possibly narrower HIR contextual width, and the validator checks the operand against
+        // the declared source. Declare the carrier the call actually receives.
+        // WHY: an integer constant's MIR carrier is plain `number` / `number<u64>`, not its
+        // possibly narrower HIR contextual width, and the validator checks the operand against
+        // the declared source. Declare the carrier the call actually receives.
+        let source_ty = match &value {
+            MirOperand::Constant(MirConstant::Int(_)) => MirType::semantic(self.types.primitive(Primitive::Numerus)),
+            MirOperand::Constant(MirConstant::UInt(_)) => self
+                .types
+                .find_sized_numeric(Primitive::Numerus, NumericWidth::U64)
+                .map_or_else(
+                    || MirType::semantic(self.types.primitive(Primitive::Numerus)),
+                    MirType::semantic,
+                ),
+            _ => source_ty,
+        };
         let target_ty = MirType::semantic(target_ty);
         self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {

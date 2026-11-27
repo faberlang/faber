@@ -765,6 +765,45 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Lift a scalar extremum receiver to the width the call's result carries.
+    ///
+    /// WHY: the store's expected width types an extremum chain above its receiver
+    /// (`sit i64 ip ← (i + 1).minimus(NR - 1)` types the call as `i64` while the
+    /// receiver still lowers at `i32`), and the clamp call contract keeps receiver,
+    /// argument, and result at one type. A plain scalar numeric receiver widens to
+    /// the call's result width before the call, the same lift device arithmetic
+    /// applies to its operands; a narrower result, a non-numeric or policy receiver,
+    /// and matching widths pass through untouched.
+    pub(super) fn lift_extremum_receiver_to_call_width(
+        &mut self,
+        operand: MirOperand,
+        receiver: &HirExpression,
+        call_ty: MirType,
+    ) -> MirOperand {
+        let Some(source_ty) = self.expr_ty(receiver) else {
+            return operand;
+        };
+        let source_payload = self.types.peel_access_marker(source_ty.semantic_id()).1;
+        let result_payload = self.types.peel_access_marker(call_ty.semantic_id()).1;
+        if !matches!(
+            self.normalized_type(source_payload),
+            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+        ) || !matches!(
+            self.normalized_type(result_payload),
+            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+        ) {
+            return operand;
+        }
+        if self.types.equals(source_payload, result_payload)
+            || !self.types.is_assignable(source_payload, result_payload)
+        {
+            return operand;
+        }
+        self.convert_operand_to(operand, source_ty, result_payload, receiver.span)
+    }
+
     /// Preserve JSON literal target typing and admitted i32 lane-coordinate views at conversion
     /// sites.
     ///

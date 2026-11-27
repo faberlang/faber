@@ -79,6 +79,10 @@ mod bounded_cord_methods_test;
 #[path = "runtime_extent_itera_test.rs"]
 mod runtime_extent_itera_test;
 
+#[cfg(test)]
+#[path = "runtime_size_arithmetic_test.rs"]
+mod runtime_size_arithmetic_test;
+
 #[cfg(all(test, feature = "interpreter"))]
 #[path = "reducta_filum_test.rs"]
 mod reducta_filum_test;

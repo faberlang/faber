@@ -624,6 +624,9 @@ impl FunctionBuilder<'_> {
             lowered_receiver = self.adapt_lane_coordinate_operand(lowered_receiver, receiver);
         }
         let expr_ty = self.expr_ty(expr)?;
+        if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
+            lowered_receiver = self.lift_extremum_receiver_to_call_width(lowered_receiver, receiver, expr_ty);
+        }
         if matches!(
             op,
             MirCollectionOp::ScalarMath(_) | MirCollectionOp::Absolute | MirCollectionOp::Signum
