@@ -247,19 +247,32 @@ fn try_bind_generic_type_witness(
         return ok;
     }
 
-    // Normalize both nullable carriers to payloads so Option<T> and a two-arm nullable union
-    // can share witness inference rather than depending on their outer spelling.
-    if let Some(expected_inner) = types.nullable_inner(expected)
-        && let Some(actual_inner) = types.nullable_inner(actual)
-    {
-        return try_bind_generic_type_witness(
-            types,
-            expected_inner,
-            actual_inner,
-            generic_bindings,
-            shape_bindings,
-            seen,
-        );
+    // Normalize nullable carriers so Option<T>, a two-arm nullable union, and a non-null payload
+    // flowing into a nullable expectation share witness inference.
+    if let Some(expected_inner) = types.nullable_inner(expected) {
+        if let Some(actual_inner) = types.nullable_inner(actual) {
+            return try_bind_generic_type_witness(
+                types,
+                expected_inner,
+                actual_inner,
+                generic_bindings,
+                shape_bindings,
+                seen,
+            );
+        }
+        if !matches!(
+            types.get(actual),
+            Type::Primitive(radix_types::Primitive::Nihil)
+        ) {
+            return try_bind_generic_type_witness(
+                types,
+                expected_inner,
+                actual,
+                generic_bindings,
+                shape_bindings,
+                seen,
+            );
+        }
     }
 
     match (types.get(expected), types.get(actual)) {

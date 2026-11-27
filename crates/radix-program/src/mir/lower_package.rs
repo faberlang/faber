@@ -1314,9 +1314,22 @@ fn imported_function_params_for_caller<'a>(
             record_field_symbols: &record_field_symbols,
         };
         let mut imported_types = HashMap::new();
+        let needs_param_types = imported
+            .params
+            .iter()
+            .any(|param| param.optional && param.default.is_none());
         let mut params = Vec::with_capacity(imported.params.len());
         let mut failed = false;
         for param in &imported.params {
+            let ty = needs_param_types.then(|| {
+                import_semantic_type_with_nominal(
+                    source_types,
+                    &mut caller.types,
+                    param.ty,
+                    &mut imported_types,
+                    Some(&nominal),
+                )
+            });
             let default = match &param.default {
                 Some(default) => match transplant_expr(
                     default,
@@ -1344,6 +1357,7 @@ fn imported_function_params_for_caller<'a>(
                 None => None,
             };
             params.push(radix_mir_lower::lower::ImportedCallableParam {
+                ty,
                 optional: param.optional,
                 default,
             });

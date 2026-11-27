@@ -47,6 +47,15 @@ pub(super) const ISSUE_RUNTIME_EXTENT_FIXED_CALL: &str = "runtime_extent_fixed_c
 /// parameter or an explicit lift instead of an implicit value-to-size dependency.
 pub(super) const ISSUE_SIGNATURE_EXTENT_BARE_VALUE_NAME: &str = "signature_extent_bare_value_name";
 
+struct CollectedTensorShape {
+    parameter: u32,
+    fields: Vec<Symbol>,
+    shape: IndexId,
+    span: Span,
+    element: bool,
+    optional: bool,
+}
+
 impl TypeChecker<'_> {
     /// Recognize a whole-shape value binding rather than a scalar extent.
     ///
@@ -598,25 +607,38 @@ impl TypeChecker<'_> {
         for (parameter, param) in params.iter().enumerate() {
             let mut fields = Vec::new();
             let mut seen = FxHashSet::default();
+            let resolved_param_ty = self.resolve_inferred_type(param.ty);
+            let optional = param.optional || self.types.nullable_inner(resolved_param_ty).is_some();
             self.collect_tensor_shapes(
-                u32::try_from(parameter).unwrap_or(u32::MAX),
+                (
+                    u32::try_from(parameter).unwrap_or(u32::MAX),
+                    param.span,
+                    optional,
+                ),
                 param.ty,
                 &mut fields,
                 &mut seen,
                 &mut shapes,
-                param.span,
             );
         }
-        // A list element's extent is a carrier of last resort: an empty list has none. Rank the
-        // witnesses so a tensor parameter (or record field) always supplies a size first.
-        shapes.sort_by_key(|(_, _, _, _, element)| *element);
+        // Prefer required tensor parameters/fields over list elements (empty list has none)
+        // and over optional/nullable carriers (absent optional has none) when picking N witnesses.
+        shapes.sort_by_key(|shape| (shape.optional, shape.element));
 
         // Witnesses must be installed before repeated dimensions are compared.
         // A direct N or invertible N + offset can supply N; later axes then
         // constrain that same witness instead of creating independent sizes.
         self.install_shape_symbol_witnesses(type_params, params, &shapes);
 
-        for (parameter, fields, shape, span, element) in shapes {
+        for CollectedTensorShape {
+            parameter,
+            fields,
+            shape,
+            span,
+            element,
+            ..
+        } in shapes
+        {
             // A list's elements need not agree with each other or with the list's first one at
             // entry, and an empty list has no first element to read: no entry equation.
             if element {
@@ -688,9 +710,17 @@ impl TypeChecker<'_> {
         &mut self,
         type_params: &[radix_hir::HirTypeParam],
         params: &[HirParam],
-        shapes: &[(u32, Vec<Symbol>, IndexId, Span, bool)],
+        shapes: &[CollectedTensorShape],
     ) {
-        for (parameter, fields, shape, span, element) in shapes {
+        for CollectedTensorShape {
+            parameter,
+            fields,
+            shape,
+            span,
+            element,
+            ..
+        } in shapes
+        {
             let Some(dims) = Self::shape_dimensions(*shape, self.types) else {
                 continue;
             };
@@ -881,15 +911,20 @@ impl TypeChecker<'_> {
     /// no tensors.
     fn collect_tensor_shapes(
         &mut self,
-        parameter: u32,
+        site: (u32, Span, bool),
         ty: TypeId,
         fields: &mut Vec<Symbol>,
         seen: &mut FxHashSet<TypeId>,
-        out: &mut Vec<(u32, Vec<Symbol>, IndexId, Span, bool)>,
-        span: Span,
+        out: &mut Vec<CollectedTensorShape>,
     ) {
+        let (parameter, span, optional) = site;
         let ty = self.resolve_inferred_type(ty);
         if !seen.insert(ty) {
+            return;
+        }
+        if let Some(inner) = self.types.nullable_inner(ty) {
+            self.collect_tensor_shapes((parameter, span, true), inner, fields, seen, out);
+            seen.remove(&ty);
             return;
         }
         match self.types.get(ty).clone() {
@@ -897,7 +932,14 @@ impl TypeChecker<'_> {
             | Type::Matrix(_, shape)
             | Type::Sparsa(_, shape)
             | Type::Vector(_, shape) => {
-                out.push((parameter, fields.clone(), shape, span, false));
+                out.push(CollectedTensorShape {
+                    parameter,
+                    fields: fields.clone(),
+                    shape,
+                    span,
+                    element: false,
+                    optional,
+                });
             }
             // A list parameter directly holding tensors carries their extent through its first
             // element. Lists nested in records, or inside other lists, carry nothing.
@@ -908,39 +950,60 @@ impl TypeChecker<'_> {
                 | Type::Sparsa(_, shape)
                 | Type::Vector(_, shape) = self.types.get(element).clone()
                 {
-                    out.push((parameter, Vec::new(), shape, span, true));
+                    out.push(CollectedTensorShape {
+                        parameter,
+                        fields: Vec::new(),
+                        shape,
+                        span,
+                        element: true,
+                        optional,
+                    });
                 }
             }
             Type::Record(record_fields) => {
                 for (name, field_ty) in record_fields {
                     fields.push(name);
-                    self.collect_tensor_shapes(parameter, field_ty, fields, seen, out, span);
+                    self.collect_tensor_shapes(
+                        (parameter, span, optional),
+                        field_ty,
+                        fields,
+                        seen,
+                        out,
+                    );
                     fields.pop();
                 }
             }
             Type::Applied(base, _) => {
                 let base = self.resolve_inferred_type(base);
                 if let Type::Struct(def_id) = self.types.get(base).clone() {
-                    let field_types = self
+                    let mut field_types = self
                         .structs
                         .get(&def_id)
                         .map(|info| {
                             info.fields
                                 .iter()
-                                .map(|(name, field)| (*name, field.ty))
+                                .map(|(name, field)| (*name, field.ty, field.optional))
                                 .collect::<Vec<_>>()
                         })
                         .unwrap_or_default();
-                    for (name, field_ty) in field_types {
+                    // Sort deterministically rather than inheriting `FxHashMap` iteration order.
+                    field_types.sort_by_key(|(name, _, field_optional)| (*field_optional, name.0));
+                    for (name, field_ty, field_optional) in field_types {
                         let field_ty = self.applied_field_type(ty, def_id, field_ty);
                         fields.push(name);
-                        self.collect_tensor_shapes(parameter, field_ty, fields, seen, out, span);
+                        self.collect_tensor_shapes(
+                            (parameter, span, optional || field_optional),
+                            field_ty,
+                            fields,
+                            seen,
+                            out,
+                        );
                         fields.pop();
                     }
                 }
             }
             Type::Alias(_, inner) | Type::Ref(_, inner) => {
-                self.collect_tensor_shapes(parameter, inner, fields, seen, out, span);
+                self.collect_tensor_shapes((parameter, span, optional), inner, fields, seen, out);
             }
             _ => {}
         }

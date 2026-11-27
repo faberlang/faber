@@ -1004,6 +1004,7 @@ fn collect_library_functions(
                     .params
                     .iter()
                     .map(|param| ImportedParamMeta {
+                        ty: param.ty,
                         optional: param.optional,
                         default: param.default.clone(),
                     })
@@ -1435,6 +1436,7 @@ pub(super) fn top_level_functions(unit: &AnalyzedProgramNode) -> Vec<TopLevelFun
                     .params
                     .iter()
                     .map(|param| ImportedParamMeta {
+                        ty: param.ty,
                         optional: param.optional,
                         default: param.default.clone(),
                     })
@@ -1451,6 +1453,8 @@ pub(super) fn top_level_functions(unit: &AnalyzedProgramNode) -> Vec<TopLevelFun
 /// and is not sufficient to validate call arity or named-argument binding.
 #[derive(Clone)]
 pub(super) struct ImportedParamMeta {
+    /// Parameter type in the defining module's type table.
+    pub ty: TypeId,
     /// Whether callers may omit this argument, including optional markers and explicit defaults.
     pub optional: bool,
     /// Analyzed default in the defining module's arenas, or `None` when no default was declared.

@@ -500,6 +500,9 @@ pub(super) unsafe extern "C" fn tensor_shape_check(
             .map(|(tag, bits)| shape_argument_value(arena, state, tag, bits))
             .collect::<Vec<_>>();
         for binding in &check.size_bindings {
+            if radix_mir_values::shape_expr_uses_nil_carrier(&binding.witness, &arguments) {
+                continue;
+            }
             if let Err(error) =
                 recoverable_shape_expression_value(&binding.witness, &arguments, Span::default())
             {

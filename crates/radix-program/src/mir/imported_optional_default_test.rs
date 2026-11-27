@@ -127,3 +127,73 @@ fn imported_optional_default_scalar_and_text_run() {
         ]
     );
 }
+
+#[test]
+fn imported_generic_optional_tensor_links_and_validates() {
+    let dir = crate::test_support::test_temp_dir("imported-optional-tensor-generic");
+    let lib = r#"+++
+locale = "en"
++++
+@ public
+class OptTensor<size N> {
+    let tensor<f32, [N]> buf
+    let tensor<f32, [N]> extra optional
+}
+
+@ public
+kernel fill<size N>(tensor<f32, [N]> fdom, mut tensor<f32, [N]> fout, f32 fval) → void {
+    for from fdom at [i] thread lane let ? {
+        fout[[i]] ← fval
+    }
+}
+
+@ public
+fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> gx optional) → void {
+    if gx not is none {
+        fill(gx, mut gout, 20.0)
+    } else {
+        fill(gdom, mut gout, 10.0)
+    }
+}
+
+@ public
+fn go_read<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, OptTensor<N> ge) → void {
+    if ge.extra not is none {
+        fill(ge.extra, mut gout, 7.0)
+    } else {
+        fill(ge.buf, mut gout, 6.0)
+    }
+}
+"#;
+    let main = r#"+++
+locale = "en"
++++
+import from "./util" util
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    util.u4(dom, mut out)
+    util.u4(dom, mut out, dom)
+    let util.OptTensor<4> omitted ← util.OptTensor<4> { buf = dom }
+    let util.OptTensor<4> present ← util.OptTensor<4> { buf = dom, extra = dom }
+    util.go_read(dom, mut out, omitted)
+    util.go_read(dom, mut out, present)
+    print out[[0]]
+}
+"#;
+    let entry = write_package(dir.as_ref(), lib, main);
+    let config = Config::default().with_library_home(dir.join("libhome"));
+    with_interpreted_lowered_package_mir(
+        &config,
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |_lowered| {},
+    )
+    .unwrap_or_else(|diagnostics| {
+        panic!(
+            "imported generic optional tensor package must lower and validate, got {:?}",
+            issues(&diagnostics)
+        )
+    });
+}

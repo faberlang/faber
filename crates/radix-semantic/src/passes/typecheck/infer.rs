@@ -862,6 +862,24 @@ impl TypeChecker<'_> {
                     }
                 }
                 UnifyPolicy::Assign => {
+                    // Assigning a non-nullable value into a nullable slot (`T ∪ none` or `Option<T>`)
+                    // unifies against the nullable payload so generic/size holes inside the slot solve
+                    // and record shape obligations just as for a direct `T` slot.
+                    if self.types.nullable_inner(left).is_none()
+                        && !matches!(
+                            self.types.get(self.peel_nominal_aliases(left)),
+                            Type::Primitive(Primitive::Nihil) | Type::Union(_) | Type::Option(_)
+                        )
+                        && let Some(right_inner) = self.types.nullable_inner(right)
+                    {
+                        let inner = self.unify_with_policy(left, right_inner, span, issue, policy);
+                        return if matches!(self.types.get(right), Type::Option(_)) {
+                            self.types.option(inner)
+                        } else {
+                            let nihil = self.types.primitive(Primitive::Nihil);
+                            self.types.intern(Type::Union(vec![inner, nihil]))
+                        };
+                    }
                     if self.types.is_assignable(left, right) {
                         return right;
                     }

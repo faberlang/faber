@@ -450,6 +450,8 @@ pub use radix_types::KernelLowering;
 /// namespace. Entries follow callee parameter order.
 #[derive(Debug, Clone)]
 pub struct ImportedCallableParam {
+    /// Transplanted parameter type in the caller's type table, when available.
+    pub ty: Option<TypeId>,
     /// Whether omission is permitted without an explicit default expression.
     pub optional: bool,
     /// Expression evaluated at an omitted argument site; `None` means no explicit default.

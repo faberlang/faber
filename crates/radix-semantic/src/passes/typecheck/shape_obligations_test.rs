@@ -975,3 +975,119 @@ fn step_ref(ref Workspace<4> ws, mut tensor<f32, [4]> out) → void {
     let result = crate::test_support::analyze_source_with_config(source, config);
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
+
+#[test]
+fn optional_tensor_field_before_required_does_not_steal_size_witness() {
+    let source = r#"
+class OnlyOpt<size N> {
+    let tensor<f32, [N]> extra optional
+}
+
+class OptFirst<size N> {
+    let tensor<f32, [N]> extra optional
+    let tensor<f32, [N]> buf
+}
+
+@ public
+fn go_only_opt<size N>(OnlyOpt<N> ge, tensor<f32, [N]> gdom) → void {
+    let _ x ← gdom
+}
+
+@ public
+fn go_opt_first<size N>(OptFirst<N> ge) → void {
+    let _ x ← ge.buf
+}
+"#;
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let analyzed = crate::test_support::analyze_source_with_config(source, config);
+    assert!(analyzed.is_ok(), "{:?}", analyzed.diagnostics);
+    let interner = &analyzed.interner;
+    for (fn_name, expected_field) in [("go_only_opt", None), ("go_opt_first", Some("buf"))] {
+        let def_id = analyzed
+            .hir
+            .as_ref()
+            .expect("hir")
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                radix_hir::HirItemKind::Function(func)
+                    if interner.resolve(func.name) == fn_name =>
+                {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .expect("function def_id");
+        let bindings = analyzed
+            .result
+            .shape_obligations
+            .function_size_bindings
+            .get(&def_id)
+            .expect("size binding for N");
+        assert_eq!(bindings.len(), 1);
+        match (
+            analyzed.types.get_index(bindings[0].witness),
+            expected_field,
+        ) {
+            (
+                IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis { parameter, .. }),
+                None,
+            ) => {
+                assert_eq!(
+                    *parameter, 1,
+                    "required gdom must witness N before optional ge"
+                );
+            }
+            (
+                IndexExpr::Runtime(RuntimeExtentId::FunctionParameterFieldAxis {
+                    parameter,
+                    fields,
+                    ..
+                }),
+                Some(field),
+            ) => {
+                assert_eq!(*parameter, 0);
+                assert_eq!(fields.len(), 1);
+                assert_eq!(
+                    interner.resolve(fields[0]),
+                    field,
+                    "required buf must witness N before optional extra"
+                );
+            }
+            (other, expected) => {
+                panic!("unexpected witness for {fn_name} (expected {expected:?}): {other:?}")
+            }
+        }
+    }
+}
+
+#[test]
+fn union_none_generic_tensor_param_accepts_concrete_tensor() {
+    let source = r#"
+fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> ∪ none gx) → void {
+    if gx not is none {
+        let _ y ← gx
+    } else {
+        let _ y ← gdom
+    }
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    u4(dom, mut out, dom)
+    u4(dom, mut out, null)
+}
+"#;
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let analyzed = crate::test_support::analyze_source_with_config(source, config);
+    assert!(analyzed.is_ok(), "{:?}", analyzed.diagnostics);
+}

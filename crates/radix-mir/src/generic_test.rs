@@ -920,6 +920,49 @@ fn instantiate_existing_generic_type_recurses_through_tuple_elements() {
 }
 
 #[test]
+fn bind_witness_nullable_expected_accepts_non_nullable_payload_and_nihil() {
+    let mut types = TypeTable::new();
+    let element = f32_ty(&mut types);
+    let n = types.intern_index(IndexExpr::Param(Symbol(230)));
+    let formal_shape = types.intern_index(IndexExpr::Tuple(vec![n]));
+    let formal_tensor = types.intern(Type::Tensor(element, formal_shape));
+    let expected_option = types.intern(Type::Option(formal_tensor));
+    let nihil = types.primitive(Primitive::Nihil);
+    let expected_union = types.intern(Type::Union(vec![formal_tensor, nihil]));
+
+    let lit_four = types.intern_index(IndexExpr::Literal(4));
+    let concrete_shape = types.intern_index(IndexExpr::Tuple(vec![lit_four]));
+    let concrete_tensor = types.intern(Type::Tensor(element, concrete_shape));
+
+    for expected in [expected_option, expected_union] {
+        let mut bindings = MirGenericBindings::default();
+        let mut shape_bindings = MirShapeBindings::default();
+        assert!(bind_generic_type_witness_with_shapes(
+            &types,
+            MirType::semantic(expected),
+            MirType::semantic(concrete_tensor),
+            &mut bindings,
+            &mut shape_bindings,
+        ));
+        let bound = shape_bindings
+            .get(&Symbol(230))
+            .copied()
+            .expect("size param N must bind through nullable expected tensor");
+        assert_eq!(types.get_index(bound), &IndexExpr::Literal(4));
+
+        let mut nil_bindings = MirGenericBindings::default();
+        let mut nil_shapes = MirShapeBindings::default();
+        assert!(bind_generic_type_witness_with_shapes(
+            &types,
+            MirType::semantic(expected),
+            MirType::semantic(nihil),
+            &mut nil_bindings,
+            &mut nil_shapes,
+        ));
+    }
+}
+
+#[test]
 fn instantiate_generic_type_with_shapes_substitutes_tuple_tensor_shape() {
     let mut types = TypeTable::new();
     let element = f32_ty(&mut types);

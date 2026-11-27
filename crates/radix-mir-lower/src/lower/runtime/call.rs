@@ -40,55 +40,57 @@ impl FunctionBuilder<'_> {
         }
 
         if let Some(params) = self.context.callable_param_lower_meta(callee) {
-            let mut lowered = Vec::with_capacity(params.len());
-            for (index, param) in params.iter().enumerate() {
-                if let Some(arg) = args.get(index) {
-                    self.set_witness_call_argument(u32::try_from(index).unwrap_or(u32::MAX));
-                    lowered.push(self.lower_call_arg_value(&arg.expr)?);
-                } else if let Some(default) = param.default {
-                    lowered.push(self.lower_call_arg_value(default)?);
-                } else if param.optional {
-                    let instantiated = self.instantiate_omitted_optional_param_ty(param.ty, &params, args, span);
-                    lowered.push(self.omitted_optional_operand(instantiated, span));
-                } else {
-                    self.errors.push(MirError::unsupported(
-                        span,
-                        "call missing required argument before MIR lowering completed",
-                    ));
-                    return None;
-                }
-            }
-            return Some(lowered);
+            return self.lower_callable_meta_args(&params, args, span);
         }
 
         // Short imported metadata must not silently drop trailing actual arguments.
         if let Some(params) = self.context.imported_function_params.get(&callee).cloned()
             && params.len() >= args.len()
         {
-            let mut lowered = Vec::with_capacity(params.len());
-            for (index, param) in params.iter().enumerate() {
-                if let Some(arg) = args.get(index) {
-                    self.set_witness_call_argument(u32::try_from(index).unwrap_or(u32::MAX));
-                    lowered.push(self.lower_call_arg_value(&arg.expr)?);
-                } else if let Some(default) = &param.default {
-                    lowered.push(self.lower_call_arg_value(default)?);
-                } else if param.optional {
-                    lowered.push(self.omitted_optional_operand(None, span));
-                } else {
-                    self.errors.push(MirError::unsupported(
-                        span,
-                        "call missing required argument before MIR lowering completed",
-                    ));
-                    return None;
-                }
-            }
-            return Some(lowered);
+            let meta: Vec<CallableParamLowerMeta<'_>> = params
+                .iter()
+                .map(|param| CallableParamLowerMeta {
+                    ty: param.ty,
+                    optional: param.optional,
+                    default: param.default.as_ref(),
+                })
+                .collect();
+            return self.lower_callable_meta_args(&meta, args, span);
         }
 
         let mut lowered = Vec::with_capacity(args.len());
         for (ordinal, arg) in args.iter().enumerate() {
             self.set_witness_call_argument(u32::try_from(ordinal).unwrap_or(u32::MAX));
             lowered.push(self.lower_call_arg_value(&arg.expr)?);
+        }
+        Some(lowered)
+    }
+
+    /// Lower direct call arguments against ordered parameter metadata, filling omitted defaults
+    /// and bare-optional placeholders with instantiated parameter types.
+    fn lower_callable_meta_args(
+        &mut self,
+        params: &[CallableParamLowerMeta<'_>],
+        args: &[HirCallArg],
+        span: Span,
+    ) -> Option<Vec<MirOperand>> {
+        let mut lowered = Vec::with_capacity(params.len());
+        for (index, param) in params.iter().enumerate() {
+            if let Some(arg) = args.get(index) {
+                self.set_witness_call_argument(u32::try_from(index).unwrap_or(u32::MAX));
+                lowered.push(self.lower_call_arg_value(&arg.expr)?);
+            } else if let Some(default) = param.default {
+                lowered.push(self.lower_call_arg_value(default)?);
+            } else if param.optional {
+                let instantiated = self.instantiate_omitted_optional_param_ty(param.ty, params, args, span);
+                lowered.push(self.omitted_optional_operand(instantiated, span));
+            } else {
+                self.errors.push(MirError::unsupported(
+                    span,
+                    "call missing required argument before MIR lowering completed",
+                ));
+                return None;
+            }
         }
         Some(lowered)
     }
@@ -136,6 +138,9 @@ impl FunctionBuilder<'_> {
             &index,
         ) {
             Ok(instantiated) => Some(instantiated.semantic_id()),
+            // A nullable parameter (`T ∪ none`) whose concrete `Option<T'>` was not already
+            // interned can cross as bare `nil` instead of leaking callee-local `Param` nodes.
+            Err(_) if self.types.nullable_inner(ty).is_some() => None,
             Err(_) => Some(ty),
         }
     }

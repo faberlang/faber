@@ -38,9 +38,12 @@ impl Fixture {
         let mut imported_function_params = FxHashMap::default();
         imported_function_params.insert(
             WITH_DEFAULT,
-            vec![ImportedCallableParam { optional: true, default: Some(self.literal(5, 1)) }],
+            vec![ImportedCallableParam { ty: None, optional: true, default: Some(self.literal(5, 1)) }],
         );
-        imported_function_params.insert(BARE_OPTIONAL, vec![ImportedCallableParam { optional: true, default: None }]);
+        imported_function_params.insert(
+            BARE_OPTIONAL,
+            vec![ImportedCallableParam { ty: None, optional: true, default: None }],
+        );
         let mut builder = FunctionBuilder::new(&self.types);
         builder.context = FunctionBuilderContext {
             interner: Some(&self.interner),
@@ -92,5 +95,65 @@ fn imported_default_explicit_argument_wins() {
         lowered,
         Some(vec![MirOperand::Constant(MirConstant::Int(1))]),
         "an explicit call argument takes precedence over the imported default",
+    );
+}
+
+#[test]
+fn imported_generic_optional_tensor_instantiates_omitted_placeholder() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let interner = Interner::new();
+    let size_sym = Symbol(2);
+    let param_n = types.intern_index(radix_types::IndexExpr::Param(size_sym));
+    let param_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![param_n]));
+    let formal_tensor = types.intern(Type::Tensor(f32_ty, param_shape));
+
+    let lit_four = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let concrete_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![lit_four]));
+    let concrete_tensor = types.intern(Type::Tensor(f32_ty, concrete_shape));
+
+    let mut imported_function_params = FxHashMap::default();
+    imported_function_params.insert(
+        BARE_OPTIONAL,
+        vec![
+            ImportedCallableParam { ty: Some(formal_tensor), optional: false, default: None },
+            ImportedCallableParam { ty: Some(formal_tensor), optional: true, default: None },
+        ],
+    );
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context = FunctionBuilderContext {
+        interner: Some(&interner),
+        imported_function_params: Arc::new(imported_function_params),
+        ..FunctionBuilderContext::empty()
+    };
+
+    let arg_expr = HirExpression {
+        id: radix_hir::HirId(1),
+        kind: HirExpressionKind::Literal(HirLiteral::Nil),
+        span: Span::default(),
+        ty: Some(concrete_tensor),
+    };
+    let args = [HirCallArg { name: None, spread: false, marker: None, expr: arg_expr, span: Span::default() }];
+
+    let lowered = builder
+        .lower_direct_call_args(BARE_OPTIONAL, &args, Span::default())
+        .expect("an imported omitted generic optional tensor lowers");
+
+    assert_eq!(lowered.len(), 2);
+    let MirOperand::Temp(temp) = lowered[1] else {
+        panic!(
+            "expected materialized temp for imported omitted optional tensor, got {:?}",
+            lowered[1]
+        );
+    };
+    let slot = builder
+        .temps
+        .iter()
+        .find(|candidate| candidate.id == temp)
+        .unwrap_or_else(|| panic!("the omitted argument temp {temp:?} is declared"));
+    assert_eq!(
+        slot.ty.semantic_id(),
+        concrete_tensor,
+        "imported omitted optional tensor must instantiate to tensor<f32, [4]>",
     );
 }

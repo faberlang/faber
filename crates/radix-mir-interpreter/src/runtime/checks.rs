@@ -269,6 +269,9 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             .map(|argument| self.eval_operand(argument, span))
             .collect::<Result<Vec<_>, _>>()?;
         for binding in &check.size_bindings {
+            if radix_mir_values::shape_expr_uses_nil_carrier(&binding.witness, &arguments) {
+                continue;
+            }
             // A bad size witness fails the size lift, not a shape equality relation.
             recoverable_shape_expression_value(&binding.witness, &arguments, span).map_err(
                 |error| RunnerError::internal_with_issue(span, error.message, "size_lift_negative"),
