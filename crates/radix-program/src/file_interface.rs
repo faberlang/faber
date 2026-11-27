@@ -368,6 +368,11 @@ fn insert_file_export_items(
                     .field_walk_templates
                     .insert(name.clone(), template);
             }
+            if analysis.radix_lanes.lane_for(item.def_id)
+                == Some(radix_module::semantic::RadixLane::Air)
+            {
+                interface.air_callables.insert(name.clone());
+            }
             let availability: Vec<_> = item
                 .annotations
                 .iter()

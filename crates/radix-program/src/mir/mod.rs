@@ -30,6 +30,7 @@ mod air_backward;
 #[path = "air_backward_stub.rs"]
 mod air_backward;
 mod air_specialize;
+mod air_specialize_infer;
 mod cli_bind;
 /// CLI record/dispatch planning and semantic-type import into the entry arena.
 pub(crate) mod cli_plan;
@@ -583,7 +584,7 @@ struct PackageMirLinks {
     /// share one import/member target until package planning resolves their
     /// concrete generic key; this map then gives each call its instance
     /// synthetic source identity.
-    air_calls: HashMap<(PathBuf, u32, u32, DefId), DefId>,
+    air_calls: HashMap<(PathBuf, Option<DefId>, u32, u32, DefId), DefId>,
     /// Export spellings used to validate namespace member access during rewriting.
     namespaces: NamespaceExports,
     /// Unit-local sources mapped to package synthetic definitions.

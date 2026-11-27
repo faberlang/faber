@@ -1236,3 +1236,143 @@ functio total(tf32[4] x) → fractus {
     );
     expect_air_issue(&errors, "reducta_expression_unsupported");
 }
+
+fn imported_air_test_interface(mark_air: bool) -> crate::file_interface::FileInterface {
+    use crate::SemanticParamMode;
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceParam,
+        InterfaceTypeSnapshot,
+    };
+    use radix_types::Primitive;
+
+    let f32_snap = InterfaceTypeSnapshot::Primitive(Primitive::Fractus);
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "act".to_owned(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            type_params: Vec::new(),
+            tensor_edge_policy_requirements: Vec::new(),
+            params: vec![InterfaceParam {
+                ty: f32_snap.clone(),
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+                axis: false,
+            }],
+            ret: Box::new(f32_snap.clone()),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_free: true,
+            is_pure: true,
+            eligibility: None,
+            device: None,
+        }),
+    });
+    interface.insert(FileExport {
+        name: "comb".to_owned(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            type_params: Vec::new(),
+            tensor_edge_policy_requirements: Vec::new(),
+            params: vec![
+                InterfaceParam {
+                    ty: f32_snap.clone(),
+                    mode: SemanticParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                    axis: false,
+                },
+                InterfaceParam {
+                    ty: f32_snap.clone(),
+                    mode: SemanticParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                    axis: false,
+                },
+            ],
+            ret: Box::new(f32_snap),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_free: true,
+            is_pure: true,
+            eligibility: None,
+            device: None,
+        }),
+    });
+    if mark_air {
+        interface.air_callables.insert("act".to_owned());
+        interface.air_callables.insert("comb".to_owned());
+    }
+    interface
+}
+
+fn run_air_with_import_interface(source: &str, mark_air: bool) -> Vec<SemanticError> {
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use std::collections::BTreeMap;
+
+    let interface = imported_air_test_interface(mark_air);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    let exports = BTreeMap::from([
+        ("act".to_owned(), VisibilityTier::Publica),
+        ("comb".to_owned(), VisibilityTier::Publica),
+    ]);
+    config.namespace_exports = BTreeMap::from([
+        ("nn".to_owned(), exports.clone()),
+        ("./nn".to_owned(), exports),
+    ]);
+    config.file_interfaces = BTreeMap::from([
+        ("nn".to_owned(), interface.clone()),
+        ("./nn".to_owned(), interface),
+    ]);
+    let analyzed = crate::test_support::analyze_source_with_config_la(source, config);
+    assert_no_typecheck_error(&analyzed.diagnostics);
+    analyzed
+        .diagnostics
+        .iter()
+        .filter(|err| !matches!(err.kind, SemanticErrorKind::Warning(_)) && !is_post_air_only(err))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn air_lane_admits_imported_air_callable_via_namespace_selective_and_combine() {
+    let errors = run_air_with_import_interface(
+        r#"
+importa ex "./nn" * ut nn
+importa ex "./nn" sit { act, comb }
+
+@ radix lane "air"
+functio loss(tf32[2, 2] x, fractus a) → fractus {
+    sit fractus y ← nn.act(a) + act(a)
+    redde x.reducta(comb, y)
+}
+"#,
+        true,
+    );
+    assert!(errors.is_empty(), "unexpected AIR errors: {errors:?}");
+}
+
+#[test]
+fn air_lane_declines_imported_non_air_callable_via_namespace_and_selective() {
+    let errors = run_air_with_import_interface(
+        r#"
+importa ex "./nn" * ut nn
+importa ex "./nn" sit { act }
+
+@ radix lane "air"
+functio loss(fractus a) → fractus {
+    redde nn.act(a) + act(a)
+}
+"#,
+        false,
+    );
+    expect_air_issue(&errors, "non_air_call");
+    let non_air_count = errors
+        .iter()
+        .filter(|err| {
+            err.kind == SemanticErrorKind::AirPurityViolation && err.issue() == Some("non_air_call")
+        })
+        .count();
+    assert_eq!(non_air_count, 2, "expected both calls rejected: {errors:?}");
+}

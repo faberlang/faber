@@ -54,6 +54,7 @@ fn file_interface_identity_rejects_empty_provider_and_module_path() {
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: Some(identity),
             },
         ));
@@ -1970,6 +1971,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: None,
             },
         )],
@@ -2033,6 +2035,7 @@ fn function_export_valid_generic_param_name_loads() {
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: None,
             },
         )],
@@ -2638,6 +2641,7 @@ fn artifact_with_compiled_device_contract(
             const_members: Vec::new(),
             canonical_exports: Vec::new(),
             field_walk_templates: Vec::new(),
+            air_callables: Vec::new(),
             exports: vec![(
                 Symbol(1),
                 FileExportSnapshot::Function(radix_types::FuncSig {
@@ -2836,6 +2840,41 @@ fn ordinary_eligibility_contract_rejects_malformed_members_bodies_and_signatures
         }
         assert!(
             decode(&encode(&artifact).expect("encode malformed proof")).is_err(),
+            "{corruption}"
+        );
+    }
+}
+
+#[test]
+fn air_callables_survive_fhir_roundtrip_and_reject_invalid_members() {
+    let mut artifact = artifact_with_ordinary_eligibility_contract();
+    artifact.resolver.file_interfaces[0].1.air_callables = vec![Symbol(1)];
+    let decoded = decode(&encode(&artifact).expect("encode air_callables")).expect("decode");
+    assert_eq!(
+        decoded.resolver.file_interfaces[0].1.air_callables,
+        vec![Symbol(1)]
+    );
+
+    for corruption in 0..4 {
+        let mut bad = artifact.clone();
+        let iface = &mut bad.resolver.file_interfaces[0].1;
+        match corruption {
+            // Duplicate member.
+            0 => iface.air_callables.push(Symbol(1)),
+            // Dangling symbol outside interner bounds.
+            1 => iface.air_callables = vec![Symbol(99_999)],
+            // Names a symbol not in exports.
+            2 => iface.exports.clear(),
+            // Names a non-function export.
+            _ => {
+                iface.exports[0].1 = crate::artifact::FileExportSnapshot::Type {
+                    ty: TypeId(0),
+                    def_id: None,
+                };
+            }
+        }
+        assert!(
+            decode(&encode(&bad).expect("encode malformed air_callables")).is_err(),
             "{corruption}"
         );
     }

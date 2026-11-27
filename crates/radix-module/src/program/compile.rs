@@ -1226,6 +1226,7 @@ fn cached_import_target(
     // read inlines.
     apply_static_field_defaults(&mut interface, &provider_unit);
     apply_field_walk_templates(&mut interface, &provider_unit);
+    apply_air_callables(&mut interface, &provider_unit);
     {
         let mut cache = session.memos.import_targets.borrow_mut();
         for key in std::iter::once(raw_key).chain(canonical_key) {
@@ -1345,6 +1346,54 @@ fn apply_field_walk_templates(interface: &mut FileInterface, provider: &crate::d
         .ok();
         interface.field_walk_templates.insert(name, template);
     }
+}
+
+/// Record exported functions assigned to `RadixLane::Air` from the analyzed provider unit.
+fn apply_air_callables(interface: &mut FileInterface, provider: &crate::driver::CarriedProviderUnit) {
+    let Some(unit) = provider.lock_unit() else {
+        return;
+    };
+    for item in &unit.hir.items {
+        let HirItemKind::Function(func) = &item.kind else {
+            continue;
+        };
+        if !hir_annotations_mark_air_lane(&item.annotations, &unit.interner) {
+            continue;
+        }
+        let name = unit.interner.resolve(func.name).to_owned();
+        if interface.exports.contains_key(&name) {
+            interface.air_callables.insert(name);
+        }
+    }
+}
+
+/// Whether lowered HIR annotations explicitly assign a function to the `"air"` radix lane.
+fn hir_annotations_mark_air_lane(annotations: &[crate::hir::HirAnnotation], interner: &crate::lexer::Interner) -> bool {
+    annotations.iter().any(|annotation| {
+        interner.resolve(annotation.family) == "radix"
+            && annotation.fields.iter().any(|field| {
+                interner.resolve(field.name) == "lane"
+                    && matches!(
+                        &field.value,
+                        crate::hir::HirAnnotationValue::String(sym)
+                            | crate::hir::HirAnnotationValue::Symbol(sym)
+                            if interner.resolve(*sym) == "air"
+                    )
+            })
+    })
+}
+
+/// Whether statement annotations explicitly assign a function to the `"air"` radix lane.
+fn func_annotations_mark_air_lane(annotations: &[Annotation], interner: &crate::lexer::Interner) -> bool {
+    annotations.iter().any(|annotation| match &annotation.kind {
+        AnnotationKind::RadixLane(lane) => interner.resolve(lane.lane) == "air",
+        AnnotationKind::Braced(braced) => crate::syntax::braced_radix_lane_view(braced, interner)
+            .is_some_and(|view| interner.resolve(view.lane) == "air"),
+        AnnotationKind::Statement(stmt) => {
+            crate::syntax::radix_lane_from_stmt(stmt, interner).is_some_and(|view| interner.resolve(view.lane) == "air")
+        }
+        _ => false,
+    })
 }
 
 /// Enrich function exports with analyzed tensor edge-policy requirements, or remove unsafe exports.
@@ -2475,6 +2524,9 @@ fn file_interface_for_program_with_access_markers(
             let gates = unavailable_gates_from_annotations(&stmt.annotations, interner);
             if !gates.is_empty() {
                 interface.unavailable.insert(export.name.clone(), gates);
+            }
+            if func_annotations_mark_air_lane(&stmt.annotations, interner) {
+                interface.air_callables.insert(export.name.clone());
             }
         }
         interface.insert(export);

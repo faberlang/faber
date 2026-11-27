@@ -2348,7 +2348,29 @@ pub(super) fn lower_unit<'a>(
         HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
     >,
 ) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
-    let bundle = super::air_backward::prepare(&mut unit.analysis)
+    lower_unit_with_air_imports(
+        unit,
+        cli_entry_records,
+        no_fuse,
+        kernel_lowering,
+        infer_kernel_helpers,
+        imported_function_params,
+        &[],
+    )
+}
+
+pub(super) fn lower_unit_with_air_imports<'a>(
+    unit: &'a mut AnalyzedProgramNode,
+    cli_entry_records: &CliEntryRecords,
+    no_fuse: bool,
+    kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
+    imported_function_params: &std::sync::Arc<
+        HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
+    >,
+    imported_air: &[super::air_backward::ImportedAirFunction],
+) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
+    let bundle = super::air_backward::prepare_with_imports(&mut unit.analysis, imported_air)
         .map_err(|message| vec![mir_lowering_diag(&unit.path, message)])?;
 
     let result = if unit.analysis.cli_program.is_some() {
@@ -2836,7 +2858,8 @@ pub(super) fn rebuild_merged_validated<'a>(
     extra: Option<&RemappedValidation>,
     template_tokens: &HashMap<DefId, radix_module::runtime_contract::display_tokens::DisplayTokens>,
 ) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
-    let (program, mut context) = merged.validated.into_parts();
+    let (mut program, mut context) = merged.validated.into_parts();
+    super::air_backward::disambiguate_merged_companion_names(&mut program, &mut merged.interner);
     assign_clone_display_tokens(
         &mut context.display_tokens,
         &merged.monomorphizations,

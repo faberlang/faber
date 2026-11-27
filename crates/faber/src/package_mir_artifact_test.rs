@@ -3625,3 +3625,579 @@ fn project_layer(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> 
     );
     assert_eq!(host.stdout_lines, expected);
 }
+
+#[cfg(feature = "device")]
+fn write_en_library_package(lib_root: &Path, name: &str, module: &str, source: &str) {
+    let pkg_root = lib_root.join(name);
+    fs::create_dir_all(pkg_root.join("src")).expect("create library src");
+    fs::write(
+        pkg_root.join("faber.toml"),
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+             [library]\nprovider = \"{name}\"\n\n\
+             [paths]\nsource = \"src\"\n\n\
+             [build]\nkind = \"lib\"\ntarget = \"fmir\"\ntargets = [\"fmir\"]\n\n\
+             [reader]\nlocale = \"en\"\n"
+        ),
+    )
+    .expect("write library manifest");
+    fs::write(pkg_root.join("src").join(format!("{module}.fab")), source)
+        .expect("write library module");
+}
+
+#[cfg(feature = "device")]
+fn write_en_bin_package(app_root: &Path, name: &str, source: &str) -> std::path::PathBuf {
+    fs::create_dir_all(app_root.join("src")).expect("create bin src");
+    fs::write(
+        app_root.join("faber.toml"),
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+             [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n\
+             [build]\ntarget = \"fmir\"\nkind = \"bin\"\n\n\
+             [reader]\nlocale = \"en\"\n"
+        ),
+    )
+    .expect("write bin manifest");
+    let entry = app_root.join("src/main.fab");
+    fs::write(&entry, source).expect("write bin entry");
+    entry
+}
+
+#[cfg(feature = "device")]
+fn run_mir_ok(config: &Config, entry: &Path, label: &str) -> Vec<String> {
+    let mut host = BufferHost::default();
+    let result = run_mir_for_faber(config, entry, &mut host);
+    assert!(
+        result.is_ok(),
+        "{label} should execute, got {:?}",
+        result
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(|diag| (diag.code, diag.issue(), &diag.args))
+            .collect::<Vec<_>>()
+    );
+    host.stdout_lines
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn package_mir_runs_cross_package_ad_with_linear_and_gelu_end_to_end() {
+    let dir = test_temp_dir("package-mir-cross-pkg-linear-gelu");
+    let lib_root = dir.join("libhome");
+    write_en_library_package(
+        &lib_root,
+        "layers",
+        "nn",
+        r#"+++
+locale = "en"
++++
+@ public
+@ radix { lane = "air" }
+fn linear(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b) → tensor<f32, [2, 3]> {
+    return (x · w).added_bias(b)
+}
+
+@ public
+@ radix { lane = "air" }
+fn gelu_layer(tensor<f32, [2, 3]> h) → tensor<f32, [2, 3]> {
+    return h.gelu()
+}
+"#,
+    );
+
+    let entry = write_en_bin_package(
+        &dir.join("app"),
+        "cross-pkg-ad",
+        r#"+++
+locale = "en"
++++
+import from "layers:nn" nn
+
+fn nil() → void { pass }
+
+@ radix { lane = "air" }
+@ radix backward "user_mlp_backward"
+fn user_mlp(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b, tensor<f32, [2, 3]> target) → f32 {
+    let _ h ← nn.linear(x, w, b)
+    let _ act ← nn.gelu_layer(h)
+    let _ diff ← act - target
+    return (diff ⊙ diff).mean()
+}
+
+main {
+    let list<f32> x_data ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> w_data ← [0.5, -0.5, 1.0, 0.25, 0.5, -0.25]
+    let list<f32> b_data ← [0.1, 0.2, 0.3]
+    let list<f32> t_data ← [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    let tensor<f32, [2, 2]> x ← x_data ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 3]> w ← w_data ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3]> b ← b_data ↦ tensor<f32, [3]>
+    let tensor<f32, [2, 3]> target ← t_data ↦ tensor<f32, [2, 3]>
+    print user_mlp(x, w, b, target)
+    let _ gs ← user_mlp_backward(x, w, b, target, nil(), 1.0)
+    print gs[0] ↦ list<f32>
+    print gs[1] ↦ list<f32>
+    print gs[2] ↦ list<f32>
+}
+"#,
+    );
+
+    // Inline oracle in the same package to prove exact parity with the cross-package AD companion.
+    let inline_entry = write_en_bin_package(
+        &dir.join("inline_oracle"),
+        "inline-mlp-oracle",
+        r#"+++
+locale = "en"
++++
+fn nil() → void { pass }
+
+@ radix { lane = "air" }
+@ radix backward "user_mlp_backward"
+fn user_mlp(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b, tensor<f32, [2, 3]> target) → f32 {
+    let _ h ← (x · w).added_bias(b)
+    let _ act ← h.gelu()
+    let _ diff ← act - target
+    return (diff ⊙ diff).mean()
+}
+
+main {
+    let list<f32> x_data ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> w_data ← [0.5, -0.5, 1.0, 0.25, 0.5, -0.25]
+    let list<f32> b_data ← [0.1, 0.2, 0.3]
+    let list<f32> t_data ← [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    let tensor<f32, [2, 2]> x ← x_data ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 3]> w ← w_data ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3]> b ← b_data ↦ tensor<f32, [3]>
+    let tensor<f32, [2, 3]> target ← t_data ↦ tensor<f32, [2, 3]>
+    print user_mlp(x, w, b, target)
+    let _ gs ← user_mlp_backward(x, w, b, target, nil(), 1.0)
+    print gs[0] ↦ list<f32>
+    print gs[1] ↦ list<f32>
+    print gs[2] ↦ list<f32>
+}
+"#,
+    );
+
+    let expected = run_mir_ok(
+        &Config::default().with_target(Target::MirFmirBinary),
+        &inline_entry,
+        "inline MLP oracle",
+    );
+    assert_eq!(expected.len(), 4);
+
+    // 1. Source-built image execution.
+    let cross_cfg = Config::default()
+        .with_target(Target::MirFmirBinary)
+        .with_library_home(lib_root);
+    let actual = run_mir_ok(&cross_cfg, &entry, "cross-package MLP source run");
+    assert_eq!(actual, expected);
+
+    // 2. fmir-text image round-trip.
+    let text_cfg = Config::default()
+        .with_target(Target::MirFmir)
+        .with_library_home(cross_cfg.library_home.clone().expect("libhome"));
+    let image = build_fmir_text_image_for_faber(&text_cfg, &entry, &[])
+        .expect("build cross-package fmir-text image");
+    let mut host = BufferHost::default();
+    run_fmir_text_image_for_faber(&image, &mut host).expect("run cross-package fmir-text image");
+    assert_eq!(host.stdout_lines, expected);
+
+    // 3. Binary artifact round-trip.
+    let artifact = build_mir_artifact_for_faber(&cross_cfg, &entry, &[])
+        .expect("build cross-pkg MIR artifact");
+    let mut host = BufferHost::default();
+    run_mir_artifact_for_faber(&cross_cfg, &artifact, &mut host)
+        .expect("run cross-package MIR binary artifact");
+    assert_eq!(host.stdout_lines, expected);
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn package_mir_runs_cross_package_generic_ad_at_two_sizes() {
+    let dir = test_temp_dir("package-mir-cross-pkg-generic-two-sizes");
+    let lib_root = dir.join("libhome");
+    write_en_library_package(
+        &lib_root,
+        "layers",
+        "nn",
+        r#"+++
+locale = "en"
++++
+@ public
+@ radix { lane = "air" }
+fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [N]> b) → tensor<f32, [M, N]> {
+    return (x · w).added_bias(b)
+}
+"#,
+    );
+
+    let entry = write_en_bin_package(
+        &dir.join("app"),
+        "cross-pkg-generic-two",
+        r#"+++
+locale = "en"
++++
+import from "layers:nn" nn
+
+fn nil() → void { pass }
+
+@ radix { lane = "air" }
+@ radix backward "generic_loss_backward"
+fn generic_loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [N]> b, tensor<f32, [M, N]> target) → f32 {
+    let _ diff ← nn.linear(x, w, b) - target
+    return (diff ⊙ diff).mean()
+}
+
+main {
+    # Case A: [2, 2] · [2, 3] + [3]
+    let list<f32> x1d ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> w1d ← [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    let list<f32> b1d ← [0.1, -0.2, 0.3]
+    let list<f32> t1d ← [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    let tensor<f32, [2, 2]> x1 ← x1d ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 3]> w1 ← w1d ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3]> b1 ← b1d ↦ tensor<f32, [3]>
+    let tensor<f32, [2, 3]> t1 ← t1d ↦ tensor<f32, [2, 3]>
+    print generic_loss(x1, w1, b1, t1)
+    let _ g1 ← generic_loss_backward(x1, w1, b1, t1, nil(), 1.0)
+    print g1[1] ↦ list<f32>
+    print g1[2] ↦ list<f32>
+
+    # Case B: [3, 2] · [2, 4] + [4]
+    let list<f32> x2d ← [1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    let list<f32> w2d ← [1.0, 2.0, 0.0, -1.0, 0.5, 1.0, 1.5, 2.0]
+    let list<f32> b2d ← [0.5, 0.0, -0.5, 1.0]
+    let list<f32> t2d ← [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    let tensor<f32, [3, 2]> x2 ← x2d ↦ tensor<f32, [3, 2]>
+    let tensor<f32, [2, 4]> w2 ← w2d ↦ tensor<f32, [2, 4]>
+    let tensor<f32, [4]> b2 ← b2d ↦ tensor<f32, [4]>
+    let tensor<f32, [3, 4]> t2 ← t2d ↦ tensor<f32, [3, 4]>
+    print generic_loss(x2, w2, b2, t2)
+    let _ g2 ← generic_loss_backward(x2, w2, b2, t2, nil(), 1.0)
+    print g2[1] ↦ list<f32>
+    print g2[2] ↦ list<f32>
+}
+"#,
+    );
+
+    let inline_entry = write_en_bin_package(
+        &dir.join("inline_oracle"),
+        "inline-generic-two",
+        r#"+++
+locale = "en"
++++
+fn nil() → void { pass }
+
+@ radix { lane = "air" }
+@ radix backward "generic_loss_backward"
+fn generic_loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [N]> b, tensor<f32, [M, N]> target) → f32 {
+    let _ diff ← (x · w).added_bias(b) - target
+    return (diff ⊙ diff).mean()
+}
+
+main {
+    let list<f32> x1d ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> w1d ← [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    let list<f32> b1d ← [0.1, -0.2, 0.3]
+    let list<f32> t1d ← [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    let tensor<f32, [2, 2]> x1 ← x1d ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 3]> w1 ← w1d ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3]> b1 ← b1d ↦ tensor<f32, [3]>
+    let tensor<f32, [2, 3]> t1 ← t1d ↦ tensor<f32, [2, 3]>
+    print generic_loss(x1, w1, b1, t1)
+    let _ g1 ← generic_loss_backward(x1, w1, b1, t1, nil(), 1.0)
+    print g1[1] ↦ list<f32>
+    print g1[2] ↦ list<f32>
+
+    let list<f32> x2d ← [1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    let list<f32> w2d ← [1.0, 2.0, 0.0, -1.0, 0.5, 1.0, 1.5, 2.0]
+    let list<f32> b2d ← [0.5, 0.0, -0.5, 1.0]
+    let list<f32> t2d ← [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    let tensor<f32, [3, 2]> x2 ← x2d ↦ tensor<f32, [3, 2]>
+    let tensor<f32, [2, 4]> w2 ← w2d ↦ tensor<f32, [2, 4]>
+    let tensor<f32, [4]> b2 ← b2d ↦ tensor<f32, [4]>
+    let tensor<f32, [3, 4]> t2 ← t2d ↦ tensor<f32, [3, 4]>
+    print generic_loss(x2, w2, b2, t2)
+    let _ g2 ← generic_loss_backward(x2, w2, b2, t2, nil(), 1.0)
+    print g2[1] ↦ list<f32>
+    print g2[2] ↦ list<f32>
+}
+"#,
+    );
+
+    let expected = run_mir_ok(
+        &Config::default().with_target(Target::MirFmirBinary),
+        &inline_entry,
+        "inline generic two-size oracle",
+    );
+    assert_eq!(expected.len(), 6);
+    assert_eq!(expected[0], "3.426667");
+
+    let cross_cfg = Config::default()
+        .with_target(Target::MirFmirBinary)
+        .with_library_home(lib_root);
+    let actual = run_mir_ok(&cross_cfg, &entry, "cross-package generic two-size AD");
+    assert_eq!(actual, expected);
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn package_mir_runs_transitive_cross_package_ad_with_private_helper_and_collision_avoidance() {
+    let dir = test_temp_dir("package-mir-transitive-private-collision");
+    let lib_root = dir.join("libhome");
+    write_en_library_package(
+        &lib_root,
+        "act",
+        "ops",
+        r#"+++
+locale = "en"
++++
+fn nil() → void { pass }
+
+@ public
+@ radix { lane = "air" }
+fn gelu_op(tensor<f32, [2, 3]> h) → tensor<f32, [2, 3]> {
+    return h.gelu()
+}
+
+@ public
+@ radix { lane = "air" }
+@ radix backward "step_backward"
+fn act_loss(tensor<f32, [2, 3]> h) → f32 {
+    return (h ⊙ h).mean()
+}
+"#,
+    );
+    write_en_library_package(
+        &lib_root,
+        "layers",
+        "nn",
+        r#"+++
+locale = "en"
++++
+import from "act:ops" ops
+
+fn nil() → void { pass }
+
+@ radix { lane = "air" }
+fn add_bias_priv(tensor<f32, [2, 3]> h, tensor<f32, [3]> b) → tensor<f32, [2, 3]> {
+    return h.added_bias(b)
+}
+
+@ public
+@ radix { lane = "air" }
+fn block(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b) → tensor<f32, [2, 3]> {
+    let _ h ← add_bias_priv(x · w, b)
+    return ops.gelu_op(h)
+}
+
+@ public
+@ radix { lane = "air" }
+@ radix backward "step_backward"
+fn layer_loss(tensor<f32, [2, 3]> h) → f32 {
+    return (h ⊙ h).mean()
+}
+"#,
+    );
+
+    let entry = write_en_bin_package(
+        &dir.join("app"),
+        "transitive-cross-ad",
+        r#"+++
+locale = "en"
++++
+import from "layers:nn" nn
+
+fn nil() → void { pass }
+
+@ radix { lane = "air" }
+fn scale_diff(tensor<f32, [2, 3]> y, tensor<f32, [2, 3]> target) → f32 {
+    let _ diff ← y - target
+    return (diff ⊙ diff).mean()
+}
+
+@ radix { lane = "air" }
+@ radix backward "step_backward"
+fn app_loss(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b, tensor<f32, [2, 3]> target) → f32 {
+    let _ y ← nn.block(x, w, b)
+    return scale_diff(y, target)
+}
+
+main {
+    let list<f32> xd ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> wd ← [0.5, -0.5, 1.0, 0.25, 0.5, -0.25]
+    let list<f32> bd ← [0.1, 0.2, 0.3]
+    let list<f32> td ← [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    let tensor<f32, [2, 2]> x ← xd ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 3]> w ← wd ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3]> b ← bd ↦ tensor<f32, [3]>
+    let tensor<f32, [2, 3]> t ← td ↦ tensor<f32, [2, 3]>
+    print app_loss(x, w, b, t)
+    let _ gs ← step_backward(x, w, b, t, nil(), 1.0)
+    print gs[1] ↦ list<f32>
+    print gs[2] ↦ list<f32>
+}
+"#,
+    );
+
+    let inline_entry = write_en_bin_package(
+        &dir.join("inline_oracle"),
+        "inline-transitive-oracle",
+        r#"+++
+locale = "en"
++++
+fn nil() → void { pass }
+
+@ radix { lane = "air" }
+@ radix backward "step_backward"
+fn app_loss(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b, tensor<f32, [2, 3]> target) → f32 {
+    let _ y ← (x · w).added_bias(b).gelu()
+    let _ diff ← y - target
+    return (diff ⊙ diff).mean()
+}
+
+main {
+    let list<f32> xd ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> wd ← [0.5, -0.5, 1.0, 0.25, 0.5, -0.25]
+    let list<f32> bd ← [0.1, 0.2, 0.3]
+    let list<f32> td ← [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    let tensor<f32, [2, 2]> x ← xd ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 3]> w ← wd ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3]> b ← bd ↦ tensor<f32, [3]>
+    let tensor<f32, [2, 3]> t ← td ↦ tensor<f32, [2, 3]>
+    print app_loss(x, w, b, t)
+    let _ gs ← step_backward(x, w, b, t, nil(), 1.0)
+    print gs[1] ↦ list<f32>
+    print gs[2] ↦ list<f32>
+}
+"#,
+    );
+
+    let expected = run_mir_ok(
+        &Config::default().with_target(Target::MirFmirBinary),
+        &inline_entry,
+        "inline transitive oracle",
+    );
+    let cross_cfg = Config::default()
+        .with_target(Target::MirFmirBinary)
+        .with_library_home(lib_root);
+    let actual = run_mir_ok(&cross_cfg, &entry, "transitive cross-package AD");
+    assert_eq!(actual, expected);
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn package_mir_runs_two_instances_of_generic_backward_kernel() {
+    let dir = test_temp_dir("package-mir-generic-kernel-two-sizes");
+    let entry = write_en_bin_package(
+        &dir.join("app"),
+        "generic-kernel-two-sizes",
+        r#"+++
+locale = "en"
++++
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+@ public
+kernel loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → f32 {
+    let _ h ← x · w
+    let _ hb ← h + b
+    return hb.mean()
+}
+
+fn nil() → void { pass }
+
+main {
+    # Instance 1: 4x4 (matches corpus/product/kernel-generic-backward)
+    let list<f32> d4 ← [1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4, 4]> x4 ← d4 ↦ tensor<f32, [4, 4]>
+    let tensor<f32, [4, 4]> b4 ← d4 ↦ tensor<f32, [4, 4]>
+    print loss(x4, x4, b4)
+    let _ g4 ← loss_backward(x4, x4, b4, nil(), 1.0)
+    let [gx4, gw4, gb4] ← g4
+    print gx4[[0, 0]] coalesce 0.0
+    print gw4[[1, 2]] coalesce 0.0
+    print gb4[[3, 3]] coalesce 0.0
+
+    # Instance 2: 2x8 · 8x4 (8 output elements, exact 1/8 = 0.125)
+    let list<f32> x28d ← [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    let list<f32> w84d ← [1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0]
+    let list<f32> b24d ← [0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0]
+    let tensor<f32, [2, 8]> x28 ← x28d ↦ tensor<f32, [2, 8]>
+    let tensor<f32, [8, 4]> w84 ← w84d ↦ tensor<f32, [8, 4]>
+    let tensor<f32, [2, 4]> b24 ← b24d ↦ tensor<f32, [2, 4]>
+    print loss(x28, w84, b24)
+    let _ g24 ← loss_backward(x28, w84, b24, nil(), 1.0)
+    let [gx28, gw84, gb24] ← g24
+    print gx28[[0, 0]] coalesce 0.0
+    print gw84[[1, 2]] coalesce 0.0
+    print gb24[[1, 3]] coalesce 0.0
+}
+"#,
+    );
+
+    let mut host = BufferHost::default();
+    let run = crate::package::mir::run_package_on_cpu_device_session(
+        &Config::default(),
+        &entry,
+        crate::package::mir::CpuDeviceShape::default(),
+        &mut host,
+        false,
+    )
+    .unwrap_or_else(|failure| {
+        panic!(
+            "two-instance generic kernel backward CPU device run failed: {:?}",
+            failure
+                .diagnostics
+                .iter()
+                .map(|diag| (diag.code, diag.issue(), &diag.args))
+                .collect::<Vec<_>>()
+        )
+    })
+    .expect("two-instance generic kernel backward should execute on CPU device");
+    let _ = run;
+    let lines = host.stdout_lines;
+    // For [2, 8]·[8, 4] + [2, 4]:
+    // row 0 of x*w = [8, 0, 16, 0], + b = [8, 1, 18, 3] -> sum 30
+    // row 1 of x*w = [16, 0, 32, 0], + b = [16, 1, 34, 3] -> sum 54
+    // total sum = 84, mean = 84 / 8 = 10.5
+    // d(mean)/dx[0,0] = (1/8) * sum_n w[0,n] = (1/8) * 3 = 0.375
+    // d(mean)/dw[1,2] = (1/8) * sum_m x[m,1] = (1/8) * (1 + 2) = 0.375
+    // d(mean)/db[1,3] = 1/8 = 0.125
+    assert_eq!(
+        lines,
+        vec![
+            "27.5".to_owned(),
+            "0.625".to_owned(),
+            "0.5".to_owned(),
+            "0.0625".to_owned(),
+            "10.5".to_owned(),
+            "0.375".to_owned(),
+            "0.375".to_owned(),
+            "0.125".to_owned(),
+        ]
+    );
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn package_mir_runs_corpus_product_cross_package_ad() {
+    let case_root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/cross-package-ad");
+    let entry = case_root.join("src/main.fab");
+    let main_text = fs::read_to_string(&entry).expect("read cross-package-ad main.fab");
+    let (_, stdout_block) = main_text
+        .split_once("+++ text stdout\n")
+        .expect("cross-package-ad main.fab has +++ text stdout section");
+    let expected: Vec<String> = stdout_block
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let config = Config::default()
+        .with_target(Target::MirFmirBinary)
+        .with_library_home(case_root.join("libhome"));
+    let actual = run_mir_ok(&config, &entry, "corpus/product/cross-package-ad");
+    assert_eq!(actual, expected);
+}

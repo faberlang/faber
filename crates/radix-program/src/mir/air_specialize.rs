@@ -33,8 +33,12 @@ use super::{
     library_cached_analysis, with_library_cached_analysis_mut,
 };
 use radix_module::DiagnosticConvert;
-use radix_module::hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_program};
-use radix_module::hir::{HirExpression, HirExpressionKind, HirItemKind, HirTypeParam};
+use radix_module::hir::visit::{
+    HirVisitor, HirVisitorMut, walk_block, walk_expr, walk_expr_mut, walk_item, walk_item_mut,
+};
+use radix_module::hir::{
+    HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind, HirTypeParam,
+};
 use radix_module::semantic::{IndexExpr, IndexId, RadixLane, ResolvedGenericBinding, Type};
 use radix_module::syntax::GenericParamKind;
 use radix_types::{GenericWitness, TypeTable};
@@ -44,8 +48,10 @@ use radix_types::{GenericWitness, TypeTable};
 #[derive(Clone)]
 struct NamespaceGenericCall {
     /// Unit owning the call site; the instance retarget is recorded against
-    /// this path plus the call span.
+    /// this path plus the enclosing function and call span.
     caller_path: PathBuf,
+    /// Enclosing top-level item `DefId`, or `None` for the unit's `entry` block.
+    caller_def: Option<DefId>,
     /// Span of the whole call expression; the later rewrite keys on it.
     call_span: radix_module::lexer::Span,
     /// Span of the callee (`module.fn` or the receiver); some typecheck rows
@@ -112,51 +118,62 @@ pub(super) fn plan_package_instances(
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
 ) -> Result<(), Vec<Diagnostic>> {
-    let calls = discover_calls(package, links, library_resolver, library_cache);
-    if calls.is_empty() {
-        return Ok(());
-    }
-
-    // Reject obviously unbound calls before specializing any provider. This is only a
-    // presence check: a recorded row can still fail the later count/sort/import checks.
-    let mut grouped = BTreeMap::<PathBuf, Vec<NamespaceGenericCall>>::new();
+    const MAX_ROUNDS: usize = 16;
     let mut errors = Vec::new();
-    for call in calls {
-        if !request_for_call(&call) {
-            errors.push(missing_instance_diagnostic(
-                &call.target_path,
-                if call.library.is_some() {
-                    "generic_air_library_instance_missing_concrete_binding"
-                } else {
-                    "generic_air_instance_missing_concrete_binding"
-                },
-            ));
-            continue;
+    for _ in 0..MAX_ROUNDS {
+        let calls = discover_calls(package, links, library_resolver, library_cache);
+        if calls.is_empty() {
+            break;
         }
-        grouped
-            .entry(call.target_path.clone())
-            .or_default()
-            .push(call);
-    }
-    if !errors.is_empty() {
-        return Err(errors);
-    }
 
-    for (target_path, calls) in grouped {
-        // All calls grouped under one target share its kind — sibling unit
-        // or linked library — so the first row picks the lane.
-        if calls.first().is_some_and(|call| call.library.is_some()) {
-            plan_linked_library_instances(
-                &target_path,
-                &calls,
-                links,
-                library_resolver,
-                library_cache,
-                &mut errors,
-            );
-            continue;
+        // Reject obviously unbound calls before specializing any provider. This is only a
+        // presence check: a recorded row can still fail the later count/sort/import checks.
+        let mut grouped = BTreeMap::<PathBuf, Vec<NamespaceGenericCall>>::new();
+        for call in calls {
+            if !request_for_call(&call) {
+                errors.push(missing_instance_diagnostic(
+                    &call.target_path,
+                    if call.library.is_some() {
+                        "generic_air_library_instance_missing_concrete_binding"
+                    } else {
+                        "generic_air_instance_missing_concrete_binding"
+                    },
+                ));
+                continue;
+            }
+            grouped
+                .entry(call.target_path.clone())
+                .or_default()
+                .push(call);
         }
-        plan_sibling_target_instances(&target_path, &calls, package, links, &mut errors);
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+
+        let before = links.air_calls.len();
+        for (target_path, calls) in grouped {
+            // All calls grouped under one target share its kind — sibling unit
+            // or linked library — so the first row picks the lane.
+            if calls.first().is_some_and(|call| call.library.is_some()) {
+                plan_linked_library_instances(
+                    &target_path,
+                    &calls,
+                    links,
+                    library_resolver,
+                    library_cache,
+                    &mut errors,
+                );
+                continue;
+            }
+            plan_sibling_target_instances(&target_path, &calls, package, links, &mut errors);
+        }
+
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        if links.air_calls.len() == before {
+            break;
+        }
     }
 
     if errors.is_empty() {
@@ -279,6 +296,7 @@ fn plan_sibling_target_instances(
         links.air_calls.insert(
             (
                 call.caller_path.clone(),
+                call.caller_def,
                 call.call_span.start,
                 call.call_span.end,
                 call.old_target,
@@ -302,22 +320,24 @@ fn run_concrete_gates(
     analysis: &mut radix_module::driver::AnalyzedModule,
     errors: &mut Vec<Diagnostic>,
 ) {
-    if let Err(instance_errors) = radix_module::semantic::passes::air_unroll::unroll(
+    if let Err(instance_errors) = radix_module::semantic::passes::air_unroll::unroll_with_resolver(
         &mut analysis.hir,
         &mut analysis.presentation,
         &analysis.radix_lanes,
         &mut analysis.interner,
         &analysis.types,
+        Some(&analysis.resolver),
     ) {
         errors.extend(instance_errors.into_iter().map(|error| {
             Diagnostic::from_semantic_error(&target_path.display().to_string(), "", &error)
         }));
     }
-    if let Err(instance_errors) = radix_module::semantic::passes::air_purity::check(
+    if let Err(instance_errors) = radix_module::semantic::passes::air_purity::check_with_resolver(
         &mut analysis.hir,
         &mut analysis.radix_lanes,
         &mut analysis.interner,
         &analysis.types,
+        Some(&analysis.resolver),
     ) {
         errors.extend(instance_errors.into_iter().map(|error| {
             Diagnostic::from_semantic_error(&target_path.display().to_string(), "", &error)
@@ -336,18 +356,31 @@ fn run_concrete_gates(
 /// retained. It does not specialize or validate HIR and performs no I/O.
 pub(super) fn rewrite_package_instance_calls(
     package: &mut AnalyzedProgram,
-    targets: &HashMap<(PathBuf, u32, u32, DefId), DefId>,
+    targets: &HashMap<(PathBuf, Option<DefId>, u32, u32, DefId), DefId>,
 ) {
     if targets.is_empty() {
         return;
     }
     for unit in package.nodes.values_mut() {
-        let mut rewriter = InstanceCallRewriter {
-            unit_path: &unit.path,
-            targets,
-        };
-        rewriter.visit_program_mut(&mut unit.analysis.hir);
+        rewrite_analysis_instance_calls(&unit.path, &mut unit.analysis, targets);
     }
+}
+
+/// Rewrite generic AIR call targets within one analyzed module (entry, sibling, or library).
+pub(super) fn rewrite_analysis_instance_calls(
+    unit_path: &Path,
+    analysis: &mut radix_module::driver::AnalyzedModule,
+    targets: &HashMap<(PathBuf, Option<DefId>, u32, u32, DefId), DefId>,
+) {
+    if targets.is_empty() {
+        return;
+    }
+    let mut rewriter = InstanceCallRewriter {
+        unit_path,
+        current_function: None,
+        targets,
+    };
+    rewriter.visit_program_mut(&mut analysis.hir);
 }
 
 /// The outcome of planning one linked library's instances: materialized instance defs
@@ -489,6 +522,7 @@ fn plan_linked_library_instances(
         links.air_calls.insert(
             (
                 call.caller_path.clone(),
+                call.caller_def,
                 call.call_span.start,
                 call.call_span.end,
                 call.old_target,
@@ -594,31 +628,130 @@ fn discover_calls(
 ) -> Vec<NamespaceGenericCall> {
     let mut calls = Vec::new();
     for unit in package.nodes.values() {
+        discover_unit_calls(
+            &unit.path,
+            &unit.analysis,
+            package,
+            links,
+            library_resolver,
+            library_cache,
+            &mut calls,
+        );
+    }
+    let libraries: Vec<_> = links
+        .libraries
+        .iter()
+        .map(|lib| (lib.path.clone(), lib.import.clone()))
+        .collect();
+    for (lib_path, lib_import) in libraries {
+        let Ok(analysis) = library_cached_analysis(&lib_import, library_resolver, library_cache)
+        else {
+            continue;
+        };
+        let lib_analysis = analysis.clone();
+        discover_unit_calls(
+            &lib_path,
+            &lib_analysis,
+            package,
+            links,
+            library_resolver,
+            library_cache,
+            &mut calls,
+        );
+    }
+    calls
+}
+
+/// Collect generic AIR calls in one unit (skipping uninstantiated generic AIR templates).
+fn discover_unit_calls(
+    unit_path: &Path,
+    analysis: &radix_module::driver::AnalyzedModule,
+    package: &AnalyzedProgram,
+    links: &PackageMirLinks,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+    calls: &mut Vec<NamespaceGenericCall>,
+) {
+    let selective_targets = collect_selective_call_targets(unit_path, analysis, links);
+    let mut raw_calls: Vec<(Option<DefId>, RawNamespaceCall)> = Vec::new();
+
+    if let Some(entry) = &analysis.hir.entry {
         let mut collector = NamespaceCallCollector {
-            unit_path: &unit.path,
-            interner: &unit.analysis.interner,
+            unit_path,
+            interner: &analysis.interner,
             links,
             calls: Vec::new(),
         };
-        walk_program(&mut collector, &unit.analysis.hir);
+        walk_block(&mut collector, entry);
         for raw in collector.calls {
-            // Reverse lookup, synthetic id → owning (path, def). A linear
-            // scan over the link's sources: this runs once per collected
-            // call during planning, not per query, so no index is kept.
-            let Some((target_path, target_def)) =
-                links.sources.iter().find_map(|((path, def), synthetic)| {
-                    (*synthetic == raw.old_target).then(|| (path.clone(), *def))
-                })
-            else {
-                continue;
+            raw_calls.push((None, raw));
+        }
+        if !selective_targets.is_empty() {
+            let mut selective = SelectiveCallCollector {
+                targets: &selective_targets,
+                calls: Vec::new(),
             };
-            let mut library = None;
-            let mut companion_primal = None;
-            let target_params = if let Some(target_node) =
-                package.node_by_path(&target_path).map(|(_, node)| node)
-            {
-                // A sibling unit: a target that is not a generic AIR
-                // function is left to the ordinary namespace rewrite.
+            walk_block(&mut selective, entry);
+            for raw in selective.calls {
+                raw_calls.push((None, raw));
+            }
+        }
+    }
+
+    for item in &analysis.hir.items {
+        if let HirItemKind::Function(function) = &item.kind
+            && analysis.radix_lanes.lane_for(item.def_id) == Some(RadixLane::Air)
+            && !function.type_params.is_empty()
+        {
+            // Uninstantiated generic AIR templates are never lowered directly; only concrete
+            // specialized clones are executed and lowered.
+            continue;
+        }
+        let caller_def = Some(item.def_id);
+        let mut collector = NamespaceCallCollector {
+            unit_path,
+            interner: &analysis.interner,
+            links,
+            calls: Vec::new(),
+        };
+        walk_item(&mut collector, item);
+        for raw in collector.calls {
+            raw_calls.push((caller_def, raw));
+        }
+        if !selective_targets.is_empty() {
+            let mut selective = SelectiveCallCollector {
+                targets: &selective_targets,
+                calls: Vec::new(),
+            };
+            walk_item(&mut selective, item);
+            for raw in selective.calls {
+                raw_calls.push((caller_def, raw));
+            }
+        }
+    }
+
+    for (caller_def, raw) in raw_calls {
+        if links.air_calls.contains_key(&(
+            unit_path.to_path_buf(),
+            caller_def,
+            raw.call_span.start,
+            raw.call_span.end,
+            raw.old_target,
+        )) {
+            continue;
+        }
+        // Reverse lookup, synthetic id → owning (path, def).
+        let Some((target_path, target_def)) =
+            links.sources.iter().find_map(|((path, def), synthetic)| {
+                (*synthetic == raw.old_target).then(|| (path.clone(), *def))
+            })
+        else {
+            continue;
+        };
+        let mut library = None;
+        let mut companion_primal = None;
+        let (target_params, target_fn_opt, target_types, target_interner) =
+            if let Some(target_node) = package.node_by_path(&target_path).map(|(_, node)| node) {
                 let Some(target_params) = generic_air_params(
                     &target_node.analysis.hir,
                     &target_node.analysis.radix_lanes,
@@ -626,10 +759,14 @@ fn discover_calls(
                 ) else {
                     continue;
                 };
-                target_params
+                let target_fn = find_hir_function(&target_node.analysis.hir, target_def).cloned();
+                (
+                    target_params,
+                    target_fn,
+                    target_node.analysis.types.clone(),
+                    target_node.analysis.interner.clone(),
+                )
             } else {
-                // A linked-library body: classified against its cached
-                // analysis (already resident from the link pass).
                 let Some(target) = links
                     .libraries
                     .iter()
@@ -638,61 +775,157 @@ fn discover_calls(
                 else {
                     continue;
                 };
-                let Ok(analysis) =
+                let Ok(target_analysis) =
                     library_cached_analysis(&target, library_resolver, library_cache)
                 else {
                     continue;
                 };
-                let params = if let Some(params) =
-                    generic_air_params(&analysis.hir, &analysis.radix_lanes, target_def)
-                {
+                let params = if let Some(params) = generic_air_params(
+                    &target_analysis.hir,
+                    &target_analysis.radix_lanes,
+                    target_def,
+                ) {
                     params
                 } else {
-                    // Not a template call: a declared `@ radix
-                    // backward` companion of a generic AIR template
-                    // plans through its primal's instance.
-                    let Some(primal) = declared_companion_primal(&analysis.radix_lanes, target_def)
+                    let Some(primal) =
+                        declared_companion_primal(&target_analysis.radix_lanes, target_def)
                     else {
                         continue;
                     };
-                    let Some(params) =
-                        generic_air_params(&analysis.hir, &analysis.radix_lanes, primal)
-                    else {
+                    let Some(params) = generic_air_params(
+                        &target_analysis.hir,
+                        &target_analysis.radix_lanes,
+                        primal,
+                    ) else {
                         continue;
                     };
                     companion_primal = Some(primal);
                     params
                 };
                 library = Some(target);
-                params
+                let primal_def = companion_primal.unwrap_or(target_def);
+                let target_fn = find_hir_function(&target_analysis.hir, primal_def).cloned();
+                (
+                    params,
+                    target_fn,
+                    target_analysis.types.clone(),
+                    target_analysis.interner.clone(),
+                )
             };
-            let resolved = unit
-                .analysis
-                .types
-                .resolved_generic_calls
-                .iter()
-                // Rows normally record the call's span; accept the callee's
-                // span too so a recorded binding is never missed.
-                .find(|row| row.call_span == raw.call_span || row.call_span == raw.callee_span)
-                .cloned();
-            calls.push(NamespaceGenericCall {
-                caller_path: unit.path.clone(),
-                call_span: raw.call_span,
-                callee_span: raw.callee_span,
-                old_target: raw.old_target,
-                target_path,
-                target_def,
-                target_params,
-                resolved,
-                explicit_args: raw.explicit_args,
-                caller_types: unit.analysis.types.snapshot(),
-                caller_interner: unit.analysis.interner.clone(),
-                library,
-                companion_primal,
-            });
+
+        let mut caller_types_work = analysis.types.clone();
+        let mut resolved = analysis
+            .types
+            .resolved_generic_calls
+            .iter()
+            .find(|row| row.call_span == raw.call_span || row.call_span == raw.callee_span)
+            .cloned();
+        let is_concrete = resolved.as_ref().is_some_and(|row| {
+            super::air_specialize_infer::bindings_are_concrete(&row.bindings, &caller_types_work)
+        });
+        if !is_concrete
+            && let Some(target_fn) = target_fn_opt.as_ref()
+            && let Some(inferred) = super::air_specialize_infer::infer_concrete_call(
+                companion_primal.unwrap_or(target_def),
+                &target_params,
+                target_fn,
+                &target_types,
+                &target_interner,
+                &raw.explicit_args,
+                &raw.arg_types,
+                if companion_primal.is_some() {
+                    None
+                } else {
+                    raw.ret_type
+                },
+                &mut caller_types_work,
+                &analysis.interner,
+                raw.call_span,
+            )
+        {
+            resolved = Some(inferred);
+        }
+
+        calls.push(NamespaceGenericCall {
+            caller_path: unit_path.to_path_buf(),
+            caller_def,
+            call_span: raw.call_span,
+            callee_span: raw.callee_span,
+            old_target: raw.old_target,
+            target_path,
+            target_def,
+            target_params,
+            resolved,
+            explicit_args: raw.explicit_args,
+            caller_types: caller_types_work.snapshot(),
+            caller_interner: analysis.interner.clone(),
+            library,
+            companion_primal,
+        });
+    }
+}
+
+fn find_hir_function(hir: &radix_module::hir::HirModule, def_id: DefId) -> Option<&HirFunction> {
+    hir.items.iter().find_map(|item| {
+        if item.def_id != def_id {
+            return None;
+        }
+        let HirItemKind::Function(function) = &item.kind else {
+            return None;
+        };
+        Some(&**function)
+    })
+}
+
+fn collect_selective_call_targets(
+    unit_path: &Path,
+    analysis: &radix_module::driver::AnalyzedModule,
+    links: &PackageMirLinks,
+) -> HashMap<DefId, DefId> {
+    let mut map = HashMap::new();
+    for item in &analysis.hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if !import.selective {
+            continue;
+        }
+        for imported in &import.items {
+            let member = analysis.interner.resolve(imported.name).to_owned();
+            if let Some(synthetic) = links
+                .calls
+                .get(&(unit_path.to_path_buf(), imported.def_id, member))
+                .copied()
+            {
+                map.insert(imported.def_id, synthetic);
+            }
         }
     }
-    calls
+    map
+}
+
+struct SelectiveCallCollector<'a> {
+    targets: &'a HashMap<DefId, DefId>,
+    calls: Vec<RawNamespaceCall>,
+}
+
+impl HirVisitor for SelectiveCallCollector<'_> {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Call(callee, explicit_args, args, _) = &expr.kind
+            && let HirExpressionKind::Path(def_id) = callee.kind
+            && let Some(&old_target) = self.targets.get(&def_id)
+        {
+            self.calls.push(RawNamespaceCall {
+                call_span: expr.span,
+                callee_span: callee.span,
+                old_target,
+                explicit_args: explicit_args.clone(),
+                arg_types: args.iter().map(|arg| arg.expr.ty).collect(),
+                ret_type: expr.ty,
+            });
+        }
+        walk_expr(self, expr);
+    }
 }
 
 /// The generic AIR primal owning a declared backward companion def, when the
@@ -718,6 +951,10 @@ pub(super) struct RawNamespaceCall {
     /// Explicit generic argument `TypeId`s in the caller's table; empty means no
     /// explicit arguments, not necessarily a nongeneric callee.
     pub(super) explicit_args: Vec<TypeId>,
+    /// Substituted caller argument types at this call site (`None` when untyped).
+    pub(super) arg_types: Vec<Option<TypeId>>,
+    /// Substituted caller result type at this call site (`None` when untyped).
+    pub(super) ret_type: Option<TypeId>,
 }
 
 /// HIR visitor collecting every namespace call in one unit: a call whose
@@ -743,7 +980,7 @@ impl HirVisitor for NamespaceCallCollector<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         // Only trust names already present in the link plan. A syntactically similar
         // object field call must not become a package function by spelling alone.
-        if let HirExpressionKind::Call(callee, explicit_args, _, _) = &expr.kind
+        if let HirExpressionKind::Call(callee, explicit_args, args, _) = &expr.kind
             && let HirExpressionKind::Field(receiver, method) = &callee.kind
             && let HirExpressionKind::Path(import_def) = receiver.kind
         {
@@ -759,12 +996,14 @@ impl HirVisitor for NamespaceCallCollector<'_> {
                     callee_span: callee.span,
                     old_target,
                     explicit_args: explicit_args.clone(),
+                    arg_types: args.iter().map(|arg| arg.expr.ty).collect(),
+                    ret_type: expr.ty,
                 });
             }
         }
         // Method form: a method call whose receiver is the imported path
         // itself, i.e. the same member reached with method syntax.
-        if let HirExpressionKind::MethodCall(receiver, method, explicit_args, _, _) = &expr.kind
+        if let HirExpressionKind::MethodCall(receiver, method, explicit_args, args, _) = &expr.kind
             && let HirExpressionKind::Path(import_def) = receiver.kind
         {
             let method = self.interner.resolve(*method);
@@ -779,6 +1018,8 @@ impl HirVisitor for NamespaceCallCollector<'_> {
                     callee_span: receiver.span,
                     old_target,
                     explicit_args: explicit_args.clone(),
+                    arg_types: args.iter().map(|arg| arg.expr.ty).collect(),
+                    ret_type: expr.ty,
                 });
             }
         }
@@ -1008,12 +1249,21 @@ fn missing_instance_diagnostic(path: &Path, issue: &'static str) -> Diagnostic {
 struct InstanceCallRewriter<'a> {
     /// Caller path exactly as recorded during discovery.
     unit_path: &'a Path,
-    /// `(caller path, call span start/end in bytes, old callee)` to instance target.
+    /// Enclosing item definition id (`None` when inside `entry`).
+    current_function: Option<DefId>,
+    /// `(caller path, caller def, call span start/end in bytes, old callee)` to instance target.
     /// Absence preserves the original target, including calls outside discovery's subset.
-    targets: &'a HashMap<(PathBuf, u32, u32, DefId), DefId>,
+    targets: &'a HashMap<(PathBuf, Option<DefId>, u32, u32, DefId), DefId>,
 }
 
 impl HirVisitorMut for InstanceCallRewriter<'_> {
+    fn visit_item_mut(&mut self, item: &mut HirItem) {
+        let saved = self.current_function;
+        self.current_function = Some(item.def_id);
+        walk_item_mut(self, item);
+        self.current_function = saved;
+    }
+
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         // Only `Call(Path(target))` shapes are rewritten. The span plus the
         // pre-rewrite target identify which planned instance this site
@@ -1024,6 +1274,7 @@ impl HirVisitorMut for InstanceCallRewriter<'_> {
                 .targets
                 .get(&(
                     self.unit_path.to_path_buf(),
+                    self.current_function,
                     expr.span.start,
                     expr.span.end,
                     *old_target,

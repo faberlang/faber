@@ -1216,10 +1216,10 @@ fn analyze_package_spec_with_deadline(
 
     #[cfg(feature = "hir-rust")]
     {
-        let closure_diags = crate::rust_target::check_program_def_id_closure(
+        let closure_diags = crate::rust_target::check_program_def_id_closure_with_cache(
             &mut program,
             library_resolver,
-            seams.locale_loader,
+            &mut library_cache,
             true,
         );
         program.diagnostics.extend(closure_diags);

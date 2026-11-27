@@ -1090,6 +1090,7 @@ pub fn analyze_with_cli(
                 &mut lanes_probe,
                 interner,
                 &types,
+                &resolver,
             ));
         } else {
             diagnostics.extend(run_air_passes(
@@ -1098,6 +1099,7 @@ pub fn analyze_with_cli(
                 &mut radix_lanes,
                 interner,
                 &types,
+                &resolver,
             ));
         }
     }
@@ -1250,15 +1252,25 @@ fn run_air_passes(
     lanes: &mut RadixLaneMetadata,
     interner: &mut Interner,
     types: &TypeTable,
+    resolver: &Resolver,
 ) -> Vec<SemanticError> {
     let mut diagnostics = Vec::new();
-    if let Err(e) = passes::air_unroll::unroll(hir, presentation, lanes, interner, types) {
+    if let Err(e) = passes::air_unroll::unroll_with_resolver(
+        hir,
+        presentation,
+        lanes,
+        interner,
+        types,
+        Some(resolver),
+    ) {
         diagnostics.extend(e);
     }
     if diagnostics.iter().any(SemanticError::is_error) {
         return diagnostics;
     }
-    if let Err(e) = passes::air_purity::check(hir, lanes, interner, types) {
+    if let Err(e) =
+        passes::air_purity::check_with_resolver(hir, lanes, interner, types, Some(resolver))
+    {
         diagnostics.extend(e);
     }
     diagnostics

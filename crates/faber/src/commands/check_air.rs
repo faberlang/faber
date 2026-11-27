@@ -236,12 +236,13 @@ pub fn advisory_rows(
     let mut hir_clone = hir.clone();
     let mut presentation_clone = result.presentation.clone();
     let mut interner_clone = interner.clone();
-    let mut gate_errors = air_unroll::unroll(
+    let mut gate_errors = air_unroll::unroll_with_resolver(
         &mut hir_clone,
         &mut presentation_clone,
         &lanes,
         &mut interner_clone,
         &result.types,
+        Some(&result.resolver),
     )
     .err()
     .unwrap_or_default();
@@ -249,11 +250,12 @@ pub fn advisory_rows(
     // expansion, so do not analyze a partially rewritten HIR after an unroll error.
     if !gate_errors.iter().any(SemanticError::is_error) {
         gate_errors.extend(
-            air_purity::check(
+            air_purity::check_with_resolver(
                 &mut hir_clone,
                 &mut lanes,
                 &mut interner_clone,
                 &result.types,
+                Some(&result.resolver),
             )
             .err()
             .unwrap_or_default(),

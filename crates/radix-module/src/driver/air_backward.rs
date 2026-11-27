@@ -3,7 +3,7 @@
 
 use super::{
     AnalyzedModule, DiagnosticArg, FreshMirFunctionIds, Primitive, RadixLane, SpannedCodegenError, Type,
-    air_mir_from_analysis, generate_air_lane_backward_with_companion, replace_air_lane_mir,
+    air_mir_from_analysis_with_imports, generate_air_lane_backward_with_companion, replace_air_lane_mir,
 };
 
 /// AIR replacements and reverse-derivative inputs prepared before HIR-to-MIR lowering.
@@ -170,6 +170,20 @@ pub(super) fn backward_primal_metadata(
 pub fn prepare_air_backward_bundle(
     analysis: &mut AnalyzedModule,
 ) -> Result<Option<AirBackwardBundle>, SpannedCodegenError> {
+    prepare_air_backward_bundle_with_imports(analysis, &[])
+}
+
+/// [`prepare_air_backward_bundle`] carrying rehomed imported `RadixLane::Air` callee
+/// functions into the unit's AIR program so reverse AD generates sub-companions across packages.
+///
+/// # Errors
+///
+/// Returns spanned codegen errors if AIR lowering, AIR structural validation, or AIR-to-MIR
+/// forward lowering rejects the unit's local or imported AIR functions.
+pub fn prepare_air_backward_bundle_with_imports(
+    analysis: &mut AnalyzedModule,
+    imported: &[crate::air::ImportedAirFunction],
+) -> Result<Option<AirBackwardBundle>, SpannedCodegenError> {
     let has_air = analysis
         .radix_lanes
         .iter()
@@ -181,7 +195,7 @@ pub fn prepare_air_backward_bundle(
         return Ok(None);
     }
 
-    let (air_program, air_mir) = air_mir_from_analysis(analysis)?;
+    let (air_program, air_mir) = air_mir_from_analysis_with_imports(analysis, imported)?;
     if air_program.functions.is_empty() {
         // Generic AIR declarations are source/FHIR templates.  The semantic
         // specialization pass only admits concrete, reachable instances, so

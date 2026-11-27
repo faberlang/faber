@@ -812,6 +812,7 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
                 (LexSymbol(61), LexSymbol(21)),
             ],
             field_walk_templates: Vec::new(),
+            air_callables: Vec::new(),
             identity: Some(InterfaceLibraryIdentityWire {
                 provider: "provider".to_owned(),
                 package: Some("package".to_owned()),
@@ -1070,6 +1071,7 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: None,
             },
         )],
@@ -1149,6 +1151,7 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: None,
             },
         )],
@@ -1243,6 +1246,7 @@ fn resolver_snapshot_round_trips_const_values() {
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: None,
             },
         )],
@@ -1315,6 +1319,7 @@ fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
                 const_members: vec![base],
                 canonical_exports: vec![(write_partial, scribe)],
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: None,
             },
         )],
@@ -1399,6 +1404,7 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: None,
             },
         )],
@@ -1766,6 +1772,7 @@ fn resolver_snapshot_round_trips_complete_library_identity() {
             const_members: Vec::new(),
             canonical_exports: Vec::new(),
             field_walk_templates: Vec::new(),
+            air_callables: Vec::new(),
             identity: Some(identity.clone()),
         },
     ));
@@ -1802,6 +1809,7 @@ fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
             LexSymbol(2),
             FileInterfaceSnapshot {
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: None,
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
@@ -1863,6 +1871,7 @@ fn ordinary_eligibility_contract_survives_resolver_snapshot() {
         LexSymbol(2),
         FileInterfaceSnapshot {
             field_walk_templates: Vec::new(),
+            air_callables: Vec::new(),
             identity: None,
             const_members: Vec::new(),
             canonical_exports: Vec::new(),
@@ -1919,6 +1928,7 @@ fn imported_constant_text_payloads_are_interned_raw() {
             unavailable: BTreeMap::new(),
             routes: BTreeMap::new(),
             field_walk_templates: Default::default(),
+            air_callables: Default::default(),
         },
     )]);
     let mut interner = Interner::new();

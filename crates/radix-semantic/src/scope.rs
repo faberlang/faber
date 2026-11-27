@@ -374,6 +374,8 @@ pub struct ImportedFileInterface {
     /// Kept separate from device roles: an eligible helper is not thereby a kernel or fragment.
     /// Exported functions flagged `field_walk_template`, with optional imported HIR body.
     field_walk_templates: FxHashMap<LexSymbol, Option<ImportedFieldWalkTemplate>>,
+    /// Exported functions assigned to `RadixLane::Air`.
+    air_callables: FxHashSet<LexSymbol>,
     eligibility_contracts: FxHashMap<LexSymbol, InterfaceEligibilityContract>,
 }
 
@@ -1118,6 +1120,7 @@ pub struct Resolver {
     /// snapshots (type positions are resolved before the artifact is cut).
     selective_type_imports: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
     selective_field_walk_templates: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
+    selective_air_callables: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
     /// Selective-import bindings that name an exported function marked
     /// `@ nondum`, keyed by the caller-owned binding `DefId`. The checker refuses
     /// uses when a stored gate applies to the target. Runtime-only; excluded from snapshots.
@@ -1199,6 +1202,7 @@ impl Resolver {
             subject_member_sets: FxHashMap::default(),
             selective_type_imports: FxHashMap::default(),
             selective_field_walk_templates: FxHashMap::default(),
+            selective_air_callables: FxHashMap::default(),
             unavailable_bindings: FxHashMap::default(),
             imported_contract_type_params: FxHashMap::default(),
             imported_enum_type_params: FxHashMap::default(),
@@ -3067,6 +3071,7 @@ impl Resolver {
                             .into_iter()
                             .map(|sym| (sym, None))
                             .collect(),
+                        air_callables: iface.air_callables.into_iter().collect(),
                         device_contracts: device_contracts
                             .into_iter()
                             .map(|(member, contract)| {
@@ -3338,6 +3343,8 @@ impl Resolver {
                 let mut field_walk_templates: Vec<_> =
                     imported.field_walk_templates.keys().copied().collect();
                 field_walk_templates.sort_by_key(|member| member.0);
+                let mut air_callables: Vec<_> = imported.air_callables.iter().copied().collect();
+                air_callables.sort_by_key(|member| member.0);
                 (
                     ns,
                     FileInterfaceSnapshot {
@@ -3349,6 +3356,7 @@ impl Resolver {
                         const_members,
                         canonical_exports,
                         field_walk_templates,
+                        air_callables,
                         identity,
                     },
                 )

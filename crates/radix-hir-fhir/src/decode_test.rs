@@ -200,6 +200,7 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: Some(InterfaceLibraryIdentityWire {
                     provider: "norma".to_owned(),
                     package: Some("faber-standard-library".to_owned()),
@@ -281,6 +282,7 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
                 const_members: Vec::new(),
                 canonical_exports: Vec::new(),
                 field_walk_templates: Vec::new(),
+                air_callables: Vec::new(),
                 identity: None,
             },
         )],

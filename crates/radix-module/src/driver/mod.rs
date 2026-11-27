@@ -64,7 +64,9 @@ use air_backward::AirBackwardPrimal;
 #[cfg(all(test, feature = "device"))]
 use air_backward::rewrite_air_backward_calls;
 #[cfg(feature = "device")]
-pub use air_backward::{AirBackwardBundle, apply_air_backward_bundle, prepare_air_backward_bundle};
+pub use air_backward::{
+    AirBackwardBundle, apply_air_backward_bundle, prepare_air_backward_bundle, prepare_air_backward_bundle_with_imports,
+};
 #[cfg(feature = "mir-wgsl")]
 use wgsl_output::generate_wgsl_text_output;
 
@@ -1586,14 +1588,39 @@ fn lower_mir_with_options_for_target(
 
 /// Lower and validate AIR, then bridge it to MIR without installing it in the destination token.
 #[cfg(feature = "device")]
-fn air_mir_from_analysis(
+fn air_mir_from_analysis_with_imports(
     analysis: &AnalyzedModule,
+    imported: &[crate::air::ImportedAirFunction],
 ) -> Result<(crate::air::AirProgram, crate::mir::MirProgram), SpannedCodegenError> {
-    let air = crate::air::lower_program(&analysis.hir, &analysis.radix_lanes, &analysis.interner, &analysis.types)
-        .map_err(|errors| air_lower_errors_to_spanned(&errors))?;
+    let air = crate::air::lower_program_with_imports(
+        &analysis.hir,
+        &analysis.radix_lanes,
+        &analysis.interner,
+        &analysis.types,
+        imported,
+    )
+    .map_err(|errors| air_lower_errors_to_spanned(&errors))?;
     crate::air::validate_program(&air).map_err(|errors| air_validation_errors_to_spanned(&errors))?;
+    let local_air = if imported.is_empty() {
+        air.clone()
+    } else {
+        let imported_defs: handroll::FxHashSet<_> = imported.iter().map(|entry| entry.def_id).collect();
+        let mut local_functions: Vec<_> = air
+            .functions
+            .iter()
+            .filter(|func| !imported_defs.contains(&func.source))
+            .cloned()
+            .collect();
+        for (idx, func) in local_functions.iter_mut().enumerate() {
+            #[expect(clippy::cast_possible_truncation, reason = "air function count is u32 by design")]
+            {
+                func.id = crate::air::AirFunctionId(idx as u32);
+            }
+        }
+        crate::air::AirProgram { functions: local_functions }
+    };
     let air_mir = radix_air_bridge::to_mir_program(
-        &air,
+        &local_air,
         &radix_air_bridge::AirToMirContext::with_interner_and_types(&analysis.interner, &analysis.types),
     )
     .map_err(|errors| air_to_mir_errors_to_spanned(&errors))?;

@@ -3325,6 +3325,20 @@ pub(crate) fn validate_referential_integrity(
                 });
             }
         }
+        let mut air_members = std::collections::BTreeSet::new();
+        for member in &iface.air_callables {
+            checks.check_symbol(*member)?;
+            if !air_members.insert(member.0)
+                || !iface.exports.iter().any(|(name, export)| {
+                    name == member && matches!(export, FileExportSnapshot::Function(_))
+                })
+            {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "AirCallable",
+                    detail: "AIR callable must name one exported function".to_owned(),
+                });
+            }
+        }
         for member in &iface.const_members {
             checks.check_symbol(*member)?;
         }

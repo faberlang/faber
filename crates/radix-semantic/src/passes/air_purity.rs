@@ -64,12 +64,28 @@ pub fn check(
     interner: &mut Interner,
     types: &TypeTable,
 ) -> Result<(), Vec<SemanticError>> {
+    check_with_resolver(hir, lanes, interner, types, None)
+}
+
+/// [`check`] with optional resolver context for imported `RadixLane::Air` callables.
+///
+/// # Errors
+///
+/// Returns every AIR-lane purity and callback-lifting violation found in `hir`.
+pub fn check_with_resolver(
+    hir: &mut HirModule,
+    lanes: &mut RadixLaneMetadata,
+    interner: &mut Interner,
+    types: &TypeTable,
+    resolver: Option<&crate::Resolver>,
+) -> Result<(), Vec<SemanticError>> {
     let mut errors = match super::air_closure_lift::lift(hir, lanes, interner, types) {
         Ok(()) => Vec::new(),
         Err(errors) => errors,
     };
     let mut checker = AirPurityChecker {
         lanes,
+        resolver,
         interner,
         types,
         errors: Vec::new(),
@@ -90,6 +106,8 @@ pub fn check(
 struct AirPurityChecker<'a> {
     /// Explicit lane rows, including any functions just introduced by callback lifting.
     lanes: &'a RadixLaneMetadata,
+    /// Optional resolver for verifying exported `RadixLane::Air` status of imported callees.
+    resolver: Option<&'a crate::Resolver>,
     /// The module's canonical method spellings; source-locale aliases are not matched here.
     interner: &'a Interner,
     /// Read-only semantic types; this walk does not resolve inference or populate missing types.
@@ -637,8 +655,7 @@ impl AirPurityChecker<'_> {
     /// or recursion analysis occurs. A refused indirect callee is not recursively inspected,
     /// but its arguments are, so this helper is not a general callee-expression visitor.
     fn check_call(&mut self, callee: &HirExpression, args: &[HirCallArg], span: Span) {
-        if !matches!(&callee.kind, HirExpressionKind::Path(def_id) if self.lanes.lane_for(*def_id) == Some(RadixLane::Air))
-        {
+        if !is_air_callable_expr(callee, self.lanes, self.resolver) {
             self.reject(span, "non_air_call");
         }
         self.check_call_args(args);
@@ -653,6 +670,13 @@ impl AirPurityChecker<'_> {
         args: &[HirCallArg],
         span: Span,
     ) {
+        if let Some(is_air) = namespace_method_air_status(receiver, method, self.resolver) {
+            if !is_air {
+                self.reject(span, "non_air_call");
+            }
+            self.check_call_args(args);
+            return;
+        }
         let method = self.interner.resolve(method).to_owned();
         if !is_allowed_tensor_intrinsic(&method) {
             self.reject_with_arg(span, "method_call", "method", &method);
@@ -676,8 +700,10 @@ impl AirPurityChecker<'_> {
         let Some(combine) = args.first() else {
             return;
         };
-        if let HirExpressionKind::Path(def_id) = &combine.expr.kind
-            && self.lanes.lane_for(*def_id) != Some(RadixLane::Air)
+        if matches!(
+            &combine.expr.kind,
+            HirExpressionKind::Path(_) | HirExpressionKind::Field(_, _)
+        ) && !is_air_callable_expr(&combine.expr, self.lanes, self.resolver)
         {
             self.reject(combine.span, "non_air_call");
         }
@@ -963,6 +989,47 @@ fn is_control_expr_statement(expr: &HirExpression) -> bool {
             | HirExpressionKind::Trap(_)
             | HirExpressionKind::CallDefault { .. }
     )
+}
+
+/// Whether `callee` targets an AIR-lane local definition, selective AIR import, or namespace AIR export.
+pub(super) fn is_air_callable_expr(
+    callee: &HirExpression,
+    lanes: &RadixLaneMetadata,
+    resolver: Option<&crate::Resolver>,
+) -> bool {
+    match &callee.kind {
+        HirExpressionKind::Path(def_id) => {
+            lanes.lane_for(*def_id) == Some(RadixLane::Air)
+                || resolver.is_some_and(|resolver| {
+                    resolver
+                        .selective_air_callable(*def_id)
+                        .is_some_and(|(ns, member)| resolver.namespace_file_is_air(ns, member))
+                })
+        }
+        HirExpressionKind::Field(object, member) => {
+            namespace_method_air_status(object, *member, resolver) == Some(true)
+        }
+        _ => false,
+    }
+}
+
+/// Classify `receiver.method` when `receiver` names an imported module namespace:
+/// `Some(true)` for exported `RadixLane::Air` callables, `Some(false)` for non-AIR module members,
+/// and `None` for non-namespace receivers.
+pub(super) fn namespace_method_air_status(
+    receiver: &HirExpression,
+    method: Symbol,
+    resolver: Option<&crate::Resolver>,
+) -> Option<bool> {
+    let HirExpressionKind::Path(def_id) = &receiver.kind else {
+        return None;
+    };
+    let resolver = resolver?;
+    let symbol = resolver.get_symbol(*def_id)?;
+    if symbol.kind != crate::SymbolKind::Module {
+        return None;
+    }
+    Some(resolver.namespace_file_is_air_canonical(symbol.name, method))
 }
 
 /// Interval result for the covered integer operators; `None` means the operator is not covered.

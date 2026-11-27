@@ -38,7 +38,7 @@ use radix_lexer::Interner;
 use radix_syntax::GenericParamKind;
 use radix_types::{BuiltinTensorEdgePolicy, FloatPolicy};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Owned import surface for one file, independent of its semantic arenas.
 ///
@@ -72,6 +72,8 @@ pub struct FileInterface {
     /// cross-package call sites; `None` marks a template whose body was not transported, which
     /// remains refused at cross-package call sites with `itera_campi_template_call_unresolved`.
     pub field_walk_templates: BTreeMap<String, Option<InterfaceFieldWalkTemplate>>,
+    /// Consumer-visible and canonical names of exported functions assigned to `RadixLane::Air`.
+    pub air_callables: BTreeSet<String>,
 }
 
 impl FileInterface {

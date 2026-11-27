@@ -20,6 +20,17 @@ pub(super) fn prepare(_analysis: &mut AnalyzedModule) -> Result<Option<AirBundle
     Ok(None)
 }
 
+/// Placeholder for imported AIR functions when the `device` feature is disabled.
+pub(super) type ImportedAirFunction = ();
+
+/// Return `Ok(None)` without inspecting or mutating the analysis or imported functions.
+pub(super) fn prepare_with_imports(
+    _analysis: &mut AnalyzedModule,
+    _imported: &[ImportedAirFunction],
+) -> Result<Option<AirBundle>, String> {
+    Ok(None)
+}
+
 /// Return `Ok(lowered)` without inspecting the placeholder, analysis, or fusion flag.
 /// Ownership and the existing validation token pass through unchanged; this neither
 /// generates companions nor independently validates the input and has no error path.
@@ -30,4 +41,54 @@ pub(super) fn apply<'a>(
     _no_fuse: bool,
 ) -> Result<LoweredMirUnit<'a>, String> {
     Ok(lowered)
+}
+
+/// Placeholder import discovery plan when the `device` feature is disabled.
+#[derive(Default)]
+pub(super) struct AirImportPlan {
+    pub(super) reachable_library_defs: super::HashSet<super::DefId>,
+}
+
+/// Without `device`, AIR backward compilation is inactive.
+pub(super) fn any_unit_has_backward(
+    _entry: &AnalyzedModule,
+    _others: &super::BTreeMap<super::ModuleId, super::AnalyzedProgramNode>,
+    _links: &super::PackageMirLinks,
+    _library_resolver: &super::LibraryResolver,
+    _library_cache: &mut super::LibraryInterfaceCache,
+) -> bool {
+    false
+}
+
+/// Without `device`, no cross-package AIR import plan is needed.
+#[expect(clippy::too_many_arguments)]
+pub(super) fn collect_air_import_plan(
+    _entry_path: &super::Path,
+    _entry_analysis: &AnalyzedModule,
+    _entry_interface: &radix_module::file_interface::FileInterface,
+    _others: &super::BTreeMap<super::ModuleId, super::AnalyzedProgramNode>,
+    _links: &super::PackageMirLinks,
+    _library_resolver: &super::LibraryResolver,
+    _library_cache: &mut super::LibraryInterfaceCache,
+    _source_rewrites: &mut super::SourceRewrites,
+    _next_synthetic: &mut u32,
+) -> AirImportPlan {
+    AirImportPlan::default()
+}
+
+/// Without `device`, no imported AIR callee functions are materialized.
+pub(super) fn materialize_for_caller(
+    _caller_path: &super::Path,
+    _caller_analysis: &mut AnalyzedModule,
+    _plan: &AirImportPlan,
+    _source_rewrites: &super::SourceRewrites,
+) -> Vec<ImportedAirFunction> {
+    Vec::new()
+}
+
+/// Without `device`, merged AIR companion names require no disambiguation.
+pub(super) fn disambiguate_merged_companion_names(
+    _program: &mut radix_mir::MirProgram,
+    _interner: &mut radix_module::lexer::Interner,
+) {
 }

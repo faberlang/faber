@@ -771,6 +771,9 @@ fn resolve_selective_imports(
                 if resolver.namespace_file_is_field_walk_template(decl.path, exported) {
                     resolver.bind_selective_field_walk_template(def_id, decl.path, exported);
                 }
+                if resolver.namespace_file_is_air(decl.path, exported) {
+                    resolver.bind_selective_air_callable(def_id, decl.path, exported);
+                }
             } else if let Some(ty) = resolver.namespace_file_const(decl.path, exported) {
                 if let Some(symbol) = resolver.get_symbol_mut(def_id) {
                     symbol.ty = Some(ty);

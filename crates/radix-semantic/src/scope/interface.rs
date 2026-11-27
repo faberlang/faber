@@ -245,6 +245,7 @@ impl Resolver {
                     device_contracts: FxHashMap::default(),
                     eligibility_contracts: FxHashMap::default(),
                     field_walk_templates: FxHashMap::default(),
+                    air_callables: FxHashSet::default(),
                 },
             );
         }
@@ -473,6 +474,7 @@ impl Resolver {
                         let policy_def =
                             (!requirements.is_empty()).then(|| self.fresh_builtin_def_id());
                         let gates = interface.unavailable.get(member);
+                        let is_air = interface.air_callables.contains(member);
                         let field_walk_template =
                             interface.field_walk_templates.get(member).map(|opt| {
                                 opt.as_ref()
@@ -491,6 +493,9 @@ impl Resolver {
                                 imported
                                     .field_walk_templates
                                     .insert(member, template_entry.clone());
+                            }
+                            if is_air {
+                                imported.air_callables.insert(member);
                             }
                             if let Some(gates) = gates {
                                 imported.unavailable.insert(member, gates.clone());
@@ -1172,6 +1177,23 @@ impl Resolver {
         self.selective_field_walk_templates.get(&binding).copied()
     }
 
+    /// Record that a selective import binding names an exported `RadixLane::Air` function.
+    pub fn bind_selective_air_callable(
+        &mut self,
+        binding: DefId,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) {
+        self.selective_air_callables
+            .insert(binding, (namespace, member));
+    }
+
+    /// The `(namespace, exported_member)` pair for a selectively imported `RadixLane::Air` function.
+    #[must_use]
+    pub fn selective_air_callable(&self, binding: DefId) -> Option<(LexSymbol, LexSymbol)> {
+        self.selective_air_callables.get(&binding).copied()
+    }
+
     /// Record that a selective import binding names an imported type export.
     ///
     /// Replaces any previous route for `binding`; does not bind a lexical name or validate the
@@ -1438,6 +1460,42 @@ impl Resolver {
             return false;
         };
         interface.field_walk_templates.contains_key(&key)
+    }
+
+    /// Whether an imported function named by a source-spelled export member is assigned to
+    /// `RadixLane::Air`.
+    #[must_use]
+    pub fn namespace_file_is_air(&self, namespace: LexSymbol, member: LexSymbol) -> bool {
+        let Some(interface) = self.file_interfaces.get(&namespace) else {
+            return false;
+        };
+        let Some(key) = Self::file_interface_export_key(interface, member) else {
+            return false;
+        };
+        interface.air_callables.contains(&key)
+    }
+
+    /// Whether the imported function a post-HIR canonical member name resolves to
+    /// is assigned to `RadixLane::Air`.
+    #[must_use]
+    pub fn namespace_file_is_air_canonical(
+        &self,
+        namespace: LexSymbol,
+        canonical: LexSymbol,
+    ) -> bool {
+        if self
+            .namespace_member_rejection_issue(namespace, canonical)
+            .is_some()
+        {
+            return false;
+        }
+        let Some(interface) = self.file_interfaces.get(&namespace) else {
+            return false;
+        };
+        let Some(key) = Self::file_interface_export_key_for_canonical(interface, canonical) else {
+            return false;
+        };
+        interface.air_callables.contains(&key)
     }
 
     /// Imported `field_walk_template` HIR for a post-HIR canonical member name, if portable HIR

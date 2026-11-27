@@ -110,6 +110,13 @@ const REASON_DEFER_COORDINATES: &str = "defer_coordinates";
 /// Arena and interner access can panic if traversed type, index, or symbol IDs do not belong to
 /// the supplied companion state. Such malformed inputs are not converted into loop diagnostics.
 /// The expansion budget is not an allocation-failure guard.
+/// Shared AIR-lane call admission view threaded through loop analysis and body screening.
+#[derive(Clone, Copy)]
+struct AirCallContext<'a> {
+    lanes: &'a RadixLaneMetadata,
+    resolver: Option<&'a crate::Resolver>,
+}
+
 pub fn unroll(
     hir: &mut HirModule,
     presentation: &mut HirPresentation,
@@ -117,9 +124,26 @@ pub fn unroll(
     interner: &mut Interner,
     types: &TypeTable,
 ) -> Result<(), Vec<SemanticError>> {
+    unroll_with_resolver(hir, presentation, lanes, interner, types, None)
+}
+
+/// [`unroll`] with optional resolver context for imported `RadixLane::Air` callables.
+///
+/// # Errors
+///
+/// Returns every AIR loop-unrolling violation found in `hir`.
+pub fn unroll_with_resolver(
+    hir: &mut HirModule,
+    presentation: &mut HirPresentation,
+    lanes: &RadixLaneMetadata,
+    interner: &mut Interner,
+    types: &TypeTable,
+    resolver: Option<&crate::Resolver>,
+) -> Result<(), Vec<SemanticError>> {
     let mut ids = IdGen::from_module(hir);
     let mut errors = Vec::new();
     let before = LiveNodes::of(hir);
+    let call_ctx = AirCallContext { lanes, resolver };
 
     for item in &mut hir.items {
         if lanes.lane_for(item.def_id) != Some(RadixLane::Air) {
@@ -137,7 +161,7 @@ pub fn unroll(
         unroll_function(
             function,
             presentation,
-            lanes,
+            call_ctx,
             interner,
             types,
             &mut ids,
@@ -297,7 +321,7 @@ fn forget_removed_nodes(presentation: &mut HirPresentation, removed: &LiveNodes)
 fn unroll_function(
     function: &mut HirFunction,
     presentation: &mut HirPresentation,
-    lanes: &RadixLaneMetadata,
+    lanes: AirCallContext<'_>,
     interner: &mut Interner,
     types: &TypeTable,
     ids: &mut IdGen,
@@ -339,7 +363,7 @@ fn rewrite_block(
     presentation: &mut HirPresentation,
     block: &mut HirBlock,
     root_locals: &FxHashSet<DefId>,
-    lanes: &RadixLaneMetadata,
+    lanes: AirCallContext<'_>,
     interner: &mut Interner,
     ids: &mut IdGen,
     errors: &mut Vec<SemanticError>,
@@ -537,7 +561,7 @@ fn rewrite_nested_stmt(
     presentation: &mut HirPresentation,
     stmt: &mut HirStatement,
     root_locals: &FxHashSet<DefId>,
-    lanes: &RadixLaneMetadata,
+    lanes: AirCallContext<'_>,
     interner: &mut Interner,
     ids: &mut IdGen,
     errors: &mut Vec<SemanticError>,
@@ -635,7 +659,7 @@ fn rewrite_nested_expr(
     presentation: &mut HirPresentation,
     expr: &mut HirExpression,
     root_locals: &FxHashSet<DefId>,
-    lanes: &RadixLaneMetadata,
+    lanes: AirCallContext<'_>,
     interner: &mut Interner,
     ids: &mut IdGen,
     errors: &mut Vec<SemanticError>,
@@ -1137,7 +1161,7 @@ fn classify_itera_stmt(
     stmt: &HirStatement,
     block: &HirBlock,
     root_locals: &FxHashSet<DefId>,
-    lanes: &RadixLaneMetadata,
+    lanes: AirCallContext<'_>,
     interner: &Interner,
     mask: &MaskAnalysis,
     types: &TypeTable,
@@ -1174,7 +1198,7 @@ fn classify_itera_expr(
     expr: &HirExpression,
     block: &HirBlock,
     root_locals: &FxHashSet<DefId>,
-    lanes: &RadixLaneMetadata,
+    lanes: AirCallContext<'_>,
     interner: &Interner,
     mask: &MaskAnalysis,
     types: &TypeTable,
@@ -1247,7 +1271,7 @@ fn classify_ab_loop(
     body: &HirBlock,
     block: &HirBlock,
     root_locals: &FxHashSet<DefId>,
-    lanes: &RadixLaneMetadata,
+    lanes: AirCallContext<'_>,
     interner: &Interner,
     mask: &MaskAnalysis,
     emitted_lanes: &mut usize,
@@ -1321,7 +1345,7 @@ fn classify_ex_loop(
     body: &HirBlock,
     block: &HirBlock,
     root_locals: &FxHashSet<DefId>,
-    lanes: &RadixLaneMetadata,
+    lanes: AirCallContext<'_>,
     interner: &Interner,
     mask: &MaskAnalysis,
     types: &TypeTable,
@@ -1601,7 +1625,7 @@ fn classify_ex_tensor_ready(
     body: &HirBlock,
     block: &HirBlock,
     root_locals: &FxHashSet<DefId>,
-    lanes: &RadixLaneMetadata,
+    lanes: AirCallContext<'_>,
     interner: &Interner,
     mask: &MaskAnalysis,
     emitted_lanes: &mut usize,
@@ -1763,7 +1787,7 @@ fn body_decline(
     body: &HirBlock,
     same_block_locals: &FxHashSet<DefId>,
     index_def: DefId,
-    lanes: &RadixLaneMetadata,
+    lanes: AirCallContext<'_>,
     interner: &Interner,
 ) -> Option<&'static str> {
     let mut walker = BodyDecline {
@@ -1840,7 +1864,7 @@ struct BodyDecline<'a> {
     /// Allowed assignment targets: immediate-block or function-root locals, chosen by the caller.
     same_block_locals: &'a FxHashSet<DefId>,
     /// Lane assignments used for direct named-call permission, not callee-body inspection.
-    lanes: &'a RadixLaneMetadata,
+    lanes: AirCallContext<'a>,
     /// Canonical method names must be resolved with this function's symbol table.
     interner: &'a Interner,
     /// Root-block context, reset at explicit nested blocks and before a body tail.
@@ -1942,8 +1966,11 @@ impl BodyDecline<'_> {
             | HirExpressionKind::Discerne { .. }
             | HirExpressionKind::Itera { .. } => self.reject(REASON_UNSUPPORTED_CONTROL),
             HirExpressionKind::Call(callee, _, args, _) => {
-                if !matches!(&callee.kind, HirExpressionKind::Path(def) if self.lanes.lane_for(*def) == Some(RadixLane::Air))
-                {
+                if !super::air_purity::is_air_callable_expr(
+                    callee,
+                    self.lanes.lanes,
+                    self.lanes.resolver,
+                ) {
                     self.reject(REASON_IMPURE);
                 }
                 self.scan_expr(callee, false);
@@ -1955,6 +1982,22 @@ impl BodyDecline<'_> {
                 }
             }
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+                if let Some(is_air) = super::air_purity::namespace_method_air_status(
+                    receiver,
+                    *method,
+                    self.lanes.resolver,
+                ) {
+                    if !is_air {
+                        self.reject(REASON_IMPURE);
+                    }
+                    for arg in args {
+                        if arg.name.is_some() || arg.spread {
+                            self.reject(REASON_IMPURE);
+                        }
+                        self.scan_expr(&arg.expr, false);
+                    }
+                    return;
+                }
                 let name = self.interner.resolve(*method);
                 if !is_allowed_tensor_intrinsic(name) {
                     self.reject(REASON_IMPURE);

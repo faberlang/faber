@@ -54,6 +54,8 @@ fn page_param_constraint_round_trips_through_fhir() {
         err: None,
         is_async: false,
         is_generator: false,
+        is_free: false,
+        is_pure: false,
     });
 
     let mut artifact = stub_artifact();

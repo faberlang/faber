@@ -216,6 +216,65 @@ pub(crate) fn lower_package_units<'a>(
     let mut source_rewrites = links.sources.clone();
     let mut next_synthetic = links.next_synthetic;
 
+    let mut rewritten_libraries: HashSet<PathBuf> = HashSet::new();
+    let air_import_plan = if super::air_backward::any_unit_has_backward(
+        &entry.analysis,
+        &others,
+        links,
+        library_resolver,
+        library_cache,
+    ) {
+        for library in &links.libraries {
+            if rewritten_libraries.contains(&library.path) {
+                continue;
+            }
+            let mut rewrite_diagnostics = Vec::new();
+            if let Err(diag) = with_library_cached_analysis_mut(
+                &library.import,
+                library_resolver,
+                library_cache,
+                |analysis, _| {
+                    if let Err(errors) = rewrite_analysis_namespace_calls(
+                        &library.path,
+                        analysis,
+                        &links.calls,
+                        &links.data_member_targets,
+                        &links.namespaces,
+                        &links.method_targets,
+                    ) {
+                        rewrite_diagnostics.extend(errors);
+                        return Ok(());
+                    }
+                    crate::mir::air_specialize::rewrite_analysis_instance_calls(
+                        &library.path,
+                        analysis,
+                        &links.air_calls,
+                    );
+                    Ok(())
+                },
+            ) {
+                return Err(vec![diag]);
+            }
+            if !rewrite_diagnostics.is_empty() {
+                return Err(rewrite_diagnostics);
+            }
+            rewritten_libraries.insert(library.path.clone());
+        }
+        super::air_backward::collect_air_import_plan(
+            &entry_path,
+            &entry.analysis,
+            &entry.file_interface,
+            &others,
+            links,
+            library_resolver,
+            library_cache,
+            &mut source_rewrites,
+            &mut next_synthetic,
+        )
+    } else {
+        super::air_backward::AirImportPlan::default()
+    };
+
     for unit in others.values_mut() {
         let unit_path = unit.path.clone();
         let imported_function_params = sibling_imported_function_params
@@ -289,13 +348,20 @@ pub(crate) fn lower_package_units<'a>(
             &unit_path,
             &links.method_targets,
         ));
-        let mut lowered = lower_unit(
+        let sibling_imported_air = super::air_backward::materialize_for_caller(
+            &unit_path,
+            &mut unit.analysis,
+            &air_import_plan,
+            &source_rewrites,
+        );
+        let mut lowered = lower_unit_with_air_imports(
             unit,
             &cli_plan.entry_records,
             no_fuse,
             kernel_lowering,
             infer_kernel_helpers,
             &imported_function_params,
+            &sibling_imported_air,
         )?;
         // Use the post-lowering interner: synthesized runtime/diagnostic text, such as format
         // templates and length-mismatch messages, need not exist in the analyzed interner.
@@ -438,6 +504,12 @@ pub(crate) fn lower_package_units<'a>(
         )?;
         lowered = rewrite_lowered_variant_defs(lowered, &variant_remap, &unit_path);
         lowered = rewrite_lowered_struct_defs(lowered, &nominal_def_remap, &unit_path);
+        extend_unmapped_library_sources(
+            lowered.validated.program(),
+            &unit_path,
+            &mut source_rewrites,
+            &mut next_synthetic,
+        );
         lowered =
             rewrite_lowered_program_sources(lowered, &unit_path, &source_rewrites, &unit_path)?;
         lowered = rewrite_generic_identity(
@@ -486,16 +558,24 @@ pub(crate) fn lower_package_units<'a>(
             library_resolver,
             library_cache,
             |analysis, cache| {
-                if let Err(errors) = rewrite_analysis_namespace_calls(
-                    &library.path,
-                    analysis,
-                    &links.calls,
-                    &links.data_member_targets,
-                    &links.namespaces,
-                    &links.method_targets,
-                ) {
-                    diagnostics.extend(errors);
-                    return Ok(());
+                let already_rewritten = rewritten_libraries.contains(&library.path);
+                if !already_rewritten {
+                    if let Err(errors) = rewrite_analysis_namespace_calls(
+                        &library.path,
+                        analysis,
+                        &links.calls,
+                        &links.data_member_targets,
+                        &links.namespaces,
+                        &links.method_targets,
+                    ) {
+                        diagnostics.extend(errors);
+                        return Ok(());
+                    }
+                    crate::mir::air_specialize::rewrite_analysis_instance_calls(
+                        &library.path,
+                        analysis,
+                        &links.air_calls,
+                    );
                 }
                 // Build the canonical nominal remap
                 // while the library analysis is freely borrowable (the entry
@@ -554,7 +634,16 @@ pub(crate) fn lower_package_units<'a>(
                     &declared_nominal_defs(&analysis.hir),
                     &source_exports,
                 );
-                let bundle = match super::air_backward::prepare(analysis) {
+                let library_imported_air = super::air_backward::materialize_for_caller(
+                    &library.path,
+                    analysis,
+                    &air_import_plan,
+                    &source_rewrites,
+                );
+                let bundle = match super::air_backward::prepare_with_imports(
+                    analysis,
+                    &library_imported_air,
+                ) {
                     Ok(bundle) => bundle,
                     Err(message) => {
                         diagnostics.push(mir_lowering_diag(&library.path, message));
@@ -803,6 +892,7 @@ pub(crate) fn lower_package_units<'a>(
             }
         }
     }
+    reachable_seed.extend(air_import_plan.reachable_library_defs.iter().copied());
     prune_unreachable_library_functions(&mut library_parts, &mut reachable_seed);
     let Some(entry) = package.nodes.get_mut(entry_id) else {
         return Err(vec![crate::package_diagnostic_error(
@@ -828,13 +918,20 @@ pub(crate) fn lower_package_units<'a>(
         imported_method_source_rewrites(&entry.analysis, &entry_path, &links.method_targets)
             .into_iter()
             .collect();
-    let mut merged = lower_unit(
+    let entry_imported_air = super::air_backward::materialize_for_caller(
+        &entry_path,
+        &mut entry.analysis,
+        &air_import_plan,
+        &source_rewrites,
+    );
+    let mut merged = lower_unit_with_air_imports(
         entry,
         &cli_plan.entry_records,
         no_fuse,
         kernel_lowering,
         infer_kernel_helpers,
         &entry_imported_function_params,
+        &entry_imported_air,
     )?;
     if !entry_method_rewrites.is_empty() {
         merged = rewrite_lowered_program_sources(
