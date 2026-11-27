@@ -3421,7 +3421,7 @@ fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
     assert_eq!(reference.status, Some(0), "reference: {reference:?}");
     assert_eq!(
         String::from_utf8_lossy(&reference.stdout),
-        "27.5\n0.625\n0.5\n0.0625\n"
+        "27.5\n0.625\n0.5\n0.0625\n10.5\n0.375\n0.375\n0.125\n"
     );
     let metal = outcome(
         faber()
