@@ -63,6 +63,9 @@ pub mod wrap;
 mod implied_range_emit_test;
 
 #[cfg(test)]
+mod thread_clause_emit_test;
+
+#[cfg(test)]
 mod closure_body_emit_test;
 #[cfg(test)]
 mod fac_omnia_emit_test;

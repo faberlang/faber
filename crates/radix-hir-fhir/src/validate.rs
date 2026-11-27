@@ -513,7 +513,6 @@ fn collect_expr_defs(
             coordinates,
             walk_coordinates,
             group,
-            filum,
             binding,
             body,
             identity,
@@ -525,9 +524,6 @@ fn collect_expr_defs(
                 registry.insert(extra.binding.0);
             }
             for (id, _) in coordinates.iter().chain(walk_coordinates) {
-                registry.insert(*id);
-            }
-            if let Some((id, _)) = filum {
                 registry.insert(*id);
             }
             if let Some((id, _)) = binding {
@@ -547,7 +543,6 @@ fn collect_expr_defs(
             source,
             coordinates,
             group,
-            filum,
             binding,
             body,
             ..
@@ -556,7 +551,6 @@ fn collect_expr_defs(
             for (id, _) in coordinates {
                 registry.insert(*id);
             }
-            registry.insert(filum.0);
             registry.insert(binding.0);
             if let Some(group) = group {
                 collect_expr_defs(group, registry);
@@ -2247,7 +2241,6 @@ pub(crate) fn validate_referential_integrity(
                 coordinates,
                 walk_coordinates,
                 group,
-                filum,
                 binding,
                 body,
                 identity,
@@ -2260,10 +2253,6 @@ pub(crate) fn validate_referential_integrity(
                     checks.check_symbol(extra.binding.1)?;
                 }
                 for (id, name) in coordinates.iter().chain(walk_coordinates) {
-                    checks.check_def(*id)?;
-                    checks.check_symbol(*name)?;
-                }
-                if let Some((id, name)) = filum {
                     checks.check_def(*id)?;
                     checks.check_symbol(*name)?;
                 }
@@ -2285,7 +2274,6 @@ pub(crate) fn validate_referential_integrity(
                 source,
                 coordinates,
                 group,
-                filum,
                 binding,
                 body,
                 ..
@@ -2295,8 +2283,6 @@ pub(crate) fn validate_referential_integrity(
                     checks.check_def(*id)?;
                     checks.check_symbol(*name)?;
                 }
-                checks.check_def(filum.0)?;
-                checks.check_symbol(filum.1)?;
                 checks.check_def(binding.0)?;
                 checks.check_symbol(binding.1)?;
                 if let Some(group) = group {

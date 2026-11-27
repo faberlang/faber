@@ -80,7 +80,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
             coordinates: Vec::new(),
             walk_coordinates: vec![(radix_types::DefId(45), radix_lexer::Symbol(1))],
             group: None,
-            filum: None,
+            filum: false,
             binding: None,
             filter: None,
             body: None,
@@ -310,4 +310,15 @@ fn eligibility_markers_round_trip_without_fault_deferral() {
     const { assert!(SCHEMA_VERSION >= 62) };
     assert!(radix_hir::HirBreakableKind::FacOmnia.defers_faults());
     assert!(radix_hir::HirBreakableKind::FacMachina.defers_faults());
+}
+
+#[test]
+fn the_wire_schema_version_covers_the_thread_lane_directive_shape() {
+    const {
+        assert!(
+            SCHEMA_VERSION >= 90,
+            "the `thread lane` directive rides the wire as data (an Itera lane-domain id, \
+             a Reduction bool, no Scan field) from schema 90, not as a binder pair"
+        );
+    }
 }

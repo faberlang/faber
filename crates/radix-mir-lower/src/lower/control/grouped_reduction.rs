@@ -98,6 +98,20 @@ impl FunctionBuilder<'_> {
     /// Lane width recorded by declared-form distributed reduction nodes.
     const FILUM_LANE_WIDTH: u32 = 32;
 
+    /// The declared name of a `thread lane` reduction's synthesized lane parameter.
+    ///
+    /// The directive binds no authored name, so the node always reports the
+    /// pre-interned lane word; `None` without a context interner and for a
+    /// reduction without an authored `thread lane`.
+    fn lane_binder_symbol(&self, filum: bool) -> Option<Symbol> {
+        if !filum {
+            return None;
+        }
+        self.context
+            .interner
+            .and_then(|interner| interner.lookup("lane"))
+    }
+
     /// Construct a typed `FilumReduce` runtime node, not an executable loop here.
     ///
     /// `request` and `expr` must share analyzed types and binder identities. Grid
@@ -285,7 +299,7 @@ impl FunctionBuilder<'_> {
         let declaration = MirFilumReduceOp {
             op: reduce_op,
             form,
-            filum_binder: filum.map(|(_, name)| *name),
+            filum_binder: self.lane_binder_symbol(filum),
             term_binder: binder_local,
             term_binder_name: binder_name,
             coordinates: coordinate_facts,
@@ -646,7 +660,7 @@ impl FunctionBuilder<'_> {
         let declaration = MirFilumReduceOp {
             op,
             form,
-            filum_binder: filum.map(|(_, name)| *name),
+            filum_binder: self.lane_binder_symbol(filum),
             term_binder: binder_local,
             term_binder_name: binder_name,
             coordinates: coordinate_facts,

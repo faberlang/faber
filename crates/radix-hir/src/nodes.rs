@@ -2028,13 +2028,19 @@ pub enum HirExpressionKind {
         mode: HirIteraMode,
         /// Coordinate bindings from the optional `apud` clause.
         coordinates: Vec<(DefId, Symbol)>,
-        /// Optional lane binder from the `filum` clause. Declared metadata
-        /// only: the runner lowers the plain loop and ignores the binder.
-        /// An error that escapes a lane is admitted and follows the kernel
-        /// fault rule: backends must deliver the lowest failing lane's first
-        /// throw site in program order, identical at every thread count, and
-        /// may commit any subset of the other lanes' writes on a failing loop.
-        filum: Option<(DefId, Symbol)>,
+        /// Authored `thread lane` directive (`filum_clause`), carried as data,
+        /// not a binding: it defines no name and nothing enters the body
+        /// scope. The value is a lane-domain id minted by lowering, one per
+        /// authored clause group and shared across that group's comma-head
+        /// nests, so re-emission keeps one comma head apart from two nested
+        /// `thread lane` loops. It is unique per lowering run and carries no
+        /// meaning across modules. The runner lowers the plain loop and
+        /// ignores it. An error that escapes a lane is admitted and follows
+        /// the kernel fault rule: backends must deliver the lowest failing
+        /// lane's first throw site in program order, identical at every
+        /// thread count, and may commit any subset of the other lanes'
+        /// writes on a failing loop.
+        filum: Option<u32>,
         /// Element binding definition.
         binding: DefId,
         /// Element binding name.
@@ -2461,8 +2467,9 @@ pub enum HirExpressionKind {
         /// Grouping key, when the reduction is grouped.
         group: Option<Box<HirExpression>>,
 
-        /// Lane binder, when authored.
-        filum: Option<(DefId, Symbol)>,
+        /// Authored `thread lane` directive (`filum_clause`), carried as data,
+        /// not a binding: it defines no name and nothing enters the body scope.
+        filum: bool,
 
         /// Element binding; present exactly when `body` is.
         binding: Option<(DefId, Symbol)>,
@@ -2504,10 +2511,9 @@ pub enum HirExpressionKind {
         /// Scan direction.
         order: HirSortDirection,
 
-        /// Lane binder.
-        filum: (DefId, Symbol),
-
-        /// Element binding visible in the body.
+        /// Element binding visible in the body. The grammar-required `thread
+        /// lane` directive is carried as no field: it binds nothing, and
+        /// every lowered `Scan` was authored with the clause.
         binding: (DefId, Symbol),
 
         /// Per-element body.

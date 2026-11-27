@@ -111,8 +111,7 @@ fn threaded_loop_expr(
     source: HirExpression,
     coordinates: Vec<(DefId, Symbol)>,
     binding_name: Symbol,
-    lane: DefId,
-    lane_name: Symbol,
+    lane_domain: u32,
     body: HirBlock,
 ) -> HirExpression {
     HirExpression {
@@ -120,7 +119,7 @@ fn threaded_loop_expr(
         kind: HirExpressionKind::Itera {
             mode: HirIteraMode::Ab,
             coordinates,
-            filum: Some((lane, lane_name)),
+            filum: Some(lane_domain),
             binding: DefId(id + 1),
             binding_name,
             binding_ty: None,
@@ -134,14 +133,12 @@ fn threaded_loop_expr(
 }
 
 fn nested_threaded_loops(
-    inner_lane: DefId,
+    inner_lane_domain: u32,
     interner: &mut Interner,
     with_coordinates: bool,
 ) -> HirExpression {
     let i = interner.intern("i");
     let j = interner.intern("j");
-    let outer_lane_name = interner.intern("outer");
-    let inner_lane_name = interner.intern("inner");
     let inner = threaded_loop_expr(
         30,
         range(40, false, DefId(1)),
@@ -151,8 +148,7 @@ fn nested_threaded_loops(
             Vec::new()
         },
         j,
-        inner_lane,
-        inner_lane_name,
+        inner_lane_domain,
         HirBlock::simple(Vec::new(), None, Span::default()),
     );
     let outer_body = HirBlock::simple(
@@ -173,18 +169,17 @@ fn nested_threaded_loops(
             Vec::new()
         },
         i,
-        DefId(3),
-        outer_lane_name,
+        3,
         outer_body,
     );
     outer
 }
 
-fn emit_nested_threaded_loops(inner_lane: DefId) -> String {
+fn emit_nested_threaded_loops(inner_lane_domain: u32) -> String {
     let types = TypeTable::new();
     let mut interner = Interner::new();
     let n = interner.intern("n");
-    let expr = nested_threaded_loops(inner_lane, &mut interner, false);
+    let expr = nested_threaded_loops(inner_lane_domain, &mut interner, false);
     let mut names = FxHashMap::default();
     names.insert(DefId(1), n);
     let codegen = FaberCodegen::new(&types, &interner);
@@ -195,9 +190,9 @@ fn emit_nested_threaded_loops(inner_lane: DefId) -> String {
 
 #[test]
 fn same_lane_range_nest_emits_one_comma_head() {
-    let emitted = emit_nested_threaded_loops(DefId(3));
+    let emitted = emit_nested_threaded_loops(3);
     assert!(
-        emitted.starts_with("for range 0 ‥ n, range 0 ‥ n thread outer let i, j {"),
+        emitted.starts_with("for range 0 ‥ n, range 0 ‥ n thread lane let i, j {"),
         "{emitted:?}"
     );
     assert_eq!(emitted.matches("for ").count(), 1, "{emitted:?}");
@@ -209,7 +204,7 @@ fn same_lane_coordinate_groups_emit_one_apud_list() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
     let n = interner.intern("n");
-    let expr = nested_threaded_loops(DefId(3), &mut interner, true);
+    let expr = nested_threaded_loops(3, &mut interner, true);
     let names = FxHashMap::from_iter([(DefId(1), n)]);
     let codegen = FaberCodegen::new(&types, &interner);
     let mut writer = CodeWriter::new();
@@ -217,7 +212,7 @@ fn same_lane_coordinate_groups_emit_one_apud_list() {
     let emitted = writer.finish();
 
     assert!(
-        emitted.starts_with("for range 0 ‥ n, range 0 ‥ n at [i, j] thread outer let i, j {"),
+        emitted.starts_with("for range 0 ‥ n, range 0 ‥ n at [i, j] thread lane let i, j {"),
         "{emitted:?}"
     );
     assert_eq!(emitted.matches("for ").count(), 1, "{emitted:?}");
@@ -226,10 +221,9 @@ fn same_lane_coordinate_groups_emit_one_apud_list() {
 
 #[test]
 fn distinct_lane_ids_keep_hand_written_thread_loops_nested() {
-    let emitted = emit_nested_threaded_loops(DefId(4));
+    let emitted = emit_nested_threaded_loops(4);
     assert_eq!(emitted.matches("for ").count(), 2, "{emitted:?}");
-    assert!(emitted.contains("thread outer"), "{emitted:?}");
-    assert!(emitted.contains("thread inner"), "{emitted:?}");
+    assert_eq!(emitted.matches("thread lane").count(), 2, "{emitted:?}");
     assert!(!emitted.contains(", range"), "{emitted:?}");
 }
 
@@ -249,7 +243,7 @@ fn implied_range_reduction_keeps_its_word() {
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
-            filum: None,
+            filum: false,
             binding: Some((DefId(2), k)),
             filter: None,
             body: Some(HirBlock::simple(Vec::new(), None, Span::default())),
@@ -286,7 +280,7 @@ fn bodyless_implied_range_reduction_keeps_its_word() {
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
-            filum: None,
+            filum: false,
             binding: None,
             filter: None,
             body: None,

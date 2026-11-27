@@ -1275,7 +1275,6 @@ impl TypeChecker<'_> {
                 coordinates,
                 group,
                 group_domain,
-                filum: thread,
                 binding,
                 body,
                 ..
@@ -1287,7 +1286,6 @@ impl TypeChecker<'_> {
                 coordinates,
                 group.as_mut(),
                 group_domain,
-                *thread,
                 *binding,
                 body,
                 expr.span,

@@ -260,12 +260,12 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
 /// distinct keeps each consumer's rules simple. Admission and typing are
 /// typecheck's business; this function only builds the node.
 ///
-/// Synthetic `DefId`s distinguish the coordinates, optional `filum`, and
+/// Synthetic `DefId`s distinguish the coordinates and
 /// optional element bindings from resolver-owned definitions. The primary and
 /// lockstep sources and optional identity lower in the enclosing scope. Extra
 /// binders are paired with their sources and added after the primary binding,
 /// inside the body scope. Coordinates are then bound for the group expression;
-/// `filum` and all element bindings are added only afterward for the optional
+/// all element bindings are added only afterward for the optional
 /// body. The temporary scope is popped before returning. Absent identity,
 /// grouping, or body stays `None`, and no coordinates yields an empty list;
 /// typecheck determines which combinations are valid for the chosen operator.
@@ -299,11 +299,7 @@ fn lower_reducta(
         .map(|e| Box::new(lower_expr(lowerer, e)));
     // The `filum` word is a directive, not a binding: it enters no scope, so a
     // body reference resolves outside the head (an outer `lane` stays itself).
-    // The fresh DefId only identifies the lane parameter in the HIR node.
-    let thread = reduction
-        .filum
-        .as_ref()
-        .map(|ident| (lowerer.next_def_id(), ident.name));
+    let thread = reduction.filum.is_some();
     let binding = reduction.binding.as_ref().map(|ident| {
         let id = lowerer.next_def_id();
         lowerer.bind_local(ident.name, id);
@@ -359,8 +355,9 @@ fn lower_reducta(
 /// Lower `scande via <Op>` to the source-shaped `Scan` node.
 ///
 /// The source lowers outside the scan-local scope. Coordinates become visible
-/// to grouping, then fresh synthetic `DefId`s for the required `filum` and
-/// element binding become visible to the body. `group_domain: None` means no
+/// to grouping, then a fresh synthetic `DefId` for the element binding becomes
+/// visible to the body. The grammar-required `thread lane` directive binds
+/// nothing and is carried by no field. `group_domain: None` means no
 /// finite grouping-domain fact has been established yet; typecheck owns it.
 /// No grouping expression is represented by `group: None`.
 ///
@@ -385,7 +382,6 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
         .as_ref()
         .map(|expr| Box::new(lower_expr(lowerer, expr)));
     // The `filum` word is a directive, not a binding (see lower_reduction).
-    let thread_id = lowerer.next_def_id();
     let binding_id = lowerer.next_def_id();
     lowerer.bind_local(scan.binding.name, binding_id);
     let body = lowerer.lower_block(&scan.body);
@@ -421,7 +417,6 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
         group,
         group_domain: None,
         order,
-        filum: (thread_id, scan.filum.name),
         binding: (binding_id, scan.binding.name),
         body,
     }

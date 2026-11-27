@@ -48,7 +48,7 @@ fn analyzed(target: Target) -> AnalyzedModule {
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
-            filum: None,
+            filum: false,
             binding: None,
             filter: None,
             body: None,

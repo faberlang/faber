@@ -2108,7 +2108,7 @@ impl HirVisitor for BodyProof<'_> {
             HirExpressionKind::Reduction {
                 source,
                 lockstep,
-                filum: None,
+                filum: false,
                 binding: Some((binding, _)),
                 body: Some(body),
                 identity,

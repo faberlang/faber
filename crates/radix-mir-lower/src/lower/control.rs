@@ -260,7 +260,8 @@ struct FilumTermFunction<'a> {
     op: MirReduceOp,
     form: MirFilumForm,
     coordinates: &'a [(DefId, Symbol)],
-    filum: Option<&'a (DefId, Symbol)>,
+    /// Authored `thread lane` directive; `false` for a plain fold helper.
+    filum: bool,
     /// Absent for an unnamed element parameter; a local is still allocated.
     binding: Option<&'a (DefId, Symbol)>,
     body: &'a HirBlock,
@@ -404,8 +405,8 @@ pub(super) struct FilumReduceLowering<'a> {
     pub(super) group: Option<&'a HirExpression>,
     /// Axis binders in source-coordinate order; empty means none were provided.
     pub(super) coordinates: &'a [(DefId, Symbol)],
-    /// Thread binder identity/name; absent for a flat host reduction without an authored lane.
-    pub(super) filum: Option<&'a (DefId, Symbol)>,
+    /// Authored `thread lane` directive; `false` for a flat host reduction without one.
+    pub(super) filum: bool,
     /// Optional named element binder; `None` still gives the node an internal local.
     pub(super) binding: Option<&'a (DefId, Symbol)>,
     /// Optional filter guard (`si <cond>`), combined from repeatable clauses.

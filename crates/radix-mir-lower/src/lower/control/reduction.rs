@@ -66,7 +66,7 @@ impl FunctionBuilder<'_> {
         lockstep: &[HirReductionLockstep],
         coordinates: &[(DefId, Symbol)],
         group: Option<&HirExpression>,
-        filum: Option<&(DefId, Symbol)>,
+        filum: bool,
         binding: Option<&(DefId, Symbol)>,
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
@@ -94,12 +94,7 @@ impl FunctionBuilder<'_> {
         let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
         // A grouped reduction selected as the kernel's lane region takes the grid form even
         // without a `thread lane` term: its term is then the element itself.
-        if group.is_some()
-            && filum.is_none()
-            && grouped_grid_op
-            && self.is_device_lowering()
-            && self.is_lane_region(expr)
-        {
+        if group.is_some() && !filum && grouped_grid_op && self.is_device_lowering() && self.is_lane_region(expr) {
             return self.lower_filum_reduce_expr(
                 &FilumReduceLowering {
                     op,
@@ -107,7 +102,7 @@ impl FunctionBuilder<'_> {
                     source,
                     group,
                     coordinates,
-                    filum: None,
+                    filum: false,
                     binding,
                     filter,
                     body,
@@ -118,10 +113,7 @@ impl FunctionBuilder<'_> {
         }
         // Device lane regions need reduction nodes; host kernels keep sequential folds.
         // Outside grid regions, only ungrouped sums select the declared recipe.
-        if let Some(filum) = filum
-            && self.is_device_lowering()
-            && (group.is_none() || grouped_grid_op)
-        {
+        if filum && self.is_device_lowering() && (group.is_none() || grouped_grid_op) {
             let form = if self.is_lane_region(expr) {
                 MirFilumForm::Grid
             } else if self.lane_region.is_some() {
@@ -137,7 +129,7 @@ impl FunctionBuilder<'_> {
                         source,
                         group,
                         coordinates,
-                        filum: Some(filum),
+                        filum,
                         binding,
                         filter,
                         body,
@@ -147,7 +139,7 @@ impl FunctionBuilder<'_> {
                 );
             }
         }
-        if self.is_device_lowering() && filum.is_some() && group.is_some() {
+        if self.is_device_lowering() && filum && group.is_some() {
             self.errors.push(MirError::not_yet(
                 expr.span,
                 if grouped_grid_op {

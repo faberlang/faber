@@ -8,8 +8,9 @@
 //! and `radix-types`. Scan direction is retained in HIR and does not affect type selection here.
 //!
 //! The result is a tensor with the source tensor/matrix shape and the operator's output
-//! element type. Coordinates and the `filum` lane binder receive the coordinate integer type
+//! element type. Coordinates receive the coordinate integer type
 //! (`i32` in a kernel), not an accumulator-element type; `sit` receives the source element.
+//! The `thread lane` directive binds nothing, so no binder is typed for it.
 //! Grouped scans additionally write a source-ordered `HirScanGroupDomain` onto the node only
 //! when every key passes the integer/domain checks. Ungrouped scans leave that field `None`;
 //! for a grouped scan, `None` means the proof failed. Existing domain data is always cleared.
@@ -56,8 +57,8 @@ const ISSUE_SCAN_GROUP_DOMAIN_UNBOUNDED: &str = "scan_group_domain_unbounded";
 /// Check a source-shaped prefix scan and replace its optional finite grouping-domain fact.
 ///
 /// The source must resolve through access markers to a tensor or matrix. Coordinate arity is
-/// checked as an explicit `apud` list, even when empty. `filum` is a lane binding, typed like
-/// the coordinates; `binding` receives the source element type. The group is checked before
+/// checked as an explicit `apud` list, even when empty. `binding` receives the source element
+/// type; the `thread lane` directive binds nothing. The group is checked before
 /// the element binding is introduced. The caller supplies analysis-local IDs and the node's
 /// actual `group_domain` slot, which is cleared before any check, including early failures.
 ///
@@ -89,7 +90,6 @@ pub(super) fn check_scan_expr(
     coordinates: &[(radix_hir::DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
     group_domain: &mut Option<HirScanGroupDomain>,
-    thread: (radix_hir::DefId, Symbol),
     binding: (radix_hir::DefId, Symbol),
     body: &mut HirBlock,
     span: radix_lexer::Span,
@@ -175,7 +175,6 @@ pub(super) fn check_scan_expr(
         checker.insert_binding(*id, coordinate_ty);
     }
     checker.seed_coordinates(dispatch, None, coordinates);
-    checker.insert_binding(thread.0, coordinate_ty);
     let grouped = group.is_some();
     if let Some(group) = group {
         let checked_group_ty = checker.check_expr(group);
@@ -234,7 +233,7 @@ pub(super) fn check_scan_expr(
     checker.current_return = previous_return;
     checker.inferred_return = previous_inferred;
     checker.allow_inferred_return = previous_allow;
-    super::reduction::check_reducta_body_laws(checker, coordinates, Some(thread), binding, body);
+    super::reduction::check_reducta_body_laws(checker, coordinates, binding, body);
     checker.release_range_binders(coordinates.iter().map(|(id, _)| *id));
     checker.pop_scope();
 

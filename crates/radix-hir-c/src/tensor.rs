@@ -1285,7 +1285,7 @@ impl Emitter<'_> {
                 | radix_hir::HirReductionOp::Max
                 | radix_hir::HirReductionOp::Min
         ) || coordinates.is_empty()
-            || filum.is_some()
+            || *filum
         {
             return Err(not_yet(
                 "tensor axis reduction outside the C grouped subset",
@@ -2215,7 +2215,7 @@ pub(crate) fn is_fresh_tensor(
             ..
         ) | HirExpressionKind::Reduction {
             group: Some(_),
-            filum: None,
+            filum: false,
             ..
         }
     ) || match &expr.kind {

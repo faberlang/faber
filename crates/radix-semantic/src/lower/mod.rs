@@ -213,6 +213,11 @@ pub struct Lowerer<'a> {
     /// Next synthetic definition id for bindings that did not exist in resolver output.
     next_def_id: u32,
 
+    /// Next lane-domain id for `thread lane` directives. One id per authored
+    /// clause group, shared across its comma-head nests; meaningful only
+    /// within this lowering run.
+    next_lane_domain: u32,
+
     /// Recoverable lowering diagnostics collected instead of aborting the pass.
     errors: Vec<LowerError>,
 
@@ -403,6 +408,7 @@ impl<'a> Lowerer<'a> {
             annotation_ordinal: None,
             annotation_field_ordinal: 0,
             next_def_id: radix_types::HIR_SYNTHETIC_DEF_ID_BASE,
+            next_lane_domain: 0,
             errors: Vec::new(),
             current_span: Span::default(),
             local_scopes: Vec::new(),
@@ -755,6 +761,17 @@ impl<'a> Lowerer<'a> {
         let id = self.next_def_id;
         self.next_def_id += 1;
         radix_hir::DefId(id)
+    }
+
+    /// Allocate the next lane-domain id for a `thread lane` clause group.
+    ///
+    /// The directive binds no name, so no definition is registered: the id
+    /// only lets re-emission tell one authored clause group's comma head
+    /// apart from two nested `thread lane` loops.
+    pub(super) fn next_lane_domain(&mut self) -> u32 {
+        let id = self.next_lane_domain;
+        self.next_lane_domain += 1;
+        id
     }
 
     /// Allocate the next presentation source-anchor id.

@@ -808,7 +808,7 @@ impl super::FaberCodegen<'_> {
                         } => (*thread_clause, *mutable),
                         _ => return,
                     };
-                    self.write_thread_clause(thread_clause, surface, writer);
+                    self.write_thread_clause(thread_clause.is_some(), surface, writer);
                     writer.write(" ");
                     write_loop_binder_marker(writer, mutable, surface);
                     writer.write(" ");
@@ -833,7 +833,7 @@ impl super::FaberCodegen<'_> {
                     writer.write(" ");
                     self.write_itera_clause_source(*mode, iter, names, surface, writer);
                     self.write_apud_coordinates(coordinates, surface, writer);
-                    self.write_thread_clause(*thread_clause, surface, writer);
+                    self.write_thread_clause(thread_clause.is_some(), surface, writer);
                     // A destructuring binder lowers to a synthetic element local
                     // plus a leading run of pattern locals; re-sugar that run.
                     let pattern = self.destructure_run(&block.statements);
@@ -1606,7 +1606,6 @@ impl super::FaberCodegen<'_> {
                 coordinates,
                 group,
                 order,
-                filum: thread_clause,
                 binding,
                 body,
                 ..
@@ -1637,7 +1636,9 @@ impl super::FaberCodegen<'_> {
                 writer.write(surface.contextual_keyword("scan_order"));
                 writer.write(" ");
                 writer.write(surface.contextual_keyword(order.keyword_key()));
-                self.write_thread_clause(Some(*thread_clause), surface, writer);
+                // The grammar requires `thread lane` on every scan, so the
+                // clause is emitted unconditionally.
+                self.write_thread_clause(true, surface, writer);
                 self.write_binder_body_clause(
                     Some(*binding),
                     None,
@@ -1761,13 +1762,13 @@ impl super::FaberCodegen<'_> {
     }
 
     /// Collect a comma-head chain only when every nested node represents the
-    /// same lane and its containing block consists solely of that next loop.
+    /// same lane domain and its containing block consists solely of that next loop.
     fn filum_comma_chain<'a>(
         &self,
         expression: &'a HirExpression,
     ) -> Option<(Vec<&'a HirExpression>, &'a HirBlock)> {
         let HirExpressionKind::Itera {
-            filum: Some((lane, _)),
+            filum: Some(lane),
             mutable,
             binding_name,
             ..
@@ -1785,7 +1786,7 @@ impl super::FaberCodegen<'_> {
         let mut final_body = None;
         loop {
             let HirExpressionKind::Itera {
-                filum: Some((current_lane, _)),
+                filum: Some(current_lane),
                 mutable: current_mutable,
                 binding_name,
                 body,
@@ -1812,7 +1813,7 @@ impl super::FaberCodegen<'_> {
                 break;
             };
             let HirExpressionKind::Itera {
-                filum: Some((nested_lane, _)),
+                filum: Some(nested_lane),
                 mutable: nested_mutable,
                 binding_name: nested_binding,
                 ..
@@ -1890,21 +1891,23 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Emit the optional lane-binder clause; `None` omits the clause entirely.
+    /// Emit the required `thread lane` directive clause; `false` omits it.
     ///
-    /// The symbol is the authored binding name, not a lane number. Keeping it
-    /// preserves the declared source head and references in the body.
+    /// The directive binds no name, so nothing after `filum` is authored
+    /// data: the word is always the literal `lane`, which every reader
+    /// locale accepts in this slot (the parser claims it only here). Taking
+    /// it from a keyword row would localize it (vi `làn`) and the parser
+    /// would refuse the re-emitted source.
     fn write_thread_clause(
         &self,
-        thread_clause: Option<(DefId, Symbol)>,
+        authored: bool,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if let Some((_, lane)) = thread_clause {
+        if authored {
             writer.write(" ");
             writer.write(surface.contextual_keyword("filum"));
-            writer.write(" ");
-            writer.write(&self.symbol_to_string(lane));
+            writer.write(" lane");
         }
     }
 

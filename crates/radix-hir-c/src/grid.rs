@@ -143,7 +143,7 @@ impl Emitter<'_> {
                 | HirReductionOp::ArgMax
                 | HirReductionOp::ArgMin
         ) || group.is_some()
-            || filum.is_none()
+            || !filum
             || identity.is_some()
             || coordinates.is_empty()
         {
@@ -496,7 +496,7 @@ pub(crate) fn classify_kernel(
     impl HirVisitor for KernelFacts {
         fn visit_expr(&mut self, expr: &HirExpression) {
             match &expr.kind {
-                HirExpressionKind::Reduction { filum: Some(_), .. } => self.grids += 1,
+                HirExpressionKind::Reduction { filum: true, .. } => self.grids += 1,
                 HirExpressionKind::Itera { filum: Some(_), .. }
                 | HirExpressionKind::Throw(_)
                 | HirExpressionKind::Scan { .. } => self.unverified = true,

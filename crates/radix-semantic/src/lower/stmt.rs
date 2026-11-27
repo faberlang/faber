@@ -1418,10 +1418,7 @@ impl Lowerer<'_> {
             // A head with commas is a nest, not a product: recursively lower its
             // clauses from outermost to innermost while keeping each outer
             // binder scope open for inner sources and the final body.
-            let lane = iter_stmt
-                .filum
-                .as_ref()
-                .map(|ident| (self.next_def_id(), ident.name));
+            let lane = iter_stmt.filum.as_ref().map(|_| self.next_lane_domain());
             let span = self.current_span;
             let expr = self.lower_nested_itera_clause(iter_stmt, 0, span, lane);
             let expr = self.with_optional_catch(iter_stmt.catch.as_ref(), expr);
@@ -1525,7 +1522,7 @@ impl Lowerer<'_> {
             span: binding_span,
         };
 
-        let (coordinate_bindings, thread_binding, body) = enter_itera_scope(
+        let (coordinate_bindings, body) = enter_itera_scope(
             self,
             iter_stmt,
             clause,
@@ -1542,7 +1539,7 @@ impl Lowerer<'_> {
             kind: HirExpressionKind::Itera {
                 mode,
                 coordinates: coordinate_bindings,
-                filum: thread_binding,
+                filum: iter_stmt.filum.as_ref().map(|_| self.next_lane_domain()),
                 binding,
                 binding_name,
                 binding_ty: None,
@@ -1560,17 +1557,17 @@ impl Lowerer<'_> {
     }
 
     /// Lower one clause of a comma-separated head, retaining its scope while
-    /// lowering the next clause and threading the one shared lane identity.
+    /// lowering the next clause and threading the one shared lane domain id.
     /// The leaf is the authored body; every preceding clause receives the next
     /// loop as its body, so the leftmost clause is outermost. The shared lane
-    /// binds only in the first clause's scope; lockstep and `IteraRange` nodes
-    /// still refuse it because they cannot carry per-loop lane metadata.
+    /// domain binds nothing; lockstep and `IteraRange` nodes still refuse the
+    /// clause because they cannot carry per-loop lane metadata.
     fn lower_nested_itera_clause(
         &mut self,
         iter_stmt: &radix_syntax::IteraStmt,
         index: usize,
         span: Span,
-        lane: Option<(radix_hir::DefId, radix_lexer::Symbol)>,
+        lane: Option<u32>,
     ) -> HirExpression {
         let clause = &iter_stmt.clauses[index];
         let Some(bindings) = iter_stmt.bindings.get(index) else {
@@ -2938,15 +2935,11 @@ impl Lowerer<'_> {
 
 /// Facts returned from single-source loop-head lowering in source order.
 ///
-/// The coordinate list is empty without `apud`; the lane entry is `None` without
-/// `filum`. Definition IDs and symbols belong to this lowerer's run. The block
-/// contains any destructuring projections before the authored body statements;
-/// all temporary lowering scopes have been popped before it is returned.
-type IteraScopeResult = (
-    Vec<(radix_hir::DefId, radix_lexer::Symbol)>,
-    Option<(radix_hir::DefId, radix_lexer::Symbol)>,
-    HirBlock,
-);
+/// The coordinate list is empty without `apud`. Definition IDs and symbols
+/// belong to this lowerer's run. The block contains any destructuring
+/// projections before the authored body statements; all temporary lowering
+/// scopes have been popped before it is returned.
+type IteraScopeResult = (Vec<(radix_hir::DefId, radix_lexer::Symbol)>, HirBlock);
 
 /// The lowered element binding [`enter_itera_scope` installs]: its pattern,
 /// chosen (possibly hidden) name, definition, synthetic identifier syntax
@@ -2963,8 +2956,9 @@ struct IteraElement<'a> {
 ///
 /// The caller supplies the chosen element name/ID and synthetic syntax referring
 /// to that name. `clause.sources` must be nonempty, and a top-level wildcard
-/// must already have been rejected. Coordinates bind first, then the optional
-/// lane, then the element. Object binders may copy the iterable's annotation
+/// must already have been rejected. Coordinates bind first, then the element;
+/// the `thread lane` directive is carried as node data and binds nothing.
+/// Object binders may copy the iterable's annotation
 /// labels onto that element before projecting it.
 ///
 /// Array/object projections bind their names before the authored body is lowered
@@ -2998,14 +2992,8 @@ fn enter_itera_scope(
             (def_id, ident.name)
         })
         .collect();
-    // Keep lane identity alongside the other loop-head bindings even though
-    // this expansion emits no local for it; later target lowering reads the
-    // loop node's metadata rather than rediscovering the authored lane name.
-    let thread_binding = iter_stmt.filum.as_ref().map(|ident| {
-        let def_id = lowerer.next_def_id();
-        lowerer.bind_local(ident.name, def_id);
-        (def_id, ident.name)
-    });
+    // The `filum` word is a directive, not a binding: it enters no scope. The
+    // lane-domain id minted by the caller is carried as node data only.
     if !matches!(first_binding, radix_syntax::BindingPattern::NameHole(_)) {
         lowerer.bind_local(binding_name, binding);
     }
@@ -3041,7 +3029,7 @@ fn enter_itera_scope(
     head_locals.extend(tail_local);
     body.statements.splice(0..0, head_locals);
     lowerer.pop_scope();
-    (coordinate_bindings, thread_binding, body)
+    (coordinate_bindings, body)
 }
 
 /// Classify places whose syntax may be reused without hoisting a computation.

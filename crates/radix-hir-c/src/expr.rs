@@ -589,8 +589,8 @@ impl Emitter<'_> {
                 HirBinOp::HadamardDiv,
                 ref numerator,
                 ref denominator,
-            ) if matches!(numerator.kind, HirExpressionKind::Reduction { group: Some(_), filum: None, .. })
-                && matches!(denominator.kind, HirExpressionKind::Reduction { group: Some(_), filum: None, .. })
+            ) if matches!(numerator.kind, HirExpressionKind::Reduction { group: Some(_), filum: false, .. })
+                && matches!(denominator.kind, HirExpressionKind::Reduction { group: Some(_), filum: false, .. })
         ) {
             return Err(not_yet("block expression outside the run-time tensor mean"));
         }
@@ -635,13 +635,13 @@ impl Emitter<'_> {
             } => Err(not_yet("filtered reduction")),
             HirExpressionKind::Reduction {
                 op: radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin,
-                filum: None,
+                filum: false,
                 ..
             } => self.tensor_arg_extremum_reduction(expr),
-            HirExpressionKind::Reduction { filum: Some(_), .. } => self.grid_float_reduction(expr),
+            HirExpressionKind::Reduction { filum: true, .. } => self.grid_float_reduction(expr),
             HirExpressionKind::Reduction {
                 group: Some(_),
-                filum: None,
+                filum: false,
                 source,
                 ..
             } if source.ty.is_some_and(|ty| {
@@ -4487,7 +4487,7 @@ impl Emitter<'_> {
             radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin
         ) || !coordinates.is_empty()
             || group.is_some()
-            || filum.is_some()
+            || *filum
             || binding.is_some()
             || body.is_some()
             || identity.is_some()
@@ -4572,7 +4572,7 @@ impl Emitter<'_> {
         if *op != radix_hir::HirReductionOp::Sum
             || !coordinates.is_empty()
             || group.is_some()
-            || filum.is_some()
+            || *filum
             || identity.is_some()
         {
             return Err(not_yet("reduction outside the C range-sum subset"));

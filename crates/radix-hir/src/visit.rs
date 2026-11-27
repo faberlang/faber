@@ -507,7 +507,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             coordinates,
             binding: def_id,
             binding_name: name,
-            filum,
+            filum: _,
             iter,
             body: block,
             ..
@@ -515,9 +515,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             for (coordinate_def_id, coordinate_name) in coordinates {
                 visitor.visit_def(*coordinate_def_id, *coordinate_name);
             }
-            if let Some((filum_def_id, filum_name)) = filum {
-                visitor.visit_def(*filum_def_id, *filum_name);
-            }
+            // The `thread lane` directive binds nothing, so it visits no def.
             visitor.visit_def(*def_id, *name);
             visitor.visit_expr(iter);
             visitor.visit_block(block);
@@ -579,7 +577,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             coordinates,
             walk_coordinates,
             group,
-            filum,
+            filum: _,
             binding,
             filter,
             body,
@@ -589,9 +587,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             for (id, name) in coordinates.iter().chain(walk_coordinates) {
                 visitor.visit_def(*id, *name);
             }
-            if let Some((id, name)) = filum {
-                visitor.visit_def(*id, *name);
-            }
+            // The `thread lane` directive binds nothing, so it visits no def.
             if let Some((id, name)) = binding {
                 visitor.visit_def(*id, *name);
             }
@@ -619,7 +615,6 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             source,
             coordinates,
             group,
-            filum,
             binding,
             body,
             ..
@@ -627,7 +622,6 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             for (id, name) in coordinates {
                 visitor.visit_def(*id, *name);
             }
-            visitor.visit_def(filum.0, filum.1);
             visitor.visit_def(binding.0, binding.1);
             visitor.visit_expr(source);
             if let Some(group) = group {
@@ -1280,7 +1274,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             coordinates,
             binding: def_id,
             binding_name: name,
-            filum,
+            filum: _,
             iter,
             body: block,
             ..
@@ -1288,9 +1282,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             for (coordinate_def_id, coordinate_name) in coordinates {
                 visitor.visit_def(*coordinate_def_id, *coordinate_name);
             }
-            if let Some((filum_def_id, filum_name)) = filum {
-                visitor.visit_def(*filum_def_id, *filum_name);
-            }
+            // The `thread lane` directive binds nothing, so it visits no def.
             visitor.visit_def(*def_id, *name);
             visitor.visit_expr_mut(iter);
             visitor.visit_block_mut(block);
@@ -1352,7 +1344,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             coordinates,
             walk_coordinates,
             group,
-            filum,
+            filum: _,
             binding,
             filter,
             body,
@@ -1362,9 +1354,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             for (id, name) in coordinates.iter().chain(walk_coordinates.iter()) {
                 visitor.visit_def(*id, *name);
             }
-            if let Some((id, name)) = filum {
-                visitor.visit_def(*id, *name);
-            }
+            // The `thread lane` directive binds nothing, so it visits no def.
             if let Some((id, name)) = binding {
                 visitor.visit_def(*id, *name);
             }
@@ -1392,7 +1382,6 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             source,
             coordinates,
             group,
-            filum,
             binding,
             body,
             ..
@@ -1400,7 +1389,6 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             for (id, name) in coordinates {
                 visitor.visit_def(*id, *name);
             }
-            visitor.visit_def(filum.0, filum.1);
             visitor.visit_def(binding.0, binding.1);
             visitor.visit_expr_mut(source);
             if let Some(group) = group {

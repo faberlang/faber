@@ -903,8 +903,9 @@ pub struct FunctionProvenanceTableWire {
 /// presentation witnesses, and family predicate HIR patterns (`Record`/`Tensor`, optional binding
 /// and resolved member), float, fixed-width signed/unsigned integer and raw-bits generic
 /// constraints, lockstep reduction sources and binders, synthetic walk-coordinate bindings,
-/// and exported AIR-lane callable markers.
-pub const SCHEMA_VERSION: u32 = 89;
+/// exported AIR-lane callable markers, and the `thread lane` directive carried as data (an
+/// `Itera` lane-domain id, a `Reduction` bool, and no `Scan` field) instead of a binder pair.
+pub const SCHEMA_VERSION: u32 = 90;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

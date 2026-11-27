@@ -1087,7 +1087,9 @@ fn align_function_signatures_with_mir_params(validation: &mut MirValidationConte
 /// Existing symbols keep their IDs, so repeating the call is harmless. This is not an exhaustive
 /// list of diagnostics: `lower_analyzed_unit` also interns locale and guard text in its own clone.
 pub fn prepare_mir_lowering_interner(interner: &mut Interner) {
-    for template in ["", "§", "§ §", "§ § §", " ", "nihil", "processus", "argv"] {
+    // "lane" names the synthesized lane parameter of a `thread lane` reduction node
+    // (`MirFilumReduceOp::filum_binder`); the directive binds no authored name.
+    for template in ["", "§", "§ §", "§ § §", " ", "nihil", "processus", "argv", "lane"] {
         interner.intern(template);
     }
 }

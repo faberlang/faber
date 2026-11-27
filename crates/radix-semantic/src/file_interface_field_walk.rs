@@ -150,14 +150,10 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
             match &expr.kind {
                 HirExpressionKind::Itera {
                     coordinates,
-                    filum,
                     binding,
                     ..
                 } => {
                     for (def_id, _) in coordinates {
-                        self.defs.insert(*def_id);
-                    }
-                    if let Some((def_id, _)) = filum {
                         self.defs.insert(*def_id);
                     }
                     self.defs.insert(*binding);
@@ -190,7 +186,6 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                 HirExpressionKind::Reduction {
                     coordinates,
                     walk_coordinates,
-                    filum,
                     binding,
                     lockstep,
                     ..
@@ -199,9 +194,6 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                         self.defs.insert(*def_id);
                     }
                     for (def_id, _) in walk_coordinates {
-                        self.defs.insert(*def_id);
-                    }
-                    if let Some((def_id, _)) = filum {
                         self.defs.insert(*def_id);
                     }
                     if let Some((def_id, _)) = binding {
@@ -213,14 +205,12 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                 }
                 HirExpressionKind::Scan {
                     coordinates,
-                    filum,
                     binding,
                     ..
                 } => {
                     for (def_id, _) in coordinates {
                         self.defs.insert(*def_id);
                     }
-                    self.defs.insert(filum.0);
                     self.defs.insert(binding.0);
                 }
                 HirExpressionKind::Sort { binding, .. } => {
@@ -588,15 +578,11 @@ fn rewrite_template(
                 }
                 HirExpressionKind::Itera {
                     coordinates,
-                    filum,
                     binding_name,
                     binding_ty,
                     ..
                 } => {
                     for (_, name) in coordinates {
-                        self.try_text(name);
-                    }
-                    if let Some((_, name)) = filum {
                         self.try_text(name);
                     }
                     self.try_text(binding_name);
@@ -636,7 +622,6 @@ fn rewrite_template(
                 HirExpressionKind::Reduction {
                     coordinates,
                     walk_coordinates,
-                    filum,
                     binding,
                     lockstep,
                     ..
@@ -645,9 +630,6 @@ fn rewrite_template(
                         self.try_text(name);
                     }
                     for (_, name) in walk_coordinates {
-                        self.try_text(name);
-                    }
-                    if let Some((_, name)) = filum {
                         self.try_text(name);
                     }
                     if let Some((_, name)) = binding {
@@ -659,14 +641,12 @@ fn rewrite_template(
                 }
                 HirExpressionKind::Scan {
                     coordinates,
-                    filum,
                     binding,
                     ..
                 } => {
                     for (_, name) in coordinates {
                         self.try_text(name);
                     }
-                    self.try_text(&mut filum.1);
                     self.try_text(&mut binding.1);
                 }
                 HirExpressionKind::Sort { binding, .. } => {

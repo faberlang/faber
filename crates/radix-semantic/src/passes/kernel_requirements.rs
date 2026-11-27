@@ -2788,7 +2788,6 @@ impl BodyFacts<'_> {
                 source,
                 coordinates,
                 group,
-                filum: _,
                 binding,
                 body,
                 ..

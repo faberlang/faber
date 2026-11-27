@@ -773,17 +773,12 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
             }
             HirExpressionKind::Itera {
                 coordinates,
-                filum,
                 binding,
                 binding_name,
                 binding_ty,
                 ..
             } => {
                 for (def_id, sym) in coordinates {
-                    *def_id = self.alloc_local_def(*def_id);
-                    *sym = self.sym(*sym);
-                }
-                if let Some((def_id, sym)) = filum {
                     *def_id = self.alloc_local_def(*def_id);
                     *sym = self.sym(*sym);
                 }
@@ -814,7 +809,6 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
             HirExpressionKind::Reduction {
                 coordinates,
                 walk_coordinates,
-                filum,
                 binding,
                 ..
             } => {
@@ -826,10 +820,6 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
                     *def_id = self.alloc_local_def(*def_id);
                     *sym = self.sym(*sym);
                 }
-                if let Some((def_id, sym)) = filum {
-                    *def_id = self.alloc_local_def(*def_id);
-                    *sym = self.sym(*sym);
-                }
                 if let Some((def_id, sym)) = binding {
                     *def_id = self.alloc_local_def(*def_id);
                     *sym = self.sym(*sym);
@@ -837,7 +827,6 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
             }
             HirExpressionKind::Scan {
                 coordinates,
-                filum,
                 binding,
                 ..
             } => {
@@ -845,7 +834,6 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
                     *def_id = self.alloc_local_def(*def_id);
                     *sym = self.sym(*sym);
                 }
-                *filum = (self.alloc_local_def(filum.0), self.sym(filum.1));
                 *binding = (self.alloc_local_def(binding.0), self.sym(binding.1));
             }
             _ => {}

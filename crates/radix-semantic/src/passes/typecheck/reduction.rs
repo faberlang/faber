@@ -412,7 +412,7 @@ impl TypeChecker<'_> {
                 .collect(),
             walk_coordinates: Vec::new(),
             group: Some(Box::new(group)),
-            filum: None,
+            filum: false,
             binding: None,
             filter: None,
             body: None,
@@ -530,7 +530,7 @@ impl TypeChecker<'_> {
                         .collect(),
                     walk_coordinates: Vec::new(),
                     group: Some(Box::new(count_group)),
-                    filum: None,
+                    filum: false,
                     binding: Some((binding_id, coordinate_names[0])),
                     filter: None,
                     body: Some(body),
@@ -878,7 +878,7 @@ pub(super) fn check_reduction_expr(
     source: &mut HirExpression,
     coordinates: &[(DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
-    thread: Option<(DefId, Symbol)>,
+    thread: bool,
     binding: Option<(DefId, Symbol)>,
     filter: Option<&mut HirExpression>,
     body: Option<&mut HirBlock>,
@@ -960,7 +960,7 @@ pub(super) fn check_reduction_expr(
                 .with_arg("actual", actual.to_string()),
         ),
     }
-    if thread.is_some() {
+    if thread {
         if !checker.current_nucleum_entry {
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
@@ -1002,9 +1002,6 @@ pub(super) fn check_reduction_expr(
     checker.seed_coordinates(dispatch, None, coordinates);
     if checker.current_nucleum_entry {
         super::tensor_index::record_coordinate_binder_extents(checker, dispatch, coordinates);
-    }
-    if let Some((id, _)) = thread {
-        checker.insert_binding(id, integer);
     }
     let expected_group = expected.and_then(|ty| {
         // Keys select buckets but cannot determine their extents. Only a tensor expectation
@@ -1093,7 +1090,7 @@ pub(super) fn check_reduction_expr(
         checker.current_return = prev_return;
         checker.inferred_return = prev_inferred;
         checker.allow_inferred_return = prev_allow;
-        check_reducta_body_laws(checker, coordinates, thread, binding, body);
+        check_reducta_body_laws(checker, coordinates, binding, body);
         checker.resolve_inferred_type(term)
     } else {
         element
@@ -1238,7 +1235,7 @@ fn check_range_reduction_expr(
     bound: TypeId,
     coordinates: &[(DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
-    thread: Option<(DefId, Symbol)>,
+    thread: bool,
     binding: Option<(DefId, Symbol)>,
     filter: Option<&mut HirExpression>,
     body: Option<&mut HirBlock>,
@@ -1257,7 +1254,7 @@ fn check_range_reduction_expr(
         checker.check_expr(group);
         refuse(checker, "reducta_range_source_grouped");
     }
-    if thread.is_some() {
+    if thread {
         refuse(checker, "reducta_range_source_filum");
     }
     if matches!(
@@ -1297,7 +1294,7 @@ fn check_range_reduction_expr(
             checker.current_return = prev_return;
             checker.inferred_return = prev_inferred;
             checker.allow_inferred_return = prev_allow;
-            check_reducta_body_laws(checker, &[], None, binding, body);
+            check_reducta_body_laws(checker, &[], binding, body);
             let term_ty = checker.resolve_inferred_type(term);
             checker.release_range_binders(std::iter::once(binding.0));
             checker.pop_scope();
@@ -1471,7 +1468,7 @@ struct ReductionBodyState {
 /// Check structural term-body laws shared by reductions and scans.
 ///
 /// Call only after ordinary body checking has annotated expressions and resolved call roles;
-/// `coordinates`, optional `filum`, and `binding` identify the initial local-write roots.
+/// `coordinates` and `binding` identify the initial local-write roots.
 /// The HIR is borrowed read-only. Diagnostics are appended for incompatible effects/callees,
 /// forbidden exits, and anything other than one visited ordinary `redde` carrying a value.
 /// A tail expression or `redde filum` cannot satisfy that count.
@@ -1482,7 +1479,6 @@ struct ReductionBodyState {
 pub(super) fn check_reducta_body_laws(
     checker: &mut TypeChecker<'_>,
     coordinates: &[(DefId, Symbol)],
-    thread: Option<(DefId, Symbol)>,
     binding: (DefId, Symbol),
     body: &HirBlock,
 ) {
@@ -1490,7 +1486,6 @@ pub(super) fn check_reducta_body_laws(
         own_ids: coordinates
             .iter()
             .map(|(def_id, _)| *def_id)
-            .chain(thread.map(|(def_id, _)| def_id))
             .chain(std::iter::once(binding.0))
             .collect(),
         redde_count: 0,

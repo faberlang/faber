@@ -190,7 +190,7 @@ pub trait HirExpressionLoweringVisitor {
                 lockstep,
                 coordinates,
                 group.as_deref(),
-                filum.as_ref(),
+                *filum,
                 binding.as_ref(),
                 filter.as_deref(),
                 body.as_ref(),
@@ -605,10 +605,10 @@ pub trait HirExpressionLoweringVisitor {
 
     /// Lower a reduction using its analyzed source, binders, and optional region metadata.
     ///
-    /// `group` supplies grouping when present; `filum` is the lane binder when parallel
-    /// permission is carried. `binding` and `body` describe an explicit term computation;
-    /// absence uses the reduction's implicit form. `identity` carries an explicit identity
-    /// when present. `lockstep` carries additional joined sources; a non-empty list is
+    /// `group` supplies grouping when present; `filum` records an authored `thread lane`
+    /// directive (a permission, not a binder). `binding` and `body` describe an explicit term
+    /// computation; absence uses the reduction's implicit form. `identity` carries an explicit
+    /// identity when present. `lockstep` carries additional joined sources; a non-empty list is
     /// refused by name because no lowering implements it. Device grid/declared forms and
     /// sequential folds are selected by the builder.
     fn visit_reduction_expr(
@@ -618,7 +618,7 @@ pub trait HirExpressionLoweringVisitor {
         lockstep: &[HirReductionLockstep],
         coordinates: &[(DefId, Symbol)],
         group: Option<&HirExpression>,
-        filum: Option<&(DefId, Symbol)>,
+        filum: bool,
         binding: Option<&(DefId, Symbol)>,
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
@@ -797,7 +797,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             && self.lane_region.is_some()
             && matches!(
                 &lhs.kind,
-                HirExpressionKind::Reduction { filum: Some(_), group: None, op, .. }
+                HirExpressionKind::Reduction { filum: true, group: None, op, .. }
                     if *op != radix_hir::HirReductionOp::First
             )
         {
@@ -1242,7 +1242,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         lockstep: &[HirReductionLockstep],
         coordinates: &[(DefId, Symbol)],
         group: Option<&HirExpression>,
-        filum: Option<&(DefId, Symbol)>,
+        filum: bool,
         binding: Option<&(DefId, Symbol)>,
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
