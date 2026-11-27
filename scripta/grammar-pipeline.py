@@ -39,6 +39,9 @@ LATIN_KW_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 # their own slot and leave it an ordinary identifier elsewhere. Locale renders
 # must keep the terminal literal, and the glossaries must not carry it.
 LOCALE_INVARIANT_LITERALS = frozenset({"lane"})
+# Runtime diagnostic text is part of the host-facing error contract and must
+# remain byte-for-byte stable in every locale render.
+LOCALE_INVARIANT_INLINE_SPANS = frozenset({"tensor copy into shape mismatch"})
 TERMINAL_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 DIRECTIVE_RE = re.compile(r"^@([A-Za-z_][A-Za-z0-9_-]*)(?:\s+(.*))?$")
 LEADING_LATIN_RE = re.compile(r"[a-z][a-z0-9_]*")
@@ -986,8 +989,10 @@ QUOTED_LANG_PROSE_RE = re.compile(r"(?:^|\W)(?:la|en)\s+$")
 
 def is_non_translatable_inline(prev_prose: str, inner: str) -> bool:
     """Leave markdown anchor slugs and `la`/`en` quoted keywords untranslated."""
-    return bool(ANCHOR_SLUG_RE.fullmatch(inner)) or bool(
-        QUOTED_LANG_PROSE_RE.search(prev_prose)
+    return (
+        inner in LOCALE_INVARIANT_INLINE_SPANS
+        or bool(ANCHOR_SLUG_RE.fullmatch(inner))
+        or bool(QUOTED_LANG_PROSE_RE.search(prev_prose))
     )
 
 
