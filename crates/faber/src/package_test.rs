@@ -241,6 +241,7 @@ mod package_target_test;
 #[path = "package_web_test.rs"]
 mod package_web_test;
 
+#[cfg(feature = "hir-rust")]
 use package_library_test::transitive_test_diagnostic_facts;
 fn diagnostic_has_issue(diag: &Diagnostic, issue: &str) -> bool {
     diag.args.contains(&DiagnosticArg::new("issue", issue))
