@@ -2691,35 +2691,40 @@ fn record_tensor_is_admitted_only_under_the_device_route() {
 }
 
 #[test]
-fn bf16_tensor_bridge_admits_boxed_cells_without_claiming_a_dense_byte_layout() {
-    let mut types = TypeTable::new();
-    let bf16 = types.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
-    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
-    let tensor = MirType::semantic(types.intern(Type::Tensor(bf16, extent)));
-    let program = single_function(FunctionShape {
-        params: Vec::new(),
-        locals: vec![local(0, tensor)],
-        temps: Vec::new(),
-        statements: Vec::new(),
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-    });
-    let route = crate::capability::DeviceRoute::default();
-    let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
-    assert!(verdict.is_capable(), "BF16 bridge: {verdict:?}");
-    assert_eq!(
-        crate::lower::tensor_kind_code(&types, bf16),
-        Some(crate::abi::device::TENSOR_KIND_BF16)
-    );
-    assert_eq!(crate::lower::dense_kind_code(&types, bf16), None);
-    let object = classify_with_types(&program, &types);
-    assert_eq!(
-        object.gaps()[0].shape(),
-        "device value (tensor): conversion requires the device bridge"
-    );
+fn half_float_tensor_bridge_admits_boxed_cells_without_claiming_a_dense_byte_layout() {
+    for (width, expected_code) in [
+        (NumericWidth::F16, crate::abi::device::TENSOR_KIND_F16),
+        (NumericWidth::BF16, crate::abi::device::TENSOR_KIND_BF16),
+    ] {
+        let mut types = TypeTable::new();
+        let half = types.sized_numeric(Primitive::Fractus, width);
+        let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+        let tensor = MirType::semantic(types.intern(Type::Tensor(half, extent)));
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor)],
+            temps: Vec::new(),
+            statements: Vec::new(),
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Vacuum),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let route = crate::capability::DeviceRoute::default();
+        let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+        assert!(verdict.is_capable(), "{width:?} bridge: {verdict:?}");
+        assert_eq!(
+            crate::lower::tensor_kind_code(&types, half),
+            Some(expected_code)
+        );
+        assert_eq!(crate::lower::dense_kind_code(&types, half), None);
+        let object = classify_with_types(&program, &types);
+        assert_eq!(
+            object.gaps()[0].shape(),
+            "device value (tensor): conversion requires the device bridge"
+        );
+    }
 }
 
 #[test]

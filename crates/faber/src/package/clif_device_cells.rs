@@ -20,13 +20,16 @@ pub(super) fn kind_from_code(arena: &Arena, code: i64) -> DenseKind {
     }
 }
 
-/// BF16, text and optional cells use the runner's boxed carrier, not a fictitious dense
-/// kind. BF16's packed device bytes are encoded by the existing element transport at
+/// F16, BF16, text and optional cells use the runner's boxed carrier, not a fictitious dense
+/// kind. F16 and BF16 packed device bytes are encoded by the existing element transport at
 /// binding time; an optional element's absent cell is the runner's none value.
 pub(super) fn tensor_kind_from_code(arena: &Arena, code: i64) -> Option<DenseKind> {
     if matches!(
         code,
-        device::TENSOR_KIND_BF16 | device::TENSOR_KIND_TEXT | device::TENSOR_KIND_OPT
+        device::TENSOR_KIND_F16
+            | device::TENSOR_KIND_BF16
+            | device::TENSOR_KIND_TEXT
+            | device::TENSOR_KIND_OPT
     ) {
         None
     } else {

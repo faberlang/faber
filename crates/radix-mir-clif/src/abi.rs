@@ -2246,7 +2246,7 @@ pub const PRODUCER_FINISH: RuntimeSymbol = RuntimeSymbol {
 /// plain `i64` carrier of a tensor value inside generated code.
 ///
 /// Element kinds are small non-negative codes over the dense backing kinds a tensor cell
-/// can carry, in the order documented on `DENSE_KIND_*`, plus boxed BF16 cells. They select
+/// can carry, in the order documented on `DENSE_KIND_*`, plus boxed F16 and BF16 cells. They select
 /// host storage, not device byte widths; lowering applies scalar store rounding and the
 /// device transport owns the packed wire layout.
 pub mod device {
@@ -2285,6 +2285,8 @@ pub mod device {
     pub const TENSOR_KIND_OPT: i64 = 13;
     /// Boxed owned record rows with a fixed MIR layout; created only from little-endian bytes.
     pub const TENSOR_KIND_RECORD: i64 = 14;
+    /// Boxed, already-rounded F16 float cells; not a typed dense backing or byte decoder kind.
+    pub const TENSOR_KIND_F16: i64 = 15;
 
     /// Decode fixed-layout little-endian record rows: (byte list, shape list, semantic element type id).
     pub const TENSOR_FROM_RECORD_BYTES: RuntimeSymbol = RuntimeSymbol {

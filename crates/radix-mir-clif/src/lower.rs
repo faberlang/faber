@@ -438,7 +438,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             "narrow float value"
         )),
         // A scalar tensor is a bridge registry handle; the element selects the storage
-        // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
+        // kind both the creation call and the bridge agree on (F16 and BF16 stay boxed). A vector element whose lanes
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
         // the interpreter's construction does. Sparse tensors use the same scalar-cell
         // carrier as the runner; atomic values keep falling through.
@@ -480,11 +480,11 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
     }
 }
 
-/// Bridge storage code for a scalar tensor element. BF16 has no typed dense backing:
-/// its already-rounded float cells stay boxed and the device codec supplies two-byte cells.
+/// Bridge storage code for a scalar tensor element. F16 and BF16 have no typed dense backing:
+/// their already-rounded float cells stay boxed and the device codec supplies two-byte cells.
 /// Text cells also stay boxed, preserving their owned strings across the bridge.
 /// Keep this separate from `dense_kind_code`, particularly for byte decoding, where pretending
-/// BF16 is F32 or F64 would silently consume the wrong number of bytes.
+/// F16 or BF16 is F32 or F64 would silently consume the wrong number of bytes.
 pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
         Type::Primitive(Primitive::Textus) => Some(abi::device::TENSOR_KIND_TEXT),
@@ -495,6 +495,9 @@ pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64
         }
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => {
             Some(abi::device::TENSOR_KIND_U16)
+        }
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16) => {
+            Some(abi::device::TENSOR_KIND_F16)
         }
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => {
             Some(abi::device::TENSOR_KIND_BF16)

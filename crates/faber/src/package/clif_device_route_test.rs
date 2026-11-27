@@ -322,3 +322,81 @@ fn record_tensor_field_store_writes_back_owned_rows() {
     }
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn clif_jit_runs_f16_kernel_gemv_on_cpu_without_refusal() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    let input = root.join("corpus/behavior/device-f16/f16-kernel-gemv/main.fab");
+    let mut host = radix_mir_values::BufferHost::default();
+    let status = radix::program::mir::with_interpreted_bound_package_mir_with_timing(
+        &radix::module::driver::Config::default(),
+        &input,
+        &mut host,
+        &crate::package::mir::faber_mir_seams(),
+        |lowered, validated, _exit_code, _host, _| {
+            let interner = validated
+                .validation()
+                .interner
+                .as_interner()
+                .expect("interner");
+            let admitted = open_selected_device_session(
+                &input,
+                DeviceSelection::Cpu,
+                CpuDeviceShape::default(),
+            )
+            .expect("cpu device session");
+            let dispatcher =
+                crate::package::mir::session_dispatcher(&input, admitted, lowered, validated)
+                    .expect("session dispatcher");
+            let targets = dispatcher
+                .dispatcher
+                .borrow()
+                .dispatch_targets()
+                .into_iter()
+                .collect::<handroll::FxHashSet<_>>();
+            let declined = dispatcher
+                .dispatcher
+                .borrow()
+                .declined()
+                .into_iter()
+                .collect::<handroll::FxHashMap<_, _>>();
+            let mut symbols = faber_rt_clif::runtime_symbols();
+            symbols.extend(bridge_symbols());
+            let device_route = radix_mir_clif::capability::DeviceRoute {
+                dispatch_targets: targets.clone(),
+                declined,
+            };
+            let program =
+                radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &device_route)
+                    .expect("f16 host+kernel program must not be declined by CLIF-JIT");
+            let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
+            let specs = DispatchValueSpecs {
+                genus: genus_cell_specs(validated, &targets),
+                vectors: vector_param_specs(validated, &targets),
+                record_layouts,
+                record_cells,
+            };
+            install(
+                Rc::clone(&dispatcher.dispatcher),
+                Vec::new(),
+                false,
+                input.clone(),
+                FailureRendering {
+                    mode: radix::services::DiagnosticMode::Normal,
+                    pack: None,
+                },
+                None,
+                specs,
+                JitBuildPhases::default(),
+            );
+            let status = unsafe { faber_rt_clif::run_program(Vec::new(), program.incipit()) };
+            BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+            Ok(status)
+        },
+    )
+    .expect("f16-kernel-gemv package execution");
+    assert_eq!(status, 0);
+}
