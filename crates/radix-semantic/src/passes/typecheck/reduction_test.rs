@@ -65,11 +65,11 @@ fn thread_admits_partial_literal_and_generic_extents() {
         r"
 @ nucleum
 functio partial(tensor<f32, [33]> xs) → f32 {
-    redde reducta via summa ex xs apud [i] filum f sit s { redde s }
+    redde reducta via summa ex xs apud [i] filum lane sit s { redde s }
 }
 @ nucleum
 functio generic<magnitudo N>(tensor<f32, [N]> xs) → f32 {
-    redde reducta via summa ex xs apud [i] filum f sit s { redde s }
+    redde reducta via summa ex xs apud [i] filum lane sit s { redde s }
 }
 ",
     );

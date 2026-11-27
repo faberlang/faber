@@ -78,7 +78,7 @@ fn typed_peer_and_explicit_slot_literals_emit_no_warning() {
 @ publica
 functio k<magnitudo N>(tensor<f32, [N]> src, varia tensor<i32, [N]> out) → vacuum {
     sit i64 wide ← 3
-    itera ex src apud [i] filum f sit v {
+    itera ex src apud [i] filum lane sit v {
         sit _ next ← i + 1
         out[[i]] ← next
     }

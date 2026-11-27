@@ -1168,7 +1168,7 @@ fn accepts_filum_lane_binder_on_single_source_itera() {
     let _ = test_support::analyze_ok_la(
         r"
 functio walk(tensor<numerus, [4]> ys) → vacuum {
-    itera ex ys apud [i] filum f sit y { }
+    itera ex ys apud [i] filum lane sit y { }
 }
 ",
     );
@@ -1179,7 +1179,7 @@ fn declines_filum_clause_on_lockstep_series() {
     test_support::assert_rejects_with_issue_la(
         r"
 functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
-    itera ex ks et vs apud [i] filum f sit k et v {
+    itera ex ks et vs apud [i] filum lane sit k et v {
         nota k, v
     }
 }
@@ -1193,7 +1193,7 @@ fn accepts_filum_clause_on_range_clauses() {
     let _ = test_support::analyze_ok_la(
         r"
 functio grid_walk(numerus m, numerus n) → vacuum {
-    itera ab 0‥m, ab 0‥n filum f sit r, c { }
+    itera ab 0‥m, ab 0‥n filum lane sit r, c { }
 }
 ",
     );

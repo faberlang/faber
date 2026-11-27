@@ -4,7 +4,7 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "redde_stmt", "expression", "reducta_expr", "reducta_op", "reducta_body"]
 category = "reduction"
 summary = "Reduction type laws reject unsupported filum placement and terms; partial and generic extents remain admitted."
-syntax = "reducta via <op> ex <tensor> [filum f] [sit x { redde term }]"
+syntax = "reducta via <op> ex <tensor> [filum lane] [sit x { redde term }]"
 related = ["reducta", "filum", "nucleum", "tensor"]
 locale = "la"
 diagnostics = ["SEM010:reducta_filum_requires_nucleum_kernel", "SEM010:reducta_term_type_non_scalar", "SEM010:reducta_term_type_not_bool", "SEM010:reducta_filum_requires_body"]
@@ -15,17 +15,17 @@ check_only = true
 +++ faber
 
 functio filum_outside_kernel(tensor<f32, [32]> values) → f32 {
-    redde reducta via summa ex values apud [i] filum f sit value { redde value }
+    redde reducta via summa ex values apud [i] filum lane sit value { redde value }
 }
 
 @ nucleum
 functio partial_tail(tensor<f32, [33]> values) → f32 {
-    redde reducta via summa ex values apud [i] filum f sit value { redde value }
+    redde reducta via summa ex values apud [i] filum lane sit value { redde value }
 }
 
 @ nucleum
 functio generic_extent<magnitudo N>(tensor<f32, [N]> values) → f32 {
-    redde reducta via summa ex values apud [i] filum f sit value { redde value }
+    redde reducta via summa ex values apud [i] filum lane sit value { redde value }
 }
 
 functio non_scalar(tensor<textus, [4]> values) → textus {
@@ -38,5 +38,5 @@ functio count_needs_bool(tensor<numerus, [4]> values) → numerus {
 
 @ nucleum
 functio filum_needs_body(tensor<f32, [32]> values) → f32 {
-    redde reducta via summa ex values apud [i] filum f
+    redde reducta via summa ex values apud [i] filum lane
 }

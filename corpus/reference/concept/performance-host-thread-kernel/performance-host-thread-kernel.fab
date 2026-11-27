@@ -4,7 +4,7 @@ kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "kernel_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "shape_suffix", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "filum_clause", "expression", "literal", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "assignment", "additive_expr", "array_literal", "nota_stmt", "incipit_stmt"]
 category = "tensor"
 summary = "Shows sequential host, host-threaded, and lane-kernel mappings over identical tensor elements."
-syntax = "for range … | for from … thread worker | kernel … thread lane"
+syntax = "for range … | for from … thread lane | kernel … thread lane"
 related = ["itera", "thread", "kernel", "machina", "performance-fast-forms"]
 locale = "en"
 
@@ -17,7 +17,7 @@ fn map_sequential(tensor<f32, [16]> source, mut tensor<f32, [16]> output) → vo
 }
 
 fn map_host_threads(tensor<f32, [16]> source, mut tensor<f32, [16]> output) → void {
-    for from source at [i] thread worker let value {
+    for from source at [i] thread lane let value {
         output[[i]] ← value * 2.0
     }
 }

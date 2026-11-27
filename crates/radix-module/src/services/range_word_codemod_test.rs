@@ -40,8 +40,8 @@ fn binders_are_kept_for_let_let_mut_and_none() {
 
 #[test]
 fn step_thread_and_apud_clauses_are_kept() {
-    let source = "itera ab 0 ‥ n per 2 sit i {\n    nota i\n}\nitera ab 0 ‥ n filum t sit i {\n    nota i\n}\nitera ab 0 ‥ n apud [i] sit x {\n    nota x\n}\n";
-    let expected = "itera ante n per 2 sit i {\n    nota i\n}\nitera ante n filum t sit i {\n    nota i\n}\nitera ante n apud [i] sit x {\n    nota x\n}\n";
+    let source = "itera ab 0 ‥ n per 2 sit i {\n    nota i\n}\nitera ab 0 ‥ n filum lane sit i {\n    nota i\n}\nitera ab 0 ‥ n apud [i] sit x {\n    nota x\n}\n";
+    let expected = "itera ante n per 2 sit i {\n    nota i\n}\nitera ante n filum lane sit i {\n    nota i\n}\nitera ante n apud [i] sit x {\n    nota x\n}\n";
     assert_rewrite("la", source, expected, 3);
 }
 

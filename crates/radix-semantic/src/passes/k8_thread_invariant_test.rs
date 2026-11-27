@@ -53,8 +53,8 @@ fn plane(statement: &str) -> String {
     varia tensor<numerus, [3]> cols ← vacua
     varia tensor<numerus, [2, 3, 3]> cube ← vacua
     sit numerus pos ← 1
-    itera ex rows apud [i] filum outer sit r {{
-        itera ex cols apud [j] filum inner sit c {{
+    itera ex rows apud [i] filum lane sit r {{
+        itera ex cols apud [j] filum lane sit c {{
             {statement}
         }}
     }}
@@ -293,9 +293,9 @@ fn lane_local_components_are_not_invariant() {
     varia tensor<numerus, [2]> rows ← vacua
     varia tensor<numerus, [3]> cols ← vacua
     varia tensor<numerus, [2, 2, 3]> cube ← vacua
-    itera ex rows apud [i] filum outer sit r {
+    itera ex rows apud [i] filum lane sit r {
         sit numerus q ← r
-        itera ex cols apud [j] filum inner sit c {
+        itera ex cols apud [j] filum lane sit c {
             cube[[q, i, j]] ← c
         }
     }

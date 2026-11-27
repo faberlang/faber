@@ -2433,7 +2433,7 @@ impl Parser {
                 return Err(self.reducta_named_error("reducta_lockstep_filum_refused"));
             }
             self.advance();
-            Some(self.parse_ident()?)
+            Some(self.parse_filum_lane_directive()?)
         } else {
             None
         };
@@ -2563,7 +2563,7 @@ impl Parser {
             return Err(self.scan_expected_keyword_error(&["filum"]));
         }
         self.advance();
-        let thread = self.parse_ident()?;
+        let thread = self.parse_filum_lane_directive()?;
         self.expect_keyword_ident(TokenKind::Sit)?;
         let binding = self.parse_ident()?;
         let body = self.parse_block()?;

@@ -136,8 +136,8 @@ fn break_that_targets_a_nested_thread_loop_is_refused() {
         r"@ nucleum
 @ publica
 functio k(in tensor<f32, [2, 2]> out, de tensor<f32, [2]> rows, de tensor<f32, [2]> cols) → vacuum {
-    itera ex rows apud [i] filum outer sit row {
-        itera ex cols apud [j] filum inner sit col {
+    itera ex rows apud [i] filum lane sit row {
+        itera ex cols apud [j] filum lane sit col {
             si col ≻ 1.0 { rumpe }
             out[[i, j]] ← row + col
         }

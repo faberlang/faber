@@ -1163,7 +1163,8 @@ pub struct IteraStmt {
     pub bindings: Vec<Vec<BindingPattern>>,
     /// Coordinate names grouped by clause, in outer-to-inner order.
     pub apud: Vec<Vec<Ident>>,
-    /// Lane binder from the optional `filum` clause; `None` when unwritten.
+    /// Directive word from the optional `filum` clause (always `lane`);
+    /// `None` when unwritten. The directive binds no name.
     pub filum: Option<Ident>,
     /// Authored reassignment policy for introduced bindings.
     pub mutability: AstMutability,
@@ -1719,7 +1720,8 @@ pub struct ReductaExpr {
     pub apud: Vec<Ident>,
     /// Grouping expression from `pro`, or `None` for an ungrouped reduction.
     pub group: Option<Box<Expr>>,
-    /// Lane name, or `None` when no lane clause was written.
+    /// Directive word from the `filum` clause, or `None` when no lane clause was written.
+    /// The directive binds no name.
     pub filum: Option<Ident>,
     /// Binder reassignment policy; parser uses `Immutable` when there is no body.
     pub mutability: AstMutability,
@@ -1773,7 +1775,7 @@ pub struct ScanExpr {
     pub group: Option<Box<Expr>>,
     /// Lane traversal direction; defaults to `Ascending` when unwritten.
     pub order: SortDirection,
-    /// Required lane binder from the `filum` clause.
+    /// Directive word from the required `filum` clause (always `lane`); it binds no name.
     pub filum: Ident,
     /// Required immutable per-element binder.
     pub binding: Ident,

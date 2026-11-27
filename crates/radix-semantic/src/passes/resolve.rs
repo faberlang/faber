@@ -1804,16 +1804,8 @@ fn resolve_expr(
             if let Some(group) = &expr.group {
                 resolve_expr(resolver, interner, group, errors);
             }
-            if let Some(thread) = &expr.filum {
-                define_symbol(
-                    resolver,
-                    thread.name,
-                    thread.span,
-                    SymbolKind::Local,
-                    false,
-                    errors,
-                );
-            }
+            // The `filum` word is a directive, not a binding: it defines no
+            // symbol, so a body reference to it stays an unknown identifier.
             if let Some(binding) = &expr.binding {
                 define_symbol(
                     resolver,
@@ -1898,14 +1890,8 @@ fn resolve_expr(
             if let Some(group) = &expr.group {
                 resolve_expr(resolver, interner, group, errors);
             }
-            define_symbol(
-                resolver,
-                expr.filum.name,
-                expr.filum.span,
-                SymbolKind::Local,
-                false,
-                errors,
-            );
+            // The `filum` word is a directive, not a binding: it defines no
+            // symbol, so a body reference to it stays an unknown identifier.
             define_symbol(
                 resolver,
                 expr.binding.name,

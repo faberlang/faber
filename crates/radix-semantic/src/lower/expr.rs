@@ -297,11 +297,13 @@ fn lower_reducta(
         .group
         .as_ref()
         .map(|e| Box::new(lower_expr(lowerer, e)));
-    let thread = reduction.filum.as_ref().map(|ident| {
-        let id = lowerer.next_def_id();
-        lowerer.bind_local(ident.name, id);
-        (id, ident.name)
-    });
+    // The `filum` word is a directive, not a binding: it enters no scope, so a
+    // body reference resolves outside the head (an outer `lane` stays itself).
+    // The fresh DefId only identifies the lane parameter in the HIR node.
+    let thread = reduction
+        .filum
+        .as_ref()
+        .map(|ident| (lowerer.next_def_id(), ident.name));
     let binding = reduction.binding.as_ref().map(|ident| {
         let id = lowerer.next_def_id();
         lowerer.bind_local(ident.name, id);
@@ -382,8 +384,8 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
         .group
         .as_ref()
         .map(|expr| Box::new(lower_expr(lowerer, expr)));
+    // The `filum` word is a directive, not a binding (see lower_reduction).
     let thread_id = lowerer.next_def_id();
-    lowerer.bind_local(scan.filum.name, thread_id);
     let binding_id = lowerer.next_def_id();
     lowerer.bind_local(scan.binding.name, binding_id);
     let body = lowerer.lower_block(&scan.body);

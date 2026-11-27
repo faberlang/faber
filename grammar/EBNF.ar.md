@@ -181,7 +181,7 @@ nucleum_field ::= 'جزء' '=' ('صواب' | 'خطأ')
 # [085] radix_annotation
 radix_annotation ::= '@' 'radix' radix_directive NEWLINE
 # [086] radix_directive
-radix_directive ::= 'مسار' STRING | 'backward' STRING | 'contract' STRING | 'نمط' IDENTIFIER 'في' concrete_type+
+radix_directive ::= 'lane' STRING | 'backward' STRING | 'contract' STRING | 'نمط' IDENTIFIER 'في' concrete_type+
 # [087] ad_annotation
 ad_annotation ::= '@' ('اتصل' | 'أجب') ASCII_STRING NEWLINE
 # [088] nondum_annotation
@@ -563,7 +563,7 @@ sort_direction ::= 'تصاعدي' | 'تنازلي'
 # [276] sort_body
 sort_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
 # [277] filum_clause
-filum_clause ::= 'خيط' IDENTIFIER
+filum_clause ::= 'خيط' 'lane'
 # [278] capta_expr
 capta_expr ::= 'فخ' block_stmt
 # [279] object_pattern
@@ -1103,7 +1103,6 @@ productions. It is not a second keyword authority.
 | Kernel | `غير_آمن` | kernel tier after the signature (en `unsafe`); contextual |
 | Control | `كرر` | for |
 | Objects | `توبل` | tuple type/constructor |
-| Annotation | `مسار` | `@ radix` compiler-lane directive |
 | Kernel | `مسترخ` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `اقرأ` | read |
 | Params | `حر` | capture-free closure/callable modifier (en `free`) |
@@ -1680,7 +1679,7 @@ tier on anything but a kernel function `nucleum_tier_non_kernel`.
 `faber.toml` run every kernel at the default tier; they can only lower a tier
 and no environment variable controls them.
 
-**Kernel range proofs.** In `thread مسار`, a coordinate for extent `E` is in
+**Kernel range proofs.** In `thread lane`, a coordinate for extent `E` is in
 `[0, E − 1]`. A size-generic local keeps `[0, E]`; its `i32` fit is a launch
 condition. `for range a ‥ b step s` gives `[min(a), max(b) − 1]` when `s ≥ 1`
 is proven: a positive step only skips values. A lane body's own extent proves
@@ -1699,10 +1698,10 @@ Legacy tier annotations are `@ نواة مسترخ` and
 `@ نواة غير_آمن` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
 form carries `جزء` alone.
 
-The `مسار` clause of the legacy `نواة` annotation (`@ نواة مسار "x"`,
-braced `@ نواة { مسار = "x" }`) was removed (K7): the compiler rejects it
+The `lane` clause of the legacy `نواة` annotation (`@ نواة lane "x"`,
+braced `@ نواة { lane = "x" }`) was removed (K7): the compiler rejects it
 with `nucleum_lane_removed`. The sugar accepts a fragment or tier modifier;
-`جزء` is the only braced field. `@ radix مسار` is a different annotation
+`جزء` is the only braced field. `@ radix lane` is a different annotation
 and is unaffected.
 
 Braced annotation records (`@ optio { binding = verbose, ... }`)
@@ -1749,13 +1748,13 @@ wire operation such as `json.pange(value ↦ json)`.
   The historical morphology-stem meaning is retired; morphology remains a
   source naming discipline, not compiler-generated conjugation. The family
   (`radix_annotation` plus the braced records) is:
-  - `@ radix مسار "air"` / `"mir"` / `"hir-direct"` (braced
-    `@ radix { مسار = "air" }`) on top-level functions for explicit
+  - `@ radix lane "air"` / `"mir"` / `"hir-direct"` (braced
+    `@ radix { lane = "air" }`) on top-level functions for explicit
     compiler-lane routing; unsupported lane/target combinations reject with
     diagnostics instead of being ignored.
   - `@ radix backward "name"` on an `air`-lane function names the generated
     reverse-mode gradient companion; it is valid only paired with
-    `مسار "air"`. An `air`-lane function may call `table.gather(ids)` with a
+    `lane "air"`. An `air`-lane function may call `table.gather(ids)` with a
     run-time rank-one `tensor<u32, [n]>` ids operand (static `n`); an
     out-of-range id is a run-time error, never clamped, and the companion's
     table gradient is the compiler-generated scatter-add, so repeated ids
@@ -2374,7 +2373,7 @@ their width). To ask "does this fit?" of untrusted
 input, convert it to the narrow type with `↦` and handle the failure through the
 error channel. The `inf` rows are in The unbounded integer `inf`.
 
-**AIR.** AIR (`@ radix مسار "air"`) has no representation for a trap, so in an
+**AIR.** AIR (`@ radix lane "air"`) has no representation for a trap, so in an
 AIR-lane function an integer store is admitted only when the range rule proves
 it fits, and an operation whose exact intermediate could leave the 64-bit range
 is rejected the same way. A store that would need a runtime check is a compile
@@ -3373,13 +3372,13 @@ call arguments. Copy-with-changes uses `Genus { … } من source`, and labelled
 ### Special Expressions
 
 
-`اختزل عبر <op> من source [عند [coords]] [حسب key | حسب [key, …]] ([خيط f] (ثابت | متغير) x { أعد term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `اختزل عبر المجموع من xs + 1` is `(اختزل عبر المجموع من xs) + 1`, and a compound source is parenthesized, `اختزل عبر المجموع من (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`عوض`) fallback clause on a reduction. A grouped `الأقصى` / `الأدنى` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `عوض فرادى v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `فهرس_الأكبر` / `فهرس_الأصغر` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `عوض فرادى v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `عوض v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `اختزل عبر الأقصى من xs عوض 0.0`. `عبر` is mandatory and selects exactly one of `المجموع`, `حاصل_الضرب`, `الأقصى`, `الأدنى`, `فهرس_الأكبر`, `فهرس_الأصغر`, `الكل`, `أي`, `العدّ`, or `الأول`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `عبر` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.اختزل(f)` (en `xs.reduce(f)`).
+`اختزل عبر <op> من source [عند [coords]] [حسب key | حسب [key, …]] ([خيط lane] (ثابت | متغير) x { أعد term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `اختزل عبر المجموع من xs + 1` is `(اختزل عبر المجموع من xs) + 1`, and a compound source is parenthesized, `اختزل عبر المجموع من (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`عوض`) fallback clause on a reduction. A grouped `الأقصى` / `الأدنى` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `عوض فرادى v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `فهرس_الأكبر` / `فهرس_الأصغر` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `عوض فرادى v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `عوض v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `اختزل عبر الأقصى من xs عوض 0.0`. `عبر` is mandatory and selects exactly one of `المجموع`, `حاصل_الضرب`, `الأقصى`, `الأدنى`, `فهرس_الأكبر`, `فهرس_الأصغر`, `الكل`, `أي`, `العدّ`, or `الأول`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `عبر` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.اختزل(f)` (en `xs.reduce(f)`).
 
 A head may join several sources in lockstep with `and` (la `et`): `reduce عبر sum from a and b let x and y { return x * y }` walks both sources together and binds one name per source, as in a `for` head. `and` joins sources only; every other operator applies to the reduction's result, so a logical AND on a result needs parentheses, `(reduce عبر all from f) and r`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. A written range joined in a lockstep head is refused (`reducta_lockstep_range_source`), as in a `for` head; lockstep with `كل` is refused (`reducta_lockstep_group_refused`) and lockstep with `thread` is refused (`reducta_lockstep_filum_refused`). A comma clause in a reduce head is refused (`reducta_comma_clause`). Lockstep lowering is not implemented yet, so a lockstep head that reaches lowering is refused by name (`reducta_lockstep_unsupported`).
 
 Carried-state reduction is a separate form: `reduce from xs at [i] with initial as total let item { … }`. It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `and`, nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. `let` may be omitted (all source values are discarded), and `?` discards a single slot. `كل` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `إذن` body; elsewhere both words remain ordinary names. Carried reductions parse but do not yet lower to HIR (`reducta_carry_not_lowered`).
 
-The source is a shaped tensor or matrix; lists keep their methods. An optional `عند [coords]` binds one integer coordinate per source axis. A body is claimed only when `(ثابت | متغير) IDENTIFIER '{'` follows, so a declaration such as `ثابت numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `أعد` term per element. Without a body, each source element is the term. `خيط f` requires a body and a kernel context; it retains the existing sum path, while other `خيط` operators fail closed by name until their lowering is implemented. Without `خيط`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
+The source is a shaped tensor or matrix; lists keep their methods. An optional `عند [coords]` binds one integer coordinate per source axis. A body is claimed only when `(ثابت | متغير) IDENTIFIER '{'` follows, so a declaration such as `ثابت numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `أعد` term per element. Without a body, each source element is the term. `خيط lane` requires a body and a kernel context; it retains the existing sum path, while other `خيط` operators fail closed by name until their lowering is implemented. Without `خيط`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 
 | Operators | Term | Result | Empty source |
 | --- | --- | --- | --- |
@@ -3391,7 +3390,7 @@ The source is a shaped tensor or matrix; lists keep their methods. An optional `
 | `العدّ` | `bivalens` | `numerus`, the number of true terms | `0` |
 | `الأول` | `bivalens` predicate, required body | the first element whose predicate holds: `T ∪ nihil`, always optional | `nihil` |
 
-`الأول` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `حسب` group (`reducta_group_op_unsupported`) and no fallback clause, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `الأول` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix مسار "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
+`الأول` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `حسب` group (`reducta_group_op_unsupported`) and no fallback clause, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `الأول` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix lane "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
 
 **List predicate methods.** `xs.all(pred)`, `xs.any(pred)` and `xs.find(pred)` (la `omnia`, `أي`, `reperta`) are list methods that take a closure, not reduction operators. They evaluate the predicate left to right in list order, once per element, and stop at the first decisive element: the first false for `all`, the first true for `any`, the first true for `find`. No element after the decisive one is visited, so a predicate side effect or error after it never runs; this is the opposite of the tensor `reduce عبر first`, which runs the predicate on every element. `all` is `true` and `any` is `false` for an empty list. `find` returns `T ∪ none` (la `T ∪ nihil`): the first element for which the predicate holds, or `none` when no element matches or the list is empty. The result stays optional even for a bounded list whose minimum size is at least one, because a match is not guaranteed. `xs.first()` (la `primus`) is unchanged, and `find` on a regex (la `inventa`) is a different method found by the receiver type.
 
@@ -3668,8 +3667,10 @@ en reader spelling is "at": `كرر من grid عند [r, c]` reads as iterating
   (element iteration); `كرر نطاق` range loops and `كرر عن` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`خيط` binder/stores (FLD K2).** Optional `خيط IDENTIFIER` follows
-  `عند` (optional) and precedes mutability; only there is it a clause. At
+- **`خيط` directive/stores (FLD K2).** The required `خيط lane` directive
+  follows `عند` (optional) and precedes mutability; only there is it a
+  clause, and it binds no name (a body reference to `lane` is an unknown
+  identifier; any other word after `خيط` is `thread_mode_unknown`). At
   depth one, stores may permute every bare lane binder exactly once
   (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
   under that permutation. All other accesses use it. This proves a bijection;

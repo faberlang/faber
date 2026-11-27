@@ -435,7 +435,7 @@ fn helper_with_a_parallel_loop_is_declined() {
     let looped = r"
 @ nucleum
 functio sweep(varia tensor<f32, [4]> target) → vacuum {
-    itera ex target apud [j] filum inner sit cell { target[j] ← cell }
+    itera ex target apud [j] filum lane sit cell { target[j] ← cell }
 }
 ";
     rejected(&kernel(looped, "sweep(varia out)"), "unproved_loop_form");
@@ -497,7 +497,7 @@ fn reduction_term_may_call_a_pure_private_helper() {
         r"{SQUARE}
 @ nucleum
 functio k(tensor<f32, [32]> xs) → f32 {{
-    redde reducta via summa ex xs apud [i] filum f sit s {{ redde square(s) }}
+    redde reducta via summa ex xs apud [i] filum lane sit s {{ redde square(s) }}
 }}
 "
     ));
@@ -519,7 +519,7 @@ fn reduction_term_may_call_a_helper_that_calls_a_helper() {
 functio speed(f32 x) → f32 {{ redde square(x) + 1.0 }}
 @ nucleum
 functio k(tensor<f32, [32]> xs) → f32 {{
-    redde reducta via summa ex xs apud [i] filum f sit s {{ redde speed(s) }}
+    redde reducta via summa ex xs apud [i] filum lane sit s {{ redde speed(s) }}
 }}
 "
     ));
@@ -536,7 +536,7 @@ functio dirty(varia tensor<f32, [32]> t, f32 x) → f32 {
 }
 @ nucleum
 functio k(varia tensor<f32, [32]> xs) → f32 {
-    redde reducta via summa ex xs apud [i] filum f sit s { redde dirty(varia xs, s) }
+    redde reducta via summa ex xs apud [i] filum lane sit s { redde dirty(varia xs, s) }
 }
 ",
     );
@@ -562,7 +562,7 @@ functio leaky(f32 x) → f32 { host(x)
     redde x }
 @ nucleum
 functio k(tensor<f32, [32]> xs) → f32 {
-    redde reducta via summa ex xs apud [i] filum f sit s { redde leaky(s) }
+    redde reducta via summa ex xs apud [i] filum lane sit s { redde leaky(s) }
 }
 ",
     );

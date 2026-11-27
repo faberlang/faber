@@ -29,7 +29,7 @@ fn kernel_index_warning_fires_for_arithmetic_and_parameter_indexes() {
     let arithmetic = r"
 @ nucleum
 functio k(tensor<f32, [8]> src, tensor<f32, [8]> dst) → vacuum {
-    itera ex src apud [i] filum f sit v {
+    itera ex src apud [i] filum lane sit v {
         dst[i + 1] ← v
     }
 }
@@ -49,7 +49,7 @@ fn kernel_index_warning_is_silent_for_binders_and_in_range_literals() {
     let binder = r"
 @ nucleum
 functio k(tensor<f32, [8]> src, tensor<f32, [8]> dst) → vacuum {
-    itera ex src apud [i] filum f sit v {
+    itera ex src apud [i] filum lane sit v {
         dst[i] ← v
     }
 }
@@ -58,7 +58,7 @@ functio k(tensor<f32, [8]> src, tensor<f32, [8]> dst) → vacuum {
     let rank_two = r"
 @ nucleum
 functio k<magnitudo H, magnitudo W>(tensor<f32, [H, W]> src, tensor<f32, [H, W]> dst) → vacuum {
-    itera ex src apud [i, j] filum f sit v {
+    itera ex src apud [i, j] filum lane sit v {
         dst[[i, j]] ← v
     }
 }
@@ -211,7 +211,7 @@ fn kernel_index_warning_accepts_a_shorter_iteration_extent() {
     let source = r"
 @ nucleum
 functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
-    itera ex small apud [i] filum f sit v {
+    itera ex small apud [i] filum lane sit v {
         sit f32 value ← big[i]
     }
 }
@@ -224,7 +224,7 @@ fn kernel_index_warning_keeps_the_reverse_extent_mismatch_unproven() {
     let source = r"
 @ nucleum
 functio k<magnitudo Small, magnitudo Big>(tensor<f32, [Small]> small, tensor<f32, [Big]> big) → vacuum {
-    itera ex big apud [i] filum f sit v {
+    itera ex big apud [i] filum lane sit v {
         sit f32 value ← small[i]
     }
 }
@@ -237,7 +237,7 @@ fn kernel_index_warning_keeps_unproven_runtime_index_on_concrete_extents() {
     let source = r"
 @ nucleum
 functio k(tensor<f32, [4]> small, tensor<f32, [8]> big, numerus j) → vacuum {
-    itera ex big apud [i] filum f sit v {
+    itera ex big apud [i] filum lane sit v {
         sit f32 value ← small[j]
     }
 }

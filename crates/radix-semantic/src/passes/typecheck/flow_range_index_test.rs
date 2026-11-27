@@ -424,7 +424,7 @@ fn a_text_length_survives_a_call() {
 
 // ── tensors (kernel bodies) ───────────────────────────────────────────────
 
-const KERNEL: &str = "@ nucleum\nfunctio k<magnitudo N, magnitudo M>(tensor<f32, [N, M]> src, tensor<f32, [N, M]> other, tensor<f32, [M, N]> flipped, varia tensor<f32, [N, M]> dst, i32 shift, i32 free) → vacuum {\n    itera ex src apud [i, j] filum f sit v {\n";
+const KERNEL: &str = "@ nucleum\nfunctio k<magnitudo N, magnitudo M>(tensor<f32, [N, M]> src, tensor<f32, [N, M]> other, tensor<f32, [M, N]> flipped, varia tensor<f32, [N, M]> dst, i32 shift, i32 free) → vacuum {\n    itera ex src apud [i, j] filum lane sit v {\n";
 
 fn kernel(body: &str) -> String {
     format!("{KERNEL}{body}\n    }}\n}}")

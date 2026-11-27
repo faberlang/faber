@@ -5629,7 +5629,7 @@ fn thread_reduction_sum_lowers_to_declared_plan_entry() {
     let unit = analyze(
         r"@ nucleum
 functio k(tensor<f32, [256]> a) → f32 {
-    redde reducta via summa ex a apud [i] filum f sit s { redde s }
+    redde reducta via summa ex a apud [i] filum lane sit s { redde s }
 }",
     );
     let dump = dump_analyzed_unit(unit.application_view()).expect("filum summa lowers to the SFR-5 declaration");

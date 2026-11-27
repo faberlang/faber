@@ -505,8 +505,8 @@ fn multi_index(tf32[2] rows, tf32[3] cols, mut tf32[2, 3] grid, mut tf32[2, 3] t
             grid[[i, j]] ← r + c
         }
     }
-    for from rows at [i] thread outer let r {
-        for from cols at [j] thread inner let c {
+    for from rows at [i] thread lane let r {
+        for from cols at [j] thread lane let c {
             threaded[[i, j]] ← r + c
         }
     }

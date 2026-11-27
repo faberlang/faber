@@ -25,7 +25,7 @@ through a hand-managed binding, because those languages have no streamlined
 forms. It is the wrong habit for Faber.
 Faber puts the fold into the expression itself:
 `reduce via sum from t at [i] let s { return term }` (the distributed
-`thread f` clause is admitted only inside a kernel entry;
+`thread lane` clause is admitted only inside a kernel entry;
 `corpus/reference/concept/summa/summa-en.fab`). It
 `for exclusive m, exclusive n let i, j` nests two loops in one definition:
 the comma opens the next loop inward, so `i` is outer and `j` inner. For a

@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "loop"
 canonical = false
 summary = "A `thread` loop nested in a `thread` loop writes the composed coordinate and runs as the plain nest."
-syntax = "for from rows at [i] thread a let r { for from cols at [j] thread b let c { grid[[i, j]] ← r + c } }"
+syntax = "for from rows at [i] thread lane let r { for from cols at [j] thread lane let c { grid[[i, j]] ← r + c } }"
 related = ["apud", "itera", "ex", "filum", "thread"]
 locale = "en"
 
@@ -33,7 +33,7 @@ locale = "en"
 # See also: apud, itera, ex, filum, thread
 # =============================================================================
 
-# Nested `at [i] thread a` and `at [j] thread b` over two lists of lanes
+# Nested `at [i] thread lane` and `at [j] thread lane` over two lists of lanes
 #
 # EXPECTED OUTPUT:
 #   the 2×3 grid of sums twice, flat in row-major order — first from the nested
@@ -45,8 +45,8 @@ main {
     mut tf32[2, 3] grid ← tf32[2, 3] {}
     mut tf32[2, 3] plain ← tf32[2, 3] {}
 
-    for from rows at [i] thread outer let row {
-        for from cols at [j] thread inner let col {
+    for from rows at [i] thread lane let row {
+        for from cols at [j] thread lane let col {
             grid[[i, j]] ← row + col
         }
     }

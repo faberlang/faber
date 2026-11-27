@@ -129,7 +129,7 @@ fn a_public_kernel_with_no_device_abi_is_an_unsupported_refusal() {
 fn a_library_of_private_kernels_has_no_kernel_for_the_device_to_admit() {
     let output = run_on_cpu(
         "private_kernels.fab",
-        "@ kernel\nfn helper(tensor<f32, [4]> xs) → f32 {\n    return reduce via sum from xs at [i] thread f let s {\n        return s\n    }\n}\n",
+        "@ kernel\nfn helper(tensor<f32, [4]> xs) → f32 {\n    return reduce via sum from xs at [i] thread lane let s {\n        return s\n    }\n}\n",
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(

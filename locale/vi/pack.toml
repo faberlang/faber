@@ -4190,11 +4190,11 @@ help = "gọi `close()` một cách tường minh, hoặc phá chu trình tham c
 
 [diagnostics.WARN032]
 message = "tham số kernel `u32` cuối cùng được gắn làm mã làn; dạng làn theo vị trí đang được loại bỏ"
-help = "gắn tọa độ lặp bằng `{apud}` trên vòng lặp `{filum}`: `{itera} {ex} t {apud} [i, j] {filum} f {fixum} v`"
+help = "gắn tọa độ lặp bằng `{apud}` trên vòng lặp `{filum}`: `{itera} {ex} t {apud} [i, j] {filum} lane {fixum} v`"
 
 [diagnostics.WARN032.issues.positional_lane_param]
 message = "`{parameter}` là mã làn của kernel `{kernel}` chỉ vì nó là tham số `u32` cuối cùng; dạng làn theo vị trí đang được thay bằng `{filum}`"
-help = "gắn tọa độ lặp bằng `{apud}` trên vòng lặp `{filum}`: `{itera} {ex} t {apud} [i, j] {filum} f {sit} v`"
+help = "gắn tọa độ lặp bằng `{apud}` trên vòng lặp `{filum}`: `{itera} {ex} t {apud} [i, j] {filum} lane {sit} v`"
 
 [diagnostics.WARN033]
 message = "không chứng minh được chỉ mục trong kernel nằm trong phạm vi; vẫn kiểm tra nó (một phép so sánh mỗi làn, dừng do lỗi nếu vượt phạm vi)"

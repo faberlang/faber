@@ -408,7 +408,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
 - Sum/reduce over an axis → `reduce via sum from` (la `reducta via summa ex`).
   A body returns one term per element:
   `reduce via sum from a at [i] let s { return s }`
-  (exemplar `corpus/reference/concept/summa/summa-en-no-thread.fab`); `thread f` selects
+  (exemplar `corpus/reference/concept/summa/summa-en-no-thread.fab`); `thread lane` selects
   the distributed kernel-plan path inside a kernel entry. Never hand-accumulate.
   Zero-start ranges sugar the source: `reduce via sum inclusive 4` is
   `from 0 … 4` and `reduce via sum exclusive n` is `from 0 ‥ n`

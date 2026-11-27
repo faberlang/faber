@@ -40,7 +40,7 @@ check_only = true
 functio dilate<magnitudo N>(tensor<f32, [N]> velox, tensor<f64, [N]> tardus, varia tensor<f64, [N]> exe) → vacuum {
     sit i32 n ← 3
 
-    itera ex velox apud [i] filum f sit v {
+    itera ex velox apud [i] filum lane sit v {
         exe[[i]] ← velox[[i]] + tardus[[i]]
         exe[[i]] ← n + tardus[[i]]
     }

@@ -1947,7 +1947,7 @@ pub struct MirFilumReduceOp {
     pub op: MirReduceOp,
     /// Declared sum, whole-grid lane region, or nested lane-region reduction.
     pub form: MirFilumForm,
-    /// The `thread f` lane binder's source name for emitter metadata; `None` carries no name.
+    /// The `thread lane` directive's source spelling for emitter metadata; `None` carries no name.
     pub filum_binder: Option<Symbol>,
     /// The per-element term binder local the term body reads.
     pub term_binder: MirLocalId,

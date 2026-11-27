@@ -221,7 +221,7 @@ impl Parser {
             TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some("filum")
         ) {
             self.advance();
-            Some(self.parse_ident()?)
+            Some(self.parse_filum_lane_directive()?)
         } else {
             None
         };

@@ -1469,6 +1469,32 @@ impl Parser {
         true
     }
 
+    /// Parse the required `lane` directive word after a `filum` clause head.
+    ///
+    /// The word after `thread` (la `filum`) is a directive, not a binding:
+    /// `lane` is the only directive, spelled `lane` in every reader locale,
+    /// and it stays an ordinary identifier everywhere else. Any other word is
+    /// refused `thread_mode_unknown` with the word that was written; a
+    /// non-word token (end of input, a closer, punctuation, a literal) is
+    /// `thread_mode_missing`. The clause binds no name.
+    pub(crate) fn parse_filum_lane_directive(&mut self) -> Result<Ident, ParseError> {
+        let TokenKind::Ident(sym) = self.peek().kind else {
+            return Err(
+                ParseError::structured(ParseErrorKind::Expected, self.current_span())
+                    .with_arg("issue", "thread_mode_missing"),
+            );
+        };
+        let word = self.interner.resolve(sym);
+        if word != "lane" {
+            return Err(
+                ParseError::structured(ParseErrorKind::Expected, self.current_span())
+                    .with_arg("issue", "thread_mode_unknown")
+                    .with_arg("word", word.to_owned()),
+            );
+        }
+        self.parse_ident()
+    }
+
     /// Canonicalize a reader type spelling while preserving its authored source span.
     ///
     /// Unmapped names are returned unchanged, but sealed surfaces can append a wrong-locale
@@ -2289,6 +2315,10 @@ mod typed_zero_test;
 #[cfg(test)]
 #[path = "itera_binder_regression_test.rs"]
 mod itera_binder_regression_test;
+
+#[cfg(test)]
+#[path = "thread_directive_test.rs"]
+mod thread_directive_test;
 
 #[cfg(test)]
 #[path = "schema_test.rs"]

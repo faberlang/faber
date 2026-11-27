@@ -1100,7 +1100,7 @@ fn invalid_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
         }
         "unexpected_annotation_token" => Some("remove the trailing annotation token".to_owned()),
         "nucleum_lane_removed" => Some(
-            "bind the iteration coordinate with `at` on a `thread` loop: `for from t at [i] thread f let v`"
+            "bind the iteration coordinate with `at` on a `thread` loop: `for from t at [i] thread lane let v`"
                 .to_owned(),
         ),
         "wrong_locale_annotation" => {

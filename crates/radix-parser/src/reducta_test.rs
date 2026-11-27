@@ -336,7 +336,7 @@ fn prima_remains_an_ordinary_identifier_outside_the_via_slot() {
 #[test]
 fn scan_refuses_the_first_operator() {
     let result = parse_program_la(
-        "functio t(tensor<fractus, [4]> xs) → tensor<fractus, [4]> { scan via prima ex xs apud [i] filum f sit v { redde v } }",
+        "functio t(tensor<fractus, [4]> xs) → tensor<fractus, [4]> { scan via prima ex xs apud [i] filum lane sit v { redde v } }",
     );
     assert!(!result.success(), "scan admits only value-prefix operators");
 }
@@ -359,7 +359,7 @@ fn no_reduction_operator_owns_a_fallback_clause() {
             "vel 0",
             "apud [i] vel 0",
             "sit x { redde x } vel 0",
-            "apud [i] filum f sit x { redde x } vel 0",
+            "apud [i] filum lane sit x { redde x } vel 0",
         ] {
             let source = format!("reducta via {op} ex xs {tail}");
             let result = parse_program_la(&source);
@@ -514,7 +514,7 @@ fn lockstep_refusals_carry_their_named_issue() {
             "reducta_lockstep_group_refused",
         ),
         (
-            "reducta via summa ex a et b filum f sit x et y { redde x }",
+            "reducta via summa ex a et b filum lane sit x et y { redde x }",
             "reducta_lockstep_filum_refused",
         ),
         (

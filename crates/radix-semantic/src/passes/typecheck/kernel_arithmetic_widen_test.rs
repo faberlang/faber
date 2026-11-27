@@ -62,7 +62,7 @@ fn lane_probe(decls: &str, probe: &str) -> String {
         "@ nucleum
 functio k<magnitudo N>(tensor<u8, [N]> bytes, tensor<i32, [N]> marks, varia tensor<i32, [N]> out) → vacuum {{
     {decls}
-    itera ex bytes apud [i] filum f sit v {{
+    itera ex bytes apud [i] filum lane sit v {{
         {probe}
     }}
 }}
@@ -101,7 +101,7 @@ fn kernel_coordinate_plus_u16_types_as_i32() {
     let source = "@ nucleum
 functio k<magnitudo N>(tensor<u8, [N]> bytes, varia tensor<i32, [N]> out) → vacuum {
     sit u16 w ← 4
-    itera ex bytes apud [i] filum f sit v {
+    itera ex bytes apud [i] filum lane sit v {
         out[[i]] ← i + w
     }
 }
@@ -119,7 +119,7 @@ fn kernel_f16_plus_f32_types_as_f32() {
     let source = "@ nucleum
 functio k<magnitudo N>(tensor<f16, [N]> halves, varia tensor<f32, [N]> out) → vacuum {
     sit f32 s ← 1.0
-    itera ex halves apud [i] filum f sit v {
+    itera ex halves apud [i] filum lane sit v {
         out[[i]] ← v + s
     }
 }
@@ -143,7 +143,7 @@ fn kernel_converted_f64_plus_f64_peer_is_accepted() {
     let source = "@ nucleum
 functio k<magnitudo N>(tensor<u64, [N]> src, varia tensor<f64, [N]> out) → vacuum {
     sit f64 y64 ← 1.0
-    itera ex src apud [i] filum f sit v {
+    itera ex src apud [i] filum lane sit v {
         out[[i]] ← (v ↦ f64) + y64
     }
 }
@@ -193,7 +193,7 @@ fn kernel_i32_plus_f64_refuses_float_widening() {
     let source = "@ nucleum
 functio k<magnitudo N>(tensor<i32, [N]> src, varia tensor<f64, [N]> out) → vacuum {
     sit f64 w ← 1.0
-    itera ex src apud [i] filum f sit v {
+    itera ex src apud [i] filum lane sit v {
         out[[i]] ← v + w
     }
 }
@@ -211,7 +211,7 @@ fn kernel_f32_plus_f64_refuses_float_widening() {
             "@ nucleum
 functio k<magnitudo N>(tensor<f64, [N]> src, varia tensor<f64, [N]> out) → vacuum {{
     {decls}
-    itera ex src apud [i] filum f sit f {{
+    itera ex src apud [i] filum lane sit f {{
         {probe}
     }}
 }}
@@ -226,7 +226,7 @@ fn kernel_modulus_plus_u16_stays_refused() {
     let source = "@ nucleum
 functio k<magnitudo N>(tensor<u16, [N]> src, varia tensor<i32, [N]> out) → vacuum {
     sit modulus<u8> m ← modulus<u8> {}
-    itera ex src apud [i] filum f sit v {
+    itera ex src apud [i] filum lane sit v {
         out[[i]] ← m + v
     }
 }
@@ -238,7 +238,7 @@ functio k<magnitudo N>(tensor<u16, [N]> src, varia tensor<i32, [N]> out) → vac
 fn kernel_tensor_f32_f64_element_arithmetic_stays_refused() {
     let source = "@ nucleum
 functio k<magnitudo N>(tensor<f32, [N]> fast, tensor<f64, [N]> slow, varia tensor<f64, [N]> out) → vacuum {
-    itera ex fast apud [i] filum f sit v {
+    itera ex fast apud [i] filum lane sit v {
         out[[i]] ← v + slow[[i]]
     }
 }

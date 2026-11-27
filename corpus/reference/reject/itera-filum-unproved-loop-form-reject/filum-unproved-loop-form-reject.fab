@@ -18,7 +18,7 @@ stderr_contains = "unproved_loop_form"
 # This intentionally refused thread loop is not independent. A helper nests another parallel loop under each lane; flatten the work into one thread loop.
 @ nucleum
 functio sweep(varia tensor<numerus, [4]> target) → vacuum {
-    itera ex target apud [j] filum inner sit cell { target[j] ← cell }
+    itera ex target apud [j] filum lane sit cell { target[j] ← cell }
 }
 @ nucleum
 functio kernel(varia tensor<numerus, [4]> out, de tensor<numerus, [4]> src) → vacuum {

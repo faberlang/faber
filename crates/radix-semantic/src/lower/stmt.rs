@@ -1613,11 +1613,6 @@ impl Lowerer<'_> {
                 span: binding_span,
             };
             self.push_scope();
-            if index == 0
-                && let Some((lane_def, lane_name)) = lane
-            {
-                self.bind_local(lane_name, lane_def);
-            }
             let coordinate_bindings = coordinates
                 .iter()
                 .map(|ident| {
@@ -1698,11 +1693,6 @@ impl Lowerer<'_> {
                 .map(|source| self.lower_expr(source))
                 .collect();
             self.push_scope();
-            if index == 0
-                && let Some((lane_def, lane_name)) = lane
-            {
-                self.bind_local(lane_name, lane_def);
-            }
             for (def_id, name) in &bindings {
                 self.bind_local(*name, *def_id);
             }

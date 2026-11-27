@@ -575,7 +575,7 @@ impl Emitter<'_> {
             HirExpressionKind::Itera {
                 mode: HirIteraMode::Ex,
                 coordinates,
-                // A lane binder (`thread f` / `filum f`) is declared metadata,
+                // A lane directive (`thread lane` / `filum lane`) is declared metadata,
                 // not a runtime binding: MIR lowering ignores it, so the C
                 // loop is the plain single-source loop.
                 filum: _,

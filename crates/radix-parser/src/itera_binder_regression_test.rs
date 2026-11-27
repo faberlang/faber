@@ -230,14 +230,14 @@ fn refuses_underscore_binder_in_itera_head() {
 
 #[test]
 fn parses_single_clause_apud_and_lane_binders() {
-    let result = parse_ok_la("itera ex t apud [i, j] filum f sit v { tacet }");
+    let result = parse_ok_la("itera ex t apud [i, j] filum lane sit v { tacet }");
     let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.apud[0].len(), 2);
     assert_eq!(
         result.interner.resolve(stmt.filum.as_ref().unwrap().name),
-        "f"
+        "lane"
     );
 }
 

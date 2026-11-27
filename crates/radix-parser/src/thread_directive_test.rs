@@ -1,0 +1,58 @@
+//! The `filum` clause word is a directive, not a binding.
+//!
+//! `lane` is the only directive and it is required: any other word after
+//! `filum` is refused `PARSE001:thread_mode_unknown` with the word that was
+//! written, and `filum` followed by a non-word token is refused
+//! `PARSE001:thread_mode_missing`. `lane` itself stays an ordinary
+//! identifier in every other position.
+
+use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse_ok_la};
+
+#[test]
+fn filum_lane_directive_parses() {
+    parse_ok_la("itera ex t apud [i] filum lane sit v { tacet }");
+    parse_ok_la("redde reducta via summa ex t apud [i] filum lane sit s { redde s }");
+    parse_ok_la("redde scan via summa ex t apud [i] filum lane sit k { redde k }");
+}
+
+#[test]
+fn filum_other_word_is_refused_by_name() {
+    assert_parse_error_matches_la(
+        "itera ex t apud [i] filum f sit v { tacet }",
+        ParseExpectation::Args(&[("issue", "thread_mode_unknown"), ("word", "f")]),
+    );
+    assert_parse_error_matches_la(
+        "itera ex t apud [i] filum outer sit v { tacet }",
+        ParseExpectation::Args(&[("issue", "thread_mode_unknown"), ("word", "outer")]),
+    );
+    assert_parse_error_matches_la(
+        "redde reducta via summa ex t apud [i] filum f sit s { redde s }",
+        ParseExpectation::Args(&[("issue", "thread_mode_unknown"), ("word", "f")]),
+    );
+    assert_parse_error_matches_la(
+        "redde scan via summa ex t apud [i] filum f sit k { redde k }",
+        ParseExpectation::Args(&[("issue", "thread_mode_unknown"), ("word", "f")]),
+    );
+}
+
+#[test]
+fn filum_missing_word_is_refused_by_name() {
+    assert_parse_error_matches_la(
+        "itera ex t apud [i] filum { tacet }",
+        ParseExpectation::Args(&[("issue", "thread_mode_missing")]),
+    );
+    assert_parse_error_matches_la(
+        "redde reducta via summa ex t apud [i] filum { redde 1 }",
+        ParseExpectation::Args(&[("issue", "thread_mode_missing")]),
+    );
+    assert_parse_error_matches_la(
+        "redde scan via summa ex t apud [i] filum sit k { redde k }",
+        ParseExpectation::Args(&[("issue", "thread_mode_unknown"), ("word", "sit")]),
+    );
+}
+
+#[test]
+fn lane_stays_an_ordinary_identifier() {
+    parse_ok_la("varia numerus lane ← 5");
+    parse_ok_la("redde lane");
+}

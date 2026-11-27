@@ -945,7 +945,7 @@ help = "remove the trailing annotation token"
 
 [diagnostics.PARSE018.issues.nucleum_lane_removed]
 message = "ligatio @ {nucleum} lane '{name}' remota est; nucleum lane suam numquam nominat"
-help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i] {filum} f {fixum} v`"
+help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i] {filum} lane {fixum} v`"
 
 [diagnostics.PARSE018.issues.answer_annotation_route]
 message = "`@ {ad}` viam ASCII inter apostrophos requirit"
@@ -1985,11 +1985,11 @@ help = "nucleum publicum fac ut lanceri possit, vel ex alio nucleo voca"
 
 [diagnostics.SEM008.issues.nucleum_raw_lane_id]
 message = "'{builtin}' est index lineae crudus; nucleum lineam suam numquam nominat"
-help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i, j] {filum} f {fixum} v`"
+help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i, j] {filum} lane {fixum} v`"
 
 [diagnostics.SEM008.issues.nucleum_raw_lane_id_param]
 message = "parametrus '{parameter}' ex indice fili '{builtin}' nominatur; nucleum lineam suam numquam nominat"
-help = "parametrum omitte et coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i, j] {filum} f {fixum} v`"
+help = "parametrum omitte et coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i, j] {filum} lane {fixum} v`"
 
 [diagnostics.SEM008.issues.nucleum_recovery]
 message = "corpus nuclei tractatorem localem ('{construct}') ponere non potest"
@@ -5481,11 +5481,11 @@ help = "call `close()` explicitly, or break the reference cycle"
 
 [diagnostics.WARN032]
 message = "parametrus `u32` ultimus nuclei ut index lineae ligatur; forma lineae positionalis cedit"
-help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i, j] {filum} f {fixum} v`"
+help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i, j] {filum} lane {fixum} v`"
 
 [diagnostics.WARN032.issues.positional_lane_param]
 message = "`{parameter}` index lineae nuclei `{kernel}` est solum quia `u32` ultimus est; forma lineae positionalis pro `{filum}` cedit"
-help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i, j] {filum} f {fixum} v`"
+help = "coordinatam iterationis per `{apud}` in ansa `{filum}` liga: `{itera} {ex} t {apud} [i, j] {filum} lane {fixum} v`"
 
 [diagnostics.WARN033]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
@@ -5832,6 +5832,14 @@ help = "Clausulam `{pro}` e reductione tolle quae fontes `{et}` iungit."
 [diagnostics.PARSE001.issues.reducta_lockstep_filum_refused]
 message = "reductio lockstep clausula `{filum}` non utitur"
 help = "Clausulam `{filum}` e reductione tolle quae fontes `{et}` iungit."
+
+[diagnostics.PARSE001.issues.thread_mode_unknown]
+message = "`{word}` praeceptum `{filum}` non est"
+help = "Verbum post `{filum}` praeceptum est, non nomen; scribe `{filum} lane`."
+
+[diagnostics.PARSE001.issues.thread_mode_missing]
+message = "clausula `{filum}` verbum praecepti eget"
+help = "Scribe `{filum} lane`; verbum post `{filum}` praeceptum nominat, non nomen."
 
 [diagnostics.PARSE001.issues.reducta_comma_clause]
 message = "caput reductionis clausulam comma non accipit"

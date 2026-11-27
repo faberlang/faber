@@ -1049,11 +1049,11 @@ fn nested_thread_metadata_survives_reemission() {
     // K8-R: each `filum` lane binder rides its own loop head; dropping or
     // moving one changes which iterations the independence proof composes.
     let code = assert_idempotent(
-        "incipit {\n    varia tensor<numerus, [2]> rows ← vacua\n    varia tensor<numerus, [3]> cols ← vacua\n    varia tensor<numerus, [2, 3]> grid ← vacua\n    itera ex rows apud [i] filum outer sit row {\n        itera ex cols apud [j] filum inner sit col {\n            grid[[i, j]] ← row + col\n        }\n    }\n}\n",
+        "incipit {\n    varia tensor<numerus, [2]> rows ← vacua\n    varia tensor<numerus, [3]> cols ← vacua\n    varia tensor<numerus, [2, 3]> grid ← vacua\n    itera ex rows apud [i] filum lane sit row {\n        itera ex cols apud [j] filum lane sit col {\n            grid[[i, j]] ← row + col\n        }\n    }\n}\n",
     );
     assert!(
-        code.contains("itera ex rows apud [i] filum outer sit row")
-            && code.contains("itera ex cols apud [j] filum inner sit col"),
+        code.contains("itera ex rows apud [i] filum lane sit row")
+            && code.contains("itera ex cols apud [j] filum lane sit col"),
         "nested filum lane binders must survive:\n{code}"
     );
 }

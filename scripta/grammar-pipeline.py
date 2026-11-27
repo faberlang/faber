@@ -33,6 +33,12 @@ LIT_RE = re.compile(r"'([^']*)'")
 FENCE_RE = re.compile(r"```ebnf\n(.*?)```", re.S)
 COMMA_VAR_RE = re.compile(r"','\s*\?")
 LATIN_KW_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+# Quoted grammar literals the parser matches by exact spelling in every reader
+# locale, never through the locale keyword table: the `thread`/`filum`
+# directive word and the `@ radix` lane annotation both claim `lane` only in
+# their own slot and leave it an ordinary identifier elsewhere. Locale renders
+# must keep the terminal literal, and the glossaries must not carry it.
+LOCALE_INVARIANT_LITERALS = frozenset({"lane"})
 TERMINAL_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 DIRECTIVE_RE = re.compile(r"^@([A-Za-z_][A-Za-z0-9_-]*)(?:\s+(.*))?$")
 LEADING_LATIN_RE = re.compile(r"[a-z][a-z0-9_]*")
@@ -370,6 +376,8 @@ def keyword_literals(grammar: Grammar) -> Counter[str]:
     counts: Counter[str] = Counter()
     for production in grammar.productions:
         for literal in rhs_literals(production.rhs):
+            if literal in LOCALE_INVARIANT_LITERALS:
+                continue
             if LATIN_KW_RE.fullmatch(literal):
                 counts[literal] += 1
     return counts

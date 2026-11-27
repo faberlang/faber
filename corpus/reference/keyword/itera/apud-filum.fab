@@ -5,17 +5,17 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "loop"
 canonical = false
 summary = "The optional lane-binder clause after `at` declares loop metadata and runs as the plain loop."
-syntax = "for from t at [i] thread f let cell { }"
+syntax = "for from t at [i] thread lane let cell { }"
 related = ["apud", "itera", "ex", "filum", "thread"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# apud filum — the `thread f` lane-binder clause after the coordinate clause.
+# apud filum — the `thread lane` lane-binder clause after the coordinate clause.
 # =============================================================================
 #
 # What this teaches:
-#   • `thread f` (Latin `filum f`) rides the shared loop head in the same
+#   • `thread lane` (Latin `filum lane`) rides the shared loop head in the same
 #     position as the `sum` reduction's lane binder: after the `at`
 #     coordinates, before the element binder
 #   • declared metadata, not a runtime value — the binder names a loop lane
@@ -32,9 +32,9 @@ locale = "en"
 # See also: apud, itera, ex, filum, thread
 # =============================================================================
 
-# Single-source `at [i] thread f` over a list
+# Single-source `at [i] thread lane` over a list
 #
-# for from t at [i] thread f let cell { <body> }
+# for from t at [i] thread lane let cell { <body> }
 #
 # GRAMMAR:
 #   iteraStmt :← 'for' 'from' expr ('at' '[' ident (',' ident)* ']')?
@@ -48,7 +48,7 @@ main {
     let tensor<f32, [3]> xs ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
     mut tensor<f32, [3]> output ← tensor<f32, [3]> {}
 
-    for from xs at [i] thread f let v {
+    for from xs at [i] thread lane let v {
         output[i] ← v
     }
 
