@@ -940,22 +940,26 @@ pub(crate) fn check_target_refusals(
     }
 }
 
-/// Verify library declarations/bindings for a target, accepting a root or manifest path.
-/// Prints declaration/binding counts on success; reports diagnostics and exits on failure. This
-/// delegates contract verification, not execution of library implementations.
-fn cmd_verify_library(args: crate::cli::VerifyLibraryArgs) {
-    let root = if args
-        .input
-        .file_name()
-        .is_some_and(|name| name == "faber.toml")
-    {
-        args.input.parent().map_or_else(
+/// Resolve a `verify-library` CLI input (directory or `faber.toml` path) to an absolute root.
+/// Absolutizing before stripping `faber.toml` keeps `.` and `./faber.toml` from normalizing to an
+/// empty package-discovery input.
+fn resolve_verify_library_root(input: &std::path::Path) -> std::path::PathBuf {
+    let input = package::absolutize_path(input);
+    if input.file_name().is_some_and(|name| name == "faber.toml") {
+        input.parent().map_or_else(
             || std::path::PathBuf::from("."),
             std::path::Path::to_path_buf,
         )
     } else {
-        args.input
-    };
+        input
+    }
+}
+
+/// Verify library declarations/bindings for a target, accepting a root or manifest path.
+/// Prints declaration/binding counts on success; reports diagnostics and exits on failure. This
+/// delegates contract verification, not execution of library implementations.
+fn cmd_verify_library(args: crate::cli::VerifyLibraryArgs) {
+    let root = resolve_verify_library_root(&args.input);
     match package::verify_library_bindings(&root, &args.target) {
         Ok(report) => {
             println!(

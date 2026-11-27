@@ -73,3 +73,4 @@ mod target_matrix_table_test;
 mod tensor_lift_jit_test;
 #[cfg(feature = "interpreter")]
 mod trap_text_parity_test;
+mod verify_library_cli_test;

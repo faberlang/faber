@@ -350,9 +350,11 @@ fn collect_binding_contracts(
     provider: &str,
     package_root: &Path,
 ) -> Result<(AnalyzedProgram, Vec<BindingContract>), Vec<Diagnostic>> {
+    // Absolutize before package discovery so a relative `.` never collapses to an empty path key.
+    let package_root = super::absolutize_path(package_root);
     let package = radix::program::analyze::analyze_package(
         &super::product_locale_base().with_bodyless_functions(),
-        package_root,
+        &package_root,
         &faber_analysis_seams(),
     )?;
     let mut declarations = Vec::new();
