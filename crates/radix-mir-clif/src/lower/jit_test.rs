@@ -1290,6 +1290,171 @@ fn wide_product_routes_by_its_dynamic_carrier() {
     assert_eq!(WIDE_MUL_CALLS.load(Ordering::SeqCst), 1);
 }
 
+/// Run `(a + b) + c` through an entry calling a three-parameter callee and return the
+/// entry's result cell. The first sum takes two `i64` locals, so both operands carry the
+/// sign-extension proof; the second adds a wide temp to a local, which keeps both guard
+/// edges. No runtime wide helper serves an add, so the cell is the only observable.
+fn run_wide_sum_image(a: i64, b: i64, c: i64) -> [i64; 2] {
+    let types = TypeTable::new();
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(id)),
+            value: MirValue {
+                id: MirValueId(id),
+                kind: MirValueKind::Binary { op, lhs, rhs },
+                ty: integer,
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    let callee = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![
+            owned_param(0, integer),
+            owned_param(1, integer),
+            owned_param(2, integer),
+        ],
+        locals: vec![
+            integer_local(0, integer),
+            integer_local(1, integer),
+            integer_local(2, integer),
+        ],
+        temps: (0..2)
+            .map(|id| MirTemp {
+                id: MirTempId(id),
+                ty: integer,
+                span: Span::default(),
+            })
+            .collect(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                binary(
+                    0,
+                    MirBinOp::Add,
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ),
+                binary(
+                    1,
+                    MirBinOp::Add,
+                    MirOperand::Temp(MirTempId(0)),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: integer,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: integer,
+            span: Span::default(),
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![
+                        MirOperand::Constant(MirConstant::Int(a)),
+                        MirOperand::Constant(MirConstant::Int(b)),
+                        MirOperand::Constant(MirConstant::Int(c)),
+                    ],
+                },
+                span: Span::default(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: integer,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![entry, callee],
+    };
+    unsafe extern "C" fn boundary(_arena: *const std::ffi::c_void) {}
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            probe_tokens as *const u8,
+        ),
+        (crate::abi::CALL_ENTER.name, boundary as *const u8),
+        (crate::abi::CALL_LEAVE.name, boundary as *const u8),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+    ];
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &symbols)
+        .expect("a wide sum entry crosses the erased host ABI");
+    let mut probe = EmptyEntryProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: the token callback uses the hidden arena only as this live probe, and `cell` has
+    // room for the two words the shim stores.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    cell
+}
+
+/// A sum of two `i64` locals keeps its exact result on the inline `i128` carrier with the
+/// lower-edge guard only: values on both edges of the `i64` range (including sums that sit
+/// one below `i64::MAX` and one above `i64::MIN`) return the same bits as before, and the
+/// unproven second add (a wide temp plus a local) keeps its full two-edge guard.
+#[test]
+fn wide_sum_of_proven_i64_operands_keeps_exact_results_on_both_edges() {
+    let cell = run_wide_sum_image(2, 3, 4);
+    assert_eq!(cell, [crate::abi::TAG_INT, 9]);
+    let cell = run_wide_sum_image(0 - 2, 0 - 3, 0 - 4);
+    assert_eq!(cell, [crate::abi::TAG_INT, 0 - 9]);
+    // One under the upper `i64` edge: the proven-narrow sum reaches `i64::MAX` without a
+    // false upper-edge trap, and the unproven add of zero keeps the value whole.
+    let cell = run_wide_sum_image(i64::MAX - 1, 1, 0);
+    assert_eq!(cell, [crate::abi::TAG_INT, i64::MAX]);
+    // One above the lower `i64` edge: the proven-narrow sum reaches `i64::MIN + 1`.
+    let cell = run_wide_sum_image(i64::MIN, 1, 0);
+    assert_eq!(cell, [crate::abi::TAG_INT, i64::MIN + 1]);
+    // Opposite extremes cancel through both routes: `i64::MAX + i64::MIN` is `-1`.
+    let cell = run_wide_sum_image(i64::MAX, i64::MIN, 5);
+    assert_eq!(cell, [crate::abi::TAG_INT, 4]);
+}
+
 /// A tensor-valued MIR unary (the generated backward companion's gelu) crosses to the
 /// elementwise tensor bridge instead of declining as a scalar-only operation.
 #[test]

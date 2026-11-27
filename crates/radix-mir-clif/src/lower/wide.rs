@@ -968,6 +968,17 @@ impl FunctionLower<'_, '_> {
         self.trap_if(outside, trap_text::NUMERUS_OVERFLOW)
     }
 
+    /// Emit only the lower exact-range check, for a result whose operands prove the upper edge
+    /// unreachable: the sum or difference of two sign-extended `i64`s stays at or below
+    /// `EXACT_MAX`, so only leaving the interval from below can trap.
+    ///
+    /// Out-of-range execution and failure reporting follow [`Self::range_guard`].
+    fn range_guard_below(&mut self, value: Value) -> Lowered<()> {
+        let low = self.wide_const(EXACT_MIN);
+        let below = self.builder.ins().icmp(IntCC::SignedLessThan, value, low);
+        self.trap_if(below, trap_text::NUMERUS_OVERFLOW)
+    }
+
     /// Preserve an `I64` integer or emit checked narrowing from `I128` to `I64`.
     ///
     /// The caller supplies a function-local integer in one of those carriers. A known unsigned
@@ -1099,6 +1110,20 @@ impl FunctionLower<'_, '_> {
         // widens it tells whether both operands are mathematically `i64`s.
         let both_narrow = self.narrow.contains(&a) && self.narrow.contains(&b);
         let result = match op {
+            // PERF: two sign-extended `i64`s cannot reach past the exact interval's
+            // upper edge — `i64::MAX + i64::MAX` is `EXACT_MAX - 1` and a difference
+            // tops out at `EXACT_MAX` itself — so the proven-narrow add and
+            // subtract guard only the lower edge; any other operand pair keeps
+            // both edges.
+            MirBinOp::Add | MirBinOp::Sub if both_narrow => {
+                let computed = if op == MirBinOp::Add {
+                    self.builder.ins().iadd(a, b)
+                } else {
+                    self.builder.ins().isub(a, b)
+                };
+                self.range_guard_below(computed)?;
+                return Ok(computed);
+            }
             MirBinOp::Add => self.builder.ins().iadd(a, b),
             MirBinOp::Sub => self.builder.ins().isub(a, b),
             // Two `i64` operands cannot overflow the `i128` product; the
