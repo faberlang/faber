@@ -139,6 +139,8 @@ pub(super) struct ModuleFacts {
     /// Enum field types (commune fields plus every variant's), keyed by the
     /// enum's definition.
     pub enum_fields: FxHashMap<DefId, Vec<TypeId>>,
+    /// Top-level `const` definitions in this module.
+    pub module_consts: FxHashSet<DefId>,
 }
 
 /// Borrowed state from one typechecked module; handles and symbols must match these arenas.
@@ -553,6 +555,9 @@ pub(super) fn collect_facts(hir: &HirModule, interner: &Interner) -> ModuleFacts
                     .map(|field| field.ty)
                     .collect();
                 facts.enum_fields.insert(item.def_id, fields);
+            }
+            HirItemKind::Constant(konst) if konst.statica.is_some() => {
+                facts.module_consts.insert(item.def_id);
             }
             _ => {}
         }

@@ -12,11 +12,12 @@ use cranelift_codegen::ir::{
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::JITModule;
-use cranelift_module::{Linkage, Module};
-use radix_kir::ir::{Block as KirBlock, Expr, Place, Stmt, VarId};
+use cranelift_module::{DataDescription, Linkage, Module};
+use radix_kir::ir::{Block as KirBlock, Constant, Expr, Place, Stmt, StorePolicy, VarId};
 use radix_kir::param::Param;
 use radix_kir::printer::kernel_stages_only;
 use radix_kir::printer::{Binding, BindingSource, PrintError, PrintedStage};
+use radix_kir::semantics::{self, Number};
 use radix_kir::types::{ElemType, ScalarType, Type, VectorWidth};
 use radix_kir::{Program, Size, Stage};
 use std::collections::{BTreeMap, HashMap};
@@ -410,6 +411,39 @@ impl<'a, 'm> Lane<'a, 'm> {
             let byte_size = u32::try_from(len * u64::from(cell.size()))
                 // target: Cranelift private arrays are sized by a 32-bit byte count
                 .map_err(|_| impossible("a private array larger than 2^32 bytes"))?;
+            let count = self
+                .b
+                .ins()
+                .iconst(types::I64, i64::try_from(len).unwrap_or(i64::MAX));
+            if let Some(values) = &array.init {
+                let mut bytes = encode_const_array(values, &cell)?;
+                if bytes.is_empty() {
+                    bytes.push(0);
+                }
+                let data_id = self
+                    .module
+                    .declare_anonymous_data(false, false)
+                    .map_err(|err| internal(format!("declare constant private array: {err}")))?;
+                let mut description = DataDescription::new();
+                description.define(bytes.into_boxed_slice());
+                description.set_align(u64::from(cell.size().min(16).max(1)));
+                self.module
+                    .define_data(data_id, &description)
+                    .map_err(|err| internal(format!("define constant private array: {err}")))?;
+                let gv = self.module.declare_data_in_func(data_id, self.b.func);
+                let base = self.b.ins().symbol_value(self.pointer, gv);
+                let zero = self.b.ins().iconst(self.pointer, 0);
+                self.private.insert(
+                    array.name.clone(),
+                    Row {
+                        cell,
+                        read: base,
+                        scratch: zero,
+                        count,
+                    },
+                );
+                continue;
+            }
             let align_shift = u8::try_from(cell.size().min(16).trailing_zeros()).unwrap_or(0);
             let slot = self.b.create_sized_stack_slot(StackSlotData::new(
                 StackSlotKind::ExplicitSlot,
@@ -437,10 +471,6 @@ impl<'a, 'm> Lane<'a, 'm> {
                 self.b.ins().jump(zero_head, &[BlockArg::Value(next)]);
                 self.b.switch_to_block(zero_done);
             }
-            let count = self
-                .b
-                .ins()
-                .iconst(types::I64, i64::try_from(len).unwrap_or(i64::MAX));
             self.private.insert(
                 array.name.clone(),
                 Row {
@@ -814,6 +844,52 @@ impl<'a, 'm> Lane<'a, 'm> {
 fn row_offset(slot: usize, field: usize) -> i32 {
     i32::try_from(slot * size_of::<PackedArgRepr>() + field)
         .expect("argument row offsets fit 31 bits")
+}
+
+/// Pack constant private-array initializers into little-endian cell bytes.
+fn encode_const_array(values: &[Constant], cell: &Cell) -> Result<Vec<u8>, PrintError> {
+    let Cell::Scalar(scalar) = *cell else {
+        return Err(not_yet("constant private arrays of aggregate elements"));
+    };
+    let elem_size = scalar.size_bytes() as usize;
+    let mut bytes = Vec::with_capacity(values.len().saturating_mul(elem_size));
+    for constant in values {
+        if scalar == ScalarType::Bool {
+            let Constant::Bool(flag) = constant else {
+                return Err(internal("constant private array bool element mismatch"));
+            };
+            bytes.push(u8::from(*flag));
+            continue;
+        }
+        let number = match constant {
+            Constant::Int { ty, value } => match semantics::bits_width(*ty) {
+                Some(width) => {
+                    let mask = i128::from(semantics::bits_mask(width));
+                    let bits = u64::try_from(*value & mask).map_err(|_| {
+                        internal("constant private array bits element out of range")
+                    })?;
+                    Number::Bits { width, value: bits }
+                }
+                None => Number::Int(*value),
+            },
+            Constant::Float { value, .. } => Number::F64(*value),
+            Constant::Bool(_) => {
+                return Err(internal("constant private array unexpected bool element"));
+            }
+        };
+        let stored = semantics::store(number, scalar, StorePolicy::Plain)
+            .map_err(|err| internal(format!("constant private array element fit: {err:?}")))?;
+        match stored {
+            Number::F32(x) => bytes.extend_from_slice(&x.to_le_bytes()),
+            Number::F64(x) => bytes.extend_from_slice(&x.to_le_bytes()),
+            Number::F16(bits) | Number::Bf16(bits) => bytes.extend_from_slice(&bits.to_le_bytes()),
+            Number::Bits { value, .. } => {
+                bytes.extend_from_slice(&value.to_le_bytes()[..elem_size])
+            }
+            Number::Int(x) => bytes.extend_from_slice(&x.to_le_bytes()[..elem_size]),
+        }
+    }
+    Ok(bytes)
 }
 
 /// An argument row as loaded, before it is typed.

@@ -176,6 +176,8 @@ struct Aliases {
     numeric_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// Whole-body loss of trust: opaque effects or failure to settle the bounded equations.
     uncertain: bool,
+    /// Module-level `const` definitions (immutable read-only storage).
+    constants: FxHashSet<DefId>,
 }
 
 impl Aliases {
@@ -198,6 +200,7 @@ impl Aliases {
         scan: Option<&Module<'_>>,
         receiver: Option<&Receiver>,
         numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+        constants: &FxHashSet<DefId>,
     ) -> Self {
         let mut result = Self::build_aliases(
             params,
@@ -208,6 +211,7 @@ impl Aliases {
             scan,
             receiver,
             numeric_params,
+            constants,
         );
         result.init_coords =
             InitCoords::resolve(&result.inits, &result.bindings, &result.poisoned_vars);
@@ -230,6 +234,7 @@ impl Aliases {
         scan: Option<&Module<'_>>,
         receiver: Option<&Receiver>,
         numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+        constants: &FxHashSet<DefId>,
     ) -> Self {
         let mut declarations = Declarations::default();
         declarations.visit_block(body);
@@ -264,6 +269,7 @@ impl Aliases {
             root_types,
             inits,
             numeric_params: numeric_params.clone(),
+            constants: constants.clone(),
             ..Self::default()
         };
         if let Some(receiver) = receiver {
@@ -495,6 +501,7 @@ impl Aliases {
             return Facts::unknown();
         }
         match &expr.kind {
+            HirExpressionKind::Path(def) if self.constants.contains(def) => Facts::fresh(*def),
             HirExpressionKind::Path(def) if self.poisoned_vars.contains(def) => Facts::unknown(),
             HirExpressionKind::Path(def) => self.values.get(def).cloned().unwrap_or_default(),
             HirExpressionKind::Field(object, field) => {
@@ -2653,6 +2660,7 @@ impl Scopes<'_> {
             Some(self.module),
             None,
             numeric_params,
+            &self.module.constants,
         );
         let mut loops = Loops {
             aliases: &aliases,

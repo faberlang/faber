@@ -788,3 +788,33 @@ functio witness_lane<magnitudo A>(exactus<i32, 0‥A> row) → exactus<i32, 0‥
 ",
     );
 }
+
+#[test]
+fn module_const_bounded_list_and_tensor_admitted_and_unbounded_list_refused() {
+    assert_accepts_la(
+        r"
+fixum lista<f32, magnitudo 4> LUT = [0.0, 0.5, 1.0, 1.5]
+fixum tensor<f32, [4]> TLUT = [0.0, 0.5, 1.0, 1.5] ↦ tensor<f32, [4]>
+
+@ nucleum
+@ publica
+functio lookup(u32 idx) → f32 {
+    redde LUT[idx] + TLUT[idx]
+}
+",
+    );
+
+    expect_kernel_error(
+        r"
+fixum lista<f32> UNBOUNDED = [0.0, 1.0]
+
+@ nucleum
+@ publica
+functio bad(u32 idx) → f32 {
+    redde UNBOUNDED[idx]
+}
+",
+        HOST_TYPE,
+        &[("family", "lista")],
+    );
+}

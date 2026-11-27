@@ -92,6 +92,8 @@ pub(super) struct Module<'a> {
     /// Instance methods by (class, name): the static resolution of a method
     /// call, whether or not the method is a kernel.
     methods: FxHashMap<(DefId, Symbol), DefId>,
+    /// Module-level `const` definitions (immutable read-only storage).
+    pub(super) constants: FxHashSet<DefId>,
 }
 
 impl<'a> Module<'a> {
@@ -109,6 +111,14 @@ impl<'a> Module<'a> {
     pub(super) fn build(hir: &'a HirModule, types: &TypeTable, interner: &Interner) -> Self {
         let mut helpers = FxHashMap::default();
         let mut methods = FxHashMap::default();
+        let constants: FxHashSet<DefId> = hir
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                HirItemKind::Constant(konst) if konst.statica.is_some() => Some(item.def_id),
+                _ => None,
+            })
+            .collect();
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Function(function) => {
@@ -120,6 +130,7 @@ impl<'a> Module<'a> {
                         true,
                         types,
                         interner,
+                        &constants,
                     );
                 }
                 HirItemKind::Struct(strukt) => {
@@ -147,6 +158,7 @@ impl<'a> Module<'a> {
                             false,
                             types,
                             interner,
+                            &constants,
                         );
                     }
                 }
@@ -157,7 +169,11 @@ impl<'a> Module<'a> {
         // Inertness is a whole-graph property: a helper that calls a
         // non-inert helper must itself become non-inert, transitively.
         settle_inert(&mut helpers, &calls);
-        Self { helpers, methods }
+        Self {
+            helpers,
+            methods,
+            constants,
+        }
     }
 
     /// The method a call `receiver.name(..)` is statically bound to, or why
@@ -209,6 +225,7 @@ enum Resolved<'m, 'a> {
 /// parameters join the owned-def set (a call owns them for the loop it runs in), and its alias
 /// equations are built in per-parameter root mode so a call site can map each parameter root to
 /// an argument's storage.
+#[allow(clippy::too_many_arguments)]
 fn add_helper<'a>(
     helpers: &mut FxHashMap<DefId, Helper<'a>>,
     def: DefId,
@@ -217,6 +234,7 @@ fn add_helper<'a>(
     allow_ordinary: bool,
     types: &TypeTable,
     interner: &Interner,
+    constants: &FxHashSet<DefId>,
 ) {
     let Some(body) = &function.body else {
         // A declaration without a body (an extern, an imported shape) has
@@ -248,6 +266,7 @@ fn add_helper<'a>(
         None,
         receiver.as_ref(),
         &numeric_params,
+        constants,
     );
     helpers.insert(
         def,

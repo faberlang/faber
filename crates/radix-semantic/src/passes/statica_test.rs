@@ -425,3 +425,11 @@ fn export_value_reads_folded_literals_by_declared_type() {
         Some(InterfaceConstValue::Int(4096))
     );
 }
+
+#[test]
+fn const_tensor_conversion_from_constant_list_is_admitted() {
+    let fixture = analyze_source_la(
+        "fixum tensor<f32, [4]> E2M1 = [0.0, 0.5, 1.0, 1.5] ↦ tensor<f32, [4]>\n",
+    );
+    assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
+}

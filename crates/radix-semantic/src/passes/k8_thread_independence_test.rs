@@ -673,3 +673,17 @@ fn failable_get_with_default_keeps_neighbor_rule() {
         "written_storage_neighbor_read",
     );
 }
+
+#[test]
+fn module_const_lut_indexed_in_thread_lane_accepted() {
+    accepted(
+        r"fixum lista<f32, magnitudo 4> LUT = [0.0, 0.5, 1.0, 1.5]
+incipit {
+    varia tensor<u32, [4]> codes ← vacua
+    varia tensor<f32, [4]> out ← vacua
+    itera ex codes apud [i] filum lane sit code {
+        out[i] ← LUT[code]
+    }
+}",
+    );
+}

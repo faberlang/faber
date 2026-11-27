@@ -631,13 +631,17 @@ impl HirVisitor for KernelWalk<'_, '_> {
                 self.walk_args(args);
             }
             // This branch explicitly checks array value types, including inferred unbounded
-            // arrays. Other expression kinds are not given a blanket `check_value` call here;
+            // arrays, and module-level const references (whose declarations sit outside the body).
+            // Other expression kinds are not given a blanket `check_value` call here;
             // parameter, return, and local types are checked at their own sites.
             HirExpressionKind::Array(_)
             | HirExpressionKind::Verte { .. }
             | HirExpressionKind::Conversio { .. } => {
                 self.check_value(expr);
                 walk_expr(self, expr);
+            }
+            HirExpressionKind::Path(def_id) if self.env.facts.module_consts.contains(def_id) => {
+                self.check_value(expr);
             }
             HirExpressionKind::Assign(target, _)
             | HirExpressionKind::ConversioAssign { target, .. } => {

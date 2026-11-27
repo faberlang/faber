@@ -461,6 +461,49 @@ impl Evaluator<'_> {
         }
     }
 
+    /// Whether `ty` (peeling aliases) is a literal-shaped tensor whose scalar
+    /// element type is supported by `Evaluator::class`.
+    fn is_static_tensor_target(&self, mut ty: TypeId) -> bool {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Tensor(elem, shape) => {
+                    if self.class(Some(*elem)).is_none() {
+                        return false;
+                    }
+                    return match self.types.get_index(*shape) {
+                        radix_types::IndexExpr::Literal(_) => true,
+                        radix_types::IndexExpr::Tuple(dims) => dims.iter().all(|dim| {
+                            matches!(
+                                self.types.get_index(*dim),
+                                radix_types::IndexExpr::Literal(_)
+                            )
+                        }),
+                        _ => false,
+                    };
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether `ty` (peeling aliases) is a list type (`Array`, `BoundedArray`,
+    /// or `RangedArray`).
+    fn is_list_type(&self, ty: Option<TypeId>) -> bool {
+        let Some(mut ty) = ty else {
+            return false;
+        };
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } => {
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+
     /// Evaluate only admitted forms, then fit ordinary results to their type.
     /// Collection children must be evaluable even though their parent is opaque;
     /// both binary operands are evaluated, including for boolean operators.
@@ -495,14 +538,19 @@ impl Evaluator<'_> {
                 .imported_value(object, *member)
                 .ok_or(Fault::at(ISSUE_NOT_CONSTANT, expr.span))?,
             HirExpressionKind::Praefixum(_) => return Err(Fault::at(ISSUE_DEFERRED, expr.span)),
-            // An implicit store node (a narrowing into the static's slot):
-            // the exact source value must fit the slot's type.
+            // An implicit store node (a narrowing into the static's slot), or
+            // an explicit list-to-static-tensor conversion (`[...] ↦ tensor<T, [N]>`):
+            // the exact source value must evaluate as a constant and fit the target slot.
             HirExpressionKind::Conversio {
                 source,
                 target: radix_hir::HirConversioTarget::Type(target),
-                implicit: Some(_),
+                route: None,
+                recovery: None,
+                implicit,
                 ..
-            } => {
+            } if implicit.is_some()
+                || (self.is_static_tensor_target(*target) && self.is_list_type(source.ty)) =>
+            {
                 let value = self.eval(source, interner)?;
                 self.fit_slot(value, Some(*target), expr.span)?
             }
@@ -822,6 +870,9 @@ impl Rewriter<'_> {
                 for inner in elements {
                     changed |= self.rewrite(inner, interner);
                 }
+            }
+            HirExpressionKind::Conversio { source, .. } => {
+                changed |= self.rewrite(source, interner);
             }
             HirExpressionKind::Verte {
                 source, entries, ..
