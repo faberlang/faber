@@ -432,6 +432,19 @@ pub(super) fn cell_float(
         return Err(internal("a wrapping store into a float cell"));
     }
     let x = value.one();
+    if cell == ScalarType::F16 {
+        if source != ScalarType::F32 {
+            return Err(not_yet(
+                "a store of f64 into an f16 cell (convert to f32 first)",
+            ));
+        }
+        let bits = lane.call_f32_to_half(x);
+        if policy.kind() == StorePolicyKind::Trapping {
+            let widened = lane.call_half_to_f32(bits);
+            lane.require_finite(widened, ScalarType::F32);
+        }
+        return Ok(lane.b.ins().ireduce(types::I16, bits));
+    }
     if cell == ScalarType::Bf16 {
         if source != ScalarType::F32 {
             return Err(not_yet(

@@ -43,6 +43,8 @@ pub(crate) use lower::{define_error, descriptor_flags, host_isa, libm_symbols};
 pub enum CellCodec {
     /// Boolean cell: one 0/1 byte at the start of a four-byte cell.
     Bool,
+    /// Binary16 (`f16`) cell, widened exactly on load.
+    F16,
     /// Bfloat16 cell, widened exactly on load.
     Bf16,
     /// Binary32 cell.
@@ -70,7 +72,7 @@ impl CellCodec {
         match self {
             Self::Bool | Self::F32 | Self::I32 | Self::U32 => 4,
             Self::F64 | Self::I64 | Self::U64 => 8,
-            Self::Bf16 => 2,
+            Self::F16 | Self::Bf16 => 2,
             Self::I8 | Self::U8 => 1,
         }
     }

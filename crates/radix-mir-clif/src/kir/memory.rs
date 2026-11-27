@@ -154,13 +154,18 @@ impl Lane<'_, '_> {
         }
     }
 
-    /// One cell of type `scalar` at `address`, in its carrier. `bf16` widens
-    /// to `f32` exactly.
+    /// One cell of type `scalar` at `address`, in its carrier. `f16` and `bf16`
+    /// widen to `f32` exactly.
     pub fn load_scalar(&mut self, scalar: ScalarType, address: Value) -> Val {
         let flags = MemFlagsData::new();
         let value = match scalar {
             ScalarType::F32 => self.b.ins().load(types::F32, flags, address, 0),
             ScalarType::F64 => self.b.ins().load(types::F64, flags, address, 0),
+            ScalarType::F16 => {
+                let cell = self.b.ins().load(types::I16, flags, address, 0);
+                let bits = self.b.ins().uextend(types::I32, cell);
+                self.call_half_to_f32(bits)
+            }
             ScalarType::Bf16 => {
                 let cell = self.b.ins().load(types::I16, flags, address, 0);
                 let bits = self.b.ins().uextend(types::I32, cell);
@@ -354,9 +359,9 @@ fn narrow(lane: &mut Lane<'_, '_>, value: Value, cell: ScalarType) -> Value {
     }
 }
 
-/// The value type a cell loads as: `bf16` widens to `f32`.
+/// The value type a cell loads as: `f16` and `bf16` widen to `f32`.
 fn widened_load_type(scalar: ScalarType) -> ScalarType {
-    if scalar == ScalarType::Bf16 {
+    if matches!(scalar, ScalarType::F16 | ScalarType::Bf16) {
         ScalarType::F32
     } else {
         scalar

@@ -177,6 +177,8 @@ struct LibmRefs {
     hypot: cranelift_codegen::ir::FuncRef,
     fmod: cranelift_codegen::ir::FuncRef,
     atan2: cranelift_codegen::ir::FuncRef,
+    half_to_f32: cranelift_codegen::ir::FuncRef,
+    f32_to_half: cranelift_codegen::ir::FuncRef,
 }
 
 /// The grouped-reduction bucket helpers (`grouped.rs`) as imported into a chunk function.
@@ -221,6 +223,17 @@ fn declare_grouped(
         result_f64: import("faber_grouped_result_f64", &result)?,
         result_i64: import("faber_grouped_result_i64", &result)?,
     })
+}
+
+extern "C" fn faber_kernel_half_to_f32(word: u32) -> f32 {
+    radix_kir::semantics::half_to_f32(u16::try_from(word & 0xffff).unwrap_or(0))
+}
+
+extern "C" fn faber_kernel_f32_to_half(value: f32) -> u32 {
+    u32::from(radix_kir::semantics::f32_to_f16(
+        value,
+        radix_kir::ir::Rounding::NearestEven,
+    ))
 }
 
 /// Addresses of the libm functions a kernel body imports.
@@ -274,6 +287,14 @@ pub(crate) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         ("hypot", hypot as *const u8),
         ("fmod", fmod as *const u8),
         ("atan2", atan2 as *const u8),
+        (
+            "faber_kernel_half_to_f32",
+            faber_kernel_half_to_f32 as *const u8,
+        ),
+        (
+            "faber_kernel_f32_to_half",
+            faber_kernel_f32_to_half as *const u8,
+        ),
     ]
 }
 
@@ -289,6 +310,12 @@ fn declare_libm(
     binary.params.push(AbiParam::new(types::F64));
     binary.params.push(AbiParam::new(types::F64));
     binary.returns.push(AbiParam::new(types::F64));
+    let mut half_to_f32 = module.make_signature();
+    half_to_f32.params.push(AbiParam::new(types::I32));
+    half_to_f32.returns.push(AbiParam::new(types::F32));
+    let mut f32_to_half = module.make_signature();
+    f32_to_half.params.push(AbiParam::new(types::F32));
+    f32_to_half.returns.push(AbiParam::new(types::I32));
     let mut import = |name: &str, signature: &cranelift_codegen::ir::Signature| {
         let id = module
             .declare_function(name, Linkage::Import, signature)
@@ -319,6 +346,8 @@ fn declare_libm(
         hypot: import("hypot", &binary)?,
         fmod: import("fmod", &binary)?,
         atan2: import("atan2", &binary)?,
+        half_to_f32: import("faber_kernel_half_to_f32", &half_to_f32)?,
+        f32_to_half: import("faber_kernel_f32_to_half", &f32_to_half)?,
     })
 }
 
@@ -4296,19 +4325,23 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let value = self.coerce(value, carrier, slot_carrier)?;
         let ty = self.place_type(place)?;
         let value = self.reduce_wrapping_store(value, ty);
-        let value = if matches!(
-            self.types.get(ty.semantic_id()),
-            SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
-        ) {
-            let bits = self.bf16_bits(value);
-            let bits = self.builder.ins().ishl_imm_u(bits, 16);
-            let narrow = self
-                .builder
-                .ins()
-                .bitcast(types::F32, MemFlagsData::new(), bits);
-            self.builder.ins().fpromote(types::F64, narrow)
-        } else {
-            value
+        let value = match self.types.get(ty.semantic_id()) {
+            SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => {
+                let bits = self.bf16_bits(value);
+                let bits = self.builder.ins().ishl_imm_u(bits, 16);
+                let narrow = self
+                    .builder
+                    .ins()
+                    .bitcast(types::F32, MemFlagsData::new(), bits);
+                self.builder.ins().fpromote(types::F64, narrow)
+            }
+            SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F16) => {
+                let bits = self.f16_bits(value);
+                let call = self.builder.ins().call(self.libm.half_to_f32, &[bits]);
+                let narrow = self.builder.inst_results(call)[0];
+                self.builder.ins().fpromote(types::F64, narrow)
+            }
+            _ => value,
         };
         self.builder.def_var(variable, value);
         Ok(())
@@ -4390,6 +4423,16 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// Load a typed cell from `address`, widening into the carrier.
     fn load_cell(&mut self, codec: CellCodec, address: Value) -> Value {
         match codec {
+            CellCodec::F16 => {
+                let cell = self
+                    .builder
+                    .ins()
+                    .load(types::I16, MemFlagsData::new(), address, 0);
+                let bits = self.builder.ins().uextend(types::I32, cell);
+                let call = self.builder.ins().call(self.libm.half_to_f32, &[bits]);
+                let narrow = self.builder.inst_results(call)[0];
+                self.builder.ins().fpromote(types::F64, narrow)
+            }
             CellCodec::Bf16 => {
                 let cell = self
                     .builder
@@ -4533,6 +4576,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.bounds_guard(index, total);
         let address = self.cell_address_scratch(binding, index);
         match binding.codec {
+            CellCodec::F16 => {
+                let bits = self.f16_bits(value);
+                let cell = self.builder.ins().ireduce(types::I16, bits);
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::new(), cell, address, 0);
+            }
             CellCodec::Bf16 => {
                 let high = self.bf16_bits(value);
                 let cell = self.builder.ins().ireduce(types::I16, high);
@@ -4635,6 +4685,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .ins()
             .icmp(IntCC::UnsignedGreaterThanOrEqual, index, total);
         self.branch_if(out_of_range, self.fatal_bounds);
+    }
+
+    /// IEEE binary16 (`f16`) slot rounding, matching the CPU runner's f32
+    /// intermediate and nearest-even rounding.
+    fn f16_bits(&mut self, value: Value) -> Value {
+        let narrow = self.builder.ins().fdemote(types::F32, value);
+        let call = self.builder.ins().call(self.libm.f32_to_half, &[narrow]);
+        self.builder.inst_results(call)[0]
     }
 
     /// BF16 slot rounding, matching the CPU runner's f32 intermediate and
@@ -5053,7 +5111,10 @@ fn is_d64(table: &TypeTable, ty: MirType) -> bool {
 fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         table.get(ty.semantic_id()),
-        SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::BF16)
+        SemanticType::SizedNumeric(
+            Primitive::Fractus,
+            NumericWidth::F32 | NumericWidth::F16 | NumericWidth::BF16
+        )
     )
 }
 
@@ -5061,7 +5122,7 @@ fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
 fn cell_carrier(codec: CellCodec) -> Carrier {
     match codec {
         CellCodec::F32 => Carrier::F32,
-        CellCodec::Bf16 | CellCodec::F64 => Carrier::Float,
+        CellCodec::F16 | CellCodec::Bf16 | CellCodec::F64 => Carrier::Float,
         CellCodec::Bool => Carrier::Bool,
         _ => Carrier::Int,
     }

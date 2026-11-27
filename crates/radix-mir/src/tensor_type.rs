@@ -170,6 +170,7 @@ pub(crate) fn is_kernel_element_layout(layout: MirScalarLayout) -> bool {
     matches!(
         layout,
         MirScalarLayout::Bool
+            | MirScalarLayout::F16
             | MirScalarLayout::Bf16
             | MirScalarLayout::F32
             | MirScalarLayout::F64

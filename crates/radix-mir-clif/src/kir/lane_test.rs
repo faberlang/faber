@@ -612,6 +612,28 @@ fn bf16_cells_widen_on_load_and_round_to_nearest_even_on_store() {
     assert_matches_oracle(&program, &memory, &whole(&program));
 }
 
+#[test]
+fn f16_cells_widen_on_load_and_round_to_nearest_even_on_store() {
+    let mut k = KernelBuilder::new("f16");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F16, Access::Read);
+    let wide = k.buffer("wide", ScalarType::F32, Access::Write);
+    let back = k.buffer("back", ScalarType::F16, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let v = k.bind(mul(x.load(i.clone()), lit_f32(1.1)));
+    k.store(wide.at(i.clone()), v.clone());
+    k.store(back.at(i), v);
+    let program = one_stage(k.finish(), grid(8));
+    let values: Vec<u8> = (0..8u16)
+        .flat_map(|i| (0x3c00 + i * 0x111).to_le_bytes())
+        .collect();
+    let memory = Memory::new()
+        .with_buffer("x", Buffer::from_bytes(ScalarType::F16, values))
+        .with_buffer("wide", Buffer::zeroed(ScalarType::F32, 8))
+        .with_buffer("back", Buffer::zeroed(ScalarType::F16, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
 // ---- integers and store policies ----------------------------------------------
 
 #[test]

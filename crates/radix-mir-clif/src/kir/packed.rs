@@ -18,14 +18,25 @@ use radix_kir::printer::PrintError;
 use radix_kir::types::{AccessWidth, ScalarType};
 
 const HALF_TO_F32: &str = "faber_kir_half_to_f32";
+const F32_TO_HALF: &str = "faber_kir_f32_to_half";
 
 extern "C" fn faber_kir_half_to_f32(word: u32) -> f32 {
     radix_kir::semantics::half_to_f32(u16::try_from(word & 0xffff).unwrap_or(0))
 }
 
+extern "C" fn faber_kir_f32_to_half(x: f32) -> u32 {
+    u32::from(radix_kir::semantics::f32_to_f16(
+        x,
+        radix_kir::ir::Rounding::NearestEven,
+    ))
+}
+
 /// Runtime helper symbols for packed / half-float operations.
 pub(super) fn symbols() -> Vec<(&'static str, *const u8)> {
-    vec![(HALF_TO_F32, faber_kir_half_to_f32 as *const u8)]
+    vec![
+        (HALF_TO_F32, faber_kir_half_to_f32 as *const u8),
+        (F32_TO_HALF, faber_kir_f32_to_half as *const u8),
+    ]
 }
 
 impl Lane<'_, '_> {
@@ -125,24 +136,44 @@ impl Lane<'_, '_> {
             }
             FloatBits::Half => {
                 let word = self.b.ins().ireduce(types::I32, raw);
-                let reference = if let Some(reference) = self.libm.get(HALF_TO_F32) {
-                    *reference
-                } else {
-                    let mut signature = self.module.make_signature();
-                    signature.params.push(AbiParam::new(types::I32));
-                    signature.returns.push(AbiParam::new(types::F32));
-                    let id = self
-                        .module
-                        .declare_function(HALF_TO_F32, Linkage::Import, &signature)
-                        .expect("faber_kir_half_to_f32 has one signature");
-                    let reference = self.module.declare_func_in_func(id, self.b.func);
-                    self.libm.insert(HALF_TO_F32.to_owned(), reference);
-                    reference
-                };
-                let call = self.b.ins().call(reference, &[word]);
-                self.b.inst_results(call)[0]
+                self.call_half_to_f32(word)
             }
         };
         Ok(Val::scalar(ScalarType::F32, value))
+    }
+
+    /// Widen an IEEE binary16 bit pattern in the low 16 bits of `word_i32` to `f32`.
+    pub(super) fn call_half_to_f32(&mut self, word_i32: Value) -> Value {
+        self.call_half_helper(HALF_TO_F32, types::I32, types::F32, word_i32)
+    }
+
+    /// Round an `f32` to IEEE binary16 bits in the low 16 bits of an `i32`.
+    pub(super) fn call_f32_to_half(&mut self, x: Value) -> Value {
+        self.call_half_helper(F32_TO_HALF, types::F32, types::I32, x)
+    }
+
+    fn call_half_helper(
+        &mut self,
+        name: &str,
+        param: types::Type,
+        ret: types::Type,
+        arg: Value,
+    ) -> Value {
+        let reference = if let Some(reference) = self.libm.get(name) {
+            *reference
+        } else {
+            let mut signature = self.module.make_signature();
+            signature.params.push(AbiParam::new(param));
+            signature.returns.push(AbiParam::new(ret));
+            let id = self
+                .module
+                .declare_function(name, Linkage::Import, &signature)
+                .expect("half-float helper has one fixed signature");
+            let reference = self.module.declare_func_in_func(id, self.b.func);
+            self.libm.insert(name.to_owned(), reference);
+            reference
+        };
+        let call = self.b.ins().call(reference, &[arg]);
+        self.b.inst_results(call)[0]
     }
 }

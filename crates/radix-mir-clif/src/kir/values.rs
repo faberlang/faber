@@ -91,7 +91,8 @@ pub(super) fn scalar_carrier(ty: ScalarType) -> Result<types::Type, PrintError> 
         ScalarType::F32 => Ok(types::F32),
         ScalarType::F64 => Ok(types::F64),
         ScalarType::Bool => Ok(types::I8),
-        // language: bf16 is storage only
+        // language: f16 and bf16 are storage only
+        ScalarType::F16 => Err(impossible("an f16 value (f16 is storage only)")),
         ScalarType::Bf16 => Err(impossible("a bf16 value (bf16 is storage only)")),
         _ => Ok(types::I64),
     }

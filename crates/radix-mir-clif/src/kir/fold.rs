@@ -236,7 +236,9 @@ impl Lane<'_, '_> {
                     _ => None,
                 }?;
                 match row.cell {
-                    super::lane::Cell::Scalar(ScalarType::Bf16) => Some(ScalarType::F32),
+                    super::lane::Cell::Scalar(ScalarType::F16 | ScalarType::Bf16) => {
+                        Some(ScalarType::F32)
+                    }
                     super::lane::Cell::Scalar(scalar) => Some(scalar),
                     super::lane::Cell::Aggregate(_) => None,
                 }

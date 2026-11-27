@@ -602,9 +602,9 @@ impl<'a> DeviceSafeClassifier<'a> {
     }
 
     /// Check an already admitted semantic type against the carried physical representation.
-    /// `bf16`, `f32`, `f64`, `i32`, `u32`, and `bool` scalars pass without a CFG allowance, as do
-    /// void and never layouts. `i64`, `u64`, and `d64` additionally require a structurizable lane
-    /// or single-lane form. `f16`, `i8`, and `u8` require lane form with at least one resolved
+    /// `f16`, `bf16`, `f32`, `f64`, `i32`, `u32`, and `bool` scalars pass without a CFG allowance,
+    /// as do void and never layouts. `i64`, `u64`, and `d64` additionally require a structurizable
+    /// lane or single-lane form. `i8` and `u8` require lane form with at least one resolved
     /// struct/record-view parameter. Other scalars remain layout gaps. Register vectors, matrices,
     /// and device views have separate bounds; atomic values, aggregates, and opaque layouts remain
     /// explicit gaps. None of these checks asserts native target support.
@@ -612,7 +612,8 @@ impl<'a> DeviceSafeClassifier<'a> {
         match self.layouts.layout_for_type(ty) {
             Ok(layout) => match layout.kind {
                 MirLayoutKind::Scalar(
-                    MirScalarLayout::Bf16
+                    MirScalarLayout::F16
+                    | MirScalarLayout::Bf16
                     | MirScalarLayout::F32
                     | MirScalarLayout::F64
                     | MirScalarLayout::I32
@@ -627,10 +628,10 @@ impl<'a> DeviceSafeClassifier<'a> {
                 // Narrow field loads can be moved and converted, but check_narrow_arithmetic
                 // separately forbids computing at their storage width. Target-native load support
                 // is checked later.
-                MirLayoutKind::Scalar(
-                    MirScalarLayout::F16 | MirScalarLayout::I8 | MirScalarLayout::U8,
-                ) if self.in_lane_form_function
-                    && (!self.record_view_params.is_empty() || !self.genus_params.is_empty()) => {}
+                MirLayoutKind::Scalar(MirScalarLayout::I8 | MirScalarLayout::U8)
+                    if self.in_lane_form_function
+                        && (!self.record_view_params.is_empty()
+                            || !self.genus_params.is_empty()) => {}
                 // Name every unhandled scalar, including arbitrary-precision values, rather than
                 // guessing an emulated representation.
                 MirLayoutKind::Scalar(scalar) => {
@@ -714,7 +715,8 @@ impl<'a> DeviceSafeClassifier<'a> {
         } else if let Some(element) = view.element.scalar() {
             if !matches!(
                 element,
-                MirScalarLayout::Bf16
+                MirScalarLayout::F16
+                    | MirScalarLayout::Bf16
                     | MirScalarLayout::F32
                     | MirScalarLayout::F64
                     | MirScalarLayout::I32
