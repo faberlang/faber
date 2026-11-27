@@ -252,7 +252,7 @@ impl Lane<'_, '_> {
 
     /// `f32` to `bf16` bits (in an `i32`): a NaN stays a quiet NaN of its
     /// sign, nearest-even carries into the exponent.
-    fn bf16_bits(&mut self, x: Value, rounding: Rounding) -> Value {
+    pub(super) fn bf16_bits(&mut self, x: Value, rounding: Rounding) -> Value {
         let bits = self.b.ins().bitcast(types::I32, MemFlagsData::new(), x);
         let high = self.b.ins().ushr_imm_u(bits, 16);
         let rounded = match rounding {

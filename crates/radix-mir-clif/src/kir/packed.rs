@@ -13,7 +13,7 @@ use super::{impossible, internal, not_yet};
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Value, types};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{Linkage, Module};
-use radix_kir::ir::{Expr, FloatBits, Place};
+use radix_kir::ir::{Expr, FloatBits, Place, Rounding};
 use radix_kir::printer::PrintError;
 use radix_kir::types::{AccessWidth, ScalarType};
 
@@ -140,6 +140,33 @@ impl Lane<'_, '_> {
             }
         };
         Ok(Val::scalar(ScalarType::F32, value))
+    }
+
+    /// An `f32` rounded (nearest-even) to a 16-bit float in the low 16 bits
+    /// of a `u32` word (high bits zero).
+    pub(super) fn float_to_bits(
+        &mut self,
+        value: &Expr,
+        format: FloatBits,
+    ) -> Result<Val, PrintError> {
+        let value = self.expr(value)?;
+        if value.scalar_type() != Some(ScalarType::F32) {
+            return Err(not_yet("float to bits of anything but an f32"));
+        }
+        let x = value.one();
+        let word = match format {
+            FloatBits::Half => {
+                let raw = self.call_f32_to_half(x);
+                let low = self.b.ins().ireduce(types::I16, raw);
+                self.b.ins().uextend(types::I64, low)
+            }
+            FloatBits::Brain => {
+                let raw = self.bf16_bits(x, Rounding::NearestEven);
+                let low = self.b.ins().ireduce(types::I16, raw);
+                self.b.ins().uextend(types::I64, low)
+            }
+        };
+        Ok(Val::int(ScalarType::U32, word))
     }
 
     /// Widen an IEEE binary16 bit pattern in the low 16 bits of `word_i32` to `f32`.

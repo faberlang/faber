@@ -2138,3 +2138,66 @@ fn one_constants_block_matches_the_per_parameter_form() {
         assert_eq!(words, [value; 4], "{name}");
     }
 }
+
+#[test]
+fn float_from_bits_and_float_to_bits_preserve_subnormals_signed_zeros_infinities_and_nans() {
+    use radix_kir::build::expr::{float_from_bits, float_to_bits};
+    use radix_kir::ir::FloatBits;
+
+    let mut k = KernelBuilder::new("b16_half_brain");
+    k.lane_domain();
+    let f16_bits_in = k.buffer("f16_bits_in", ScalarType::U16, Access::Read);
+    let bf16_bits_in = k.buffer("bf16_bits_in", ScalarType::U16, Access::Read);
+    let f16_widen_out = k.buffer("f16_widen_out", ScalarType::F32, Access::Write);
+    let bf16_widen_out = k.buffer("bf16_widen_out", ScalarType::F32, Access::Write);
+    let f16_round_out = k.buffer("f16_round_out", ScalarType::U16, Access::Write);
+    let bf16_round_out = k.buffer("bf16_round_out", ScalarType::U16, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let h = k.bind(float_from_bits(
+        convert(f16_bits_in.load(i.clone()), ScalarType::U32),
+        FloatBits::Half,
+    ));
+    let bf = k.bind(float_from_bits(
+        convert(bf16_bits_in.load(i.clone()), ScalarType::U32),
+        FloatBits::Brain,
+    ));
+    k.store(f16_widen_out.at(i.clone()), h.clone());
+    k.store(bf16_widen_out.at(i.clone()), bf.clone());
+    k.store_with(
+        f16_round_out.at(i.clone()),
+        convert(float_to_bits(h, FloatBits::Half), ScalarType::U16),
+        AccessWidth::W1,
+        StorePolicy::Wrapping,
+    );
+    k.store_with(
+        bf16_round_out.at(i),
+        convert(float_to_bits(bf, FloatBits::Brain), ScalarType::U16),
+        AccessWidth::W1,
+        StorePolicy::Wrapping,
+    );
+    let program = one_stage(k.finish(), grid(8));
+
+    // +0.0, -0.0, smallest subnormal, largest subnormal, 1.0, +inf, -inf, qNaN with payload.
+    let f16_patterns: [u16; 8] = [
+        0x0000, 0x8000, 0x0001, 0x83ff, 0x3c00, 0x7c00, 0xfc00, 0x7e42,
+    ];
+    let bf16_patterns: [u16; 8] = [
+        0x0000, 0x8000, 0x0001, 0x807f, 0x3f80, 0x7f80, 0xff80, 0x7fc3,
+    ];
+    let to_bytes =
+        |pats: [u16; 8]| -> Vec<u8> { pats.into_iter().flat_map(u16::to_le_bytes).collect() };
+    let memory = Memory::new()
+        .with_buffer(
+            "f16_bits_in",
+            Buffer::from_bytes(ScalarType::U16, to_bytes(f16_patterns)),
+        )
+        .with_buffer(
+            "bf16_bits_in",
+            Buffer::from_bytes(ScalarType::U16, to_bytes(bf16_patterns)),
+        )
+        .with_buffer("f16_widen_out", Buffer::zeroed(ScalarType::F32, 8))
+        .with_buffer("bf16_widen_out", Buffer::zeroed(ScalarType::F32, 8))
+        .with_buffer("f16_round_out", Buffer::zeroed(ScalarType::U16, 8))
+        .with_buffer("bf16_round_out", Buffer::zeroed(ScalarType::U16, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}

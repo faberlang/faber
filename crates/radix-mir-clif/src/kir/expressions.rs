@@ -201,6 +201,7 @@ impl Lane<'_, '_> {
                 b_signed,
             } => self.int_dot((a, b, acc), (*a_signed, *b_signed)),
             Expr::FloatFromBits { bits, format } => self.float_from_bits(bits, *format),
+            Expr::FloatToBits { value, format } => self.float_to_bits(value, *format),
             Expr::Bitcast { value, to } => {
                 let value = self.expr(value)?;
                 self.bitcast(&value, *to)
