@@ -2067,12 +2067,21 @@ impl PackageInstantiate<'_> {
     }
 
     /// Field projections resolve through merged struct metadata (an applied
-    /// nominal substitutes its size args into the field type). Other
-    /// projection kinds carry no recoverable type in this pass; the caller
-    /// skips witness binding from them.
+    /// nominal substitutes its size args into the field type). Index
+    /// projections resolve through the shared MIR element-type helpers, and
+    /// shared-cell projections preserve the base type. Other projection kinds
+    /// carry no recoverable type in this pass; the caller skips witness binding
+    /// from them.
     fn projection_ty(&mut self, base_ty: MirType, projection: &MirProjection, span: Span) -> Option<MirType> {
         match projection {
             MirProjection::Field(field) => self.field_projection_ty(base_ty, *field, span),
+            MirProjection::Index(operand) | MirProjection::ProvenIndex(operand) => {
+                if let Ok(Some((_, ty))) = radix_mir::ty::tuple_index_projection(operand, base_ty, self.types) {
+                    return Some(ty);
+                }
+                radix_mir::ty::index_projection_result_ty(base_ty, self.types).ok()
+            }
+            MirProjection::SharedCell => Some(base_ty),
             _ => None,
         }
     }
@@ -2125,7 +2134,9 @@ impl PackageInstantiate<'_> {
                 })
                 .ok()
             }
-            Type::Alias(_, target) => self.field_projection_ty(MirType::semantic(*target), field, span),
+            Type::Alias(_, target) | Type::Ref(_, target) => {
+                self.field_projection_ty(MirType::semantic(*target), field, span)
+            }
             _ => None,
         }
     }

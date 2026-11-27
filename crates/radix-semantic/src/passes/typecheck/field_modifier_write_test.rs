@@ -177,3 +177,40 @@ fn imported_constant_field_reassignment_is_rejected() {
     let varia_only = analyze_importer("    p.y ← 3");
     assert!(varia_only.is_ok(), "{:?}", varia_only.diagnostics);
 }
+
+#[test]
+fn mut_argument_through_constant_field_is_rejected() {
+    let decls = "\
+genus Cap {
+    sit numerus x
+    varia numerus y
+    sit lista<numerus> xs
+    varia lista<numerus> ys
+}
+
+functio bump(in numerus n) → vacuum {
+    n ← 9
+}
+";
+    test_support::assert_rejects_with_args_la(
+        &format!(
+            "{decls}incipit {{\n    varia Cap c ← Cap {{ x = 1, y = 2, xs = [3], ys = [4] }}\n    bump(in c.x)\n}}"
+        ),
+        &[
+            DiagnosticArg::new("issue", "assignment_to_fixum_field"),
+            DiagnosticArg::new("field", "x"),
+        ],
+    );
+    test_support::assert_rejects_with_args_la(
+        &format!(
+            "{decls}incipit {{\n    varia Cap c ← Cap {{ x = 1, y = 2, xs = [3], ys = [4] }}\n    bump(in c.xs[0])\n}}"
+        ),
+        &[
+            DiagnosticArg::new("issue", "assignment_to_fixum_field"),
+            DiagnosticArg::new("field", "xs"),
+        ],
+    );
+    test_support::assert_accepts_la(&format!(
+        "{decls}incipit {{\n    varia Cap c ← Cap {{ x = 1, y = 2, xs = [3], ys = [4] }}\n    bump(in c.y)\n    bump(in c.ys[0])\n}}"
+    ));
+}

@@ -563,6 +563,12 @@ impl TypeChecker<'_> {
                 self.check_axis_marker(arg, declared);
             }
             let arg_ty = self.check_store_expr(&mut arg.expr, param.ty, site);
+            if !arg.spread
+                && (matches!(param.mode, SemanticParamMode::MutRef)
+                    || self.types.is_mut_view(self.resolve_inferred_type(param.ty)))
+            {
+                self.check_place_write_modifiers(&arg.expr);
+            }
             // A shifted tensor view must acquire an edge policy before it crosses an argument
             // boundary. Its carrier type alone cannot establish that policy, so stop this
             // argument's compatibility checks after reporting the missing resolution.

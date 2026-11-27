@@ -174,7 +174,7 @@ impl TypeChecker<'_> {
     /// `p.xs[0]`). This walk follows only field/index receivers, not index
     /// expressions; a field used to compute an index is not itself being stored
     /// through. Mutating methods follow a separate call path.
-    fn check_place_write_modifiers(&mut self, target: &HirExpression) {
+    pub(super) fn check_place_write_modifiers(&mut self, target: &HirExpression) {
         let span = target.span;
         let mut place = target;
         loop {

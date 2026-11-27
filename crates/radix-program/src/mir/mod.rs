@@ -890,6 +890,10 @@ mod mixed_shape_link_tests;
 mod generic_field_argument_link_tests;
 
 #[cfg(test)]
+#[path = "generic_indexed_argument_link_test.rs"]
+mod generic_indexed_argument_link_tests;
+
+#[cfg(test)]
 #[path = "local_module_device_metadata_test.rs"]
 mod local_module_device_metadata_tests;
 
