@@ -93,6 +93,21 @@ impl FunctionBuilder<'_> {
         let result = self.push_temp(ty, expr.span);
         let result_place = MirPlace::temp(result);
         let value = self.lower_expr_value(lhs)?;
+        // WHY: a projected place (such as an `optional` / `sponte` class field)
+        // keeps its raw non-nullable field type in MIR storage metadata even
+        // though HIR types the load as `T ∪ nihil`. Capturing a projected place
+        // into a temp of `lhs.ty` evaluates the projection once and carries the
+        // nullable type into `IsNil` and `Unwrap`.
+        let value = if let MirOperand::Place(place) = value {
+            if !place.projections.is_empty() {
+                let lhs_ty = MirType::semantic(lhs.ty?);
+                self.assign_temp(MirValueKind::Operand(MirOperand::Place(place)), lhs_ty, lhs.span)
+            } else {
+                MirOperand::Place(place)
+            }
+        } else {
+            value
+        };
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
         let is_nil = self.assign_temp(
             MirValueKind::Unary { op: MirUnOp::IsNil, operand: value.clone() },
@@ -125,7 +140,14 @@ impl FunctionBuilder<'_> {
         let lhs_nullable = lhs
             .ty
             .is_some_and(|ty| self.types.nullable_inner(ty).is_some());
-        let present = if lhs_nullable && !result_nullable {
+        let operand_is_nonnull_local = matches!(
+            &value,
+            MirOperand::Place(place)
+                if self
+                    .place_ty(place)
+                    .is_some_and(|ty| self.types.nullable_inner(ty.semantic_id()).is_none())
+        );
+        let present = if lhs_nullable && !result_nullable && !operand_is_nonnull_local {
             self.assign_temp(
                 MirValueKind::Option(MirOptionOp::Unwrap { value, mode: MirOptionUnwrapMode::Assume }),
                 ty,
