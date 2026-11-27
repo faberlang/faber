@@ -86,6 +86,8 @@ argumenta = "तर्क"
 incipiet = "आरंभasync"
 incipit = "आरंभ"
 ad = "सेवा"
+# The handler annotation spells apart from the route opener (ruling 2026-11-01).
+responsum = "उत्तर"
 fiet = "async"
 fiunt = "जनक"
 fient = "async_जनक"

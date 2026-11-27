@@ -86,6 +86,8 @@ argumenta = "参数"
 incipiet = "异步入口"
 incipit = "入口"
 ad = "调用"
+# The handler annotation spells apart from the route opener (ruling 2026-11-01).
+responsum = "应答"
 fiet = "异步"
 fiunt = "流"
 fient = "异流"

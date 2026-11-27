@@ -86,6 +86,8 @@ argumenta = "đối_số"
 incipiet = "bắt_đầu_bất_đồng_bộ"
 incipit = "bắt_đầu"
 ad = "gọi"
+# The handler annotation spells apart from the route opener (ruling 2026-11-01).
+responsum = "trả_lời"
 fiet = "async"
 fiunt = "sinh"
 fient = "async_sinh"

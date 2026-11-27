@@ -56,10 +56,13 @@
 # SEM016.issues.list_b32_to_tensor_length_mismatch, and
 # SEM008.issues.nucleum_packed_tensor_write_unsupported (message + help each);
 # en/la carry them, translated packs budget the absent translation.
+# 2026-11-27: +8 each, measured on main (reconciles the ledger with the live
+# packs after the en `answer_*` rename rows and the page-param SEM011 rows
+# landed; en/la carry them, translated packs budget the absent translation).
 [budget]
-ar = 873
-hi = 874
-"th-TH" = 874
-vi = 875
-"zh-Hans" = 880
-"zh-Hant" = 882
+ar = 881
+hi = 882
+"th-TH" = 882
+vi = 883
+"zh-Hans" = 888
+"zh-Hant" = 890

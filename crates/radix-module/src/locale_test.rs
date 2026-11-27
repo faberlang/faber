@@ -88,6 +88,10 @@ pub(super) const SEALED_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] = &[
     ("en", "reddet"),
     ("la", "before"),
     ("la", "until"),
+    // Latin spells the route opener and the handler annotation with one word
+    // (`ad`, ruling 2026-11-01): the la pack omits the `responsum` row, and
+    // the parser keeps dispatching `@ ad` while no pack row spells it.
+    ("la", "responsum"),
     ("ar", "before"),
     ("ar", "until"),
     ("hi", "before"),

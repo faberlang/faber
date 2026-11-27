@@ -86,6 +86,8 @@ argumenta = "อาร์กิวเมนต์"
 incipiet = "เริ่มอะซิงก์"
 incipit = "เริ่ม"
 ad = "ถึง"
+# The handler annotation spells apart from the route opener (ruling 2026-11-01).
+responsum = "ตอบ"
 fiet = "อะซิงก์"
 fiunt = "สตรีม"
 fient = "สตรีมอะซิงก์"

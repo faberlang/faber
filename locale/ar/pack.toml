@@ -86,6 +86,8 @@ argumenta = "وسائط"
 incipiet = "استهلال"
 incipit = "بداية"
 ad = "اتصل"
+# The handler annotation spells apart from the route opener (ruling 2026-11-01).
+responsum = "أجب"
 fiet = "غيرمتزامن"
 fiunt = "مولد"
 fient = "مولد_غيرمتزامن"
