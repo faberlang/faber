@@ -3,11 +3,11 @@
 # Never add lines: a new keyword or type goes into every pack.
 
 [missing]
-"ar" = { keywords = ["before", "responsum", "until"] }
+"ar" = { keywords = ["before", "until"] }
 "en" = { keywords = ["conversion", "fient", "figendum", "incipiet", "reddet", "variandum"] }
-"hi" = { keywords = ["before", "responsum", "until"] }
+"hi" = { keywords = ["before", "until"] }
 "la" = { keywords = ["before", "conversion", "responsum", "until"] }
-"th-TH" = { keywords = ["before", "responsum", "until"] }
-"vi" = { keywords = ["before", "responsum", "until"] }
-"zh-Hans" = { keywords = ["before", "responsum", "until"] }
-"zh-Hant" = { keywords = ["before", "responsum", "until"] }
+"th-TH" = { keywords = ["before", "until"] }
+"vi" = { keywords = ["before", "until"] }
+"zh-Hans" = { keywords = ["before", "until"] }
+"zh-Hant" = { keywords = ["before", "until"] }
