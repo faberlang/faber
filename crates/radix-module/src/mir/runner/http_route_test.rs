@@ -148,7 +148,7 @@ fn bind_limited_refuses_an_oversize_body() {
     let mut host = BufferHost::default();
     let errors =
         run_host("http-limit.fab", &program(&body), &mut host).expect_err("accept must refuse the oversize body");
-    assert_eq!(errors[0].issue, "runner_sermo_reply_conversion_failed", "{errors:?}");
+    assert_eq!(errors[0].issue, "runner_channel_reply_conversion_failed", "{errors:?}");
     assert!(host.stdout_lines.is_empty());
     assert_eq!(reply.join().expect("client"), "", "a refused body gets no response");
 

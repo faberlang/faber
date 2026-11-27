@@ -6,7 +6,7 @@ use radix_lexer::Span;
 
 fn leaf_failure(kind: &str) -> RunnerError {
     // A leaf failure crosses as a conversion-coded error carrying its kind.
-    let mut error = RunnerError::conversion(Span::default(), "sermo reply conversion failed");
+    let mut error = RunnerError::conversion(Span::default(), "channel reply conversion failed");
     error.args.push(("fault_kind".to_owned(), kind.to_owned()));
     error
 }

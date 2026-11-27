@@ -358,7 +358,7 @@ fn value_to_integer_conversion_emits_from_value() {
     let code = super::rust_output(result).code;
     assert!(
         code.contains("<i64 as faber::FromValor>::from_valor")
-            && code.contains("faber::Trap::Conversion(\"valor\", \"integer\")"),
+            && code.contains("faber::Trap::Conversion(\"value\", \"integer\")"),
         "expected valor numerus extraction, got:\n{code}"
     );
 }
@@ -398,7 +398,7 @@ incipit {
     let code = super::rust_output(result).code;
     assert!(
         code.contains("faber::Valor::Octeti(__bytes)")
-            && code.contains("faber::Trap::Other(\"valor to list<b8> conversion failed\")"),
+            && code.contains("faber::Trap::Other(\"value to list<b8> conversion failed\")"),
         "expected valor octeti extraction, got:\n{code}"
     );
 }

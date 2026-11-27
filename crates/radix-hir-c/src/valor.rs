@@ -202,30 +202,30 @@ impl Emitter<'_> {
             Ty::Int => (
                 "faber_valor_numerus_i64",
                 "int64_t",
-                "valor to integer conversion failed",
+                "value to integer conversion failed",
             ),
             Ty::Inf => {
                 self.support.need(Helper::Magnus);
                 (
                     "faber_valor_inf",
                     "faber_magnus",
-                    "valor to integer conversion failed",
+                    "value to integer conversion failed",
                 )
             }
             Ty::Float => (
                 "faber_valor_numerus_f64",
                 "double",
-                "valor to float conversion failed",
+                "value to float conversion failed",
             ),
             Ty::List(Elem::Int) => (
                 "faber_valor_lista_numerus",
                 "faber_list_i64 *",
-                "valor lista to integer conversion failed",
+                "value list to integer conversion failed",
             ),
             Ty::Map(Elem::Text, Elem::Int) => (
                 "faber_valor_tabula_numerus",
                 "faber_map_text_i64 *",
-                "valor tabula to integer conversion failed",
+                "value map to integer conversion failed",
             ),
             _ => return Err(not_yet("conversion from valor to this type")),
         };
@@ -410,7 +410,7 @@ impl Emitter<'_> {
                 fallback.text
             )
         } else {
-            let route = self.fault_route("\"valor to genus conversion failed\"");
+            let route = self.fault_route("\"value to record conversion failed\"");
             format!("if (!faber_valor_ok) {{ {route} }} {output} = {object}; ")
         };
         let text = format!(

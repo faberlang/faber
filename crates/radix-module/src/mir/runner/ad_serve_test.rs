@@ -51,5 +51,5 @@ incipit {{
 "#
     );
     let error = run_error("ad-serve-failable.fab", &source);
-    assert_eq!(error.issue, "runner_sermo_reply_conversion_failed");
+    assert_eq!(error.issue, "runner_channel_reply_conversion_failed");
 }

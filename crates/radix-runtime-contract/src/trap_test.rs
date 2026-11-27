@@ -114,7 +114,7 @@ fn conversion_failure_messages_match_the_runner_contract() {
     );
     assert_eq!(
         super::text::VALOR_TO_INSTANS_CONVERSION_FAILED,
-        "valor to instant conversion failed"
+        "value to instant conversion failed"
     );
     assert_eq!(
         super::text::TEXTUS_TO_INSTANS_CONVERSION_FAILED,
@@ -122,7 +122,7 @@ fn conversion_failure_messages_match_the_runner_contract() {
     );
     assert_eq!(
         super::text::VALOR_TO_GENUS_CONVERSION_FAILED,
-        "valor to genus conversion failed"
+        "value to record conversion failed"
     );
     assert_eq!(
         super::text::LITTERA_CONVERSION_FAILED,
@@ -130,7 +130,7 @@ fn conversion_failure_messages_match_the_runner_contract() {
     );
     assert_eq!(
         super::text::SERMO_REPLY_CONVERSION_FAILED,
-        "sermo reply conversion failed"
+        "channel reply conversion failed"
     );
     assert_eq!(
         super::text::BITS_LIST_LENGTH_MISMATCH,
@@ -138,7 +138,11 @@ fn conversion_failure_messages_match_the_runner_contract() {
     );
     assert_eq!(
         super::text::BYTES_TO_LISTA_REQUIRES_U8,
-        "list<b8> to lista conversion requires lista<u8>"
+        "list<b8> to list conversion requires list<u8>"
+    );
+    assert_eq!(
+        super::text::LIST_TO_BOUNDED_FAILED,
+        "list to bounded list conversion failed"
     );
     assert_eq!(super::text::INVALID_REGEX_LITERAL, "invalid regex literal");
     assert_eq!(super::text::INTERVAL_STEP, "interval step must be positive");
@@ -154,6 +158,12 @@ fn scalar_type_words_and_conversion_messages_are_english() {
         ("instans", "instant"),
         ("littera", "character"),
         ("decimal", "decimal"),
+        ("valor", "value"),
+        ("lista", "list"),
+        ("tabula", "map"),
+        ("genus", "record"),
+        ("nihil", "none"),
+        ("sermo", "channel"),
     ] {
         assert_eq!(super::text::type_word(label), word);
         assert_eq!(
@@ -161,14 +171,7 @@ fn scalar_type_words_and_conversion_messages_are_english() {
             format!("{word} to target conversion failed")
         );
     }
-    for label in [
-        "matrix",
-        "bounded ascii",
-        "bits",
-        "target",
-        "valor",
-        "lista",
-    ] {
+    for label in ["matrix", "bounded ascii", "bits", "target"] {
         assert_eq!(super::text::type_word(label), label);
     }
     assert_eq!(
@@ -187,7 +190,8 @@ fn conversion_caller_labels_render_without_latin_scalar_words() {
             super::text::conversion_out_of_range("probe", label),
         ] {
             for latin in [
-                "numerus", "fractus", "textus", "bivalens", "instans", "littera",
+                "numerus", "fractus", "textus", "bivalens", "instans", "littera", "valor", "lista",
+                "tabula", "genus", "sermo", "nihil",
             ] {
                 assert!(!rendered.contains(latin), "{label:?} rendered {rendered:?}");
             }
@@ -297,7 +301,7 @@ fn bounded_list_conversion_trap_texts_are_pinned() {
     );
     assert_eq!(
         LIST_TO_BOUNDED_FAILED,
-        "lista to bounded lista conversion failed"
+        "list to bounded list conversion failed"
     );
     assert_eq!(
         TEXTUS_TO_BOUNDED_TEXTUS_FAILED,

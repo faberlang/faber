@@ -756,7 +756,7 @@ static inline faber_valor *faber_valor_textus(faber_arena *arena, faber_text val
 
 static inline int64_t faber_instans_from_valor(const faber_valor *value, int precision) {
     if (value == NULL || value->tag != FABER_VALOR_TEXTUS) {
-        faber_trap_class("valor to instant conversion failed", EX_DATAERR);
+        faber_trap_class("value to instant conversion failed", EX_DATAERR);
     }
     return faber_instans_from_text(value->as.textus, precision);
 }

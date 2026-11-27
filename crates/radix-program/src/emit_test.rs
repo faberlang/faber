@@ -618,7 +618,7 @@ main {
         output.code.contains("faber::Valor::Octeti(__bytes)")
             && output
                 .code
-                .contains("faber::Trap::Other(\"valor to list<b8> conversion failed\")"),
+                .contains("faber::Trap::Other(\"value to list<b8> conversion failed\")"),
         "expected value-to-bytes extraction, got:\n{}",
         output.code
     );

@@ -104,6 +104,13 @@ pub mod text {
             "instans" => "instant",
             "littera" => "character",
             "decimal" => "decimal",
+            "valor" => "value",
+            "lista" => "list",
+            "ranged lista" => "ranged list",
+            "tabula" => "map",
+            "genus" => "record",
+            "nihil" => "none",
+            "sermo" => "channel",
             other => other,
         }
     }
@@ -168,16 +175,16 @@ pub mod text {
     pub const OPTIONAL_NUMERIC_CONVERSION_FAILED: &str = "optional numeric conversion failed";
 
     /// A Valor value cannot be converted to an instant.
-    pub const VALOR_TO_INSTANS_CONVERSION_FAILED: &str = "valor to instant conversion failed";
+    pub const VALOR_TO_INSTANS_CONVERSION_FAILED: &str = "value to instant conversion failed";
 
     /// A Valor or JSON value cannot provide the required genus fields.
-    pub const VALOR_TO_GENUS_CONVERSION_FAILED: &str = "valor to genus conversion failed";
+    pub const VALOR_TO_GENUS_CONVERSION_FAILED: &str = "value to record conversion failed";
 
     /// A value cannot be converted to a single `littera` character or digit.
     pub const LITTERA_CONVERSION_FAILED: &str = "character conversion failed";
 
     /// A sermo conversation reply ended in an error or a cancellation.
-    pub const SERMO_REPLY_CONVERSION_FAILED: &str = "sermo reply conversion failed";
+    pub const SERMO_REPLY_CONVERSION_FAILED: &str = "channel reply conversion failed";
 
     /// A regex literal's pattern does not compile; a runtime detail follows.
     pub const INVALID_REGEX_LITERAL: &str = "invalid regex literal";
@@ -254,7 +261,7 @@ pub mod text {
     pub const BYTES_TO_ASCII_FAILED: &str = "list<b8> to ascii conversion failed";
 
     /// A `list<b8>` converted to `lista` at an element type other than `u8`.
-    pub const BYTES_TO_LISTA_REQUIRES_U8: &str = "list<b8> to lista conversion requires lista<u8>";
+    pub const BYTES_TO_LISTA_REQUIRES_U8: &str = "list<b8> to list conversion requires list<u8>";
 
     /// A zero divisor in modular-word arithmetic.
     pub const MODULUS_DIVISION_FAILED: &str = "modulus division failed";
@@ -271,7 +278,7 @@ pub mod text {
 
     /// A general list longer than the capacity of the bounded list it is
     /// converted to.
-    pub const LIST_TO_BOUNDED_FAILED: &str = "lista to bounded lista conversion failed";
+    pub const LIST_TO_BOUNDED_FAILED: &str = "list to bounded list conversion failed";
 
     /// A byte list whose length does not fill the tensor it is converted to.
     pub const BYTES_TENSOR_LENGTH_MISMATCH: &str = "list<b8> tensor length mismatch";

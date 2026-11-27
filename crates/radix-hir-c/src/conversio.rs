@@ -700,7 +700,7 @@ impl Emitter<'_> {
                 }
                 format!("{temp} = {};", fallback.text)
             } else {
-                self.fault_route("\"valor to instant conversion failed\"")
+                self.fault_route("\"value to instant conversion failed\"")
             };
             return Ok(Operand::new(
                 format!(
@@ -1701,7 +1701,7 @@ impl Emitter<'_> {
             None => format!(
                 "if (!{s}) {{ {}; }} {v};",
                 crate::trap::c_trap_lit(
-                    "lista to bounded lista conversion failed",
+                    "list to bounded list conversion failed",
                     radix_runtime_contract::trap::TrapKind::Conversion,
                 )
             ),
