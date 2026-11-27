@@ -199,7 +199,7 @@ kernel bump(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
 
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-    let tensor<f32, [4]> a ← flat ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> a ↤ flat
     mut tensor<f32, [4]> b ← empty
     do device {
         bump(a, mut b)
@@ -343,8 +343,8 @@ and read the small result.
 Files enter and leave as bulk conversions, never per-element decode loops:
 
 ```text
-let tensor<f32, [H, W]> elev ← fs.read_bytes(dir + "/elev.f32") ↦ tensor<f32, [H, W]> via le
-let list<b8> raw ← floats ↦ list<b8> via le
+let tensor<f32, [H, W]> elev ↤ fs.read_bytes(dir + "/elev.f32") via le
+let list<b8> raw ↤ floats via le
 ```
 
 The conversion is one typed pass over the buffer; the byte length must equal

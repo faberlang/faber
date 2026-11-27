@@ -198,6 +198,25 @@ main {
 In a right-associated chain the `⊥` attaches to the nearest `↤`: after
 `a ↤ b ↤ "x" ⊥ 5` both `a` and `b` are 5.
 
+A typed declaration whose initializer ends in `↦` to the declared type is the
+long form of `↤`; write the short one. The declared type is the target, so
+repeating it adds nothing:
+
+```fab
+main {
+    let list<u8> xs ← [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    let tensor<u8, [3, 4]> t ↤ xs
+    let list<f32> floats ← [1.0, 2.0, 3.0, 4.0]
+    let list<b8> raw ↤ floats via le
+    let tensor<f32, [4]> back ↤ raw via le
+    print t[[1, 2]], back[[2]]
+}
+```
+
+Not `let tensor<u8, [3, 4]> t ← xs ↦ tensor<u8, [3, 4]>`. Both forms run the
+same conversion and the same checks; a `via` hint and a `⊥` default follow
+`↤` exactly as they follow `↦`.
+
 Keep ordinary `←` for plain stores, and keep explicit `↦` for conversions
 whose destination is not an assignable place. `⊥` is legal only after a
 failable call, a `↦ T`, or a `↤`; after ordinary `←` it is
