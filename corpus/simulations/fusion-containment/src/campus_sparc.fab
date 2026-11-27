@@ -270,62 +270,6 @@ nucleum finitus_f32(f32 valor) → bivalens {
     redde valor ≤ maximum et valor ≥ -maximum
 }
 
-nucleum arctangens_unitarius(f32 valor) → f32 {
-    varia f32 signum ← 1.0
-    varia f32 x ← valor
-
-    si x ≺ 0.0 {
-        signum ← -1.0
-        x ← -x
-    }
-
-    varia f32 offset ← 0.0
-
-    si x ≻ 0.4142135623730950 {
-        x ← (x - 1.0) / (x + 1.0)
-        offset ← 0.7853981633974483
-    }
-
-    sit f32 x2 ← x * x
-    varia f32 polynomial ← -0.06666666666666667
-    polynomial ← 0.07692307692307693 + x2 * polynomial
-    polynomial ← -0.09090909090909091 + x2 * polynomial
-    polynomial ← 0.1111111111111111 + x2 * polynomial
-    polynomial ← -0.14285714285714285 + x2 * polynomial
-    polynomial ← 0.2 + x2 * polynomial
-    polynomial ← -0.3333333333333333 + x2 * polynomial
-    polynomial ← 1.0 + x2 * polynomial
-    redde signum * (offset + x * polynomial)
-}
-
-nucleum arctangens_duorum(f32 y, f32 x) → f32 {
-    si x ≅ 0.0 et y ≅ 0.0 ergo redde 0.0
-
-    sit f32 abs_x ← x.abs()
-    sit f32 abs_y ← y.abs()
-
-    si abs_x ≥ abs_y {
-        varia f32 angulus ← arctangens_unitarius(y / x)
-
-        si x ≺ 0.0 {
-            si y ≥ 0.0 {
-                angulus ← angulus + 3.141592653589793
-            }
-            secus {
-                angulus ← angulus - 3.141592653589793
-            }
-        }
-
-        redde angulus
-    }
-
-    sit f32 angulus ← arctangens_unitarius(x / y)
-
-    si y ≻ 0.0 ergo redde 1.5707963267948966 - angulus
-
-    redde -1.5707963267948966 - angulus
-}
-
 # The five-value return has a validity word before any tensor access.  The
 # kernel also checks the midpoint independently before selecting a field mode.
 nucleum campum_ad_punctum<magnitudo NR, magnitudo NZ>(tensor<f32, [NR, NZ, 8]> coefficientes, f32 radius, f32 z, f32 r_min, f32 z_min, f32 dr, f32 dz) → vf32[4] {
@@ -611,8 +555,8 @@ nucleum integra_orbitae<magnitudo NR, magnitudo NZ, magnitudo N, magnitudo L, ma
                         wall_segment ← wall_event[1]
                         wall_r ← wall_event[2]
                         wall_z ← wall_event[3]
-                        sit f32 phi_start ← arctangens_duorum(y, x)
-                        sit f32 phi_end ← arctangens_duorum(next_y, next_x)
+                        sit f32 phi_start ← y.atan2(x)
+                        sit f32 phi_end ← next_y.atan2(next_x)
                         sit f32 pi ← 3.141592653589793
                         sit f32 tau ← 6.283185307179586
                         varia f32 phi_delta ← phi_end - phi_start
