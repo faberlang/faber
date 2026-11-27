@@ -122,6 +122,14 @@ fn write(ref Pair p, tf32[2, 2] a) → void {
 }
 
 #[test]
+fn two_field_writes_share_a_local() {
+    assert_rejects(
+        "",
+        "    mut Pair p ← Pair { a = t, b = w }\n    p.a ← t\n    p.b ← t",
+    );
+}
+
+#[test]
 fn field_write_reuses_storage_after_a_literal_bind() {
     assert_rejects("", "    mut Pair q ← Pair { a = t, b = w }\n    q.b ← t");
 }

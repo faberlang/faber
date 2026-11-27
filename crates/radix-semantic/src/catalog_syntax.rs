@@ -710,7 +710,7 @@ fn invalid_type_parameter_help(args: &[DiagnosticArg]) -> Option<String> {
 fn expected_message(args: &[DiagnosticArg]) -> Option<String> {
     if let Some(issue) = arg_value(args, "issue") {
         match issue {
-            "secus_si_else_if" => return Some("use 'sin' for else-if".to_owned()),
+            "secus_si_else_if" => return Some("use 'elif' for else-if".to_owned()),
             "requirit_iace" => {
                 return Some("expected 'throw' after the require condition".to_owned());
             }
@@ -862,10 +862,10 @@ fn expected_help_issue(issue: &str, args: &[DiagnosticArg]) -> Option<String> {
         "secus_si_else_if" => Some("replace else if with elif".to_owned()),
         "requirit_iace" => Some("write require cond throw err".to_owned()),
         "requirit_else_rejected" | "reice_else_rejected" => {
-            Some("use 'iace' for the recoverable payload".to_owned())
+            Some("use 'throw' for the recoverable payload".to_owned())
         }
         "reice_iace" => Some("write reject cond throw err".to_owned()),
-        "adfirma_else_rejected" => Some("use 'mori' for the optional panic message".to_owned()),
+        "adfirma_else_rejected" => Some("use 'panic' for the optional panic message".to_owned()),
         "adfirma_message_particle" => Some("write assert cond panic message".to_owned()),
         "itera_mode" => Some("choose one iteration mode before the iterable expression".to_owned()),
         "annotation_name" => Some("add an annotation name after @".to_owned()),

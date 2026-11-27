@@ -446,6 +446,36 @@ fn a_literal_that_does_not_fit_the_register_element_keeps_its_own_typing() {
     );
 }
 
+#[test]
+fn an_out_of_range_negative_or_big_literal_beside_an_integer_element_keeps_its_own_typing() {
+    let negative = function(
+        "tensor<i32, [2]> a",
+        "tensor<bivalens, [2]>",
+        "a ≻ -3000000000",
+    );
+    accepts(&negative);
+    let (floats, ints) = literal_types(&negative);
+    assert!(floats.is_empty());
+    assert_eq!(
+        ints,
+        [Type::Primitive(Primitive::Numerus)][..],
+        "-3000000000 stays an unbounded integer literal; it does not adopt the i32 element"
+    );
+    let big = function(
+        "tensor<i32, [2]> a",
+        "tensor<bivalens, [2]>",
+        "a ≺ 10000000000000000000000000",
+    );
+    accepts(&big);
+    let (floats, ints) = literal_types(&big);
+    assert!(floats.is_empty());
+    assert_eq!(
+        ints,
+        [Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)][..],
+        "the big literal keeps its own inf constant typing; it does not adopt the i32 element"
+    );
+}
+
 // --- logic and select over a bool register ---------------------------------------
 
 #[test]
