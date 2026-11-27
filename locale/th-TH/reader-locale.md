@@ -137,7 +137,7 @@ spelling question a Thai reviewer should sign off, so it is medium. Whether
 register preference with no right answer in the sources, so it is kept. Nothing
 here rules on the `[intrinsics]` and `[diagnostics.*]` sections, which are outside
 this unit, including the many intrinsics values that are not NFKC-normalised
-(`planata` `ทําให้แบน`) and the near homonym `radix`/`radix_cubica` there. One
+(`planata` `ทําให้แบน`; the lifted square/cube-root methods are now untranslated `sqrt`/`cbrt`). One
 observation outside the write scope: the exemplar
 `locale/th-TH/exemplars/salve-munde.th-TH.fab` uses `แสดง` for `nota` and `เริ่ม`
 for `incipit`, and `แสดง` is not this pack's spelling for `nota` (`บันทึก` today,
