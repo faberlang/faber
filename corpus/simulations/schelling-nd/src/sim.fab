@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # The simulation driver: shared by the CLI entry (main.fab) and the corpus
 # smoke package. Prints the transcript that the Python oracle mirrors.
 #

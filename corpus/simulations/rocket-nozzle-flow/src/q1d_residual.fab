@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # One checked f32 residual component per cell lane. Callers validate F = N + 1.
 # Components are mass 0, axial momentum 1, and total energy 2. The momentum
 # path writes the algebraically balanced pressure source in face-area form.

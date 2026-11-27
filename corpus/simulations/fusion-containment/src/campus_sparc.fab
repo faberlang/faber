@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 importa ex "./aeqdsk" sit aeqdsk
 
 importa ex "./paratio_sparc" sit paratio_sparc

@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Regression probe for combine's dry-donor ghost fallback. The ghost at
 # [1, 1] chooses [0, 1], the first wet donor, while its own RHS values differ.
 # The selected donor's updated depth and momentum must be copied to the ghost.

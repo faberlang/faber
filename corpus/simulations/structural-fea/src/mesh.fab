@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 @ public
 class Problem {
     let string mode

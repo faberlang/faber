@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Flux probe for the global-flood simulation: the well-balanced oracle of
 # work unit 2 (PLAN.md). Two terrains at rest -- the aquaplanet and a
 # synthetic ridged bed with gaps (varying open fractions, including fully

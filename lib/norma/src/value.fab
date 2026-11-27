@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Canonical module: norma:value; Latin locale spelling: valor.
 
 # value.fab — codec-agnostic value tree navigation

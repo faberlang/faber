@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Drone mission step 3: the device kernel. One lane flies one scenario, both
 # whole missions (the nominal flight, then the motor-out flight), and judges the
 # rules, with a data-dependent `while` per lane and the mission errors as int

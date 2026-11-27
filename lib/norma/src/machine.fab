@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # machine.fab - Host snapshot device
 #
 # Etymology: machine — the host computer; Latin locale spelling `machina`.

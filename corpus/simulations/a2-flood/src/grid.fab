@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # A2 flood solver: the synthetic corpus grid (host side).
 #
 # The reduced-grid terrain of the crosscheck recipe (`mkgrid.py 8`): an 8 x 8

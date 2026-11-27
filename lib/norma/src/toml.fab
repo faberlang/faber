@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # toml.fab — TOML wire floor facade
 #
 # Etymology: "TOML" — Tom's Obvious Minimal Language (universal, kept as-is).

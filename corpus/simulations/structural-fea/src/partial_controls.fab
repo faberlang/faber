@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 import from "./device_prepare" let prepare
 
 import from "./element"

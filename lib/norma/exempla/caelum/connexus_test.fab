@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ faber test
 # caelum/connexus.proba — tests for TCP socket type
 #

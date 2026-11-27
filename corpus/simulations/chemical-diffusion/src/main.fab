@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Gray–Scott regular-work fixture. The executable accepts:
 #   CASE STEPS DT SHAPE
 # where CASE is coupled|diffusion|equilibrium|reaction and SHAPE is small|medium.

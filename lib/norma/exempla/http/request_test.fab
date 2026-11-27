@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ faber test
 # http/request.proba — import-resolution fixture for norma:http/request
 #

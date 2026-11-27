@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Kinematics probe for the global-flood simulation: the frame half of the
 # clock (theta, theta_rate, CLK_OM_*, CLK_AL_*) after advance + kinematics at
 # five times across the corpus-size flip, printed at full f64 precision.

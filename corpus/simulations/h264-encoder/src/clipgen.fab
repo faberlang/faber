@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Deterministic synthetic clip generator: the Faber port of the acceptance
 # fixture producer's `translation` kind (`corpus/acceptance/h264-encoder/common.py`,
 # seed 20261030). The suite smoke and the benchmark package generate their clips

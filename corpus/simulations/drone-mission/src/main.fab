@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Drone mission acceptance workload: host port of reference/drone.py.
 #
 #   faber run corpus/simulations/drone-mission

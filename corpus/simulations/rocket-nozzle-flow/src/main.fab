@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 import from "norma:fs" let fs
 import from "norma:process" let process
 import from "./case" let case_data

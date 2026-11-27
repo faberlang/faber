@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 fn g(wrapping<u64> h) → int {
     let wrapping<u64> m ← h ⇒ 33
     return m ↦ int ⊥ 0

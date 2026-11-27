@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # deque.fab — double-ended queue (deque)
 #
 # Etymology: deque — thread / strand, drawn from either end; Latin locale spelling `fila`.

@@ -1,3 +1,7 @@
++++ toml
+locale = "hi"
+
++++ faber
 # Fault: text literal bound to a number-typed constant (SEM010).
 आरंभ {
   बैठा संख्या गलत_संख्या ← "शब्द"

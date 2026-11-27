@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Drone mission step 3: device sweep. Each lane of `sweep_kernel.fly_scenarios`
 # flies one scenario (nominal plus motor-out mission) and judges the rules.
 #

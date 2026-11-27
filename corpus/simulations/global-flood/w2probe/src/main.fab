@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Williamson case 2: steady nonlinear zonal geostrophic flow, the oracle of
 # work unit 6 (PLAN.md). The flow axis is tilted 45 degrees (the spin axis
 # PRM_SPIN = (sqrt(1/2), 0, sqrt(1/2)), pole at 45 N on the prime meridian)

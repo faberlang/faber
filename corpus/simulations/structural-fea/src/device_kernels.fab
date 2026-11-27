@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 kernel element_row<size D>(tensor<f32, [D]> u, tensor<f32, [24, 24]> stiffness, wrapping<i64> nx_extent, wrapping<i64> ny_extent, wrapping<i64> ex, wrapping<i64> ey, wrapping<i64> ez, wrapping<i64> a, wrapping<i64> axis) → f32 ⇥ string {
     let i64 row ← (3 * a + axis) ↦ i64
     mut f32 total ← 0.0

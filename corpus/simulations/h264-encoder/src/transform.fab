@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # H.264 8-bit 4x4 residual transform, default flat scaling lists.
 # Reconstruction follows ITU-T H.264 (08/2024) 8.5.12. Encoder rounding is
 # symmetric nearest; only inverse scaling/reconstruction is decoder normative.

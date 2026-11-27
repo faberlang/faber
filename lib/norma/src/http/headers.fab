@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # http/headers.fab — HTTP header map
 #
 # Public import: import from "norma:http/headers" let headers

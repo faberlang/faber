@@ -1,3 +1,7 @@
++++ toml
+locale = "hi"
+
++++ faber
 # Fault: Devanagari digit in a numeric literal (LEX004 unexpected_character).
 आरंभ {
   बैठा संख्या गिनती ← ७

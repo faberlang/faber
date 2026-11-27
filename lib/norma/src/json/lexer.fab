@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # json/lexer.fab — shared lexical floor for the JSON wire library
 #
 # Implementation submodule for norma:json. Imported by solve.fab and

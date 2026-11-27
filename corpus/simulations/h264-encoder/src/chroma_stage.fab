@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Isolated 4:2:0 chroma 8x8 DC-plus-AC reconstruction stage.
 # This diagnostic stage is deliberately not wired into the encoder.
 import from "./transform"

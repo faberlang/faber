@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # CLI entry: arguments into the shared driver.
 #
 #   d       dimension (2..6)

@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Native multicore H.264 encoder. A macroblock is one independent slice;
 # slice layout and output order are fixed across worker counts. Reference
 # pictures are reconstructed output, and frames execute in coding order.

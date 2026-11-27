@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # G14: any `d64` in an `@ kernel` is refused at check time, so the swarm decision
 # step cannot be a device kernel with its numbers as `d64`.
 #

@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # G18: on Metal a `d64` compared with a decimal literal gives the wrong answer; the same
 # comparison against a `const d64`, a `d64` parameter or an element is right, and `--device cpu`
 # is right for all of them. Found porting the swarm decision step (`x ≥ 1.0` in rsqrt looped

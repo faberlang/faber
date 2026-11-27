@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # encoding.fab - Encoding/Decoding
 #
 # Etymology: encoding — book / code; Latin locale spelling `codex`.

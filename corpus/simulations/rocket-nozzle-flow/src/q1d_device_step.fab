@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 import from "./q1d_device_fields" let device_fields
 
 import from "./q1d_step"

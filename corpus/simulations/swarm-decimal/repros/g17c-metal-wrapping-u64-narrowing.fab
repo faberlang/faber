@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # G17c: narrowing a wrapping<u64> to a 32-bit integer in a lane kernel (`h % m ↦ u32`) is accepted
 # by check and `--device cpu` (prints 0.5 1 49999.5) but not by Metal:
 #

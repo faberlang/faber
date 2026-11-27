@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ faber
 # Small route smoke for the simulation's device decision kernels. Its checksum
 # is exact and remains the same on the reference and CPU device routes.

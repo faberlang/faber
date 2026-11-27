@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 fn negf(mut float p) → void {
     p ← -p
 }

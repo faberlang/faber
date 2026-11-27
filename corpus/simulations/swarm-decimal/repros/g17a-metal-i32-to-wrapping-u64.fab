@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # G17a: a signed 32-bit integer converted to a wrapping<u64> in a lane kernel is accepted by check
 # and by `--device cpu` (prints 0.5 1 49999.5) but not by Metal:
 #

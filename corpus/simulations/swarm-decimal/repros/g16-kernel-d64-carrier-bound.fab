@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # G16: the static 128-bit carrier bound (kernel_requirements.rs `d64_bound`) refuses
 # almost every multi-term `d64` expression of the swarm decision step, at check time,
 # on every device. Each kernel below is the swarm's expression verbatim (names

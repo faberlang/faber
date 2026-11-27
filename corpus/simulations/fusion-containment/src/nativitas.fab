@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 importa ex "norma:crypto"
 
 # equilibrium-birth-v1 / sha256-address-v1. ASCII domain includes its final NUL.

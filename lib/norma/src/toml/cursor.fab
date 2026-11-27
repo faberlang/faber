@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # toml/cursor.fab — parser cursor type
 #
 # Position-threading class for the recursive-descent parser in solve.fab.

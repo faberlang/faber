@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 # Unus interpolans psi bicubicus; derivatae eius dant Br et Bz.
 # Axis tabulae: R, Z, [psi, psi_R, psi_Z, psi_RZ]. G saltem 3.
 @ publica

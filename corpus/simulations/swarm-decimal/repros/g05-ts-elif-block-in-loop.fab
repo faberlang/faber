@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 fn names(list<int> xs, string k) → list<string> {
     mut list<string> out ← empty
 

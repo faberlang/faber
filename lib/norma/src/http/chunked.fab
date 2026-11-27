@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # http/chunked.fab — chunked transfer codec
 #
 # Public import: import from "norma:http/chunked" let chunked

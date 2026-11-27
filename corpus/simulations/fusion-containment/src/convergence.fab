@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 importa ex "./orbita"
 
 @ cli { nomen = "orbita-convergentia" }

@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Shapes: a contract and a struct that implements it.
 #
 # The entry module imports both and passes the struct to a function that

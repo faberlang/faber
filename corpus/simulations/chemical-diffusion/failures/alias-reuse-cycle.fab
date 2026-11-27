@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Minimal CPU device reproducer for the output/input buffer cycle recorded in GAPS.md.
 @ public
 kernel react(tensor<f32, [4]> old, mut tensor<f32, [4]> stage) → void {

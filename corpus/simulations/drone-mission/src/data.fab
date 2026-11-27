@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Drone mission: invented aircraft, mission and rule data.
 #
 # Port of reference/scenarios.py, value for value. Faber has no native file I/O

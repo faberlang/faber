@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # A2 flood solver: device kernels.
 #
 # Port of src/solver/shader.ts (flood-regional-sim b00944a) for the

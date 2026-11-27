@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # json/serialize.fab — recursive JSON serializer
 #
 # The serializer is ordinary Faber. The language's `json ↦ value` conversion

@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Characteristic boundary states for normalized one-dimensional Euler arrays.
 # Density, momentum, energy and pressure are dimensionless; the reference gas
 # constant is 1, so stagnation_temperature = stagnation_pressure/stagnation_density.

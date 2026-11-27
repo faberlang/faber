@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Schelling segregation on a d-dimensional torus: device kernels.
 #
 # Shape laws this module obeys (each one probed on the reference, CPU and

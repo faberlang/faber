@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ faber test
 # caelum/terminus.proba — tests for TCP endpoint type
 

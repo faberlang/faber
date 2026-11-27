@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 importa ex "norma:fs" sit charta
 
 @ privata

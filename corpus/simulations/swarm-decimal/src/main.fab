@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Swarm acceptance workload: host port of reference/swarm.py and reference/d64.py.
 #
 #   faber run corpus/simulations/swarm-decimal

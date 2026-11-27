@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # A2 flood solver: the corpus-size run (the launch graph).
 #
 #   faber run --device interpreter corpus/simulations/a2-flood

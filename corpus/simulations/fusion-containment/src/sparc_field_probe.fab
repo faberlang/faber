@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 importa ex "./campus_sparc"
 
 incipit argumenta args {

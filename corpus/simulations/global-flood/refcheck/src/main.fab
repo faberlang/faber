@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # The 20-step cell-by-cell comparison against the independent Python
 # solver: the oracle of work unit 5 (PLAN.md). The standard corpus flip
 # drives the C8 aquaplanet from rest for 20 steps of the full launch

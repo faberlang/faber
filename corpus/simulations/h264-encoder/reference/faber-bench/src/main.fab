@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Benchmark driver for the h264-encoder simulation's serial encode path on the
 # runner route. Generates the deterministic translation clip in code (the same
 # producer the suite smoke uses), encodes it, and prints the encode wall time

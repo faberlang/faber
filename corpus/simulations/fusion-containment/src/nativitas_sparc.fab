@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 importa ex "norma:crypto"
 
 # sparc-lcfs-volume-birth-v1. Fixed run seed: 0x6a09e667f3bcc909.

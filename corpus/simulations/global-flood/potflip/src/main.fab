@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Unit-7 done-when: after the flip ends (rate 0, theta at the full angle),
 # the potential's d at sample cells equals gamma times the analytic change
 # between the old and new spin bulges (amplitude near gamma * 11 km). This

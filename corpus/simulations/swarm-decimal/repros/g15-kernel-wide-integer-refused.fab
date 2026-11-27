@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # G15: 64-bit integers (`i64`, `u64`, `wrapping<u64>`) are refused in an `@ kernel`
 # at check time, so a raw-integer emulation of `d64` (value x 10^8 in an i64) and the
 # SplitMix64 counter RNG (`wrapping<u64>`) cannot be written as device code either.

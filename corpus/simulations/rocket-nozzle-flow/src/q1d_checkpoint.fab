@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Checkpoint wire validation for segmented normalized q1D Metal runs.
 
 import from "norma:fs"

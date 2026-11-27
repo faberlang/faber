@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Global flood: the corpus-size run.
 #
 #   faber run corpus/simulations/global-flood                  (cpu, threaded)

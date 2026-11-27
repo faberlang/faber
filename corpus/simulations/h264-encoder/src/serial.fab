@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Serial host-side encode of the same process as `encode.fab`: one I4 slice or
 # restricted P16x16 slice per macroblock, assembled in macroblock order,
 # executed entirely on the calling thread. Macroblock slices are independent —

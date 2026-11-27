@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Canonical module: norma:kernel.
 
 # kernel.fab — the default-tier kernel tolerance for self-checking corpus cases.

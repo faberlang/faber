@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 main {
     let wrapping<u64> h ← 16294208416658607535
     let int r ← h % 200000001 ↦ int

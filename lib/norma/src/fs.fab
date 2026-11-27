@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # fs.fab - File System Device
 #
 # Etymology: fs — ground / base, local file I/O; Latin locale spelling `solum`.

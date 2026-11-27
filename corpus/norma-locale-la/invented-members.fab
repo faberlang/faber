@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 # Negative: invented Latin names are not in locale/la/pack.toml.
 # Expected: SEM004.namespace_missing_export.
 

@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Pure intra-path and stream-framing stage of the encoder: SPS/PPS headers,
 # one-I4-macroblock slices, and the small list helpers shared by the native
 # conversation path (`encode.fab`) and the serial host path (`serial.fab`).

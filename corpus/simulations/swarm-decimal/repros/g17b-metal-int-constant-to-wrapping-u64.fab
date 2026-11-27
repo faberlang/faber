@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # G17b: an integer constant converted to a wrapping<u64> in a lane kernel (the swarm RNG seed,
 # `SEED ↦ wrapping<u64>`) is accepted by check and `--device cpu` (prints 20261028.5) but not by Metal:
 #

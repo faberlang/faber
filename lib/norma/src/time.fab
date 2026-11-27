@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Canonical module: norma:time; Latin locale spelling: tempus.
 
 # time.fab — public Faber datetime library (native Faber catalog)

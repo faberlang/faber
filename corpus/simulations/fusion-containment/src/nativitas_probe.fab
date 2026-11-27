@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 importa ex "./nativitas"
 
 functio imprime(u64 semen, u64 id) → vacuum ⇥ textus {

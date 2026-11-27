@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ faber test
 # caelum/auscultator.proba — tests for TCP listener type
 #

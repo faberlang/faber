@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 importa ex "./aeqdsk"
 
 functio imprime(textus genus, lista<fractus> values) → vacuum {

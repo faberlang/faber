@@ -1,10 +1,7 @@
-+++ faber test
-
-+++
++++ toml
 locale = "en"
 
-+++
-
++++ faber test
 import from "./error_conversio" let conversion
 
 # error-conversio companion — the proba keeps the before/after contract live.

@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # crypto.fab - Cryptography Device
 #
 # Etymology: crypto — vault / hidden chamber; Latin locale spelling `crypta`.

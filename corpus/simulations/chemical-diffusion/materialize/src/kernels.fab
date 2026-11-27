@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Checked CPU/device lane kernels for the phase-1 Gray–Scott workload.
 
 @ public

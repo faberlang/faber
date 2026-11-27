@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # random.fab - Entropy Device (random number generation)
 #
 # Etymology: random — entropy and random-number generation; Latin locale spelling `aleator`.

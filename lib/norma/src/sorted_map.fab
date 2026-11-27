@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # sorted_map.fab — key-ordered associative collection
 #
 # Etymology: sorted_map — key-sorted collection; Latin locale spelling `ordinata`.

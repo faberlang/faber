@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Pure dimensional SI q1D host operator: states use SI conserved units, while
 # geometry uses metres, square metres, and cubic metres. p0/rho0 is R*T0 for
 # the characteristic inlet relation. Boundary fluxes are signed outward.

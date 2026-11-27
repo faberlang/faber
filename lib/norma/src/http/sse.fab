@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # http/sse.fab — Server-Sent Events codec
 #
 # Public import: import from "norma:http/sse" let sse

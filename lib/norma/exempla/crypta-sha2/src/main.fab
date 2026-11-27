@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 import from "norma:crypto"
 
 # Native Faber SHA-2 proof package.

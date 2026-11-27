@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 # Cell index by direct f32→i32 floor conversion. The old form walked a
 # linear search (up to 31 compared iterations per call) because kernels
 # lacked the conversion; kernels lower it on every route now. q arrives

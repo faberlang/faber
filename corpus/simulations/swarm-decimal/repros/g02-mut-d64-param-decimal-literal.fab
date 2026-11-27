@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 fn inc(mut d64 p) → void {
     p ← p + 1.0
 }

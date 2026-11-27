@@ -1,3 +1,7 @@
++++ toml
+locale = "la"
+
++++ faber
 # Latin consumer of this library. Keywords are Latin.
 # Public members come from locale/la/pack.toml.
 

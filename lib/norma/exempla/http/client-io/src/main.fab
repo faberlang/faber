@@ -1,3 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
 # Live client I/O against a local fixture server (H5 run proof).
 # The fixture is started by the invoking shell; argv[0] is the origin.
 # `faber check` compiles the verb calls. A rust package build currently
