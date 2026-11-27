@@ -324,6 +324,110 @@ fn record_tensor_field_store_writes_back_owned_rows() {
 }
 
 #[test]
+fn record_tensor_with_f16_field_keeps_layout_without_cell_schema() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        use radix::module::lexer::{Interner, Span};
+        use radix_mir::{
+            MirBlock, MirBlockId, MirFunction, MirFunctionId, MirLocalId, MirParam, MirParamMode,
+            MirProgram, MirTerminator, MirTerminatorKind, MirValidationContext, ValidatedMir,
+        };
+        use radix_types::{DefId, IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+
+        let mut types = TypeTable::new();
+        let fractus16 = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
+        let integer16 = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+        let def = DefId(9813);
+        let record_ty = types.intern(Type::Struct(def));
+        let two = types.intern_index(IndexExpr::Literal(2));
+        let tensor_type = types.intern(Type::Tensor(record_ty, two));
+        let void = types.primitive(Primitive::Vacuum);
+        let mut interner = Interner::new();
+        let scale = interner.intern("scale");
+        let n = interner.intern("n");
+        let mut context = MirValidationContext::new(&types);
+        context.struct_fields.insert(
+            def,
+            handroll::FxHashMap::from_iter([
+                (scale, MirType::semantic(fractus16)),
+                (n, MirType::semantic(integer16)),
+            ]),
+        );
+        context.struct_field_order.insert(def, vec![scale, n]);
+        let function = MirFunctionId(0);
+        let program = MirProgram {
+            functions: vec![MirFunction {
+                id: function,
+                source: None,
+                name: None,
+                params: vec![MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: MirType::semantic(tensor_type),
+                    mode: MirParamMode::Owned,
+                    span: Span::default(),
+                }],
+                locals: vec![],
+                temps: vec![],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(None),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                }],
+                return_ty: MirType::semantic(void),
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
+                span: Span::default(),
+            }],
+        };
+        let validated = ValidatedMir::new(program, context).expect("valid record tensor MIR");
+        let (record_layouts, record_cells) = record_tensor_specs(&validated, &interner);
+        assert!(
+            record_layouts.contains_key(&record_ty),
+            "f16-field record layout was dropped"
+        );
+        assert!(
+            !record_cells.contains_key(&def),
+            "f16 fields have no scalar cell tag; the by-value cell spec must stay absent"
+        );
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("record-tensor-f16-field-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        BRIDGE.with(|bridge| {
+            let mut bridge = bridge.borrow_mut();
+            let state = bridge.as_mut().expect("bridge installed");
+            state.value_specs.record_layouts = record_layouts;
+            state.value_specs.record_cells = record_cells;
+        });
+        // Packed rows of { scale: f16, n: i16 }: 0x3C00 = 1.0, 0x4000 = 2.0.
+        let bytes = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        unsafe {
+            for byte in [0x00, 0x3C, 7, 0, 0x00, 0x40, 9, 0] {
+                push_cell(arena, bytes, abi::TAG_INT as i32, byte);
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 2);
+            let tensor = tensor_from_record_bytes(arena, bytes, shape, i64::from(record_ty.0));
+            assert_ne!(tensor, 0, "layout alone must decode raw record rows");
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
 fn clif_jit_runs_f16_kernel_gemv_on_cpu_without_refusal() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
