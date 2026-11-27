@@ -344,6 +344,33 @@ fn fake_variant(
     )
 }
 
+/// The corpus timing path keeps the discarded warm-up's wall time as the cold `first_rep`
+/// beside the sampled repetitions, and the sampled medians are unchanged by the capture.
+#[cfg(unix)]
+#[test]
+fn recorded_command_reports_first_rep_beside_sampled_repetitions() {
+    let temp = tempfile::tempdir().expect("fake recorded-command directory");
+    let script = "printf 'hi'";
+    let (_variant, artifact) = fake_variant(&temp, "fake-recorded", script);
+    let command = serde_json::json!({
+        "argv": [artifact.to_string_lossy()],
+        "cwd": temp.path().to_string_lossy(),
+    });
+    let (samples, first_rep, stdout) =
+        super::time_recorded_command(&command, 1, 2, temp.path()).expect("recorded command runs");
+    assert_eq!(samples.len(), 2);
+    assert!(samples.iter().all(|sample| *sample > 0.0));
+    let cold = first_rep.expect("the first run is reported");
+    assert!(cold > 0.0);
+    assert_eq!(stdout, b"hi");
+    // A second receipt over the same command still verifies one stdout across all runs.
+    let (again, cold_again, stdout_again) =
+        super::time_recorded_command(&command, 1, 2, temp.path()).expect("recorded command reruns");
+    assert_eq!(again.len(), 2);
+    assert!(cold_again.expect("the rerun reports its first run") > 0.0);
+    assert_eq!(stdout_again, b"hi");
+}
+
 #[cfg(unix)]
 #[test]
 fn window_protocol_keeps_all_fake_process_windows_and_first_rep() {

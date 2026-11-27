@@ -31,7 +31,9 @@
 //! A directory containing a `case.toml` with `[perf]` runs that scenario; a parent directory
 //! discovers every descendant scenario manifest, while a corpus suite without `[perf.baseline]`
 //! (such as `corpus/bench`) or a single `.fab` file runs cross-target timing via `corpus.toml` and
-//! `+++ toml` `[perf]` sections. Setup runs once, variants compile in release, and each warm-up and
+//! `+++ toml` `[perf]` sections. Its JSON cells record `samples_ms`, `median_ms`, and the first
+//! (cold) run's `first_rep_ms`, so a report can attribute growth to process startup or steady
+//! execution. Setup runs once, variants compile in release, and each warm-up and
 //! measured repetition executes baseline and selected variants in fresh processes in a rotating
 //! interleaved order. Warm-ups are discarded. Every generated output, including warm-ups and the
 //! reference, is checked outside its timed interval. Check failures are reported in the table and
@@ -1984,7 +1986,7 @@ fn run_corpus_perf(args: &PerfArgs, input: &Path, root: &Path) -> Result<(), Str
                 continue;
             };
             match time_recorded_command(cmd_obj, warmups, repetitions, root) {
-                Ok((samples_ms, verified_stdout)) => {
+                Ok((samples_ms, first_rep_ms, verified_stdout)) => {
                     let med = (median(&samples_ms) * 1000.0).round() / 1000.0;
                     let rounded: Vec<f64> = samples_ms
                         .iter()
@@ -1994,6 +1996,7 @@ fn run_corpus_perf(args: &PerfArgs, input: &Path, root: &Path) -> Result<(), Str
                         "status": "pass",
                         "samples_ms": rounded,
                         "median_ms": med,
+                        "first_rep_ms": first_rep_ms,
                     });
                     results
                         .entry(case.clone())
@@ -2124,12 +2127,16 @@ fn query_corpus_rows(
     Ok(rows)
 }
 
+/// Time a corpus-recorded command: `warmup` discarded runs, then `repeat` sampled runs, all
+/// full processes. Besides the samples, the first run's wall time is reported as the cold
+/// `first_rep` (page-in, first compile) so a report can attribute growth to process startup
+/// or steady execution; the median that gates comparisons is unchanged.
 fn time_recorded_command(
     command: &serde_json::Value,
     warmup: usize,
     repeat: usize,
     root: &Path,
-) -> Result<(Vec<f64>, Vec<u8>), String> {
+) -> Result<(Vec<f64>, Option<f64>, Vec<u8>), String> {
     let argv = command
         .get("argv")
         .and_then(serde_json::Value::as_array)
@@ -2148,6 +2155,7 @@ fn time_recorded_command(
         .unwrap_or_else(|| root.to_path_buf());
     let mut expected: Option<Vec<u8>> = None;
     let mut samples = Vec::with_capacity(repeat);
+    let mut first_rep_ms: Option<f64> = None;
     for index in 0..(warmup + repeat) {
         let mut child = Command::new(&argv[0]);
         child.args(&argv[1..]).current_dir(&cwd);
@@ -2155,6 +2163,9 @@ fn time_recorded_command(
         let output = run_bounded(&mut child, Stdio::null(), Duration::from_secs(120))
             .map_err(|e| describe_child(&e, &argv[0]))?;
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if index == 0 {
+            first_rep_ms = Some(elapsed_ms);
+        }
         if !output.status.success() {
             return Err(format!(
                 "exit {}: {}",
@@ -2173,7 +2184,7 @@ fn time_recorded_command(
             samples.push(elapsed_ms);
         }
     }
-    Ok((samples, expected.unwrap_or_default()))
+    Ok((samples, first_rep_ms, expected.unwrap_or_default()))
 }
 
 fn time_threaded_clif_jit(
@@ -2230,7 +2241,7 @@ fn time_threaded_clif_jit(
         "cwd": command.get("cwd").cloned().unwrap_or(serde_json::Value::Null),
     });
     match time_recorded_command(&threaded, warmup, repeat, root) {
-        Ok((samples_ms, stdout)) => {
+        Ok((samples_ms, first_rep_ms, stdout)) => {
             if stdout != verified_stdout {
                 return serde_json::json!({
                     "status": "error",
@@ -2246,6 +2257,7 @@ fn time_threaded_clif_jit(
                 "status": "pass",
                 "samples_ms": rounded,
                 "median_ms": med,
+                "first_rep_ms": first_rep_ms,
             })
         }
         Err(reason) => serde_json::json!({ "status": "error", "reason": reason }),
