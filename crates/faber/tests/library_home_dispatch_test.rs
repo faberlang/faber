@@ -160,6 +160,62 @@ fn check_consumer_nested_in_provider_resolves_library_through_flag() {
     );
 }
 
+/// The `scripta/check-compile` manifest shape: a `fmir`-declaring `bin` consumer whose
+/// manifest selects `[locale] locale` (the analysis target and reader selection the real
+/// consumers declare), nested inside a provider checkout that itself declares `[paths]
+/// library_home`, a `cista.toml` beside its `faber.toml`, and `[locale]` + fmir build rows.
+/// The flag's home must still resolve the provider imports through that analysis lane.
+#[test]
+fn check_fmir_declaring_consumer_resolves_library_through_flag() {
+    let work = TempDir::new("faber-libhome-fmir-consumer", "dispatch");
+    let home = work.join("vendor");
+    let provider = home.join("gradus");
+    write(
+        &provider.join("faber.toml"),
+        "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\nlibrary_home = \"..\"\n\n[build]\nkind = \"lib\"\ntarget = \"fmir\"\ntargets = [\"fmir\", \"rust\"]\n\n[locale]\nlocale = \"en\"\n",
+    );
+    // A source-only cista manifest beside the Faber manifest, as the real checkout carries.
+    write(
+        &provider.join("cista.toml"),
+        "[source]\npackage = \"gradus\"\nversion = \"0.1.0\"\nkind = \"source\"\ninterfaces = \"src\"\n",
+    );
+    write(
+        &provider.join("src/math.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn math_marker() → int {\n    return 1\n}\n",
+    );
+    write(
+        &provider.join("src/gradient.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"gradus:math\" let math\n\n@ public\nfn gradient_marker() → int {\n    return math.math_marker()\n}\n",
+    );
+    let consumer = provider.join("exempla/gradient-seam");
+    write(
+        &consumer.join("faber.toml"),
+        "[package]\nname = \"gradient-seam\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"fmir\"\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
+    );
+    write(
+        &consumer.join("src/main.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"gradus:gradient\" let gradient\nimport from \"gradus:math\" let math\n\nmain {\n    print gradient.gradient_marker()\n    print math.math_marker()\n}\n",
+    );
+    for target in [
+        "exempla/gradient-seam",
+        "exempla/gradient-seam/src/main.fab",
+    ] {
+        let output = faber()
+            .args(["check", "--no-diagnostics"])
+            .arg("--library-home")
+            .arg(&home)
+            .arg(target)
+            .current_dir(&provider)
+            .output()
+            .unwrap_or_else(|err| panic!("check {target} with --library-home: {err}"));
+        assert!(
+            output.status.success(),
+            "check {target} must resolve provider imports for the fmir-declaring consumer: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 #[test]
 fn configured_library_home_layers_embedded_norma_and_keeps_local_precedence() {
     let work = TempDir::new("faber-libhome-embedded-norma", "dispatch");
