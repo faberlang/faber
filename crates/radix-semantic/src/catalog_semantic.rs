@@ -439,6 +439,11 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
     {
         return Some("`break` cannot stop a `thread` loop: lanes run independently. To find the first match use `reduce via argmin …`; to stop at a cutoff, compute it first and loop to it.".to_owned());
     }
+    if kind == SemanticErrorKind::LoweringError
+        && arg_value(args, "issue") == Some("itera_filum_range_requires_zero_origin")
+    {
+        return Some("start the range at literal 0 and omit its step".to_owned());
+    }
     if kind == SemanticErrorKind::TypeMismatch
         && arg_value(args, "issue") == Some("nominal_ascription_not_provable")
     {

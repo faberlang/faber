@@ -330,6 +330,18 @@ fn air_purity_method_issues_require_the_template_argument() {
     }
 }
 
+#[test]
+fn thread_range_zero_origin_refusal_has_issue_specific_catalog_help() {
+    let args = [DiagnosticArg::new(
+        "issue",
+        "itera_filum_range_requires_zero_origin",
+    )];
+    assert_eq!(
+        super::semantic_help(SemanticErrorKind::LoweringError, &args).as_deref(),
+        Some("start the range at literal 0 and omit its step")
+    );
+}
+
 /// The range-reduction refusal issues need issue-specific catalog help as well as
 /// locale rows; otherwise checker emissions have no catalog-recognized identity.
 #[test]

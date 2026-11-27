@@ -6,13 +6,25 @@
 //! body. The lockstep form keeps its decline. Every assertion is on the
 //! diagnostic code, issue and named reason arguments, never message text.
 
-use crate::test_support::analyze_source_la;
+use crate::locale::LocalePack;
+use crate::test_support::{analyze_source_la, analyze_source_with_config};
+use radix_target::Target;
 
 const ISSUE: &str = "filum_independence_unproven";
 const CODE: &str = "SEM010";
 
 fn accepted(source: &str) {
     let result = analyze_source_la(source);
+    assert!(result.success(), "{:?}", result.diagnostics);
+}
+
+fn accepted_en(source: &str) {
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result = analyze_source_with_config(source, config);
     assert!(result.success(), "{:?}", result.diagnostics);
 }
 
@@ -94,6 +106,41 @@ functio gemv<magnitudo N, magnitudo K>(
 }
 
 #[test]
+fn single_range_lane_writes_its_binder_coordinate() {
+    accepted(
+        r"@ nucleum
+@ publica
+functio line_lane(varia tensor<f32, [4]> out) → vacuum {
+    itera ab 0‥4 filum lane sit i { out[[i]] ← 1.0 }
+}
+",
+    );
+}
+
+#[test]
+fn range_product_lane_writes_every_coordinate() {
+    accepted(
+        r"@ nucleum
+@ publica
+functio grid_lane<magnitudo N, magnitudo M>(varia tensor<f32, [N, M]> grid) → vacuum {
+    itera ab 0‥N, ab 0‥M filum lane sit i, j { grid[[i, j]] ← 1.0 }
+}
+",
+    );
+}
+
+#[test]
+fn implied_zero_origin_range_lane_is_accepted() {
+    accepted_en(
+        r"@ kernel
+fn line_lane(mut tensor<f32, [16]> out) → void {
+    for exclusive 16 thread lane let i { out[[i]] ← 1.0 }
+}
+",
+    );
+}
+
+#[test]
 fn range_product_lane_rejects_a_missing_coordinate() {
     rejected(
         r"@ nucleum
@@ -103,6 +150,18 @@ functio grid_lane<magnitudo N, magnitudo M>(varia tensor<f32, [N, M]> grid) → 
 }
 ",
         "write_not_own_coordinate",
+    );
+}
+
+#[test]
+fn range_lane_bound_can_read_storage_without_panicking() {
+    accepted(
+        r"@ nucleum
+@ publica
+functio bounded_lane(de tensor<i32, [4]> limits, varia tensor<i32, [4]> out) → vacuum {
+    itera ab 0‥limits[[0]] filum lane sit i { out[[i]] ← i }
+}
+",
     );
 }
 

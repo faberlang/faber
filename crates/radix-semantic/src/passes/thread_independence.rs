@@ -1764,13 +1764,13 @@ impl BodyProof<'_> {
                 kind,
             } = &source.kind
         {
+            let axes = lane_axes(coordinates, binding, source);
+            self.enter_loop(axes, binding, source, body);
             self.bounds(
                 std::iter::once(&**start)
                     .chain(std::iter::once(&**end))
                     .chain(step.as_deref()),
             );
-            let axes = lane_axes(coordinates, binding, source);
-            self.enter_loop(axes, binding, source, body);
             if let Some(range) = counted_range(
                 self.current(),
                 binding,
@@ -2356,13 +2356,13 @@ fn prove(
         kind,
     } = &source.kind
     {
+        let axes = lane_axes(coords, binding, source);
+        proof.enter_loop(axes, binding, source, body);
         proof.bounds(
             std::iter::once(&**start)
                 .chain(std::iter::once(&**end))
                 .chain(step.as_deref()),
         );
-        let axes = lane_axes(coords, binding, source);
-        proof.enter_loop(axes, binding, source, body);
         if let Some(range) = counted_range(
             proof.current(),
             binding,

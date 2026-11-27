@@ -468,28 +468,28 @@ fn comma_head_matches_plain_nested_loops_in_cpu_device_package() {
     fs::write(
         source.join("main.fab"),
         r#"@ public
-kernel fill_device(mut ti32[2] device) → void {
-    for from device at [i] thread lane let old {
-        device[[i]] ← i
+kernel fill_comma(ti32[2] rows, ti32[3] cols, mut ti32[2, 3] out) → void {
+    for from rows, from cols at [i, j] thread lane let row, col {
+        out[[i, j]] ← row * 10 + col
+    }
+}
+
+@ public
+kernel fill_nested(ti32[2] rows, ti32[3] cols, mut ti32[2, 3] out) → void {
+    for from rows at [i] let row {
+        for from cols at [j] let col {
+            out[[i, j]] ← row * 10 + col
+        }
     }
 }
 
 main {
     let ti32[2] rows ← [10, 20] ↦ tensor<i32, [2]>
     let ti32[3] cols ← [1, 2, 3] ↦ tensor<i32, [3]>
-    mut ti32[2] device ← ti32[2] {}
-    fill_device(mut device)
     mut ti32[2, 3] comma ← ti32[2, 3] {}
     mut ti32[2, 3] nested ← ti32[2, 3] {}
-    for from rows, from cols at [i, j] thread lane let row, col {
-        comma[[i, j]] ← row * 10 + col
-    }
-    for from rows at [i] let row {
-        for from cols at [j] let col {
-            nested[[i, j]] ← row * 10 + col
-        }
-    }
-    print device
+    fill_comma(rows, cols, mut comma)
+    fill_nested(rows, cols, mut nested)
     print comma
     print nested
 }
@@ -512,8 +512,10 @@ locale = "en"
 "#,
     )
     .expect("write manifest");
+    let stats = directory.path().join("stats.json");
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["run", "--device", "cpu"])
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
         .arg(directory.path())
         .stdin(Stdio::null())
         .output()
@@ -524,8 +526,24 @@ locale = "en"
         output.status.success(),
         "stdout={stdout:?} stderr={stderr:?}"
     );
-    assert_eq!(
-        stdout,
-        "[0, 1]\n[101, 102, 103, 201, 202, 203]\n[101, 102, 103, 201, 202, 203]\n"
+    assert!(
+        stdout.ends_with("[101, 102, 103, 201, 202, 203]\n[101, 102, 103, 201, 202, 203]\n"),
+        "stdout={stdout:?}"
     );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(
+        launches.len(),
+        2,
+        "both compared kernels must launch through KIR: {kir}"
+    );
+    assert!(
+        launches
+            .iter()
+            .all(|launch| launch["target"] == "cranelift"),
+        "{kir}"
+    );
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
 }
