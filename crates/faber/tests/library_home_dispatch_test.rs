@@ -216,6 +216,96 @@ fn check_fmir_declaring_consumer_resolves_library_through_flag() {
     }
 }
 
+/// The `scripta/check-compile` library step: checking the provider checkout
+/// itself. The provider root is a library package whose modules self-import
+/// through the provider specifier, so only a run that honors the flag's home
+/// resolves its own `gradus:math` import; ignoring the flag refuses with PKG001
+/// `unknown_library_provider` (the embedded fallback cannot serve `gradus`).
+#[test]
+fn check_library_root_resolves_provider_self_imports_through_the_flag() {
+    let work = TempDir::new("faber-libhome-library-root", "dispatch");
+    let home = work.join("vendor");
+    let provider = home.join("gradus");
+    write(
+        &provider.join("faber.toml"),
+        "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    );
+    write(
+        &provider.join("src/math.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn math_marker() → int {\n    return 1\n}\n",
+    );
+    // The library module self-imports a sibling through the provider specifier,
+    // so checking the provider root must resolve its own imports.
+    write(
+        &provider.join("src/gradient.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:math\" math\n\n@ public\nfn gradient_marker() → int {\n    return math.math_marker()\n}\n",
+    );
+    let output = faber()
+        .args(["check", "--no-diagnostics"])
+        .arg("--library-home")
+        .arg(&home)
+        .arg(".")
+        .current_dir(&provider)
+        .output()
+        .expect("check library root with --library-home");
+    assert!(
+        output.status.success(),
+        "check must resolve the provider's own self-imports through the --library-home flag: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The `scripta/check-compile` run step: a consumer tool package nested inside
+/// the provider checkout, executed by a plain `faber run` with the flag's home
+/// and no `--target` (the default engine; distinct from the `--target clif-jit`
+/// route `clif_jit_test` pins). Ignoring the flag refuses the plain `gradus:*`
+/// imports with PKG001 `unknown_library_provider`.
+#[test]
+fn run_default_engine_resolves_plain_provider_imports_through_the_flag() {
+    let work = TempDir::new("faber-libhome-run-default-engine", "dispatch");
+    let home = work.join("vendor");
+    let provider = home.join("gradus");
+    write(
+        &provider.join("faber.toml"),
+        "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    );
+    write(
+        &provider.join("src/math.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn math_marker() → int {\n    return 1\n}\n",
+    );
+    write(
+        &provider.join("src/gradient.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:math\" math\n\n@ public\nfn gradient_marker() → int {\n    return math.math_marker()\n}\n",
+    );
+    let consumer = provider.join("exempla/gradient-seam");
+    write(
+        &consumer.join("faber.toml"),
+        "[package]\nname = \"gradient-seam\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    );
+    write(
+        &consumer.join("src/main.fab"),
+        "import from \"gradus:gradient\" gradient\nimport from \"gradus:math\" math\n\nmain {\n    print gradient.gradient_marker()\n    print math.math_marker()\n}\n",
+    );
+    let output = faber()
+        .arg("run")
+        .arg("--library-home")
+        .arg(&home)
+        .arg("exempla/gradient-seam")
+        .current_dir(&provider)
+        .output()
+        .expect("run consumer with --library-home");
+    assert!(
+        output.status.success(),
+        "plain run must resolve plain provider imports through the --library-home flag: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "1\n1\n",
+        "plain run must execute both provider markers"
+    );
+}
+
 #[test]
 fn configured_library_home_layers_embedded_norma_and_keeps_local_precedence() {
     let work = TempDir::new("faber-libhome-embedded-norma", "dispatch");
