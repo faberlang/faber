@@ -1,4 +1,5 @@
-//! Lowering pins for `lista ↦ tensor` error-channel propagation.
+//! Lowering pins for `lista ↦ tensor` error-channel propagation, and for the `tensor ↦
+//! vector`/`tensor ↦ matrix` element-list interning that `lower_analyzed_unit` pre-interns.
 
 use super::*;
 use crate::lower::FunctionBuilder;
@@ -113,4 +114,215 @@ fn literal_list_to_tensor_without_error_channel_or_handler_stays_direct() {
         })
     });
     assert!(has_direct_tensor_from_flat);
+}
+
+/// Types for `tensor ↦ vector` / `tensor ↦ matrix` lowering whose `lista<f32>` is never interned
+/// by the fixture itself, matching a module that never spells the element list.
+struct TensorFamilyConversionFixture {
+    types: TypeTable,
+    f32_ty: radix_semantic::TypeId,
+    tensor_for_vector: radix_semantic::TypeId,
+    tensor_for_matrix: radix_semantic::TypeId,
+    vector_ty: radix_semantic::TypeId,
+    matrix_ty: radix_semantic::TypeId,
+}
+
+fn tensor_family_conversion_fixture() -> TensorFamilyConversionFixture {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let d3 = types.intern_index(IndexExpr::Literal(3));
+    let d2 = types.intern_index(IndexExpr::Literal(2));
+    let vector_ty = types.vector_with_width(f32_ty, d3);
+    let matrix_shape = types.intern_index(IndexExpr::Tuple(vec![d2, d3]));
+    let matrix_ty = types.matrix_with_shape(f32_ty, matrix_shape);
+    let vector_shape = types.intern_index(IndexExpr::Tuple(vec![d3]));
+    let tensor_for_vector = types.tensor_with_shape(f32_ty, vector_shape);
+    let tensor_for_matrix = types.tensor_with_shape(f32_ty, matrix_shape);
+    TensorFamilyConversionFixture { types, f32_ty, tensor_for_vector, tensor_for_matrix, vector_ty, matrix_ty }
+}
+
+#[test]
+fn conversio_pre_interns_vector_and_matrix_element_lista() {
+    let mut fixture = tensor_family_conversion_fixture();
+    assert!(
+        fixture.types.find_array(fixture.f32_ty).is_none(),
+        "fixture must not intern lista<f32> itself"
+    );
+    crate::lower::ensure_conversio_vector_matrix_array_types(&mut fixture.types);
+    let lista = fixture
+        .types
+        .find_array(fixture.f32_ty)
+        .expect("vector and matrix element lista must be interned");
+    assert!(matches!(
+        fixture.types.get(lista),
+        Type::Array(element) if *element == fixture.f32_ty
+    ));
+}
+
+/// The flatten carrier of `tensor ↦ vector`/`tensor ↦ matrix` is the pre-interned `lista<T>`.
+fn flatten_return_types(builder: &FunctionBuilder<'_>) -> Vec<MirType> {
+    builder
+        .blocks
+        .iter()
+        .flat_map(|block| block.statements.iter())
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::RuntimeCall { call, .. }
+                if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorFlatten) =>
+            {
+                Some(call.return_ty.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn tensor_to_vector_conversio_lowers_once_the_element_lista_is_interned() {
+    let mut fixture = tensor_family_conversion_fixture();
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Path(SOURCE_DEF),
+        ty: Some(fixture.tensor_for_vector),
+        span: Span::default(),
+    };
+
+    // Without the pre-interned element list the read-only builder must refuse by issue, not
+    // intern a type of its own.
+    let mut refused = FunctionBuilder::new(&fixture.types);
+    refused.add_param(
+        SOURCE_DEF,
+        SOURCE_NAME,
+        fixture.tensor_for_vector,
+        HirParamMode::Owned,
+        Span::default(),
+    );
+    let entry = refused.fresh_block(Span::default());
+    refused.switch_to(entry);
+    assert!(
+        refused
+            .lower_tensor_to_vector_conversio(
+                &source,
+                fixture.vector_ty,
+                MirType::semantic(fixture.vector_ty),
+                Span::default(),
+            )
+            .is_none()
+    );
+    assert_eq!(
+        refused
+            .errors
+            .iter()
+            .map(|error| error.issue.as_str())
+            .collect::<Vec<_>>(),
+        ["unsupported_mir_lowering_vector_element_lista_type_before_mir_lowering"],
+        "the missing interned element lista must refuse by issue"
+    );
+    drop(refused);
+
+    // `lower_analyzed_unit` interns the element list before any body is lowered.
+    crate::lower::ensure_conversio_vector_matrix_array_types(&mut fixture.types);
+    let lista = fixture
+        .types
+        .find_array(fixture.f32_ty)
+        .expect("element lista interned");
+    let mut builder = FunctionBuilder::new(&fixture.types);
+    builder.add_param(
+        SOURCE_DEF,
+        SOURCE_NAME,
+        fixture.tensor_for_vector,
+        HirParamMode::Owned,
+        Span::default(),
+    );
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let vector = builder
+        .lower_tensor_to_vector_conversio(
+            &source,
+            fixture.vector_ty,
+            MirType::semantic(fixture.vector_ty),
+            Span::default(),
+        )
+        .expect("tensor to vector conversion lowers");
+    builder.terminate_current(MirTerminatorKind::Return(Some(vector)), Span::default());
+
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    assert_eq!(
+        flatten_return_types(&builder),
+        vec![MirType::semantic(lista)],
+        "the flatten carrier must be the pre-interned lista<f32>"
+    );
+}
+
+#[test]
+fn tensor_to_matrix_conversio_lowers_once_the_element_lista_is_interned() {
+    let mut fixture = tensor_family_conversion_fixture();
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Path(SOURCE_DEF),
+        ty: Some(fixture.tensor_for_matrix),
+        span: Span::default(),
+    };
+
+    let mut refused = FunctionBuilder::new(&fixture.types);
+    refused.add_param(
+        SOURCE_DEF,
+        SOURCE_NAME,
+        fixture.tensor_for_matrix,
+        HirParamMode::Owned,
+        Span::default(),
+    );
+    let entry = refused.fresh_block(Span::default());
+    refused.switch_to(entry);
+    assert!(
+        refused
+            .lower_tensor_to_matrix_conversio(
+                &source,
+                fixture.matrix_ty,
+                MirType::semantic(fixture.matrix_ty),
+                Span::default(),
+            )
+            .is_none()
+    );
+    assert_eq!(
+        refused
+            .errors
+            .iter()
+            .map(|error| error.issue.as_str())
+            .collect::<Vec<_>>(),
+        ["unsupported_mir_lowering_matrix_element_lista_type_before_mir_lowering"],
+        "the missing interned element lista must refuse by issue"
+    );
+    drop(refused);
+
+    crate::lower::ensure_conversio_vector_matrix_array_types(&mut fixture.types);
+    let lista = fixture
+        .types
+        .find_array(fixture.f32_ty)
+        .expect("element lista interned");
+    let mut builder = FunctionBuilder::new(&fixture.types);
+    builder.add_param(
+        SOURCE_DEF,
+        SOURCE_NAME,
+        fixture.tensor_for_matrix,
+        HirParamMode::Owned,
+        Span::default(),
+    );
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let matrix = builder
+        .lower_tensor_to_matrix_conversio(
+            &source,
+            fixture.matrix_ty,
+            MirType::semantic(fixture.matrix_ty),
+            Span::default(),
+        )
+        .expect("tensor to matrix conversion lowers");
+    builder.terminate_current(MirTerminatorKind::Return(Some(matrix)), Span::default());
+
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    assert_eq!(
+        flatten_return_types(&builder),
+        vec![MirType::semantic(lista)],
+        "the flatten carrier must be the pre-interned lista<f32>"
+    );
 }

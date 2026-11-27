@@ -633,6 +633,7 @@ pub fn lower_analyzed_unit(
     ensure_silu_f64_tensor_types(unit.hir, unit.interner, &mut types);
     ensure_map_iteration_array_types(&mut types);
     ensure_set_transform_snapshot_array_types(&mut types);
+    ensure_conversio_vector_matrix_array_types(&mut types);
     ensure_itera_coordinate_array_types(unit.hir, &mut types);
     ensure_enum_iteration_array_types(unit.hir, &mut types);
     ensure_intervallum_iteration_array_types(unit.hir, &mut types);
@@ -1334,6 +1335,29 @@ fn ensure_set_transform_snapshot_array_types(types: &mut TypeTable) {
         )]
         if let Type::Set(element) = types.get(TypeId(index as u32)) {
             elements.insert(*element);
+        }
+    }
+    for element in elements {
+        types.ensure_array(element);
+    }
+}
+
+/// Pre-intern `lista<T>` for every vector and matrix element type: `tensor ↦ vector` and
+/// `tensor ↦ matrix` conversions flatten the source into an element list before lane and cell
+/// projection, and a module that never spells `lista<T>` would otherwise leave that flat carrier
+/// uninterned for the read-only body builder.
+fn ensure_conversio_vector_matrix_array_types(types: &mut TypeTable) {
+    let mut elements = FxHashSet::default();
+    for index in 0..types.type_count() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
+        )]
+        match types.get(TypeId(index as u32)) {
+            Type::Vector(element, _) | Type::Matrix(element, _) => {
+                elements.insert(*element);
+            }
+            _ => {}
         }
     }
     for element in elements {
