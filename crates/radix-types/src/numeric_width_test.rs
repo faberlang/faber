@@ -1283,6 +1283,75 @@ fn a_float_bound_on_an_integer_width_reports_its_own_issue() {
 fn f32_and_f64_ranges_resolve_rounded_bounds_and_reject_empty_or_wrong_infinity() {
     use crate::Type;
 
+    assert_eq!(
+        crate::numeric_width::resolve_ranged_float(NumericWidth::F32, f64::NEG_INFINITY, 1.0, true,),
+        Ok((f64::NEG_INFINITY, 1.0))
+    );
+    for inclusive in [true, false] {
+        assert_eq!(
+            crate::numeric_width::resolve_ranged_float(
+                NumericWidth::F64,
+                0.0,
+                f64::INFINITY,
+                inclusive,
+            ),
+            Ok((0.0, f64::INFINITY)),
+            "inclusive={inclusive}"
+        );
+    }
+    assert_eq!(
+        crate::numeric_width::resolve_ranged_float(NumericWidth::F64, 0.0, f64::NEG_INFINITY, true,),
+        Err(WidthLowerIssue::RangedOutsideWidth)
+    );
+    assert_eq!(
+        crate::numeric_width::resolve_ranged_float(
+            NumericWidth::F32,
+            0.0,
+            f64::from(f32::MAX) * 2.0,
+            true,
+        ),
+        Err(WidthLowerIssue::RangedOutsideWidth)
+    );
+
+    for (kind, expected_inclusive) in [
+        (radix_syntax::RangeKind::Inclusive, true),
+        (radix_syntax::RangeKind::Exclusive, false),
+    ] {
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let mut reported = Vec::new();
+        let mut range = float_bound_range(0.0, "0.0", &mut interner);
+        if let GenericArgExpr::Range(range) = &mut range {
+            range.hi = radix_syntax::RangeBoundExpr::Unbounded {
+                negative: false,
+                span: range.span,
+            };
+            range.kind = kind;
+        }
+        let params = [
+            GenericArgExpr::Type(marker_expr("f64", &mut interner)),
+            range,
+        ];
+        let ty = crate::numeric_width::lower_ranged_word_with_sizes(
+            crate::IntPolicy::Trapping,
+            &params,
+            &interner,
+            &mut types,
+            &mut |_| None,
+            &mut |_| None,
+            &mut |issue| reported.push(issue),
+        )
+        .expect("correctly-sided infinite high bound should lower");
+        assert!(reported.is_empty(), "{reported:?}");
+        assert!(matches!(
+            types.get(ty),
+            Type::RangedFloat { width: NumericWidth::F64, lo, hi, hi_inclusive, .. }
+                if *lo == 0.0_f64.to_bits()
+                    && *hi == f64::INFINITY.to_bits()
+                    && *hi_inclusive == expected_inclusive
+        ));
+    }
+
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
     let mut reported = Vec::new();

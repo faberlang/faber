@@ -1071,9 +1071,10 @@ pub enum RangeEnd {
 ///
 /// # Errors
 ///
-/// Returns `RangedOutsideWidth` for a positive-infinite low end, negative-infinite high end,
-/// non-finite rounded finite bound, or endpoint outside the finite width; `RangedWidthUnsupported`
-/// for widths other than `f32` and `f64`; and `RangedEmpty` for reversed or empty rounded bounds.
+/// Returns `RangedOutsideWidth` for infinity on the wrong side, a finite bound that rounds
+/// outside the width, or NaN; `RangedWidthUnsupported` for widths other than `f32` and `f64`;
+/// and `RangedEmpty` for reversed or empty rounded bounds. Correctly-sided infinities remain
+/// IEEE endpoints (`-∞` low, `+∞` high), including for half-open ranges.
 pub fn resolve_ranged_float(
     width: NumericWidth,
     lo: f64,
@@ -1089,25 +1090,30 @@ pub fn resolve_ranged_float(
         return Err(WidthLowerIssue::RangedOutsideWidth);
     }
     let round = |value: f64| {
-        let value = match (width, value) {
-            (_, f64::NEG_INFINITY) => -max,
-            (_, f64::INFINITY) => max,
-            (NumericWidth::F32, value) => {
+        let value = match width {
+            NumericWidth::F32 if value.is_finite() => {
                 #[allow(clippy::cast_possible_truncation)]
                 {
                     value as f32 as f64
                 }
             }
-            (NumericWidth::F64, value) => value,
             _ => value,
         };
         if value == 0.0 { 0.0 } else { value }
     };
-    let lo = round(lo);
-    let hi = round(hi);
-    if !lo.is_finite() || !hi.is_finite() || lo < -max || hi > max {
+    let rounded_lo = round(lo);
+    let rounded_hi = round(hi);
+    if rounded_lo.is_nan()
+        || rounded_hi.is_nan()
+        || (lo.is_finite() && !rounded_lo.is_finite())
+        || (hi.is_finite() && !rounded_hi.is_finite())
+        || (rounded_lo.is_finite() && rounded_lo.abs() > max)
+        || (rounded_hi.is_finite() && rounded_hi.abs() > max)
+    {
         return Err(WidthLowerIssue::RangedOutsideWidth);
     }
+    let lo = rounded_lo;
+    let hi = rounded_hi;
     if lo > hi || (!inclusive && lo == hi) {
         return Err(WidthLowerIssue::RangedEmpty);
     }
