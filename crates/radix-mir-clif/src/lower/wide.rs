@@ -1067,8 +1067,9 @@ impl FunctionLower<'_, '_> {
     /// Both inputs belong to this function and must already lie in the exact interval. Inline
     /// results are range-guarded unless their bounds follow directly from the operands. Two values
     /// recorded as sign-extended `i64` operands can use a single `imul` because their product fits
-    /// `i128`; products without that provenance use `WIDE_MUL`, whose runtime helper checks both
-    /// `i128` overflow and the exact interval.
+    /// `i128`; products without that provenance check the carrier at run time, so operands that
+    /// are sign-extended `i64`s still take the inline multiply and only values beyond `i64` keep
+    /// `WIDE_MUL`, whose runtime helper checks both `i128` overflow and the exact interval.
     ///
     /// Division/remainder with two proven-narrow inputs uses `floor_div_exact`, including the valid
     /// `2^63` quotient of `i64::MIN / -1`. Other inputs use `WIDE_DIV` because CLIF has no `I128`
@@ -1104,9 +1105,32 @@ impl FunctionLower<'_, '_> {
             // range guard below is the only check it needs.
             MirBinOp::Mul if both_narrow => self.builder.ins().imul(a, b),
             MirBinOp::Mul => {
+                // PERF: an operand without the static sign-extension proof is an `i64`
+                // at run time in nearly every product, so a dynamic carrier check
+                // routes the common case to the inline multiply and leaves the runtime
+                // `i128` helper to values that are wide in fact. Two sign-extended `i64`s
+                // cannot overflow the `i128` product, so the range guard on the inline
+                // arm is the only check the fast path needs; the runtime arm traps on
+                // `i128` overflow and on leaving the exact interval itself.
                 let (alo, ahi) = self.split_wide(a);
                 let (blo, bhi) = self.split_wide(b);
-                return self.runtime_wide(&abi::WIDE_MUL, &[alo, ahi, blo, bhi]);
+                let a_fits = self.low_is_sign_extension(alo, ahi);
+                let b_fits = self.low_is_sign_extension(blo, bhi);
+                let fits = self.builder.ins().band(a_fits, b_fits);
+                let slow = self.builder.create_block();
+                let join = self.builder.create_block();
+                self.builder.append_block_param(join, types::I128);
+                let fast = self.builder.create_block();
+                self.builder.ins().brif(fits, fast, &[], slow, &[]);
+                self.builder.switch_to_block(fast);
+                let inline = self.builder.ins().imul(a, b);
+                self.range_guard(inline)?;
+                self.builder.ins().jump(join, &[inline.into()]);
+                self.builder.switch_to_block(slow);
+                let runtime = self.runtime_wide(&abi::WIDE_MUL, &[alo, ahi, blo, bhi])?;
+                self.builder.ins().jump(join, &[runtime.into()]);
+                self.builder.switch_to_block(join);
+                return Ok(self.builder.block_params(join)[0]);
             }
             MirBinOp::Div | MirBinOp::Mod => {
                 let remainder = op == MirBinOp::Mod;

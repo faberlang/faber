@@ -916,6 +916,178 @@ unsafe extern "C" fn wide_hi_value(_arena: *const std::ffi::c_void) -> i64 {
     WIDE_DIV_HIGH.load(Ordering::Relaxed)
 }
 
+static WIDE_MUL_CALLS: AtomicI64 = AtomicI64::new(0);
+static WIDE_MUL_HIGH: AtomicI64 = AtomicI64::new(0);
+
+/// Checked product over the runtime `wide_mul` ABI: the low half returns, the high half
+/// parks in the `WIDE_HI`-shaped slot, and every call is counted so a test can tell the
+/// inline multiply path from the runtime one.
+unsafe extern "C" fn wide_mul_value(
+    _arena: *const std::ffi::c_void,
+    alo: i64,
+    ahi: i64,
+    blo: i64,
+    bhi: i64,
+) -> i64 {
+    WIDE_MUL_CALLS.fetch_add(1, Ordering::SeqCst);
+    let a = (i128::from(ahi) << 64) | i128::from(alo as u64);
+    let b = (i128::from(bhi) << 64) | i128::from(blo as u64);
+    let product = a
+        .checked_mul(b)
+        .expect("the runtime arm keeps its products in the i128 carrier");
+    WIDE_MUL_HIGH.store((product >> 64) as i64, Ordering::Relaxed);
+    product as i64
+}
+
+unsafe extern "C" fn wide_hi_mul_value(_arena: *const std::ffi::c_void) -> i64 {
+    WIDE_MUL_HIGH.load(Ordering::Relaxed)
+}
+
+/// Run `(a * b) * c` through an entry calling a three-parameter callee and return the
+/// entry's result cell. The first product lands in a wide temp without the static
+/// sign-extension proof, so the second multiply routes by its dynamic carrier; the stub
+/// counter distinguishes the inline multiply path from the runtime `i128` product.
+fn run_wide_product_image(a: i64, b: i64, c: i64) -> [i64; 2] {
+    let types = TypeTable::new();
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(id)),
+            value: MirValue {
+                id: MirValueId(id),
+                kind: MirValueKind::Binary { op, lhs, rhs },
+                ty: integer,
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    };
+    let callee = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![
+            owned_param(0, integer),
+            owned_param(1, integer),
+            owned_param(2, integer),
+        ],
+        locals: vec![
+            integer_local(0, integer),
+            integer_local(1, integer),
+            integer_local(2, integer),
+        ],
+        temps: (0..2)
+            .map(|id| MirTemp {
+                id: MirTempId(id),
+                ty: integer,
+                span: Span::default(),
+            })
+            .collect(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                binary(
+                    0,
+                    MirBinOp::Mul,
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ),
+                binary(
+                    1,
+                    MirBinOp::Mul,
+                    MirOperand::Temp(MirTempId(0)),
+                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: integer,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: integer,
+            span: Span::default(),
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![
+                        MirOperand::Constant(MirConstant::Int(a)),
+                        MirOperand::Constant(MirConstant::Int(b)),
+                        MirOperand::Constant(MirConstant::Int(c)),
+                    ],
+                },
+                span: Span::default(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: integer,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![entry, callee],
+    };
+    unsafe extern "C" fn boundary(_arena: *const std::ffi::c_void) {}
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            probe_tokens as *const u8,
+        ),
+        (crate::abi::CALL_ENTER.name, boundary as *const u8),
+        (crate::abi::CALL_LEAVE.name, boundary as *const u8),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::WIDE_MUL.name, wide_mul_value as *const u8),
+        (crate::abi::WIDE_HI.name, wide_hi_mul_value as *const u8),
+    ];
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &symbols)
+        .expect("a wide product entry crosses the erased host ABI");
+    let mut probe = EmptyEntryProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: the token callback uses the hidden arena only as this live probe, and `cell` has
+    // room for the two words the shim stores.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    cell
+}
+
 /// Run `(a * b) op c` through an entry calling a three-parameter callee and return the
 /// entry's result cell. The product lands in a wide temp without the static
 /// sign-extension proof, so the division routes by its dynamic carrier; the stub counter
@@ -1089,6 +1261,33 @@ fn wide_division_routes_by_its_dynamic_carrier() {
     let cell = run_wide_division_image(4_000_000_000, 3_000_000_000, 0 - 7, MirBinOp::Div);
     assert_eq!(cell, [crate::abi::TAG_INT, -1_714_285_714_285_714_286]);
     assert_eq!(WIDE_DIV_CALLS.load(Ordering::SeqCst), 4);
+}
+
+/// A product whose wide temp factor is an `i64` at run time multiplies inline with the
+/// static narrow path's result and no runtime call, while a factor beyond `i64` but
+/// inside the exact interval stays on the runtime `i128` product with the same result.
+#[test]
+fn wide_product_routes_by_its_dynamic_carrier() {
+    WIDE_MUL_CALLS.store(0, Ordering::SeqCst);
+    // A product that stays inside `i64` after its first factor is a wide temp: the
+    // dynamic carrier check takes the inline multiply.
+    let cell = run_wide_product_image(101, 7, 5);
+    assert_eq!(cell, [crate::abi::TAG_INT, 3535]);
+    let cell = run_wide_product_image(0 - 101, 7, 5);
+    assert_eq!(cell, [crate::abi::TAG_INT, -3535]);
+    let cell = run_wide_product_image(4_000_000_000, 2, 5);
+    assert_eq!(cell, [crate::abi::TAG_INT, 40_000_000_000]);
+    let cell = run_wide_product_image(0 - 4_000_000_000, 2, 5);
+    assert_eq!(cell, [crate::abi::TAG_INT, -40_000_000_000]);
+    assert_eq!(WIDE_MUL_CALLS.load(Ordering::SeqCst), 0);
+
+    // A factor beyond `i64` but inside the exact interval stays on the runtime `i128`
+    // product; a zero co-factor keeps the returned product inside `i64`. A negative factor
+    // beyond `i64` would already be outside the exact interval, whose negative half ends at
+    // `i64::MIN`, so the runtime arm serves only the unsigned upper half in fact.
+    let cell = run_wide_product_image(4_000_000_000, 3_000_000_000, 0);
+    assert_eq!(cell, [crate::abi::TAG_INT, 0]);
+    assert_eq!(WIDE_MUL_CALLS.load(Ordering::SeqCst), 1);
 }
 
 /// A tensor-valued MIR unary (the generated backward companion's gelu) crosses to the
