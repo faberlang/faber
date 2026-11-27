@@ -230,6 +230,7 @@ fn multi_element_shape_has_no_runtime_extent() {
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -243,6 +244,7 @@ fn multi_element_shape_has_no_runtime_extent() {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -686,6 +688,7 @@ fn result_tuple_kernel_synthesizes_multi_output_signature() {
         source_local: None,
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     });
     assert_eq!(signature.accumulation_buffers.len(), 1);
     assert_eq!(signature.accumulation_buffers[0].binding, 4);
@@ -908,6 +911,7 @@ fn runtime_length_reduction_resolves_the_tree_reduction_contract() {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -923,6 +927,7 @@ fn runtime_length_reduction_resolves_the_tree_reduction_contract() {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -1483,6 +1488,7 @@ fn transpose_signature_applies_elementwise_style_dispatch() {
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -1496,6 +1502,7 @@ fn transpose_signature_applies_elementwise_style_dispatch() {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -2867,6 +2874,7 @@ fn record_resource(element_ty: MirType) -> MirKernelResource {
         source_local: None,
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     }
 }
 

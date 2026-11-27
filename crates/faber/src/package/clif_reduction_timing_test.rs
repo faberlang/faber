@@ -68,13 +68,8 @@ fn reduction_phase_timings() {
                     .expect("native JIT emission");
             let jit_ns = jit.elapsed().as_nanos();
             if let Some(session) = &session {
-                let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
-                let specs = DispatchValueSpecs {
-                    genus: genus_cell_specs(validated, &device_route.dispatch_targets),
-                    vectors: vector_param_specs(validated, &device_route.dispatch_targets),
-                    record_layouts,
-                    record_cells,
-                };
+                let specs =
+                    build_dispatch_value_specs(validated, interner, &device_route.dispatch_targets);
                 install(
                     Rc::clone(&session.dispatcher),
                     Vec::new(),

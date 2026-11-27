@@ -1716,6 +1716,7 @@ on the CPU device",
     let extents = image.extents;
     let empty_reductions = image.empty_reductions;
     let genus_layouts = image.genus_layouts;
+    let resource_sources = image.resource_sources;
     let fault_sites = image.fault_sites;
     let backward = std::mem::take(&mut image.backward);
     let param_buffers = std::mem::take(&mut image.param_buffers);
@@ -1939,6 +1940,9 @@ on the CPU device",
     dispatcher
         .borrow_mut()
         .set_genus_layouts(genus_layouts, interner.clone());
+    dispatcher
+        .borrow_mut()
+        .set_resource_sources(resource_sources);
     Ok(SessionDispatcher {
         dispatcher,
         image_build_ns,

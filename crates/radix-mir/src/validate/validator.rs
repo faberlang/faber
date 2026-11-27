@@ -122,6 +122,7 @@ fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &M
         enum_type_params,
         optional_struct_fields,
         nullable_struct_fields,
+        mutable_struct_fields,
         opaque_structs,
         sermo_def,
         meus_def,
@@ -152,6 +153,7 @@ fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &M
     assert_send(enum_type_params);
     assert_send(optional_struct_fields);
     assert_send(nullable_struct_fields);
+    assert_send(mutable_struct_fields);
     assert_send(opaque_structs);
     assert_send(sermo_def);
     assert_send(meus_def);

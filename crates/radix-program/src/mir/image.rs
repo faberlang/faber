@@ -87,6 +87,9 @@ pub struct FmirValidationMetadata {
     /// Fields declared `sponte`, recorded as nullable independently of default-based omission.
     /// An absent or empty set records no nullable fields.
     pub nullable_struct_fields: HashMap<DefId, HashSet<Symbol>>,
+    /// Fields declared `mut`/`varia`, distinguishing writable tensor fields under a `mut`
+    /// class kernel parameter from `let`/`fixum` fields.
+    pub mutable_struct_fields: HashMap<DefId, HashSet<Symbol>>,
     /// Nominal struct definitions flagged as opaque runtime carriers by lowering.
     /// An empty set classifies no struct payload as runtime-managed storage.
     pub opaque_structs: HashSet<DefId>,
@@ -176,6 +179,11 @@ pub(super) fn snapshot_validation_metadata(
             .collect(),
         nullable_struct_fields: validation
             .nullable_struct_fields
+            .iter()
+            .map(|(def, fields)| (*def, fields.iter().copied().collect()))
+            .collect(),
+        mutable_struct_fields: validation
+            .mutable_struct_fields
             .iter()
             .map(|(def, fields)| (*def, fields.iter().copied().collect()))
             .collect(),
@@ -273,6 +281,11 @@ pub(super) fn apply_validation_metadata(
         .collect();
     context.nullable_struct_fields = metadata
         .nullable_struct_fields
+        .iter()
+        .map(|(def, fields)| (*def, fields.iter().copied().collect()))
+        .collect();
+    context.mutable_struct_fields = metadata
+        .mutable_struct_fields
         .iter()
         .map(|(def, fields)| (*def, fields.iter().copied().collect()))
         .collect();

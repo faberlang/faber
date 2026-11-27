@@ -105,6 +105,7 @@ fn reduction_signature(length: u64, workgroup_x: u32, partials: u64) -> MirKerne
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -118,6 +119,7 @@ fn reduction_signature(length: u64, workgroup_x: u32, partials: u64) -> MirKerne
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -152,6 +154,7 @@ fn matmul_signature(shapes: MatMulShapes, dispatch_x: u64, dispatch_y: u64) -> M
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: vec![MirKernelResource {
             group: 0,
@@ -164,6 +167,7 @@ fn matmul_signature(shapes: MatMulShapes, dispatch_x: u64, dispatch_y: u64) -> M
             source_local: Some(MirLocalId(1)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         }],
         output: MirKernelResource {
             group: 0,
@@ -176,6 +180,7 @@ fn matmul_signature(shapes: MatMulShapes, dispatch_x: u64, dispatch_y: u64) -> M
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -210,6 +215,7 @@ fn transpose_signature(m: u64, n: u64) -> MirKernelSignature {
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -223,6 +229,7 @@ fn transpose_signature(m: u64, n: u64) -> MirKernelSignature {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -261,6 +268,7 @@ fn transformer_signature(input_count: u64, output_count: u64) -> MirKernelSignat
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -274,6 +282,7 @@ fn transformer_signature(input_count: u64, output_count: u64) -> MirKernelSignat
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -2313,6 +2322,7 @@ fn kernel_plan_refuses_signature_over_the_buffer_binding_maximum() {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         });
     }
     let validation = MirValidationContext::new(&types);
@@ -3772,6 +3782,7 @@ fn gather_signature() -> MirKernelSignature {
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: vec![MirKernelResource {
             group: 0,
@@ -3784,6 +3795,7 @@ fn gather_signature() -> MirKernelSignature {
             source_local: Some(MirLocalId(1)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         }],
         output: MirKernelResource {
             group: 0,
@@ -3796,6 +3808,7 @@ fn gather_signature() -> MirKernelSignature {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),

@@ -68,6 +68,7 @@ fn reduction_signature(length: u64, workgroup_x: u32, partials: u64) -> MirKerne
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -81,6 +82,7 @@ fn reduction_signature(length: u64, workgroup_x: u32, partials: u64) -> MirKerne
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -117,6 +119,7 @@ fn elementwise_signature(length: u64, workgroup_x: u32) -> MirKernelSignature {
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -130,6 +133,7 @@ fn elementwise_signature(length: u64, workgroup_x: u32) -> MirKernelSignature {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -167,6 +171,7 @@ fn matmul_signature(m: u64, k: u64, n: u64) -> MirKernelSignature {
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: vec![MirKernelResource {
             group: 0,
@@ -179,6 +184,7 @@ fn matmul_signature(m: u64, k: u64, n: u64) -> MirKernelSignature {
             source_local: Some(MirLocalId(1)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         }],
         output: MirKernelResource {
             group: 0,
@@ -191,6 +197,7 @@ fn matmul_signature(m: u64, k: u64, n: u64) -> MirKernelSignature {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -777,6 +784,7 @@ fn resources_map_from_kernel_resource() {
         source_local: None,
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     };
     let buffer = identity(0, "x", BufferRole::Input, BufferLifetime::PerStep);
     let mapped =
@@ -804,6 +812,7 @@ fn resources_map_from_kernel_resource() {
         source_local: None,
         source_name: Some("runtime_extent".to_owned()),
         reduced_projection: None,
+        class_origin: None,
     };
     assert!(
         DeviceResource::from_kernel_resource(buffer, version(1, element_ty, 1), &extent).is_none()

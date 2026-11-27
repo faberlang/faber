@@ -238,14 +238,67 @@ struct FieldSpec {
 /// Panics if a referenced type or index ID is outside the context's arenas. Padding/offset
 /// overflow can also panic when arithmetic overflow checks are enabled. Callers must supply
 /// consistent declaration metadata and terminating alias chains.
+/// Whether `ty` resolves (through aliases) to a nominal class (`Type::Struct`).
+#[must_use]
+pub fn is_struct_type(ty: MirType, ctx: &MirValidationContext<'_>) -> bool {
+    let types = ctx.types.as_table();
+    let mut id = ty.semantic_id();
+    while let Type::Alias(_, target) = types.get(id) {
+        id = *target;
+    }
+    matches!(types.get(id), Type::Struct(_))
+}
+
+/// Whether `ty` resolves (through aliases) to a dense tensor (`Type::Tensor`).
+#[must_use]
+pub fn is_tensor_field_type(ty: MirType, ctx: &MirValidationContext<'_>) -> bool {
+    let types = ctx.types.as_table();
+    let mut id = ty.semantic_id();
+    while let Type::Alias(_, target) = types.get(id) {
+        id = *target;
+    }
+    matches!(types.get(id), Type::Tensor(_, _))
+}
+
+/// Resolve a filtered subset of fields of a nominal class parameter (`Type::Struct`) into packed
+/// uniform bytes, preserving declaration order. Used by dead-field stripping and flattened kernel
+/// ABIs where tensor fields travel separately as storage-buffer bindings.
+///
+/// # Errors
+///
+/// Returns [`StructLayoutRefusal`] if the struct is opaque, generic, missing field metadata, or
+/// if any selected field has an unsupported, nullable, or overflowing layout, or if `selected`
+/// yields zero fields (`EmptyGenus`).
+pub fn resolve_struct_uniform_layout(
+    ty: MirType,
+    ctx: &MirValidationContext<'_>,
+    selected: &[Symbol],
+) -> Result<MirStructLayout, StructLayoutRefusal> {
+    resolve_struct_layout_selected(ty, ctx, Some(selected))
+}
+
+/// Resolve a nominal genus or structural record into its packed byte layout.
 pub fn resolve_struct_layout(
     ty: MirType,
     ctx: &MirValidationContext<'_>,
 ) -> Result<MirStructLayout, StructLayoutRefusal> {
+    resolve_struct_layout_selected(ty, ctx, None)
+}
+
+fn resolve_struct_layout_selected(
+    ty: MirType,
+    ctx: &MirValidationContext<'_>,
+    selected: Option<&[Symbol]>,
+) -> Result<MirStructLayout, StructLayoutRefusal> {
     let types = ctx.types.as_table();
-    let def_id = match types.get(ty.semantic_id()) {
+    let mut raw_id = ty.semantic_id();
+    while let Type::Alias(_, target) = types.get(raw_id) {
+        raw_id = *target;
+    }
+    let def_id = match types.get(raw_id) {
         Type::Struct(def_id) => *def_id,
-        Type::Record(_) => return resolve_record_layout(ty, ctx),
+        Type::Record(_) if selected.is_none() => return resolve_record_layout(ty, ctx),
+        Type::Record(_) => return Err(StructLayoutRefusal::NotAGenus),
         Type::Applied(_, _) | Type::Param(_) => return Err(StructLayoutRefusal::Generic),
         _ => return Err(StructLayoutRefusal::NotAGenus),
     };
@@ -268,11 +321,22 @@ pub fn resolve_struct_layout(
     if order.is_empty() {
         return Err(StructLayoutRefusal::EmptyGenus);
     }
-    let mut specs = Vec::with_capacity(order.len());
+    let chosen: Vec<Symbol> = match selected {
+        Some(wanted) => order
+            .iter()
+            .copied()
+            .filter(|name| wanted.contains(name))
+            .collect(),
+        None => order.clone(),
+    };
+    if chosen.is_empty() {
+        return Err(StructLayoutRefusal::EmptyGenus);
+    }
+    let mut specs = Vec::with_capacity(chosen.len());
     // Declaration order is part of the genus ABI: map iteration could silently change both
     // field offsets and the layout used by host codecs. Nullable flags must be checked before
     // the base field type, which otherwise looks like an ordinary admitted scalar.
-    for name in order {
+    for name in &chosen {
         let Some(field_ty) = fields.get(name) else {
             return Err(StructLayoutRefusal::UnknownFields);
         };

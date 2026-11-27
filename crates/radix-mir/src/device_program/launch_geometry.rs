@@ -1285,6 +1285,7 @@ fn default_signature(
         source_local: None,
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     };
     MirKernelSignature {
         function: unit.function,

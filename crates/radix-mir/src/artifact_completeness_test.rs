@@ -75,6 +75,7 @@ fn fixture_metadata(program: &MirProgram) -> MirDeviceFunctionMetadataMap {
                     visibility: MirFunctionVisibility::Public,
                     origin: MirFunctionOrigin::Source,
                     lane_domain_local: None,
+                    lane_domain_field: None,
                     refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: crate::device::KernelTier::Default,

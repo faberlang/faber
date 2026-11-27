@@ -24,15 +24,28 @@ enum Field {
     Vec2,
     Bool,
     NestedGenus,
+    Tensor,
 }
 
 #[derive(Clone, Copy)]
 enum Body {
     Empty,
-    /// `local = p.field[idx]`
+    /// `local = p.field`
     Read(usize),
-    /// `p.field[idx] = 1.0`
+    /// `local_i = p.field_i` for every declared field (for non-tensor/unsupported testing)
+    ReadAll,
+    /// `p.field = 1.0`
     Write(usize),
+    /// `local = p.field[0]`
+    TensorRead(usize),
+    /// `p.field[0] = 1.0`
+    TensorWrite(usize),
+    /// `local = p.f0; p.f1[0] = p.f2[0]` (reads f0 scalar/vec + f2 tensor, writes f1 tensor)
+    MixedTensorAndUniformWrite {
+        scalar_field: usize,
+        read_tensor: usize,
+        write_tensor: usize,
+    },
     /// `local = p` (the whole genus used as a value)
     WholeCopy,
     /// declare a mutable genus local, construct it field-by-field, then read
@@ -58,9 +71,23 @@ struct Run {
 /// before the trailing Lane parameter: `g` genus, `i` input tensor, `m` `mut`
 /// output tensor. `lane_form == false` drops the Lane parameter.
 fn run(fields: &[Field], order: &str, body: Body, lane_form: bool) -> Run {
+    run_with_mut(fields, &[], order, body, lane_form)
+}
+
+/// Build and run a lane-form kernel with optional mutable struct fields. `order` lists declared
+/// parameters before the trailing Lane parameter: `g` read-only class, `G` `mut` class, `i`
+/// input tensor, `m` `mut` output tensor.
+fn run_with_mut(
+    fields: &[Field],
+    mutable_fields: &[usize],
+    order: &str,
+    body: Body,
+    lane_form: bool,
+) -> Run {
     let mut types = TypeTable::new();
     let f32_id = f32_ty(&mut types).semantic_id();
     let genus = types.intern(Type::Struct(GENUS));
+    let tensor_field_id = rank2_tensor_ty(&mut types, [2, 4]).semantic_id();
     let field_ids: Vec<TypeId> = fields
         .iter()
         .map(|field| match field {
@@ -71,6 +98,7 @@ fn run(fields: &[Field], order: &str, body: Body, lane_form: bool) -> Run {
             }
             Field::Bool => types.primitive(Primitive::Bivalens),
             Field::NestedGenus => types.intern(Type::Struct(DefId(8))),
+            Field::Tensor => tensor_field_id,
         })
         .collect();
     let tensor = rank2_tensor_ty(&mut types, [2, 4]);
@@ -84,6 +112,7 @@ fn run(fields: &[Field], order: &str, body: Body, lane_form: bool) -> Run {
     for (index, kind) in order.chars().enumerate() {
         let (ty, mode, mutable) = match kind {
             'g' => (genus, MirParamMode::Owned, false),
+            'G' => (genus, MirParamMode::MutRef, true),
             'i' => (tensor, MirParamMode::Ref, false),
             'm' => (tensor, MirParamMode::MutRef, true),
             other => panic!("unknown param kind {other}"),
@@ -122,10 +151,17 @@ fn run(fields: &[Field], order: &str, body: Body, lane_form: bool) -> Run {
         });
         next += 1;
     }
-    let genus_local = MirLocalId(u32::try_from(order.find('g').unwrap_or(0)).unwrap());
+    let genus_local = MirLocalId(u32::try_from(order.find(['g', 'G']).unwrap_or(0)).unwrap());
     let field_place = |index: usize| MirPlace {
         base: crate::MirPlaceBase::Local(genus_local),
         projections: vec![MirProjection::Field(sym(index))],
+    };
+    let field_elem_place = |index: usize| MirPlace {
+        base: crate::MirPlaceBase::Local(genus_local),
+        projections: vec![
+            MirProjection::Field(sym(index)),
+            MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))),
+        ],
     };
     let value = |kind, ty| MirValue {
         id: MirValueId(0),
@@ -136,6 +172,17 @@ fn run(fields: &[Field], order: &str, body: Body, lane_form: bool) -> Run {
     let assign = |place, value| MirStatement {
         kind: MirStatementKind::Assign { place, value },
         span: test_span(),
+    };
+    let mut next_val = 1u32;
+    let mut next_value = |kind, ty| {
+        let id = MirValueId(next_val);
+        next_val += 1;
+        MirValue {
+            id,
+            kind,
+            ty,
+            span: test_span(),
+        }
     };
     let statements = match body {
         Body::Empty => Vec::new(),
@@ -157,6 +204,29 @@ fn run(fields: &[Field], order: &str, body: Body, lane_form: bool) -> Run {
                 ),
             )]
         }
+        Body::ReadAll => fields
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                let ty = MirType::semantic(field_ids[index]);
+                let target = MirLocalId(next);
+                next += 1;
+                locals.push(MirLocal {
+                    id: target,
+                    name: None,
+                    ty,
+                    mutable: true,
+                    span: test_span(),
+                });
+                assign(
+                    MirPlace::local(target),
+                    next_value(
+                        MirValueKind::Operand(MirOperand::Place(field_place(index))),
+                        ty,
+                    ),
+                )
+            })
+            .collect(),
         Body::Write(index) => vec![assign(
             field_place(index),
             value(
@@ -164,6 +234,79 @@ fn run(fields: &[Field], order: &str, body: Body, lane_form: bool) -> Run {
                 MirType::semantic(field_ids[index]),
             ),
         )],
+        Body::TensorRead(index) => {
+            let ty = MirType::semantic(f32_id);
+            let target = MirLocalId(next);
+            locals.push(MirLocal {
+                id: target,
+                name: None,
+                ty,
+                mutable: true,
+                span: test_span(),
+            });
+            vec![assign(
+                MirPlace::local(target),
+                value(
+                    MirValueKind::Operand(MirOperand::Place(field_elem_place(index))),
+                    ty,
+                ),
+            )]
+        }
+        Body::TensorWrite(index) => vec![assign(
+            field_elem_place(index),
+            value(
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(1.0))),
+                MirType::semantic(f32_id),
+            ),
+        )],
+        Body::MixedTensorAndUniformWrite {
+            scalar_field,
+            read_tensor,
+            write_tensor,
+        } => {
+            let scalar_ty = MirType::semantic(field_ids[scalar_field]);
+            let scalar_target = MirLocalId(next);
+            next += 1;
+            locals.push(MirLocal {
+                id: scalar_target,
+                name: None,
+                ty: scalar_ty,
+                mutable: true,
+                span: test_span(),
+            });
+            let f32_ty = MirType::semantic(f32_id);
+            let read_target = MirLocalId(next);
+            locals.push(MirLocal {
+                id: read_target,
+                name: None,
+                ty: f32_ty,
+                mutable: true,
+                span: test_span(),
+            });
+            vec![
+                assign(
+                    MirPlace::local(scalar_target),
+                    next_value(
+                        MirValueKind::Operand(MirOperand::Place(field_place(scalar_field))),
+                        scalar_ty,
+                    ),
+                ),
+                assign(
+                    MirPlace::local(read_target),
+                    next_value(
+                        MirValueKind::Operand(MirOperand::Place(field_elem_place(read_tensor))),
+                        f32_ty,
+                    ),
+                ),
+                assign(
+                    field_elem_place(write_tensor),
+                    next_value(
+                        MirValueKind::Operand(MirOperand::Place(MirPlace::local(read_target))),
+                        f32_ty,
+                    ),
+                ),
+            ]
+        }
         Body::WholeCopy => {
             let target = MirLocalId(next);
             locals.push(MirLocal {
@@ -284,7 +427,14 @@ fn run(fields: &[Field], order: &str, body: Body, lane_form: bool) -> Run {
             .map(|(name, ty)| (*name, MirType::semantic(*ty)))
             .collect(),
     );
-    ctx.struct_field_order.insert(GENUS, order_syms);
+    ctx.struct_field_order.insert(GENUS, order_syms.clone());
+    let mutable_set: handroll::FxHashSet<Symbol> = mutable_fields
+        .iter()
+        .map(|&index| order_syms[index])
+        .collect();
+    if !mutable_set.is_empty() {
+        ctx.mutable_struct_fields.insert(GENUS, mutable_set);
+    }
     let validated = ValidatedMir::new(
         crate::MirProgram {
             functions: vec![function],
@@ -334,7 +484,7 @@ fn gate_admits_a_params_like_genus_read_through_field() {
 
 #[test]
 fn gate_refuses_a_genus_with_a_bool_field_by_name() {
-    let run = run(&[Field::F32, Field::Bool], "gim", Body::Empty, true);
+    let run = run(&[Field::F32, Field::Bool], "gim", Body::Read(1), true);
     assert!(
         shapes(&run.gate).contains(&"device genus parameter: bool field".to_owned()),
         "got {:?}",
@@ -344,7 +494,12 @@ fn gate_refuses_a_genus_with_a_bool_field_by_name() {
 
 #[test]
 fn gate_refuses_a_nested_genus_by_name() {
-    let run = run(&[Field::F32, Field::NestedGenus], "gim", Body::Empty, true);
+    let run = run(
+        &[Field::F32, Field::NestedGenus],
+        "gim",
+        Body::Read(1),
+        true,
+    );
     assert!(
         shapes(&run.gate).contains(&"device genus parameter: nested genus field".to_owned()),
         "got {:?}",
@@ -433,7 +588,7 @@ fn gate_refuses_a_genus_parameter_outside_lane_form() {
 #[test]
 fn abi_binds_a_genus_between_tensors_at_its_declared_position() {
     // declared order: input tensor, genus, mut output.
-    let run = run(&PARAMS_LIKE, "igm", Body::Read(0), true);
+    let run = run(&PARAMS_LIKE, "igm", Body::ReadAll, true);
     let signature = run
         .signature
         .expect("the genus kernel has an ABI signature");
@@ -468,7 +623,7 @@ fn abi_binds_a_genus_between_tensors_at_its_declared_position() {
 
 #[test]
 fn reflection_carries_the_genus_as_raw_bytes_of_the_struct_size() {
-    let run = run(&PARAMS_LIKE, "igm", Body::Empty, true);
+    let run = run(&PARAMS_LIKE, "igm", Body::ReadAll, true);
     let reflection = run.reflection.expect("reflection");
     let genus = reflection
         .resources
@@ -482,7 +637,7 @@ fn reflection_carries_the_genus_as_raw_bytes_of_the_struct_size() {
 fn abi_binds_a_genus_first_when_it_is_the_only_input() {
     // The single non-output input is the genus: it must not take the
     // single-tensor-input arm.
-    let run = run(&PARAMS_LIKE, "gm", Body::Read(0), true);
+    let run = run(&PARAMS_LIKE, "gm", Body::ReadAll, true);
     let signature = run
         .signature
         .expect("the genus kernel has an ABI signature");
@@ -495,9 +650,118 @@ fn abi_binds_a_genus_first_when_it_is_the_only_input() {
 
 #[test]
 fn abi_refuses_an_unresolvable_genus_by_name() {
-    let run = run(&[Field::Bool], "igm", Body::Empty, true);
+    let run = run(&[Field::Bool], "igm", Body::Read(0), true);
     assert_eq!(
         run.signature.err().as_deref(),
         Some("device genus parameter: bool field")
     );
+}
+
+#[test]
+fn dead_field_stripping_omits_unused_class_fields_and_whole_unused_class_params() {
+    // Only field 0 (f32 = 4 bytes) is read; vec2 and f32 are stripped.
+    let partial = run(&PARAMS_LIKE, "igm", Body::Read(0), true);
+    assert!(partial.gate.is_capable(), "{:?}", shapes(&partial.gate));
+    let signature = partial.signature.expect("partial genus signature");
+    let genus = signature
+        .resources()
+        .find(|r| matches!(r.kind, MirKernelResourceKind::GenusParam { .. }))
+        .expect("genus resource");
+    assert_eq!(
+        genus.kind,
+        MirKernelResourceKind::GenusParam { size_bytes: 4 }
+    );
+    assert_eq!(genus.uniform_fields(), Some(&[sym(0)][..]));
+
+    // Empty body strips the entire unused class param (even with bool/nested fields).
+    let all_dead = run(
+        &[Field::F32, Field::Bool, Field::NestedGenus, Field::Tensor],
+        "igm",
+        Body::Empty,
+        true,
+    );
+    assert!(all_dead.gate.is_capable(), "{:?}", shapes(&all_dead.gate));
+    let dead_sig = all_dead.signature.expect("dead-stripped signature");
+    let bindings: Vec<_> = dead_sig
+        .resources_by_binding()
+        .map(|r| (r.binding, r.kind, r.source_local))
+        .collect();
+    assert_eq!(
+        bindings,
+        vec![
+            (0, MirKernelResourceKind::StorageBuffer, Some(MirLocalId(0))),
+            (1, MirKernelResourceKind::StorageBuffer, Some(MirLocalId(2))),
+        ]
+    );
+}
+
+#[test]
+fn tensor_fields_flatten_with_read_and_mut_readwrite_bindings() {
+    let fields = [
+        Field::Vec2,
+        Field::Tensor, // live read-only (`let`)
+        Field::Tensor, // live writable (`mut`)
+        Field::Tensor, // unused (dead-stripped)
+    ];
+    let run = run_with_mut(
+        &fields,
+        &[2],
+        "G",
+        Body::MixedTensorAndUniformWrite {
+            scalar_field: 0,
+            read_tensor: 1,
+            write_tensor: 2,
+        },
+        true,
+    );
+    assert!(run.gate.is_capable(), "{:?}", shapes(&run.gate));
+    let sig = run.signature.expect("flattened class signature");
+    let summary: Vec<_> = sig
+        .resources_by_binding()
+        .map(|r| (r.binding, r.kind, r.access, r.source_field()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (
+                0,
+                MirKernelResourceKind::StorageBuffer,
+                crate::abi::MirKernelResourceAccess::Read,
+                Some(sym(1)),
+            ),
+            (
+                1,
+                MirKernelResourceKind::StorageBuffer,
+                crate::abi::MirKernelResourceAccess::ReadWrite,
+                Some(sym(2)),
+            ),
+            (
+                2,
+                MirKernelResourceKind::GenusParam { size_bytes: 8 },
+                crate::abi::MirKernelResourceAccess::Read,
+                None,
+            ),
+        ]
+    );
+    assert_eq!(
+        sig.input
+            .uniform_fields()
+            .or_else(|| sig.extra_inputs.iter().find_map(|r| r.uniform_fields())),
+        Some(&[sym(0)][..])
+    );
+}
+
+#[test]
+fn class_tensor_field_writes_require_mut_param_and_mut_field() {
+    // Non-mut class param reading a tensor field passes gate & binds Read.
+    let read_only = run_with_mut(&[Field::Tensor], &[], "gm", Body::TensorRead(0), true);
+    assert!(read_only.gate.is_capable(), "{:?}", shapes(&read_only.gate));
+
+    // Non-mut class param writing to a `mut` field -> refused.
+    let read_only_param = run_with_mut(&[Field::Tensor], &[0], "g", Body::TensorWrite(0), true);
+    assert!(!read_only_param.gate.is_capable());
+
+    // Mut class param writing to a `let` field -> refused.
+    let immutable_field = run_with_mut(&[Field::Tensor], &[], "G", Body::TensorWrite(0), true);
+    assert!(!immutable_field.gate.is_capable());
 }

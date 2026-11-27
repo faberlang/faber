@@ -71,11 +71,27 @@ enum Transform {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Root {
+    Def(DefId),
+    ParamField(DefId, Symbol),
+}
+
+pub(super) struct StructTensorField {
+    pub(super) name: Symbol,
+    pub(super) ty: TypeId,
+    pub(super) mutable: bool,
+}
+
+pub(super) fn is_owned_root(owned: &FxHashSet<DefId>, root: Root) -> bool {
+    matches!(root, Root::Def(def) if owned.contains(&def))
+}
+
 /// One possible backing allocation or conservative parameter-alias class.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Storage {
-    /// Module-local definition used as the identity, not a runtime pointer or an allocation ID.
-    root: DefId,
+    /// Module-local definition or parameter-field identity, not a runtime pointer.
+    root: Root,
     /// Empty for direct storage; view operations preserve the root and extend this chain.
     transforms: Vec<Transform>,
 }
@@ -96,7 +112,7 @@ struct Facts {
 
 impl Facts {
     /// Start a direct-storage identity for an allocation, value copy, or parameter class.
-    fn fresh(root: DefId) -> Self {
+    fn fresh(root: Root) -> Self {
         Self {
             storage: vec![Storage {
                 root,
@@ -154,9 +170,9 @@ struct Aliases {
     /// Possible storage for each bound definition; absent paths initially yield empty facts.
     values: FxHashMap<DefId, Facts>,
     /// Declared type of each possible storage root, used only for proofs that need physical shape.
-    root_types: FxHashMap<DefId, TypeId>,
+    root_types: FxHashMap<Root, TypeId>,
     /// Field storage by backing root and field symbol, so aliases share field facts too.
-    fields: FxHashMap<(DefId, Symbol), Facts>,
+    fields: FxHashMap<(Root, Symbol), Facts>,
     /// Initializers of the immutable locals of the analysed body: an affine
     /// address or a constant bound may resolve through them, because an
     /// immutable local keeps its initializer's value for its whole life.
@@ -171,7 +187,7 @@ struct Aliases {
     /// Variables a call may rebind (the call's argument variables).
     poisoned_vars: FxHashSet<DefId>,
     /// Roots whose field facts a call may rewrite.
-    poisoned_roots: FxHashSet<DefId>,
+    poisoned_roots: FxHashSet<Root>,
     /// Numeric-constrained generic parameters of the enclosing function.
     numeric_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
     /// Whole-body loss of trust: opaque effects or failure to settle the bounded equations.
@@ -201,6 +217,7 @@ impl Aliases {
         receiver: Option<&Receiver>,
         numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
         constants: &FxHashSet<DefId>,
+        struct_fields: Option<&FxHashMap<DefId, Vec<StructTensorField>>>,
     ) -> Self {
         let mut result = Self::build_aliases(
             params,
@@ -212,6 +229,7 @@ impl Aliases {
             receiver,
             numeric_params,
             constants,
+            struct_fields,
         );
         result.init_coords =
             InitCoords::resolve(&result.inits, &result.bindings, &result.poisoned_vars);
@@ -235,6 +253,7 @@ impl Aliases {
         receiver: Option<&Receiver>,
         numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
         constants: &FxHashSet<DefId>,
+        struct_fields: Option<&FxHashMap<DefId, Vec<StructTensorField>>>,
     ) -> Self {
         let mut declarations = Declarations::default();
         declarations.visit_block(body);
@@ -255,18 +274,21 @@ impl Aliases {
             .collect();
         let mut root_types = params
             .iter()
-            .map(|param| (param.def_id, param.ty))
+            .map(|param| (Root::Def(param.def_id), param.ty))
             .collect::<FxHashMap<_, _>>();
         for local in &declarations.bindings {
             if let Some(ty) = local.ty {
-                root_types.entry(local.def_id).or_insert(ty);
+                root_types.entry(Root::Def(local.def_id)).or_insert(ty);
             }
         }
+        let (values, fields, field_types) = parameter_roots(params, types, mode, struct_fields);
+        root_types.extend(field_types);
         let mut result = Self {
             bindings: declarations.bindings,
             stores: declarations.stores,
-            values: parameter_roots(params, types, mode),
+            values,
             root_types,
+            fields,
             inits,
             numeric_params: numeric_params.clone(),
             constants: constants.clone(),
@@ -275,11 +297,12 @@ impl Aliases {
         if let Some(receiver) = receiver {
             result
                 .values
-                .insert(receiver.ego, Facts::fresh(receiver.ego));
+                .insert(receiver.ego, Facts::fresh(Root::Def(receiver.ego)));
             for (name, field) in &receiver.fields {
-                result
-                    .fields
-                    .insert((receiver.ego, *name), Facts::fresh(*field));
+                result.fields.insert(
+                    (Root::Def(receiver.ego), *name),
+                    Facts::fresh(Root::Def(*field)),
+                );
             }
         }
         // Each poison round only grows the poisoned sets, so a few rounds per
@@ -310,7 +333,7 @@ impl Aliases {
             // provenance: access collection later ignores statement and branch order.
             for local in self.bindings.clone() {
                 let facts = if local.ty.is_some_and(|ty| types.is_copy_view(ty)) {
-                    Facts::fresh(local.def_id)
+                    Facts::fresh(Root::Def(local.def_id))
                 } else if let Some(init) = &local.init {
                     self.initializer(init, local.def_id, types, interner)
                 } else {
@@ -327,7 +350,7 @@ impl Aliases {
                                 && local.ty.is_some_and(|ty| types.is_copy_view(ty))
                         });
                         self.values.entry(*def).or_default().merge(if copied {
-                            Facts::fresh(*def)
+                            Facts::fresh(Root::Def(*def))
                         } else {
                             facts
                         });
@@ -385,11 +408,11 @@ impl Aliases {
     }
 
     /// A root and every root reachable through its recorded fields.
-    fn poison_root(&mut self, root: DefId) {
+    fn poison_root(&mut self, root: Root) {
         if !self.poisoned_roots.insert(root) {
             return;
         }
-        let reachable: Vec<DefId> = self
+        let reachable: Vec<Root> = self
             .fields
             .iter()
             .filter(|((owner, _), _)| *owner == root)
@@ -410,6 +433,7 @@ impl Aliases {
         types: &TypeTable,
         interner: &Interner,
     ) -> Facts {
+        let root = Root::Def(root);
         match &expr.kind {
             HirExpressionKind::Vacua | HirExpressionKind::Array(_) => Facts::fresh(root),
             // Factory initialization needs its own root rather than the receiver's aliases.
@@ -501,7 +525,9 @@ impl Aliases {
             return Facts::unknown();
         }
         match &expr.kind {
-            HirExpressionKind::Path(def) if self.constants.contains(def) => Facts::fresh(*def),
+            HirExpressionKind::Path(def) if self.constants.contains(def) => {
+                Facts::fresh(Root::Def(*def))
+            }
             HirExpressionKind::Path(def) if self.poisoned_vars.contains(def) => Facts::unknown(),
             HirExpressionKind::Path(def) => self.values.get(def).cloned().unwrap_or_default(),
             HirExpressionKind::Field(object, field) => {
@@ -614,16 +640,51 @@ fn parameter_roots(
     params: &[HirParam],
     types: &TypeTable,
     mode: ParamRoots,
-) -> FxHashMap<DefId, Facts> {
+    struct_fields: Option<&FxHashMap<DefId, Vec<StructTensorField>>>,
+) -> (
+    FxHashMap<DefId, Facts>,
+    FxHashMap<(Root, Symbol), Facts>,
+    FxHashMap<Root, TypeId>,
+) {
     let mut roots = FxHashMap::default();
-    let mut shared: Option<DefId> = None;
+    let mut fields = FxHashMap::default();
+    let mut field_types = FxHashMap::default();
+    let mut shared: Option<Root> = None;
     for param in params {
-        let Some(root) = param_root(param, types, mode, &mut shared) else {
+        if let Some(root) = param_root(param, types, mode, &mut shared) {
+            roots.insert(param.def_id, Facts::fresh(root));
+            continue;
+        }
+        let own = matches!(param.mode, HirParamMode::Ex) || types.is_own_view(param.ty);
+        if own {
+            continue;
+        }
+        let Some(struct_def) = super::fragment_definition::struct_def_from_type(param.ty, types)
+        else {
             continue;
         };
-        roots.insert(param.def_id, Facts::fresh(root));
+        let Some(tensor_fields) = struct_fields.and_then(|map| map.get(&struct_def)) else {
+            continue;
+        };
+        if tensor_fields.is_empty() {
+            continue;
+        }
+        let param_root_id = Root::Def(param.def_id);
+        roots.insert(param.def_id, Facts::fresh(param_root_id));
+        let param_exclusive = matches!(param.mode, HirParamMode::In)
+            || types.is_mut_view(param.ty)
+            || types.is_copy_view(param.ty);
+        for field in tensor_fields {
+            let root = if mode == ParamRoots::PerParam || (param_exclusive && field.mutable) {
+                Root::ParamField(param.def_id, field.name)
+            } else {
+                *shared.get_or_insert(Root::ParamField(param.def_id, field.name))
+            };
+            field_types.insert(root, field.ty);
+            fields.insert((param_root_id, field.name), Facts::fresh(root));
+        }
     }
-    roots
+    (roots, fields, field_types)
 }
 
 /// The root a tensor parameter reads and writes through, if it has one. In
@@ -633,8 +694,8 @@ fn param_root(
     param: &HirParam,
     types: &TypeTable,
     mode: ParamRoots,
-    shared: &mut Option<DefId>,
-) -> Option<DefId> {
+    shared: &mut Option<Root>,
+) -> Option<Root> {
     let (_, inner) = types.peel_access_marker(param.ty);
     if !matches!(types.get(inner), Type::Tensor(_, _)) {
         return None;
@@ -642,11 +703,11 @@ fn param_root(
     let own = matches!(param.mode, HirParamMode::Ex) || types.is_own_view(param.ty);
     let mutable = matches!(param.mode, HirParamMode::In) || types.is_mut_view(param.ty);
     if types.is_copy_view(param.ty) || mutable || mode == ParamRoots::PerParam && !own {
-        Some(param.def_id)
+        Some(Root::Def(param.def_id))
     } else if own {
         None
     } else {
-        Some(*shared.get_or_insert(param.def_id))
+        Some(*shared.get_or_insert(Root::Def(param.def_id)))
     }
 }
 
@@ -1380,7 +1441,7 @@ fn lane_coordinate_permutation(
 fn permuted_lane_store(
     permutation: &[DefId],
     composed: &[Coordinate],
-    root: DefId,
+    root: Root,
     source: &HirExpression,
     aliases: &Aliases,
     types: &TypeTable,
@@ -1842,7 +1903,7 @@ impl BodyProof<'_> {
                     || borrowed
                         && (facts.unknown
                             || facts.storage.is_empty()
-                            || facts.storage.iter().any(|s| !owned.contains(&s.root)))
+                            || facts.storage.iter().any(|s| !is_owned_root(owned, s.root)))
                 {
                     self.decline(target.span, "outer_local_mutation");
                 }
@@ -1852,7 +1913,7 @@ impl BodyProof<'_> {
                 let owned = &self.owner().owned;
                 if facts.unknown
                     || facts.storage.is_empty()
-                    || facts.storage.iter().any(|s| !owned.contains(&s.root))
+                    || facts.storage.iter().any(|s| !is_owned_root(owned, s.root))
                 {
                     self.decline(target.span, "outer_storage_mutation");
                 }
@@ -2326,7 +2387,7 @@ fn prove(
     }
     // Discover every shared write before checking reads: a read can precede a conflicting store,
     // or sit in a different branch, and still interfere with another concurrently running lane.
-    let mut writes: FxHashMap<DefId, WrittenAccesses> = FxHashMap::default();
+    let mut writes: FxHashMap<Root, WrittenAccesses> = FxHashMap::default();
     for access in proof.accesses.iter().filter(|a| a.write) {
         if access.facts.unknown || access.facts.storage.is_empty() {
             proof
@@ -2335,7 +2396,7 @@ fn prove(
         }
         let owner = &proof.loops[access.owner];
         for storage in &access.facts.storage {
-            if owner.owned.contains(&storage.root) {
+            if is_owned_root(&owner.owned, storage.root) {
                 continue;
             }
             let physical = access
@@ -2661,6 +2722,7 @@ impl Scopes<'_> {
             None,
             numeric_params,
             &self.module.constants,
+            Some(&self.module.struct_tensor_fields),
         );
         let mut loops = Loops {
             aliases: &aliases,
@@ -2846,13 +2908,24 @@ impl HirVisitor for ThreadReturns {
 ///
 /// May panic if HIR type IDs do not belong to `types`. Internal access collection requires a
 /// nonempty loop stack, established by the lane and reduction-term entry paths.
+#[cfg(test)]
 pub(crate) fn check(
     hir: &HirModule,
     types: &TypeTable,
     interner: &Interner,
     target: Target,
 ) -> Vec<SemanticError> {
-    let module = Module::build(hir, types, interner);
+    check_with_resolver(hir, types, interner, target, None)
+}
+
+pub(crate) fn check_with_resolver(
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &Interner,
+    target: Target,
+    resolver: Option<&crate::scope::Resolver>,
+) -> Vec<SemanticError> {
+    let module = Module::build_with_resolver(hir, types, interner, resolver);
     let mut scopes = Scopes {
         module: &module,
         types,

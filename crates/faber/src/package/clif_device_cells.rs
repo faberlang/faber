@@ -64,32 +64,167 @@ unsafe fn list_cell_iter(arena: &Arena, list: *mut List) -> impl Iterator<Item =
 /// its declaration position and re-typed with the spec's tag, mirroring how the generator
 /// stored the record. The struct definition names the value; field names come from the run
 /// route's interner, matching the dispatcher's layout lookup.
-pub(super) fn genus_struct_value(arena: &Arena, spec: &GenusCellSpec, record_bits: i64) -> Value {
+pub(super) fn genus_struct_value(
+    arena: &Arena,
+    state: &BridgeState,
+    spec: &GenusCellSpec,
+    record_bits: i64,
+) -> Value {
     let record = record_bits as *mut faber_rt_clif::Record;
     let mut fields = handroll::FxHashMap::default();
-    for (position, (name, tag)) in spec.fields.iter().enumerate() {
+    for (position, ((name, _), kind)) in spec.fields.iter().zip(spec.field_kinds.iter()).enumerate()
+    {
         // SAFETY: the generator emitted a live record handle in this cell.
         let bits = unsafe {
             faber_rt_clif::__faber_clif_v1_record_get(
                 arena as *const Arena,
                 record,
-                position as i64,
+                i64::try_from(position)
+                    .unwrap_or_else(|_| trap(arena, "device bridge genus field index")),
             )
         };
-        let value = match *tag {
-            t if t == abi::TAG_INT as i32 => Value::Int(bits),
-            t if t == abi::TAG_FLOAT as i32 || t == abi::TAG_FLOAT32 as i32 => {
-                Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
-            }
-            t if t == abi::TAG_BOOL as i32 => Value::Bool(bits != 0),
-            t if t == abi::TAG_TEXT as i32 => {
-                Value::Str(radix_mir_values::value::Text::new(read_text_cell(bits)))
-            }
-            _ => trap(arena, "device bridge genus field tag"),
-        };
+        let value = decode_genus_field(arena, state, kind, bits);
         fields.insert(*name, value);
     }
     Value::Struct(spec.def, Rc::new(RefCell::new(fields)))
+}
+
+fn decode_genus_field(
+    arena: &Arena,
+    state: &BridgeState,
+    kind: &GenusFieldKind,
+    bits: i64,
+) -> Value {
+    match kind {
+        GenusFieldKind::Scalar { cell_tag } => cell_value(arena, state, *cell_tag, bits),
+        GenusFieldKind::Vector { lane_tag, lanes } => {
+            let cells = unsafe { list_cells(arena, bits as *mut List) };
+            if cells.len() != *lanes {
+                trap(arena, "device bridge genus vector lane count");
+            }
+            let items = cells
+                .into_iter()
+                .map(|(cell_tag, cell_bits)| {
+                    if cell_tag != *lane_tag {
+                        trap(arena, "device bridge genus vector lane tag");
+                    }
+                    cell_value(arena, state, cell_tag, cell_bits)
+                })
+                .collect();
+            Value::Vector(Rc::new(RefCell::new(items)))
+        }
+        GenusFieldKind::Array { lane_tag, len } => {
+            let cells = unsafe { list_cells(arena, bits as *mut List) };
+            if cells.len() != *len {
+                trap(arena, "device bridge genus array length");
+            }
+            let items = cells
+                .into_iter()
+                .map(|(cell_tag, cell_bits)| {
+                    if cell_tag != *lane_tag {
+                        trap(arena, "device bridge genus array lane tag");
+                    }
+                    cell_value(arena, state, cell_tag, cell_bits)
+                })
+                .collect();
+            Value::Array(Rc::new(RefCell::new(items)))
+        }
+        GenusFieldKind::Struct(def) => {
+            let Some(nested) = state.value_specs.genus_defs.get(def) else {
+                trap(arena, "device bridge nested genus metadata");
+            };
+            genus_struct_value(arena, state, nested, bits)
+        }
+        GenusFieldKind::Optional { inner, .. } => {
+            match unsafe { faber_rt_clif::optional_cell(bits as *const faber_rt_clif::Present) } {
+                None => Value::Nil,
+                Some((_, inner_bits)) => decode_genus_field(arena, state, inner, inner_bits),
+            }
+        }
+    }
+}
+
+fn encode_genus_field(
+    arena: &Arena,
+    state: &mut BridgeState,
+    kind: &GenusFieldKind,
+    value: &Value,
+) -> (i32, i64) {
+    match kind {
+        GenusFieldKind::Scalar { cell_tag } => {
+            encode_scalar_with_tag(arena, state, *cell_tag, value)
+        }
+        GenusFieldKind::Vector { lane_tag, lanes } => {
+            let Value::Vector(items) = value else {
+                trap(arena, "device bridge genus vector field");
+            };
+            let items = items.borrow();
+            if items.len() != *lanes {
+                trap(arena, "device bridge genus vector lane count");
+            }
+            let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+            for item in items.iter() {
+                let (tag, bits) = encode_scalar_with_tag(arena, state, *lane_tag, item);
+                if tag != *lane_tag {
+                    trap(arena, "device bridge genus vector lane tag");
+                }
+                unsafe { push_cell(arena, list, tag, bits) };
+            }
+            (abi::TAG_LIST as i32, list as i64)
+        }
+        GenusFieldKind::Array { lane_tag, len } => {
+            let Value::Array(items) = value else {
+                trap(arena, "device bridge genus array field");
+            };
+            let items = items.borrow();
+            if items.len() != *len {
+                trap(arena, "device bridge genus array length");
+            }
+            let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+            for item in items.iter() {
+                let (tag, bits) = encode_scalar_with_tag(arena, state, *lane_tag, item);
+                if tag != *lane_tag {
+                    trap(arena, "device bridge genus array lane tag");
+                }
+                unsafe { push_cell(arena, list, tag, bits) };
+            }
+            (abi::TAG_LIST as i32, list as i64)
+        }
+        GenusFieldKind::Struct(_) => value_cell(arena, state, value),
+        GenusFieldKind::Optional { inner, .. } => match value {
+            Value::Nil => (abi::TAG_OPT as i32, 0),
+            other => {
+                let (inner_tag, inner_bits) = encode_genus_field(arena, state, inner, other);
+                let present = faber_rt_clif::__faber_clif_v1_opt_some(
+                    arena as *const Arena,
+                    inner_tag,
+                    inner_bits,
+                );
+                (abi::TAG_OPT as i32, present as i64)
+            }
+        },
+    }
+}
+
+fn encode_scalar_with_tag(
+    arena: &Arena,
+    state: &mut BridgeState,
+    expected_tag: i32,
+    value: &Value,
+) -> (i32, i64) {
+    if expected_tag == abi::TAG_U64 as i32
+        && let Value::UInt(bits) = value
+    {
+        return (expected_tag, i64::from_ne_bytes(bits.to_ne_bytes()));
+    }
+    let (mut tag, bits) = value_cell(arena, state, value);
+    if expected_tag == abi::TAG_FLOAT32 as i32 && tag == abi::TAG_FLOAT as i32 {
+        tag = abi::TAG_FLOAT32 as i32;
+    }
+    if tag == abi::TAG_TENSOR as i32 && !state.tensors.pin(bits) {
+        trap(arena, "device bridge tensor handle");
+    }
+    (tag, bits)
 }
 
 fn record_tensor_struct_value(
@@ -325,52 +460,89 @@ pub(super) fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) 
             (abi::TAG_TENSOR as i32, handle)
         }
         Value::Struct(def, fields) => {
-            let Some(spec) = state.value_specs.record_cells.get(def).cloned() else {
-                trap(arena, "device bridge record cell layout");
-            };
-            let name = text_cell(spec.name.as_bytes()) as *const u8;
-            let record = unsafe {
-                faber_rt_clif::__faber_clif_v1_record_new(arena as *const Arena, name, 0)
-            };
-            for (position, (field, field_name, cell)) in spec.fields.iter().enumerate() {
-                let Some(value) = fields.borrow().get(field).cloned() else {
-                    trap(arena, "device bridge record field");
+            if let Some(spec) = state.value_specs.record_cells.get(def).cloned() {
+                let name = text_cell(spec.name.as_bytes()) as *const u8;
+                let record = unsafe {
+                    faber_rt_clif::__faber_clif_v1_record_new(arena as *const Arena, name, 0)
                 };
-                let (tag, bits) = match cell {
-                    FieldCell::Scalar(_) => value_cell(arena, state, &value),
-                    FieldCell::Array { lane_tag, len } => {
-                        let Value::Array(items) = value else {
-                            trap(arena, "device bridge record array field");
-                        };
-                        let items = items.borrow();
-                        if items.len() != *len {
-                            trap(arena, "device bridge record array length");
+                for (position, (field, field_name, cell)) in spec.fields.iter().enumerate() {
+                    let Some(value) = fields.borrow().get(field).cloned() else {
+                        trap(arena, "device bridge record field");
+                    };
+                    let (tag, bits) = match cell {
+                        FieldCell::Scalar(expected_tag) => {
+                            encode_scalar_with_tag(arena, state, *expected_tag, &value)
                         }
-                        let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
-                        for item in items.iter() {
-                            let (tag, bits) = value_cell(arena, state, item);
-                            if tag != *lane_tag {
-                                trap(arena, "device bridge record array lane tag");
+                        FieldCell::Array { lane_tag, len } => {
+                            let Value::Array(items) = value else {
+                                trap(arena, "device bridge record array field");
+                            };
+                            let items = items.borrow();
+                            if items.len() != *len {
+                                trap(arena, "device bridge record array length");
                             }
-                            unsafe { push_cell(arena, list, tag, bits) };
+                            let list =
+                                faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+                            for item in items.iter() {
+                                let (tag, bits) =
+                                    encode_scalar_with_tag(arena, state, *lane_tag, item);
+                                if tag != *lane_tag {
+                                    trap(arena, "device bridge record array lane tag");
+                                }
+                                unsafe { push_cell(arena, list, tag, bits) };
+                            }
+                            (abi::TAG_LIST as i32, list as i64)
                         }
-                        (abi::TAG_LIST as i32, list as i64)
-                    }
+                    };
+                    let field_text = text_cell(field_name.as_bytes()) as *const u8;
+                    unsafe {
+                        faber_rt_clif::__faber_clif_v1_record_set(
+                            arena as *const Arena,
+                            record,
+                            i64::try_from(position).unwrap_or_else(|_| {
+                                trap(arena, "device bridge record field index")
+                            }),
+                            field_text,
+                            tag,
+                            bits,
+                        )
+                    };
+                }
+                (abi::TAG_STRUCT as i32, record as i64)
+            } else if let Some(spec) = state.value_specs.genus_defs.get(def).cloned() {
+                let name = text_cell(spec.name.as_bytes()) as *const u8;
+                let record = unsafe {
+                    faber_rt_clif::__faber_clif_v1_record_new(arena as *const Arena, name, 0)
                 };
-                let field_text = text_cell(field_name.as_bytes()) as *const u8;
-                unsafe {
-                    faber_rt_clif::__faber_clif_v1_record_set(
-                        arena as *const Arena,
-                        record,
-                        i64::try_from(position)
-                            .unwrap_or_else(|_| trap(arena, "device bridge record field index")),
-                        field_text,
-                        tag,
-                        bits,
-                    )
-                };
+                for (position, (((field, _), field_name), kind)) in spec
+                    .fields
+                    .iter()
+                    .zip(spec.field_names.iter())
+                    .zip(spec.field_kinds.iter())
+                    .enumerate()
+                {
+                    let Some(value) = fields.borrow().get(field).cloned() else {
+                        trap(arena, "device bridge genus field");
+                    };
+                    let (tag, bits) = encode_genus_field(arena, state, kind, &value);
+                    let field_text = text_cell(field_name.as_bytes()) as *const u8;
+                    unsafe {
+                        faber_rt_clif::__faber_clif_v1_record_set(
+                            arena as *const Arena,
+                            record,
+                            i64::try_from(position).unwrap_or_else(|_| {
+                                trap(arena, "device bridge record field index")
+                            }),
+                            field_text,
+                            tag,
+                            bits,
+                        )
+                    };
+                }
+                (abi::TAG_STRUCT as i32, record as i64)
+            } else {
+                trap(arena, "device bridge record cell layout");
             }
-            (abi::TAG_STRUCT as i32, record as i64)
         }
         // A tuple result (a backward companion's gradients) crosses as a runtime list of
         // cells, the representation generated code gives a tuple. Its tensors are not pinned:

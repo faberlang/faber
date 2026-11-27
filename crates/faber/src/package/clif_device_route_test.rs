@@ -379,13 +379,7 @@ fn clif_jit_runs_f16_kernel_gemv_on_cpu_without_refusal() {
             let program =
                 radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &device_route)
                     .expect("f16 host+kernel program must not be declined by CLIF-JIT");
-            let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
-            let specs = DispatchValueSpecs {
-                genus: genus_cell_specs(validated, &targets),
-                vectors: vector_param_specs(validated, &targets),
-                record_layouts,
-                record_cells,
-            };
+            let specs = build_dispatch_value_specs(validated, interner, &targets);
             install(
                 Rc::clone(&dispatcher.dispatcher),
                 Vec::new(),

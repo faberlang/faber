@@ -287,6 +287,7 @@ fn a_kernel_call_body_origin_round_trips_through_the_binary_image() {
             visibility: MirFunctionVisibility::Private,
             origin: MirFunctionOrigin::KernelCallBody,
             lane_domain_local: None,
+            lane_domain_field: None,
             refused_backends: MirRefusedBackends::default(),
             width_refusal: None,
             tier: KernelTier::Default,

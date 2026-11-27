@@ -114,6 +114,8 @@ pub(super) struct RemappedValidation {
     optional_struct_fields: HashMap<DefId, HashSet<Symbol>>,
     /// Struct fields whose values may be null, distinct from omission at construction.
     nullable_struct_fields: HashMap<DefId, HashSet<Symbol>>,
+    /// Struct fields declared `mut`/`varia`.
+    mutable_struct_fields: HashMap<DefId, HashSet<Symbol>>,
     /// Variant definition to its owning enum definition; both are destination identities.
     variant_parents: HashMap<DefId, DefId>,
     /// Enum definition to its variants in semantic declaration order.
@@ -212,6 +214,10 @@ impl RemappedValidation {
             &mut self.nullable_struct_fields,
             &other.nullable_struct_fields,
         );
+        union_symbol_sets(
+            &mut self.mutable_struct_fields,
+            &other.mutable_struct_fields,
+        );
         for (variant, parent) in &other.variant_parents {
             self.variant_parents.entry(*variant).or_insert(*parent);
         }
@@ -276,6 +282,13 @@ impl RemappedValidation {
         for (def, fields) in &self.nullable_struct_fields {
             context
                 .nullable_struct_fields
+                .entry(*def)
+                .or_default()
+                .extend(fields.iter().copied());
+        }
+        for (def, fields) in &self.mutable_struct_fields {
+            context
+                .mutable_struct_fields
                 .entry(*def)
                 .or_default()
                 .extend(fields.iter().copied());
@@ -840,6 +853,14 @@ fn remap_struct_and_variant_defs(
                 .map(|name| remap_metadata_symbol(*name, source_interner, entry_interner)),
         );
     }
+    for (def, fields) in &source.mutable_struct_fields {
+        let dest = remap_nominal_def(*def);
+        out.mutable_struct_fields.entry(dest).or_default().extend(
+            fields
+                .iter()
+                .map(|name| remap_metadata_symbol(*name, source_interner, entry_interner)),
+        );
+    }
     for (variant, parent) in &source.variant_parents {
         out.variant_parents
             .entry(remap_variant_def(*variant))
@@ -1364,6 +1385,12 @@ fn remap_lowered_program_text_symbols<'a>(
             .map(|name| remap_metadata_symbol(name, source, target))
             .collect();
     }
+    for fields in context.mutable_struct_fields.values_mut() {
+        *fields = std::mem::take(fields)
+            .into_iter()
+            .map(|name| remap_metadata_symbol(name, source, target))
+            .collect();
+    }
     for fields in context.json_struct_field_keys.values_mut() {
         *fields = std::mem::take(fields)
             .into_iter()
@@ -1402,6 +1429,11 @@ fn remap_lowered_program_text_symbols<'a>(
         let remapped_types = TypeTable::from_snapshot(snapshot)
             .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
         context = context.with_owned_types(remapped_types);
+    }
+    for row in lowered.device_function_metadata.values_mut() {
+        if let Some(field) = row.lane_domain_field.as_mut() {
+            *field = remap_metadata_symbol(*field, source, target);
+        }
     }
     context.interner = radix_mir::MirInterner::Owned(std::sync::Arc::new(target.clone()));
     sync_context_closure_environments(&mut context, &lowered.closure_environments);

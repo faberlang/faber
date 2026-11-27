@@ -19,25 +19,43 @@ impl Lane<'_, '_> {
     /// A scalar field of a record-typed scalar parameter: a load at the
     /// field's byte offset from the packed bytes the parameter row points at.
     fn record_field(&mut self, param: &str, field: &str) -> Result<Val, PrintError> {
-        let record = self.scalars.get(param).ok_or_else(|| {
-            internal(format!(
-                "record `{param}`, which the kernel does not declare"
-            ))
-        })?;
-        let (Type::Record(layout), Some(&base)) = (&record.ty, record.parts.first()) else {
-            return Err(internal(format!("`{param}` is not a record parameter")));
+        let (base, offset, field_ty) = {
+            let record = self.scalars.get(param).ok_or_else(|| {
+                internal(format!(
+                    "record `{param}`, which the kernel does not declare"
+                ))
+            })?;
+            let (Type::Record(layout), Some(&base)) = (&record.ty, record.parts.first()) else {
+                return Err(internal(format!("`{param}` is not a record parameter")));
+            };
+            let field_layout = layout
+                .fields
+                .iter()
+                .find(|f| f.name == field)
+                .ok_or_else(|| internal(format!("record `{param}` has no field `{field}`")))?;
+            (base, field_layout.offset, field_layout.ty.clone())
         };
-        let layout = layout
-            .fields
-            .iter()
-            .find(|f| f.name == field)
-            .ok_or_else(|| internal(format!("record `{param}` has no field `{field}`")))?;
-        let Type::Scalar(scalar) = layout.ty else {
-            return Err(not_yet("a record field that is not a scalar"));
-        };
-        scalar_carrier(scalar)?;
-        let at = self.b.ins().iadd_imm_s(base, i64::from(layout.offset));
-        Ok(self.load_scalar(scalar, at))
+        match field_ty {
+            Type::Scalar(scalar) => {
+                scalar_carrier(scalar)?;
+                let at = self.b.ins().iadd_imm_s(base, i64::from(offset));
+                Ok(self.load_scalar(scalar, at))
+            }
+            Type::Vector { elem, width } => {
+                scalar_carrier(elem)?;
+                let elem_bytes = elem.size_bytes();
+                let mut parts = Vec::with_capacity(width.lanes() as usize);
+                for lane in 0..width.lanes() {
+                    let at = self
+                        .b
+                        .ins()
+                        .iadd_imm_s(base, i64::from(offset + lane * elem_bytes));
+                    parts.push(self.load_scalar(elem, at).one());
+                }
+                Ok(self.from_lanes(field_ty, parts))
+            }
+            _ => Err(not_yet("a record field that is not a scalar or vector")),
+        }
     }
 
     /// The scalar value of lane `lane` of `vector`, whether the vector travels

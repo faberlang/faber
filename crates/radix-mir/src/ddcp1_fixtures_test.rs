@@ -97,6 +97,7 @@ fn matmul_signature(m: u64, k: u64, n: u64) -> MirKernelSignature {
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: vec![MirKernelResource {
             group: 0,
@@ -109,6 +110,7 @@ fn matmul_signature(m: u64, k: u64, n: u64) -> MirKernelSignature {
             source_local: Some(MirLocalId(1)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         }],
         output: MirKernelResource {
             group: 0,
@@ -121,6 +123,7 @@ fn matmul_signature(m: u64, k: u64, n: u64) -> MirKernelSignature {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),

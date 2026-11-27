@@ -88,6 +88,9 @@ pub fn lane_write_maps(
         .resources()
         .filter(|r| r.access != MirKernelResourceAccess::Read)
     {
+        if resource.source_field().is_some() {
+            return None;
+        }
         // Fault records are not tensor parameters and have their own combine law.
         let Some(local) = resource.source_local else {
             continue;
@@ -104,7 +107,9 @@ pub fn lane_write_maps(
             }
             // Classification precedes the target filter intentionally: an unrelated indexed store
             // that cannot be identified must not disappear from an otherwise accepted write map.
-            let (target, index) = proof.addressed_tensor(place)?;
+            let (target, None, index) = proof.addressed_tensor_target(place)? else {
+                return None;
+            };
             if target != local {
                 continue;
             }

@@ -89,6 +89,7 @@ fn reduction_signature(length: u64, workgroup_x: u32, partials: u64) -> MirKerne
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -102,6 +103,7 @@ fn reduction_signature(length: u64, workgroup_x: u32, partials: u64) -> MirKerne
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -140,6 +142,7 @@ fn matmul_signature(shapes: MatMulShapes, dispatch_x: u64, dispatch_y: u64) -> M
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: vec![MirKernelResource {
             group: 0,
@@ -152,6 +155,7 @@ fn matmul_signature(shapes: MatMulShapes, dispatch_x: u64, dispatch_y: u64) -> M
             source_local: Some(MirLocalId(1)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         }],
         output: MirKernelResource {
             group: 0,
@@ -164,6 +168,7 @@ fn matmul_signature(shapes: MatMulShapes, dispatch_x: u64, dispatch_y: u64) -> M
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -216,6 +221,7 @@ fn transpose_signature(m: u64, n: u64) -> MirKernelSignature {
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -229,6 +235,7 @@ fn transpose_signature(m: u64, n: u64) -> MirKernelSignature {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -701,6 +708,7 @@ fn attention_signature(output_elements: u64) -> MirKernelSignature {
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -714,6 +722,7 @@ fn attention_signature(output_elements: u64) -> MirKernelSignature {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -1990,6 +1999,7 @@ fn transformer_signature(input_count: u64, output_count: u64) -> MirKernelSignat
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -2003,6 +2013,7 @@ fn transformer_signature(input_count: u64, output_count: u64) -> MirKernelSignat
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -2044,6 +2055,7 @@ fn runtime_transformer_signature_over(axes: &[u32]) -> MirKernelSignature {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         });
     }
     signature
@@ -2168,6 +2180,7 @@ fn rowop_runtime_extents_resolve_runtime_plans() {
         source_local: Some(MirLocalId(1)),
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     });
     let rms_validation = MirValidationContext::new(&rms_types);
     let plan = CollectionKernelPlan::from_transformer_op(
@@ -2550,6 +2563,7 @@ fn layer_norm_dynamic_epsilon_resolves_dynamic_plan() {
         source_local: Some(MirLocalId(2)),
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     });
     let literal_function = transformer_function(
         &mut types,
@@ -2633,6 +2647,7 @@ fn layer_norm_and_rms_plan_carry_literal_dims() {
         source_local: Some(MirLocalId(1)),
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     });
     let rms = CollectionKernelPlan::from_transformer_op(
         &rms_signature,
@@ -2955,6 +2970,7 @@ fn multi_output_contract_rejects_colliding_output_slots() {
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -2968,6 +2984,7 @@ fn multi_output_contract_rejects_colliding_output_slots() {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: vec![MirKernelResource {
             group: 0,
@@ -2980,6 +2997,7 @@ fn multi_output_contract_rejects_colliding_output_slots() {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         }],
         accumulation_buffers: Vec::new(),
         builtin_inputs: Vec::new(),
@@ -3567,6 +3585,7 @@ fn gather_runtime_signature(types: &mut TypeTable) -> MirKernelSignature {
         source_local: local,
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     };
     MirKernelSignature {
         function: MirFunctionId(0),
@@ -4121,6 +4140,7 @@ fn batched_matmul_signature(
             source_local: Some(MirLocalId(0)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: vec![MirKernelResource {
             group: 0,
@@ -4133,6 +4153,7 @@ fn batched_matmul_signature(
             source_local: Some(MirLocalId(1)),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         }],
         output: MirKernelResource {
             group: 0,
@@ -4145,6 +4166,7 @@ fn batched_matmul_signature(
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),
@@ -4440,6 +4462,7 @@ fn batched_masked_softmax_signature(
         source_local: local,
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     };
     MirKernelSignature {
         function: MirFunctionId(0),
@@ -5039,6 +5062,7 @@ fn row_plans_over_a_run_time_row_count_and_a_literal_width_state_each_axis() {
         source_local: Some(MirLocalId(1)),
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     });
     let validation = MirValidationContext::new(&types);
     let plan = CollectionKernelPlan::from_transformer_op(

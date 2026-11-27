@@ -101,6 +101,7 @@ pub(super) fn register_reference_candidates(
                 visibility: MirFunctionVisibility::Private,
                 origin: MirFunctionOrigin::InferredKernelEntry,
                 lane_domain_local: None,
+                lane_domain_field: None,
                 refused_backends: MirRefusedBackends::default(),
                 width_refusal: None,
                 tier: KernelTier::Default,
@@ -285,6 +286,7 @@ fn materialize_proven_with_roots(
                     MirFunctionOrigin::InferredKernelHelper
                 },
                 lane_domain_local: None,
+                lane_domain_field: None,
                 refused_backends: MirRefusedBackends::default(),
                 width_refusal: None,
                 tier: KernelTier::Default,
@@ -754,6 +756,7 @@ impl MirLowerer<'_> {
                         MirFunctionOrigin::InferredKernelHelper
                     },
                     lane_domain_local: parts.lane_domain_local,
+                    lane_domain_field: parts.lane_domain_field,
                     refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: KernelTier::Default,

@@ -96,16 +96,17 @@ pub fn lane_read_maps(
     let aliases = super::ParameterAliases::new(function);
 
     // Any indexed tensor access that cannot be tied to a declared resource is
-    // an unknown dependency, including accesses through compiler temps.
+    // an unknown dependency, including accesses through compiler temps or flattened class fields.
     for (place, _) in &places.found {
-        let addressed = proof.addressed_tensor(place);
+        let addressed = proof.addressed_tensor_target(place);
         if addressed.is_none() && indexed_tensor_base(place, function, validation, &aliases) {
             return None;
         }
-        if let Some((local, _)) = addressed
-            && !resources
-                .iter()
-                .any(|resource| resource.source_local == Some(local))
+        if let Some((local, field, _)) = addressed
+            && (field.is_some()
+                || !resources.iter().any(|resource| {
+                    resource.source_local == Some(local) && resource.source_field().is_none()
+                }))
         {
             return None;
         }
@@ -113,6 +114,9 @@ pub fn lane_read_maps(
 
     let mut maps = Vec::new();
     for resource in resources {
+        if resource.source_field().is_some() {
+            return None;
+        }
         let Some(local) = resource.source_local else {
             continue;
         };
@@ -121,7 +125,7 @@ pub fn lane_read_maps(
         let mut bounds_guard_required = false;
         let mut has_store = false;
         for (place, store) in &places.found {
-            let Some((target, index)) = proof.addressed_tensor(place) else {
+            let Some((target, None, index)) = proof.addressed_tensor_target(place) else {
                 continue;
             };
             if target != local {

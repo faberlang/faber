@@ -1886,6 +1886,7 @@ fn kernel_reflection_rejects_atomic_resources_explicitly() {
             source_local: Some(MirLocalId(0)),
             source_name: Some("cell".to_owned()),
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -1899,6 +1900,7 @@ fn kernel_reflection_rejects_atomic_resources_explicitly() {
             source_local: None,
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),

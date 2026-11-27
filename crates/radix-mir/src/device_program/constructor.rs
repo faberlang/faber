@@ -58,7 +58,7 @@ use crate::{
     ValidatedMir,
 };
 use radix_hir::DefId;
-use radix_lexer::Interner;
+use radix_lexer::{Interner, Symbol};
 use radix_types::{IndexExpr, Type, TypeTable};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -1134,9 +1134,9 @@ struct KernelBuilder<'a> {
     /// Companion gradient buffers registered so far, keyed by source `DefId` and full-result
     /// tuple slot. Consumers built too early have no explicit alias to consult.
     gradient_buffers: BTreeMap<(u32, u32), BufferId>,
-    /// The buffer each kernel source local was first bound to, by whichever join resolved it.
-    /// Later slots of the same local in the same function join this buffer.
-    local_buffers: BTreeMap<(MirFunctionId, MirLocalId), BufferId>,
+    /// The buffer each kernel `(source local, optional field id)` was first bound to, by whichever
+    /// join resolved it. Later slots of the same local/field in the same function join this buffer.
+    local_buffers: BTreeMap<(MirFunctionId, MirLocalId, Option<u32>), BufferId>,
     /// Unified identities in first-allocation order, retained when launch order changes.
     buffers: Vec<ProgramBuffer>,
     /// Starts at 1 and saturates at `u32::MAX`; duplicate identities are not reusable capacity.
@@ -1330,6 +1330,9 @@ impl<'a> KernelBuilder<'a> {
                         self.device_function_metadata
                             .get(&function.id)
                             .and_then(|metadata| metadata.lane_domain_local),
+                        self.device_function_metadata
+                            .get(&function.id)
+                            .and_then(|metadata| metadata.lane_domain_field),
                     )
                     .map_err(|detail| DeviceProgramBuildError::KernelAbi {
                         function: function.id,
@@ -1689,13 +1692,15 @@ impl<'a> KernelBuilder<'a> {
         // The trainable param local → its registered buffer id, filled as the
         // signature's input slots are processed (inputs precede outputs in
         // the ABI), so the update output slots can alias it.
-        let mut param_buffer_by_local: BTreeMap<MirLocalId, BufferId> = BTreeMap::new();
+        let mut param_buffer_by_local: BTreeMap<(MirLocalId, Option<u32>), BufferId> =
+            BTreeMap::new();
         for resource in signature
             .resources_by_binding()
             .filter(|resource| resource.kind == MirKernelResourceKind::StorageBuffer)
         {
-            let shape = crate::abi::kernel_param_shape(
+            let shape = crate::abi::kernel_resource_shape(
                 resource.source_local,
+                resource.source_field(),
                 kernel_source,
                 self.validation,
             );
@@ -1712,6 +1717,7 @@ impl<'a> KernelBuilder<'a> {
             // InOut state with HostProvided init — the program role is InOut
             // regardless of the slot's ABI role.
             let is_param_input = resource.role == MirKernelResourceRole::Input
+                && resource.source_field().is_none()
                 && resource.source_local.is_some_and(|local| {
                     self.param_updates.contains_key(&(kernel_source.id, local))
                         || self.persistent_locals.contains(&(kernel_source.id, local))
@@ -1769,7 +1775,7 @@ impl<'a> KernelBuilder<'a> {
                             .iter()
                             .find(|((_, _), update_output)| **update_output == output_index)
                             .and_then(|((_, param_local), _)| {
-                                param_buffer_by_local.get(param_local).copied()
+                                param_buffer_by_local.get(&(*param_local, None)).copied()
                             })
                     } else {
                         None
@@ -1781,7 +1787,9 @@ impl<'a> KernelBuilder<'a> {
             // companion's result-tuple slot writes — the explicit backward →
             // train_step data-flow connection (the gradient identity rides
             // the companion relation, never a name).
-            let gradient_alias = if resource.role == MirKernelResourceRole::Input {
+            let gradient_alias = if resource.role == MirKernelResourceRole::Input
+                && resource.source_field().is_none()
+            {
                 resource.source_local.and_then(|local| {
                     let position = kernel_source
                         .params
@@ -1804,18 +1812,23 @@ impl<'a> KernelBuilder<'a> {
             let name = buffer_slot_name(kernel_source, self.interner, resource);
             // The slot's host-value identity key: a parameter slot by its
             // parameter position, a plain-return output slot by the call
-            // destination. A decomposed kernel's intermediate slots have no
-            // host call site and so no key.
-            let host_slot = resource
-                .source_local
-                .and_then(|local| Slot::of_param_local(kernel_source, local))
-                .or_else(|| {
-                    (resource.role == MirKernelResourceRole::Output
-                        && whole_result
-                        && output_index == Some(0)
-                        && signature.extra_outputs.is_empty())
-                    .then(|| Slot::result(kernel_source.id))
-                });
+            // destination. Flattened class fields have no per-field host slot
+            // identity here, preventing distinct fields of one struct argument
+            // from collapsing via cross-kernel value joins.
+            let host_slot = if resource.source_field().is_some() {
+                None
+            } else {
+                resource
+                    .source_local
+                    .and_then(|local| Slot::of_param_local(kernel_source, local))
+                    .or_else(|| {
+                        (resource.role == MirKernelResourceRole::Output
+                            && whole_result
+                            && output_index == Some(0)
+                            && signature.extra_outputs.is_empty())
+                        .then(|| Slot::result(kernel_source.id))
+                    })
+            };
             let slot_facts = SlotFacts {
                 element_ty: resource.element_ty,
                 element_count: resource.element_count,
@@ -1823,9 +1836,15 @@ impl<'a> KernelBuilder<'a> {
                 reads: resource.access == MirKernelResourceAccess::Read,
                 cross_kernel: false,
             };
-            let local_buffer = resource
-                .source_local
-                .and_then(|local| self.local_buffers.get(&(kernel_source.id, local)).copied());
+            let local_buffer = resource.source_local.and_then(|local| {
+                self.local_buffers
+                    .get(&(
+                        kernel_source.id,
+                        local,
+                        resource.source_field().map(|field| field.0),
+                    ))
+                    .copied()
+            });
             // Explicit alias facts precede compatibility-based joins. Role compatibility is
             // only an access guard, not evidence that two logical values share storage.
             let buffer_id = if let Some(alias) = alias_param {
@@ -1954,11 +1973,18 @@ impl<'a> KernelBuilder<'a> {
             }
             if let Some(local) = resource.source_local {
                 self.local_buffers
-                    .entry((kernel_source.id, local))
+                    .entry((
+                        kernel_source.id,
+                        local,
+                        resource.source_field().map(|field| field.0),
+                    ))
                     .or_insert(buffer_id);
             }
             if is_param_input && let Some(local) = resource.source_local {
-                param_buffer_by_local.insert(local, buffer_id);
+                param_buffer_by_local.insert(
+                    (local, resource.source_field().map(|field| field.0)),
+                    buffer_id,
+                );
             }
             // Record the companion's gradient output buffers as they are
             // minted (the train_step kernels built afterwards alias them);
@@ -2167,6 +2193,9 @@ fn buffer_slot_name(
     interner: &Interner,
     resource: &MirKernelResource,
 ) -> String {
+    let field_suffix = resource
+        .source_field()
+        .map(|field| format!(".{}", interner.resolve(field)));
     if let Some(local) = resource.source_local {
         if let Some(name) = function
             .params
@@ -2175,7 +2204,10 @@ fn buffer_slot_name(
             .and_then(|param| param.name)
             .map(|symbol| interner.resolve(symbol).to_owned())
         {
-            return name;
+            return match field_suffix {
+                Some(suffix) => format!("{name}{suffix}"),
+                None => name,
+            };
         }
         if let Some(name) = function
             .locals
@@ -2184,7 +2216,10 @@ fn buffer_slot_name(
             .and_then(|local_info| local_info.name)
             .map(|symbol| interner.resolve(symbol).to_owned())
         {
-            return name;
+            return match field_suffix {
+                Some(suffix) => format!("{name}{suffix}"),
+                None => name,
+            };
         }
     }
     match resource.role {
@@ -2194,15 +2229,20 @@ fn buffer_slot_name(
 }
 
 /// Select a new semantic value's origin from the slot's carried identity.
-/// A source local records `(function, local)` independently of spelling. Without one, an ABI
-/// input uses the common `HostInput` origin and an ABI output gets a buffer-specific synthetic
-/// label. Multiple distinct values with the same origin are rejected during semantic validation.
+/// A source local records `(function, local)` independently of spelling. Flattened class fields
+/// carry distinct synthetic labels so distinct fields of one parameter never share an origin.
+/// Without a source local, an ABI input uses `HostInput` and an ABI output uses a buffer-specific
+/// synthetic label.
 fn value_origin(
     function: &MirFunction,
     resource: &MirKernelResource,
     buffer_id: BufferId,
 ) -> SemanticValueOrigin {
-    if let Some(local) = resource.source_local {
+    if let (Some(local), Some(field)) = (resource.source_local, resource.source_field()) {
+        SemanticValueOrigin::Synthetic {
+            label: format!("fn-{}-local-{}-field-{}", function.id.0, local.0, field.0),
+        }
+    } else if let Some(local) = resource.source_local {
         SemanticValueOrigin::MirLocal {
             function: function.id,
             local: local.0,
@@ -3007,6 +3047,7 @@ fn lane_grid_plan(
     signature: &MirKernelSignature,
     validation: &MirValidationContext<'_>,
     lane_domain_local: Option<MirLocalId>,
+    lane_domain_field: Option<Symbol>,
 ) -> Result<Option<CollectionKernelPlan>, String> {
     if !function
         .params
@@ -3056,20 +3097,22 @@ fn lane_grid_plan(
     let lane_domain_local = lane_domain_local
         .map(|local| crate::abi::ParameterAliases::new(function).resolve(local))
         .ok_or_else(|| "lane kernel has no carried lane-domain source identity".to_owned())?;
-    let Some((source_resource, source)) = resources
-        .iter()
-        .enumerate()
-        .find(|(_, resource)| resource.source_local == Some(lane_domain_local))
-    else {
+    let Some((source_resource, source)) = resources.iter().enumerate().find(|(_, resource)| {
+        resource.source_local == Some(lane_domain_local)
+            && resource.source_field() == lane_domain_field
+    }) else {
         return Err("lane-domain source has no storage-buffer resource".to_owned());
     };
-    let rank = source
-        .source_local
-        .and_then(|local| function.params.iter().find(|param| param.local == local))
-        .and_then(|param| tensor_param_rank(param.ty, validation))
-        .and_then(|rank| u8::try_from(rank).ok())
-        .filter(|rank| *rank > 0)
-        .ok_or_else(|| "lane kernel source tensor has no static rank".to_owned())?;
+    let rank = crate::class_param::resource_tensor_type(
+        source.source_local,
+        source.source_field(),
+        function,
+        validation,
+    )
+    .and_then(|ty| tensor_param_rank(ty, validation))
+    .and_then(|rank| u8::try_from(rank).ok())
+    .filter(|rank| *rank > 0)
+    .ok_or_else(|| "lane kernel source tensor has no static rank".to_owned())?;
     Ok(Some(CollectionKernelPlan::LaneGrid {
         source_resource,
         rank,

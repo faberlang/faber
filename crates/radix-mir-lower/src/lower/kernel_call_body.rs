@@ -150,6 +150,7 @@ impl MirLowerer<'_> {
                     visibility: MirFunctionVisibility::Private,
                     origin: MirFunctionOrigin::KernelCallBody,
                     lane_domain_local: parts.lane_domain_local,
+                    lane_domain_field: parts.lane_domain_field,
                     refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier,

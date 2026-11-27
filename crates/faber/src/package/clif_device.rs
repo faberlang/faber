@@ -751,13 +751,7 @@ fn run_bound_clif_jit_on_device(
         Route::Explicit { .. } => None,
         Route::Default { stats_reporter, .. } => stats_reporter.clone(),
     };
-    let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
-    let specs = DispatchValueSpecs {
-        genus: genus_cell_specs(validated, &targets),
-        vectors: vector_param_specs(validated, &targets),
-        record_layouts,
-        record_cells,
-    };
+    let specs = build_dispatch_value_specs(validated, interner, &targets);
     install(
         Rc::clone(&dispatcher.dispatcher),
         args.to_vec(),
@@ -1296,13 +1290,7 @@ fn emit_test_case(
         prelaunch_checks,
         declined,
     };
-    let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
-    let specs = DispatchValueSpecs {
-        genus: genus_cell_specs(validated, &targets),
-        vectors: vector_param_specs(validated, &targets),
-        record_layouts,
-        record_cells,
-    };
+    let specs = build_dispatch_value_specs(validated, interner, &targets);
     install(
         Rc::clone(&dispatcher.dispatcher),
         Vec::new(),
@@ -1378,14 +1366,41 @@ struct BridgeState {
     blocks: blocks::BlockStack,
 }
 
+#[derive(Clone)]
+pub(super) enum GenusFieldKind {
+    Scalar {
+        cell_tag: i32,
+    },
+    Vector {
+        lane_tag: i32,
+        lanes: usize,
+    },
+    Array {
+        lane_tag: i32,
+        len: usize,
+    },
+    Struct(radix::module::hir::DefId),
+    Optional {
+        tag: i32,
+        inner: Box<GenusFieldKind>,
+    },
+}
+
 /// One dispatch target's by-value struct parameter: its definition and declaration-ordered
-/// fields with the ABI cell tag each field carries, so the bridge can rebuild the runner struct
-/// value from a runtime record handle.
+/// fields with the ABI cell tag and structural carrier each field carries, so the bridge can
+/// rebuild the runner struct value from a runtime record handle and encode mutable structs back.
+#[derive(Clone)]
 struct GenusCellSpec {
     /// The struct definition the rebuilt value names.
     def: radix::module::hir::DefId,
-    /// Declaration-ordered `(field, cell tag)` pairs; only scalar field kinds are carried.
+    /// Struct display name for writing back records across the bridge.
+    name: String,
+    /// Declaration-ordered `(field, cell tag)` pairs.
     fields: Vec<(radix::module::lexer::Symbol, i32)>,
+    /// Declaration-ordered resolved field names matching `fields`.
+    field_names: Vec<String>,
+    /// Declaration-ordered structural field kinds matching `fields`.
+    field_kinds: Vec<GenusFieldKind>,
 }
 
 /// The scalar lane tag and fixed width of a by-value vector dispatch parameter.
@@ -1400,6 +1415,8 @@ struct VectorParamSpec {
 struct DispatchValueSpecs {
     /// By-value struct parameters keyed by function id and non-lane parameter position.
     genus: std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>>,
+    /// Genus cell schemas keyed by struct definition for nested struct fields and `mut` writeback.
+    genus_defs: handroll::FxHashMap<radix::module::hir::DefId, GenusCellSpec>,
     /// By-value register-vector parameters keyed by function id and non-lane parameter position.
     vectors: std::collections::BTreeMap<u32, Vec<Option<VectorParamSpec>>>,
     /// Fixed record layouts keyed by semantic type id, plus cell schemas keyed by definition.
@@ -1420,10 +1437,9 @@ enum FieldCell {
     Array { lane_tag: i32, len: usize },
 }
 
-/// The ABI cell tag a struct field's carrier uses, mirroring the generator's `cell_tag`:
-/// narrow floats carry the width-preserving tag, every scalar integer width the widened int tag.
-/// Peel aliases during metadata preparation, as the shared struct-layout resolver does; a
-/// valid aliased field must not leave an admitted record call without bridge metadata.
+/// The ABI cell tag a scalar/tensor struct field's carrier uses, mirroring the generator's
+/// `cell_tag`: narrow floats carry the width-preserving tag, every scalar integer width the
+/// widened int tag, and tensors `TAG_TENSOR`.
 fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
     use radix_types::{NumericWidth, Primitive, Type};
     let mut ty = ty.semantic_id();
@@ -1434,14 +1450,157 @@ fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => abi::TAG_FLOAT32,
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
         | Type::Primitive(Primitive::Fractus) => abi::TAG_FLOAT,
-        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
-            abi::TAG_INT
-        }
+        Type::Primitive(Primitive::Numerus)
+        | Type::SizedNumeric(Primitive::Numerus, _)
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_) => abi::TAG_INT,
         Type::Primitive(Primitive::Bivalens) => abi::TAG_BOOL,
         Type::Primitive(Primitive::Textus) => abi::TAG_TEXT,
+        Type::Tensor(..) => abi::TAG_TENSOR,
         _ => return None,
     };
     i32::try_from(tag).ok()
+}
+
+/// Exact runtime cell carrier tag for bridge value decoding/writeback (distinguishing `u64`
+/// unsigned carriers via `TAG_U64`).
+fn genus_carrier_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
+    use radix_types::{NumericWidth, Primitive, Type};
+    let resolved = peel_genus_aliases(table, ty.semantic_id());
+    if matches!(
+        table.get(resolved),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            | Type::ModularWord(NumericWidth::U64)
+            | Type::SaturatingWord(NumericWidth::U64)
+    ) {
+        return i32::try_from(abi::TAG_U64).ok();
+    }
+    genus_field_tag(ty, table)
+}
+
+fn peel_genus_aliases(
+    table: &radix_types::TypeTable,
+    mut ty: radix_types::TypeId,
+) -> radix_types::TypeId {
+    while let radix_types::Type::Alias(_, inner) = table.get(ty) {
+        ty = *inner;
+    }
+    ty
+}
+
+fn genus_field_tag_and_kind(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: Option<&radix::module::lexer::Interner>,
+    ty: MirType,
+    genus_defs: &mut handroll::FxHashMap<radix::module::hir::DefId, GenusCellSpec>,
+    visiting: &mut handroll::FxHashSet<radix::module::hir::DefId>,
+) -> Option<(i32, GenusFieldKind)> {
+    use radix_types::{IndexExpr, Type};
+    let table = validated.validation().types.as_table();
+    if let Some(tag) = genus_field_tag(ty, table) {
+        let cell_tag = genus_carrier_tag(ty, table)?;
+        return Some((tag, GenusFieldKind::Scalar { cell_tag }));
+    }
+    let resolved = peel_genus_aliases(table, ty.semantic_id());
+    match table.get(resolved) {
+        Type::Vector(element, width) => {
+            let lanes = match table.get_index(*width) {
+                IndexExpr::Literal(count) => usize::try_from(*count).ok(),
+                _ => None,
+            }?;
+            let lane_tag = genus_carrier_tag(MirType::semantic(*element), table)?;
+            let list_tag = i32::try_from(abi::TAG_LIST).ok()?;
+            Some((list_tag, GenusFieldKind::Vector { lane_tag, lanes }))
+        }
+        Type::BoundedArray { element, capacity } => {
+            let len = match table.get_index(*capacity) {
+                IndexExpr::Literal(count) => usize::try_from(*count).ok(),
+                _ => None,
+            }?;
+            let lane_tag = genus_carrier_tag(MirType::semantic(*element), table)?;
+            let list_tag = i32::try_from(abi::TAG_LIST).ok()?;
+            Some((list_tag, GenusFieldKind::Array { lane_tag, len }))
+        }
+        Type::Struct(def) => {
+            let def = *def;
+            build_struct_genus_spec(validated, interner, def, genus_defs, visiting)?;
+            let struct_tag = i32::try_from(abi::TAG_STRUCT).ok()?;
+            Some((struct_tag, GenusFieldKind::Struct(def)))
+        }
+        Type::Option(inner) => {
+            let (tag, inner_kind) = genus_field_tag_and_kind(
+                validated,
+                interner,
+                MirType::semantic(*inner),
+                genus_defs,
+                visiting,
+            )?;
+            let opt_tag = i32::try_from(abi::TAG_OPT).ok()?;
+            Some((
+                opt_tag,
+                GenusFieldKind::Optional {
+                    tag,
+                    inner: Box::new(inner_kind),
+                },
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn build_struct_genus_spec(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: Option<&radix::module::lexer::Interner>,
+    def: radix::module::hir::DefId,
+    genus_defs: &mut handroll::FxHashMap<radix::module::hir::DefId, GenusCellSpec>,
+    visiting: &mut handroll::FxHashSet<radix::module::hir::DefId>,
+) -> Option<GenusCellSpec> {
+    if let Some(existing) = genus_defs.get(&def) {
+        return Some(existing.clone());
+    }
+    if !visiting.insert(def) {
+        return None;
+    }
+    let context = validated.validation();
+    let order = context.struct_field_order.get(&def)?;
+    let struct_fields = context.struct_fields.get(&def)?;
+    let mut fields = Vec::with_capacity(order.len());
+    let mut field_names = Vec::with_capacity(order.len());
+    let mut field_kinds = Vec::with_capacity(order.len());
+    for &field in order {
+        let Some(&ty) = struct_fields.get(&field) else {
+            visiting.remove(&def);
+            return None;
+        };
+        let Some((tag, kind)) =
+            genus_field_tag_and_kind(validated, interner, ty, genus_defs, visiting)
+        else {
+            visiting.remove(&def);
+            return None;
+        };
+        fields.push((field, tag));
+        field_names.push(
+            interner
+                .map(|interner| interner.resolve(field).to_owned())
+                .unwrap_or_default(),
+        );
+        field_kinds.push(kind);
+    }
+    visiting.remove(&def);
+    let name = context
+        .display_names
+        .get(&def)
+        .cloned()
+        .unwrap_or_else(|| format!("def{}", def.0));
+    let spec = GenusCellSpec {
+        def,
+        name,
+        fields,
+        field_names,
+        field_kinds,
+    };
+    genus_defs.insert(def, spec.clone());
+    Some(spec)
 }
 
 /// Collect packed dense row layouts and host cell schemas for every struct element type of a
@@ -1530,15 +1689,43 @@ fn record_tensor_specs(
     (layouts, cells)
 }
 
+fn build_dispatch_value_specs(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    targets: &handroll::FxHashSet<radix_mir::MirFunctionId>,
+) -> DispatchValueSpecs {
+    let (record_layouts, record_cells) = record_tensor_specs(validated, interner);
+    let mut genus_defs = handroll::FxHashMap::default();
+    let genus = genus_cell_specs_with_defs(validated, Some(interner), targets, &mut genus_defs);
+    DispatchValueSpecs {
+        genus,
+        genus_defs,
+        vectors: vector_param_specs(validated, targets),
+        record_layouts,
+        record_cells,
+    }
+}
+
 fn genus_cell_specs(
     validated: &radix_mir::ValidatedMir<'_>,
     targets: &handroll::FxHashSet<radix_mir::MirFunctionId>,
+) -> std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>> {
+    let mut genus_defs = handroll::FxHashMap::default();
+    genus_cell_specs_with_defs(validated, None, targets, &mut genus_defs)
+}
+
+fn genus_cell_specs_with_defs(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: Option<&radix::module::lexer::Interner>,
+    targets: &handroll::FxHashSet<radix_mir::MirFunctionId>,
+    genus_defs: &mut handroll::FxHashMap<radix::module::hir::DefId, GenusCellSpec>,
 ) -> std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>> {
     use radix_mir::MirParamMode;
     use radix_types::Type;
     let context = validated.validation();
     let table = context.types.as_table();
     let mut specs = std::collections::BTreeMap::new();
+    let mut visiting = handroll::FxHashSet::default();
     for function in &validated.program().functions {
         if !targets.contains(&function.id) {
             continue;
@@ -1551,21 +1738,11 @@ fn genus_cell_specs(
         let mut row = Vec::with_capacity(params.len());
         let mut any = false;
         for param in &params {
-            let spec = match table.get(param.ty.semantic_id()) {
+            let resolved = peel_genus_aliases(table, param.ty.semantic_id());
+            let spec = match table.get(resolved) {
                 Type::Struct(def) => {
-                    let order = context.struct_field_order.get(def);
-                    let fields = context.struct_fields.get(def);
-                    order.zip(fields).and_then(|(order, fields)| {
-                        let fields = order
-                            .iter()
-                            .map(|&name| {
-                                let ty = fields.get(&name).copied()?;
-                                let tag = genus_field_tag(ty, table)?;
-                                Some((name, tag))
-                            })
-                            .collect::<Option<Vec<_>>>()?;
-                        Some(GenusCellSpec { def: *def, fields })
-                    })
+                    visiting.clear();
+                    build_struct_genus_spec(validated, interner, *def, genus_defs, &mut visiting)
                 }
                 _ => None,
             };
@@ -1950,7 +2127,7 @@ fn dispatch_argument_value(
             .and_then(|row| row.get(index))
             .and_then(|slot| slot.as_ref())
             .unwrap_or_else(|| trap(arena, "device bridge genus cell metadata"));
-        return genus_struct_value(arena, spec, bits);
+        return genus_struct_value(arena, state, spec, bits);
     }
     if i64::from(tag) == abi::TAG_LIST
         && let Some(spec) = state

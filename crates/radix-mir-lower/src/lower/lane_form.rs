@@ -133,6 +133,8 @@ pub(super) struct LaneRegion {
     /// For a recognized shift view this is its base tensor local. `None` means no local has been
     /// recorded or the bounded view-chain search could not find one; it is not an empty grid.
     pub source_local: Option<MirLocalId>,
+    /// Field on `source_local` when the lane loop iterates a tensor field of a class parameter.
+    pub source_field: Option<Symbol>,
 }
 
 impl FunctionBuilder<'_> {
@@ -198,7 +200,8 @@ impl FunctionBuilder<'_> {
         // `thread lane` is a directive, not a binding: the lowering names the lane parameter
         // itself, and no source name reads the lane.
         self.add_unbound_lane_param(lane_ty, first.span);
-        self.lane_region = Some(LaneRegion { id: first.id, lane, coordinate_locals: None, source_local: None });
+        self.lane_region =
+            Some(LaneRegion { id: first.id, lane, coordinate_locals: None, source_local: None, source_field: None });
         // Record that this body's grid result is a whole-grid reduction, so a device call body can
         // be lowered for the callers that cannot use that grid.
         self.returned_grid_reduction = returned_reduction;
@@ -462,11 +465,19 @@ impl FunctionBuilder<'_> {
         // and no storage of its own, so iterating one has the base parameter
         // for its domain — the same reading the device shift-view fold takes
         // when it retargets the view's extents and reads onto the base.
-        let source_local = match &tensor.base {
-            MirPlaceBase::Local(local) => Some(*local),
-            MirPlaceBase::Temp(_) => view_base_local(&self.blocks, &tensor.base),
+        let (source_local, source_field) = match (&tensor.base, tensor.projections.as_slice()) {
+            (MirPlaceBase::Local(local), []) => (Some(*local), None),
+            (MirPlaceBase::Local(local), [MirProjection::Field(field)]) => (Some(*local), Some(*field)),
+            (MirPlaceBase::Temp(_), []) => {
+                view_base_place(&self.blocks, &tensor.base).map_or((None, None), |(local, field)| (Some(local), field))
+            }
+            _ => (None, None),
         };
-        self.lane_region.as_mut()?.source_local = source_local;
+        {
+            let lane_region = self.lane_region.as_mut()?;
+            lane_region.source_local = source_local;
+            lane_region.source_field = source_field;
+        }
 
         // An entirely literal shape needs no runtime query. Otherwise all axes are captured
         // once so the guard and coordinate decomposition use the same extent operands.
@@ -613,7 +624,7 @@ pub(in crate::lower) fn grid_result_form(types: &TypeTable, ty: TypeId) -> bool 
 /// means no recognized chain reaches a tensor local, a required argument/definition is missing,
 /// or the bounded search is exhausted. A direct arbitrary local is not accepted just as a base;
 /// the recognized tensor-shift call must expose an unprojected local operand.
-fn view_base_local(blocks: &[OpenBlock], base: &MirPlaceBase) -> Option<MirLocalId> {
+fn view_base_place(blocks: &[OpenBlock], base: &MirPlaceBase) -> Option<(MirLocalId, Option<Symbol>)> {
     view_base_chain(blocks, base, 0)
 }
 
@@ -621,7 +632,7 @@ fn view_base_local(blocks: &[OpenBlock], base: &MirPlaceBase) -> Option<MirLocal
 ///
 /// Depths zero through eight are inspected; a deeper chain fails closed. This is tailored to
 /// fresh materialized view temporaries, not reaching-definition analysis for reassigned locals.
-fn view_base_chain(blocks: &[OpenBlock], base: &MirPlaceBase, depth: u32) -> Option<MirLocalId> {
+fn view_base_chain(blocks: &[OpenBlock], base: &MirPlaceBase, depth: u32) -> Option<(MirLocalId, Option<Symbol>)> {
     if depth > 8 {
         return None;
     }
@@ -635,9 +646,10 @@ fn view_base_chain(blocks: &[OpenBlock], base: &MirPlaceBase, depth: u32) -> Opt
             // The shift's base is the tensor parameter itself.
             MirIntrinsic::Collection(MirCollectionOp::TensorShift) => match call.args.first()? {
                 MirOperand::Place(place) if place.projections.is_empty() => match &place.base {
-                    MirPlaceBase::Local(local) => Some(*local),
+                    MirPlaceBase::Local(local) => Some((*local, None)),
                     MirPlaceBase::Temp(_) => None,
                 },
+                MirOperand::Place(_) => None,
                 _ => None,
             },
             _ => None,
@@ -650,12 +662,15 @@ fn view_base_chain(blocks: &[OpenBlock], base: &MirPlaceBase, depth: u32) -> Opt
     }
 }
 
-/// Continue view-base lookup through an unprojected place or a temporary, consuming one hop.
-///
-/// Constants, computed value IDs, and projections do not preserve a whole-view storage chain.
-fn view_base_operand(blocks: &[OpenBlock], operand: &MirOperand, depth: u32) -> Option<MirLocalId> {
+/// Continue view-base lookup through an unprojected place, a class field place, or a temporary,
+/// consuming one hop.
+fn view_base_operand(blocks: &[OpenBlock], operand: &MirOperand, depth: u32) -> Option<(MirLocalId, Option<Symbol>)> {
     match operand {
-        MirOperand::Place(place) if place.projections.is_empty() => view_base_chain(blocks, &place.base, depth + 1),
+        MirOperand::Place(place) => match (&place.base, place.projections.as_slice()) {
+            (MirPlaceBase::Local(local), [MirProjection::Field(field)]) => Some((*local, Some(*field))),
+            (_, []) => view_base_chain(blocks, &place.base, depth + 1),
+            _ => None,
+        },
         MirOperand::Temp(temp) => view_base_chain(blocks, &MirPlaceBase::Temp(*temp), depth + 1),
         _ => None,
     }

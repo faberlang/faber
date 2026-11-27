@@ -487,6 +487,9 @@ fn validation_metadata_survives_apply_then_snapshot() {
     metadata
         .nullable_struct_fields
         .insert(struct_def, HashSet::from([field_b]));
+    metadata
+        .mutable_struct_fields
+        .insert(struct_def, HashSet::from([field_a]));
     metadata.opaque_structs.insert(other);
     metadata
         .json_struct_field_keys
@@ -519,6 +522,7 @@ fn validation_metadata_survives_apply_then_snapshot() {
     assert_eq!(back.enum_type_params, metadata.enum_type_params);
     assert_eq!(back.optional_struct_fields, metadata.optional_struct_fields);
     assert_eq!(back.nullable_struct_fields, metadata.nullable_struct_fields);
+    assert_eq!(back.mutable_struct_fields, metadata.mutable_struct_fields);
     assert_eq!(back.opaque_structs, metadata.opaque_structs);
     assert_eq!(back.json_struct_field_keys, metadata.json_struct_field_keys);
     assert_eq!(back.variant_parents, metadata.variant_parents);

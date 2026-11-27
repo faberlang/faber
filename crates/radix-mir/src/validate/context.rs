@@ -306,6 +306,10 @@ pub struct MirValidationContext<'a> {
     /// An absent or empty set records no nullable-storage fields; default expressions alone
     /// do not establish nullable storage.
     pub nullable_struct_fields: FxHashMap<DefId, FxHashSet<Symbol>>,
+    /// Struct fields declared `mut`/`varia`, distinguishing writable tensor fields under a
+    /// `mut` class kernel parameter from `let`/`fixum` fields. Absent or empty sets treat fields
+    /// as read-only for kernel buffer access synthesis.
+    pub mutable_struct_fields: FxHashMap<DefId, FxHashSet<Symbol>>,
     /// Runtime-managed struct definitions whose payload is not ordinary aggregate storage.
     /// An empty set classifies no structs as opaque; it is not a request to infer opacity.
     pub opaque_structs: FxHashSet<DefId>,
@@ -380,6 +384,7 @@ impl<'a> MirValidationContext<'a> {
             enum_type_params: FxHashMap::default(),
             optional_struct_fields: FxHashMap::default(),
             nullable_struct_fields: FxHashMap::default(),
+            mutable_struct_fields: FxHashMap::default(),
             opaque_structs: FxHashSet::default(),
             sermo_def: None,
             meus_def: None,
@@ -459,6 +464,9 @@ impl<'a> MirValidationContext<'a> {
         context
             .nullable_struct_fields
             .clone_from(&self.nullable_struct_fields);
+        context
+            .mutable_struct_fields
+            .clone_from(&self.mutable_struct_fields);
         context.opaque_structs.clone_from(&self.opaque_structs);
         context.sermo_def = self.sermo_def;
         context.meus_def = self.meus_def;
@@ -512,6 +520,7 @@ impl<'a> MirValidationContext<'a> {
             enum_type_params,
             optional_struct_fields,
             nullable_struct_fields,
+            mutable_struct_fields,
             opaque_structs,
             sermo_def,
             meus_def,
@@ -546,6 +555,7 @@ impl<'a> MirValidationContext<'a> {
             enum_type_params,
             optional_struct_fields,
             nullable_struct_fields,
+            mutable_struct_fields,
             opaque_structs,
             sermo_def,
             meus_def,

@@ -527,6 +527,7 @@ fn sparse_group_resources(element_ty: MirType) -> Vec<MirKernelResourceReflectio
             buffer_byte_len: 4,
             source_local: None,
             source_name: None,
+            class_origin: None,
             stage_io_role: crate::mir::ShaderStageIoRole::Other,
         },
         MirKernelResourceReflection {
@@ -543,6 +544,7 @@ fn sparse_group_resources(element_ty: MirType) -> Vec<MirKernelResourceReflectio
             buffer_byte_len: 4,
             source_local: None,
             source_name: None,
+            class_origin: None,
             stage_io_role: crate::mir::ShaderStageIoRole::Other,
         },
     ]

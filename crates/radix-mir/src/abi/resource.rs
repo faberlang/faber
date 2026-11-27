@@ -30,6 +30,7 @@ use crate::{
     MirKernelBuiltin, MirLayoutKind, MirLocalId, MirScalarLayout, MirType, MirValidationContext,
     shader_contract::ShaderStageIoRole,
 };
+use radix_lexer::Symbol;
 use radix_types::{IndexExpr, IndexId, Primitive, Type};
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +44,15 @@ use super::{
     ERR_KERNEL_VOID_SCALAR, ERR_KERNEL_WORKGROUP_NONZERO, MirAbiError,
     kernel_atomic_element_count_error, kernel_atomic_param_error, kernel_atomic_reflection_error,
 };
+
+/// Originating class-parameter field binding for a flattened kernel resource.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MirClassResourceOrigin {
+    /// One tensor field (`source_local.field`) bound as its own `StorageBuffer`.
+    TensorField(Symbol),
+    /// Live scalar/vector fields of `source_local` packed into a `GenusParam` uniform buffer.
+    UniformFields(Vec<Symbol>),
+}
 
 /// Owned resource metadata for reflection and host binding-size descriptions.
 ///
@@ -100,6 +110,10 @@ pub struct MirKernelResourceReflection {
     pub source_local: Option<MirLocalId>,
     /// Owned source name when supplied by the producer; `None` is not a missing binding.
     pub source_name: Option<String>,
+    /// Class-parameter flattening provenance, when this resource comes from a flattened class
+    /// parameter's tensor field or packed live uniform fields.
+    #[serde(default)]
+    pub class_origin: Option<MirClassResourceOrigin>,
     /// Declared stage-I/O role, so consumers need not infer meaning from source-name spelling.
     ///
     /// [`ShaderStageIoRole::Other`] is the default when reflection has no role information.
@@ -141,6 +155,49 @@ pub struct MirKernelResource {
     /// Carried into `crate::device_program::BufferVersion` so consumers do not reconstruct an axis
     /// from element count: reducing either axis of `[4, 4]` yields four cells but different maps.
     pub reduced_projection: Option<ReducedProjection>,
+    /// Class-parameter flattening provenance, when this resource comes from a flattened class
+    /// parameter's tensor field or packed live uniform fields.
+    pub class_origin: Option<MirClassResourceOrigin>,
+}
+
+impl MirKernelResourceReflection {
+    /// Return the originating struct field symbol when this resource represents one flattened tensor field.
+    #[must_use]
+    pub fn source_field(&self) -> Option<Symbol> {
+        match self.class_origin {
+            Some(MirClassResourceOrigin::TensorField(field)) => Some(field),
+            _ => None,
+        }
+    }
+
+    /// Return the declaration-ordered live uniform fields packed into this `GenusParam`, when explicit.
+    #[must_use]
+    pub fn uniform_fields(&self) -> Option<&[Symbol]> {
+        match &self.class_origin {
+            Some(MirClassResourceOrigin::UniformFields(fields)) => Some(fields.as_slice()),
+            _ => None,
+        }
+    }
+}
+
+impl MirKernelResource {
+    /// Return the originating struct field symbol when this resource represents one flattened tensor field.
+    #[must_use]
+    pub fn source_field(&self) -> Option<Symbol> {
+        match self.class_origin {
+            Some(MirClassResourceOrigin::TensorField(field)) => Some(field),
+            _ => None,
+        }
+    }
+
+    /// Return the declaration-ordered live uniform fields packed into this `GenusParam`, when explicit.
+    #[must_use]
+    pub fn uniform_fields(&self) -> Option<&[Symbol]> {
+        match &self.class_origin {
+            Some(MirClassResourceOrigin::UniformFields(fields)) => Some(fields.as_slice()),
+            _ => None,
+        }
+    }
 }
 
 /// Producer-defined map from a keep-dimensions flat index to a reduced buffer.
@@ -528,6 +585,7 @@ pub(crate) fn reflect_kernel_resource(
             buffer_byte_len: kernel_buffer_byte_len(element_byte_width, resource.element_count)?,
             source_local: resource.source_local,
             source_name: resource.source_name.clone(),
+            class_origin: resource.class_origin.clone(),
             stage_io_role: ShaderStageIoRole::Other,
         });
     }
@@ -604,6 +662,7 @@ pub(crate) fn reflect_kernel_resource(
         buffer_byte_len,
         source_local: resource.source_local,
         source_name: resource.source_name.clone(),
+        class_origin: resource.class_origin.clone(),
         stage_io_role: ShaderStageIoRole::Other,
     })
 }
@@ -643,9 +702,20 @@ pub fn kernel_param_shape(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
 ) -> Option<Vec<u64>> {
-    let local = source_local?;
-    let param = function.params.iter().find(|param| param.local == local)?;
-    tensor_param_shape_dims(param.ty, validation)
+    kernel_resource_shape(source_local, None, function, validation)
+}
+
+/// Read declaration-order literal tensor dimensions for a kernel parameter or flattened class field.
+#[must_use]
+pub fn kernel_resource_shape(
+    source_local: Option<MirLocalId>,
+    source_field: Option<Symbol>,
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+) -> Option<Vec<u64>> {
+    let ty =
+        crate::class_param::resource_tensor_type(source_local, source_field, function, validation)?;
+    tensor_param_shape_dims(ty, validation)
 }
 
 /// Read a tensor shape from a zero-based tuple result slot, or from a non-tuple result.
@@ -859,6 +929,17 @@ pub(crate) fn genus_param_layout(
         .map_err(|refusal| {
             MirAbiError::new(format!("device genus parameter: {}", refusal.reason()))
         })
+}
+
+/// Resolve the packed uniform layout of a flattened class parameter's live uniform fields.
+pub(crate) fn genus_uniform_layout(
+    ty: MirType,
+    uniform_fields: &[Symbol],
+    validation: &MirValidationContext<'_>,
+) -> Result<crate::MirStructLayout, MirAbiError> {
+    crate::struct_layout::resolve_struct_uniform_layout(ty, validation, uniform_fields).map_err(
+        |refusal| MirAbiError::new(format!("device genus parameter: {}", refusal.reason())),
+    )
 }
 
 /// Recognize an admitted packed vector parameter after resolving its physical layout.

@@ -244,6 +244,7 @@ fn storage_input(binding: u32, element_ty: MirType, count: u64) -> MirKernelReso
         source_local: None,
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     }
 }
 
@@ -263,6 +264,7 @@ fn storage_output(binding: u32, element_ty: MirType, count: u64) -> MirKernelRes
         source_local: None,
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     }
 }
 
@@ -1496,6 +1498,7 @@ pub fn elementwise_subchain_signature_for_emission(
                 source_local: None,
                 source_name: None,
                 reduced_projection: None,
+                class_origin: None,
             });
             next_binding = next_binding.saturating_add(1);
         }
@@ -1594,6 +1597,7 @@ fn runtime_extent_count_resource(binding: u32, element_ty: MirType) -> MirKernel
         source_local: None,
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     }
 }
 

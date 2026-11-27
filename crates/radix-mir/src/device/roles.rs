@@ -24,7 +24,7 @@ use handroll::FxHashMap;
 /// Kernel safety tier defined by HIR and carried unchanged as an effective MIR fact.
 pub use radix_hir::KernelTier;
 use radix_hir::{DefId, HirFunction, HirItemKind, HirModule};
-use radix_lexer::{Interner, Span};
+use radix_lexer::{Interner, Span, Symbol};
 use radix_types::NumericWidth;
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +54,10 @@ pub struct MirDeviceFunctionMetadata {
     /// resolve to an ABI resource. A shift view (`src.shift(s).limes<P>()`) carries no storage of
     /// its own, so a region over one records the view's base parameter.
     pub lane_domain_local: Option<MirLocalId>,
+    /// Named tensor field on `lane_domain_local` when the lane domain is a class field
+    /// (`for from view.dst at [i] thread lane`); `None` for whole-tensor parameters.
+    #[serde(default)]
+    pub lane_domain_field: Option<Symbol>,
     /// Backends whose carried semantic requirement rows refuse this body. Empty means no recorded
     /// refusal, not proof of target-specific emit support. Lowering also leaves this empty for a
     /// source-less function whose parent is not a kernel.

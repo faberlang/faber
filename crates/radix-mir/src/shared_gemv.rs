@@ -248,6 +248,7 @@ pub(crate) fn signature(
             source_local: Some(param.local),
             source_name: crate::abi::param_source_name(param, interner),
             reduced_projection: None,
+            class_origin: None,
         };
         if output {
             outputs.push(resource);

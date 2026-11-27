@@ -349,6 +349,7 @@ impl<'a> LoweringContextMaps<'a> {
                 enum_type_params: FxHashMap::default(),
                 optional_struct_fields: FxHashMap::default(),
                 nullable_struct_fields: FxHashMap::default(),
+                mutable_struct_fields: FxHashMap::default(),
                 opaque_structs: FxHashSet::default(),
                 sermo_def: None,
                 meus_def: None,
@@ -643,6 +644,7 @@ impl<'a> LoweringContextMaps<'a> {
         let mut fields = FxHashMap::default();
         let mut optional_fields = FxHashSet::default();
         let mut nullable_fields = FxHashSet::default();
+        let mut mutable_fields = FxHashSet::default();
         let mut json_field_keys = FxHashMap::default();
         let is_json_struct = annotations_contain_family(annotations, self.interner, "json");
         if is_json_struct {
@@ -666,6 +668,9 @@ impl<'a> LoweringContextMaps<'a> {
                 if field.sponte {
                     nullable_fields.insert(field.name);
                 }
+                if field.modifier == Some(radix_syntax::FieldModifier::Varia) {
+                    mutable_fields.insert(field.name);
+                }
             }
         }
         self.validation
@@ -687,6 +692,9 @@ impl<'a> LoweringContextMaps<'a> {
         self.validation
             .nullable_struct_fields
             .insert(def_id, nullable_fields);
+        self.validation
+            .mutable_struct_fields
+            .insert(def_id, mutable_fields);
         if is_json_struct {
             self.validation
                 .json_struct_field_keys
@@ -796,6 +804,7 @@ impl<'a> LoweringContextMaps<'a> {
             let mut fields = FxHashMap::default();
             let mut optional_fields = FxHashSet::default();
             let mut nullable_fields = FxHashSet::default();
+            let mut mutable_fields = FxHashSet::default();
             let mut defaults = Vec::new();
             self.validation
                 .struct_field_order
@@ -815,6 +824,9 @@ impl<'a> LoweringContextMaps<'a> {
                 if field.optional {
                     nullable_fields.insert(field.name);
                 }
+                if field.modifier == Some(radix_syntax::FieldModifier::Varia) {
+                    mutable_fields.insert(field.name);
+                }
             }
             self.validation.struct_fields.insert(def_id, fields);
             // Imported generic structs must register their declaration params:
@@ -830,6 +842,9 @@ impl<'a> LoweringContextMaps<'a> {
             self.validation
                 .nullable_struct_fields
                 .insert(def_id, nullable_fields);
+            self.validation
+                .mutable_struct_fields
+                .insert(def_id, mutable_fields);
             if !defaults.is_empty() {
                 self.imported_struct_defaults.insert(def_id, defaults);
             }

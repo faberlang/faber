@@ -1729,6 +1729,7 @@ struct CallableLoweringParts {
     closure_environments: Vec<MirClosureEnvironment>,
     device_function_metadata: MirDeviceFunctionMetadataMap,
     lane_domain_local: Option<MirLocalId>,
+    lane_domain_field: Option<Symbol>,
     /// Whether the selected lane region is the whole-grid reduction this body returns.
     returned_grid_reduction: bool,
 }
@@ -2100,6 +2101,7 @@ impl<'a> MirLowerer<'a> {
             closure_environments,
             device_function_metadata,
             lane_domain_local,
+            lane_domain_field,
             returned_grid_reduction,
         } = self.lower_callable_body(
             body_ctx,
@@ -2163,6 +2165,7 @@ impl<'a> MirLowerer<'a> {
                     },
                     origin: MirFunctionOrigin::Source,
                     lane_domain_local,
+                    lane_domain_field,
                     prelaunch,
                     refused_backends: radix_mir::device::MirRefusedBackends::default(),
                     width_refusal: None,
@@ -2547,6 +2550,7 @@ impl<'a> MirLowerer<'a> {
         let closure_environments = builder.take_closure_environments();
         let device_function_metadata = builder.take_device_function_metadata();
         let lane_domain_local = builder.lane_region.and_then(|region| region.source_local);
+        let lane_domain_field = builder.lane_region.and_then(|region| region.source_field);
         let returned_grid_reduction = builder.lane_region.is_some() && builder.returned_grid_reduction;
         CallableLoweringParts {
             params: builder.params,
@@ -2558,6 +2562,7 @@ impl<'a> MirLowerer<'a> {
             closure_environments,
             device_function_metadata,
             lane_domain_local,
+            lane_domain_field,
             returned_grid_reduction,
         }
     }

@@ -2009,7 +2009,7 @@ pub(crate) fn builtin_input_for_index_param(
 pub(crate) fn builtin_inputs_for_lane_params(
     params: &[MirParam],
     validation: &MirValidationContext<'_>,
-    interner: &Interner,
+    interner: Option<&Interner>,
 ) -> Result<Vec<MirKernelBuiltinInput>, MirAbiError> {
     let mut inputs = Vec::new();
     for param in params {
@@ -2026,7 +2026,7 @@ pub(crate) fn builtin_inputs_for_lane_params(
         }
         inputs.push(MirKernelBuiltinInput {
             local: param.local,
-            source_name: param_source_name(param, Some(interner)),
+            source_name: param_source_name(param, interner),
             builtin,
             ty: param.ty,
         });

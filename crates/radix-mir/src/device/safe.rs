@@ -325,6 +325,9 @@ struct DeviceSafeClassifier<'a> {
     /// Resolved, non-`MutRef` struct parameters keyed by this function's local IDs. Their layout
     /// permits direct field reads, not whole-struct reads or writes.
     genus_params: FxHashMap<MirLocalId, MirStructLayout>,
+    /// Live-field summaries for `Type::Struct` parameters in lane form, supporting both
+    /// tensor-field buffers (`let` and `mut`) and packed uniform fields with dead-field stripping.
+    class_param_uses: FxHashMap<MirLocalId, crate::class_param::ClassParamUse>,
     /// Resolved, non-`MutRef` structural-record parameters keyed by local IDs, mirroring
     /// `genus_params`. Their layout permits named field-chain reads through nested records;
     /// missing rows mean the parameter was refused or is `MutRef`, not admission.
@@ -377,6 +380,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             in_single_lane_function: false,
             reduction_terms: handroll::FxHashSet::default(),
             genus_params: FxHashMap::default(),
+            class_param_uses: FxHashMap::default(),
             record_params: FxHashMap::default(),
             record_view_params: FxHashMap::default(),
             narrow_locals: handroll::FxHashSet::default(),
@@ -839,12 +843,7 @@ impl<'a> DeviceSafeClassifier<'a> {
         )
     }
 
-    /// Whether the semantic node is directly a struct; this does not normalize aliases.
-    fn is_genus_type(&self, ty: MirType) -> bool {
-        matches!(self.types.get(ty.semantic_id()), Type::Struct(_))
-    }
-
-    /// Cache lane-form struct parameters except `MutRef` when their layouts resolve. Empty outside
+    /// Cache lane-form struct parameters' live packed uniform layouts. Empty outside
     /// lane form. Failed resolutions stay out of this cache and are reported separately by
     /// `check_genus_param`, so a missing cache row is not proof of layout validity.
     fn resolved_genus_params(
@@ -857,12 +856,18 @@ impl<'a> DeviceSafeClassifier<'a> {
         function
             .params
             .iter()
-            .filter(|param| param.mode != crate::MirParamMode::MutRef)
-            .filter(|param| self.is_genus_type(param.ty))
             .filter_map(|param| {
-                resolve_struct_layout(param.ty, self.validation)
-                    .ok()
-                    .map(|layout| (param.local, layout))
+                let use_info = self.class_param_uses.get(&param.local)?;
+                if use_info.uniform_fields.is_empty() {
+                    return None;
+                }
+                crate::resolve_struct_uniform_layout(
+                    param.ty,
+                    self.validation,
+                    &use_info.uniform_fields,
+                )
+                .ok()
+                .map(|layout| (param.local, layout))
             })
             .collect()
     }
@@ -927,12 +932,85 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
-    /// Require read-only struct or record parameters and a usable memory layout. Mutable
-    /// references produce a policy gap; other resolver failures retain the layout refusal reason.
+    /// Admit structural records (`Type::Record`, read-only packed) and flattened nominal class
+    /// parameters (`Type::Struct`, both read-only and `mut`, with dead-field stripping).
     fn check_genus_param(&mut self, param: &MirParam) {
-        if param.mode == crate::MirParamMode::MutRef {
-            self.record_policy(SHAPE_GENUS_PARAM_MUTABLE);
-        } else if let Err(refusal) = resolve_struct_layout(param.ty, self.validation) {
+        if !crate::is_struct_type(param.ty, self.validation) {
+            if param.mode == crate::MirParamMode::MutRef {
+                self.record_policy(SHAPE_GENUS_PARAM_MUTABLE);
+            } else if let Err(refusal) = resolve_struct_layout(param.ty, self.validation) {
+                self.record_layout(format!("{SHAPE_GENUS_PARAM}: {}", refusal.reason()));
+            }
+            return;
+        }
+        let Some(def_id) = crate::class_param::struct_def_of_type(param.ty, self.validation) else {
+            return;
+        };
+        if self.validation.opaque_structs.contains(&def_id) {
+            self.record_layout(format!(
+                "{SHAPE_GENUS_PARAM}: {}",
+                crate::StructLayoutRefusal::OpaqueGenus.reason()
+            ));
+            return;
+        }
+        if self
+            .validation
+            .struct_type_params
+            .get(&def_id)
+            .is_some_and(|params| !params.is_empty())
+        {
+            self.record_layout(format!(
+                "{SHAPE_GENUS_PARAM}: {}",
+                crate::StructLayoutRefusal::Generic.reason()
+            ));
+            return;
+        }
+        let (Some(order), Some(fields)) = (
+            self.validation.struct_field_order.get(&def_id).cloned(),
+            self.validation.struct_fields.get(&def_id).cloned(),
+        ) else {
+            self.record_layout(format!(
+                "{SHAPE_GENUS_PARAM}: {}",
+                crate::StructLayoutRefusal::UnknownFields.reason()
+            ));
+            return;
+        };
+        if order.is_empty() {
+            self.record_layout(format!(
+                "{SHAPE_GENUS_PARAM}: {}",
+                crate::StructLayoutRefusal::EmptyGenus.reason()
+            ));
+            return;
+        }
+        let Some(use_info) = self.class_param_uses.get(&param.local).cloned() else {
+            return;
+        };
+        for name in order {
+            if !use_info.whole_used && !use_info.used_fields.contains(&name) {
+                continue;
+            }
+            let Some(&field_ty) = fields.get(&name) else {
+                self.record_layout(format!(
+                    "{SHAPE_GENUS_PARAM}: {}",
+                    crate::StructLayoutRefusal::UnknownFields.reason()
+                ));
+                continue;
+            };
+            if crate::is_tensor_field_type(field_ty, self.validation) {
+                self.check_device_type(field_ty);
+            } else if let Err(refusal) =
+                crate::resolve_struct_uniform_layout(param.ty, self.validation, &[name])
+            {
+                self.record_layout(format!("{SHAPE_GENUS_PARAM}: {}", refusal.reason()));
+            }
+        }
+        if !use_info.uniform_fields.is_empty()
+            && let Err(refusal) = crate::resolve_struct_uniform_layout(
+                param.ty,
+                self.validation,
+                &use_info.uniform_fields,
+            )
+        {
             self.record_layout(format!("{SHAPE_GENUS_PARAM}: {}", refusal.reason()));
         }
     }
@@ -981,9 +1059,9 @@ impl<'a> DeviceSafeClassifier<'a> {
         }
     }
 
-    /// Refuse every statement destination rooted at a cached struct parameter, including field
-    /// writes. Parameter field-read admission must not accidentally authorize writes via the
-    /// generic place walk.
+    /// Refuse every statement destination rooted at a cached structural-record parameter,
+    /// scalar/vector uniform field, or non-writable class tensor field. Element writes through a
+    /// `mut` tensor field under a `MutRef` class parameter are admitted.
     fn check_genus_write(&mut self, stmt: &MirStatement) {
         let destination = match &stmt.kind {
             MirStatementKind::Assign { place, .. } => Some(place),
@@ -991,9 +1069,34 @@ impl<'a> DeviceSafeClassifier<'a> {
             | MirStatementKind::RuntimeCall { destination, .. } => destination.as_ref(),
             MirStatementKind::Construct { destination, .. } => Some(destination),
         };
-        if destination.is_some_and(|place| {
-            self.genus_param_base(place).is_some() || self.record_param_base(place).is_some()
-        }) {
+        let Some(place) = destination else {
+            return;
+        };
+        if self.record_param_base(place).is_some() {
+            self.record_policy(SHAPE_GENUS_PARAM_WRITE);
+            return;
+        }
+        let MirPlaceBase::Local(local) = place.base else {
+            return;
+        };
+        let Some(use_info) = self.class_param_uses.get(&local) else {
+            return;
+        };
+        let Some(MirProjection::Field(field)) = place.projections.first() else {
+            self.record_policy(SHAPE_GENUS_PARAM_WRITE);
+            return;
+        };
+        if let Some(tensor_field) = use_info.tensor_field(*field) {
+            let indexed_element = matches!(
+                place.projections.get(1),
+                Some(MirProjection::Index(_) | MirProjection::ProvenIndex(_))
+            );
+            if !indexed_element || !tensor_field.declared_mutable {
+                self.record_policy(SHAPE_GENUS_PARAM_WRITE);
+            } else if use_info.param_mode != crate::MirParamMode::MutRef {
+                self.record_policy(SHAPE_GENUS_PARAM_MUTABLE);
+            }
+        } else {
             self.record_policy(SHAPE_GENUS_PARAM_WRITE);
         }
     }
@@ -1043,6 +1146,22 @@ impl<'a> DeviceSafeClassifier<'a> {
                             .ok()?,
                     );
                 }
+                MirDeviceViewElement::Vector(vector) => {
+                    if depth + 1 == projections.len() {
+                        return Some(MirDeviceViewElement::Vector(vector));
+                    }
+                    if depth + 2 == projections.len()
+                        && matches!(
+                            projections[depth + 1],
+                            MirProjection::VectorLane(_)
+                                | MirProjection::Index(_)
+                                | MirProjection::ProvenIndex(_)
+                        )
+                    {
+                        return Some(MirDeviceViewElement::Scalar(vector.element));
+                    }
+                    return None;
+                }
                 element if depth + 1 == projections.len() => return Some(element),
                 _ => return None,
             }
@@ -1068,6 +1187,43 @@ impl<'a> DeviceSafeClassifier<'a> {
     /// also have a scalarization allowance. Otherwise only index, proven index, vector lane, and
     /// matrix cell projections pass. Prior validation owns projection typing.
     fn check_place(&mut self, place: &MirPlace) {
+        if let MirPlaceBase::Local(local) = place.base
+            && let Some(use_info) = self.class_param_uses.get(&local)
+        {
+            match place.projections.first() {
+                Some(MirProjection::Field(field)) => {
+                    if use_info.tensor_field(*field).is_some() {
+                        let valid_tensor_rest = match &place.projections[1..] {
+                            [] => true,
+                            [
+                                MirProjection::Index(_) | MirProjection::ProvenIndex(_),
+                                rest @ ..,
+                            ] => rest.iter().all(|projection| {
+                                matches!(
+                                    projection,
+                                    MirProjection::Index(_)
+                                        | MirProjection::ProvenIndex(_)
+                                        | MirProjection::VectorLane(_)
+                                        | MirProjection::Field(_)
+                                )
+                            }),
+                            _ => false,
+                        };
+                        if !valid_tensor_rest {
+                            self.record_policy(SHAPE_DEVICE_PLACE_PROJECTION);
+                        }
+                    } else if let Some(layout) = self.genus_params.get(&local)
+                        && !self.parameter_field_chain_admitted(&layout.fields, &place.projections)
+                    {
+                        self.record_policy(SHAPE_GENUS_PARAM_PROJECTION);
+                    }
+                }
+                _ => {
+                    self.record_policy(SHAPE_GENUS_PARAM_PROJECTION);
+                }
+            }
+            return;
+        }
         if let Some(layout) = self.genus_param_base(place) {
             if !self.parameter_field_chain_admitted(&layout.fields, &place.projections) {
                 self.record_policy(SHAPE_GENUS_PARAM_PROJECTION);
@@ -1173,10 +1329,8 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
     fn visit_param(&mut self, param: &MirParam) {
         if self.in_device_function {
             if self.in_lane_form_function
-                && matches!(
-                    self.types.get(param.ty.semantic_id()),
-                    Type::Struct(_) | Type::Record(_)
-                )
+                && (crate::is_struct_type(param.ty, self.validation)
+                    || matches!(self.types.get(param.ty.semantic_id()), Type::Record(_)))
             {
                 self.check_genus_param(param);
             } else {
@@ -1191,6 +1345,7 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
     fn visit_local(&mut self, local: &MirLocal) {
         if self.in_device_function
             && !self.genus_params.contains_key(&local.id)
+            && !self.class_param_uses.contains_key(&local.id)
             && !self.record_params.contains_key(&local.id)
             && !self
                 .result_aggregation_slots
@@ -1609,6 +1764,11 @@ fn classify_structured_allowances(
         is_structurizable_single_lane(function, classifier.validation);
     classifier.in_lane_form_function = is_structurizable_lane_form(function)
         || (classifier.reduction_terms.contains(&function.id) && classifier.structurized_cfg);
+    classifier.class_param_uses = if classifier.in_lane_form_function {
+        crate::class_param::collect_class_param_uses(function, classifier.validation)
+    } else {
+        FxHashMap::default()
+    };
     classifier.genus_params = classifier.resolved_genus_params(function);
     classifier.record_params = classifier.resolved_record_params(function);
     classifier.record_view_params = classifier.resolved_record_view_params(function);

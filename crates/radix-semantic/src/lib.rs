@@ -975,11 +975,12 @@ pub fn analyze_with_cli(
         }
     }
     if !diagnostics.iter().any(SemanticError::is_error) {
-        diagnostics.extend(passes::thread_independence::check(
+        diagnostics.extend(passes::thread_independence::check_with_resolver(
             proof_hir.as_ref().unwrap_or(&hir),
             &types,
             interner,
             config.target,
+            Some(&resolver),
         ));
     }
     // Module constant evaluation needs finished types and must replace

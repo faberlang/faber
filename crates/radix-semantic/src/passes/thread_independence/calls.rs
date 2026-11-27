@@ -34,8 +34,9 @@
 //! remain in the parent module.
 
 use super::{
-    Aliases, BodyProof, Coordinate, Facts, LoopCtx, Owned, ParamRoots, Storage, coordinate,
-    is_access_intrinsic, is_aggregate, numeric_type_params, param_root,
+    Aliases, BodyProof, Coordinate, Facts, LoopCtx, Owned, ParamRoots, Root, Storage,
+    StructTensorField, coordinate, is_access_intrinsic, is_aggregate, is_owned_root,
+    numeric_type_params, param_root,
 };
 use crate::passes::fragment_definition::struct_def_from_type;
 use crate::{Primitive, SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
@@ -94,9 +95,16 @@ pub(super) struct Module<'a> {
     methods: FxHashMap<(DefId, Symbol), DefId>,
     /// Module-level `const` definitions (immutable read-only storage).
     pub(super) constants: FxHashSet<DefId>,
+    /// Non-static tensor fields per struct definition (local and imported).
+    pub(super) struct_tensor_fields: FxHashMap<DefId, Vec<StructTensorField>>,
 }
 
 impl<'a> Module<'a> {
+    #[allow(dead_code)]
+    pub(super) fn build(hir: &'a HirModule, types: &TypeTable, interner: &Interner) -> Self {
+        Self::build_with_resolver(hir, types, interner, None)
+    }
+
     /// Index eligible function items and struct methods from one typed module.
     ///
     /// HIR, `types`, and `interner` must share an analysis. Each helper borrows its
@@ -108,7 +116,12 @@ impl<'a> Module<'a> {
     /// # Panics
     ///
     /// May panic if a visited type or symbol ID is out of bounds in its arena.
-    pub(super) fn build(hir: &'a HirModule, types: &TypeTable, interner: &Interner) -> Self {
+    pub(super) fn build_with_resolver(
+        hir: &'a HirModule,
+        types: &TypeTable,
+        interner: &Interner,
+        resolver: Option<&crate::scope::Resolver>,
+    ) -> Self {
         let mut helpers = FxHashMap::default();
         let mut methods = FxHashMap::default();
         let constants: FxHashSet<DefId> = hir
@@ -119,6 +132,45 @@ impl<'a> Module<'a> {
                 _ => None,
             })
             .collect();
+        let mut struct_tensor_fields = FxHashMap::default();
+        for item in &hir.items {
+            if let HirItemKind::Struct(strukt) = &item.kind {
+                let fields: Vec<StructTensorField> = strukt
+                    .fields
+                    .iter()
+                    .filter(|field| !field.is_static() && is_tensor_typed(types, field.ty))
+                    .map(|field| StructTensorField {
+                        name: field.name,
+                        ty: field.ty,
+                        mutable: field.modifier == Some(radix_syntax::FieldModifier::Varia)
+                            || types.is_mut_view(field.ty),
+                    })
+                    .collect();
+                if !fields.is_empty() {
+                    struct_tensor_fields.insert(item.def_id, fields);
+                }
+            }
+        }
+        if let Some(resolver) = resolver {
+            for (def_id, fields, _, _) in resolver.imported_file_structs() {
+                let tensor_fields: Vec<StructTensorField> = fields
+                    .iter()
+                    .filter(|field| {
+                        field.modifier != Some(radix_syntax::FieldModifier::Const)
+                            && is_tensor_typed(types, field.ty)
+                    })
+                    .map(|field| StructTensorField {
+                        name: field.name,
+                        ty: field.ty,
+                        mutable: field.modifier == Some(radix_syntax::FieldModifier::Varia)
+                            || types.is_mut_view(field.ty),
+                    })
+                    .collect();
+                if !tensor_fields.is_empty() {
+                    struct_tensor_fields.insert(def_id, tensor_fields);
+                }
+            }
+        }
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Function(function) => {
@@ -131,6 +183,7 @@ impl<'a> Module<'a> {
                         types,
                         interner,
                         &constants,
+                        &struct_tensor_fields,
                     );
                 }
                 HirItemKind::Struct(strukt) => {
@@ -159,6 +212,7 @@ impl<'a> Module<'a> {
                             types,
                             interner,
                             &constants,
+                            &struct_tensor_fields,
                         );
                     }
                 }
@@ -173,6 +227,7 @@ impl<'a> Module<'a> {
             helpers,
             methods,
             constants,
+            struct_tensor_fields,
         }
     }
 
@@ -235,6 +290,7 @@ fn add_helper<'a>(
     types: &TypeTable,
     interner: &Interner,
     constants: &FxHashSet<DefId>,
+    struct_tensor_fields: &FxHashMap<DefId, Vec<StructTensorField>>,
 ) {
     let Some(body) = &function.body else {
         // A declaration without a body (an extern, an imported shape) has
@@ -267,6 +323,7 @@ fn add_helper<'a>(
         receiver.as_ref(),
         &numeric_params,
         constants,
+        Some(struct_tensor_fields),
     );
     helpers.insert(
         def,
@@ -370,10 +427,9 @@ impl Reach<'_> {
                 let facts = self.aliases.facts(object, self.types, self.interner);
                 self.disturbs |= facts.unknown
                     || facts.storage.is_empty()
-                    || facts
-                        .storage
-                        .iter()
-                        .any(|storage| self.params.contains(&storage.root));
+                    || facts.storage.iter().any(|storage| {
+                        matches!(storage.root, Root::Def(def) if self.params.contains(&def))
+                    });
             }
             _ => {}
         }
@@ -485,7 +541,7 @@ pub(super) struct Frame<'a> {
     aliases: &'a Aliases,
     /// Callee tensor parameter -> storage of the argument, already in the
     /// terms of the body that owns the loop.
-    roots: FxHashMap<DefId, Facts>,
+    roots: FxHashMap<Root, Facts>,
     /// Callee parameter -> coordinate of its argument in the same terms;
     /// `None` when the argument is not a coordinate. Parameters are immutable,
     /// so a body never changes the value a parameter names.
@@ -738,15 +794,33 @@ impl<'a> BodyProof<'a> {
         let mut coords = FxHashMap::default();
         let mut shared = None;
         for (param, arg) in helper.function.params.iter().zip(args) {
-            if param_root(param, self.types, ParamRoots::PerParam, &mut shared).is_some() {
-                roots.insert(param.def_id, self.facts_of(&arg.expr));
+            if let Some(root) = param_root(param, self.types, ParamRoots::PerParam, &mut shared) {
+                roots.insert(root, self.facts_of(&arg.expr));
+            } else if !matches!(param.mode, HirParamMode::Ex)
+                && !self.types.is_own_view(param.ty)
+                && let Some(struct_def) = struct_def_from_type(param.ty, self.types)
+                && let Some(tensor_fields) = self.module.struct_tensor_fields.get(&struct_def)
+            {
+                roots.insert(Root::Def(param.def_id), self.facts_of(&arg.expr));
+                for field in tensor_fields {
+                    let held = HirExpression {
+                        id: arg.expr.id,
+                        kind: HirExpressionKind::Field(Box::new(arg.expr.clone()), field.name),
+                        ty: None,
+                        span: arg.expr.span,
+                    };
+                    roots.insert(
+                        Root::ParamField(param.def_id, field.name),
+                        self.facts_of(&held),
+                    );
+                }
             }
             let coord = coordinate(self.current(), &arg.expr)
                 .and_then(|coord| self.map_coords(vec![coord])?.pop());
             coords.insert(param.def_id, coord);
         }
         if let (Some(model), Some(receiver)) = (&helper.receiver, receiver) {
-            roots.insert(model.ego, self.facts_of(receiver));
+            roots.insert(Root::Def(model.ego), self.facts_of(receiver));
             for (name, field) in &model.fields {
                 // Synthesize `receiver.<field>` to read the storage the
                 // receiver holds in that field; the synthesized node keeps
@@ -757,7 +831,7 @@ impl<'a> BodyProof<'a> {
                     ty: None,
                     span: receiver.span,
                 };
-                roots.insert(*field, self.facts_of(&held));
+                roots.insert(Root::Def(*field), self.facts_of(&held));
             }
         }
         Frame {
@@ -777,12 +851,30 @@ impl<'a> BodyProof<'a> {
         let mut roots: Vec<(&Facts, bool)> = Vec::new();
         if let Some(model) = &helper.receiver {
             for (_, field) in &model.fields {
-                roots.extend(frame.roots.get(field).map(|facts| (facts, true)));
+                roots.extend(
+                    frame
+                        .roots
+                        .get(&Root::Def(*field))
+                        .map(|facts| (facts, true)),
+                );
             }
         }
         for param in &helper.function.params {
             let shared = matches!(param.mode, HirParamMode::De) || self.types.is_ref_view(param.ty);
-            roots.extend(frame.roots.get(&param.def_id).map(|facts| (facts, !shared)));
+            if let Some(facts) = frame.roots.get(&Root::Def(param.def_id)) {
+                roots.push((facts, !shared));
+            }
+            if let Some(struct_def) = struct_def_from_type(param.ty, self.types)
+                && let Some(tensor_fields) = self.module.struct_tensor_fields.get(&struct_def)
+            {
+                for field in tensor_fields {
+                    if let Some(facts) =
+                        frame.roots.get(&Root::ParamField(param.def_id, field.name))
+                    {
+                        roots.push((facts, !shared && field.mutable));
+                    }
+                }
+            }
         }
         roots
             .iter()
@@ -963,7 +1055,7 @@ impl ReductionTerms<'_> {
                     .facts
                     .storage
                     .iter()
-                    .any(|s| !owned.contains(&s.root))
+                    .any(|s| !is_owned_root(owned, s.root))
             {
                 proof.errors.push(
                     SemanticError::structured(SemanticErrorKind::TypeMismatch, access.span)

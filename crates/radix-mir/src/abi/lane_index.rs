@@ -32,6 +32,7 @@
 
 use std::collections::BTreeMap;
 
+use radix_lexer::Symbol;
 use radix_types::{IndexExpr, Type};
 
 use crate::{
@@ -69,16 +70,43 @@ pub(crate) enum Sym {
     Opaque,
 }
 
-/// A tensor fault-site identity shared by accesses with the same parameter and direction.
+/// A tensor fault-site identity shared by accesses with the same parameter, field, and direction.
 ///
 /// It does not identify an individual instruction or index expression. See
 /// [`LaneIndexProof::unproven`] for ordering and [`LaneIndexProof::guards`] for per-access checks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnprovenIndex {
     /// Tensor parameter local in the analyzed function, after parameter-alias resolution.
     pub tensor: MirLocalId,
+    /// Declared field name when the tensor lives on a flattened `class` parameter.
+    pub field: Option<Symbol>,
     /// `true` for a store destination, `false` for a load.
     pub store: bool,
+}
+
+impl UnprovenIndex {
+    const fn ord_key(self) -> (MirLocalId, Option<u32>, bool) {
+        (
+            self.tensor,
+            match self.field {
+                Some(field) => Some(field.0),
+                None => None,
+            },
+            self.store,
+        )
+    }
+}
+
+impl Ord for UnprovenIndex {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.ord_key().cmp(&other.ord_key())
+    }
+}
+
+impl PartialOrd for UnprovenIndex {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// An operand-based fatal bounds-fault site for a vector or fixed-array projection.
@@ -437,13 +465,18 @@ impl<'a> LaneIndexProof<'a> {
                 let MirOperand::Place(place) = tensor else {
                     return Sym::Opaque;
                 };
-                let (MirPlaceBase::Local(local), true) =
-                    (&place.base, place.projections.is_empty())
+                let (MirPlaceBase::Local(local), field) =
+                    (&place.base, place.projections.as_slice())
                 else {
                     return Sym::Opaque;
                 };
+                let field = match field {
+                    [] => None,
+                    [MirProjection::Field(field)] => Some(*field),
+                    _ => return Sym::Opaque,
+                };
                 let local = self.aliases.resolve(*local);
-                self.tensor_dims(local)
+                self.tensor_field_dims(local, field)
                     .and_then(|dims| dims.get(*axis as usize).cloned())
                     .unwrap_or(Sym::Opaque)
             }
@@ -451,17 +484,27 @@ impl<'a> LaneIndexProof<'a> {
         }
     }
 
-    /// The per-axis extents of tensor parameter `local`, from its type.
+    /// The per-axis extents of tensor parameter `local` (or `local.field`), from its type.
     ///
     /// The ID must already be alias-resolved. Non-parameters and unsupported types return `None`;
     /// dimensions retain index-arena identity rather than resolving actual call-time shapes.
+    pub(crate) fn tensor_field_dims(
+        &self,
+        local: MirLocalId,
+        field: Option<Symbol>,
+    ) -> Option<Vec<Sym>> {
+        let ty = crate::class_param::resource_tensor_type(
+            Some(local),
+            field,
+            self.function,
+            self.validation,
+        )?;
+        tensor_type_dims(ty, self.validation)
+    }
+
+    /// The per-axis extents of standalone tensor parameter `local`, from its type.
     fn tensor_dims(&self, local: MirLocalId) -> Option<Vec<Sym>> {
-        let param = self
-            .function
-            .params
-            .iter()
-            .find(|param| param.local == local)?;
-        tensor_type_dims(param.ty, self.validation)
+        self.tensor_field_dims(local, None)
     }
 
     /// Whether [`Self::guards`] returns no checks for this access (`store` selects a write).
@@ -484,19 +527,20 @@ impl<'a> LaneIndexProof<'a> {
     /// [`unproven_vector_indexes`].
     #[must_use]
     pub fn guards(&self, place: &MirPlace, store: bool) -> Vec<IndexGuard> {
-        let Some((tensor, index)) = self.addressed_tensor(place) else {
+        let Some((tensor, field, index)) = self.addressed_tensor_target(place) else {
             return Vec::new();
         };
         // The upstream per-axis carrier survives lowering specifically so this phase need not
         // repeat interval analysis. Ordinary Index projections still require structural analysis.
+        let index_pos = usize::from(field.is_some());
         if place
             .projections
-            .first()
+            .get(index_pos)
             .is_some_and(MirProjection::is_proven_index)
         {
             return Vec::new();
         }
-        self.index_guards(tensor, index, store)
+        self.tensor_index_guards(tensor, field, index, store)
     }
 
     /// Select guards for flat `index` in the declared shape of tensor parameter `tensor`.
@@ -515,7 +559,17 @@ impl<'a> LaneIndexProof<'a> {
         index: &MirOperand,
         store: bool,
     ) -> Vec<IndexGuard> {
-        let Some(dims) = self.tensor_dims(tensor) else {
+        self.tensor_index_guards(tensor, None, index, store)
+    }
+
+    fn tensor_index_guards(
+        &self,
+        tensor: MirLocalId,
+        field: Option<Symbol>,
+        index: &MirOperand,
+        store: bool,
+    ) -> Vec<IndexGuard> {
+        let Some(dims) = self.tensor_field_dims(tensor, field) else {
             return Vec::new();
         };
         let covers_grid = factor_product(&dims) == self.guard_factors;
@@ -677,14 +731,25 @@ impl<'a> LaneIndexProof<'a> {
         false
     }
 
-    /// The tensor parameter and the index operand of a tensor access. A vector-element tensor may
-    /// then have a constant `VectorLane` or one run-time vector `Index`; those projections do not
-    /// change which tensor coordinate is bounds-checked. `None` for other places.
-    fn addressed_tensor<'p>(&self, place: &'p MirPlace) -> Option<(MirLocalId, &'p MirOperand)> {
-        let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), rest) =
-            place.projections.split_first()?
-        else {
-            return None;
+    /// The tensor parameter, optional class field, and index operand of a tensor access. A
+    /// vector-element tensor may then have a constant `VectorLane` or one run-time vector `Index`;
+    /// those projections do not change which tensor coordinate is bounds-checked. `None` for other
+    /// places.
+    pub(crate) fn addressed_tensor_target<'p>(
+        &self,
+        place: &'p MirPlace,
+    ) -> Option<(MirLocalId, Option<Symbol>, &'p MirOperand)> {
+        let (field, index, rest) = match place.projections.as_slice() {
+            [
+                MirProjection::Field(field),
+                MirProjection::Index(index) | MirProjection::ProvenIndex(index),
+                rest @ ..,
+            ] => (Some(*field), index, rest),
+            [
+                MirProjection::Index(index) | MirProjection::ProvenIndex(index),
+                rest @ ..,
+            ] => (None, index, rest),
+            _ => return None,
         };
         let vector_lane = rest
             .iter()
@@ -713,26 +778,36 @@ impl<'a> LaneIndexProof<'a> {
             return None;
         };
         let local = self.aliases.resolve(*local);
-        self.tensor_dims(local)?;
+        self.tensor_field_dims(local, field)?;
+        Some((local, field, index))
+    }
+
+    /// Standalone tensor parameter variant of [`Self::addressed_tensor_target`].
+    fn addressed_tensor<'p>(&self, place: &'p MirPlace) -> Option<(MirLocalId, &'p MirOperand)> {
+        let (local, None, index) = self.addressed_tensor_target(place)? else {
+            return None;
+        };
         Some((local, index))
     }
 
-    /// Return one site form per unproven `(tensor parameter, load/store)` pair.
+    /// Return one site form per unproven `(tensor parameter, field, load/store)` tuple.
     ///
-    /// Forms are sorted by parameter declaration order, loads before stores for each parameter.
-    /// Distinct index expressions on that pair share a site; [`Self::guards`] still checks each
-    /// access. Empty means no recognized tensor access needs a site, not full function validation.
+    /// Forms are sorted by parameter declaration order (then struct field declaration order),
+    /// loads before stores for each tensor resource. Distinct index expressions on that pair
+    /// share a site; [`Self::guards`] still checks each access. Empty means no recognized tensor
+    /// access needs a site, not full function validation.
     #[must_use]
     pub fn unproven(&self) -> Vec<UnprovenIndex> {
         let mut places = IndexPlaces::default();
         places.visit_function(self.function);
         let mut forms = std::collections::BTreeSet::new();
         for (place, store) in &places.found {
-            if let Some((tensor, _)) = self.addressed_tensor(place)
+            if let Some((tensor, field, _)) = self.addressed_tensor_target(place)
                 && !self.is_proven(place, *store)
             {
                 forms.insert(UnprovenIndex {
                     tensor,
+                    field,
                     store: *store,
                 });
             }
@@ -745,8 +820,36 @@ impl<'a> LaneIndexProof<'a> {
                 .position(|param| param.local == local)
                 .unwrap_or(usize::MAX)
         };
-        // Fault-resource numbering follows parameter order, not the numeric allocation of locals.
-        forms.sort_by_key(|form| (order(form.tensor), form.store));
+        let field_order = |local: MirLocalId, field: Option<Symbol>| {
+            let Some(field) = field else {
+                return 0;
+            };
+            let Some(param) = self
+                .function
+                .params
+                .iter()
+                .find(|param| param.local == local)
+            else {
+                return usize::MAX;
+            };
+            let Some(def_id) = crate::class_param::struct_def_of_type(param.ty, self.validation)
+            else {
+                return usize::MAX;
+            };
+            self.validation
+                .struct_field_order
+                .get(&def_id)
+                .and_then(|fields| fields.iter().position(|candidate| *candidate == field))
+                .map_or(usize::MAX, |index| index + 1)
+        };
+        // Fault-resource numbering follows parameter and declaration order, not numeric local IDs.
+        forms.sort_by_key(|form| {
+            (
+                order(form.tensor),
+                field_order(form.tensor, form.field),
+                form.store,
+            )
+        });
         forms
     }
 }

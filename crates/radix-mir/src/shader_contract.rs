@@ -485,6 +485,7 @@ pub fn resource_reflection_from_shader_contract(
             .saturating_mul(u64::from(binding.element_byte_width)),
         source_local: None,
         source_name: binding.source_name.clone(),
+        class_origin: None,
         stage_io_role: binding.stage_io_role,
     }
 }

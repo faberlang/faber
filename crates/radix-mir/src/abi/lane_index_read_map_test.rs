@@ -302,6 +302,7 @@ fn resource(
         source_local: Some(MirLocalId(source_local)),
         source_name: None,
         reduced_projection: None,
+        class_origin: None,
     }
 }
 
@@ -1284,6 +1285,7 @@ fn rank_n_fixture(
             source_local: Some(input),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_inputs: Vec::new(),
         output: MirKernelResource {
@@ -1297,6 +1299,7 @@ fn rank_n_fixture(
             source_local: Some(output),
             source_name: None,
             reduced_projection: None,
+            class_origin: None,
         },
         extra_outputs: Vec::new(),
         accumulation_buffers: Vec::new(),

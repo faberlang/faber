@@ -963,6 +963,7 @@ fn synthetic_metadata(function_id: u32) -> MirDeviceFunctionMetadataMap {
             visibility: MirFunctionVisibility::Private,
             origin: MirFunctionOrigin::SyntheticKernelClosure,
             lane_domain_local: None,
+            lane_domain_field: None,
             refused_backends: Default::default(),
             width_refusal: None,
             tier: radix_mir::device::KernelTier::Default,

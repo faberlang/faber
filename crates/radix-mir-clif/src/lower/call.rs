@@ -647,15 +647,6 @@ impl FunctionLower<'_, '_> {
                     "device call mutable unit argument"
                 ));
             }
-            // A by-value struct (genus) parameter crosses as one record cell; the bridge
-            // rebuilds the struct value from the run route's field metadata. Its mutable
-            // form would need record write-back, which the bridge does not marshal.
-            if matches!(rep, Rep::Record) && param.mode == MirParamMode::MutRef {
-                return Err(crate::lower::decline_not_yet!(
-                    "device_call_mutable_genus_argument",
-                    "device call mutable genus argument"
-                ));
-            }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
                 return Err(Decline::new("device call mutable argument place"));
             }
@@ -946,13 +937,6 @@ impl FunctionLower<'_, '_> {
                 return Err(crate::lower::decline_not_yet!(
                     "device_call_mutable_unit_argument",
                     "device call mutable unit argument"
-                ));
-            }
-            // As for a plain device call: a by-value genus crosses as one record cell.
-            if matches!(rep, Rep::Record) && param.mode == MirParamMode::MutRef {
-                return Err(crate::lower::decline_not_yet!(
-                    "device_call_mutable_genus_argument",
-                    "device call mutable genus argument"
                 ));
             }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {

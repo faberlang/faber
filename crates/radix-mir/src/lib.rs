@@ -44,6 +44,7 @@ pub mod ai_workbench_stage5;
 pub mod artifact_completeness;
 pub mod boundary_abi;
 pub mod capability;
+pub mod class_param;
 mod collection_ops;
 pub mod collection_recipe_ops;
 pub mod control;
@@ -313,8 +314,8 @@ pub use static_shape_fold::{
 };
 // Genus kernel-parameter struct layout resolution.
 pub use struct_layout::{
-    MAX_STRUCT_LAYOUT_BYTES, MirStructField, MirStructLayout, StructLayoutRefusal,
-    resolve_struct_layout,
+    MAX_STRUCT_LAYOUT_BYTES, MirStructField, MirStructLayout, StructLayoutRefusal, is_struct_type,
+    is_tensor_field_type, resolve_struct_layout, resolve_struct_uniform_layout,
 };
 // Tensor operation coverage-floor rows (product reporting).
 pub use tensor_operation_floor::{

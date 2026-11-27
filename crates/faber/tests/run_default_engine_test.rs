@@ -3561,3 +3561,144 @@ fn rocket_nozzle_cold_start_stats_cover_reference_cpu_and_metal() {
         }
     }
 }
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn strict_jit_flattens_qkv_weights_read_only_class_bundle() {
+    let result = strict_cpu_kernel_run(
+        r#"class QkvWeights {
+    let tensor<f32, [4]> q
+    let tensor<f32, [4]> k
+    let tensor<f32, [4]> v
+}
+
+@ public
+kernel combine_qkv(QkvWeights weights, mut tensor<f32, [4]> dst) → void {
+    for from weights.q at [i] thread lane let qv {
+        dst[[i]] ← qv * 100.0 + weights.k[[i]] * 10.0 + weights.v[[i]]
+    }
+}
+
+main {
+    let tensor<f32, [4]> q ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> k ← [5.0, 6.0, 7.0, 8.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> v ← [9.0, 1.0, 2.0, 3.0] ↦ tensor<f32, [4]>
+    let QkvWeights weights ← QkvWeights { q = q, k = k, v = v }
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    combine_qkv(weights, mut dst)
+    assert dst[[0]] ≅ 159.0
+    assert dst[[1]] ≅ 261.0
+    assert dst[[2]] ≅ 372.0
+    assert dst[[3]] ≅ 483.0
+}
+"#,
+        "qkv-weights-bundle",
+    );
+    assert_strict_cpu_jit_success(result, "QkvWeights read-only class bundle");
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn strict_jit_flattens_mut_slot_view_class_bundle_and_refuses_overlapping_backing() {
+    let ok = strict_cpu_kernel_run(
+        r#"class SlotView {
+    let tensor<f32, [4]> src
+    mut tensor<f32, [4]> dst
+    let f32 bias
+}
+
+@ public
+kernel accum_view(mut SlotView view) → void {
+    for from view.dst at [i] thread lane let cur {
+        view.dst[[i]] ← cur + view.src[[i]] + view.bias
+    }
+}
+
+main {
+    let tensor<f32, [4]> src ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> dst ← [10.0, 20.0, 30.0, 40.0] ↦ tensor<f32, [4]>
+    mut SlotView view ← SlotView { src = src, dst = dst, bias = 0.5 }
+    accum_view(mut view)
+    assert view.dst[[0]] ≅ 11.5
+    assert view.dst[[1]] ≅ 22.5
+    assert view.dst[[2]] ≅ 33.5
+    assert view.dst[[3]] ≅ 44.5
+    assert dst[[0]] ≅ 11.5
+}
+"#,
+        "mut-slot-view-bundle",
+    );
+    assert_strict_cpu_jit_success(ok, "mut SlotView class bundle");
+
+    let overlap = strict_cpu_kernel_run(
+        r#"class SlotView {
+    let tensor<f32, [4]> src
+    mut tensor<f32, [4]> dst
+    let f32 bias
+}
+
+@ public
+kernel accum_view(mut SlotView view) → void {
+    for from view.dst at [i] thread lane let cur {
+        view.dst[[i]] ← cur + view.src[[i]] + view.bias
+    }
+}
+
+main {
+    mut tensor<f32, [4]> shared ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut SlotView view ← SlotView { src = shared, dst = shared, bias = 1.0 }
+    accum_view(mut view)
+}
+"#,
+        "mut-slot-view-overlap",
+    );
+    assert!(
+        !overlap.status.is_some_and(|code| code == 0),
+        "overlapping SlotView tensor fields must fail closed: {overlap:?}"
+    );
+    assert!(
+        overlap.stderr.contains("record_field_overlap") || overlap.stderr.contains("overlaps"),
+        "overlap failure should enforce record-field disjointness: {overlap:?}"
+    );
+}
+
+#[cfg(feature = "device-runtime")]
+#[test]
+fn strict_jit_flattens_vector_bearing_config_class_and_strips_dead_fields() {
+    let result = strict_cpu_kernel_run(
+        r#"class LayerCfg {
+    let vector<f32, size 4> gain
+    let f32 eps
+    let bool unused_flag
+    let tensor<f32, [2, 2]> unused_buf
+}
+
+@ public
+kernel apply_cfg(LayerCfg cfg, tensor<f32, [4]> x, mut tensor<f32, [4]> dst) → void {
+    for from x at [i] thread lane let v {
+        let f32 scale ← cfg.gain.dot([1.0, 1.0, 1.0, 1.0] ↦ vector<f32, size 4>)
+        dst[[i]] ← v * scale + cfg.eps
+    }
+}
+
+main {
+    let tensor<f32, [2, 2]> unused_buf ← tf32[2, 2] {}
+    let LayerCfg cfg ← LayerCfg {
+        gain = [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>,
+        eps = 0.25,
+        unused_flag = true,
+        unused_buf = unused_buf
+    }
+    let tensor<f32, [4]> x ← [2.0, 4.0, 6.0, 8.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    apply_cfg(cfg, x, mut dst)
+    assert dst[[0]] ≅ 20.25
+    assert dst[[1]] ≅ 40.25
+    assert dst[[2]] ≅ 60.25
+    assert dst[[3]] ≅ 80.25
+}
+"#,
+        "vector-config-dead-fields",
+    );
+    assert_strict_cpu_jit_success(result, "vector-bearing config class with dead fields");
+}
