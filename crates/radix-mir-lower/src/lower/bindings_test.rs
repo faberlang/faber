@@ -1,27 +1,39 @@
 //! A `ref` view over a bounded buffer binds zero-copy: the `ref` local stores
 //! the peeled payload and no `Duplicate` ever targets its local. Part 2 of the
-//! ref-bounded-view ruling (read-only view, zero-copy across targets): only a
-//! `copy` bind may duplicate, and a `ref` bind is not one.
+//! ref-bounded-view ruling: only a `copy` bind may duplicate, and a `ref` bind
+//! is not one. This checks existing list storage, not a view of text storage.
 
 use super::*;
 use radix_hir::{HirArrayElement, HirId, HirLiteral};
 use radix_lexer::Symbol;
 use radix_mir::MirPlaceBase;
-use radix_types::{AccessMarker, IndexExpr, NumericWidth, TypeTable};
+use radix_types::{AccessMarker, BitsWidth, IndexExpr, NumericWidth, TypeTable};
 
 #[test]
 fn ref_bound_bounded_list_never_duplicates_into_the_ref_local() {
     let mut types = TypeTable::new();
-    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let element_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    assert_ref_bound_list_does_not_duplicate(types, element_ty);
+}
+
+#[test]
+fn ref_bound_bounded_byte_list_never_duplicates_into_the_ref_local() {
+    let mut types = TypeTable::new();
+    let byte_ty = types.bits(BitsWidth::B8);
+    assert_ref_bound_list_does_not_duplicate(types, byte_ty);
+}
+
+fn assert_ref_bound_list_does_not_duplicate(mut types: TypeTable, element_ty: TypeId) {
+    let index_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
     let capacity = types.intern_index(IndexExpr::Literal(4));
-    let bounded = types.bounded_array(int_ty, capacity);
+    let bounded = types.bounded_array(element_ty, capacity);
     let ref_view = types.access_marker(AccessMarker::Ref, bounded);
     let span = Span::default();
 
     let element = |id: u32, value: u64| HirExpression {
         id: HirId(id),
         kind: HirExpressionKind::Literal(HirLiteral::Int(value)),
-        ty: Some(int_ty),
+        ty: Some(element_ty),
         span,
     };
     let a_def = DefId(31);
@@ -71,9 +83,14 @@ fn ref_bound_bounded_list_never_duplicates_into_the_ref_local() {
         id: HirId(3),
         kind: HirExpressionKind::Index(
             Box::new(HirExpression { id: HirId(4), kind: HirExpressionKind::Path(b_def), ty: Some(ref_view), span }),
-            Box::new(element(5, 0)),
+            Box::new(HirExpression {
+                id: HirId(5),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                ty: Some(index_ty),
+                span,
+            }),
         ),
-        ty: Some(int_ty),
+        ty: Some(element_ty),
         span,
     };
     builder
