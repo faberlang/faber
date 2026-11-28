@@ -292,13 +292,13 @@ struct RangeIteraLowering<'a> {
     step: Option<&'a HirExpression>,
     /// An optional reduction identity evaluated after the authored bounds and stride.
     identity: Option<&'a HirExpression>,
+    /// Implied zero-start ranges are ascending-only; explicit ranges infer direction.
+    implied_start: bool,
     kind: HirRangeKind,
     filter: Option<&'a HirExpression>,
     body: Option<&'a HirBlock>,
     /// Fold each counter value directly when the reduction has no authored term body.
     fold_counter: bool,
-    /// The range's lower endpoint came from single-bound syntax and must ascend only.
-    implied_start: bool,
     span: Span,
 }
 
@@ -673,11 +673,11 @@ impl FunctionBuilder<'_> {
                         end,
                         step: step.as_deref(),
                         identity: None,
+                        implied_start: *implied_start,
                         kind: *kind,
                         filter: None,
                         body: Some(body),
                         fold_counter: false,
-                        implied_start: *implied_start,
                         span: expr.span,
                     })?;
                 } else {

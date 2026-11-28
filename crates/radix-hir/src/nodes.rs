@@ -2146,15 +2146,13 @@ pub enum HirExpressionKind {
         /// Step expression, when authored.
         step: Option<Box<HirExpression>>,
 
+        /// Whether the source omitted the lower endpoint and implied zero (`exclusive` / `inclusive`, `ante` / `usque`).
+        /// Implied-zero walks ascend only; explicit two-bound ranges remain bidirectional.
+        #[serde(default)]
+        implied_start: bool,
+
         /// Whether `end` is included.
         kind: HirRangeKind,
-
-        /// Whether the zero start was implied by a range word (`ante`/`usque`,
-        /// en `exclusive`/`inclusive`) instead of authored. Only the lowered
-        /// forms carry `true`: an authored `0 ‥ n` keeps `false` so the
-        /// two-bound and implied-zero origins stay distinguishable. Matches
-        /// the presentation witness in `HirPresentation::implied_range_starts`.
-        implied_start: bool,
     },
 
     /// Plain assignment (`place ← value`); it rebinds the target's name and

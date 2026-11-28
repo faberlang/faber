@@ -72,7 +72,7 @@ impl FunctionBuilder<'_> {
             .identity
             .map(|identity| (self.fresh_block(identity.span), identity));
         let setup_exit = identity_setup.map_or(cond_id, |(id, _)| id);
-        let facts = self.range_facts(range.start, range.end, range.step, index_ty);
+        let facts = self.range_facts(range.start, range.end, range.step, index_ty, range.implied_start);
         let facts = if range.implied_start {
             facts.with_ascending_only()
         } else {
@@ -302,7 +302,7 @@ impl FunctionBuilder<'_> {
             // extents (the stride settles here, before the nested walk),
             // wherever the guard applies; the guard on every back edge only
             // reads them.
-            let facts = self.range_facts(start, end, *step, index_ty);
+            let facts = self.range_facts(start, end, *step, index_ty, *implied_start);
             let facts = if *implied_start {
                 facts.with_ascending_only()
             } else {
@@ -629,6 +629,7 @@ impl FunctionBuilder<'_> {
         end: &HirExpression,
         step: Option<&HirExpression>,
         index_ty: MirType,
+        implied_start: bool,
     ) -> RangeFacts {
         let step = match step {
             None => StepFact::Default,
@@ -643,17 +644,21 @@ impl FunctionBuilder<'_> {
                 StepFact::Literal,
             ),
         };
-        let ascends = match (
-            radix_semantic::passes::const_int_value(start),
-            radix_semantic::passes::const_int_value(end),
-        ) {
-            (Some(start), Some(end)) => Some(start <= end),
-            (Some(start), None) => [self.range_end_floor(end), self.integer_floor(index_ty.semantic_id())]
-                .into_iter()
-                .flatten()
-                .max()
-                .and_then(|floor| (start <= floor).then_some(true)),
-            _ => None,
+        let ascends = if implied_start {
+            Some(true)
+        } else {
+            match (
+                radix_semantic::passes::const_int_value(start),
+                radix_semantic::passes::const_int_value(end),
+            ) {
+                (Some(start), Some(end)) => Some(start <= end),
+                (Some(start), None) => [self.range_end_floor(end), self.integer_floor(index_ty.semantic_id())]
+                    .into_iter()
+                    .flatten()
+                    .max()
+                    .and_then(|floor| (start <= floor).then_some(true)),
+                _ => None,
+            }
         };
         RangeFacts { step, ascends, ascending_only: false, specialize_direction: self.device_role.is_some() }
     }

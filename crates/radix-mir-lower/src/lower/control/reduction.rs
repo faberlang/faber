@@ -704,11 +704,11 @@ impl FunctionBuilder<'_> {
             end,
             step: step.as_deref(),
             identity,
+            implied_start: *implied_start,
             kind: *kind,
             filter,
             body,
             fold_counter: body.is_none(),
-            implied_start: *implied_start,
             span: expr.span,
         });
         self.reduction_fold = previous;
