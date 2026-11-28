@@ -870,7 +870,7 @@ impl FunctionBuilder<'_> {
             }
         }
         // Reject malformed or unsupported heads before emitting any source.
-        if sources.is_empty() || sources.len() != bindings.len() {
+        if sources.len() < 2 || sources.len() != bindings.len() {
             self.errors.push(MirError::not_yet(
                 expr.span,
                 "itera lockstep source and binder arity before MIR lowering",

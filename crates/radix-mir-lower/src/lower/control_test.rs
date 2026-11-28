@@ -3158,6 +3158,33 @@ fn lockstep_preflights_unsupported_and_missing_types_before_collection_evaluatio
 }
 
 #[test]
+fn lockstep_preflights_single_source_with_matching_binder() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let list = types.array(numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Array(vec![radix_hir::HirArrayElement::Expr(int_literal(1, numerus, HirId(2)))]),
+        ty: Some(list),
+        span: Span::default(),
+    };
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let expr = HirExpression { id: HirId(3), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    assert!(
+        builder
+            .lower_itera_lockstep_expr(&[source], &[], &[(BINDER, ITEM)], &body, &expr)
+            .is_none()
+    );
+    assert_eq!(builder.errors.len(), 1);
+    assert!(builder.blocks[entry.0 as usize].statements.is_empty());
+    assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+}
+
+#[test]
 fn lockstep_preflights_empty_and_mismatched_heads() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
