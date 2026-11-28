@@ -6322,3 +6322,156 @@ fn tensor_fill_row_broadcast_rejects_mismatched_element_types() {
     let error = lower_program(&input).expect_err("different tensor cell types must decline");
     assert_eq!(error.shape, "tensor fill broadcast element");
 }
+
+/// Execute packed cell lowering against ABI probes, including signed carriers and kind codes.
+#[test]
+fn packed_tensor_jit_passes_kind_and_cell_carriers_to_bridge() {
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+    static CALLS: Mutex<Vec<(i64, i64, i64)>> = Mutex::new(Vec::new());
+    static CELL: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    thread_local! { static FRAME: std::cell::RefCell<Vec<i64>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    unsafe extern "C" fn frame_enter(_: *const c_void, count: i64) -> *mut i64 {
+        FRAME.with(|frame| {
+            let mut frame = frame.borrow_mut();
+            frame.resize(count as usize, 0);
+            frame.as_mut_ptr()
+        })
+    }
+    unsafe extern "C" fn frame_leave(_: *const c_void, _: *mut i64) {}
+    unsafe extern "C" fn boundary(_: *const c_void) {}
+    unsafe extern "C" fn set_tokens(
+        _: *const c_void,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+    ) {
+    }
+    unsafe extern "C" fn trap(_: *const c_void, _: *const u8, _: i64) {
+        std::process::abort()
+    }
+    unsafe extern "C" fn create(
+        _: *const c_void,
+        tag: i32,
+        fill: i64,
+        _: *mut c_void,
+        kind: i64,
+    ) -> i64 {
+        CALLS.lock().unwrap().push((i64::from(tag), fill, kind));
+        42
+    }
+    unsafe extern "C" fn get(_: *const c_void, handle: i64, _: *mut c_void) -> i64 {
+        CALLS.lock().unwrap().push((handle, 0, 0));
+        CELL.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    unsafe extern "C" fn set(_: *const c_void, handle: i64, _: *mut c_void, tag: i32, bits: i64) {
+        CALLS.lock().unwrap().push((handle, i64::from(tag), bits));
+    }
+    let runtime = [
+        (crate::abi::SET_DISPLAY_TOKENS.name, set_tokens as *const u8),
+        (crate::abi::CALL_ENTER.name, boundary as *const u8),
+        (crate::abi::CALL_LEAVE.name, boundary as *const u8),
+        (crate::abi::TRAP.name, trap as *const u8),
+        (
+            crate::abi::device::FRAME_ENTER.name,
+            frame_enter as *const u8,
+        ),
+        (
+            crate::abi::device::FRAME_LEAVE.name,
+            frame_leave as *const u8,
+        ),
+        (
+            crate::abi::device::DEVICE_FINISH.name,
+            boundary as *const u8,
+        ),
+        (crate::abi::device::TENSOR_CREATE.name, create as *const u8),
+        (crate::abi::device::TENSOR_GET.name, get as *const u8),
+        (crate::abi::device::TENSOR_SET.name, set as *const u8),
+    ];
+    for (width, signed) in [
+        (NumericWidth::UnsignedBits(1), false),
+        (NumericWidth::SignedBits(63), true),
+    ] {
+        let mut types = TypeTable::new();
+        let element = types.sized_numeric(Primitive::Numerus, width);
+        let integer = types.primitive(Primitive::Numerus);
+        let extent = types.intern_index(IndexExpr::Literal(0));
+        let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
+        let packed = MirType::semantic(element);
+        let list = MirType::semantic(types.array(integer));
+        let vacuum = ty(&types, Primitive::Vacuum);
+        let place = |id| MirPlace::local(MirLocalId(id));
+        let operand = |id| MirOperand::Place(place(id));
+        let program = single_function(FunctionShape {
+            params: vec![],
+            locals: vec![
+                local(0, tensor),
+                local(1, list),
+                local(2, packed),
+                local(3, ty(&types, Primitive::Numerus)),
+            ],
+            temps: vec![],
+            statements: vec![
+                runtime_call(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                    vec![operand(3), operand(3), operand(1)],
+                    Some(place(0)),
+                    tensor,
+                ),
+                runtime_call(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                    vec![operand(0), operand(1)],
+                    Some(place(2)),
+                    packed,
+                ),
+                runtime_call(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                    vec![operand(0), operand(1), operand(2)],
+                    None,
+                    vacuum,
+                ),
+            ],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let interner = Interner::new();
+        let route = crate::capability::DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: Some(&route),
+        };
+        CALLS.lock().unwrap().clear();
+        let cell = if signed { -7 } else { 1 };
+        CELL.store(cell, std::sync::atomic::Ordering::Relaxed);
+        let jit = crate::lower::lower_program_jit(&input, &runtime).expect("packed cells lower");
+        // SAFETY: probes implement the runtime ABI and do not dereference the null arena or lists.
+        assert_eq!(unsafe { (jit.incipit())(std::ptr::null()) }, 0);
+        let bits = if signed { 63 } else { 1 };
+        assert_eq!(
+            *CALLS.lock().unwrap(),
+            vec![
+                (
+                    crate::abi::TAG_INT,
+                    0,
+                    crate::abi::device::packed_kind_code(bits, signed).unwrap()
+                ),
+                (42, 0, 0),
+                (42, crate::abi::TAG_INT, cell)
+            ]
+        );
+    }
+}
