@@ -129,3 +129,19 @@ fn range_count_declines_invalid_steps_and_overlarge_counts() {
         None
     );
 }
+
+#[test]
+fn range_lockstep_length_large_step_and_descending_neighbor() {
+    let max = || expr(HirExpressionKind::Literal(HirLiteral::Int(u64::MAX)));
+    let make = |start, end| {
+        expr(HirExpressionKind::Intervallum {
+            start: Box::new(start),
+            end: Box::new(end),
+            step: Some(Box::new(max())),
+            implied_start: false,
+            kind: HirRangeKind::Exclusive,
+        })
+    };
+    assert_eq!(range_length(&make(integer(0), max())), Some(1));
+    assert_eq!(range_length(&make(max(), integer(0))), Some(1));
+}

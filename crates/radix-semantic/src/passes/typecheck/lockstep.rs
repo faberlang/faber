@@ -267,20 +267,13 @@ fn range_length(source: &HirExpression) -> Option<u64> {
         Some(step) => super::integer_range::const_int_value(step)?,
         None => 1,
     };
-    if step <= 0 {
-        return None;
-    }
-    if *implied_start && end < start {
-        return Some(0);
-    }
-    let distance = end.checked_sub(start)?.checked_abs()?;
-    let count = match kind {
-        radix_hir::HirRangeKind::Exclusive => distance
-            .checked_add(step.checked_sub(1)?)?
-            .checked_div(step)?,
-        radix_hir::HirRangeKind::Inclusive => distance.checked_div(step)?.checked_add(1)?,
-    };
-    u64::try_from(count).ok()
+    literal_range_length(
+        start,
+        end,
+        step,
+        matches!(kind, radix_hir::HirRangeKind::Inclusive),
+        *implied_start,
+    )
 }
 
 /// Exact length evidence for a list source, including immutable local snapshots.
@@ -434,7 +427,6 @@ mod range_tests;
 /// Exact literal range length; `ascending` distinguishes implied-zero heads
 /// from explicit, bidirectional ranges. Nonpositive steps and counts that do
 /// not fit the length witness are not proof of a length.
-#[allow(dead_code)]
 fn literal_range_length(
     start: i128,
     end: i128,

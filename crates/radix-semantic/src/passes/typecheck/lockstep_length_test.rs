@@ -14,6 +14,8 @@ fn lockstep_reduction_literal_range_lengths() {
         (0, 0, 0, false, true, None),
         (0, -1, -2, false, true, None),
         (i128::MIN, i128::MAX, 1, false, false, None),
+        (0, i128::MAX, i128::MAX - 1, false, false, Some(2)),
+        (i128::MAX, 0, i128::MAX - 1, false, false, Some(2)),
         (0, i128::from(u64::MAX), 1, true, true, None),
     ] {
         assert_eq!(
