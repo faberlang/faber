@@ -288,6 +288,63 @@ fn assert_exact(label: &str, found: &[String], known: &[(&str, &str)]) {
 }
 
 #[test]
+fn purity_reference_modifier_reemit() {
+    let root = corpus_root().join("reference/modifier");
+    // These files use `+++ toml` frontmatter, so select their declared
+    // reader locales explicitly rather than relying on the plain `+++` helper.
+    let cases = [
+        ("liber/liber.fab", "la"),
+        ("purus/purus.fab", "la"),
+        ("free-pure/free-pure.fab", "en"),
+    ];
+    let packs = std::sync::Arc::new(Mutex::new(PackCache::new()));
+    let loader_packs = std::sync::Arc::clone(&packs);
+    let loader = LocalePackLoader::new(move |locale| cached_pack(locale, &loader_packs));
+    let mut config = Config::default();
+    config.locale_root = None;
+    config.target = Target::HirFaber;
+    let config = config.with_locale_pack_loader(loader);
+
+    for (relative_path, locale) in cases {
+        let path = root.join(relative_path);
+        let source = fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        let pack = cached_pack(locale, &packs).unwrap_or_else(|err| panic!("{locale} pack should load: {err}"));
+        let session = Session::new(config.clone());
+        let first = reemit_faber(&session, &pack, path.to_str().expect("utf-8 path"), &source);
+        assert!(
+            first.success(),
+            "first re-emit of {} failed: {:?}",
+            path.display(),
+            first.diagnostics
+        );
+        let body = first
+            .output
+            .expect("successful re-emit carries output")
+            .code;
+        assert!(!body.trim().is_empty(), "first re-emit of {} was empty", path.display());
+
+        let roundtrip_source = format!("+++\nlocale = \"{locale}\"\n+++\n{body}");
+        let second = reemit_faber(&session, &pack, path.to_str().expect("utf-8 path"), &roundtrip_source);
+        assert!(
+            second.success(),
+            "round-trip re-emit of {} failed: {:?}",
+            path.display(),
+            second.diagnostics
+        );
+        let roundtrip_body = second
+            .output
+            .expect("successful round-trip carries output")
+            .code;
+        assert_eq!(
+            body,
+            roundtrip_body,
+            "round-trip re-emit of {} changed its body",
+            path.display()
+        );
+    }
+}
+
+#[test]
 #[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps faber-reemit"]
 fn corpus_reemit_keeps_meaning_and_authored_witnesses() {
     let survey = survey_corpus();
