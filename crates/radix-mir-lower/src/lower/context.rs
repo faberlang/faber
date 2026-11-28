@@ -88,6 +88,9 @@ struct FrozenMaps<'a> {
     function_async: Arc<FxHashMap<DefId, bool>>,
     /// Local callable definition → generator posture, including explicit `false` entries.
     function_generator: Arc<FxHashMap<DefId, bool>>,
+    /// Callable definition → per-ABI-parameter payload type for parameters carrying an access
+    /// marker (`ref`, `mut`, `copy`, `own`). Absent definitions have no access-marked parameters.
+    function_access_params: Arc<FxHashMap<DefId, Vec<Option<TypeId>>>>,
     /// Variant definition → owning enum, for both local and imported declarations.
     variant_parents: Arc<FxHashMap<DefId, DefId>>,
     /// Enum definition → variant definitions in declaration/interface order.
@@ -300,6 +303,7 @@ impl<'a> LoweringContextMaps<'a> {
                 function_errors: Arc::new(FxHashMap::default()),
                 function_async: Arc::new(FxHashMap::default()),
                 function_generator: Arc::new(FxHashMap::default()),
+                function_access_params: Arc::new(FxHashMap::default()),
                 variant_parents: Arc::new(FxHashMap::default()),
                 enum_variants: Arc::new(FxHashMap::default()),
                 struct_type_params: Arc::new(FxHashMap::default()),
@@ -391,6 +395,40 @@ impl<'a> LoweringContextMaps<'a> {
                 _ => {}
             }
         }
+        let mut function_access_params = FxHashMap::default();
+        for (def_id, signature) in &maps.validation.functions {
+            let markers: Vec<Option<TypeId>> = signature
+                .params
+                .iter()
+                .map(|param| {
+                    let (marker, payload) = maps
+                        .validation
+                        .types
+                        .peel_access_marker(param.ty.semantic_id());
+                    marker.map(|_| payload)
+                })
+                .collect();
+            if markers.iter().any(Option::is_some) {
+                function_access_params.insert(*def_id, markers);
+            }
+        }
+        for item in &unit.hir.items {
+            if let HirItemKind::Interface(interface) = &item.kind {
+                for method in &interface.methods {
+                    let markers: Vec<Option<TypeId>> = std::iter::once(None)
+                        .chain(method.params.iter().map(|param| {
+                            let (marker, payload) = maps.validation.types.peel_access_marker(param.ty);
+                            marker.map(|_| payload)
+                        }))
+                        .collect();
+                    if markers.iter().any(Option::is_some) {
+                        function_access_params
+                            .entry(method.def_id)
+                            .or_insert(markers);
+                    }
+                }
+            }
+        }
         // No declaration writes may follow this handoff: builders only read
         // `frozen`, and subsequent writes to the emptied scratch maps would be lost.
         maps.frozen = FrozenMaps {
@@ -398,6 +436,7 @@ impl<'a> LoweringContextMaps<'a> {
             function_errors: Arc::new(core::mem::take(&mut maps.function_errors)),
             function_async: Arc::new(core::mem::take(&mut maps.function_async)),
             function_generator: Arc::new(core::mem::take(&mut maps.function_generator)),
+            function_access_params: Arc::new(function_access_params),
             variant_parents: Arc::new(core::mem::take(&mut maps.variant_parents)),
             enum_variants: Arc::new(core::mem::take(&mut maps.enum_variants)),
             struct_type_params: Arc::new(maps.validation.struct_type_params.clone()),
@@ -486,6 +525,7 @@ impl<'a> LoweringContextMaps<'a> {
             function_errors: Arc::clone(&self.frozen.function_errors),
             function_async: Arc::clone(&self.frozen.function_async),
             function_generator: Arc::clone(&self.frozen.function_generator),
+            function_access_params: Arc::clone(&self.frozen.function_access_params),
             function_params,
             imported_function_params,
             tensor_edge_policies: Arc::new(radix_hir::TensorEdgePolicyTable::default()),

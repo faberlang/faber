@@ -1332,7 +1332,7 @@ impl FunctionBuilder<'_> {
             HirOptionalChainKind::Call(args) => args.iter().all(|arg| arg.expr.is_effect_free_operand()),
         };
         self.lower_option_chain_guarded(&base, object.ty, operands_effect_free, ty, expr.span, |this, captured_base| {
-            this.lower_optional_chain_link(captured_base.clone(), chain)
+            this.lower_optional_chain_link(captured_base.clone(), object.ty, chain, expr.span)
         })
     }
 
@@ -1344,7 +1344,9 @@ impl FunctionBuilder<'_> {
     fn lower_optional_chain_link(
         &mut self,
         base: MirOperand,
+        object_ty: Option<TypeId>,
         chain: &HirOptionalChainKind,
+        span: Span,
     ) -> Option<MirOptionChainLink> {
         match chain {
             HirOptionalChainKind::Member(name) => Some(MirOptionChainLink::Field(*name)),
@@ -1354,6 +1356,7 @@ impl FunctionBuilder<'_> {
                 for arg in args {
                     lowered_args.push(self.lower_expr_value(&arg.expr)?);
                 }
+                self.coerce_call_args_for_callable_ty(object_ty, args, &mut lowered_args, span);
                 Some(MirOptionChainLink::Call { callee: MirCallee::Value(base), args: lowered_args })
             }
         }
@@ -1399,7 +1402,8 @@ impl FunctionBuilder<'_> {
                 Some(MirOperand::Place(place))
             }
             HirNonNullKind::Call(args) => {
-                let lowered_args = self.lower_positional_call_args(args)?;
+                let mut lowered_args = self.lower_positional_call_args(args)?;
+                self.coerce_call_args_for_callable_ty(object.ty, args, &mut lowered_args, expr.span);
                 let ty = self.expr_ty(expr)?;
                 Some(self.call_value_operand(MirOperand::Place(place), lowered_args, ty, expr.span))
             }
@@ -1576,7 +1580,7 @@ impl FunctionBuilder<'_> {
     }
 
     /// Emit a fresh typed temporary assignment and return its projection-ready storage place.
-    fn assign_temp_place(&mut self, kind: MirValueKind, ty: MirType, span: Span) -> MirPlace {
+    pub(in crate::lower) fn assign_temp_place(&mut self, kind: MirValueKind, ty: MirType, span: Span) -> MirPlace {
         MirPlace::temp(self.assign_new_temp(kind, ty, span))
     }
 

@@ -688,6 +688,7 @@ impl FunctionBuilder<'_> {
             function_size_bindings: Arc::clone(&context.function_size_bindings),
             function_async: Arc::clone(&context.function_async),
             function_generator: Arc::clone(&context.function_generator),
+            function_access_params: Arc::clone(&context.function_access_params),
             structs: Arc::clone(&context.structs),
             imported_struct_defaults: Arc::clone(&context.imported_struct_defaults),
             struct_field_types: Arc::clone(&context.struct_field_types),

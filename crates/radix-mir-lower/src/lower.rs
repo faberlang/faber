@@ -3069,6 +3069,7 @@ pub struct FunctionBuilderContext<'a> {
     function_errors: Arc<FxHashMap<DefId, MirType>>,
     function_async: Arc<FxHashMap<DefId, bool>>,
     function_generator: Arc<FxHashMap<DefId, bool>>,
+    function_access_params: Arc<FxHashMap<DefId, Vec<Option<TypeId>>>>,
     function_params: Arc<FxHashMap<DefId, Vec<context::CallableParamMeta<'a>>>>,
     imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
     tensor_edge_policies: Arc<radix_hir::TensorEdgePolicyTable>,
@@ -3194,6 +3195,7 @@ impl<'a> FunctionBuilderContext<'a> {
             function_errors: Arc::new(FxHashMap::default()),
             function_async: Arc::new(FxHashMap::default()),
             function_generator: Arc::new(FxHashMap::default()),
+            function_access_params: Arc::new(FxHashMap::default()),
             function_params: Arc::new(FxHashMap::default()),
             imported_function_params: Arc::new(FxHashMap::default()),
             tensor_edge_policies: Arc::new(radix_hir::TensorEdgePolicyTable::default()),
@@ -3912,6 +3914,10 @@ mod aggregate_tests;
 #[cfg(test)]
 #[path = "lower/not_yet_issue_test.rs"]
 mod not_yet_issue_test;
+
+#[cfg(test)]
+#[path = "lower/ref_param_arg_test.rs"]
+mod ref_param_arg_test;
 
 #[cfg(test)]
 #[path = "lower/return_shape_test.rs"]

@@ -474,6 +474,7 @@ impl FunctionBuilder<'_> {
             if let Some(signature) = field_signature {
                 let callee = self.lower_field(receiver, method, expr)?;
                 let mut lowered_args = self.lower_positional_call_args(args)?;
+                self.coerce_call_args_for_callable_ty(Some(field_ty.semantic_id()), args, &mut lowered_args, expr.span);
                 self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
                 let ty = self.expr_ty(expr)?;
                 if let Some(err) = signature.err {
@@ -961,6 +962,15 @@ impl FunctionBuilder<'_> {
                     let mut call_args = Vec::with_capacity(args.len() + 1);
                     call_args.push(captured_base.clone());
                     call_args.extend(this.lower_hir_call_args(args)?);
+                    this.coerce_call_args_for_definition(
+                        target.def_id,
+                        None,
+                        Some(object),
+                        args,
+                        &mut call_args,
+                        1,
+                        expr.span,
+                    );
                     this.emit_call_shape_check(expr.id, &mut call_args, 1, expr.span)?;
                     Some(MirOptionChainLink::Call {
                         callee: MirCallee::definition_with_type_args(target.def_id, Vec::new()),
@@ -986,6 +996,7 @@ impl FunctionBuilder<'_> {
                 return None;
             }
             let mut lowered_args = self.lower_positional_call_args(args)?;
+            self.coerce_call_args_for_callable_ty(callee.ty, args, &mut lowered_args, expr.span);
             self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
             let ty = self.expr_ty(expr)?;
             if let Some(error_ty) = self.callable_error_ty(callee) {
@@ -1063,6 +1074,7 @@ impl FunctionBuilder<'_> {
             .unwrap_or(false)
             && self.callable_is_generator(callee)
         {
+            self.coerce_call_args_for_definition(*def_id, Some(callee), None, args, &mut lowered_args, 0, expr.span);
             self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
             return Some(self.runtime_call_value(
                 MirIntrinsic::CursorStream(radix_mir::MirCursorStream { callee: *def_id, stepped: false }),
@@ -1085,6 +1097,7 @@ impl FunctionBuilder<'_> {
                 .callable_error_ty(callee)
                 .or_else(|| self.callable_async_error_ty(callee))
         {
+            self.coerce_call_args_for_definition(*def_id, Some(callee), None, args, &mut lowered_args, 0, expr.span);
             let callee = MirCallee::definition_with_type_args(*def_id, explicit_type_args);
             return Some(self.lower_failable_call(callee, lowered_args, ty, error_ty, conversion, expr.span));
         }

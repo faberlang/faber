@@ -332,6 +332,185 @@ impl FunctionBuilder<'_> {
             .copied()
     }
 
+    /// Resolve per-ABI-parameter payload types for parameters of `def_id` carrying an access
+    /// marker (`ref`, `mut`, `copy`, `own`).
+    ///
+    /// Checks declaration/import signature metadata first, then any semantic callable type on
+    /// `callee` (covering rewritten package/library calls absent from local validation metadata),
+    /// then imported parameter metadata. Returns `None` when the callee has no known
+    /// access-marked parameters.
+    fn access_marked_params_for_definition(
+        &self,
+        def_id: DefId,
+        callee: Option<&HirExpression>,
+    ) -> Option<Vec<Option<TypeId>>> {
+        if let Some(params) = self.context.function_access_params.get(&def_id) {
+            return Some(params.clone());
+        }
+        if let Some(callee) = callee
+            && let Some(params) = self.access_marked_params_for_callable_ty(callee.ty)
+        {
+            return Some(params);
+        }
+        if let Some(params) = self.context.imported_function_params.get(&def_id) {
+            let markers: Vec<Option<TypeId>> = params
+                .iter()
+                .map(|param| {
+                    let ty = param.ty?;
+                    let (marker, payload) = self.types.peel_access_marker(ty);
+                    marker.map(|_| payload)
+                })
+                .collect();
+            if markers.iter().any(Option::is_some) {
+                return Some(markers);
+            }
+        }
+        None
+    }
+
+    /// Resolve per-parameter payload types for parameters of a semantic callable type carrying an
+    /// access marker or borrow/move passing mode.
+    fn access_marked_params_for_callable_ty(&self, ty: Option<TypeId>) -> Option<Vec<Option<TypeId>>> {
+        let mut current = ty?;
+        loop {
+            match self.types.get(current) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Option(inner) => current = *inner,
+                Type::Func(signature) => {
+                    let markers: Vec<Option<TypeId>> = signature
+                        .params
+                        .iter()
+                        .map(|param| {
+                            let (marker, payload) = self.types.peel_access_marker(param.ty);
+                            if marker.is_some()
+                                || matches!(
+                                    param.mode,
+                                    radix_types::SemanticParamMode::Ref
+                                        | radix_types::SemanticParamMode::MutRef
+                                        | radix_types::SemanticParamMode::Move
+                                )
+                            {
+                                Some(payload)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    return markers.iter().any(Option::is_some).then_some(markers);
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Select the concrete temporary storage type when materializing a constant or SSA value for
+    /// an access-marked parameter.
+    fn access_marked_temp_ty(
+        &self,
+        arg_ty: Option<TypeId>,
+        expected_payload: TypeId,
+        operand: &MirOperand,
+    ) -> Option<MirType> {
+        let concrete_expected =
+            (!radix_mir::type_contains_param(self.types, expected_payload)).then_some(expected_payload);
+        if let Some(ty) = arg_ty {
+            let (_, payload) = self.types.peel_access_marker(ty);
+            // An explicit `null` passed to a nullable `ref` parameter has HIR type `nihil`, while
+            // the temporary slot must carry the concrete `T ∪ none` carrier expected by the callee.
+            if matches!(operand, MirOperand::Constant(MirConstant::Nil))
+                && matches!(self.normalized_type(payload), Type::Primitive(Primitive::Nihil))
+                && let Some(expected) = concrete_expected
+            {
+                return Some(MirType::semantic(expected));
+            }
+            return Some(MirType::semantic(payload));
+        }
+        concrete_expected.map(MirType::semantic)
+    }
+
+    /// Ensure an argument passed to an access-marked parameter (`ref`, `mut`, `copy`, `own`) is an
+    /// addressable `MirOperand::Place`.
+    ///
+    /// Places pass through unchanged, temps become temp places with no extra instructions, and
+    /// constants/values materialize into fresh temporary slots. A bare `nil` placeholder without an
+    /// argument type (omitted optional) stays `MirConstant::Nil` for the validator's optional-nil
+    /// rule.
+    fn coerce_access_marked_operand(
+        &mut self,
+        operand: MirOperand,
+        arg_ty: Option<TypeId>,
+        expected_payload: TypeId,
+        span: Span,
+    ) -> MirOperand {
+        match operand {
+            MirOperand::Place(_) => operand,
+            MirOperand::Temp(id) => MirOperand::Place(MirPlace::temp(id)),
+            MirOperand::Constant(MirConstant::Nil) if arg_ty.is_none() => operand,
+            MirOperand::Constant(_) | MirOperand::Value(_) => {
+                let Some(storage_ty) = self.access_marked_temp_ty(arg_ty, expected_payload, &operand) else {
+                    return operand;
+                };
+                let place = self.assign_temp_place(MirValueKind::Operand(operand), storage_ty, span);
+                MirOperand::Place(place)
+            }
+        }
+    }
+
+    /// Coerce lowered ABI arguments for a definition call so every access-marked parameter receives
+    /// a `MirOperand::Place`.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::lower) fn coerce_call_args_for_definition(
+        &mut self,
+        def_id: DefId,
+        callee: Option<&HirExpression>,
+        receiver: Option<&HirExpression>,
+        hir_args: &[HirCallArg],
+        lowered_args: &mut [MirOperand],
+        callee_parameter_offset: u32,
+        span: Span,
+    ) {
+        let Some(params) = self.access_marked_params_for_definition(def_id, callee) else {
+            return;
+        };
+        let offset = callee_parameter_offset as usize;
+        for (index, (operand, expected_payload)) in lowered_args.iter_mut().zip(params).enumerate() {
+            let Some(expected_payload) = expected_payload else {
+                continue;
+            };
+            let arg_ty = if offset == 1 && index == 0 {
+                receiver.and_then(|expr| expr.ty)
+            } else {
+                index
+                    .checked_sub(offset)
+                    .and_then(|arg_index| hir_args.get(arg_index))
+                    .and_then(|arg| arg.expr.ty)
+            };
+            let current = std::mem::replace(operand, MirOperand::Constant(MirConstant::Unit));
+            *operand = self.coerce_access_marked_operand(current, arg_ty, expected_payload, span);
+        }
+    }
+
+    /// Coerce lowered positional arguments for a callable-value call so every access-marked
+    /// parameter receives a `MirOperand::Place`.
+    pub(in crate::lower) fn coerce_call_args_for_callable_ty(
+        &mut self,
+        callable_ty: Option<TypeId>,
+        hir_args: &[HirCallArg],
+        lowered_args: &mut [MirOperand],
+        span: Span,
+    ) {
+        let Some(params) = self.access_marked_params_for_callable_ty(callable_ty) else {
+            return;
+        };
+        for (index, (operand, expected_payload)) in lowered_args.iter_mut().zip(params).enumerate() {
+            let Some(expected_payload) = expected_payload else {
+                continue;
+            };
+            let arg_ty = hir_args.get(index).and_then(|arg| arg.expr.ty);
+            let current = std::mem::replace(operand, MirOperand::Constant(MirConstant::Unit));
+            *operand = self.coerce_access_marked_operand(current, arg_ty, expected_payload, span);
+        }
+    }
+
     /// Emit a resolved definition call after checking its recorded shape obligations.
     ///
     /// Arguments must already be evaluated in ABI order; the offset accounts for an implicit
@@ -349,6 +528,23 @@ impl FunctionBuilder<'_> {
         callee_parameter_offset: u32,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        let (callee_expr, receiver_expr, hir_args): (Option<&HirExpression>, Option<&HirExpression>, &[HirCallArg]) =
+            match &expr.kind {
+                HirExpressionKind::Call(callee, _, args, _) => (Some(callee.as_ref()), None, args.as_slice()),
+                HirExpressionKind::MethodCall(receiver, _, _, args, _) => {
+                    (None, Some(receiver.as_ref()), args.as_slice())
+                }
+                _ => (None, None, &[]),
+            };
+        self.coerce_call_args_for_definition(
+            def_id,
+            callee_expr,
+            receiver_expr,
+            hir_args,
+            &mut lowered_args,
+            callee_parameter_offset,
+            expr.span,
+        );
         self.emit_definition_call_shape_check(expr.id, &mut lowered_args, callee_parameter_offset, expr.span, def_id)?;
         let ty = self.expr_ty(expr)?;
         let ty = self.access_payload_ty(ty);

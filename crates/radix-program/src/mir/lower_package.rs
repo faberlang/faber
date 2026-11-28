@@ -1411,10 +1411,10 @@ fn imported_function_params_for_caller<'a>(
             record_field_symbols: &record_field_symbols,
         };
         let mut imported_types = HashMap::new();
-        let needs_param_types = imported
-            .params
-            .iter()
-            .any(|param| param.optional && param.default.is_none());
+        let needs_param_types = imported.params.iter().any(|param| {
+            (param.optional && param.default.is_none())
+                || source_types.peel_access_marker(param.ty).0.is_some()
+        });
         let mut params = Vec::with_capacity(imported.params.len());
         let mut failed = false;
         for param in &imported.params {

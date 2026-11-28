@@ -12,6 +12,7 @@ live in **`corpus/reference/`**; the `faber format` fixtures in
 | Path | Role |
 | --- | --- |
 | `proba-canary/` | Proba canary: pure functions with colocated `main.proba` tests; `faber test` must report 0 failed / 0 blocked |
+| `ref-param-struct-literal/` | Library + consumer fixture passing struct literals to `ref` method parameters across both a library's own `+++ faber test` link (`libhome/pl/src/store.fab`) and imported method calls (`math.Color.lerp`) |
 | `regio/` | `module` default import name: `import from "./planum"` binds the sibling's declared `geometry` |
 | `contract-import/`, `contract-import-alias/`, `contract-import-wildcard/`, `alias-contract-import/` | Contract-import packages (plain, aliased, wildcard) with their expected output |
 | `go-failable-imports/` | Three plain local modules (`main`, `proc`, `flt`), no Norma: an imported `⇥` call is a failable call, a leaf fault inside a failable function reaches `catch` as an error value, and a declared `@ conversion` row converts at the propagation boundary |

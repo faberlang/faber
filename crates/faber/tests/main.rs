@@ -56,6 +56,7 @@ mod norma_integration_check_test;
 mod norma_module_check_test;
 mod public_cut_target_gate_test;
 mod reduction_jit_test;
+mod ref_param_struct_literal_test;
 #[cfg(feature = "interpreter")]
 mod run_default_engine_test;
 mod run_host_tensor_jit_test;
