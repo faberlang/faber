@@ -5311,10 +5311,6 @@ help = "pass the view as `{de}` for read-only use; call `materialize()` into a w
 message = "kernel argument {position}{?binding| (`|`)} is writable and shares storage with argument {overlap}"
 help = "a kernel writes its `{in}` and `{own}` arguments while every argument stays live for the whole launch, so no two arguments may name one storage; pass disjoint tensors, or bind an independent copy with `← {copy}` / `materialize()` first"
 
-[diagnostics.SEM057.issues.record_field_overlap]
-message = "record field {field} is writable and shares storage with sibling field {sibling}"
-help = "two sibling tensor fields of one record must name disjoint storage; bind an independent copy with `← {copy}` or `materialize()`, or pass them as `mut` parameters"
-
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "cannot pass a `ref` value to a `mut` or `own` position"
 help = "make a writable local copy, then pass it with the parameter's `{in}` or `{own}` marker"

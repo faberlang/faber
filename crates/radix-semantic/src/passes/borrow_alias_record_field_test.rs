@@ -1,9 +1,13 @@
-//! Record-field exclusivity: two sibling tensor fields of one record, at least
-//! one writable (`mut`/`varia`), must not name one storage. The check runs at
-//! struct literals and at field writes and reports `record_field_overlap`.
-//! Read-only sibling fields, independent storage, and `copy`/`materialize()`
-//! independence stay legal. These tests assert the code and issue only.
+//! Record-field storage provenance (#1928 / #2441): constructing a record whose
+//! sibling tensor fields share storage (`Pair { a = t, b = t }`) or writing
+//! shared storage into a field is accepted at construction/assignment time.
+//! Provenance is tracked per `PlaceKey` across construction and field writes,
+//! and unknown or aliased provenance stays conservative, so aliased siblings
+//! collide at `SEM052:mutable_borrow_conflict` and
+//! `SEM057:kernel_argument_overlap` when borrowed or passed together.
+//! Distinct storage (`ws.a` / `ws.b`) keeps sibling fields disjoint.
 
+use crate::SemanticErrorKind;
 use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
 
 const PRELUDE: &str = r#"
@@ -20,6 +24,38 @@ class RoPair {
 class MixedPair {
     mut tf32[2, 2] a
     let tf32[2, 2] b
+}
+
+class Nest {
+    mut Pair inner
+    mut Pair other
+}
+
+fn take_two_mut(mut tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    a ⇇ b
+}
+
+fn take_ref_mut(ref tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    b ⇇ a
+}
+
+@ kernel
+@ public
+fn k_two_mut(tf32[2, 2] src, mut tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    a ⇇ src
+    b ⇇ src
+}
+
+@ kernel
+@ public
+fn k_read_write(tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    b ⇇ a
+}
+
+@ kernel
+@ public
+fn k_read_read(tf32[2, 2] a, tf32[2, 2] b) → void {
+    let f32 v ← a[[0, 0]] + b[[0, 0]]
 }
 "#;
 
@@ -40,152 +76,257 @@ main {{
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     mut tf32[2, 2] t ← flat ↦ tf32[2, 2]
     mut tf32[2, 2] w ← flat ↦ tf32[2, 2]
-    mut tf32[2, 2] xs ← flat ↦ tf32[2, 2]
+    mut tf32[2, 2] src ← flat ↦ tf32[2, 2]
 {body}
 }}
 "#
     )
 }
 
-fn issues(source: &str) -> Vec<String> {
-    analyze_en(source)
+fn errors(functions: &str, body: &str) -> Vec<(SemanticErrorKind, String)> {
+    analyze_en(&program(functions, body))
         .result
         .diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
-        .map(|diagnostic| issue(diagnostic).unwrap_or_default().to_string())
+        .map(|diagnostic| {
+            (
+                diagnostic.kind.clone(),
+                issue(diagnostic).unwrap_or_default().to_string(),
+            )
+        })
         .collect()
 }
 
-fn assert_rejects(functions: &str, body: &str) {
-    let found = issues(&program(functions, body));
-    assert!(
-        found.iter().any(|issue| issue == "record_field_overlap"),
-        "expected record_field_overlap, got: {found:?}"
-    );
-}
-
 fn assert_accepts(functions: &str, body: &str) {
-    let found = issues(&program(functions, body));
+    let found = errors(functions, body);
+    assert!(found.is_empty(), "expected no errors, got: {found:?}");
+}
+
+fn assert_rejects_borrow(functions: &str, body: &str) {
+    let found = errors(functions, body);
     assert!(
-        !found.iter().any(|issue| issue == "record_field_overlap"),
-        "did not expect record_field_overlap, got: {found:?}"
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict && issue == "mutable_borrow_conflict"
+        }),
+        "expected SEM052 mutable_borrow_conflict, got: {found:?}"
+    );
+}
+
+fn assert_rejects_kernel(functions: &str, body: &str) {
+    let found = errors(functions, body);
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        }),
+        "expected SEM057 kernel_argument_overlap, got: {found:?}"
     );
 }
 
 // =============================================================================
-// Rejected
+// Construction and field assignment alone are accepted (#1928 / #2441)
 // =============================================================================
 
 #[test]
-fn literal_holds_one_tensor_in_both_writable_fields() {
-    assert_rejects("", "    let Pair p ← Pair { a = t, b = t }");
+fn constructing_record_with_shared_writable_fields_is_accepted() {
+    assert_accepts("", "    mut Pair p ← Pair { a = t, b = t }");
 }
 
 #[test]
-fn writable_field_may_not_share_a_read_only_sibling() {
-    // The `modifier` (`varia` here) is what marks a field writable: the plain
-    // `let` sibling is read-only after construction, but the two tensors still
-    // may not name one storage while `a` stays writable.
-    assert_rejects("", "    let MixedPair p ← MixedPair { a = t, b = t }");
+fn constructing_mixed_record_with_shared_storage_is_accepted() {
+    assert_accepts("", "    let MixedPair p ← MixedPair { a = t, b = t }");
 }
 
 #[test]
-fn literal_holds_a_tensor_and_its_alias() {
-    assert_rejects(
+fn constructing_record_with_aliased_tensor_is_accepted() {
+    assert_accepts(
         "",
         "    mut tf32[2, 2] u ← t\n    let Pair p ← Pair { a = t, b = u }",
     );
 }
 
 #[test]
-fn literal_holds_the_same_indexed_element_twice() {
-    assert_rejects(
-        "",
-        "    let Pair p ← Pair { a = xs[[0, 0]], b = xs[[0, 0]] }",
-    );
-}
-
-#[test]
-fn two_field_writes_share_a_parameter() {
-    let functions = r"
-fn write(ref Pair p, tf32[2, 2] a) → void {
-    let tf32[2, 2] x ← a
-    p.a ← a
-    p.b ← x
-}
-";
-    assert_rejects(
-        functions,
-        "    mut Pair p ← Pair { a = t, b = w }\n    write(p, t)",
-    );
-}
-
-#[test]
-fn two_field_writes_share_a_local() {
-    assert_rejects(
-        "",
-        "    mut Pair p ← Pair { a = t, b = w }\n    p.a ← t\n    p.b ← t",
-    );
-}
-
-#[test]
-fn field_write_reuses_storage_after_a_literal_bind() {
-    assert_rejects("", "    mut Pair q ← Pair { a = t, b = w }\n    q.b ← t");
-}
-
-#[test]
-fn field_write_reads_the_sibling_field() {
-    let functions = r"
-fn write(ref Pair p) → void {
-    p.a ← p.b
-}
-";
-    assert_rejects(
-        functions,
-        "    mut Pair p ← Pair { a = t, b = w }\n    write(p)",
-    );
-}
-
-#[test]
-fn field_write_reads_an_alias_of_the_sibling_field() {
-    let functions = r"
-fn write(ref Pair p) → void {
-    let tf32[2, 2] x ← p.b
-    p.a ← x
-}
-";
-    assert_rejects(
-        functions,
-        "    mut Pair p ← Pair { a = t, b = w }\n    write(p)",
-    );
-}
-
-#[test]
-fn field_write_from_a_call_reading_the_record() {
-    let functions = r"
-fn get_b(ref Pair p) → tf32[2, 2] {
-    return p.b
-}
-
-fn write(ref Pair p) → void {
-    p.a ← get_b(p)
-}
-";
-    assert_rejects(
-        functions,
-        "    mut Pair p ← Pair { a = t, b = w }\n    write(p)",
-    );
-}
-
-#[test]
-fn constructor_returns_one_parameter_in_both_fields() {
+fn constructor_returning_one_parameter_in_both_fields_is_accepted() {
     let functions = r"
 fn mk(tf32[2, 2] a) → Pair {
     return Pair { a = a, b = a }
 }
 ";
-    assert_rejects(functions, "    mk(t)");
+    assert_accepts(functions, "    let Pair p ← mk(t)");
+}
+
+#[test]
+fn field_write_sharing_sibling_storage_alone_is_accepted() {
+    assert_accepts("", "    mut Pair q ← Pair { a = t, b = w }\n    q.b ← t");
+}
+
+#[test]
+fn reading_both_aliased_siblings_in_kernel_is_accepted() {
+    assert_accepts(
+        "",
+        "    mut Pair p ← Pair { a = t, b = t }\n    k_read_read(p.a, p.b)",
+    );
+}
+
+// =============================================================================
+// Aliased siblings collide at SEM052 / SEM057
+// =============================================================================
+
+#[test]
+fn shared_literal_siblings_collide_at_mutable_borrow_and_kernel_call() {
+    assert_rejects_borrow(
+        "",
+        "    mut Pair p ← Pair { a = t, b = t }\n    take_two_mut(mut p.a, mut p.b)",
+    );
+    assert_rejects_kernel(
+        "",
+        "    mut Pair p ← Pair { a = t, b = t }\n    k_two_mut(src, mut p.a, mut p.b)",
+    );
+    assert_rejects_kernel(
+        "",
+        "    mut Pair p ← Pair { a = t, b = t }\n    k_read_write(p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn shared_mixed_record_siblings_collide_at_ref_and_kernel_call() {
+    assert_rejects_borrow(
+        "",
+        "    mut MixedPair p ← MixedPair { a = t, b = t }\n    take_ref_mut(p.b, mut p.a)",
+    );
+    assert_rejects_kernel(
+        "",
+        "    mut MixedPair p ← MixedPair { a = t, b = t }\n    k_read_write(p.b, mut p.a)",
+    );
+}
+
+#[test]
+fn aliased_local_in_literal_collides_at_call() {
+    assert_rejects_borrow(
+        "",
+        "    mut tf32[2, 2] u ← t\n    mut Pair p ← Pair { a = t, b = u }\n    take_two_mut(mut p.a, mut p.b)",
+    );
+    assert_rejects_kernel(
+        "",
+        "    mut tf32[2, 2] u ← t\n    mut Pair p ← Pair { a = t, b = u }\n    k_two_mut(src, mut p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn shared_literal_siblings_collide_through_region_borrows() {
+    let found = errors(
+        "",
+        "    mut Pair p ← Pair { a = t, b = t }\n    mut mut tf32[2, 2] pa ← p.a\n    mut mut tf32[2, 2] pb ← p.b\n    pa ⇇ pb",
+    );
+    assert!(
+        found.iter().any(|(kind, issue)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict && issue == "mutable_borrow_conflict"
+        }),
+        "expected SEM052 mutable_borrow_conflict, got: {found:?}"
+    );
+}
+
+#[test]
+fn field_write_making_siblings_alias_collides_at_call() {
+    assert_rejects_borrow(
+        "",
+        "    mut Pair q ← Pair { a = t, b = w }\n    q.b ← t\n    take_two_mut(mut q.a, mut q.b)",
+    );
+    assert_rejects_kernel(
+        "",
+        "    mut Pair q ← Pair { a = t, b = w }\n    q.b ← t\n    k_two_mut(src, mut q.a, mut q.b)",
+    );
+}
+
+#[test]
+fn conditional_field_write_making_siblings_may_alias_collides_at_call() {
+    assert_rejects_borrow(
+        "",
+        "    mut Pair q ← Pair { a = t, b = w }\n    if true {\n        q.b ← t\n    }\n    take_two_mut(mut q.a, mut q.b)",
+    );
+    assert_rejects_kernel(
+        "",
+        "    mut Pair q ← Pair { a = t, b = w }\n    if true {\n        q.b ← t\n    }\n    k_two_mut(src, mut q.a, mut q.b)",
+    );
+}
+
+#[test]
+fn field_write_reading_sibling_field_on_mut_param_collides_at_call() {
+    let functions = r"
+fn write_and_borrow(mut Pair p) → void {
+    p.a ← p.b
+    take_two_mut(mut p.a, mut p.b)
+}
+";
+    assert_rejects_borrow(
+        functions,
+        "    mut Pair p ← Pair { a = t, b = w }\n    write_and_borrow(mut p)",
+    );
+}
+
+#[test]
+fn field_write_reading_alias_of_sibling_field_collides_at_call() {
+    let functions = r"
+fn write_and_borrow(mut Pair p) → void {
+    let tf32[2, 2] x ← p.b
+    p.a ← x
+    take_two_mut(mut p.a, mut p.b)
+}
+";
+    assert_rejects_borrow(
+        functions,
+        "    mut Pair p ← Pair { a = t, b = w }\n    write_and_borrow(mut p)",
+    );
+}
+
+#[test]
+fn field_write_from_call_reading_record_collides_at_call() {
+    let functions = r"
+fn get_b(ref Pair p) → tf32[2, 2] {
+    return p.b
+}
+
+fn write_and_borrow(mut Pair p) → void {
+    p.a ← get_b(p)
+    take_two_mut(mut p.a, mut p.b)
+}
+";
+    assert_rejects_borrow(
+        functions,
+        "    mut Pair p ← Pair { a = t, b = w }\n    write_and_borrow(mut p)",
+    );
+}
+
+#[test]
+fn forwarded_read_only_record_fields_sharing_storage_collide_at_call() {
+    assert_rejects_borrow(
+        "",
+        "    let RoPair r ← RoPair { a = t, b = t }\n    mut Pair p ← Pair { a = r.a, b = r.b }\n    take_two_mut(mut p.a, mut p.b)",
+    );
+    assert_rejects_kernel(
+        "",
+        "    let RoPair r ← RoPair { a = t, b = t }\n    mut Pair p ← Pair { a = r.a, b = r.b }\n    k_two_mut(src, mut p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn rebinding_source_tensor_preserves_sibling_aliasing_in_record() {
+    assert_rejects_borrow(
+        "",
+        "    mut Pair p ← Pair { a = t, b = t }\n    t ← w\n    take_two_mut(mut p.a, mut p.b)",
+    );
+    assert_rejects_kernel(
+        "",
+        "    mut Pair p ← Pair { a = t, b = t }\n    t ← w\n    k_two_mut(src, mut p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn nested_record_literal_with_shared_inner_fields_collides_at_call() {
+    assert_rejects_kernel(
+        "",
+        "    mut Nest n ← Nest { inner = Pair { a = t, b = t }, other = Pair { a = w, b = src } }\n    k_two_mut(w, mut n.inner.a, mut n.inner.b)",
+    );
 }
 
 #[test]
@@ -194,44 +335,78 @@ fn call_result_record_borrowing_both_fields_mutably_is_rejected() {
 fn mk(tf32[2, 2] a, tf32[2, 2] b) → Pair {
     return Pair { a = a, b = b }
 }
+";
+    assert_rejects_borrow(
+        functions,
+        "    mut Pair q ← mk(t, t)\n    take_two_mut(mut q.a, mut q.b)",
+    );
+    assert_rejects_kernel(
+        functions,
+        "    mut Pair q ← mk(t, t)\n    k_two_mut(src, mut q.a, mut q.b)",
+    );
+}
 
-fn f(mut tf32[2, 2] a, mut tf32[2, 2] b) → void {
-    a ⇇ b
+#[test]
+fn mut_field_and_its_underlying_tensor_collide_in_either_order() {
+    assert_rejects_borrow(
+        "",
+        "    mut Pair p ← Pair { a = t, b = w }\n    take_two_mut(mut p.a, mut t)",
+    );
+    assert_rejects_borrow(
+        "",
+        "    mut Pair p ← Pair { a = t, b = w }\n    take_two_mut(mut t, mut p.a)",
+    );
+}
+
+// =============================================================================
+// Distinct storage stays disjoint (#1928)
+// =============================================================================
+
+#[test]
+fn distinct_storage_siblings_are_disjoint_at_borrow_and_kernel_call() {
+    assert_accepts(
+        "",
+        "    mut Pair p ← Pair { a = t, b = w }\n    take_two_mut(mut p.a, mut p.b)\n    k_two_mut(src, mut p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn copied_field_is_disjoint_from_original_sibling() {
+    assert_accepts(
+        "",
+        "    mut tf32[2, 2] u ← copy t\n    mut Pair p ← Pair { a = u, b = t }\n    take_two_mut(mut p.a, mut p.b)\n    k_two_mut(src, mut p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn inline_fresh_tensor_in_literal_is_disjoint_from_original_sibling() {
+    assert_accepts(
+        "",
+        "    mut Pair p ← Pair { a = flat ↦ tf32[2, 2], b = t }\n    take_two_mut(mut p.a, mut p.b)\n    k_two_mut(src, mut p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn must_field_write_with_distinct_tensor_restores_disjointness() {
+    assert_accepts(
+        "",
+        "    mut Pair p ← Pair { a = t, b = t }\n    p.b ← w\n    take_two_mut(mut p.a, mut p.b)\n    k_two_mut(src, mut p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn mut_record_parameter_sibling_fields_are_disjoint() {
+    let functions = r"
+fn run_pair(mut Pair ws, tf32[2, 2] x) → void {
+    take_two_mut(mut ws.a, mut ws.b)
+    k_two_mut(x, mut ws.a, mut ws.b)
 }
 ";
-    let found: Vec<(crate::SemanticErrorKind, String)> = analyze_en(&program(
+    assert_accepts(
         functions,
-        "    mut Pair q ← mk(t, t)\n    f(mut q.a, mut q.b)",
-    ))
-    .result
-    .diagnostics
-    .iter()
-    .filter(|diagnostic| diagnostic.is_error())
-    .map(|diagnostic| {
-        (
-            diagnostic.kind.clone(),
-            issue(diagnostic).unwrap_or_default().to_string(),
-        )
-    })
-    .collect();
-    assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == crate::SemanticErrorKind::MutableBorrowConflict
-                && issue == "mutable_borrow_conflict"
-        }),
-        "expected SEM052 mutable_borrow_conflict, got: {found:?}"
-    );
-    assert!(
-        !found
-            .iter()
-            .any(|(_, issue)| issue == "record_field_overlap"),
-        "mk itself should not trigger record_field_overlap, got: {found:?}"
+        "    mut Pair ws ← Pair { a = t, b = w }\n    run_pair(mut ws, src)",
     );
 }
-
-// =============================================================================
-// Accepted
-// =============================================================================
 
 #[test]
 fn constructor_returns_two_distinct_shared_parameters() {
@@ -240,91 +415,10 @@ fn mk(tf32[2, 2] a, tf32[2, 2] b) → Pair {
     return Pair { a = a, b = b }
 }
 ";
-    assert_accepts(functions, "    mk(t, w)");
-}
-
-#[test]
-fn constructor_returns_two_distinct_de_parameters() {
-    let functions = r"
-fn mk(ref tf32[2, 2] a, ref tf32[2, 2] b) → Pair {
-    return Pair { a = a, b = b }
-}
-";
-    assert_accepts(functions, "    mk(t, w)");
-}
-
-#[test]
-fn independent_locals_are_disjoint() {
-    assert_accepts("", "    let Pair p ← Pair { a = t, b = w }");
-}
-
-#[test]
-fn copied_value_is_independent() {
-    assert_accepts(
-        "",
-        "    mut tf32[2, 2] u ← copy t\n    let Pair p ← Pair { a = u, b = t }",
-    );
-}
-
-#[test]
-fn two_exclusive_parameters_are_disjoint() {
-    let functions = r"
-fn mk(mut tf32[2, 2] a, mut tf32[2, 2] b) → Pair {
-    return Pair { a = a, b = b }
-}
-";
-    assert_accepts(functions, "    mk(mut t, mut w)");
-}
-
-#[test]
-fn one_exclusive_parameter_is_enough() {
-    let functions = r"
-fn mk(mut tf32[2, 2] a, tf32[2, 2] b) → Pair {
-    return Pair { a = a, b = b }
-}
-";
-    assert_accepts(functions, "    mk(mut t, w)");
-}
-
-#[test]
-fn constructor_copies_its_parameters() {
-    let functions = r"
-fn mk(tf32[2, 2] a, tf32[2, 2] b) → Pair {
-    let tf32[2, 2] ca ← copy a
-    let tf32[2, 2] cb ← copy b
-    return Pair { a = ca, b = cb }
-}
-";
-    assert_accepts(functions, "    mk(t, w)");
-}
-
-#[test]
-fn fields_of_one_record_are_disjoint() {
-    let functions = r"
-fn read(ref Pair p) → void {
-    let Pair q ← Pair { a = p.a, b = p.b }
-}
-";
-    assert_accepts(
-        functions,
-        "    mut Pair p ← Pair { a = t, b = w }\n    read(p)",
-    );
-}
-
-#[test]
-fn source_record_fields_control_divergence_classification() {
-    assert_rejects(
-        "",
-        "    let RoPair r ← RoPair { a = t, b = t }\n    let Pair p ← Pair { a = r.a, b = r.b }",
-    );
+    assert_accepts(functions, "    let Pair p ← mk(t, w)");
 }
 
 #[test]
 fn read_only_fields_may_share_storage() {
     assert_accepts("", "    let RoPair r ← RoPair { a = t, b = t }");
-}
-
-#[test]
-fn independent_storage_needs_no_read_only_field() {
-    assert_accepts("", "    let MixedPair m ← MixedPair { a = t, b = w }");
 }

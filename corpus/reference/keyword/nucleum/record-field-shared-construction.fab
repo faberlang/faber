@@ -1,0 +1,43 @@
++++ toml
+term = "nucleum"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "width_type_sugar", "shape_suffix", "fixum_decl", "typed_constructor", "field_list", "field_init", "field_key", "incipit_stmt", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "transfer", "assignment"]
+category = "kernel"
+canonical = false
+summary = "Constructing a record whose sibling tensor fields share storage (`Pair { a = t, b = t }`) is accepted; aliased siblings only collide if borrowed mutably or passed together to a kernel."
+syntax = "Pair { a = t, b = t }"
+related = ["nucleum", "mutabilitas", "tensor"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# nucleum — constructing a record with shared sibling storage is accepted
+# =============================================================================
+#
+# What this teaches:
+#   • Constructing `Pair { a = t, b = t }` does not fail at construction time.
+#   • Storage provenance is tracked per field path so aliased siblings stay
+#     legal to construct and read, and only collide when borrowed mutably or
+#     passed with a writable argument to the same kernel call.
+#
+# See also: nucleum, mutabilitas, tensor
+# =============================================================================
+
+class Pair {
+    mut tf32[3] a
+    mut tf32[3] b
+}
+
+fn mk(tf32[3] x) → Pair {
+    return Pair { a = x, b = x }
+}
+
+main {
+    mut tf32[3] t ← [1.0, 2.0, 3.0] ↦ tf32[3]
+    let Pair p ← Pair { a = t, b = t }
+    let Pair q ← mk(t)
+    print p.a[[0]] + p.b[[1]] + q.a[[2]]
+}
+
++++ text stdout
+6.0

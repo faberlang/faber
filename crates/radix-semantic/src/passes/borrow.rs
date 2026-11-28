@@ -91,8 +91,6 @@ const ISSUE_IMMUTABLE_SECOND_ASSIGNMENT: &str = "immutable_second_assignment";
 const ISSUE_MUT_ARGUMENT_NOT_WRITABLE: &str = "mut_argument_not_writable";
 /// A writable kernel argument overlaps another argument of the same call.
 const ISSUE_KERNEL_ARGUMENT_OVERLAP: &str = "kernel_argument_overlap";
-/// Two sibling tensor fields of one record share storage with a writable one.
-const ISSUE_RECORD_FIELD_OVERLAP: &str = "record_field_overlap";
 const ISSUE_MUTATING_METHOD_ON_IMMUTABLE: &str =
     "imperativus_operator_method_requires_varia_receiver";
 
@@ -100,13 +98,25 @@ const ISSUE_MUTATING_METHOD_ON_IMMUTABLE: &str =
 ///
 /// The field path is ordered from the root outward; an empty path names the
 /// whole binding. Unlike borrow roots, these keys distinguish sibling fields
-/// for `CopyInto` and record-field overlap checks. Indexes and dereferences
-/// have no key, so a projection through them names its whole root.
+/// for `CopyInto`, call-argument borrows, and kernel argument exclusivity.
+/// Indexes and dereferences have no key, so a projection through them names
+/// its whole root.
 type PlaceKey = (DefId, Vec<radix_lexer::Symbol>);
 
-/// A record root's row for one field: the field path and the places naming
-/// the storage that field currently holds.
-type FieldRow = (Vec<radix_lexer::Symbol>, Vec<PlaceKey>);
+/// Storage provenance recorded for one field path of a record root.
+#[derive(Clone)]
+enum FieldProvenance {
+    /// Storage places the field currently aliases; empty means known-fresh
+    /// (a literal, `copy`, `materialize()`, or a fresh call/conversion result).
+    Known(Vec<PlaceKey>),
+    /// Initialized or assigned from an expression whose storage provenance
+    /// could not be determined, so the field conservatively overlaps siblings.
+    Unknown,
+}
+
+/// A record root's row for one field: the field path and its recorded storage
+/// provenance.
+type FieldRow = (Vec<radix_lexer::Symbol>, FieldProvenance);
 
 /// One declared field of an indexed record.
 ///
@@ -1528,12 +1538,7 @@ impl<'a> BorrowChecker<'a> {
                 if other == index || self.stores_tensor_view(&args[other].expr) {
                     continue;
                 }
-                let overlaps = storages[index].iter().any(|a| {
-                    storages[other]
-                        .iter()
-                        .any(|b| a.0 == b.0 && self.same_root_places_overlap(a.0, &a.1, &b.1))
-                });
-                if !overlaps {
+                if !self.place_sets_overlap(&storages[index], &storages[other]) {
                     continue;
                 }
                 if params
@@ -1550,11 +1555,10 @@ impl<'a> BorrowChecker<'a> {
     }
 
     /// Storage places one typed tensor/matrix or record argument can name: its
-    /// ordinary storage place aliases, known tensor-view origins, and (for
-    /// record or record-field arguments) the storage roots recorded in
-    /// `field_storage` for that record or matching field path. Missing or other
-    /// result types yield an empty set even if a root exists; empty is not
-    /// proof that an arbitrary argument's runtime storage is independent.
+    /// ordinary storage place aliases, recorded field storage provenance, and
+    /// known tensor-view origins. Missing or other result types yield an empty
+    /// set even if a root exists; empty is not proof that an arbitrary
+    /// argument's runtime storage is independent.
     fn kernel_arg_places(&self, expr: &HirExpression) -> FxHashSet<PlaceKey> {
         let record = expr.ty.and_then(|ty| self.record_def_id(ty));
         if !self.has_tensor_value_type(expr) && record.is_none() {
@@ -1564,30 +1568,10 @@ impl<'a> BorrowChecker<'a> {
         for root in self.tensor_view_origins(expr) {
             storage.extend(self.storage_places(&(root, Vec::new())));
         }
-        let place = Self::place_key(expr);
-        if let Some(place) = &place {
-            storage.extend(self.storage_places(place));
+        if let Some(place) = Self::place_key(expr) {
+            storage.extend(self.storage_places(&place));
         } else if let Some(root) = Self::root_def_id(expr) {
             storage.extend(self.storage_places(&(root, Vec::new())));
-        }
-        if let Some(root) = Self::root_def_id(expr) {
-            let arg_path = place.as_ref().map_or(&[][..], |(_, p)| p.as_slice());
-            let field_roots: Vec<DefId> = self
-                .field_storage
-                .get(&root)
-                .into_iter()
-                .flatten()
-                .filter(|(row_path, _)| {
-                    (arg_path.is_empty() && record.is_some())
-                        || (!arg_path.is_empty()
-                            && (arg_path.starts_with(row_path.as_slice())
-                                || row_path.as_slice().starts_with(arg_path)))
-                })
-                .flat_map(|(_, row)| row.iter().map(|(place_root, _)| *place_root))
-                .collect();
-            for place_root in field_roots {
-                storage.extend(self.storage_places(&(place_root, Vec::new())));
-            }
         }
         storage
     }
@@ -1975,20 +1959,18 @@ impl<'a> BorrowChecker<'a> {
                 self.detach_storage_name(local);
             }
         }
-        if let Some((_, fields)) = self.record_literal(init) {
-            let mut rows = Vec::new();
-            for (name, value) in fields {
-                if let Some(places) = self.record_value_places(value) {
-                    rows.push((vec![name], places));
-                }
+        if let Some((record, _)) = self.record_literal(init) {
+            if must {
+                self.record_root_types.insert(local, record);
+            } else {
+                self.record_root_types.entry(local).or_insert(record);
             }
+            let mut prefix = Vec::new();
+            let mut rows = Vec::new();
+            self.collect_record_literal_rows(&mut prefix, init, &mut rows);
             let entry = self.field_storage.entry(local).or_default();
-            for (path, places) in rows {
-                if let Some(row) = entry.iter_mut().find(|(existing, _)| *existing == path) {
-                    row.1.extend(places);
-                } else {
-                    entry.push((path, places));
-                }
+            for (path, prov) in rows {
+                Self::merge_field_row(entry, path, prov);
             }
         } else if ty
             .or(init.ty)
@@ -2338,12 +2320,47 @@ impl<'a> BorrowChecker<'a> {
                 roots.insert(rep);
             }
         }
-        for rows in self.field_storage.values_mut() {
-            for (_, places) in rows.iter_mut() {
+        let field_rep: Option<PlaceKey> = if rep.is_some() {
+            None
+        } else {
+            self.field_storage
+                .iter()
+                .flat_map(|(holder, rows)| {
+                    rows.iter().filter_map(move |(row_path, prov)| match prov {
+                        FieldProvenance::Known(places)
+                            if places.iter().any(|(root, _)| *root == name) =>
+                        {
+                            Some((*holder, row_path.clone()))
+                        }
+                        _ => None,
+                    })
+                })
+                .min_by(|(h1, p1), (h2, p2)| {
+                    (h1.0, p1.iter().map(|s| s.0).collect::<Vec<_>>())
+                        .cmp(&(h2.0, p2.iter().map(|s| s.0).collect::<Vec<_>>()))
+                })
+        };
+        for (holder, rows) in &mut self.field_storage {
+            for (row_path, prov) in rows.iter_mut() {
+                let FieldProvenance::Known(places) = prov else {
+                    continue;
+                };
                 if let Some(rep) = rep {
                     for place in places.iter_mut() {
                         if place.0 == name {
                             place.0 = rep;
+                        }
+                    }
+                } else if let Some((rep_root, rep_path)) = &field_rep {
+                    if *holder == *rep_root && row_path == rep_path {
+                        places.retain(|place| place.0 != name);
+                    } else {
+                        for place in places.iter_mut() {
+                            if place.0 == name {
+                                let mut combined = rep_path.clone();
+                                combined.extend(place.1.iter().copied());
+                                *place = (*rep_root, combined);
+                            }
                         }
                     }
                 } else {
@@ -2404,9 +2421,9 @@ impl<'a> BorrowChecker<'a> {
     }
 
     /// The storage places that overlap `place`, walking `bind_alias_roots`
-    /// forward (preserving field paths) and backward (filtering reverse edges
-    /// through `same_root_places_overlap` so sibling fields of a known record
-    /// stay disjoint).
+    /// forward and backward (preserving field paths) and `field_storage`
+    /// forward (so record fields and local bindings of record fields resolve to
+    /// the storage they hold, and whole records include their fields' storage).
     fn storage_places(&self, place: &PlaceKey) -> FxHashSet<PlaceKey> {
         let mut places = FxHashSet::default();
         let mut pending = vec![place.clone()];
@@ -2427,7 +2444,7 @@ impl<'a> BorrowChecker<'a> {
             for (holder, roots) in &self.bind_alias_roots {
                 for (base_root, base_path) in roots {
                     if *base_root == cur_root
-                        && self.same_root_places_overlap(cur_root, &cur_path, base_path)
+                        && self.same_root_structurally_overlaps(cur_root, &cur_path, base_path)
                     {
                         let holder_path = cur_path
                             .strip_prefix(base_path.as_slice())
@@ -2437,6 +2454,44 @@ impl<'a> BorrowChecker<'a> {
                             if places.insert(next.clone()) {
                                 pending.push(next);
                             }
+                        }
+                    }
+                }
+            }
+            if let Some(rows) = self.field_storage.get(&cur_root) {
+                for (row_path, prov) in rows {
+                    if cur_path.starts_with(row_path.as_slice()) {
+                        let suffix = &cur_path[row_path.len()..];
+                        match prov {
+                            FieldProvenance::Known(targets) => {
+                                for (target_root, target_path) in targets {
+                                    let mut next_path = target_path.clone();
+                                    next_path.extend(suffix.iter().copied());
+                                    if next_path.len() <= 32 {
+                                        let next = (*target_root, next_path);
+                                        if places.insert(next.clone()) {
+                                            pending.push(next);
+                                        }
+                                    }
+                                }
+                            }
+                            FieldProvenance::Unknown => {
+                                let whole = (cur_root, Vec::new());
+                                if places.insert(whole.clone()) {
+                                    pending.push(whole);
+                                }
+                            }
+                        }
+                    } else if row_path.starts_with(cur_path.as_slice()) {
+                        match prov {
+                            FieldProvenance::Known(targets) => {
+                                for target in targets {
+                                    if target.1.len() <= 32 && places.insert(target.clone()) {
+                                        pending.push(target.clone());
+                                    }
+                                }
+                            }
+                            FieldProvenance::Unknown => {}
                         }
                     }
                 }
@@ -2470,21 +2525,25 @@ impl<'a> BorrowChecker<'a> {
         acting: DefId,
         mutable_only: bool,
     ) -> Option<DefId> {
-        for (name, name_path) in self.storage_places(place) {
-            let Some(state) = self.states.get(&name) else {
+        let target_places = self.storage_places(place);
+        for (name, _) in &target_places {
+            let Some(state) = self.states.get(name) else {
                 continue;
             };
             if state.mutable {
-                return Some(name);
+                return Some(*name);
             }
             if !mutable_only && state.shared > 0 {
-                return Some(name);
+                return Some(*name);
             }
             for (fb_path, fb_kind) in &state.field_borrows {
                 if (!mutable_only || matches!(fb_kind, BorrowKind::Mutable))
-                    && self.same_root_places_overlap(name, &name_path, fb_path)
+                    && self.place_sets_overlap(
+                        &target_places,
+                        &self.storage_places(&(*name, fb_path.clone())),
+                    )
                 {
-                    return Some(name);
+                    return Some(*name);
                 }
             }
             for tracked in &state.region_borrows {
@@ -2498,7 +2557,67 @@ impl<'a> BorrowChecker<'a> {
                 if !matches!(tracked.kind, BorrowKind::Mutable) {
                     continue;
                 }
-                if self.same_root_places_overlap(name, &name_path, &tracked.source_path) {
+                if self.place_sets_overlap(
+                    &target_places,
+                    &self.storage_places(&(tracked.source, tracked.source_path.clone())),
+                ) {
+                    return Some(tracked.source);
+                }
+            }
+        }
+        // A borrow recorded on a record root (such as `p.a`) also covers the
+        // storage places its fields hold (such as `t` when `p = Pair { a = t }`).
+        for (rec_root, rows) in &self.field_storage {
+            let Some(state) = self.states.get(rec_root) else {
+                continue;
+            };
+            if !state.mutable
+                && (mutable_only || state.shared == 0)
+                && state.field_borrows.is_empty()
+                && state.region_borrows.is_empty()
+            {
+                continue;
+            }
+            let matches_record = rows.iter().any(|(row_path, _)| {
+                self.place_sets_overlap(
+                    &target_places,
+                    &self.storage_places(&(*rec_root, row_path.clone())),
+                )
+            });
+            if !matches_record {
+                continue;
+            }
+            if state.mutable {
+                return Some(*rec_root);
+            }
+            if !mutable_only && state.shared > 0 {
+                return Some(*rec_root);
+            }
+            for (fb_path, fb_kind) in &state.field_borrows {
+                if (!mutable_only || matches!(fb_kind, BorrowKind::Mutable))
+                    && self.place_sets_overlap(
+                        &target_places,
+                        &self.storage_places(&(*rec_root, fb_path.clone())),
+                    )
+                {
+                    return Some(*rec_root);
+                }
+            }
+            for tracked in &state.region_borrows {
+                if tracked.borrower == acting {
+                    continue;
+                }
+                if !self.tracked_region_live(tracked.source, &tracked.source_path, tracked.borrower)
+                {
+                    continue;
+                }
+                if !matches!(tracked.kind, BorrowKind::Mutable) {
+                    continue;
+                }
+                if self.place_sets_overlap(
+                    &target_places,
+                    &self.storage_places(&(tracked.source, tracked.source_path.clone())),
+                ) {
                     return Some(tracked.source);
                 }
             }
@@ -2517,44 +2636,30 @@ impl<'a> BorrowChecker<'a> {
 
     /// Call-site borrow of an argument place. Overlap is judged on storage,
     /// not on the argument's own binding: the borrow is registered against
-    /// every name of the argument's storage (itself first), so a `mut`
-    /// argument conflicts with another argument naming the same tensor
-    /// through `←` aliases exactly as it does for the direct spelling.
-    /// A field-path argument such as `p.a` borrows its field path on the root
-    /// instead of the whole root, so a sibling field path can carry its own
-    /// argument borrow; every other storage name still gets a whole-name
-    /// borrow. Element projections additionally borrow known element storage,
-    /// and a record argument borrows the roots its known field rows hold.
+    /// every storage place reachable from the argument (itself first), so a
+    /// `mut` argument conflicts with another argument naming the same tensor
+    /// through `←` aliases or record-field provenance exactly as it does for
+    /// the direct spelling. A field-path argument such as `p.a` borrows its
+    /// field path on the root instead of the whole root, so a sibling field
+    /// path with disjoint provenance can carry its own argument borrow.
+    /// Element projections additionally borrow known element storage.
     /// The first failed registration stops this argument's expansion to avoid
     /// duplicates; successful registrations before that failure stay until the
     /// call scope is popped. Hash iteration gives no stable order after the
     /// root.
     fn borrow_arg_storage(&mut self, expr: &HirExpression, kind: BorrowKind) {
         self.seed_place_root(expr);
-        if self.element_read_root_def_id(expr).is_none()
+        let element_storage = self
+            .element_read_root_def_id(expr)
+            .map(|root| self.element_storage_names(root))
+            .unwrap_or_default();
+        if element_storage.is_empty()
             && let Some(place) = Self::place_key(expr)
         {
             self.check_projection_inputs(expr);
             let storage = self.storage_places(&place);
             let mut places = vec![place.clone()];
             places.extend(storage.into_iter().filter(|p| *p != place));
-            if expr.ty.is_some_and(|ty| self.record_def_id(ty).is_some()) {
-                // A record argument hands its fields' storage to the callee, so
-                // the roots its known field rows hold are borrowed with it.
-                let field_roots: Vec<DefId> = self
-                    .field_storage
-                    .get(&place.0)
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|(_, field_places)| field_places.iter().map(|(r, _)| *r))
-                    .collect();
-                for field_root in field_roots {
-                    let key = (field_root, Vec::new());
-                    if !places.contains(&key) {
-                        places.push(key);
-                    }
-                }
-            }
             for (name, path) in places {
                 if path.is_empty() {
                     if !self.borrow_arg_name(name, kind, expr.span) {
@@ -2579,20 +2684,15 @@ impl<'a> BorrowChecker<'a> {
         };
         self.check_projection_inputs(expr);
         let mut storage = self.storage_names(root);
-        if self.element_read_root_def_id(expr).is_some() {
-            storage.extend(self.element_storage_names(root));
-        }
+        storage.extend(element_storage);
         let mut names = vec![root];
         names.extend(storage.into_iter().filter(|n| *n != root));
         if expr.ty.is_some_and(|ty| self.record_def_id(ty).is_some()) {
-            // A record argument hands its fields' storage to the callee, so
-            // the roots its known field rows hold are borrowed with it.
-            let field_roots = self
-                .field_storage
-                .get(&root)
+            let field_roots: Vec<DefId> = self
+                .storage_places(&(root, Vec::new()))
                 .into_iter()
-                .flatten()
-                .flat_map(|(_, places)| places.iter().map(|(place_root, _)| *place_root));
+                .map(|(place_root, _)| place_root)
+                .collect();
             for place_root in field_roots {
                 if !names.contains(&place_root) {
                     names.push(place_root);
@@ -2659,21 +2759,25 @@ impl<'a> BorrowChecker<'a> {
         );
     }
 
-    /// Whether writing `target` can change what `value` reads. Two places on
-    /// one binding overlap when one field path prefixes the other; places on
-    /// different bindings overlap when `←` aliases join their storage, without
-    /// comparing field paths across those bindings. No recognized RHS places
-    /// means no overlap found, not general expression-level independence.
+    /// Whether writing `target` can change what `value` reads. Storage places
+    /// expand through `←` aliases and recorded record-field provenance; on one
+    /// binding, one field path prefixing the other overlaps. No recognized RHS
+    /// places means no overlap found, not general expression-level independence.
     fn copy_into_overlaps(&self, target: &PlaceKey, value: &HirExpression) -> bool {
         let mut places = Vec::new();
         self.copy_into_value_places(value, &mut places);
-        let target_names = self.storage_names(target.0);
-        places.iter().any(|(root, path)| {
-            if *root == target.0 {
-                let shared = path.len().min(target.1.len());
-                return path[..shared] == target.1[..shared];
-            }
-            !self.storage_names(*root).is_disjoint(&target_names)
+        let target_places = self.storage_places(target);
+        places.iter().any(|place| {
+            let value_places = self.storage_places(place);
+            target_places.iter().any(|a| {
+                value_places.iter().any(|b| {
+                    if a.0 != b.0 {
+                        return false;
+                    }
+                    let shared = a.1.len().min(b.1.len());
+                    a.1[..shared] == b.1[..shared]
+                })
+            })
         })
     }
 
@@ -2767,28 +2871,30 @@ impl<'a> BorrowChecker<'a> {
 
     /// Whether two storage places can name overlapping storage.
     ///
-    /// Different roots overlap when their storage aliases intersect. On one
-    /// root, a path prefix of the other overlaps as in
-    /// [`Self::copy_into_overlaps`]. Paths that diverge at sibling fields are
-    /// classified by the root's own indexed record type, not the destination
-    /// record being checked; unresolved root types stay conservative. A
-    /// struct-typed divergence such as `p.inner.a` against `p.other.a` also
-    /// stays conservative.
+    /// Both places expand through `←` aliases and recorded record-field
+    /// provenance (`storage_places`), then compare matching roots via
+    /// [`Self::same_root_structurally_overlaps`]. Sibling fields with disjoint
+    /// provenance stay disjoint; shared provenance (`Pair { a = t, b = t }`),
+    /// prefix paths (`ws` vs `ws.a`), unknown provenance, and struct-typed
+    /// divergences overlap.
     fn places_overlap(&self, a: &PlaceKey, b: &PlaceKey) -> bool {
-        if a.0 == b.0 {
-            return self.same_root_places_overlap(a.0, &a.1, &b.1);
-        }
         let places_a = self.storage_places(a);
         let places_b = self.storage_places(b);
-        places_a.iter().any(|pa| {
-            places_b
-                .iter()
-                .any(|pb| pa.0 == pb.0 && self.same_root_places_overlap(pa.0, &pa.1, &pb.1))
+        self.place_sets_overlap(&places_a, &places_b)
+    }
+
+    /// Whether two expanded storage-place sets contain any overlapping pair.
+    fn place_sets_overlap(&self, a: &FxHashSet<PlaceKey>, b: &FxHashSet<PlaceKey>) -> bool {
+        a.iter().any(|pa| {
+            b.iter()
+                .any(|pb| pa.0 == pb.0 && self.same_root_structurally_overlaps(pa.0, &pa.1, &pb.1))
         })
     }
 
-    /// Whether two field paths on the same root can name overlapping storage.
-    fn same_root_places_overlap(
+    /// Whether two field paths on the same root structurally overlap, before
+    /// considering recorded `field_storage` provenance. Non-recursive so
+    /// `storage_places` and `places_overlap` cannot cycle.
+    fn same_root_structurally_overlaps(
         &self,
         root: DefId,
         a: &[radix_lexer::Symbol],
@@ -2830,10 +2936,59 @@ impl<'a> BorrowChecker<'a> {
     /// Storage places a value can hand to a record field. A named place keeps
     /// its field path; index/deref projections name their whole root. Call
     /// results, tensor-view origins, and record-typed call arguments add their
-    /// roots. `None` means no recognized source, which must be treated as
-    /// aliasing every checked sibling; an empty vector is a known-fresh value
-    /// (a literal, `copy`, `materialize()`, or a call with no aliasing source).
+    /// roots. `None` means no recognized source, which stays conservative as
+    /// [`FieldProvenance::Unknown`]; an empty vector is a known-fresh value
+    /// (a literal, `copy`, `materialize()`, a fresh tensor conversion, or a
+    /// call with no aliasing source).
     fn record_value_places(&mut self, value: &HirExpression) -> Option<Vec<PlaceKey>> {
+        match &value.kind {
+            HirExpressionKind::Marked {
+                marker: radix_hir::HirArgMarker::Copy,
+                ..
+            } => return Some(Vec::new()),
+            HirExpressionKind::Marked { expr, .. } => return self.record_value_places(expr),
+            HirExpressionKind::NonNull(inner, radix_hir::HirNonNullKind::Value) => {
+                return self.record_value_places(inner);
+            }
+            HirExpressionKind::Block(block) => {
+                return block
+                    .expr
+                    .as_deref()
+                    .and_then(|tail| self.record_value_places(tail));
+            }
+            HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, left, right) => {
+                let mut places = self.record_value_places(left)?;
+                places.extend(self.record_value_places(right)?);
+                return Some(places);
+            }
+            HirExpressionKind::Si {
+                then_block,
+                else_block,
+                ..
+            } => {
+                let mut places = then_block
+                    .expr
+                    .as_deref()
+                    .and_then(|tail| self.record_value_places(tail))?;
+                if let Some(else_block) = else_block {
+                    let else_places = else_block
+                        .expr
+                        .as_deref()
+                        .and_then(|tail| self.record_value_places(tail))?;
+                    places.extend(else_places);
+                }
+                return Some(places);
+            }
+            HirExpressionKind::CallDefault { body, default, .. } => {
+                let mut places = body
+                    .expr
+                    .as_deref()
+                    .and_then(|tail| self.record_value_places(tail))?;
+                places.extend(self.record_value_places(default)?);
+                return Some(places);
+            }
+            _ => {}
+        }
         if let Some((root, record)) = self.place_root_record(value) {
             self.record_root_types.entry(root).or_insert(record);
         }
@@ -2874,132 +3029,70 @@ impl<'a> BorrowChecker<'a> {
             | HirExpressionKind::Verte { .. }
             | HirExpressionKind::Array(_)
             | HirExpressionKind::Tuple(_, _)
-            | HirExpressionKind::Marked {
-                marker: radix_hir::HirArgMarker::Copy,
-                ..
-            }
             | HirExpressionKind::Call(..)
             | HirExpressionKind::MethodCall(..) => Some(Vec::new()),
+            HirExpressionKind::Conversio { source, .. }
+                if self.has_tensor_value_type(value) && !self.has_tensor_value_type(source) =>
+            {
+                Some(Vec::new())
+            }
             _ => None,
         }
     }
 
-    /// The row a record root currently has for one top-level field, when known.
-    fn field_row(&self, root: DefId, field: radix_lexer::Symbol) -> Option<&Vec<PlaceKey>> {
-        self.field_storage.get(&root).and_then(|rows| {
-            rows.iter()
-                .find(|(path, _)| path.as_slice() == [field])
-                .map(|(_, places)| places)
-        })
-    }
-
-    /// A record field whose storage may overlap a writable sibling: `field` is
-    /// the field the diagnostic names and `sibling` the one sharing storage.
-    fn record_field_overlap_error(
+    /// Recursively collect field-provenance rows from a record literal (and
+    /// any nested record literals inside its fields).
+    fn collect_record_literal_rows(
         &mut self,
-        span: radix_lexer::Span,
-        field: radix_lexer::Symbol,
-        sibling: radix_lexer::Symbol,
+        prefix: &mut Vec<radix_lexer::Symbol>,
+        expr: &HirExpression,
+        out: &mut Vec<FieldRow>,
     ) {
-        let mut error = SemanticError::structured(SemanticErrorKind::ModeMismatch, span)
-            .with_arg("issue", ISSUE_RECORD_FIELD_OVERLAP);
-        if let Some(name) = self.interner.strings().get(field.0 as usize) {
-            error = error.with_arg("field", name.clone());
-        }
-        if let Some(name) = self.interner.strings().get(sibling.0 as usize) {
-            error = error.with_arg("sibling", name.clone());
-        }
-        self.errors.push(error);
-    }
-
-    /// Check the sibling tensor fields of `name` in a struct literal. Each
-    /// earlier field's value supplies that sibling's row; an unknown earlier
-    /// value overlaps every checked field. Reports at most one pair.
-    fn check_record_literal_field(
-        &mut self,
-        record: DefId,
-        name: radix_lexer::Symbol,
-        value: &HirExpression,
-        earlier: &[(radix_lexer::Symbol, Option<Vec<PlaceKey>>)],
-    ) {
-        let Some(fields) = self.record_fields.get(&record).cloned() else {
+        let Some((_, fields)) = self.record_literal(expr) else {
             return;
         };
-        let Some(written) = fields.iter().find(|field| field.name == name) else {
-            return;
-        };
-        if !written.tensor {
-            return;
-        }
-        let places = self.record_value_places(value);
-        for sibling in &fields {
-            if sibling.name == name || !sibling.tensor || !(written.mutable || sibling.mutable) {
-                continue;
+        for (name, value) in fields {
+            prefix.push(name);
+            if self.record_literal(value).is_some() {
+                self.collect_record_literal_rows(prefix, value, out);
+            } else {
+                let prov = match self.record_value_places(value) {
+                    Some(places) => FieldProvenance::Known(places),
+                    None => FieldProvenance::Unknown,
+                };
+                out.push((prefix.clone(), prov));
             }
-            let Some((_, row)) = earlier.iter().find(|(earlier, _)| *earlier == sibling.name)
-            else {
-                continue;
-            };
-            let overlap = match (&places, row) {
-                (Some(places), Some(row)) => places
-                    .iter()
-                    .any(|place| row.iter().any(|other| self.places_overlap(place, other))),
-                _ => true,
-            };
-            if overlap {
-                self.record_field_overlap_error(value.span, name, sibling.name);
-                return;
-            }
+            prefix.pop();
         }
     }
 
-    /// Check a record field write against every sibling tensor field. A known
-    /// sibling row compares place by place; an unknown one is compared against
-    /// the whole sibling path, so a write of the root or another field name is
-    /// conservative. Reports at most one pair.
-    fn check_record_field_write(
-        &mut self,
-        record: DefId,
-        root: DefId,
-        name: radix_lexer::Symbol,
-        value: &HirExpression,
+    /// Merge one field provenance update into an existing row list, unioning
+    /// known storage places and letting `Unknown` win conservatively.
+    fn merge_field_row(
+        rows: &mut Vec<FieldRow>,
+        path: Vec<radix_lexer::Symbol>,
+        prov: FieldProvenance,
     ) {
-        let Some(fields) = self.record_fields.get(&record).cloned() else {
-            return;
-        };
-        let Some(written) = fields.iter().find(|field| field.name == name) else {
-            return;
-        };
-        if !written.tensor {
-            return;
-        }
-        let places = self.record_value_places(value);
-        for sibling in &fields {
-            if sibling.name == name || !sibling.tensor || !(written.mutable || sibling.mutable) {
-                continue;
-            }
-            let row = self.field_row(root, sibling.name).cloned();
-            let overlap = match (&places, &row) {
-                (None, _) => true,
-                (Some(places), Some(row)) => places
-                    .iter()
-                    .any(|place| row.iter().any(|other| self.places_overlap(place, other))),
-                (Some(places), None) => {
-                    let whole = (root, vec![sibling.name]);
-                    places
-                        .iter()
-                        .any(|place| self.places_overlap(place, &whole))
+        if let Some((_, existing)) = rows.iter_mut().find(|(row_path, _)| *row_path == path) {
+            match (existing, prov) {
+                (FieldProvenance::Unknown, _) => {}
+                (slot, FieldProvenance::Unknown) => *slot = FieldProvenance::Unknown,
+                (FieldProvenance::Known(cur), FieldProvenance::Known(new_places)) => {
+                    for place in new_places {
+                        if !cur.contains(&place) {
+                            cur.push(place);
+                        }
+                    }
                 }
-            };
-            if overlap {
-                self.record_field_overlap_error(value.span, name, sibling.name);
-                return;
             }
+        } else {
+            rows.push((path, prov));
         }
     }
 
-    /// Record the places a field write leaves in a field row. A must-rebind
-    /// replaces that row; a may-rebind unions into it.
+    /// Record the provenance a field write leaves in a field row. A must-rebind
+    /// replaces any rows at or below `path`; a may-rebind (including writes to
+    /// `mut` parameters) unions into the row while retaining prior storage.
     fn note_field_write(
         &mut self,
         root: DefId,
@@ -3007,26 +3100,47 @@ impl<'a> BorrowChecker<'a> {
         value: &HirExpression,
         rebind: Rebind,
     ) {
-        let Some(places) = self.record_value_places(value) else {
-            return;
-        };
+        let mut updates = Vec::new();
+        if self.record_literal(value).is_some() {
+            let mut prefix = path.to_vec();
+            self.collect_record_literal_rows(&mut prefix, value, &mut updates);
+        } else {
+            let prov = match self.record_value_places(value) {
+                Some(places) => FieldProvenance::Known(places),
+                None => FieldProvenance::Unknown,
+            };
+            updates.push((path.to_vec(), prov));
+        }
         let must = match rebind {
             Rebind::Fresh => true,
             Rebind::Must => !self.mut_params.contains(&root),
             Rebind::May => false,
         };
         let rows = self.field_storage.entry(root).or_default();
-        if let Some(row) = rows
-            .iter_mut()
-            .find(|(existing, _)| existing.as_slice() == path)
-        {
-            if must {
-                row.1 = places;
-            } else {
-                row.1.extend(places);
+        if must {
+            rows.retain(|(existing, _)| !existing.starts_with(path));
+            for (row_path, prov) in updates {
+                Self::merge_field_row(rows, row_path, prov);
             }
         } else {
-            rows.push((path.to_vec(), places));
+            for (row_path, prov) in updates {
+                let exists = rows.iter().any(|(existing, _)| *existing == row_path);
+                if exists {
+                    Self::merge_field_row(rows, row_path, prov);
+                } else {
+                    let seeded = match prov {
+                        FieldProvenance::Known(mut places) => {
+                            let prior = (root, row_path.clone());
+                            if !places.contains(&prior) {
+                                places.push(prior);
+                            }
+                            FieldProvenance::Known(places)
+                        }
+                        FieldProvenance::Unknown => FieldProvenance::Unknown,
+                    };
+                    rows.push((row_path, seeded));
+                }
+            }
         }
     }
 
@@ -3821,7 +3935,7 @@ impl<'a> BorrowChecker<'a> {
             let outstanding = state.field_borrows.clone();
             for (other_path, other_kind) in outstanding {
                 if matches!(other_kind, BorrowKind::Mutable)
-                    && self.same_root_places_overlap(def_id, &path, &other_path)
+                    && self.places_overlap(&(def_id, path.clone()), &(def_id, other_path))
                 {
                     self.conflict(ISSUE_SHARED_BORROW_CONFLICT, def_id, span);
                     return;
@@ -3917,7 +4031,7 @@ impl<'a> BorrowChecker<'a> {
         if !path.is_empty() {
             let outstanding = state.field_borrows.clone();
             for (other_path, _) in outstanding {
-                if self.same_root_places_overlap(def_id, &path, &other_path) {
+                if self.places_overlap(&(def_id, path.clone()), &(def_id, other_path)) {
                     self.conflict(ISSUE_MUTABLE_BORROW_CONFLICT, def_id, span);
                     return;
                 }
@@ -4004,7 +4118,10 @@ impl<'a> BorrowChecker<'a> {
             if self.tracked_region_live(tracked.source, &tracked.source_path, tracked.borrower)
                 && (path.is_empty()
                     || tracked.source_path.is_empty()
-                    || self.same_root_places_overlap(def_id, path, &tracked.source_path))
+                    || self.places_overlap(
+                        &(def_id, path.to_vec()),
+                        &(tracked.source, tracked.source_path.clone()),
+                    ))
             {
                 any_live = true;
                 if matches!(tracked.kind, BorrowKind::Mutable) {
@@ -4219,26 +4336,6 @@ impl HirVisitor for BorrowChecker<'_> {
                 self.check_call_args(callee, args);
                 self.check_closure_call(callee, expr.span);
             }
-            HirExpressionKind::Struct(record, fields) => {
-                let mut earlier: Vec<(radix_lexer::Symbol, Option<Vec<PlaceKey>>)> = Vec::new();
-                for (name, value) in fields {
-                    self.check_record_literal_field(*record, *name, value, &earlier);
-                    earlier.push((*name, self.record_value_places(value)));
-                    self.visit_expr(value);
-                }
-            }
-            HirExpressionKind::Verte {
-                entries: Some(_), ..
-            } => {
-                if let Some((record, fields)) = self.record_literal(expr) {
-                    let mut earlier: Vec<(radix_lexer::Symbol, Option<Vec<PlaceKey>>)> = Vec::new();
-                    for (name, value) in fields {
-                        self.check_record_literal_field(record, name, value, &earlier);
-                        earlier.push((name, self.record_value_places(value)));
-                    }
-                }
-                walk_expr(self, expr);
-            }
             HirExpressionKind::OptionalChain(_, radix_hir::HirOptionalChainKind::Call(args))
             | HirExpressionKind::NonNull(_, radix_hir::HirNonNullKind::Call(args)) => {
                 self.note_mut_forwarding(args);
@@ -4379,15 +4476,12 @@ impl HirVisitor for BorrowChecker<'_> {
                 } else {
                     self.check_mut_tensor_param_rebind(target);
                 }
-                if let HirExpressionKind::Field(object, name) = &target.kind
+                if let HirExpressionKind::Field(_, _) = &target.kind
                     && let Some((root, path)) = Self::place_key(target)
                     && !path.is_empty()
                 {
-                    if let Some(record) = object.ty.and_then(|ty| self.record_def_id(ty)) {
-                        if let Some((root, root_record)) = self.place_root_record(target) {
-                            self.record_root_types.entry(root).or_insert(root_record);
-                        }
-                        self.check_record_field_write(record, root, *name, value);
+                    if let Some((root, root_record)) = self.place_root_record(target) {
+                        self.record_root_types.entry(root).or_insert(root_record);
                     }
                     self.note_field_write(root, &path, value, rebind);
                 }

@@ -913,3 +913,27 @@ fn region_borrowed_local_bindings_of_same_field_are_rejected() {
         "expected MutableBorrowConflict/mutable_borrow_conflict, got: {found:?}"
     );
 }
+
+#[test]
+fn sibling_field_arguments_sharing_storage_are_rejected() {
+    pair_rejects(
+        "    mut Pair p ← Pair { a = t, b = t }\n    f(mut p.a, mut p.b)",
+        "mutable_borrow_conflict",
+    );
+}
+
+#[test]
+fn local_bindings_of_shared_storage_record_fields_are_rejected() {
+    pair_rejects(
+        "    mut Pair p ← Pair { a = t, b = t }\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.b\n    f(mut pa, mut pb)",
+        "mutable_borrow_conflict",
+    );
+}
+
+#[test]
+fn region_borrowed_local_bindings_of_shared_storage_fields_are_rejected() {
+    pair_rejects(
+        "    mut Pair p ← Pair { a = t, b = t }\n    mut mut tf32[2, 2] pa ← p.a\n    mut mut tf32[2, 2] pb ← p.b\n    pa ⇇ pb",
+        "mutable_borrow_conflict",
+    );
+}

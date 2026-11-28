@@ -3534,10 +3534,6 @@ help = "đồng bộ chế độ tham số giữa bên gọi và bên được g
 message = "kernel argument thứ {position}{?binding| (`|`)} ghi được và dùng chung vùng lưu trữ với argument thứ {overlap}"
 help = "kernel ghi vào các argument `{in}` và `{own}` của mình trong khi mọi argument vẫn sống suốt toàn bộ lần chạy, nên hai argument không được cùng trỏ vào một vùng lưu trữ; hãy truyền các tensor rời nhau, hoặc buộc một bản sao độc lập bằng `← {copy}` / `materialize()` trước"
 
-[diagnostics.SEM057.issues.record_field_overlap]
-message = "trường bản ghi {field} ghi được và dùng chung vùng lưu trữ với trường anh em {sibling}"
-help = "hai trường tensor anh em của cùng một bản ghi phải trỏ tới vùng lưu trữ rời nhau; hãy buộc một bản sao độc lập bằng `← {copy}` hoặc `materialize()`, hoặc truyền chúng dưới dạng tham số `mut`"
-
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "không thể truyền một giá trị `ref` đến vị trí `mut` hoặc `own`"
 help = "truyền một giá trị `mut` hoặc `own`, hoặc liên kết qua `copy`"

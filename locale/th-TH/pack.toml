@@ -3513,10 +3513,6 @@ help = "จัดโหมดพารามิเตอร์ของผู้
 message = "kernel argument ตัวที่ {position}{?binding| (`|`)} เขียนได้และใช้ที่เก็บร่วมกับ argument ตัวที่ {overlap}"
 help = "kernel เขียน argument `{in}` และ `{own}` ของตัวเอง โดย argument ทุกตัวยังคงมีชีวิตตลอดการเรียกใช้ทั้งหมด จึงห้ามให้ argument สองตัวชี้ที่เก็บเดียวกัน; ส่ง tensor ที่ไม่ซ้อนทับกัน หรือผูกสำเนาอิสระด้วย `← {copy}` / `materialize()` ก่อน"
 
-[diagnostics.SEM057.issues.record_field_overlap]
-message = "ฟิลด์ของ record {field} เขียนได้และใช้ที่เก็บร่วมกับฟิลด์พี่น้อง {sibling}"
-help = "ฟิลด์ tensor พี่น้องสองฟิลด์ของ record เดียวต้องระบุที่เก็บที่ไม่ซ้อนทับกัน; ผูกสำเนาอิสระด้วย `← {copy}` หรือ `materialize()` หรือส่งเป็นพารามิเตอร์ `mut`"
-
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "ไม่สามารถส่งค่า `ref` ไปยังตำแหน่ง `mut` หรือ `own` ได้"
 help = "ส่งค่า `mut` หรือ `own` หรือผูกผ่าน `copy`"

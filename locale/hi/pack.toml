@@ -3513,10 +3513,6 @@ help = "caller और callee के बीच parameter modes को एक ज�
 message = "kernel का argument {position}{?binding| (`|`)} writable है और argument {overlap} के साथ storage साझा करता है"
 help = "kernel अपने `{in}` और `{own}` arguments लिखता है, और पूरे launch के दौरान हर argument जीवित रहता है, इसलिए कोई भी दो arguments एक ही storage की ओर नहीं इशारा कर सकते; अलग-अलग tensors पास करें, या पहले `← {copy}` / `materialize()` से एक स्वतंत्र प्रतिलिपि बाँधें"
 
-[diagnostics.SEM057.issues.record_field_overlap]
-message = "record का field {field} writable है और sibling field {sibling} के साथ storage साझा करता है"
-help = "एक record के दो sibling tensor fields का storage अलग-अलग होना चाहिए; `← {copy}` या `materialize()` से एक स्वतंत्र प्रतिलिपि बाँधें, या उन्हें `mut` parameters के रूप में पास करें"
-
 [diagnostics.SEM057.issues.ref_to_mut_or_own_position]
 message = "`ref` value को `mut` या `own` position में pass नहीं कर सकते"
 help = "`mut` या `own` value पास करें, या `copy` के माध्यम से bind करें"

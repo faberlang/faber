@@ -1,0 +1,43 @@
++++ toml
+term = "nucleum"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "width_type_sugar", "shape_suffix", "sit_decl", "typed_constructor", "field_list", "field_init", "field_key", "incipit_stmt", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "transfer", "assignment"]
+category = "kernel"
+canonical = false
+summary = "Constructio generis cuius campi fratres tensorii eandem cellam habent (`Par { a = t, b = t }`) accipitur; campi tantum collidunt cum una mutabiliter mutuantur aut ad nucleum traduntur."
+syntax = "Par { a = t, b = t }"
+related = ["nucleum", "mutabilitas", "tensor"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# nucleum — constructio generis cum cella communi accipitur (la)
+# =============================================================================
+#
+# Quid docet:
+#   • Constructio `Par { a = t, b = t }` in constructione non refutatur.
+#   • Origo cellae per viam campi servatur, ut campi fratres communes construi
+#     et legi possint, et tantum collidant cum una mutabiliter mutuantur aut
+#     cum argumento scribendo ad eundem nucleum traduntur.
+#
+# Vide etiam: nucleum, mutabilitas, tensor
+# =============================================================================
+
+genus Par {
+    varia tf32[3] a
+    varia tf32[3] b
+}
+
+functio fac_par(tf32[3] x) → Par {
+    redde Par { a = x, b = x }
+}
+
+incipit {
+    varia tf32[3] t ← [1.0, 2.0, 3.0] ↦ tf32[3]
+    sit Par p ← Par { a = t, b = t }
+    sit Par q ← fac_par(t)
+    nota p.a[[0]] + p.b[[1]] + q.a[[2]]
+}
+
++++ text stdout
+6.0

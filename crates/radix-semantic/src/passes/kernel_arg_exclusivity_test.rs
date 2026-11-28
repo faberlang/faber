@@ -381,3 +381,73 @@ fn record_field_overlaps_the_tensor_it_was_built_from() {
         "    mut Pair p ← Pair { a = g, b = fresh }\n    add_two(g, mut p.a, mut p.b)",
     );
 }
+
+#[test]
+fn constructing_shared_sibling_record_alone_is_accepted() {
+    assert_accepts("    mut Pair p ← Pair { a = g, b = g }");
+    assert_accepts("    mut Pair p ← Pair { a = g, b = g }\n    k_read_read(p.a, p.b)");
+}
+
+#[test]
+fn shared_sibling_record_fields_overlap_in_kernel_call() {
+    assert_rejects_overlap(
+        "    mut Pair p ← Pair { a = g, b = g }\n    add_two(fresh, mut p.a, mut p.b)",
+    );
+    assert_rejects_overlap("    mut Pair p ← Pair { a = g, b = g }\n    add_one(p.a, mut p.b)");
+}
+
+#[test]
+fn local_bindings_of_shared_sibling_record_fields_overlap_in_kernel_call() {
+    assert_rejects_overlap(
+        "    mut Pair p ← Pair { a = g, b = g }\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.b\n    add_two(fresh, mut pa, mut pb)",
+    );
+}
+
+#[test]
+fn field_write_creating_shared_sibling_storage_overlaps_in_kernel_call() {
+    assert_rejects_overlap(
+        "    mut Pair p ← Pair { a = g, b = fresh }\n    p.b ← g\n    add_two(fresh, mut p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn field_write_restoring_disjoint_storage_is_accepted_in_kernel_call() {
+    assert_accepts(
+        "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← Pair { a = g, b = g }\n    p.b ← fresh\n    add_two(other, mut p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn rebinding_source_tensor_keeps_shared_sibling_record_fields_overlapping() {
+    assert_rejects_overlap(
+        "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← Pair { a = g, b = g }\n    g ← other\n    add_two(fresh, mut p.a, mut p.b)",
+    );
+}
+
+#[test]
+fn mut_record_parameter_sibling_fields_are_disjoint_in_kernel_call() {
+    let source = format!(
+        r"{PRELUDE}
+fn run_pair(mut Pair ws, tf32[2, 2] src) → void {{
+    add_two(src, mut ws.a, mut ws.b)
+}}
+
+main {{
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    mut tf32[2, 2] g ← flat ↦ tf32[2, 2]
+    mut tf32[2, 2] fresh ← flat ↦ tf32[2, 2]
+    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]
+    mut Pair ws ← Pair {{ a = g, b = fresh }}
+    run_pair(mut ws, other)
+}}
+"
+    );
+    let found: Vec<_> = analyze_en(&source)
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| (d.kind.clone(), issue(d).unwrap_or_default().to_string()))
+        .collect();
+    assert!(found.is_empty(), "expected no error, got: {found:?}");
+}

@@ -3657,7 +3657,7 @@ main {
         "overlapping SlotView tensor fields must fail closed: {overlap:?}"
     );
     assert!(
-        overlap.stderr.contains("record_field_overlap") || overlap.stderr.contains("overlaps"),
+        overlap.stderr.contains("overlaps"),
         "overlap failure should enforce record-field disjointness: {overlap:?}"
     );
 }
