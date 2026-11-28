@@ -89,7 +89,13 @@ main {
 
     print "nested implied ranges"
 
-    for exclusive 2 let i, inclusive 1 let j {
+    for exclusive 2, inclusive 1 let i, j {
+        print i, j
+    }
+
+    print "negative nested implied range"
+
+    for exclusive 2, inclusive negative_bound let i, j {
         print i, j
     }
 
@@ -175,6 +181,7 @@ nested implied ranges
 0 1
 1 0
 1 1
+negative nested implied range
 lockstep implied ranges
 0 0
 1 1
