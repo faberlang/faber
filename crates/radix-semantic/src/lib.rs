@@ -1122,9 +1122,6 @@ pub fn analyze_with_cli(
             }
         };
 
-    diagnostics
-        .extend(passes::fragment_definition::check(&hir, &resolver, &types, interner).errors);
-
     // Declared mode checks apply on every target. The legacy combined path
     // already includes them, so choosing it must not run mode checks twice.
     if config.borrow_analysis {

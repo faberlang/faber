@@ -9,8 +9,7 @@
 //!
 //! Input is lowered, typechecked HIR with the resolver, type arena, and interner from that same
 //! analysis. Local IDs must be unique within the module: the checker retains declared-local IDs
-//! across nested blocks and resets them only between fragments. The semantic coordinator also
-//! invokes this pass while accumulating other diagnostics, so recovery `Error` expressions are
+//! across nested blocks and resets them only between fragments. Recovery `Error` expressions are
 //! tolerated without a duplicate refusal. Missing symbol metadata is not diagnosed here;
 //! collection, resolution, and typechecking remain responsible for valid input identities.
 //!
@@ -21,9 +20,9 @@
 //! examine `errors` rather than treating table presence as proof of admission. Calls are recorded
 //! once, not expanded into the callee's effects, and diagnostics do not stop the remaining walk.
 //!
-//! The semantic coordinator consumes diagnostics; MIR lowering and package metadata collection
-//! call the checker again for summaries of already-analyzed HIR. Inputs remain immutable; only
-//! report-local maps and vectors are populated. The shared intrinsic admission list is initialized
+//! The semantic coordinator and package metadata collection no longer call this checker.
+//! Inputs remain immutable; only report-local maps and vectors are populated. The shared
+//! intrinsic admission list is initialized
 //! lazily in memory. No source files are loaded and no host code or processes are executed.
 
 use std::sync::LazyLock;

@@ -275,17 +275,28 @@ functio helper(numerus x) fiunt → numerus {
 }
 
 #[test]
-fn analyze_registers_definition_effect() {
-    let result = analyze_source_la(
-        r"
+fn analyze_does_not_run_retired_fragment_definition_pass() {
+    let source = r"
 @ nucleum fragment
 functio helper(numerus x) → numerus {
     scribe x
     redde x
 }
-",
+";
+    // A recovered legacy annotation can still reach semantic analysis. It must
+    // not trigger the retired definition-time fragment effect diagnostics.
+    let result = analyze_source_la(source);
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|error| error.args.iter().any(|arg| {
+                arg.name == "issue" && (arg.value == ISSUE_EFFECT || arg.value == ISSUE_CONTEXT)
+            }))
     );
-    expect_issue(&result.diagnostics, ISSUE_EFFECT, "host_io");
+    // The old checker recognizes this same body, so the assertion above tests
+    // the coordinator rather than an effect-free fixture.
+    expect_issue(&check_source(source).errors, ISSUE_EFFECT, "host_io");
 }
 
 #[test]

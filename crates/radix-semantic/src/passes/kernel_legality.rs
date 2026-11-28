@@ -9,8 +9,9 @@
 //! This file collects local callable/member facts, dispatches body checks, checks reachable
 //! exact policy callbacks and supplied helpers, and records call cycles. `kernel_legality_body`
 //! owns expression/effect and call classification; `kernel_legality_types` owns recursive type
-//! classification. Fragments retain their separate definition checks in `fragment_definition`:
-//! only their raw-lane-id calls are scanned here. `device_region` adds region-specific checks
+//! classification. Legacy fragment bodies receive only the raw-lane-id scan here;
+//! user-authored fragment definition checks are no longer run by the coordinator.
+//! `device_region` adds region-specific checks
 //! and uses the selected target for its loop-control restriction.
 //!
 //! Output is a `KernelLegalityReport` with accumulated errors, warnings, and local call-graph
