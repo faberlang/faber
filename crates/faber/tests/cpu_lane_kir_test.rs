@@ -546,4 +546,9 @@ locale = "en"
         "{kir}"
     );
     assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+    assert!(
+        kir.get("old_path")
+            .is_none_or(|rows| rows.as_array().is_some_and(Vec::is_empty)),
+        "unexpected KIR fallback: {kir}"
+    );
 }
