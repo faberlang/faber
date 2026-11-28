@@ -94,6 +94,9 @@ mod model;
 mod perf;
 mod range_word_codemod;
 #[cfg(all(test, feature = "hir-faber"))]
+#[path = "range_word_sweep_test.rs"]
+mod range_word_sweep_test;
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "regex_literal_format_test.rs"]
 mod regex_literal_format_test;
 #[cfg(feature = "run")]
