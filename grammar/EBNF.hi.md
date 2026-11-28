@@ -2192,8 +2192,9 @@ parser continues to accept the earlier tight spelling.
   empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
   range end may take one `+ NATURAL` or `- NATURAL` offset, optionally following
   `size` (`A + 2`, `size B - 1`); arbitrary expressions are not bounds. A named
-  end resolves to a static size (`const size N = 8`) at module or block scope; a
-  value name or an unbound size stays `ranged_policy_bound_not_constant`.
+  end resolves to a static size (`const size N = 8`) at module or block scope, or
+  remains a run-time size witness whose stores intersect the range with the width;
+  a value name or an unbound size stays `ranged_policy_bound_not_constant`.
 - **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is
@@ -2208,9 +2209,10 @@ parser continues to accept the earlier tight spelling.
   another range is a store. A constant stored with `←` follows the policy, and a
   trapping cell's certain trap is a compile error. The policy families do not
   mix implicitly: a plain integer reaches a `saturating` or `wrapping` ranged
-  cell through `↦`, which reduces or clamps and cannot fail, exactly as for the
-  unranged words; `↦` into a `trapping` ranged cell is a checked narrowing and is
-  failable. (Superseded 2026-10-27 by ruling 51, ruled and not yet built: a value
+  cell through `↦`, which reduces or clamps and cannot fail for a nonempty range;
+  an empty witness intersection can fail at a store, exactly as for the unranged
+  words; `↦` into a `trapping` ranged cell is a checked narrowing and is failable.
+  (Superseded 2026-10-27 by ruling 51, ruled and not yet built: a value
   of any policy stores into a ranged cell and the destination range applies, so
   `↦` is not needed there, though it stays legal.)
 - **Where it is built.** The MIR runner and the Rust target apply a range;

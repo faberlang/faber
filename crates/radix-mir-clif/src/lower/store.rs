@@ -1538,9 +1538,10 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Apply a witness-ended range to a store from its run-time inclusive ends.
+    /// Apply a witness-ended range to a store from its run-time inclusive ends, intersected
+    /// with the finite width bounds before any policy branch runs.
     ///
-    /// An empty witness (`hi < lo`) traps under every policy before a modulus or clamp runs.
+    /// An empty intersection traps under every policy before a modulus or clamp runs.
     #[allow(clippy::too_many_arguments)] // WHY: site, policy, width, carrier and both range ends stay explicit
     fn witness_int_store(
         &mut self,
@@ -1556,6 +1557,16 @@ impl FunctionLower<'_, '_> {
             (self.narrow(value)?, true)
         } else {
             (value, false)
+        };
+        let (low, high) = if let Some((width_lo, width_hi)) = width.integer_range() {
+            let width_lo = self.bound_const(width_lo, false);
+            let width_hi = self.bound_const(width_hi, false);
+            (
+                self.builder.ins().smax(low, width_lo),
+                self.builder.ins().smin(high, width_hi),
+            )
+        } else {
+            (low, high)
         };
         let empty = self.builder.ins().icmp(IntCC::SignedLessThan, high, low);
         let name = format!("{}<{}, witness range>", policy.word(), width.rust_type());

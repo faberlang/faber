@@ -232,9 +232,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         })
     }
 
-    /// Apply a witness-ended integer policy using the inclusive bounds already evaluated by MIR.
-    /// The type table supplies policy and width, while the operands supply this store's run-time
-    /// range. Empty ranges trap for every policy before wrapping or saturation can run.
+    /// Apply a witness-ended integer policy using the inclusive bounds evaluated by MIR,
+    /// intersected with finite width bounds. Empty intersections trap under every policy
+    /// before wrapping or saturation can run.
     pub(crate) fn eval_witness_implicit_store(
         &self,
         site: &HirStoreSite,
@@ -247,6 +247,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let (policy, width, _, _) = self.types.witness_ranged_parts(target)?;
         let low = crate::exact_int::int_value(low)?;
         let high = crate::exact_int::int_value(high)?;
+        let (low, high) = width.intersect_inclusive(low, high).unwrap_or((low, high));
         let (value_text, negative) = match value {
             Value::Int(value) => (value.to_string(), *value < 0),
             Value::UInt(value) => (value.to_string(), false),

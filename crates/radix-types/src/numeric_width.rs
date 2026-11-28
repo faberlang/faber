@@ -1229,9 +1229,10 @@ pub fn lower_ranged_word(
 /// the same canonicalization and range checks as literal ranges. An end resolved through
 /// `size_index` makes the result a [`Type::WitnessRangedInt`], whose ends are inclusive
 /// natural terms (a half-open high end is stored as its `Affine { offset: -1 }`). The
-/// literal parts of either end are still checked against the width at lowering time; a
-/// symbolic part is checked at the store instead. Affine overflow reports
-/// `RangedOutsideWidth`.
+/// literal parts of either end are still checked against the width at lowering time;
+/// symbolic ends are not refused for exceeding the width at binding, and each store
+/// intersects the witness range with the width under the 2026-11-02 ruling. Affine
+/// endpoint overflow still reports `RangedOutsideWidth`.
 ///
 /// Binary f32/f64 ranges accept integer or floating-point literal ends and store rounded f64 bits.
 /// Other float widths and decimal widths remain unsupported. No names are accepted for float ends.
@@ -2275,6 +2276,17 @@ impl NumericWidth {
             _ => return None,
         };
         Some(range)
+    }
+
+    /// Return the intersection of this finite integer width and inclusive bounds.
+    ///
+    /// Returns `None` for floats, decimal, and `inf`; otherwise an empty intersection is
+    /// returned as bounds with `lo > hi`. The 2026-11-02 ruling requires ranged stores to
+    /// apply both width and range restrictions, with the tighter bound controlling.
+    #[must_use]
+    pub fn intersect_inclusive(self, lo: i128, hi: i128) -> Option<(i128, i128)> {
+        let (width_lo, width_hi) = self.integer_range()?;
+        Some((lo.max(width_lo), hi.min(width_hi)))
     }
 
     /// Whether two finite integer ranges require a magnitude check on explicit conversion.

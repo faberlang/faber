@@ -171,7 +171,7 @@ fn size_witness_range_unresolved_names_stay_refused() {
 }
 
 #[test]
-fn size_witness_range_checks_width_and_endpoint_arithmetic() {
+fn size_witness_range_keeps_const_snapshot_behavior_unruled() {
     for (snapshot, offset, expected) in [
         (256, 1, WidthLowerIssue::RangedOutsideWidth),
         (1, i128::MAX, WidthLowerIssue::RangedOutsideWidth),
@@ -236,7 +236,7 @@ fn size_index_ends_intern_a_witness_range_with_inclusive_terms() {
         let mut interner = Interner::new();
         let symbol = interner.intern("A");
         let hi = name(&mut interner, "A");
-        let params = args(&mut interner, "i32", literal(0), hi, RangeKind::Exclusive);
+        let params = args(&mut interner, "u8", literal(0), hi, RangeKind::Exclusive);
         let mut types = TypeTable::new();
         let hi_index = types.intern_index(radix_types::IndexExpr::Param(symbol));
         let ty = lower_ranged_word_with_sizes(
@@ -252,7 +252,7 @@ fn size_index_ends_intern_a_witness_range_with_inclusive_terms() {
         let (got_policy, width, got_lo, got_hi) =
             types.witness_ranged_parts(ty).expect("witness range");
         assert_eq!(got_policy, policy);
-        assert_eq!(width, NumericWidth::I32);
+        assert_eq!(width, NumericWidth::U8);
         assert_eq!(types.get_index(got_lo), &radix_types::IndexExpr::Literal(0));
         let radix_types::IndexExpr::Affine { base, offset } = types.get_index(got_hi) else {
             panic!("exclusive high end should be an affine inclusive term");
@@ -261,6 +261,44 @@ fn size_index_ends_intern_a_witness_range_with_inclusive_terms() {
         assert_eq!(
             types.get_index(*base),
             &radix_types::IndexExpr::Param(symbol)
+        );
+    }
+}
+
+#[test]
+fn size_index_interns_inverted_affine_witness_for_every_policy() {
+    for policy in [
+        IntPolicy::Trapping,
+        IntPolicy::Wrapping,
+        IntPolicy::Saturating,
+    ] {
+        let mut interner = Interner::new();
+        let symbol = interner.intern("A");
+        let hi = size(&mut interner, "A", -1);
+        let params = args(&mut interner, "u8", literal(1), hi, RangeKind::Exclusive);
+        let mut types = TypeTable::new();
+        let hi_index = types.intern_index(radix_types::IndexExpr::Param(symbol));
+        let ty = lower_ranged_word_with_sizes(
+            policy,
+            &params,
+            &interner,
+            &mut types,
+            &mut |_| None,
+            &mut |_| Some(hi_index),
+            &mut |issue| panic!("unexpected issue: {issue:?}"),
+        )
+        .expect("ranged syntax");
+        let (got_policy, width, got_lo, got_hi) =
+            types.witness_ranged_parts(ty).expect("witness range");
+        assert_eq!(got_policy, policy);
+        assert_eq!(width, NumericWidth::U8);
+        assert_eq!(types.get_index(got_lo), &radix_types::IndexExpr::Literal(1));
+        assert_eq!(
+            types.get_index(got_hi),
+            &radix_types::IndexExpr::Affine {
+                base: hi_index,
+                offset: -2
+            }
         );
     }
 }

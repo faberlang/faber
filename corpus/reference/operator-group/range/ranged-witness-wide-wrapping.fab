@@ -1,0 +1,31 @@
++++ toml
+term = "witness-ended wrapping u8 range clips to width"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "assignment", "place"]
+category = "arithmetic"
+canonical = false
+summary = "An oversized witness range wraps at the u8 width."
+syntax = "let size N ← runtime_extent(300); let wrapping<u8, 0 ‥ N> ranged ← runtime_extent(260)"
+related = ["wrapping<W, lo ‥ hi>", "let size N ← n"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# An oversized witness range wraps at u8 width
+# =============================================================================
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let size N ← runtime_extent(300)
+    let wrapping<u8, 0 ‥ N> ranged ← runtime_extent(260)
+    let wrapping<u8> plain ← runtime_extent(260)
+    print ranged
+    print plain
+}
+
++++ text stdout
+4
+4

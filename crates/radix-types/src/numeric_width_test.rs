@@ -904,6 +904,17 @@ mod ranged_list {
 // Behaviour tables for the width-level contracts. These exercise each marker
 // directly rather than relying on parser or Faber programs.
 #[test]
+fn integer_width_intersection_clips_both_ends_and_preserves_empty_ranges() {
+    use NumericWidth::{I8, Inf, U8};
+
+    assert_eq!(U8.intersect_inclusive(0, 299), Some((0, 255)));
+    assert_eq!(I8.intersect_inclusive(-300, 5), Some((-128, 5)));
+    assert_eq!(U8.intersect_inclusive(0, -1), Some((0, -1)));
+    assert_eq!(U8.intersect_inclusive(1, -1), Some((1, -1)));
+    assert_eq!(Inf.intersect_inclusive(0, 299), None);
+}
+
+#[test]
 fn every_bounded_integer_width_reports_its_marker_bounds_and_signedness() {
     use NumericWidth::{I8, I16, I32, I64, U8, U16, U32, U64};
 

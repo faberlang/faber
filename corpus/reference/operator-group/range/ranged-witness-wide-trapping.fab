@@ -1,0 +1,31 @@
++++ toml
+term = "witness-ended trapping u8 range clips to width"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "assignment", "place"]
+category = "arithmetic"
+canonical = false
+summary = "A witness end beyond the width does not enlarge a trapping cell."
+syntax = "let size N ← runtime_extent(300); let trapping<u8, 0 ‥ N> cell ← runtime_extent(260)"
+related = ["trapping<W, lo ‥ hi>", "let size N ← n"]
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "260 does not fit in `trapping<u8, witness range>`"
+
++++ faber
+# =============================================================================
+# A witness end above the width cannot enlarge a trapping cell
+# =============================================================================
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let size N ← runtime_extent(300)
+    let trapping<u8, 0 ‥ N> cell ← runtime_extent(260)
+    print cell
+}
+
++++ text stdout

@@ -2805,6 +2805,28 @@ fn witness_ended_stores_apply_runtime_bounds_and_all_policies() {
     use radix_types::{IntPolicy, NumericWidth};
 
     assert_eq!(
+        run_witness_ended_store(IntPolicy::Saturating, NumericWidth::U8, 260, 0, 299)
+            .expect("saturating store clamps to width-range intersection"),
+        Value::Int(255)
+    );
+    assert_eq!(
+        run_witness_ended_store(IntPolicy::Wrapping, NumericWidth::U8, 260, 0, 299)
+            .expect("wrapping store reduces over width-range intersection"),
+        Value::Int(4)
+    );
+    let wide_trap = run_witness_ended_store(IntPolicy::Trapping, NumericWidth::U8, 260, 0, 299)
+        .expect_err("trapping store rejects values outside the width-range intersection");
+    assert_eq!(wide_trap.issue, "implicit_store_out_of_range");
+    assert_eq!(
+        wide_trap
+            .args
+            .iter()
+            .find(|(name, _)| name == "type")
+            .map(|(_, value)| value.as_str()),
+        Some("trapping<u8, witness range>")
+    );
+
+    assert_eq!(
         run_witness_ended_store(IntPolicy::Wrapping, NumericWidth::U32, 8, 0, 5)
             .expect("wrapping store uses its witness range"),
         Value::Int(2)
