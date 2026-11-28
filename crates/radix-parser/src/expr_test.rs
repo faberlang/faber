@@ -1164,7 +1164,8 @@ fn conversion_chain_folds_left() {
         "f16 via Bits: the hint is a clause"
     );
     let hint = inner.via.as_ref().expect("via clause on the inner hop");
-    assert_eq!(result.interner.resolve(hint.name), "Bits");
+    assert_eq!(result.interner.resolve(hint.word.name), "Bits");
+    assert_eq!(hint.policy, None);
     // The chain's leaf is the bare source operand.
     assert!(matches!(inner.expr.kind, ExprKind::Ident(_)));
 }

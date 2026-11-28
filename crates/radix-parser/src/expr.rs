@@ -2014,7 +2014,7 @@ impl Parser {
     /// known, and whether the target takes one, is semantic (lowering). `None`
     /// leaves the cursor unchanged; an authored `via` must have an identifier
     /// hint on that same line or it returns `conversio_via_missing_hint`.
-    fn parse_via_clause(&mut self) -> Result<Option<Ident>, ParseError> {
+    fn parse_via_clause(&mut self) -> Result<Option<ViaClause>, ParseError> {
         if !self.check_keyword_ident(TokenKind::Via) || self.raw_newline_before_next_word() {
             return Ok(None);
         }
@@ -2025,7 +2025,13 @@ impl Parser {
         {
             let span = self.current_span();
             self.advance();
-            return Ok(Some(Ident { name, span }));
+            let policy = self
+                .keyword_claim_key(name)
+                .and_then(ConversioPolicy::from_key);
+            return Ok(Some(ViaClause {
+                word: Ident { name, span },
+                policy,
+            }));
         }
         Err(
             ParseError::structured(ParseErrorKind::ExpressionInvalid, via_span)

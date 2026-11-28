@@ -484,3 +484,7 @@ mod parse_probe_test;
 #[cfg(test)]
 #[path = "reduction_words_pack_test.rs"]
 mod reduction_words_pack_test;
+
+#[cfg(test)]
+#[path = "conversion_policy_words_pack_test.rs"]
+mod conversion_policy_words_pack_test;

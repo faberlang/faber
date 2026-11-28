@@ -205,6 +205,17 @@ singula = "each"
 ordinata = "sort"
 ascendens = "asc"
 descendens = "desc"
+# Conversion policy words (`x ↦ T via Policy`, `a ↤ x via Policy`).
+le = "le"
+be = "be"
+hex = "hex"
+bin = "bin"
+oct = "oct"
+code = "code"
+floor = "floor"
+ceil = "ceil"
+trunc = "trunc"
+half_even = "half_even"
 
 [types]
 # Built-in fault unions resolve through the implicit prelude; the la

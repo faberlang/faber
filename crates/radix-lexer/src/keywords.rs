@@ -209,6 +209,10 @@ pub enum KeywordOwner {
     /// Convert-hint clause after a `↦` target type (`u32 via hex`).
     ConversionHint,
 
+    /// Conversion policy word after `via` (`le` / `be` / `hex` / `bin` / `oct` /
+    /// `code` / `floor` / `ceil` / `trunc` / `half_even`).
+    ConversionPolicy,
+
     /// Head of a reduce expression (`reducta via Op ex source …`; `reducta`, and
     /// `via` as the mandatory operator introducer).
     ReductionHead,
@@ -440,6 +444,7 @@ const STATEMENT_INTRODUCER: &[KeywordOwner] = &[KeywordOwner::StatementIntroduce
 const DECLARATION_MARKER: &[KeywordOwner] = &[KeywordOwner::DeclarationMarker];
 const REDUCTION_HEAD: &[KeywordOwner] = &[KeywordOwner::ReductionHead];
 const REDUCTION_OPERATOR: &[KeywordOwner] = &[KeywordOwner::ReductionOperator];
+const CONVERSION_POLICY: &[KeywordOwner] = &[KeywordOwner::ConversionPolicy];
 const COALESCE_EACH: &[KeywordOwner] = &[KeywordOwner::CoalesceEach];
 const REDUCTION_SCAN_GROUP: &[KeywordOwner] =
     &[KeywordOwner::ReductionGroup, KeywordOwner::ScanGroup];
@@ -1110,6 +1115,69 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "prima",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
+        category: KeywordKind::Misc,
+    },
+    // === Keywords: Conversion policy words (`x ↦ T via Policy`, `a ↤ x via Policy`) ===
+    // Tokenless and pack-driven: each lexes as an ordinary identifier and is
+    // claimed by canonical key only inside `parse_via_clause`.
+    KeywordSpec {
+        text: "le",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CONVERSION_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "be",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CONVERSION_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "hex",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CONVERSION_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "bin",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CONVERSION_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "oct",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CONVERSION_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "code",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CONVERSION_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "floor",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CONVERSION_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "ceil",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CONVERSION_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "trunc",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CONVERSION_POLICY),
+        category: KeywordKind::Misc,
+    },
+    KeywordSpec {
+        text: "half_even",
+        token_kind: None,
+        scope: KeywordScope::Contextual(CONVERSION_POLICY),
         category: KeywordKind::Misc,
     },
     // `singula` right after `vel` makes the coalesce element-wise (ruling
@@ -1933,6 +2001,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::FacModifier
         | KeywordOwner::RouteExpression
         | KeywordOwner::ConversionHint
+        | KeywordOwner::ConversionPolicy
         | KeywordOwner::ReductionHead
         | KeywordOwner::ReductionOperator
         | KeywordOwner::ReductionGroup

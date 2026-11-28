@@ -8,7 +8,7 @@
 use crate::test_support::{assert_parse_error_issue_la, parse_ok_la};
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
-use radix_syntax::{ConversioExpr, Expr, ExprKind, Literal, StmtKind};
+use radix_syntax::{ConversioExpr, ConversioPolicy, Expr, ExprKind, Literal, StmtKind};
 
 fn initializer(result: &ParseResult, index: usize) -> &Expr {
     let program = result.program.as_ref().expect("program");
@@ -29,15 +29,34 @@ fn via_name(result: &ParseResult, conversion: &ConversioExpr) -> Option<String> 
     conversion
         .via
         .as_ref()
-        .map(|via| result.interner.resolve(via.name).to_owned())
+        .map(|via| result.interner.resolve(via.word.name).to_owned())
+}
+
+fn via_policy(conversion: &ConversioExpr) -> Option<ConversioPolicy> {
+    conversion.via.as_ref().and_then(|via| via.policy)
 }
 
 #[test]
-fn via_clause_carries_its_hint_on_the_conversion() {
-    for hint in ["hex", "bin", "oct", "be", "le", "Bits", "code"] {
+fn via_clause_carries_its_hint_and_policy_claim_on_the_conversion() {
+    for (hint, expected_policy) in [
+        ("le", Some(ConversioPolicy::Le)),
+        ("be", Some(ConversioPolicy::Be)),
+        ("hex", Some(ConversioPolicy::Hex)),
+        ("bin", Some(ConversioPolicy::Bin)),
+        ("oct", Some(ConversioPolicy::Oct)),
+        ("code", Some(ConversioPolicy::Code)),
+        ("floor", Some(ConversioPolicy::Floor)),
+        ("ceil", Some(ConversioPolicy::Ceil)),
+        ("trunc", Some(ConversioPolicy::Trunc)),
+        ("half_even", Some(ConversioPolicy::HalfEven)),
+        ("Bits", None),
+        ("Floor", None),
+        ("unknown_hint", None),
+    ] {
         let result = parse_ok_la(&format!("sit _ n ← s ↦ u32 via {hint}"));
         let conversion = conversion(initializer(&result, 0));
         assert_eq!(via_name(&result, conversion).as_deref(), Some(hint));
+        assert_eq!(via_policy(conversion), expected_policy, "hint `{hint}`");
         assert!(conversion.recovery.is_none());
     }
 }
@@ -208,6 +227,8 @@ impl KeywordPack for ArabicClausePack {
             "عبر" => Some("via"),
             "ثابت" => Some("fixum"),
             "ليكن" => Some("sit"),
+            "ست_عشري" => Some("hex"),
+            "تقريب_لأسفل" => Some("floor"),
             _ => None,
         }
     }
@@ -217,6 +238,8 @@ impl KeywordPack for ArabicClausePack {
             "via" => Some("عبر"),
             "fixum" => Some("ثابت"),
             "sit" => Some("ليكن"),
+            "hex" => Some("ست_عشري"),
+            "floor" => Some("تقريب_لأسفل"),
             _ => None,
         }
     }
@@ -227,16 +250,37 @@ impl KeywordPack for ArabicClausePack {
 }
 
 #[test]
-fn a_translated_pack_chooses_its_own_clause_word() {
+fn a_translated_pack_chooses_its_own_clause_and_policy_words() {
     let pack = ArabicClausePack;
     let result = parse(lex_with_locale_pack(
-        "ليكن _ n ← s ↦ u32 عبر hex ⊥ 0",
+        "ليكن _ n ← s ↦ u32 عبر ست_عشري ⊥ 0",
         &pack,
     ));
     assert!(result.success(), "errors: {:?}", result.errors);
-    let conversion = conversion(initializer(&result, 0));
-    assert_eq!(via_name(&result, conversion).as_deref(), Some("hex"));
-    assert!(conversion.recovery.is_some());
+    let conv = conversion(initializer(&result, 0));
+    assert_eq!(via_name(&result, conv).as_deref(), Some("ست_عشري"));
+    assert_eq!(via_policy(conv), Some(ConversioPolicy::Hex));
+    assert!(conv.recovery.is_some());
+
+    let rounded = parse(lex_with_locale_pack(
+        "ليكن _ k ← x ↦ i32 عبر تقريب_لأسفل",
+        &pack,
+    ));
+    assert!(rounded.success(), "errors: {:?}", rounded.errors);
+    let rounded_conv = conversion(initializer(&rounded, 0));
+    assert_eq!(
+        via_name(&rounded, rounded_conv).as_deref(),
+        Some("تقريب_لأسفل")
+    );
+    assert_eq!(via_policy(rounded_conv), Some(ConversioPolicy::Floor));
+
+    // An English policy word that the translated pack does not declare stays
+    // unclaimed (`policy: None`), preserving the authored word for diagnostics.
+    let foreign = parse(lex_with_locale_pack("ليكن _ m ← x ↦ i32 عبر floor", &pack));
+    assert!(foreign.success(), "errors: {:?}", foreign.errors);
+    let foreign_conv = conversion(initializer(&foreign, 0));
+    assert_eq!(via_name(&foreign, foreign_conv).as_deref(), Some("floor"));
+    assert_eq!(via_policy(foreign_conv), None);
 }
 
 #[test]

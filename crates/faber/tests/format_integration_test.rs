@@ -411,3 +411,42 @@ fn format_cmd_keeps_call_site_access_markers() {
     assert_canonical_reparses_with(body, "call markers CLI --stdout", Some(&english_pack()))
         .expect("reparse");
 }
+
+#[test]
+fn convert_round_trips_via_hint_exemplar_en_la_vi_en() {
+    let temp_root = TempDir::new("faber-convert", "via-hint-roundtrip");
+    let exemplar = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/conversio/via/via-hint.fab");
+    let exemplar_str = exemplar.to_str().expect("utf8 exemplar path");
+
+    let en_baseline = run_faber_command(&["convert", "--to", "en", "--stdout", exemplar_str]);
+    let la_out = run_faber_command(&["convert", "--to", "la", "--stdout", exemplar_str]);
+    let la_path = temp_root.join("via-hint-la.fab");
+    fs::write(&la_path, &la_out).expect("write la output");
+
+    let vi_out = run_faber_command(&[
+        "convert",
+        "--to",
+        "vi",
+        "--stdout",
+        la_path.to_str().expect("utf8 la path"),
+    ]);
+    assert!(
+        vi_out.contains("thông_qua thập_lục_phân") && vi_out.contains("thông_qua mã"),
+        "vi convert must localize conversion policy words:\n{vi_out}"
+    );
+    let vi_path = temp_root.join("via-hint-vi.fab");
+    fs::write(&vi_path, &vi_out).expect("write vi output");
+
+    let en_back = run_faber_command(&[
+        "convert",
+        "--to",
+        "en",
+        "--stdout",
+        vi_path.to_str().expect("utf8 vi path"),
+    ]);
+    assert_eq!(
+        en_back, en_baseline,
+        "en → la → vi → en convert round-trip of via-hint.fab must match canonical en output"
+    );
+}

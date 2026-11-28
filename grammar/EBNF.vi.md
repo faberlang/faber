@@ -1920,12 +1920,10 @@ text library is `norma:text`.
 
 Built-in words are lower case and translated per locale: keywords, built-in
 types, methods, reduce operators and the conversion policy words (the `thông_qua`
-hints and rounding words) are all lower-case spellings owned by the installed
-pack's lexicon. Union variants are TitleCase. Enum member case is the author's
-choice. Every installed pack spells the conversion policy words in Latin
-today: the hint set `hex` / `bin` / `oct` / `be` / `le` / `code` and the
-rounding set `floor` / `ceil` / `half_even` / `trunc` are the same spellings
-in every locale.
+hints `hex` / `bin` / `oct` / `be` / `le` / `code` and the rounding words
+`floor` / `ceil` / `half_even` / `trunc`) are all lower-case spellings owned
+by the installed pack's lexicon. Union variants are TitleCase. Enum member
+case is the author's choice.
 
 ### Modules (`vùng`)
 

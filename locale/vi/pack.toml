@@ -184,6 +184,17 @@ singula = "từng"
 ordinata = "sắp_xếp"
 ascendens = "tăng_dần"
 descendens = "giảm_dần"
+# Conversion policy words (`x ↦ T via Policy`, `a ↤ x via Policy`).
+le = "le"
+be = "be"
+hex = "thập_lục_phân"
+bin = "nhị_phân"
+oct = "bát_phân"
+code = "mã"
+floor = "làm_tròn_xuống"
+ceil = "làm_tròn_lên"
+trunc = "cắt_bỏ"
+half_even = "nửa_chẵn"
 
 # Prefix-scan mode words use the shared source spelling in every reader pack.
 scan = "scan"
@@ -916,16 +927,16 @@ message = "dùng ⊥ cho phục hồi conversio"
 help = "dùng ⊥; vel chỉ dùng cho phép hợp nhất nullish"
 
 [diagnostics.PARSE030.issues.conversio_via_missing_hint]
-message = "`via` cần một hint chuyển đổi theo sau"
-help = "ghi tên hint ngay sau via, như trong `x ↦ u32 via hex`; các hint là hex, bin, oct, be, le và code"
+message = "`thông_qua` cần một hint chuyển đổi theo sau"
+help = "ghi tên hint ngay sau thông_qua, như trong `x ↦ u32 thông_qua thập_lục_phân`; các hint là thập_lục_phân, nhị_phân, bát_phân, be, le và mã"
 
 [diagnostics.PARSE030.issues.conversio_hint_type_argument]
 message = "hint chuyển đổi không phải là đối số kiểu"
-help = "viết hint thành mệnh đề via sau đích: `u32 via le`, `ascii<{magnitudo} 8> via hex`, `littera via code`"
+help = "viết hint thành mệnh đề thông_qua sau đích: `u32 thông_qua le`, `ascii<{magnitudo} 8> thông_qua thập_lục_phân`, `{littera} thông_qua mã`"
 
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "hint chuyển đổi không đi theo sau đích trong ngoặc nhọn"
-help = "viết hint thành mệnh đề via sau đích: `{lista}<b8, {magnitudo} 16> via le`"
+help = "viết hint thành mệnh đề thông_qua sau đích: `{lista}<b8, {magnitudo} 16> thông_qua le`"
 
 [diagnostics.PARSE030.issues.expected_expression]
 message = "cần biểu thức"
@@ -3087,12 +3098,12 @@ message = "bN chỉ chuyển đổi sang kiểu số hoặc bits cùng độ r�
 help = "chỉ chuyển đổi bN sang kiểu số nguyên, fractus hoặc bits cùng độ rộng, ví dụ b8 sang u8 hoặc b32 sang f32"
 
 [diagnostics.SEM016.issues.bits_via_clause_not_allowed]
-message = "chuyển đổi bits cùng độ rộng không nhận mệnh đề via"
-help = "xóa mệnh đề via; chuyển đổi bN cùng độ rộng giữ nguyên mẫu bit và không nhận hint"
+message = "chuyển đổi bits cùng độ rộng không nhận mệnh đề thông_qua"
+help = "xóa mệnh đề thông_qua; chuyển đổi bN cùng độ rộng giữ nguyên mẫu bit và không nhận hint"
 
 [diagnostics.SEM016.issues.bits_via_clause_required]
-message = "chuyển đổi danh sách bits làm thay đổi độ rộng bit cần một mệnh đề via le hoặc via be"
-help = "viết thứ tự byte cùng phép chuyển đổi, ví dụ lista<b8> ↦ lista<u16> via le; chuyển đổi cùng độ rộng không nhận mệnh đề nào"
+message = "chuyển đổi danh sách bits làm thay đổi độ rộng bit cần một mệnh đề thông_qua le hoặc thông_qua be"
+help = "viết thứ tự byte cùng phép chuyển đổi, ví dụ {lista}<b8> ↦ {lista}<u16> thông_qua le; chuyển đổi cùng độ rộng không nhận mệnh đề nào"
 
 [diagnostics.SEM016.issues.octeti_to_numerus_unspecified]
 message = "chuyển đổi từ {lista}<b8> sang numerus chưa được đặc tả (độ rộng byte và thứ tự byte); thay vào đó sử dụng `chorda` hoặc các động từ byte rõ ràng"
@@ -3103,27 +3114,27 @@ message = "chuyển đổi từ {lista}<b8> sang fractus chưa được đặc t
 help = "sử dụng chorda hoặc các trình trợ giúp chuyển đổi byte rõ ràng"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
-message = "tensor bản ghi đọc byte theo bố cục little-endian của bản ghi; viết `via le`, không viết `via be`"
-help = "viết {lista}<b8> ↦ tensor<Record, [n]> via le; phần tử bản ghi chỉ có một thứ tự byte, do bố cục của nó quy định"
+message = "tensor bản ghi đọc byte theo bố cục little-endian của bản ghi; viết `thông_qua le`, không viết `thông_qua be`"
+help = "viết {lista}<b8> ↦ tensor<Record, [n]> thông_qua le; phần tử bản ghi chỉ có một thứ tự byte, do bố cục của nó quy định"
 
 [diagnostics.SEM016.issues.code_hint_pair_mismatch]
-message = "the code hint converts only littera ↦ u32 via code (read a code point) and numerus ↦ littera via code (build one)"
-help = "use littera ↦ u32 via code or numerus ↦ littera via code; without code a number converts to its digits"
+message = "hint mã chỉ chuyển đổi {littera} ↦ u32 thông_qua mã (đọc điểm mã) và {numerus} ↦ {littera} thông_qua mã (tạo ký tự)"
+help = "dùng {littera} ↦ u32 thông_qua mã hoặc {numerus} ↦ {littera} thông_qua mã; không có mã thì số chuyển thành các chữ số của nó"
 
 [diagnostics.SEM016.issues.conversio_via_unknown_hint]
 message = "`{hint}` không phải là hint chuyển đổi"
-help = "dùng một trong hex, bin, oct, be, le hoặc code sau via; floor, ceil, half_even và trunc chỉ thuộc về phép chuyển fractus hoặc thập phân sang số nguyên"
+help = "dùng một trong thập_lục_phân, nhị_phân, bát_phân, be, le hoặc mã sau thông_qua; làm_tròn_xuống, làm_tròn_lên, nửa_chẵn và cắt_bỏ chỉ thuộc về phép chuyển fractus hoặc thập phân sang số nguyên"
 
 [diagnostics.SEM016.issues.conversio_via_target_takes_no_hint]
 message = "đích chuyển đổi này không nhận hint chuyển đổi"
-help = "drop the via clause; only numeric, ascii, littera, vector, and {lista}<b8, {magnitudo} N> targets take a hint"
+help = "bỏ mệnh đề thông_qua; chỉ các đích số, ascii, {littera}, vector và {lista}<b8, {magnitudo} N> mới nhận hint"
 
 [diagnostics.SEM016.issues.float_to_integer_requires_rounding]
 message = "fractus hoặc thập phân không chuyển đổi sang số nguyên mà không nêu tên phép làm tròn"
-help = "viết `x ↦ int via floor`, `via ceil`, `via half_even` (khi hòa chọn số chẵn lân cận) hoặc `via trunc`; vị trí `↤` nhận cùng mệnh đề, `a ↤ x via trunc`; hoặc làm tròn trước bằng ⌊x⌋, ⌈x⌉ hoặc ⌊x⌉ rồi chuyển đổi kết quả"
+help = "viết `x ↦ {numerus} thông_qua làm_tròn_xuống`, `thông_qua làm_tròn_lên`, `thông_qua nửa_chẵn` (khi hòa chọn số chẵn lân cận) hoặc `thông_qua cắt_bỏ`; vị trí `↤` nhận cùng mệnh đề, `a ↤ x thông_qua cắt_bỏ`; hoặc làm tròn trước bằng ⌊x⌋, ⌈x⌉ hoặc ⌊x⌉ rồi chuyển đổi kết quả"
 
 [diagnostics.SEM016.issues.conversio_via_bits_retired]
-message = "`via Bits` đã bị loại bỏ: mẫu bit được giữ trong dấu bN, không được chọn bằng hint"
+message = "`thông_qua Bits` đã bị loại bỏ: mẫu bit được giữ trong dấu bN, không được chọn bằng hint"
 help = "viết `x ↦ b32` để đọc một fractus dưới dạng mẫu bit của nó (b16, b32 hoặc b64 theo độ rộng) và `b32 ↦ f32` để dựng lại một mẫu; mẫu nằm trong một số phải đi qua dấu của nó trước, như trong `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.SEM016.issues.conversio_map_key_not_textus]

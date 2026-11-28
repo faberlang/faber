@@ -184,6 +184,17 @@ singula = "แต่ละ"
 ordinata = "เรียง"
 ascendens = "น้อยไปมาก"
 descendens = "มากไปน้อย"
+# Conversion policy words (`x ↦ T via Policy`, `a ↤ x via Policy`).
+le = "le"
+be = "be"
+hex = "ฐานสิบหก"
+bin = "ฐานสอง"
+oct = "ฐานแปด"
+code = "รหัส"
+floor = "ปัดลง"
+ceil = "ปัดขึ้น"
+trunc = "ตัดทิ้ง"
+half_even = "ปัดครึ่งเป็นคู่"
 
 # Prefix-scan mode words use the shared source spelling in every reader pack.
 scan = "scan"
@@ -880,16 +891,16 @@ message = "ใช้ ⊥ สำหรับการกู้คืน conversio
 help = "ใช้ ⊥; vel ใช้สำหรับการรวมค่า nullish เท่านั้น"
 
 [diagnostics.PARSE030.issues.conversio_via_missing_hint]
-message = "`via` ต้องมี convert hint ต่อท้าย"
-help = "ระบุชื่อ hint ต่อจาก via ทันที เช่น `x ↦ u32 via hex`; hint ได้แก่ hex, bin, oct, be, le และ code"
+message = "`ผ่านทาง` ต้องมี convert hint ต่อท้าย"
+help = "ระบุชื่อ hint ต่อจาก ผ่านทาง ทันที เช่น `x ↦ u32 ผ่านทาง ฐานสิบหก`; hint ได้แก่ ฐานสิบหก, ฐานสอง, ฐานแปด, be, le และ รหัส"
 
 [diagnostics.PARSE030.issues.conversio_hint_type_argument]
 message = "convert hint ไม่ใช่อาร์กิวเมนต์ชนิด"
-help = "เขียน hint เป็นอนุประโยค via หลังเป้าหมาย: `u32 via le`, `ascii<{magnitudo} 8> via hex`, `littera via code`"
+help = "เขียน hint เป็นอนุประโยค ผ่านทาง หลังเป้าหมาย: `u32 ผ่านทาง le`, `ascii<{magnitudo} 8> ผ่านทาง ฐานสิบหก`, `{littera} ผ่านทาง รหัส`"
 
 [diagnostics.PARSE030.issues.conversio_hint_tail_argument]
 message = "convert hint ไม่ได้ตามหลังเป้าหมายในวงเล็บแหลม"
-help = "เขียน hint เป็นอนุประโยค via หลังเป้าหมาย: `{lista}<b8, {magnitudo} 16> via le`"
+help = "เขียน hint เป็นอนุประโยค ผ่านทาง หลังเป้าหมาย: `{lista}<b8, {magnitudo} 16> ผ่านทาง le`"
 
 [diagnostics.PARSE030.issues.expected_expression]
 message = "ต้องมีนิพจน์"
@@ -3066,12 +3077,12 @@ message = "bN แปลงได้เฉพาะเป็นตัวเลข
 help = "แปลง bN ได้เฉพาะเป็นจำนวนเต็ม float หรือชนิด bits ที่มีความกว้างเดียวกัน เช่น b8 เป็น u8 หรือ b32 เป็น f32"
 
 [diagnostics.SEM016.issues.bits_via_clause_not_allowed]
-message = "การแปลง bits ความกว้างเดียวกันไม่รับอนุประโยค via"
-help = "ลบอนุประโยค via ออก; การแปลง bN ความกว้างเดียวกันจะเก็บรูปแบบบิตไว้และไม่รับ hint"
+message = "การแปลง bits ความกว้างเดียวกันไม่รับอนุประโยค ผ่านทาง"
+help = "ลบอนุประโยค ผ่านทาง ออก; การแปลง bN ความกว้างเดียวกันจะเก็บรูปแบบบิตไว้และไม่รับ hint"
 
 [diagnostics.SEM016.issues.bits_via_clause_required]
-message = "การแปลงลิสต์ bits ที่เปลี่ยนความกว้างบิตต้องมีอนุประโยค via le หรือ via be"
-help = "เขียนลำดับไบต์พร้อมการแปลง เช่น lista<b8> ↦ lista<u16> via le; การแปลงความกว้างเดียวกันไม่รับอนุประโยค"
+message = "การแปลงลิสต์ bits ที่เปลี่ยนความกว้างบิตต้องมีอนุประโยค ผ่านทาง le หรือ ผ่านทาง be"
+help = "เขียนลำดับไบต์พร้อมการแปลง เช่น {lista}<b8> ↦ {lista}<u16> ผ่านทาง le; การแปลงความกว้างเดียวกันไม่รับอนุประโยค"
 
 [diagnostics.SEM016.issues.octeti_to_numerus_unspecified]
 message = "การแปลงจาก {lista}<b8> เป็น numerus ไม่ได้ระบุไว้ (ความกว้างไบต์และ endianness); ใช้ `chorda` หรือกริยาไบต์ที่ระบุชัดเจนแทน"
@@ -3082,27 +3093,27 @@ message = "การแปลงจาก {lista}<b8> เป็น fractus ไ�
 help = "ใช้ chorda หรือ helper การแปลงไบต์ที่ระบุชัดเจน"
 
 [diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
-message = "tensor ของเรคคอร์ดอ่านไบต์ตามเลย์เอาต์ little-endian ของเรคคอร์ด; เขียน `via le` ไม่ใช่ `via be`"
-help = "เขียน {lista}<b8> ↦ tensor<Record, [n]> via le; สมาชิกเรคคอร์ดมีลำดับไบต์เดียวที่เลย์เอาต์กำหนด"
+message = "tensor ของเรคคอร์ดอ่านไบต์ตามเลย์เอาต์ little-endian ของเรคคอร์ด; เขียน `ผ่านทาง le` ไม่ใช่ `ผ่านทาง be`"
+help = "เขียน {lista}<b8> ↦ tensor<Record, [n]> ผ่านทาง le; สมาชิกเรคคอร์ดมีลำดับไบต์เดียวที่เลย์เอาต์กำหนด"
 
 [diagnostics.SEM016.issues.code_hint_pair_mismatch]
-message = "the code hint converts only littera ↦ u32 via code (read a code point) and numerus ↦ littera via code (build one)"
-help = "use littera ↦ u32 via code or numerus ↦ littera via code; without code a number converts to its digits"
+message = "คำใบ้ รหัส แปลงได้เฉพาะ {littera} ↦ u32 ผ่านทาง รหัส (อ่านโค้ดพอยต์) และ {numerus} ↦ {littera} ผ่านทาง รหัส (สร้างอักขระ)"
+help = "ใช้ {littera} ↦ u32 ผ่านทาง รหัส หรือ {numerus} ↦ {littera} ผ่านทาง รหัส; หากไม่ระบุ รหัส ตัวเลขจะแปลงเป็นเลขโดด"
 
 [diagnostics.SEM016.issues.conversio_via_unknown_hint]
 message = "`{hint}` ไม่ใช่ convert hint"
-help = "ใช้หนึ่งใน hex, bin, oct, be, le หรือ code หลัง via; floor, ceil, half_even และ trunc ใช้เฉพาะกับ float หรือทศนิยมที่แปลงเป็นจำนวนเต็มเท่านั้น"
+help = "ใช้หนึ่งใน ฐานสิบหก, ฐานสอง, ฐานแปด, be, le หรือ รหัส หลัง ผ่านทาง; ปัดลง, ปัดขึ้น, ปัดครึ่งเป็นคู่ และ ตัดทิ้ง ใช้เฉพาะกับ float หรือทศนิยมที่แปลงเป็นจำนวนเต็มเท่านั้น"
 
 [diagnostics.SEM016.issues.conversio_via_target_takes_no_hint]
 message = "เป้าหมายการแปลงนี้ไม่รับ convert hint"
-help = "drop the via clause; only numeric, ascii, littera, vector, and {lista}<b8, {magnitudo} N> targets take a hint"
+help = "ลบอนุประโยค ผ่านทาง ออก; เฉพาะเป้าหมายชนิดตัวเลข, ascii, {littera}, vector และ {lista}<b8, {magnitudo} N> เท่านั้นที่รับ hint"
 
 [diagnostics.SEM016.issues.float_to_integer_requires_rounding]
 message = "float หรือทศนิยมไม่แปลงเป็นจำนวนเต็มหากไม่ระบุการปัดเศษ"
-help = "เขียน `x ↦ int via floor`, `via ceil`, `via half_even` (กรณีเสมอให้เลือกเพื่อนบ้านที่เป็นเลขคู่) หรือ `via trunc`; ตำแหน่ง `↤` รับอนุประโยคเดียวกัน `a ↤ x via trunc`; หรือปัดเศษก่อนด้วย ⌊x⌋, ⌈x⌉ หรือ ⌊x⌉ แล้วแปลงผลลัพธ์"
+help = "เขียน `x ↦ {numerus} ผ่านทาง ปัดลง`, `ผ่านทาง ปัดขึ้น`, `ผ่านทาง ปัดครึ่งเป็นคู่` (กรณีเสมอให้เลือกเพื่อนบ้านที่เป็นเลขคู่) หรือ `ผ่านทาง ตัดทิ้ง`; ตำแหน่ง `↤` รับอนุประโยคเดียวกัน `a ↤ x ผ่านทาง ตัดทิ้ง`; หรือปัดเศษก่อนด้วย ⌊x⌋, ⌈x⌉ หรือ ⌊x⌉ แล้วแปลงผลลัพธ์"
 
 [diagnostics.SEM016.issues.conversio_via_bits_retired]
-message = "`via Bits` ถูกยกเลิกแล้ว: รูปแบบบิตเก็บไว้ในเครื่องหมาย bN ไม่ได้เลือกด้วย hint"
+message = "`ผ่านทาง Bits` ถูกยกเลิกแล้ว: รูปแบบบิตเก็บไว้ในเครื่องหมาย bN ไม่ได้เลือกด้วย hint"
 help = "เขียน `x ↦ b32` เพื่ออ่าน float เป็นรูปแบบบิตของมัน (b16, b32 หรือ b64 ตามความกว้าง) และ `b32 ↦ f32` เพื่อสร้างขึ้นมา; รูปแบบที่เก็บในตัวเลขจะผ่านเครื่องหมายของมันก่อน ดังใน `u16 ↦ b16 ↦ f16`"
 
 [diagnostics.SEM016.issues.conversio_map_key_not_textus]

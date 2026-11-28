@@ -1916,17 +1916,20 @@ impl Lowerer<'_> {
                 // hint is the checker's rule (`check_conversion`).
                 let mut params = Vec::new();
                 if let Some(via) = &assign.via {
-                    let hint = self.interner.resolve(via.name).to_owned();
-                    let issue = if hint == "Bits" {
-                        Some("conversio_via_bits_retired")
-                    } else if crate::numeric_width::is_float_rounding_hint(&hint)
-                        || crate::numeric_width::is_conversio_radix_hint(&hint)
-                    {
-                        None
-                    } else {
-                        Some("conversio_via_unknown_hint")
-                    };
-                    self.apply_via_hint_verdict(issue, hint, via, &mut params);
+                    let authored = self.interner.resolve(via.word.name).to_owned();
+                    match via.policy {
+                        None => {
+                            let issue = if authored == "Bits" {
+                                "conversio_via_bits_retired"
+                            } else {
+                                "conversio_via_unknown_hint"
+                            };
+                            self.apply_via_hint_verdict(Some(issue), authored, via, &mut params);
+                        }
+                        Some(policy) => {
+                            params.push(self.interner.intern(policy.keyword_key()));
+                        }
+                    }
                 }
                 HirExpressionKind::ConversioAssign {
                     target: Box::new(target),
@@ -2453,7 +2456,7 @@ impl Lowerer<'_> {
         &mut self,
         source: HirExpression,
         target: &radix_syntax::ConversioTarget,
-        via: Option<&radix_syntax::Ident>,
+        via: Option<&radix_syntax::ViaClause>,
         recovery: Option<&radix_syntax::Expr>,
     ) -> HirExpressionKind {
         let mut params = Vec::new();
@@ -2481,44 +2484,47 @@ impl Lowerer<'_> {
 
     /// Fold a `via HINT` clause into the conversion's hint slot.
     ///
-    /// The clause lands in `params` and routes through the conversion rows
-    /// keyed by that hint symbol. A clause carrying the retired `Bits` hint,
-    /// an unknown hint, or a hint the target family cannot take is rejected
-    /// and contributes no hint.
+    /// Lowering decides from the parser's pack-claimed [`radix_syntax::ConversioPolicy`]
+    /// rather than string-matching the raw word: an accepted claim interns the
+    /// canonical policy key into `params`; a retired `Bits` word, an unclaimed
+    /// word, or a policy the target family cannot take is rejected and
+    /// contributes no hint.
     fn lower_via_hint(
         &mut self,
-        via: &radix_syntax::Ident,
+        via: &radix_syntax::ViaClause,
         target: &HirConversioTarget,
         params: &mut Vec<radix_lexer::Symbol>,
     ) {
-        let hint = self.interner.resolve(via.name).to_owned();
-        // `via Bits` is retired: a bit pattern is a `bN` value, and `↦ bN`
-        // reads or writes it. This arm exists to name the retirement in the
-        // diagnostic.
-        let issue = if hint == "Bits" {
-            Some("conversio_via_bits_retired")
-        } else if crate::numeric_width::is_float_rounding_hint(&hint) {
-            // A rounding hint belongs to an integer-family target; whether
-            // the source (float or decimal) may round into it is the
-            // checker's rule.
-            (!via_target_takes_rounding_hint(self, target)).then_some("conversio_via_unknown_hint")
-        } else if !crate::numeric_width::is_conversio_radix_hint(&hint) {
-            Some("conversio_via_unknown_hint")
-        } else if !via_target_takes_hint(self, target) {
-            Some("conversio_via_target_takes_no_hint")
-        } else {
-            None
+        let authored = self.interner.resolve(via.word.name).to_owned();
+        let issue = match via.policy {
+            // `via Bits` is retired: a bit pattern is a `bN` value, and `↦ bN`
+            // reads or writes it. This arm exists to name the retirement in the
+            // diagnostic.
+            None if authored == "Bits" => Some("conversio_via_bits_retired"),
+            None => Some("conversio_via_unknown_hint"),
+            Some(policy) if policy.is_rounding() => {
+                // A rounding hint belongs to an integer-family target; whether
+                // the source (float or decimal) may round into it is the
+                // checker's rule.
+                (!via_target_takes_rounding_hint(self, target))
+                    .then_some("conversio_via_unknown_hint")
+            }
+            Some(_) if !via_target_takes_hint(self, target) => {
+                Some("conversio_via_target_takes_no_hint")
+            }
+            Some(_) => None,
         };
-        self.apply_via_hint_verdict(issue, hint, via, params);
+        self.apply_via_hint_verdict(issue, authored, via, params);
     }
 
     /// Apply a `via`-hint verdict: a rejected hint reports against its own
-    /// span and contributes nothing; an accepted hint travels in `params`.
+    /// span and contributes nothing; an accepted hint interns its canonical
+    /// policy key into `params`.
     fn apply_via_hint_verdict(
         &mut self,
         issue: Option<&'static str>,
-        hint: String,
-        via: &radix_syntax::Ident,
+        authored: String,
+        via: &radix_syntax::ViaClause,
         params: &mut Vec<radix_lexer::Symbol>,
     ) {
         match issue {
@@ -2526,11 +2532,15 @@ impl Lowerer<'_> {
                 SemanticErrorKind::ConversionInvalid,
                 vec![
                     DiagnosticArg::new("issue", issue),
-                    DiagnosticArg::new("hint", hint),
+                    DiagnosticArg::new("hint", authored),
                 ],
-                via.span,
+                via.word.span,
             ),
-            None => params.push(via.name),
+            None => {
+                if let Some(policy) = via.policy {
+                    params.push(self.interner.intern(policy.keyword_key()));
+                }
+            }
         }
     }
 

@@ -166,8 +166,9 @@ impl super::FaberCodegen<'_> {
     /// The clause sits after the source and before the `⊥` default, the same
     /// single-hint slot a `↦ T via HINT` conversion prints. An empty slice emits
     /// nothing; only the first hint is used, relying on the parser's single-hint
-    /// contract rather than diagnosing extra entries here. Hint symbols belong
-    /// to the generator's interner and keep their spelling; only `via` localizes.
+    /// contract rather than diagnosing extra entries here. Recognized policy
+    /// keys localize through the output pack surface; unknown symbols fall back
+    /// to their interned text.
     pub(super) fn write_conversion_assign_via(
         &self,
         params: &[Symbol],
@@ -178,7 +179,12 @@ impl super::FaberCodegen<'_> {
             writer.write(" ");
             writer.write(surface.keyword(TokenKind::Via));
             writer.write(" ");
-            writer.write(&self.symbol_to_string(*hint));
+            let hint_text = self.symbol_to_string(*hint);
+            if let Some(policy) = radix_syntax::ConversioPolicy::from_key(&hint_text) {
+                writer.write(surface.contextual_keyword(policy.keyword_key()));
+            } else {
+                writer.write(&hint_text);
+            }
         }
     }
 
@@ -1417,7 +1423,15 @@ impl super::FaberCodegen<'_> {
                             target_str.push(' ');
                             target_str.push_str(surface.keyword(TokenKind::Via));
                             target_str.push(' ');
-                            target_str.push_str(&self.symbol_to_string(*hint));
+                            let hint_text = self.symbol_to_string(*hint);
+                            if let Some(policy) =
+                                radix_syntax::ConversioPolicy::from_key(&hint_text)
+                            {
+                                target_str
+                                    .push_str(surface.contextual_keyword(policy.keyword_key()));
+                            } else {
+                                target_str.push_str(&hint_text);
+                            }
                         }
                         writer.write(&target_str);
                     }

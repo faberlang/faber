@@ -23,6 +23,10 @@ const TRANSLATED_KEPT_IDENTITY: &[&str] = &[
     "cli", "cursor", "scan",  // English keywords.
     "radix", // The project's own name, kept by default.
     "ascii", "regex", "json", // Settled programming terms of art.
+    // Byte-order and radix conversion policy abbreviations kept as identity
+    // in translated packs that have no established short native term
+    // (`le`/`be` in ar/hi/th-TH/vi; `hex`/`bin`/`oct` in hi).
+    "le", "be", "hex", "bin", "oct",
 ];
 
 // The registry retains `conversion` as an identity alias row

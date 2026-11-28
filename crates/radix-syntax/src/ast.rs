@@ -2280,7 +2280,7 @@ pub struct AssignExpr {
     /// `via HINT` rounding/codegen hint, legal only on `↤` and written before
     /// the `⊥` default (`a ↤ x via trunc ⊥ 0`). It is the same hint a
     /// `↦ T via HINT` conversion carries, with `T` the assigned cell's type.
-    pub via: Option<Ident>,
+    pub via: Option<ViaClause>,
 }
 
 /// Assignment route, kept distinct until destination type and place facts are available.
@@ -2454,6 +2454,90 @@ pub enum RangeKind {
     Inclusive, // … or usque
 }
 
+/// The ten conversion policy words after `via`; surface spellings belong to the active locale pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConversioPolicy {
+    /// Little-endian byte order (`le`).
+    Le,
+    /// Big-endian byte order (`be`).
+    Be,
+    /// Hexadecimal radix (`hex`).
+    Hex,
+    /// Binary radix (`bin`).
+    Bin,
+    /// Octal radix (`oct`).
+    Oct,
+    /// Unicode scalar value / code point (`code`).
+    Code,
+    /// Round toward negative infinity (`floor`).
+    Floor,
+    /// Round toward positive infinity (`ceil`).
+    Ceil,
+    /// Round toward zero (`trunc`).
+    Trunc,
+    /// Round to nearest, ties to even (`half_even`).
+    HalfEven,
+}
+
+impl ConversioPolicy {
+    /// Canonical keyword-pack key for this conversion policy.
+    #[must_use]
+    pub const fn keyword_key(self) -> &'static str {
+        match self {
+            Self::Le => "le",
+            Self::Be => "be",
+            Self::Hex => "hex",
+            Self::Bin => "bin",
+            Self::Oct => "oct",
+            Self::Code => "code",
+            Self::Floor => "floor",
+            Self::Ceil => "ceil",
+            Self::Trunc => "trunc",
+            Self::HalfEven => "half_even",
+        }
+    }
+
+    /// Map a canonical keyword-pack key to its typed policy variant.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "le" => Some(Self::Le),
+            "be" => Some(Self::Be),
+            "hex" => Some(Self::Hex),
+            "bin" => Some(Self::Bin),
+            "oct" => Some(Self::Oct),
+            "code" => Some(Self::Code),
+            "floor" => Some(Self::Floor),
+            "ceil" => Some(Self::Ceil),
+            "trunc" => Some(Self::Trunc),
+            "half_even" => Some(Self::HalfEven),
+            _ => None,
+        }
+    }
+
+    /// Whether this policy selects a float/decimal-to-integer rounding mode.
+    #[must_use]
+    pub const fn is_rounding(self) -> bool {
+        matches!(
+            self,
+            Self::Floor | Self::Ceil | Self::Trunc | Self::HalfEven
+        )
+    }
+}
+
+/// A `via` conversion policy clause (`x ↦ u32 via hex`, `a ↤ x via trunc`).
+///
+/// `word` preserves the authored identifier and span for diagnostics, while
+/// `policy` records the pack-claimed policy identity when the active locale
+/// pack recognizes `word` as a conversion policy keyword.
+#[derive(Debug)]
+pub struct ViaClause {
+    /// Authored word after `via`, with its source span.
+    pub word: Ident,
+    /// Claimed policy identity under the active locale pack, or `None` if unrecognized.
+    pub policy: Option<ConversioPolicy>,
+}
+
 /// Runtime conversion or clamp request with optional policy hint and failure fallback.
 #[derive(Debug)]
 pub struct ConversioExpr {
@@ -2462,8 +2546,8 @@ pub struct ConversioExpr {
     /// Written target type or clamp-range expression.
     pub target: ConversioTarget,
     /// Optional `via` hint (`x ↦ u32 via hex`), absent when not written.
-    /// The identifier selects conversion policy; it is not part of the target type.
-    pub via: Option<Ident>,
+    /// The clause selects conversion policy; it is not part of the target type.
+    pub via: Option<ViaClause>,
     /// Inline `⊥` fallback expression, or `None` when no fallback was written.
     pub recovery: Option<Box<Expr>>,
 }
@@ -2477,7 +2561,7 @@ pub struct ConversioTail {
     /// Written target type or clamp-range expression.
     pub target: ConversioTarget,
     /// Optional `via` hint (`j ↦ u32 via hex`), absent when not written.
-    pub via: Option<Ident>,
+    pub via: Option<ViaClause>,
     /// Inline `⊥` fallback expression, or `None` when no fallback was written.
     pub recovery: Option<Box<Expr>>,
     /// Source byte span covering the tail from its `↦` to the last written token.
