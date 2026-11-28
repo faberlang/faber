@@ -4906,10 +4906,15 @@ fn dense_line(cells: &[f64]) -> String {
     format!("[{}]\n", rendered.join(", "))
 }
 
+/// Format a zero-filled dense tensor the way the tensor printer renders floats.
+fn zero_dense_line(count: usize) -> String {
+    format!("[{}]\n", vec!["0.0"; count].join(", "))
+}
+
 /// One program body shared by the row-broadcast and scalar-fill execution tests:
 /// build the receiver with `TensorCreate`, optionally build a rank-one fill
 /// tensor with `TensorFromFlat`, run one bound and one dropped `TensorFill`, and
-/// print both results.
+/// print the bound result, untouched receiver, and mutated receiver.
 struct FillProgram {
     receiver_shape: Vec<i64>,
     fill_data: Vec<MirConstant>,
@@ -5040,6 +5045,8 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
             receiver,
         ),
         nota(MirOperand::Place(place(6)), unit),
+        // A bound result must leave the original receiver untouched.
+        nota(MirOperand::Place(place(0)), unit),
         call(
             None,
             MirIntrinsic::Collection(MirCollectionOp::TensorFill),
@@ -5107,10 +5114,11 @@ fn host_tensor_fill_row_broadcast_expands_distinct_rows() {
     assert!(output.status.success(), "{}: {output:?}", case.name);
     assert!(output.stderr.is_empty(), "{}: {output:?}", case.name);
     let expected = dense_line(&fill_row_broadcast(case.rows, case.columns, &case.fill));
+    let original = zero_dense_line(case.rows * case.columns);
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        format!("{expected}{expected}"),
-        "{}: bound fill and dropped statement both carry the broadcast rows",
+        format!("{expected}{original}{expected}"),
+        "{}: bound fill is fresh and dropped fill mutates the receiver",
         case.name
     );
 }
@@ -5119,11 +5127,24 @@ fn host_tensor_fill_row_broadcast_expands_distinct_rows() {
 /// last axis must also produce an empty result without indexing the source.
 #[test]
 fn host_tensor_fill_row_broadcast_rank_one_and_empty_axis() {
-    for (name, receiver_shape, fill_shape, fill_data, expected) in [
-        ("rank-one", vec![4], vec![], vec![3.5], vec![3.5; 4]),
-        ("empty-axis", vec![2, 0], vec![2], vec![1.5, 2.5], vec![]),
+    for (name, receiver_shape, fill_shape, fill_data) in [
+        ("rank-one", vec![4], vec![], vec![3.5]),
+        ("empty-axis", vec![2, 0], vec![2], vec![1.5, 2.5]),
     ] {
+        let columns = usize::try_from(*receiver_shape.last().expect("receiver has an axis"))
+            .expect("nonnegative last axis");
+        let rows = receiver_shape[..receiver_shape.len() - 1]
+            .iter()
+            .map(|extent| usize::try_from(*extent).expect("nonnegative prefix"))
+            .product();
+        let reference = fill_row_broadcast(rows, columns, &fill_data);
         let mut types = TypeTable::new();
+        let initial = zero_dense_line(
+            receiver_shape
+                .iter()
+                .map(|extent| usize::try_from(*extent).expect("nonnegative shape"))
+                .product(),
+        );
         let program = FillProgram {
             receiver_shape,
             fill_data: fill_data.into_iter().map(MirConstant::Float).collect(),
@@ -5134,10 +5155,10 @@ fn host_tensor_fill_row_broadcast_rank_one_and_empty_axis() {
         let output = build_and_run_emitter(name, &program, &types, &mut Interner::new(), true);
         assert!(output.status.success(), "{name}: {output:?}");
         assert!(output.stderr.is_empty(), "{name}: {output:?}");
-        let expected = dense_line(&expected);
+        let expected = dense_line(&reference);
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
-            format!("{expected}{expected}")
+            format!("{expected}{initial}{expected}")
         );
     }
 }
@@ -5145,52 +5166,60 @@ fn host_tensor_fill_row_broadcast_rank_one_and_empty_axis() {
 #[test]
 fn host_tensor_fill_row_broadcast_rank_three_prefix() {
     let fill = [1.5, 2.5, 3.5, 4.5, 5.5, 6.5];
-    for (name, fill_shape, valid) in [
-        ("rank-three-prefix", vec![2, 3], true),
-        ("rank-three-wrong-prefix", vec![3, 2], false),
-    ] {
-        let mut types = TypeTable::new();
-        let program = FillProgram {
-            receiver_shape: vec![2, 3, 4],
-            fill_data: fill.into_iter().map(MirConstant::Float).collect(),
-            fill_shape,
-            fill_scalar: MirConstant::Float(0.0),
-        };
-        let (program, types) = fill_row_program(&program, &mut types);
-        let output = build_and_run_emitter(name, &program, &types, &mut Interner::new(), true);
-        if valid {
-            assert!(output.status.success(), "{name}: {output:?}");
-            assert!(output.stderr.is_empty(), "{name}: {output:?}");
-            let expected = dense_line(&fill_row_broadcast(fill.len(), 4, &fill));
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout),
-                format!("{expected}{expected}")
-            );
-        } else {
-            assert!(!output.status.success(), "{name}: {output:?}");
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains("tensor broadcast shape mismatch"),
-                "{name}: {output:?}"
-            );
-        }
-    }
+    let name = "rank-three-prefix";
+    let receiver_shape = vec![2, 3, 4];
+    let rows = receiver_shape[..receiver_shape.len() - 1]
+        .iter()
+        .map(|extent| usize::try_from(*extent).expect("nonnegative prefix"))
+        .product();
+    let columns = usize::try_from(*receiver_shape.last().expect("receiver has an axis"))
+        .expect("nonnegative last axis");
+    let mut types = TypeTable::new();
+    let program = FillProgram {
+        receiver_shape,
+        fill_data: fill.into_iter().map(MirConstant::Float).collect(),
+        fill_shape: vec![2, 3],
+        fill_scalar: MirConstant::Float(0.0),
+    };
+    let (program, types) = fill_row_program(&program, &mut types);
+    let output = build_and_run_emitter(name, &program, &types, &mut Interner::new(), true);
+    assert!(output.status.success(), "{name}: {output:?}");
+    assert!(output.stderr.is_empty(), "{name}: {output:?}");
+    let expected = dense_line(&fill_row_broadcast(rows, columns, &fill));
+    let original = zero_dense_line(24);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{expected}{original}{expected}")
+    );
 }
 
 /// An incompatible fill shape traps the broadcast: a wrong prefix extent and a
 /// same-rank fill both refuse with the shared broadcast mismatch text.
 #[test]
-fn host_tensor_fill_rejects_incompatible_row_shapes() {
-    for (name, fill_data, fill_shape) in [
-        ("prefix-extent-mismatch", vec![1.5, 2.5, 3.5], vec![3]),
+fn host_tensor_fill_row_broadcast_rejects_incompatible_row_shapes() {
+    for (name, receiver_shape, fill_data, fill_shape) in [
+        (
+            "prefix-extent-mismatch",
+            vec![2, 3],
+            vec![1.5, 2.5, 3.5],
+            vec![3],
+        ),
         (
             "rank-mismatch",
+            vec![2, 3],
             vec![1.5, 2.5, 3.0, 4.0, 5.0, 6.0],
             vec![2, 3],
+        ),
+        (
+            "rank-three-prefix-permutation",
+            vec![2, 3, 4],
+            vec![1.5, 2.5, 3.0, 4.0, 5.0, 6.0],
+            vec![3, 2],
         ),
     ] {
         let mut types = TypeTable::new();
         let program = FillProgram {
-            receiver_shape: vec![2, 3],
+            receiver_shape,
             fill_data: fill_data.into_iter().map(MirConstant::Float).collect(),
             fill_shape,
             fill_scalar: MirConstant::Float(0.0),
@@ -5212,7 +5241,7 @@ fn host_tensor_fill_rejects_incompatible_row_shapes() {
 /// float across a rank-two receiver, and a dropped integer fill rewrites a
 /// rank-one tensor whose storage came from `TensorFromFlat`.
 #[test]
-fn host_tensor_scalar_fill_keeps_rank_one_and_rank_two_coverage() {
+fn host_tensor_fill_row_broadcast_and_scalar_fill_modes() {
     let mut types = TypeTable::new();
     let float_id = types.primitive(Primitive::Fractus);
     let integer_id = types.primitive(Primitive::Numerus);
