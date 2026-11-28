@@ -637,6 +637,15 @@ fn boolean_range_reductions_use_ascending_members() {
 }
 
 #[test]
+fn empty_implied_boolean_reductions_keep_identities_and_skip_terms() {
+    let source = "main {\n let int n ← -1\n let int zero ← 0\n print reduce via count inclusive n let i { return 1 / i ≻ 0 }\n print reduce via all exclusive zero let i { return 1 / i ≻ 0 }\n print reduce via any inclusive n let i { return 1 / i ≻ 0 }\n print reduce via any inclusive zero let i { return i ≡ 0 }\n print reduce via count from 2 ‥ -1 let i { return i ≻ 0 }\n}";
+    assert_eq!(
+        crate::test_support::run_c(source),
+        "0\ntrue\nfalse\ntrue\n2\n"
+    );
+}
+
+#[test]
 fn boolean_range_reductions_do_not_skip_terms_and_refuse_filters() {
     let stderr = crate::test_support::run_c_failure(
         "main { print reduce via any inclusive 2 let i { return 1 / (1 - i) ≻ 0 } }",
