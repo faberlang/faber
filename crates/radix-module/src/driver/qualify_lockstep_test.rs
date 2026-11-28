@@ -142,3 +142,38 @@ fn range_lockstep_is_refused_by_compiling_targets() {
         assert_eq!(errors[0].code, Some("SEM008"));
     }
 }
+
+#[test]
+fn joined_range_after_tensor_is_refused_by_compiling_targets() {
+    for target in [Target::HirOdin, Target::HirRust, Target::MirClif] {
+        let mut unit = analyzed(target);
+        let HirStatementKind::Expr(reduction) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
+            panic!()
+        };
+        let HirExpressionKind::Reduction { lockstep, .. } = &mut reduction.kind else {
+            panic!()
+        };
+        let literal = |n: u32| HirExpression {
+            id: HirId(90 + n),
+            kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(n.into())),
+            ty: None,
+            span: Span::default(),
+        };
+        lockstep[0].source = HirExpression {
+            id: HirId(89),
+            ty: None,
+            span: Span::default(),
+            kind: HirExpressionKind::Intervallum {
+                start: Box::new(literal(0)),
+                end: Box::new(literal(4)),
+                step: None,
+                kind: radix_hir::HirRangeKind::Exclusive,
+                implied_start: true,
+            },
+        };
+        let errors = qualify_for_target(&mut unit, &config(target), "qualify_lockstep.fab", "").unwrap_err();
+        assert_eq!(errors.len(), 1, "{target:?}: {errors:?}");
+        assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+        assert_eq!(errors[0].code, Some("SEM008"));
+    }
+}

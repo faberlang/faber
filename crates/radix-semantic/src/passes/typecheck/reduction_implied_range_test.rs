@@ -201,3 +201,77 @@ fn range_lockstep_checks_sources_and_binder_scope() {
         "the extra binder must not be visible in its source"
     );
 }
+
+#[test]
+fn range_lockstep_extra_binder_proves_index_and_does_not_escape() {
+    use radix_hir::{HirBlock, HirReductionLockstep, HirStatement, HirStatementKind};
+    use radix_lexer::{Span, Symbol};
+    use radix_target::Target;
+    let resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    checker.push_scope();
+    let number = checker.number_type();
+    let extent = checker
+        .types
+        .intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = checker.types.tensor_with_shape(number, extent);
+    checker.insert_binding(DefId(600), tensor);
+    let mut index = expr(HirExpressionKind::Index(
+        Box::new(expr(HirExpressionKind::Path(DefId(600)))),
+        Box::new(expr(HirExpressionKind::Path(DefId(602)))),
+    ));
+    index.id = HirId(99);
+    let mut reduction = expr(HirExpressionKind::Reduction {
+        op: HirReductionOp::Sum,
+        source: Box::new(range(4, HirRangeKind::Exclusive, true)),
+        lockstep: vec![HirReductionLockstep {
+            source: range(4, HirRangeKind::Exclusive, true),
+            binding: (DefId(602), Symbol(2)),
+        }],
+        coordinates: vec![],
+        walk_coordinates: vec![],
+        group: None,
+        filum: false,
+        binding: Some((DefId(601), Symbol(1))),
+        filter: None,
+        body: Some(HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(100),
+                span: Span::default(),
+                kind: HirStatementKind::Redde(Some(index)),
+            }],
+            None,
+            Span::default(),
+        )),
+        identity: None,
+        mutable: false,
+    });
+    checker.check_expr(&mut reduction);
+    assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+    assert!(
+        checker
+            .shape_obligations
+            .proven_indexes
+            .contains(&HirId(99))
+    );
+    assert!(checker.range_flow.get(DefId(602)).is_none());
+    assert!(checker.lookup_binding(DefId(602)).is_none());
+
+    // A larger neighbouring range can reach past the tensor; its access must
+    // retain a bounds check, even after the earlier reduction proved one.
+    checker.shape_obligations.proven_indexes.clear();
+    let HirExpressionKind::Reduction { lockstep, .. } = &mut reduction.kind else {
+        panic!()
+    };
+    lockstep[0].source = range(5, HirRangeKind::Inclusive, false);
+    checker.check_expr(&mut reduction);
+    assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+    assert!(
+        !checker
+            .shape_obligations
+            .proven_indexes
+            .contains(&HirId(99))
+    );
+    assert!(checker.range_flow.get(DefId(602)).is_none());
+}

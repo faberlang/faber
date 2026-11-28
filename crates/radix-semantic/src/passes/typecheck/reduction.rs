@@ -917,7 +917,7 @@ pub(super) fn check_reduction_expr(
                 );
                 checker.number_type()
             };
-            extra_bindings.push((extra.binding, element));
+            extra_bindings.push((extra.binding, element, &extra.source));
         }
         return check_range_reduction_expr(
             checker,
@@ -1261,7 +1261,7 @@ fn check_range_reduction_expr(
     op: HirReductionOp,
     source: &HirExpression,
     bound: TypeId,
-    extra_bindings: &[((DefId, Symbol), TypeId)],
+    extra_bindings: &[((DefId, Symbol), TypeId, &HirExpression)],
     extras_proven_nonempty: bool,
     coordinates: &[(DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
@@ -1310,8 +1310,9 @@ fn check_range_reduction_expr(
             let element = checker.constant_range_loop_type(source, bound);
             checker.push_scope();
             checker.insert_binding_with_scalar(binding.0, element, false, false);
-            for ((id, _), ty) in extra_bindings {
+            for ((id, name), ty, range) in extra_bindings {
                 checker.insert_binding_with_scalar(*id, *ty, false, false);
+                checker.seed_range_loop_binder(*id, *name, range);
             }
             checker.seed_range_loop_binder(binding.0, binding.1, source);
             if let Some(filter) = filter {
@@ -1329,7 +1330,9 @@ fn check_range_reduction_expr(
             checker.allow_inferred_return = prev_allow;
             check_reducta_body_laws(checker, &[], binding, body);
             let term_ty = checker.resolve_inferred_type(term);
-            checker.release_range_binders(std::iter::once(binding.0));
+            checker.release_range_binders(
+                std::iter::once(binding.0).chain(extra_bindings.iter().map(|((id, _), _, _)| *id)),
+            );
             checker.pop_scope();
             term_ty
         }
