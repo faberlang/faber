@@ -691,9 +691,9 @@ fn instance_budget_fails_closed() {
 }
 
 #[test]
-fn legal_entry_to_fragment_composes_through_lowering() {
+fn legal_entry_to_entry_composes_through_lowering() {
     let source = r"
-@ nucleum fragment
+@ nucleum
 functio helper(f32 x) → f32 {
     redde x
 }
@@ -717,20 +717,32 @@ functio k(f32 x) → f32 {
             &MirDeviceFunctionMetadataMap::default(),
         )
         .is_empty(),
-        "no fragment call may survive lowering: {:#?}",
+        "no device call may survive lowering: {:#?}",
         lowered.validated.program().functions
     );
+    let remaining_entries = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .filter(|function| {
+            function
+                .source
+                .is_some_and(|source| roles.get(&source) == Some(&MirDeviceRole::Kernel))
+        })
+        .count();
+    assert_eq!(remaining_entries, 1, "the composed entry helper must be pruned");
 }
 
 #[test]
 fn source_cycle_is_rejected_at_lower() {
     let source = r"
-@ nucleum fragment
+@ nucleum
 functio ping(f32 x) → f32 {
     redde pong(x)
 }
 
-@ nucleum fragment
+@ nucleum
 functio pong(f32 x) → f32 {
     redde ping(x)
 }
@@ -754,7 +766,7 @@ functio k(f32 x) → f32 {
 #[test]
 fn budget_override_rejects_source_expansion() {
     let source = r"
-@ nucleum fragment
+@ nucleum
 functio helper(f32 x) → f32 {
     redde x
 }
@@ -1260,7 +1272,7 @@ fn multi_block_callee_keeps_goto_join_and_structurizes() {
 #[test]
 fn single_unit_route_composes_single_block() {
     let source = r"
-@ nucleum fragment
+@ nucleum
 functio helper(f32 x) → f32 {
     redde x
 }
@@ -1276,17 +1288,19 @@ functio k(f32 x) → f32 {
     let roles = crate::mir::device_roles_from_hir(&analysis.hir);
     let lowered = crate::mir::lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
         .expect("composition must succeed");
-    let kernel = lowered
+    let kernels: Vec<_> = lowered
         .validated
         .program()
         .functions
         .iter()
-        .find(|function| {
+        .filter(|function| {
             function
                 .source
                 .is_some_and(|source| roles.get(&source) == Some(&MirDeviceRole::Kernel))
         })
-        .expect("the entry kernel must survive composition");
+        .collect();
+    assert_eq!(kernels.len(), 1, "only the composed entry must remain");
+    let kernel = kernels[0];
     assert_eq!(
         kernel.blocks.len(),
         1,

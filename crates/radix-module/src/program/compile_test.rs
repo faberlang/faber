@@ -3997,7 +3997,6 @@ functio plana(f32 x) → f32 {
     redde x
 }
 
-@ nucleum fragment
 @ publica
 functio fragmentum(f32 x) → f32 {
     redde x
@@ -4031,7 +4030,7 @@ importa ex "probe:probe" probe
     };
     assert!(callable.device.is_none(), "non-device exports carry no device contract");
 
-    // The retired fragment marker no longer creates an imported device contract.
+    // A public helper carries no imported device contract.
     let fragmentum = interface
         .exports
         .get("fragmentum")
@@ -4098,14 +4097,11 @@ import from "./kernels" k
     assert_eq!(device.body, InterfaceBodyChannel::Source);
 }
 
-/// The syntax probe and the analyzed interface agree on legacy fragments: a
-/// fragment-only declaration is an ordinary function, never a dispatchable
-/// kernel export. A sibling mixing a kernel entry with a legacy fragment
-/// keeps the entry's device contract while the fragment carries none, and a
-/// sibling with only legacy fragments records no device-bearing interface at
-/// all.
+/// A public helper is an ordinary function, never a dispatchable kernel export.
+/// A sibling mixing an entry and a helper retains only the entry's device
+/// contract; a sibling with only helpers has no device-bearing interface.
 #[test]
-fn package_identity_facts_excludes_legacy_fragment_from_device_interface() {
+fn package_identity_facts_excludes_helpers_from_device_interface() {
     let (_td, home) = temp_dir("device-route-fragment");
     fs::write(
         home.join("faber.toml"),
@@ -4123,7 +4119,6 @@ fn scala(f32 x) → f32 {
     return x + 1.0
 }
 
-@ kernel fragment
 @ public
 fn fragmentum(f32 x) → f32 {
     return x
@@ -4134,7 +4129,6 @@ fn fragmentum(f32 x) → f32 {
     fs::write(
         home.join("fragments.fab"),
         r"
-@ kernel fragment
 @ public
 fn solum(f32 x) → f32 {
     return x
@@ -4177,14 +4171,11 @@ import from "./fragments" f
     let FileExportKind::Function(callable) = &fragmentum.kind else {
         panic!("fragmentum must be a function export");
     };
-    assert!(
-        callable.device.is_none(),
-        "a legacy fragment-only declaration carries no device contract"
-    );
+    assert!(callable.device.is_none(), "a public helper carries no device contract");
 
     assert!(
         identities.device_interfaces.get("f").is_none(),
-        "a sibling with only legacy fragments is not device-bearing"
+        "a sibling with only helpers is not device-bearing"
     );
 }
 
