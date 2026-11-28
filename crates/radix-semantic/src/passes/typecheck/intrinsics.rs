@@ -800,7 +800,13 @@ pub(super) fn check_intrinsic_method_call(
         && let Some(inner) = ctx.inner
     {
         let element = checker.resolve_inferred_type(inner);
-        if element != checker.error_type && !super::sort_expr::is_sort_orderable(checker, element) {
+        let (_, payload) = checker.types.peel_access_marker(element);
+        // Generic type parameters (such as `SortedMap<K, V>` in `norma:sorted_map`, where type
+        // declarations cannot carry contract bounds) do not yet name an unordered concrete type.
+        if element != checker.error_type
+            && !matches!(checker.types.get(payload), Type::Param(_))
+            && !super::sort_expr::is_sort_orderable(checker, element)
+        {
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 super::sort_expr::ISSUE_SORT_SOURCE_UNORDERED,

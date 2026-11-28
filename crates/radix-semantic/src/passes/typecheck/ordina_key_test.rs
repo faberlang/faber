@@ -126,3 +126,22 @@ fn orderable_list_sort_and_sorted_still_accept() {
         "incipit {\n    varia lista<numerus> xs ← [3, 1, 2]\n    xs.ordina()\n    sit lista<numerus> ys ← xs.ordinata()\n    varia lista<textus> ts ← [\"b\", \"a\"]\n    ts.ordina()\n    sit lista<textus> us ← ts.ordinata()\n    nota ys.longitudo()\n    nota us.longitudo()\n}\n",
     ));
 }
+
+#[test]
+fn generic_type_param_list_sort_and_sorted_accept_while_nested_param_rejects() {
+    accepts(&compile(
+        "functio sort_generic<K>(varia lista<K> xs) → lista<K> {\n    xs.ordina()\n    redde xs.ordinata()\n}\n",
+    ));
+    rejects_with_issue(
+        &compile(
+            "functio sort_nested_generic<K>(varia lista<lista<K>> xss) → vacuum {\n    xss.ordina()\n}\n",
+        ),
+        "sort_source_unordered",
+    );
+    rejects_with_issue(
+        &compile(
+            "functio sorted_nested_generic<K>(lista<lista<K>> xss) → lista<lista<K>> {\n    redde xss.ordinata()\n}\n",
+        ),
+        "sort_source_unordered",
+    );
+}
