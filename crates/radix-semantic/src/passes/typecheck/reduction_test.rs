@@ -193,7 +193,7 @@ incipit {
 }
 
 #[test]
-fn bodyless_range_reductions_fold_numeric_values_and_count_or_select_members() {
+fn bodyless_range_reductions_fold_numeric_values_and_count_members() {
     assert_accepts_la(
         r"
 incipit {
@@ -205,9 +205,6 @@ incipit {
     nota reducta via maxima ex 0 ‥ 0
     nota reducta via numeratio ante -2
     nota reducta via numeratio usque 0
-    nota reducta via prima ante -2
-    nota reducta via prima usque 0
-    nota reducta via prima ex 0 … 4
 }
 ",
     );
@@ -226,20 +223,30 @@ fn bodyless_boolean_range_reductions_without_element_values_still_require_bodies
 }
 
 #[test]
-fn range_first_selects_integer_members_and_requires_boolean_predicates() {
+fn range_reduction_first_selects_integer_members_and_requires_boolean_predicates() {
     use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
 
     let _ = analyze_ok_la(
-        "incipit { sit numerus ∪ nihil a ← reducta via prima ante -2\n sit numerus ∪ nihil b ← reducta via prima usque 0\n sit numerus ∪ nihil c ← reducta via prima usque 4 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil d ← reducta via prima ex 3 … 0\n sit numerus ∪ nihil e ← reducta via prima ex 3 ‥ 0 sit i { redde i ≺ 2 } }",
+        "incipit { sit numerus ∪ nihil a ← reducta via prima ante -2 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil b ← reducta via prima usque 0 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil c ← reducta via prima usque 4 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil d ← reducta via prima ex 3 … 0 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil e ← reducta via prima ex 3 ‥ 0 sit i { redde i ≺ 2 } }",
     );
     assert_rejects_with_issue_la(
         "incipit { nota reducta via prima usque 4 sit i { redde i } }",
         "reducta_term_type_not_bool",
     );
     assert_rejects_with_issue_la(
-        "incipit { sit numerus x ← reducta via prima ante 1 }",
+        "incipit { sit numerus x ← reducta via prima ante 1 sit i { redde i ≻ 0 } }",
         "reducta_nullable_result_requires_coalesce",
     );
+}
+
+#[test]
+fn range_reduction_first_requires_body() {
+    use crate::test_support::assert_rejects_with_issue_la;
+
+    for source in ["ante 4", "usque 0", "ex 0 ‥ 4", "ex 3 … 0"] {
+        let program = format!("incipit {{ nota reducta via prima {source} }}");
+        assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
+    }
 }
 
 #[test]

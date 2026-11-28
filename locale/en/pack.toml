@@ -6373,7 +6373,7 @@ message = "a range reduction source takes no `{filum}` clause"
 help = "drop `{filum}`: the enclosing lane loop runs in parallel, and each lane folds its range in order"
 
 [diagnostics.SEM010.issues.reducta_range_source_positional]
-message = "argmax, argmin and first are not admitted over a range"
+message = "argmax and argmin are not admitted over a range"
 help = "over a range the selected position is the binder's own value; fold it with max, min or count instead"
 
 [diagnostics.SEM010.issues.reducta_range_source_requires_body]

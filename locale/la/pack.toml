@@ -4885,7 +4885,7 @@ message = "fons reductionis intervalli clausulam `{filum}` non accipit"
 help = "clausulam `{filum}` omitte: ansa exterior per lineas currit, et unaquaeque linea intervallum ordine reducit"
 
 [diagnostics.SEM010.issues.reducta_range_source_positional]
-message = "argmaxima, argminima et prima super intervallum non admittuntur"
+message = "argmaxima et argminima super intervallum non admittuntur"
 help = "super intervallum locus electus ipse valor ligaminis est; eum potius cum maxima, minima aut numeratione redige"
 
 [diagnostics.SEM010.issues.reducta_range_source_requires_body]

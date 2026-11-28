@@ -6,7 +6,7 @@ category = "reduction"
 grammar = ["reducta_expr", "implied_range"]
 canonical = false
 summary = "An empty implied reduction validates a literal negative step."
-syntax = "reduce via first inclusive <end> step <step>"
+syntax = "reduce via first inclusive <end> step <step> let <binder> { return <predicate> }"
 related = ["reduce", "inclusive"]
 
 [case.expect]
@@ -20,7 +20,7 @@ fn bound() → int {
 }
 
 main {
-    print reduce via first inclusive bound() step -2
+    print reduce via first inclusive bound() step -2 let k { return true }
 }
 
 +++ text stdout
