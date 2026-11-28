@@ -615,9 +615,12 @@ pub struct MirSlabOriginBinding {
     /// Declared buffer binding number, not its index in a resource vector.
     pub buffer: u32,
     /// Launch-argument position carrying this buffer's `[origin, stride]` words.
-    /// For a stage that binds a constants block, the block's argument: the
-    /// words sit at the entry's offset inside it.
+    /// For a stage that binds a constants block, the block's argument.
     pub position: u32,
+    /// Byte offset of the `[origin, stride]` words within the launch argument.
+    /// Zero for a standalone slab-origin argument.
+    #[serde(default)]
+    pub offset_bytes: u32,
 }
 
 /// Host response associated with a device fault-record site.
