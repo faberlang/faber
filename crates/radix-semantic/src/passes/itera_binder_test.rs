@@ -1198,3 +1198,26 @@ functio grid_walk(numerus m, numerus n) → vacuum {
 ",
     );
 }
+
+#[test]
+fn nested_multi_binder_range_still_refuses_filum() {
+    // `IteraRange` and lockstep nodes cannot carry per-loop lane metadata, so
+    // a nested clause that binds several values still refuses the lane.
+    test_support::assert_rejects_with_issue_la(
+        r"
+functio bad() → vacuum {
+    itera ab 0‥4, ab 0‥4 filum lane sit i, j et k {
+    }
+}
+",
+        "itera_filum_requires_single_source",
+    );
+    test_support::assert_rejects_with_issue_la(
+        r"
+functio declined(numerus n, lista<numerus> left, lista<numerus> right) → vacuum {
+    itera ante n, ex left et right filum lane sit i, a et b { }
+}
+",
+        "itera_filum_requires_single_source",
+    );
+}
