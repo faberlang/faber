@@ -4644,3 +4644,164 @@ fn a_local_joined_by_name_keeps_one_buffer_across_its_function_units() {
         .validate_with_semantics(&semantics)
         .expect("the program passes the shared semantic gate");
 }
+
+#[test]
+fn constructor_splits_cross_entropy_gradient_tuple() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let tensor = rank2_tensor_ty(&mut types, [2, 4]);
+    let scalar = f32(&mut types);
+    let tuple = MirType::semantic(types.tuple(vec![tensor.semantic_id(), tensor.semantic_id()]));
+    let (construct, temp) = tuple_construct(&[8, 9], tuple);
+    let mut function = device_function(
+        1,
+        &mut interner,
+        "loss_backward",
+        &[
+            (0, "logits", tensor),
+            (1, "targets", tensor),
+            (2, "upstream", scalar),
+            (3, "batch", scalar),
+            (4, "probabilities", tensor),
+            (5, "diff", tensor),
+            (6, "divided", tensor),
+            (7, "seed", tensor),
+            (8, "gradient", tensor),
+            (9, "other", tensor),
+            (10, "zero", scalar),
+            (11, "loss", scalar),
+        ],
+        &[0, 1, 2],
+        vec![
+            collection_statement(MirCollectionOp::TensorCruxEntropia, &[0, 1], 11, scalar),
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(3)),
+                    value: crate::MirValue {
+                        id: crate::MirValueId(3),
+                        kind: crate::MirValueKind::Operand(MirOperand::Constant(
+                            crate::MirConstant::Float(2.0),
+                        )),
+                        ty: scalar,
+                        span: span(),
+                    },
+                },
+                span: span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(10)),
+                    value: crate::MirValue {
+                        id: crate::MirValueId(10),
+                        kind: crate::MirValueKind::Operand(MirOperand::Constant(
+                            crate::MirConstant::Float(0.0),
+                        )),
+                        ty: scalar,
+                        span: span(),
+                    },
+                },
+                span: span(),
+            },
+            collection_statement(MirCollectionOp::TensorSoftmax, &[0], 4, tensor),
+            collection_statement(MirCollectionOp::TensorSub, &[4, 1], 5, tensor),
+            collection_statement(MirCollectionOp::TensorDiv, &[5, 3], 6, tensor),
+            collection_statement(MirCollectionOp::TensorFill, &[0, 2], 7, tensor),
+            collection_statement(MirCollectionOp::TensorMul, &[7, 6], 8, tensor),
+            collection_statement(MirCollectionOp::TensorFill, &[1, 10], 9, tensor),
+            construct,
+        ],
+        Some(MirOperand::Temp(temp)),
+        vec![crate::MirTemp {
+            id: temp,
+            ty: tuple,
+            span: span(),
+        }],
+        tuple,
+        true,
+    );
+    function.source = Some(DefId(0x8000_0001));
+    let validated = validated(&types, vec![function]);
+    let mut options = crate::device_program::DeviceProgramBuildOptions::default();
+    options.split_recipes = true;
+    let (program, semantics, _, emissions) =
+        crate::device_program::build_device_program_with_emissions(
+            &validated,
+            &interner,
+            &MirCompanionMap::default(),
+            None,
+            DeviceProgramLifetime::SingleRun,
+            0,
+            &fixture_metadata(&validated.program().functions),
+            &options,
+            None,
+        )
+        .expect("cross-entropy gradient stages build");
+    assert_eq!(program.kernels.len(), 2);
+    assert!(matches!(
+        program.kernels[0].plan,
+        CollectionKernelPlan::RowSoftmax(_)
+    ));
+    assert!(matches!(
+        program.kernels[1].plan,
+        CollectionKernelPlan::Elementwise
+    ));
+    assert_eq!(emissions.len(), 2);
+    let row = &emissions[0].signature;
+    let tail = &emissions[1].signature;
+    assert_eq!(row.output.source_local, Some(MirLocalId(4)));
+    assert_eq!(tail.input.source_local, Some(MirLocalId(4)));
+    let bound_buffer = |stage: usize, binding: u32| {
+        program.kernels[stage]
+            .resources
+            .iter()
+            .find(|resource| resource.binding.binding == binding)
+            .expect("signature binding is materialized")
+            .buffer
+            .id
+    };
+    assert_eq!(
+        bound_buffer(0, row.output.binding),
+        bound_buffer(1, tail.input.binding)
+    );
+    let upstream = tail
+        .extra_inputs
+        .iter()
+        .find(|input| input.source_local == Some(MirLocalId(2)))
+        .expect("scalar upstream is retained");
+    assert_eq!(upstream.element_count, 1);
+    assert_eq!(tail.output.source_local, Some(MirLocalId(8)));
+    assert_eq!(tail.extra_outputs.len(), 1);
+    assert_eq!(tail.extra_outputs[0].source_local, Some(MirLocalId(9)));
+    assert_ne!(
+        bound_buffer(1, tail.output.binding),
+        bound_buffer(1, tail.extra_outputs[0].binding)
+    );
+    let tail_statements = &emissions[1].function.blocks[0].statements;
+    let operations: Vec<_> = tail_statements
+        .iter()
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::RuntimeCall { call, .. } => Some(call.intrinsic.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        operations,
+        vec![
+            MirIntrinsic::Collection(MirCollectionOp::TensorSub),
+            MirIntrinsic::Collection(MirCollectionOp::TensorDiv),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            MirIntrinsic::Collection(MirCollectionOp::TensorMul),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+        ]
+    );
+    for (local, literal) in [(3, 2.0), (10, 0.0)] {
+        assert!(tail_statements.iter().any(|statement| matches!(
+            &statement.kind,
+            MirStatementKind::Assign { place, value: crate::MirValue { kind: crate::MirValueKind::Operand(MirOperand::Constant(crate::MirConstant::Float(value))), .. } }
+                if *place == MirPlace::local(MirLocalId(local)) && *value == literal
+        )), "scalar literal for local {local} survives");
+    }
+    program
+        .validate_with_semantics(&semantics)
+        .expect("staged program validates");
+}
