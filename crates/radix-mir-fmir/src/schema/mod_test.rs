@@ -45,7 +45,7 @@ fn word_division_routes_round_trip_in_the_mir_vocabulary() {
 }
 
 #[test]
-fn device_program_wire_version_is_15_after_initial_generation_break() {
+fn device_program_wire_version_is_18_after_count_free_lifetime_break() {
     // Stage 3R U1 bumped the nested device-program wire version 3 → 4
     // (S1); S5-U5b bumps it 4 → 5 (the declared RepeatingStep step count
     // rides the lifetime variant); S5A-U1 bumps it 5 → 6 (every result
@@ -70,8 +70,9 @@ fn device_program_wire_version_is_15_after_initial_generation_break() {
     // version ratchets independently of the outer image version (S8) —
     // it currently does NOT coincide numerically with
     // `PACKAGE_MIR_ARTIFACT_VERSION`; the two are admitted by separate
-    // gates.
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 17);
+    // gates. Version 18 makes RepeatingStep a unit variant, removing the
+    // repetition count from portable program identity.
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
 }
 
 #[test]
@@ -82,7 +83,7 @@ fn distributed_section_versions_leave_the_accepted_wire_untouched() {
     // section's own version are admitted by separate gates; none of the
     // frozen version constants changes with the distributed section.
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 17);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
     assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 13);
 }
 

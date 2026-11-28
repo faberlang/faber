@@ -198,12 +198,14 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// carries its epsilon as a [`WireEpsilon`] — dynamic, or a literal at the
 /// program's precision (`f32` or `f64` bits) — in place of `f32` bits with
 /// zero standing for dynamic. A stale wire-16 consumer reads `epsilon_bits`
-/// and cannot read the new field.
+/// and cannot read the new field. The current clean break is `17 → 18`
+/// (count-free repeating lifetime): `RepeatingStep` is a unit variant and
+/// repetition count remains consumer execution policy, not wire identity.
 /// Admitted independently of the outer image version:
 /// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 17;
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 18;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any

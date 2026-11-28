@@ -507,19 +507,16 @@ pub enum WireStorageLayout {
     Sparse,
 }
 
-/// Program execution-lifetime regime. A `RepeatingStep` program carries its
-/// **declared step count** (the S5-U5b wire carriage): the number of training
-/// steps the route drives on one session, admitted fail-closed at decode (a
-/// zero count is rejected by `crate::schema::validate_wire_program`).
+/// Program execution-lifetime regime. Per-step buffers recycle between iterations; the
+/// repetition count is execution policy owned by the consumer, not wire-program identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WireProgramLifetime {
     /// One-shot program run.
     #[default]
     SingleRun,
-    /// Repeating training step with the declared step count; per-step buffers
-    /// recycle between iterations.
-    RepeatingStep(u32),
+    /// Repeating training step; per-step buffers recycle between iterations.
+    RepeatingStep,
 }
 
 /// The shared algorithmic recipe set (mirror of `CollectionKernelPlan`).

@@ -107,11 +107,11 @@ fn device_section_builder(
         return Ok(None);
     }
     // The extractor checks the declared/default repetition count against the source loop;
-    // passing it here keeps the resulting program and serialized count in agreement.
+    // it remains an internal training fact and is not part of the wire projection.
     let declared_steps = prepared
         .device_steps
         .unwrap_or(super::device::DEFAULT_TRAINING_STEPS);
-    let Some((program, semantics, step_count, emissions)) =
+    let Some((program, semantics, _step_count, emissions)) =
         super::device::device_program_with_emissions(
             &lowered.validated,
             &lowered.interner,
@@ -208,7 +208,6 @@ fn device_section_builder(
         &super::device::DeviceSectionBuild {
             selection,
             inputs: &device_inputs,
-            repeating_steps: step_count,
         },
     )?;
     // The class records of the kernels whose launch KIR owns, for every

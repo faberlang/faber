@@ -2005,23 +2005,102 @@ fn decode_rejects_old_wire_version_in_binary_image() {
     ));
 }
 
+// The v17 program layout, including the payload of the old enum variant.
+#[derive(serde::Serialize)]
+struct V17Program<'a> {
+    kernels: &'a [WireKernelUnit],
+    launches: &'a [WireLaunchUnit],
+    lifetime: V17Lifetime,
+    results: &'a [WireResultBuffer],
+    semantic_values: &'a [WireSemanticValue],
+    roots: &'a [u32],
+    dependencies: &'a [WireDependencyEdge],
+    relations: &'a [WireCompanionRelation],
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum V17Lifetime {
+    #[allow(dead_code)]
+    SingleRun,
+    RepeatingStep(u32),
+}
+
 #[test]
-fn mixed_wire_version_fails_with_the_named_incompatible_diagnostic() {
-    // The v10 → v11 clean break (S2: the batched plan variants landed
-    // inside wire-10 without a ratchet) makes a device section carrying the
-    // immediately-previous wire version a MIXED-version payload. It must
-    // fail closed with the NAMED "incompatible wire version" diagnostic
-    // before field-level interpretation. The malformed roots below prove
-    // that nested-version admission runs first.
+fn v17_repeating_step_payload_is_rejected_before_decoding_lifetime() {
     let mut section = sample_device_section();
-    section.device_program.v = WIRE_DEVICE_PROGRAM_VERSION - 1;
+    section.device_program.v = 17;
+    section.device_program.program.lifetime = WireProgramLifetime::RepeatingStep;
+    let p = &section.device_program.program;
+    let old = V17Program {
+        kernels: &p.kernels,
+        launches: &p.launches,
+        lifetime: V17Lifetime::RepeatingStep(7),
+        results: &p.results,
+        semantic_values: &p.semantic_values,
+        roots: &p.roots,
+        dependencies: &p.dependencies,
+        relations: &p.relations,
+    };
+
+    let text = encode_text_image(&text_image_with_device(Some(section.clone()))).unwrap();
+    let mut value: toml::Value = toml::from_str(&text).unwrap();
+    value["device"]["device_program"]["program"] = toml::Value::try_from(&old).unwrap();
+    let text = toml::to_string(&value).unwrap();
+    assert!(text.contains("repeating-step = 7"));
+    // The same old representation with a current version must not bypass parsing.
+    value["device"]["device_program"]["v"] = toml::Value::Integer(18);
+    let malformed_current = toml::to_string(&value).unwrap();
+    assert!(matches!(
+        decode_text_image(&malformed_current, TOOLCHAIN),
+        Err(FmirImageError::Parse(_))
+    ));
+    assert!(matches!(
+        decode_text_image(&text, TOOLCHAIN),
+        Err(FmirImageError::DeviceProgramVersionMismatch {
+            actual: 17,
+            expected: 18
+        })
+    ));
+
+    let current_program = postcard::to_allocvec(p).unwrap();
+    let old_program = postcard::to_allocvec(&old).unwrap();
+    assert_eq!(old_program.len(), current_program.len() + 1);
+    let mut bytes = encode_binary_image(&binary_image_with_device(Some(section.clone()))).unwrap();
+    let offsets: Vec<_> = bytes
+        .windows(current_program.len())
+        .enumerate()
+        .filter_map(|(i, window)| (window == current_program).then_some(i))
+        .collect();
+    assert_eq!(offsets.len(), 1);
+    let start = offsets[0];
+    bytes.splice(start..start + current_program.len(), old_program);
+    assert_eq!(bytes[start - 1], 17);
+    let mut malformed_current = bytes.clone();
+    malformed_current[start - 1] = 18;
+    assert!(decode_binary_image(&malformed_current, TOOLCHAIN).is_err());
+    assert!(matches!(
+        decode_binary_image(&bytes, TOOLCHAIN),
+        Err(FmirImageError::DeviceProgramVersionMismatch {
+            actual: 17,
+            expected: 18
+        })
+    ));
+}
+
+#[test]
+fn v17_device_program_section_is_rejected_before_field_validation() {
+    // The count-free lifetime wire is v18. A v17 section is rejected before
+    // reading fields, even when its malformed roots would fail semantic admission.
+    let mut section = sample_device_section();
+    section.device_program.v = 17;
     section.device_program.program.roots.clear();
     let image = text_image_with_device(Some(section.clone()));
     let text = encode_text_image(&image).expect("encode text image");
     match decode_text_image(&text, TOOLCHAIN) {
         Err(FmirImageError::DeviceProgramVersionMismatch { actual, expected }) => {
-            assert_eq!(actual, WIRE_DEVICE_PROGRAM_VERSION - 1);
-            assert_eq!(expected, WIRE_DEVICE_PROGRAM_VERSION);
+            assert_eq!(actual, 17);
+            assert_eq!(expected, 18);
             let message =
                 FmirImageError::DeviceProgramVersionMismatch { actual, expected }.to_string();
             assert!(
@@ -2039,8 +2118,7 @@ fn mixed_wire_version_fails_with_the_named_incompatible_diagnostic() {
         matches!(
             decode_binary_image(&bytes, TOOLCHAIN),
             Err(FmirImageError::DeviceProgramVersionMismatch { actual, expected })
-                if actual == WIRE_DEVICE_PROGRAM_VERSION - 1
-                    && expected == WIRE_DEVICE_PROGRAM_VERSION
+                if actual == 17 && expected == 18
         ),
         "the binary codec must reject the mixed-version payload with the same focused diagnostic"
     );
@@ -2604,58 +2682,34 @@ fn two_kernel_chain_program_admits_cleanly() {
 }
 
 // ---------------------------------------------------------------------------
-// S5-U5b: the declared RepeatingStep step count rides the wire
+// Count-free RepeatingStep lifetime wire behavior
 // ---------------------------------------------------------------------------
 
 #[test]
-fn repeating_step_declared_count_round_trips_on_the_wire() {
-    // The versioned step-count carriage: a RepeatingStep program carries its
-    // declared count in the lifetime variant, and the count survives the
-    // text codec round-trip — an image-loaded route recovers it without any
-    // env-var authority.
+fn repeating_step_lifetime_round_trips_on_the_wire() {
     let mut program = sample_wire_program();
-    program.lifetime = WireProgramLifetime::RepeatingStep(250);
+    program.lifetime = WireProgramLifetime::RepeatingStep;
     let mut section = sample_device_section();
     section.device_program.program = program;
     let image = text_image_with_device(Some(section));
     let decoded = decode_text_image(&encode_text_image(&image).unwrap(), TOOLCHAIN)
-        .expect("a RepeatingStep program with a declared count admits cleanly");
+        .expect("a RepeatingStep program admits without a wire step count");
     assert_eq!(
         decoded.device.unwrap().device_program.program.lifetime,
-        WireProgramLifetime::RepeatingStep(250),
-        "the declared step count survives the wire round-trip"
+        WireProgramLifetime::RepeatingStep,
+        "the repeating lifetime survives the wire round-trip"
     );
 }
 
 #[test]
-fn repeating_step_zero_count_fails_admission_closed() {
-    // Fail-closed admission: a RepeatingStep program that declares zero steps
-    // is a contradiction (a count the route could never drive) and fails at
-    // the decode boundary before host construction.
-    let error = wire_admission_error(|program| {
-        program.lifetime = WireProgramLifetime::RepeatingStep(0);
-    })
-    .expect_err("a zero-step RepeatingStep program must fail admission");
-    assert!(
-        matches!(error, FmirImageError::WireProgramInvalid { .. }),
-        "the zero-step count fails with the focused wire-admission diagnostic: {error:?}"
-    );
-}
-
-#[test]
-fn repeating_step_count_rides_the_canonical_identity_bytes() {
-    // The declared count is a semantic fact: it is part of the canonical
-    // program bytes (A10) — two programs differing only in the declared count
-    // derive different identity substrates.
-    let mut program = sample_wire_program();
-    program.lifetime = WireProgramLifetime::RepeatingStep(100);
-    let base = canonical_program_bytes(&program);
-    let mut mutated = program.clone();
-    mutated.lifetime = WireProgramLifetime::RepeatingStep(250);
+fn repeating_step_lifetime_identity_differs_from_single_run() {
+    let single_run = sample_wire_program();
+    let mut repeating = single_run.clone();
+    repeating.lifetime = WireProgramLifetime::RepeatingStep;
     assert_ne!(
-        canonical_program_bytes(&mutated),
-        base,
-        "the declared step count changes the canonical program bytes"
+        canonical_program_bytes(&repeating),
+        canonical_program_bytes(&single_run),
+        "program lifetime remains part of canonical identity"
     );
 }
 
@@ -3400,7 +3454,7 @@ fn gi3_inference_recipe_plans_round_trip_on_the_wire() {
 /// semantic facts, no version bump.
 #[test]
 fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 17);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
     let plans = [
         WireCollectionKernelPlan::QuantizedMatMul(WireQuantizedMatMulPlan {
             m: 8,
@@ -3457,7 +3511,7 @@ fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
 /// wire-10 un-ratcheted; the S2 clean break records it at wire 11.
 #[test]
 fn batched_matmul_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 17);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
     let shared = || WireMatMulSharedMemory {
         shared_a: WireSharedMemoryLayout {
             element_byte_width: 4,
@@ -3571,7 +3625,7 @@ fn batched_matmul_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_softmax_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 17);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
     // Decode attention: scores [5,3,1,76] + declared-length mask [1,76].
     let decode = WireCollectionKernelPlan::BatchedRowSoftmax(WireBatchedRowSoftmaxPlan {
         axis: 3,
@@ -3644,7 +3698,7 @@ fn batched_softmax_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_transpose_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 17);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
     // Decode attention: K [5,76,64] → Kᵀ [5,64,76] over the row-major
     // [76,320] arena.
     let decode = WireCollectionKernelPlan::BatchedTranspose(WireBatchedTransposePlan {

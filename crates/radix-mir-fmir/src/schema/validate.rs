@@ -23,8 +23,8 @@ use super::distributed::FmirDistributedExecutionSection;
 use super::wire::{
     WireBroadcastDeclaration, WireBufferIdentity, WireBufferLifetime, WireCollectionKernelPlan,
     WireDeviceProgram, WireInitializationPolicy, WireInputUpdateCadence, WireInvocationMode,
-    WireKvCacheDtype, WireObservationCadence, WireProgramLifetime, WireReduceOp,
-    WireReducedProjection, WireResourceAccess, WireSessionInput, WireSessionObservationCadence,
+    WireKvCacheDtype, WireObservationCadence, WireReduceOp, WireReducedProjection,
+    WireResourceAccess, WireSessionInput, WireSessionObservationCadence,
 };
 
 // ---------------------------------------------------------------------------
@@ -33,10 +33,9 @@ use super::wire::{
 
 /// Admit the carried semantic facts of the complete device program: value
 /// identities and generations, the root/dependency graph, companion
-/// relations, the initialization and observation axes, the declared step
-/// count, broadcast facts, the batch laws, reduced-resource projections,
-/// and buffer shapes. Each check runs in order and the first violation
-/// fails the whole admission.
+/// relations, the initialization and observation axes, broadcast facts,
+/// the batch laws, reduced-resource projections, and buffer shapes. Each
+/// check runs in order and the first violation fails the whole admission.
 pub(crate) fn validate_wire_program(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
@@ -46,7 +45,6 @@ pub(crate) fn validate_wire_program(
     validate_wire_graph(wire, &launches)?;
     validate_wire_relations(wire)?;
     validate_wire_axes(wire, &launches)?;
-    validate_wire_step_count(wire)?;
     validate_wire_broadcast_facts(wire)?;
     validate_wire_matmul_batch_facts(wire)?;
     validate_wire_row_softmax_batch_facts(wire)?;
@@ -325,20 +323,6 @@ fn validate_wire_buffer_shapes(
                 version.element_count
             )));
         }
-    }
-    Ok(())
-}
-
-/// A `RepeatingStep` program must declare at least one step. The image's
-/// step count is the route's authority; a count the route could never drive
-/// is rejected before host construction.
-fn validate_wire_step_count(wire: &WireDeviceProgram) -> Result<(), crate::error::FmirImageError> {
-    if let WireProgramLifetime::RepeatingStep(declared) = wire.lifetime
-        && declared == 0
-    {
-        return Err(wire_invalid(
-                "RepeatingStep program declares step count 0; a training program must declare at least one step".to_owned(),
-            ));
     }
     Ok(())
 }

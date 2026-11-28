@@ -1,9 +1,10 @@
 //! In-memory TOML (`fmir-text`) and postcard (`fmir`) package-image codecs.
 //!
 //! Encoders accept wire structs as supplied; they do not validate versions or device
-//! facts. Decoders deserialize owned structs, check outer version, target, and the
-//! caller-supplied toolchain string, then admit any device section with the schema's
-//! default compatibility table. A missing device section skips device admission.
+//! facts. Decoders check outer and nested versions before deserializing versioned
+//! device programs, then check target and toolchain and admit any device section
+//! with the schema's default compatibility table. A missing device section skips
+//! device admission.
 //!
 //! Success preserves the image's program and companion type/interner data, but does
 //! not reconstruct arenas, parse the text image's nested MIR JSON, validate CPU MIR,
@@ -48,9 +49,9 @@ pub fn encode_binary_image(image: &FmirBinaryImageFile) -> Result<Vec<u8>, FmirI
 /// Parse TOML and admit the outer image and any present device section.
 ///
 /// `expected_toolchain` is compared exactly with the recorded `faber_cli_version`;
-/// it is chosen by the caller, not inferred from this crate's version. The full TOML
-/// schema is deserialized before version, `fmir-text` tag, and toolchain checks, in
-/// that order. Device admission then uses the default compatibility table.
+/// it is chosen by the caller, not inferred from this crate's version. Outer and
+/// nested versions are checked before full schema deserialization, followed by
+/// the `fmir-text` tag, toolchain, and default-table device admission.
 ///
 /// Returns owned wire data, retaining the nested MIR JSON as an unparsed string.
 /// No CPU MIR validation, arena reconstruction, source I/O, or execution occurs.
@@ -72,6 +73,18 @@ pub fn decode_text_image(
     let header: VersionHeader =
         toml::from_str(text).map_err(|error| FmirImageError::Parse(error.to_string()))?;
     check_version(header.version)?;
+    // Inspect the nested version without interpreting its versioned program.
+    let value: toml::Value =
+        toml::from_str(text).map_err(|error| FmirImageError::Parse(error.to_string()))?;
+    if let Some(version) = value
+        .get("device")
+        .and_then(|d| d.get("device_program"))
+        .and_then(|p| p.get("v"))
+        .and_then(toml::Value::as_integer)
+        .and_then(|v| u32::try_from(v).ok())
+    {
+        check_device_program_version(version)?;
+    }
     let image: FmirTextImageFile =
         toml::from_str(text).map_err(|error| FmirImageError::Parse(error.to_string()))?;
     check_target(&image.target, FMIR_TEXT_TARGET_NAME)?;
@@ -99,6 +112,46 @@ pub fn decode_text_image(
         )?;
     }
     Ok(image)
+}
+
+fn check_device_program_version(actual: u32) -> Result<(), FmirImageError> {
+    let expected = crate::schema::WIRE_DEVICE_PROGRAM_VERSION;
+    if actual != expected {
+        return Err(FmirImageError::DeviceProgramVersionMismatch { actual, expected });
+    }
+    Ok(())
+}
+
+// Postcard structs have no length delimiter. Deserialize only the prefix ending
+// at the nested version; parsing the program itself would require its old schema.
+#[derive(serde::Deserialize)]
+#[allow(dead_code)]
+struct BinaryDeviceVersionPrefix {
+    version: u32,
+    target: String,
+    package_root: String,
+    entry: String,
+    entry_function: String,
+    toolchain: crate::schema::FmirTextToolchainSection,
+    runtime: crate::schema::FmirTextRuntimeSection,
+    sources: crate::schema::FmirTextSourcesSection,
+    cli: Option<crate::schema::FmirTextCliSection>,
+    exit_code: Option<i32>,
+    types: crate::schema::FmirTextTypesSection,
+    interner: Vec<String>,
+    device_function_metadata: Vec<crate::schema::FmirDeviceFunctionMetadata>,
+    program: radix_mir::MirProgram,
+    device: Option<BinaryDevicePrefix>,
+}
+
+#[derive(serde::Deserialize)]
+struct BinaryDevicePrefix {
+    device_program: BinaryProgramPrefix,
+}
+
+#[derive(serde::Deserialize)]
+struct BinaryProgramPrefix {
+    v: u32,
 }
 
 /// Read a bounded postcard `u32` version prefix without deserializing the image.
@@ -130,7 +183,8 @@ fn read_version_varint(bytes: &[u8]) -> Option<u32> {
 ///
 /// A readable leading version is checked before structural decoding, so an older
 /// layout can report [`FmirImageError::VersionMismatch`] rather than a parse error.
-/// After deserialization the version is checked again, followed by the `fmir` tag,
+/// The nested device version is also checked before its program is decoded.
+/// After deserialization the outer version is checked again, followed by the `fmir` tag,
 /// an exact comparison with `expected_toolchain`, and default-table device admission.
 /// The expected toolchain string is caller policy, not this crate's own version.
 ///
@@ -156,6 +210,11 @@ pub fn decode_binary_image(
             actual,
             expected: PACKAGE_MIR_ARTIFACT_VERSION,
         });
+    }
+    if let Ok(prefix) = postcard::from_bytes::<BinaryDeviceVersionPrefix>(bytes)
+        && let Some(device) = prefix.device
+    {
+        check_device_program_version(device.device_program.v)?;
     }
     let image: FmirBinaryImageFile =
         postcard::from_bytes(bytes).map_err(|error| FmirImageError::Parse(error.to_string()))?;

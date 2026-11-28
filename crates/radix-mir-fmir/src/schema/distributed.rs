@@ -1031,8 +1031,9 @@ fn wire_result(result: &WireResultBuffer) -> Result<ResultBuffer, FmirImageError
 /// Resources retain buffer identities, versions, shapes, reduced projections, and access
 /// posture. Program-level semantic values, generations, roots, dependencies, relations, and
 /// initialization facts stay on the wire and are validated elsewhere. A repeating lifetime
-/// retains its kind, not the wire step count. The result has synthetic element types and
-/// placeholder recipe facts and must not be used as a recovered executable program.
+/// retains its kind; no repetition count is part of the wire projection. The result has
+/// synthetic element types and placeholder recipe facts and must not be used as a recovered
+/// executable program.
 ///
 /// Launch kernel indices are cast to host `usize`; callers must ensure they fit. This helper
 /// does not check index bounds, ID uniqueness, or the nested wire version.
@@ -1060,7 +1061,7 @@ pub(crate) fn wire_program_to_program(
             .collect(),
         lifetime: match wire.lifetime {
             WireProgramLifetime::SingleRun => DeviceProgramLifetime::SingleRun,
-            WireProgramLifetime::RepeatingStep(_) => DeviceProgramLifetime::RepeatingStep,
+            WireProgramLifetime::RepeatingStep => DeviceProgramLifetime::RepeatingStep,
         },
         results: wire
             .results
