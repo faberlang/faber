@@ -215,6 +215,41 @@ incipit {
 }
 
 #[test]
+fn range_reduction_bodyless_predicate_operators_require_body() {
+    use crate::test_support::assert_rejects_with_issue_la;
+
+    for op in ["numeratio", "omnia", "quilibet"] {
+        for source in ["ante 4", "ex 0 ‥ 4"] {
+            let program = format!("incipit {{ nota reducta via {op} {source} }}");
+            assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
+        }
+    }
+}
+
+#[test]
+fn range_reduction_predicate_operators_require_boolean_terms() {
+    use crate::test_support::assert_rejects_with_issue_la;
+
+    for op in ["numeratio", "omnia", "quilibet"] {
+        for source in ["ante 4", "ex 0 ‥ 4"] {
+            let program =
+                format!("incipit {{ nota reducta via {op} {source} sit k {{ redde k }} }}");
+            assert_rejects_with_issue_la(&program, "reducta_term_type_not_bool");
+        }
+    }
+}
+
+#[test]
+fn range_reduction_arg_extrema_remain_positional_refusals() {
+    use crate::test_support::assert_rejects_with_issue_la;
+
+    for op in ["argmaxima", "argminima"] {
+        let program = format!("incipit {{ nota reducta via {op} ex 0 ‥ 4 sit k {{ redde k }} }}");
+        assert_rejects_with_issue_la(&program, "reducta_range_source_positional");
+    }
+}
+
+#[test]
 fn filtered_extrema_are_optional_and_non_bool_guards_are_rejected() {
     use crate::test_support::assert_rejects_with_issue_la;
 
