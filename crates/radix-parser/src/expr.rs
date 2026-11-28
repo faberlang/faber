@@ -2421,16 +2421,8 @@ impl Parser {
         let joins_allowed = self.itera_source_and_barred_at != Some(self.expression_contexts);
         let mut lockstep = Vec::new();
         if joins_allowed {
-            if self.check_keyword_ident(TokenKind::Et)
-                && matches!(source.kind, ExprKind::Intervallum(_))
-            {
-                return Err(self.reducta_lockstep_range_source_error(source.span));
-            }
             while self.eat_keyword_ident(TokenKind::Et) {
                 let extra = self.parse_reducta_source(false)?;
-                if matches!(extra.kind, ExprKind::Intervallum(_)) {
-                    return Err(self.reducta_lockstep_range_source_error(extra.span));
-                }
                 lockstep.push(extra);
             }
         }
@@ -2972,11 +2964,6 @@ impl Parser {
     /// Build a named `PARSE001` reduction refusal at a caller-selected span.
     fn reducta_named_error_at(&self, issue: &'static str, span: Span) -> ParseError {
         ParseError::structured(ParseErrorKind::Expected, span).with_arg("issue", issue)
-    }
-
-    /// Refuse a written range joined into a lockstep head.
-    fn reducta_lockstep_range_source_error(&self, span: Span) -> ParseError {
-        self.reducta_named_error_at("reducta_lockstep_range_source", span)
     }
 
     /// Return the head word when a former reduction occurs in its old expression shape.

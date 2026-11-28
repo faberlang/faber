@@ -177,3 +177,78 @@ fn joined_range_after_tensor_is_refused_by_compiling_targets() {
         assert_eq!(errors[0].code, Some("SEM008"));
     }
 }
+
+#[test]
+fn authored_range_lockstep_reaches_qualification() {
+    for (latin, source) in [
+        (
+            true,
+            "incipit { nota reducta via summa ante 4 et 0 ‥ 4 sit x et y { redde x + y } }",
+        ),
+        (
+            true,
+            "incipit { nota reducta via summa ex 0 ‥ 4 et ante 4 sit x et y { redde x + y } }",
+        ),
+        (
+            false,
+            "main { print reduce via sum exclusive 4 and 0 ‥ 4 let x and y { return x + y } }",
+        ),
+        (
+            false,
+            "main { print reduce via sum from 0 ‥ 4 and exclusive 4 let x and y { return x + y } }",
+        ),
+    ] {
+        for target in [Target::HirOdin, Target::HirRust, Target::MirClif] {
+            let cfg = Config::default().with_dev_locale_root().with_target(target);
+            let cfg = if latin { cfg.with_latin_locale() } else { cfg };
+            let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
+            let mut unit = analyze_source(&Session::new(analysis_cfg), "ranges.fab", source, AnalyzeRequest::default())
+                .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+            assert_eq!(lockstep_count(&unit), 1);
+            let errors = qualify_for_target(&mut unit, &cfg, "ranges.fab", source).unwrap_err();
+            assert_eq!(errors.len(), 1, "{target:?}: {errors:?}");
+            assert_eq!(errors[0].code, Some("SEM008"));
+            assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+            assert_eq!(errors[0].args.len(), 1);
+            assert_eq!(errors[0].args[0].name, "issue");
+            assert_eq!(errors[0].args[0].value, "reducta_lockstep_unsupported");
+        }
+    }
+}
+
+#[test]
+fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
+    for (latin, source) in [
+        (
+            true,
+            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ante 4 et a sit x et y { redde x + y } } incipit { }",
+        ),
+        (
+            true,
+            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ex a et ante 4 sit x et y { redde x + y } } incipit { }",
+        ),
+        (
+            false,
+            "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 4 and a let x and y { return x + y } } main { }",
+        ),
+        (
+            false,
+            "fn t(tensor<int, [4]> a) → int { return reduce via sum from a and exclusive 4 let x and y { return x + y } } main { }",
+        ),
+    ] {
+        for target in [Target::HirOdin, Target::HirRust, Target::MirClif] {
+            let cfg = Config::default().with_dev_locale_root().with_target(target);
+            let cfg = if latin { cfg.with_latin_locale() } else { cfg };
+            let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
+            let mut unit = analyze_source(&Session::new(analysis_cfg), "mixed.fab", source, AnalyzeRequest::default())
+                .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+            let errors = qualify_for_target(&mut unit, &cfg, "mixed.fab", source).unwrap_err();
+            assert_eq!(errors.len(), 1, "{target:?}: {errors:?}");
+            assert_eq!(errors[0].code, Some("SEM008"));
+            assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+            assert_eq!(errors[0].args.len(), 1);
+            assert_eq!(errors[0].args[0].name, "issue");
+            assert_eq!(errors[0].args[0].value, "reducta_lockstep_unsupported");
+        }
+    }
+}

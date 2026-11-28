@@ -255,14 +255,29 @@ pub(super) fn check_range_lockstep_lengths(
     sources: &[&HirExpression],
     span: Span,
 ) {
-    if sources.len() < 2
-        || sources
-            .iter()
-            .any(|source| !matches!(source.kind, HirExpressionKind::Intervallum { .. }))
-    {
+    if sources.len() < 2 {
         return;
     }
-    let lengths: Vec<_> = sources.iter().map(|source| range_length(source)).collect();
+    let lengths: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            if matches!(source.kind, HirExpressionKind::Intervallum { .. }) {
+                range_length(source)
+            } else {
+                let ty = source.ty?;
+                let ty = checker
+                    .types
+                    .peel_access_marker(checker.resolve_inferred_type(ty))
+                    .1;
+                match checker.types.get(ty) {
+                    Type::Tensor(_, shape) | Type::Matrix(_, shape) => {
+                        tensor_static_length(checker, *shape)
+                    }
+                    _ => None,
+                }
+            }
+        })
+        .collect();
     let expected = lengths.iter().flatten().copied().next();
     if let Some(expected) = expected
         && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
@@ -335,7 +350,7 @@ fn source_length(checker: &TypeChecker<'_>, source: &HirExpression) -> Option<u6
 /// This count participates only in the equal-length diagnostic. Tensor sources
 /// still receive `itera_lockstep_source_requires_lista` and can never be
 /// admitted by this proof.
-fn tensor_static_length(checker: &mut TypeChecker<'_>, shape: IndexId) -> Option<u64> {
+pub(super) fn tensor_static_length(checker: &mut TypeChecker<'_>, shape: IndexId) -> Option<u64> {
     let shape = checker.canonicalize_index(shape);
     let extents = match checker.types.get_index(shape) {
         IndexExpr::Tuple(dimensions) => dimensions.clone(),

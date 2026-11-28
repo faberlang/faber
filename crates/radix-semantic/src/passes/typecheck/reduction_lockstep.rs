@@ -13,6 +13,15 @@ pub(super) fn check_sources(
     let mut bindings = Vec::with_capacity(sources.len());
     for extra in sources {
         let ty = checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
+        if matches!(
+            extra.source.kind,
+            radix_hir::HirExpressionKind::Intervallum { .. }
+        ) && let Some(bound) = checker.intervallum_bound_type(ty)
+        {
+            let element = checker.constant_range_loop_type(&extra.source, bound);
+            bindings.push((extra.binding.0, element));
+            continue;
+        }
         let ty = checker
             .types
             .peel_access_marker(checker.resolve_inferred_type(ty))

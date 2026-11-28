@@ -521,16 +521,52 @@ fn lockstep_refusals_carry_their_named_issue() {
             "reducta via summa ex a, ex b sit x { redde x }",
             "reducta_comma_clause",
         ),
-        (
-            "reducta via summa ex a et 0 ‥ 4 sit x et y { redde x }",
-            "reducta_lockstep_range_source",
-        ),
-        (
-            "reducta via summa ex 0 ‥ 4 et b sit x et y { redde x }",
-            "reducta_lockstep_range_source",
-        ),
     ] {
         assert_parse_error_issue_la(source, issue);
+    }
+}
+
+#[test]
+fn written_ranges_parse_in_lockstep_heads() {
+    for (source, latin, first_range) in [
+        (
+            "reducta via summa ex 0 ‥ 4 et b sit x et y { redde x }",
+            true,
+            true,
+        ),
+        (
+            "reducta via summa ex a et 0 ‥ 4 sit x et y { redde x }",
+            true,
+            false,
+        ),
+        (
+            "reduce via sum from 0 ‥ 4 and b let x and y { return x }",
+            false,
+            true,
+        ),
+        (
+            "reduce via sum from a and 0 ‥ 4 let x and y { return x }",
+            false,
+            false,
+        ),
+    ] {
+        let result = if latin {
+            parse_ok_la(source)
+        } else {
+            parse_ok_en(source)
+        };
+        let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+            panic!("expected reduction: {source}");
+        };
+        assert_eq!(reduction.lockstep.len(), 1);
+        assert_eq!(
+            matches!(reduction.source.kind, ExprKind::Intervallum(_)),
+            first_range
+        );
+        assert_eq!(
+            matches!(reduction.lockstep[0].kind, ExprKind::Intervallum(_)),
+            !first_range
+        );
     }
 }
 

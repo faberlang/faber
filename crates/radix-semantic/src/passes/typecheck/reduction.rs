@@ -913,26 +913,57 @@ pub(super) fn check_reduction_expr(
             .unwrap_or_else(|| checker.number_type());
         let mut extra_bindings = Vec::with_capacity(lockstep.len());
         let mut extras_proven_nonempty = true;
-        if !lockstep.is_empty() {
-            let sources: Vec<_> = std::iter::once(&*source)
-                .chain(lockstep.iter().map(|extra| &extra.source))
-                .collect();
-            super::lockstep::check_range_lockstep_lengths(checker, &sources, span);
-        }
+        let mut first_shape = None;
         for extra in lockstep.iter_mut() {
             let ty = checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
-            extras_proven_nonempty &= range_proven_nonempty(&extra.source);
             let element = if let Some(bound) = checker.intervallum_bound_type(ty) {
+                extras_proven_nonempty &= range_proven_nonempty(&extra.source);
                 checker.constant_range_loop_type(&extra.source, bound)
             } else {
-                checker.error_issue(
-                    SemanticErrorKind::TypeMismatch,
-                    ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE,
-                    extra.source.span,
-                );
-                checker.number_type()
+                let ty = checker
+                    .types
+                    .peel_access_marker(checker.resolve_inferred_type(ty))
+                    .1;
+                match checker.types.get(ty) {
+                    Type::Tensor(element, shape) | Type::Matrix(element, shape) => {
+                        let (element, shape) = (*element, *shape);
+                        extras_proven_nonempty &=
+                            super::lockstep::tensor_static_length(checker, shape)
+                                .is_some_and(|length| length > 0);
+                        if let Some(first) = first_shape {
+                            if let Err(failure) =
+                                super::lockstep_shape::prove_equal_shapes(checker, first, shape)
+                            {
+                                checker.error_issue_with_args(
+                                    SemanticErrorKind::TypeMismatch,
+                                    "reducta_lockstep_shape_unproven",
+                                    extra.source.span,
+                                    &[("reason", failure.reason().to_owned())],
+                                );
+                            }
+                        } else {
+                            first_shape = Some(shape);
+                        }
+                        element
+                    }
+                    _ => {
+                        extras_proven_nonempty = false;
+                        checker.error_issue(
+                            SemanticErrorKind::TypeMismatch,
+                            ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE,
+                            extra.source.span,
+                        );
+                        checker.number_type()
+                    }
+                }
             };
             extra_bindings.push((extra.binding, element, &extra.source));
+        }
+        if !extra_bindings.is_empty() {
+            let sources: Vec<_> = std::iter::once(&*source)
+                .chain(extra_bindings.iter().map(|(_, _, source)| *source))
+                .collect();
+            super::lockstep::check_range_lockstep_lengths(checker, &sources, span);
         }
         return check_range_reduction_expr(
             checker,
@@ -971,6 +1002,15 @@ pub(super) fn check_reduction_expr(
         }
     };
     let extra_bindings = super::reduction_lockstep::check_sources(checker, shape, lockstep);
+    if lockstep
+        .iter()
+        .any(|extra| matches!(extra.source.kind, HirExpressionKind::Intervallum { .. }))
+    {
+        let sources: Vec<_> = std::iter::once(&*source)
+            .chain(lockstep.iter().map(|extra| &extra.source))
+            .collect();
+        super::lockstep::check_range_lockstep_lengths(checker, &sources, span);
+    }
     let element = checker.resolve_inferred_type(element);
     let dimensions = crate::i64s_from_literal_index(shape, checker.types);
     // Positional results need a rank even during recovery. If shape rank is unknown,
