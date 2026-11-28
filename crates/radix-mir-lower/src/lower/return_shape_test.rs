@@ -130,6 +130,26 @@ fn stored_failable_async_future_validates_at_return() {
 }
 
 #[test]
+fn return_shapes_with_callers_validate() {
+    let reference = include_str!(
+        "../../../../corpus/behavior/const-share-into-var/reference-result-alias-free-function-two-reference-params-over-fresh-locals-is-accepted/main.fab"
+    );
+    let reference = corpus_body(reference).replace("incipit {\n}", "incipit {\n    adfirma f() ≡ 1\n}");
+    lower_source(&reference, &["pick", "f"])
+        .unwrap_or_else(|errors| panic!("reference return with caller MIR failed: {errors:?}"));
+
+    let defaults = include_str!(
+        "../../../../corpus/behavior/named-type-defaults/zero-argument-named-types-apply-trailing-defaults/main.fab"
+    );
+    let defaults = format!(
+        "{}\nincipit {{\n    adfirma make_box().value ≡ \"salve\"\n}}\n",
+        corpus_body(defaults)
+    );
+    lower_source(&defaults, &["use_alias", "make_box", "make_maybe", "use_contract"])
+        .unwrap_or_else(|errors| panic!("defaulted returns with callers MIR failed: {errors:?}"));
+}
+
+#[test]
 fn nested_default_alias_return_validates() {
     let source = r#"
 typus Words<T = textus> = lista<T>
