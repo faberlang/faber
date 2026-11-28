@@ -13,7 +13,9 @@
 //!
 //! Counters use exact `faber_i128` arithmetic unless their bounds and step prove a native walk.
 //! Constant bounds retain a direct step only when the post-body update stays in range; other
-//! fully narrow inputs use a checked update that suppresses terminal overflow. Each visible
+//! fully narrow inputs use a checked update that suppresses terminal overflow. An implied zero
+//! start (`exclusive n` / `inclusive n`) always ascends, so a negative end holds no members;
+//! explicit two-bound walks keep the bounds' direction. Each visible
 //! binder is an `int64_t` value refreshed at the top of its iteration, separately from the counter;
 //! changing a mutable binder does not change the walk. Entry locals and IDs must already agree
 //! with the name catalog. On success indentation and loop depth are restored; binder entries
@@ -179,6 +181,7 @@ fn bounded_walk(
     end: Option<i128>,
     stride: Option<i128>,
     inclusive: bool,
+    force_ascending: bool,
 ) -> Option<bool> {
     let (start, end) = (start?, end?);
     let stride = stride?;
@@ -189,7 +192,9 @@ fn bounded_walk(
     {
         return None;
     }
-    let rising = start <= end;
+    // An implied zero start only ever ascends: a negative end simply holds no
+    // members, so the proved walk stays rising whatever the end's sign.
+    let rising = force_ascending || start <= end;
     // Bound the last visited value by the far endpoint (or its interior neighbour for an
     // exclusive range). A stride need not land exactly there, so this is a conservative bound.
     let boundary = if inclusive {
@@ -351,6 +356,9 @@ impl Emitter<'_> {
         else {
             return Err(unsupported("range loop over a value that is not a range"));
         };
+        // A loop head whose zero start was implied (`exclusive n` / `inclusive n`)
+        // never walks downward: an end below zero simply holds no members.
+        let implied = self.implied_range_starts.contains(&range.id);
         let n = self.temps;
         self.temps += 1;
         let start_raw = format!("faber_a{n}");
@@ -428,6 +436,7 @@ impl Emitter<'_> {
                 end.constant,
                 stride,
                 matches!(kind, HirRangeKind::Inclusive),
+                implied,
             )
         };
         let native = !magnus && narrow.is_none() && start.fits && end.fits && step_fits;
@@ -444,7 +453,9 @@ impl Emitter<'_> {
             } else {
                 up_raw.clone()
             };
-            let condition = if magnus {
+            let condition = if implied {
+                "true".to_owned()
+            } else if magnus {
                 self.support.need(Helper::Magnus);
                 format!("faber_magnus_cmp({start_name}, {end_name}) <= 0")
             } else {

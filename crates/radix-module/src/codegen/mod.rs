@@ -1847,6 +1847,7 @@ fn generate_c_from_analyzed(
 ) -> Result<crate::Output, CodegenError> {
     let mut r#gen = c::CCodegen::new(hir, analysis.interner());
     r#gen.set_display_tokens(analysis.display_tokens().clone());
+    r#gen.set_implied_range_starts(&analysis.presentation().implied_range_starts);
     r#gen.set_discard_binding_exprs(
         analysis
             .presentation()
@@ -1903,6 +1904,7 @@ pub fn generate_c_cli(
         let hir = hir.without_unavailable_declarations(interner);
         let mut r#gen = c::CCodegen::new(&hir, interner);
         r#gen.set_display_tokens(display_tokens.clone());
+        r#gen.set_implied_range_starts(&presentation.implied_range_starts);
         r#gen.set_discard_binding_exprs(
             presentation
                 .discard_binding_stmts
