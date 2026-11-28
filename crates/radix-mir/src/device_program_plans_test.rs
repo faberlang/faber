@@ -1030,28 +1030,24 @@ fn mul_softmax_function(types: &mut TypeTable) -> MirFunction {
     )
 }
 
-/// `t = crux_entropia(x, y)` — a genuinely unplannable op (no recipe, not
+/// `t = tensor_rank(x)` — a genuinely unplannable op (no recipe, not
 /// an elementwise transform): the fail-closed example that replaces the
-/// former softmax one (S6-P1 admits softmax).
-fn crux_entropia_function(types: &mut TypeTable) -> MirFunction {
-    tensor_kernel_function(
-        types,
-        4,
-        2,
-        &[(MirCollectionOp::TensorCruxEntropia, vec![0, 1], 1)],
-    )
+/// former TensorCruxEntropia one (cross-entropy now carries the
+/// `CruxEntropia` recipe).
+fn tensor_rank_function(types: &mut TypeTable) -> MirFunction {
+    tensor_kernel_function(types, 4, 2, &[(MirCollectionOp::TensorRank, vec![0], 1)])
 }
 
-/// `t = mul(x, w); u = crux_entropia(t, x)` — an elementwise op does not
+/// `t = mul(x, w); u = tensor_rank(t)` — an elementwise op does not
 /// excuse an unplannable sibling statement.
-fn mul_crux_entropia_function(types: &mut TypeTable) -> MirFunction {
+fn mul_tensor_rank_function(types: &mut TypeTable) -> MirFunction {
     tensor_kernel_function(
         types,
         4,
         2,
         &[
             (MirCollectionOp::TensorMul, vec![0, 1], 2),
-            (MirCollectionOp::TensorCruxEntropia, vec![2, 0], 3),
+            (MirCollectionOp::TensorRank, vec![2], 3),
         ],
     )
 }
@@ -2031,18 +2027,18 @@ fn contract_shape_signature_output_stays_synthetic_without_local_destination() {
 #[test]
 fn unplannable_collection_op_fails_closed_with_typed_diagnostic() {
     // S6-P1 admission test replacement: a device-routed function emitting
-    // the GENUINELY unplannable TensorCruxEntropia (no recipe, not an
+    // the GENUINELY unplannable TensorRank (no recipe, not an
     // elementwise transform) must fail with the typed diagnostic, never a
-    // silent Elementwise. (The former fixture used TensorSoftmax, which
-    // S6-P1 promotes to the RowSoftmax recipe.)
+    // silent Elementwise. (The former fixture used TensorCruxEntropia,
+    // which cross-entropy admission promotes to the CruxEntropia recipe.)
     let mut types = TypeTable::new();
-    let function = crux_entropia_function(&mut types);
+    let function = tensor_rank_function(&mut types);
     let signature = reduction_signature(1024, 256, 4);
     let validation = MirValidationContext::new(&types);
     let error = kernel_plan_for_function(&function, &signature, &validation)
-        .expect_err("TensorCruxEntropia must fail the plan pass");
+        .expect_err("TensorRank must fail the plan pass");
     assert!(
-        error.message.contains("TensorCruxEntropia"),
+        error.message.contains("TensorRank"),
         "diagnostic must name the op, got: {}",
         error.message
     );
@@ -2815,16 +2811,16 @@ fn whole_function_plan_rejects_multiple_recipe_statements() {
 fn multi_op_body_with_unplannable_op_fails_closed() {
     // An elementwise sibling does not excuse an unplannable statement — the
     // full scan still rejects it. (The former fixture used
-    // mul+softmax, which S6-P1 now admits as a softmax-bearing kernel, so
-    // the genuinely-unplannable TensorCruxEntropia carries the boundary.)
+    // mul+TensorCruxEntropia, which cross-entropy admission now plans, so
+    // the genuinely-unplannable TensorRank carries the boundary.)
     let mut types = TypeTable::new();
-    let function = mul_crux_entropia_function(&mut types);
+    let function = mul_tensor_rank_function(&mut types);
     let signature = reduction_signature(1024, 256, 4);
     let validation = MirValidationContext::new(&types);
     let error = kernel_plan_for_function(&function, &signature, &validation)
         .expect_err("an elementwise op does not excuse an unplannable op");
     assert!(
-        error.message.contains("TensorCruxEntropia"),
+        error.message.contains("TensorRank"),
         "diagnostic must name the unplannable op, got: {}",
         error.message
     );

@@ -2831,15 +2831,13 @@ fn transformer_signature_count_mismatch_returns_none() {
 
 #[test]
 fn transformer_resolution_rejects_out_of_scope_ops() {
-    // A non-transformer op (here the genuinely-unplannable
-    // TensorCruxEntropia) never resolves through the transformer path.
+    // A non-transformer op (here the contract recipe TensorMax, which
+    // resolves through `from_contract`, never the transformer path) never
+    // resolves through the transformer path. (The former fixture used
+    // TensorCruxEntropia, which cross-entropy admission now plans as the
+    // `CruxEntropia` recipe.)
     let mut types = TypeTable::new();
-    let function = transformer_function(
-        &mut types,
-        [4, 4],
-        MirCollectionOp::TensorCruxEntropia,
-        vec![],
-    );
+    let function = transformer_function(&mut types, [4, 4], MirCollectionOp::TensorMax, vec![]);
     let signature = transformer_signature(16, 16);
     let validation = MirValidationContext::new(&types);
     assert!(
@@ -2847,7 +2845,7 @@ fn transformer_resolution_rejects_out_of_scope_ops() {
             &signature,
             &function,
             &validation,
-            MirCollectionOp::TensorCruxEntropia,
+            MirCollectionOp::TensorMax,
         )
         .is_none(),
         "a non-transformer op must not resolve a transformer plan"
@@ -5134,5 +5132,292 @@ fn a_literal_epsilon_is_held_at_the_programs_precision() {
     assert_eq!(
         layer_epsilon(f64_ty, 1e300),
         Some(PlanEpsilon::F64(1e300_f64.to_bits()))
+    );
+}
+
+// ── Cross-entropy admission (`TensorCruxEntropia` → `CruxEntropia`) ──────
+
+/// `loss = crux_entropia(logits, targets)` over the two tensor types, the
+/// scalar loss in local 2.
+fn crux_entropia_function(types: &mut TypeTable, logits: MirType, targets: MirType) -> MirFunction {
+    let scalar = f32_ty(types);
+    let span = test_span();
+    MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: logits.clone(),
+                mode: MirParamMode::Owned,
+                span,
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: targets,
+                mode: MirParamMode::Owned,
+                span,
+            },
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: logits,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: targets,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: scalar.clone(),
+                mutable: false,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(2))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorCruxEntropia),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        ],
+                        return_ty: scalar,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span,
+            },
+            span,
+        }],
+        return_ty: f32_ty(types),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    }
+}
+
+/// The signature a cross-entropy kernel carries: the logits as the input,
+/// the targets as the one extra input, and the one-element scalar output.
+fn crux_entropia_signature(count: u64) -> MirKernelSignature {
+    let mut signature = transformer_signature(count, 1);
+    let mut targets = signature.input.clone();
+    targets.binding = 2;
+    targets.source_local = Some(MirLocalId(1));
+    signature.extra_inputs = vec![targets];
+    signature
+}
+
+#[test]
+fn crux_entropia_production_signature_routes_scalar_and_targets() {
+    for shape in [vec![16], vec![4, 8]] {
+        let mut types = TypeTable::new();
+        let logits = if shape.len() == 1 {
+            rank1_tensor_ty(&mut types, shape[0])
+        } else {
+            rank2_tensor_ty(&mut types, [shape[0], shape[1]])
+        };
+        let function = crux_entropia_function(&mut types, logits.clone(), logits);
+        let validation = MirValidationContext::new(&types);
+        let signature = crate::device_program_plans::transformer_subchain_signature_for_emission(
+            &function,
+            MirCollectionOp::TensorCruxEntropia,
+            &validation,
+            &[MirLocalId(2)],
+        )
+        .expect("cross-entropy emission signature");
+        assert_eq!(signature.output.element_count, 1);
+        assert_eq!(signature.output.source_local, Some(MirLocalId(2)));
+        assert_eq!(signature.extra_inputs.len(), 1);
+        assert_eq!(signature.extra_inputs[0].source_local, Some(MirLocalId(1)));
+        assert!(
+            CollectionKernelPlan::from_transformer_op(
+                &signature,
+                &function,
+                &validation,
+                MirCollectionOp::TensorCruxEntropia,
+            )
+            .is_some()
+        );
+    }
+
+    let mut types = TypeTable::new();
+    let logits = rank2_tensor_ty(&mut types, [4, 8]);
+    let targets = rank2_tensor_ty(&mut types, [8, 4]);
+    let function = crux_entropia_function(&mut types, logits, targets);
+    let validation = MirValidationContext::new(&types);
+    assert!(
+        crate::device_program_plans::transformer_subchain_signature_for_emission(
+            &function,
+            MirCollectionOp::TensorCruxEntropia,
+            &validation,
+            &[MirLocalId(2)],
+        )
+        .is_err(),
+        "equal element counts must not hide different shapes"
+    );
+}
+
+#[test]
+fn crux_entropia_plans_rank2_rows_and_rank1_row() {
+    // A rank-2 [4, 8] pair plans 4 row-loss partials of width 8, reduced
+    // across rows to the one scalar; a rank-1 [16] pair is one row.
+    let mut types = TypeTable::new();
+    let logits = rank2_tensor_ty(&mut types, [4, 8]);
+    let targets = rank2_tensor_ty(&mut types, [4, 8]);
+    let function = crux_entropia_function(&mut types, logits, targets);
+    let signature = crux_entropia_signature(32);
+    let validation = MirValidationContext::new(&types);
+    let plan = CollectionKernelPlan::from_transformer_op(
+        &signature,
+        &function,
+        &validation,
+        MirCollectionOp::TensorCruxEntropia,
+    )
+    .expect("an equal-shaped rank-2 pair must plan");
+    let CollectionKernelPlan::CruxEntropia(plan) = plan else {
+        panic!("expected the CruxEntropia recipe, got {plan:?}");
+    };
+    assert_eq!(plan.dims, RowOpDims::Literal { rows: 4, width: 8 });
+    assert_eq!(
+        plan.epsilon,
+        PlanEpsilon::literal(1e-7, ComputePrecision::F32),
+        "the recipe epsilon is the literal 1e-7 at the receiver's precision"
+    );
+
+    let mut types = TypeTable::new();
+    let logits = rank1_tensor_ty(&mut types, 16);
+    let targets = rank1_tensor_ty(&mut types, 16);
+    let function = crux_entropia_function(&mut types, logits, targets);
+    let signature = crux_entropia_signature(16);
+    let validation = MirValidationContext::new(&types);
+    let plan = CollectionKernelPlan::from_transformer_op(
+        &signature,
+        &function,
+        &validation,
+        MirCollectionOp::TensorCruxEntropia,
+    )
+    .expect("an equal-shaped rank-1 pair must plan");
+    let CollectionKernelPlan::CruxEntropia(plan) = plan else {
+        panic!("expected the CruxEntropia recipe, got {plan:?}");
+    };
+    assert_eq!(plan.dims, RowOpDims::Literal { rows: 1, width: 16 });
+}
+
+#[test]
+fn crux_entropia_refuses_mismatched_or_zero_shapes() {
+    // Targets of another shape, a rank mix, and a zero extent all refuse.
+    let mut types = TypeTable::new();
+    let logits = rank2_tensor_ty(&mut types, [4, 8]);
+    let targets = rank2_tensor_ty(&mut types, [4, 4]);
+    let function = crux_entropia_function(&mut types, logits, targets);
+    let validation = MirValidationContext::new(&types);
+    assert!(
+        CollectionKernelPlan::from_transformer_op(
+            &crux_entropia_signature(32),
+            &function,
+            &validation,
+            MirCollectionOp::TensorCruxEntropia,
+        )
+        .is_none(),
+        "mismatched targets must not plan"
+    );
+
+    let mut types = TypeTable::new();
+    let logits = rank2_tensor_ty(&mut types, [4, 8]);
+    let targets = rank1_tensor_ty(&mut types, 8);
+    let function = crux_entropia_function(&mut types, logits, targets);
+    let validation = MirValidationContext::new(&types);
+    assert!(
+        CollectionKernelPlan::from_transformer_op(
+            &crux_entropia_signature(32),
+            &function,
+            &validation,
+            MirCollectionOp::TensorCruxEntropia,
+        )
+        .is_none(),
+        "a rank mix must not plan"
+    );
+
+    let mut types = TypeTable::new();
+    let logits = rank2_tensor_ty(&mut types, [0, 8]);
+    let targets = rank2_tensor_ty(&mut types, [0, 8]);
+    let function = crux_entropia_function(&mut types, logits, targets);
+    let validation = MirValidationContext::new(&types);
+    assert!(
+        CollectionKernelPlan::from_transformer_op(
+            &crux_entropia_signature(0),
+            &function,
+            &validation,
+            MirCollectionOp::TensorCruxEntropia,
+        )
+        .is_none(),
+        "a zero extent must not plan"
+    );
+}
+
+#[test]
+fn crux_entropia_requires_scalar_output_and_targets_extra_input() {
+    // Scalar result routing: the output must hold exactly one element and
+    // the targets must ride the single extra input.
+    let mut types = TypeTable::new();
+    let logits = rank2_tensor_ty(&mut types, [4, 8]);
+    let targets = rank2_tensor_ty(&mut types, [4, 8]);
+    let function = crux_entropia_function(&mut types, logits, targets);
+    let validation = MirValidationContext::new(&types);
+    let tensor_output = transformer_signature(32, 32);
+    assert!(
+        CollectionKernelPlan::from_transformer_op(
+            &tensor_output,
+            &function,
+            &validation,
+            MirCollectionOp::TensorCruxEntropia,
+        )
+        .is_none(),
+        "a tensor-shaped output must not plan a scalar reduction"
+    );
+    let no_targets = transformer_signature(32, 1);
+    assert!(
+        CollectionKernelPlan::from_transformer_op(
+            &no_targets,
+            &function,
+            &validation,
+            MirCollectionOp::TensorCruxEntropia,
+        )
+        .is_none(),
+        "a signature without the targets extra input must not plan"
+    );
+    let extra_targets = crux_entropia_signature(24);
+    assert!(
+        CollectionKernelPlan::from_transformer_op(
+            &extra_targets,
+            &function,
+            &validation,
+            MirCollectionOp::TensorCruxEntropia,
+        )
+        .is_none(),
+        "a wrong targets count must not plan"
     );
 }

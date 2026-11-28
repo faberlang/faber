@@ -88,6 +88,7 @@ pub fn is_recipe_op(op: MirCollectionOp) -> bool {
             | MirCollectionOp::TensorRopeHalf
             | MirCollectionOp::TensorGather
             | MirCollectionOp::TensorCausalMaskedSoftmax
+            | MirCollectionOp::TensorCruxEntropia
             | MirCollectionOp::TensorQuantizedMatMul
             | MirCollectionOp::TensorGroupedMatMul
             | MirCollectionOp::TensorBatchedAttention
@@ -116,6 +117,10 @@ pub fn is_transformer_recipe_op(op: MirCollectionOp) -> bool {
             | MirCollectionOp::TensorRopeHalf
             | MirCollectionOp::TensorGather
             | MirCollectionOp::TensorCausalMaskedSoftmax
+            // Cross-entropy is a transformer-shaped recipe: the plan reads
+            // the two tensor operands' dims directly (no `CollectionOpContract`
+            // variant exists for it).
+            | MirCollectionOp::TensorCruxEntropia
     )
 }
 

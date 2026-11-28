@@ -23,13 +23,13 @@
 
 use super::plan::{
     AxisReductionPlan, BarrierPhase, BarrierPoint, BatchedAttentionKind, BatchedAttentionPlan,
-    CausalMaskedSoftmaxPlan, CollectionKernelPlan, DistributedSumPlan, F32_ELEMENT_BYTE_WIDTH,
-    GatherPlan, GroupedMatMulPlan, LayerNormalizationPlan, MATMUL_SHARED_A_BUFFER_NAME,
-    MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan, MatMulShapes, MatMulSharedMemory,
-    OobPaddingPolicy, PlanDim, REDUCTION_SHARED_BUFFER_NAME, ReduceOp, ReductionPlan,
-    RmsNormalizationPlan, RopePlan, RowOpClass, RowOpDims, RowShape, RowSoftmaxBatch,
-    RowSoftmaxMask, RowSoftmaxPlan, SharedMemoryLayout, SsmConv1dPlan, SsmScanPlan,
-    TRANSPOSE_WORKGROUP_X, TransposePlan,
+    CausalMaskedSoftmaxPlan, CollectionKernelPlan, CruxEntropiaPlan, DistributedSumPlan,
+    F32_ELEMENT_BYTE_WIDTH, GatherPlan, GroupedMatMulPlan, LayerNormalizationPlan,
+    MATMUL_SHARED_A_BUFFER_NAME, MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan,
+    MatMulShapes, MatMulSharedMemory, OobPaddingPolicy, PlanDim, REDUCTION_SHARED_BUFFER_NAME,
+    ReduceOp, ReductionPlan, RmsNormalizationPlan, RopePlan, RowOpClass, RowOpDims, RowShape,
+    RowSoftmaxBatch, RowSoftmaxMask, RowSoftmaxPlan, SharedMemoryLayout, SsmConv1dPlan,
+    SsmScanPlan, TRANSPOSE_WORKGROUP_X, TransposePlan,
 };
 use super::validate::{
     PlanValidationError, validate_axis_reduction_plan, validate_batched_attention_plan,
@@ -747,6 +747,34 @@ impl CollectionKernelPlan {
                     },
                 ))
             }
+            MirCollectionOp::TensorCruxEntropia => {
+                // Cross-entropy plans only over literal extents: the row-loss
+                // partials buffer is sized from the rows, and a run-time
+                // extent is a launch fact the scalar routing does not carry
+                // yet. Such a call stays unplanned (a refusal, never an
+                // elementwise floor).
+                let (dims, _axis) = transformer_recipe_shape(function, validation, op)?;
+                let count = dims_product(&dims)?;
+                let width = *dims.last()?;
+                let rows = count.checked_div(width)?;
+                // Scalar result routing: the kernel's output resource holds
+                // exactly the one scalar the cross-row reduction writes, and
+                // the targets ride the single extra input.
+                if !signature_matches_transformer_counts(signature, count, 1)
+                    || signature.extra_inputs.len() != 1
+                    || signature.extra_inputs[0].element_count != count
+                {
+                    return None;
+                }
+                let args = transformer_statement_args(function, op)?;
+                Some(CollectionKernelPlan::CruxEntropia(CruxEntropiaPlan {
+                    dims: RowOpDims::Literal { rows, width },
+                    epsilon: PlanEpsilon::literal(
+                        crate::abi::recipe_shape::crux_entropia_epsilon(),
+                        crate::abi::recipe_shape::row_precision(function, validation, &args[0]),
+                    ),
+                }))
+            }
             _ => None,
         }
     }
@@ -791,6 +819,9 @@ impl CollectionKernelPlan {
             // Row geometry and operand facts were checked during construction; only
             // the optional batch/mask count law is retained for static checking here.
             CollectionKernelPlan::RowSoftmax(plan) => validate_row_softmax_plan(plan),
+            // Cross-entropy's extents, shape equality, and epsilon were all checked during
+            // construction; no retained fact is rechecked here.
+            CollectionKernelPlan::CruxEntropia(_) => Ok(()),
             // These plans retain extent floors, not all source operands. Validation
             // cannot repeat the axis, epsilon, affine, or table-compatibility checks.
             CollectionKernelPlan::Gather(plan) => validate_gather_plan(plan),

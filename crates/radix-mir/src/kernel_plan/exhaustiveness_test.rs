@@ -65,6 +65,7 @@ fn variant_coverage(plan: &CollectionKernelPlan) -> &'static str {
         CollectionKernelPlan::RmsNormalization(_) => "RmsNormalization",
         CollectionKernelPlan::Rope(_) => "Rope",
         CollectionKernelPlan::CausalMaskedSoftmax(_) => "CausalMaskedSoftmax",
+        CollectionKernelPlan::CruxEntropia(_) => "CruxEntropia",
         CollectionKernelPlan::QuantizedMatMul(_) => "QuantizedMatMul",
         CollectionKernelPlan::GroupedMatMul(_) => "GroupedMatMul",
         CollectionKernelPlan::BatchedAttention(_) => "BatchedAttention",

@@ -527,3 +527,21 @@ fn rendered_document_is_deterministic_and_carries_identity_facts_only() {
         "raw artifact payload bytes must never be rendered"
     );
 }
+
+#[test]
+fn cross_entropy_plan_spelling_is_distinct_from_softmax() {
+    use radix_mir::kernel_plan::{CruxEntropiaPlan, PlanEpsilon, RowOpDims, RowSoftmaxPlan};
+
+    let dims = RowOpDims::Literal { rows: 2, width: 3 };
+    let cross_entropy = CollectionKernelPlan::CruxEntropia(CruxEntropiaPlan {
+        dims: dims.clone(),
+        epsilon: PlanEpsilon::F32(1e-7_f32.to_bits()),
+    });
+    let softmax = CollectionKernelPlan::RowSoftmax(RowSoftmaxPlan {
+        dims,
+        axis: 1,
+        batched: None,
+    });
+    assert_eq!(plan_spelling(&cross_entropy), "crux-entropia");
+    assert_eq!(plan_spelling(&softmax), "row-softmax");
+}

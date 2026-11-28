@@ -96,6 +96,9 @@ pub enum CollectionKernelPlan {
     /// Stable row softmax with zero probability above the diagonal; see
     /// [`CausalMaskedSoftmaxPlan`].
     CausalMaskedSoftmax(CausalMaskedSoftmaxPlan),
+    /// Categorical cross-entropy: stable per-row loss partials over equal-shaped rank-1/rank-2
+    /// logits and targets, reduced across rows to one scalar; see [`CruxEntropiaPlan`].
+    CruxEntropia(CruxEntropiaPlan),
     /// Matrix contraction with block-local packed-weight dequantization and f32 accumulation. The
     /// admission path maps F32 weights to [`Self::TiledMatMul`] instead; see
     /// [`QuantizedMatMulPlan`].
@@ -310,6 +313,20 @@ pub struct LayerNormalizationPlan {
     pub axis: u64,
     /// The epsilon: a literal rounded once to the program's precision, or the dynamic scalar MIR
     /// operand. A literal zero is a literal, distinct from a dynamic epsilon.
+    pub epsilon: PlanEpsilon,
+}
+
+/// Categorical cross-entropy over equal-shaped rank-1/rank-2 logits and targets:
+/// per row, a numerically stable softmax of the logits followed by the
+/// epsilon-aware row loss `-sum(target * ln(softmax + epsilon))`; the row
+/// partials reduce across rows (mean over rows) to the one-element scalar
+/// result. The epsilon is the recipe's own literal, rounded once to the
+/// program's precision; there is no dynamic-epsilon form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CruxEntropiaPlan {
+    /// Whether the extents are compile-time literals or bound at run time.
+    pub dims: RowOpDims,
+    /// The recipe's epsilon, a positive literal in the receiver's precision.
     pub epsilon: PlanEpsilon,
 }
 

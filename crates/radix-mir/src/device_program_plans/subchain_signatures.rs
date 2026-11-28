@@ -815,8 +815,9 @@ pub fn contract_shape_signature(
 /// The primary input is binding zero. Extra recipe inputs precede the output: `RMSNorm`'s optional
 /// local epsilon and mandatory gamma, `RoPE`'s explicit angle table, or gather's ID vector. Literal
 /// epsilon/axis values remain plan facts. Most outputs retain the input element count; `SumAxis`
-/// removes the reduced axis and attaches its producer-defined projection. Gather uses the call's
-/// declared return dimensions and its first dimension for the ID count.
+/// removes the reduced axis and attaches its producer-defined projection, while cross-entropy
+/// returns one scalar. Gather uses the call's declared return dimensions and its first dimension
+/// for the ID count.
 ///
 /// Gather and the supported softmax/normalization row ops preserve runtime axes with the reserved
 /// count marker; runtime row ops also append per-axis extent resources. Workgroup size is initially
@@ -903,7 +904,9 @@ pub fn transformer_shape_signature(
     } else {
         literal_dim_product(&dims)?
     };
-    let output_count = if op == MirCollectionOp::TensorSumAxis {
+    let output_count = if op == MirCollectionOp::TensorCruxEntropia {
+        1
+    } else if op == MirCollectionOp::TensorSumAxis {
         let reduced_dims = dims
             .iter()
             .enumerate()

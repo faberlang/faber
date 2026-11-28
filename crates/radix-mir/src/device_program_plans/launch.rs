@@ -77,6 +77,9 @@ pub enum RecipeKind {
     Rope,
     /// Causal masked-row softmax recipe.
     CausalMaskedSoftmax,
+    /// Cross-entropy recipe: stable row-loss partials reduced across rows to
+    /// one scalar.
+    CruxEntropia,
     /// Packed quantized GEMM recipe.
     QuantizedMatMul,
     /// Grouped packed GEMM recipe.
@@ -125,6 +128,7 @@ impl RecipeKind {
             CollectionKernelPlan::RmsNormalization(_) => Self::RmsNormalization,
             CollectionKernelPlan::Rope(_) => Self::Rope,
             CollectionKernelPlan::CausalMaskedSoftmax(_) => Self::CausalMaskedSoftmax,
+            CollectionKernelPlan::CruxEntropia(_) => Self::CruxEntropia,
             CollectionKernelPlan::QuantizedMatMul(_) => Self::QuantizedMatMul,
             CollectionKernelPlan::GroupedMatMul(_) => Self::GroupedMatMul,
             CollectionKernelPlan::BatchedAttention(_) => Self::BatchedAttention,
@@ -1728,6 +1732,9 @@ fn bind_dimensions(plan: &CollectionKernelPlan, output_extent: u64) -> (Vec<u64>
         | CollectionKernelPlan::SsmScan(_)
         // The declared distributed sum's broadcast result is a flat
         // partial-slot write — same bind shape as the tree floor.
+        // Cross-entropy writes the one scalar the cross-row reduction
+        // produced: a flat one-element bind.
+        | CollectionKernelPlan::CruxEntropia(_)
         | CollectionKernelPlan::LaneGrid { .. }
         | CollectionKernelPlan::SingleLane
         | CollectionKernelPlan::GridReduce { .. }
@@ -2095,6 +2102,9 @@ pub(super) fn plan_shared_memory_bytes(plan: &CollectionKernelPlan) -> u64 {
         | CollectionKernelPlan::RmsNormalization(_)
         | CollectionKernelPlan::Rope(_)
         | CollectionKernelPlan::CausalMaskedSoftmax(_)
+        // Cross-entropy is a serial row-loss pass plus a cross-row
+        // reduction, with no shared-memory layout of its own.
+        | CollectionKernelPlan::CruxEntropia(_)
         | CollectionKernelPlan::QuantizedMatMul(_)
         | CollectionKernelPlan::GroupedMatMul(_)
         | CollectionKernelPlan::BatchedAttention(_)

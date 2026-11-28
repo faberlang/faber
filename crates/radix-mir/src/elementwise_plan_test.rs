@@ -530,25 +530,27 @@ fn recipe_op_is_barrier_not_elementwise() {
 
 #[test]
 fn unsupported_collection_op_is_barrier() {
+    // TensorRank is the genuinely-unplannable fixture: cross-entropy, the
+    // former fixture, now carries the `CruxEntropia` recipe.
     let mut types = TypeTable::new();
     let r1 = rank1_tensor_ty(&mut types, 4);
     let function = device_function(
-        &[(0, r1), (1, r1)],
+        &[(0, r1)],
         vec![collection_statement(
-            MirCollectionOp::TensorCruxEntropia,
-            &[0, 1],
-            2,
+            MirCollectionOp::TensorRank,
+            &[0],
+            1,
             r1,
         )],
-        Some(2),
+        Some(1),
         r1,
     );
     assert!(!crate::device_program_plans::is_recipe_op(
-        MirCollectionOp::TensorCruxEntropia
+        MirCollectionOp::TensorRank
     ));
     match barrier_of(&function, &types) {
         ElementwiseBarrierError::UnsupportedOp { op, .. } => {
-            assert_eq!(op, MirCollectionOp::TensorCruxEntropia);
+            assert_eq!(op, MirCollectionOp::TensorRank);
         }
         other => panic!("expected UnsupportedOp barrier, got {other:?}"),
     }

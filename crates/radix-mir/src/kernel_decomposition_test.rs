@@ -313,17 +313,18 @@ fn matmul_softmax_function(types: &mut TypeTable) -> MirFunction {
 }
 
 /// A body mixing a recipe op with a genuinely-unplannable op:
-/// `t = matmul(x, w); u = crux_entropia(t, x)` — the decomposition must
+/// `t = matmul(x, w); u = tensor_rank(t)` — the decomposition must
 /// fail with a typed diagnostic naming the unplannable op, never silently
-/// drop it. (The former fixture used softmax, which S6-P1 admits.)
-fn matmul_crux_entropia_function(types: &mut TypeTable) -> MirFunction {
+/// drop it. (The former fixture used TensorCruxEntropia, which
+/// cross-entropy admission now plans as the `CruxEntropia` recipe.)
+fn matmul_tensor_rank_function(types: &mut TypeTable) -> MirFunction {
     let r2 = rank2_tensor_ty(types, [4, 4]);
     let scalar = f32_ty(types);
     device_function(
         &[(0, r2), (1, r2)],
         vec![
             collection_statement(MirCollectionOp::TensorMatMul, &[0, 1], 2, r2),
-            collection_statement(MirCollectionOp::TensorCruxEntropia, &[2, 0], 3, scalar),
+            collection_statement(MirCollectionOp::TensorRank, &[2], 3, scalar),
         ],
         Some(3),
         scalar,
@@ -2280,12 +2281,12 @@ fn every_emitted_edge_is_justified_by_a_read_across_fixtures() {
 #[test]
 fn unplannable_op_mixed_with_recipe_fails_closed() {
     let mut types = TypeTable::new();
-    let function = matmul_crux_entropia_function(&mut types);
+    let function = matmul_tensor_rank_function(&mut types);
     let validation = MirValidationContext::new(&types);
     let error = decompose_kernel_function(&function, &validation)
         .expect_err("an unplannable op mixed with a recipe must fail");
     assert!(
-        error.message.contains("TensorCruxEntropia"),
+        error.message.contains("TensorRank"),
         "the diagnostic must name the unplannable op, got: {}",
         error.message
     );

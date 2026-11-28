@@ -116,6 +116,27 @@ pub fn transformer_recipe_shape(
             }
             Some((dims, 1))
         }
+        MirCollectionOp::TensorCruxEntropia => {
+            // Cross-entropy consumes equal-shaped rank-1/rank-2 logits and
+            // targets; the last axis is the class row width and the leading
+            // axes (rank 2's one axis) are the batch rows. A runtime extent
+            // is a launch fact this literal reader does not carry; such a
+            // call stays unplanned and fails closed at the plan pass.
+            let args = transformer_statement_args(function, MirCollectionOp::TensorCruxEntropia)?;
+            let dims = transformer_operand_dims(function, &args[0], validation)?;
+            let rank = dims.len();
+            if rank == 0 || rank > 2 {
+                return None;
+            }
+            if dims.iter().any(|extent| *extent == 0) {
+                return None;
+            }
+            let targets = transformer_operand_dims(function, args.get(1)?, validation)?;
+            if targets != dims {
+                return None;
+            }
+            Some((dims, (rank - 1) as u64))
+        }
         MirCollectionOp::TensorGather => {
             // The row-gather table is a rank-2 `[V, D]` tensor; the
             // id count resolves separately from the return-type dims (the
@@ -357,6 +378,12 @@ impl PlanEpsilon {
     }
 }
 
+/// The cross-entropy recipe's epsilon: the literal `1e-7` the runner applies before the
+/// probability logarithm. The recipe has no dynamic-epsilon form.
+pub(crate) fn crux_entropia_epsilon() -> f64 {
+    1e-7
+}
+
 /// The named operands of one row-operation call.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RowCall<'a> {
@@ -413,7 +440,7 @@ impl<'a> RowCall<'a> {
 
 /// The precision a row operation computes in, from its receiver's element type: `f64` for an
 /// `f64` tensor, `f32` for every other element.
-fn row_precision(
+pub(crate) fn row_precision(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     receiver: &MirOperand,

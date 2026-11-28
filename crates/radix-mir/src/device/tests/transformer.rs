@@ -253,8 +253,9 @@ fn max_min_reduction_ops_pass_target_entry_gate() {
 #[test]
 fn unplannable_collection_op_still_fails_target_entry_gate() {
     // The transformer admission is a CLOSED set (S6-P2): a genuinely
-    // unplannable collection op (`TensorCruxEntropia` — no recipe, no
-    // elementwise arm) must still fail the gate with the `kernel
+    // unplannable collection op (`TensorNorm` — no recipe, no
+    // elementwise arm; the former fixture TensorCruxEntropia now carries
+    // the `CruxEntropia` recipe) must still fail the gate with the `kernel
     // runtime call` diagnostic — never a silent admission.
     let mut types = TypeTable::new();
     let r2 = rank2_tensor_ty(&mut types, [4, 4]);
@@ -294,11 +295,8 @@ fn unplannable_collection_op_still_fails_target_entry_gate() {
                 kind: MirStatementKind::RuntimeCall {
                     destination: Some(MirPlace::local(MirLocalId(2))),
                     call: MirRuntimeCall {
-                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorCruxEntropia),
-                        args: vec![
-                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
-                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
-                        ],
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorNorm),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                         return_ty: scalar,
                     },
                 },
@@ -323,7 +321,7 @@ fn unplannable_collection_op_still_fails_target_entry_gate() {
         functions: vec![function],
     };
     let validated = ValidatedMir::new(program, MirValidationContext::new(&types))
-        .expect("the crux-entropia body must remain well-formed MIR");
+        .expect("the tensor-norm body must remain well-formed MIR");
     let device = MirDeviceContext::from_hir_roles(FxHashMap::from_iter([(
         radix_hir::DefId(1),
         MirDeviceRole::Kernel,
@@ -333,7 +331,7 @@ fn unplannable_collection_op_still_fails_target_entry_gate() {
     let gaps = verdict.gaps();
     assert!(
         !gaps.is_empty(),
-        "a crux-entropia body must fail the target-entry gate"
+        "a tensor-norm body must fail the target-entry gate"
     );
     assert!(
         gaps.iter()
