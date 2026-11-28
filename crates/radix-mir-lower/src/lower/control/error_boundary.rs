@@ -8,6 +8,23 @@ use super::{
 };
 
 impl FunctionBuilder<'_> {
+    /// Refuse a member write into a union slot until the payload is injected.
+    /// An already-union payload can be copied without changing its representation.
+    fn handler_accepts_error(&mut self, handler: &HandlerContext, error_ty: MirType, span: Span) -> bool {
+        if matches!(self.normalized_type(handler.error_ty.semantic_id()), Type::Union(_))
+            && !self
+                .types
+                .equals(handler.error_ty.semantic_id(), error_ty.semantic_id())
+        {
+            self.errors.push(MirError::unsupported(
+                span,
+                "throw into a union handler requires error payload injection",
+            ));
+            return false;
+        }
+        true
+    }
+
     /// Transfer a thrown value to the innermost capture/handler or `ReturnError`.
     ///
     /// Capture depth decides between a trap and a `cape`; a trap stores a wrapped or
@@ -28,6 +45,9 @@ impl FunctionBuilder<'_> {
 
         if let Some(handler) = self.handlers.last().cloned() {
             let error_ty = self.expr_ty(value)?;
+            if !self.handler_accepts_error(&handler, error_ty, span) {
+                return None;
+            }
             let value = self.lower_transfer_expr(value)?;
             let place = handler.error_place;
             self.assign(place, value, error_ty, span);
@@ -314,3 +334,7 @@ impl FunctionBuilder<'_> {
         self.emit_inner_resource_scope_releases(trap.resource_depth, span);
     }
 }
+
+#[cfg(test)]
+#[path = "error_boundary_test.rs"]
+mod tests;
