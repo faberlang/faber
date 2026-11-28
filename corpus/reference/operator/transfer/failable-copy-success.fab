@@ -1,0 +1,41 @@
++++ toml
+term = "⇇"
+kind = "operator"
+grammar = ["fab_file", "program", "functio_decl", "return_clause", "alternate_exit_clause", "statement", "transfer", "call_expr", "incipit_stmt"]
+category = "tensor"
+canonical = false
+summary = "A failable tensor source runs before copy-into and the following statement."
+syntax = "target ⇇ source()"
+related = ["tensor", "⇥"]
+locale = "en"
+
++++ faber
+fn source() → tensor<f32, [2]> ⇥ string {
+    print "source"
+    return [3.0, 4.0] ↦ tensor<f32, [2]>
+}
+
+fn copy(mut tensor<f32, [2]> target) → void ⇥ string {
+    print "before"
+    target ⇇ source()
+    print "after"
+}
+
+main {
+    mut tf32[2] target ← [1.0, 2.0] ↦ tensor<f32, [2]>
+
+    do {
+        copy(mut target)
+    }
+    catch err {
+        print err
+    }
+
+    print target.flatten()
+}
+
++++ text stdout
+before
+source
+after
+[3.0, 4.0]
