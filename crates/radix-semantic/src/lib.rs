@@ -321,7 +321,7 @@ pub use scope::{
 pub use shape_obligations::{
     RuntimeSizeBinding, ShapeObligationTable, ShapeRelation, ShapeRelationBoundary,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 /// Edge-policy carriers exposed by [`tensor_edge_policy`] from `radix-hir`.
 pub use tensor_edge_policy::{ResolvedTensorEdgePolicy, TensorEdgePolicyTable, TensorShiftContext};
 /// Semantic type/arena/access vocabulary exposed by [`types`] from `radix-types`.
@@ -540,6 +540,19 @@ pub struct PassConfig {
     /// Eligibility is still reported when false; unsupported bodies never gain
     /// a proof merely because this flag is true. Defaults to false.
     pub infer_kernel_helpers: bool,
+    /// Imported annotation-contract route (`<import specifier>.<exported name>`)
+    /// to target-binding spellings (for example `"vertex"` or `"fragment"`).
+    ///
+    /// Empty supplies no bound annotation roles. For an explicit active target,
+    /// callers supply that target's binding spelling alone; for target-agnostic
+    /// checking, callers may supply the union of declared target spellings so no
+    /// non-stage target binding overwrites another target's stage role.
+    /// `passes::lint` treats top-level functions carrying a resolved imported
+    /// contract with a stage spelling (`"vertex"`, `"fragment"`) as entry points
+    /// rather than unused functions; ordinary and non-stage annotations remain
+    /// subject to `WARN003:unused_function`. Callers supply library manifest
+    /// bindings so the compiler core names no library vocabulary.
+    pub annotation_bindings: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl PassConfig {
@@ -583,6 +596,7 @@ impl PassConfig {
             erase_coordinate_ranges: false,
             infer_kernel_helpers: false,
             self_test_import: None,
+            annotation_bindings: BTreeMap::new(),
         }
     }
 
@@ -1199,13 +1213,14 @@ pub fn analyze_with_cli(
             .collect();
         // lint findings include non-fatal warnings (Warning-kind entries);
         // fatality is decided downstream via SemanticError::is_error.
-        diagnostics.extend(passes::lint::lint_with_synthesized_locals(
+        diagnostics.extend(passes::lint::lint_with_context(
             &hir,
             &resolver,
             &types,
             interner,
             config.locale_pack.as_ref(),
             &synthesized_range_coord_locals,
+            &config.annotation_bindings,
         ));
 
         // Complexity is a structural per-function budget analysis with its own

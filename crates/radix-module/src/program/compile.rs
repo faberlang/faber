@@ -955,6 +955,16 @@ fn prepare_program_module_with_bindings(
     }
     if let Some(resolve) = library_bindings {
         config = config.with_target_bindings(resolve(&import.library_package_roots));
+    } else {
+        for (route, symbols) in
+            load_library_annotation_bindings_for_config(&config, &import.library_package_roots, None)
+        {
+            config
+                .lint_annotation_bindings
+                .entry(route)
+                .or_default()
+                .extend(symbols);
+        }
     }
     // Package identities key by binding: rewrite default-named imports to
     // their targets' declared names first, as the driver will.
@@ -2193,6 +2203,132 @@ fn reader_locale_from_manifest(toml_source: &str) -> Option<String> {
         .find_map(|table| manifest.get(table)?.get("locale")?.as_str())
         .filter(|locale| !locale.is_empty())
         .map(str::to_owned)
+}
+
+/// Load advisory library annotation bindings for `config` across the three
+/// target-binding regimes:
+///
+/// 1. Explicit target bindings (`config.has_explicit_target_bindings()`):
+///    the caller's `target_bindings` are authoritative, so disk discovery is
+///    skipped and absent routes never inherit another target's stage role.
+/// 2. Explicit target (`backend_override` or `config.target_explicit`):
+///    load only `[target.<active>].bindings`.
+/// 3. Target-agnostic (neither explicit bindings nor explicit target):
+///    union every declared library target's `[annotations]` per route so a
+///    later non-stage binding never overwrites another target's stage role.
+#[must_use]
+pub fn load_library_annotation_bindings_for_config(
+    config: &crate::driver::Config,
+    library_roots: &BTreeSet<PathBuf>,
+    backend_override: Option<crate::codegen::Target>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    if config.has_explicit_target_bindings() || library_roots.is_empty() {
+        return BTreeMap::new();
+    }
+    let active_target = backend_override
+        .map(|target| target.to_string())
+        .or_else(|| config.target_explicit.then(|| config.target.to_string()));
+    load_library_annotation_bindings(library_roots, active_target.as_deref())
+}
+
+/// Read declared `[annotations]` route-to-spelling sets from imported libraries'
+/// `[target.<name>].bindings` manifests for advisory lint classification.
+///
+/// When `active_target` is `Some(target_name)`, only `[target.<target_name>].bindings`
+/// is consulted so bindings from inactive targets never overwrite or leak into the
+/// active target's roles. When `active_target` is `None` (target-agnostic checking),
+/// every declared `[target.<name>].bindings` table is read and its spellings are
+/// unioned per route so no non-stage binding can overwrite another target's stage role.
+///
+/// Missing, unreadable, malformed, or escaping manifest/binding paths are skipped
+/// rather than producing diagnostics: binding-manifest validation belongs to
+/// `verify-library` and target emission, not advisory lint.
+#[must_use]
+pub fn load_library_annotation_bindings(
+    library_roots: &BTreeSet<PathBuf>,
+    active_target: Option<&str>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut annotations = BTreeMap::new();
+    for root in library_roots {
+        collect_library_root_annotation_bindings(root, active_target, &mut annotations);
+    }
+    annotations
+}
+
+/// Extract `[annotations.<route>].symbol` rows from the selected target binding
+/// file(s) declared by `root/faber.toml`.
+fn collect_library_root_annotation_bindings(
+    root: &Path,
+    active_target: Option<&str>,
+    out: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    let Ok(manifest_source) = std::fs::read_to_string(root.join("faber.toml")) else {
+        return;
+    };
+    let Ok(manifest) = toml::from_str::<toml::Value>(&manifest_source) else {
+        return;
+    };
+    let Some(targets) = manifest.get("target").and_then(toml::Value::as_table) else {
+        return;
+    };
+    let Ok(canonical_root) = root.canonicalize() else {
+        return;
+    };
+    if let Some(target_name) = active_target {
+        if let Some(target_cfg) = targets.get(target_name) {
+            collect_target_cfg_annotation_bindings(root, &canonical_root, target_cfg, out);
+        }
+        return;
+    }
+    for target_cfg in targets.values() {
+        collect_target_cfg_annotation_bindings(root, &canonical_root, target_cfg, out);
+    }
+}
+
+/// Read one `[target.<name>]` table's contained `bindings` file and union its
+/// `[annotations.<route>].symbol` entries into `out`.
+fn collect_target_cfg_annotation_bindings(
+    root: &Path,
+    canonical_root: &Path,
+    target_cfg: &toml::Value,
+    out: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    let Some(bindings_rel) = target_cfg.get("bindings").and_then(toml::Value::as_str) else {
+        return;
+    };
+    let rel_path = Path::new(bindings_rel);
+    if rel_path.is_absolute()
+        || rel_path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return;
+    }
+    let Ok(binding_path) = root.join(rel_path).canonicalize() else {
+        return;
+    };
+    if !binding_path.starts_with(canonical_root) {
+        return;
+    }
+    let Ok(binding_source) = std::fs::read_to_string(&binding_path) else {
+        return;
+    };
+    let Ok(binding_doc) = toml::from_str::<toml::Value>(&binding_source) else {
+        return;
+    };
+    let Some(table) = binding_doc
+        .get("annotations")
+        .and_then(toml::Value::as_table)
+    else {
+        return;
+    };
+    for (route, entry) in table {
+        if let Some(symbol) = entry.get("symbol").and_then(toml::Value::as_str) {
+            out.entry(route.clone())
+                .or_default()
+                .insert(symbol.to_owned());
+        }
+    }
 }
 
 /// Derive a file's package/module identity and its resolvable relative namespace-import identities.

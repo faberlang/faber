@@ -5082,3 +5082,205 @@ fn provider_carriage_keeps_unexported_generic_kernel_fail_closed() {
         "the carried provider error still identifies its orphaned template: {message}"
     );
 }
+
+#[test]
+fn load_library_annotation_bindings_scopes_to_active_target_and_preserves_stage_in_agnostic_mode() {
+    let (_temp, root) = temp_dir("library-annotation-bindings-target-scope");
+    // `metal-text` sorts before `rust` and binds `Vertex` to a stage; `rust`
+    // sorts after `metal-text` and binds `Vertex` to a non-stage marker.
+    fs::write(
+        root.join("faber.toml"),
+        "[package]\nname = \"triga\"\n[library]\nprovider = \"triga\"\n\
+         [paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"metal-text\", \"rust\"]\n\
+         [target.metal-text]\nbindings = \"metal-bindings.toml\"\n\
+         [target.rust]\nbindings = \"rust-bindings.toml\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        root.join("metal-bindings.toml"),
+        "[annotations.\"triga:shader.Vertex\"]\nsymbol = \"vertex\"\n",
+    )
+    .expect("write metal bindings");
+    fs::write(
+        root.join("rust-bindings.toml"),
+        "[annotations.\"triga:shader.Vertex\"]\nsymbol = \"marker\"\n",
+    )
+    .expect("write rust bindings");
+
+    let roots = std::collections::BTreeSet::from([root.clone()]);
+
+    // Active target `metal-text` sees only its `vertex` stage binding.
+    let metal = super::load_library_annotation_bindings(&roots, Some("metal-text"));
+    assert_eq!(
+        metal.get("triga:shader.Vertex"),
+        Some(&std::collections::BTreeSet::from(["vertex".to_owned()])),
+        "active target metal-text must retain its stage role: {metal:?}"
+    );
+
+    // Active target `rust` sees only its non-stage `marker` binding, never `vertex`.
+    let rust = super::load_library_annotation_bindings(&roots, Some("rust"));
+    assert_eq!(
+        rust.get("triga:shader.Vertex"),
+        Some(&std::collections::BTreeSet::from(["marker".to_owned()])),
+        "active target rust must not inherit metal-text stage role: {rust:?}"
+    );
+
+    // Unconfigured target returns empty (no leakage from other targets).
+    let wgsl = super::load_library_annotation_bindings(&roots, Some("wgsl-text"));
+    assert!(
+        wgsl.is_empty(),
+        "unconfigured active target must not read unrelated targets: {wgsl:?}"
+    );
+
+    // Target-agnostic checking unions both spellings so `rust` sorting after
+    // `metal-text` never overwrites `vertex`.
+    let agnostic = super::load_library_annotation_bindings(&roots, None);
+    assert_eq!(
+        agnostic.get("triga:shader.Vertex"),
+        Some(&std::collections::BTreeSet::from(["marker".to_owned(), "vertex".to_owned(),])),
+        "target-agnostic mode must preserve stage role regardless of target order: {agnostic:?}"
+    );
+}
+
+#[test]
+fn prepare_program_module_loads_advisory_stage_bindings_for_default_config_and_skips_for_explicit_bindings() {
+    let (_temp, home) = temp_dir("prepare-program-module-advisory-stage-bindings");
+    let lib = home.join("triga");
+    fs::create_dir_all(lib.join("src")).expect("create library src");
+    fs::write(
+        lib.join("faber.toml"),
+        "[package]\nname = \"triga\"\n[library]\nprovider = \"triga\"\n\
+         [paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"wgsl-text\", \"rust\"]\n\
+         [target.wgsl-text]\nbindings = \"wgsl-bindings.toml\"\n\
+         [target.rust]\nbindings = \"rust-bindings.toml\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        lib.join("wgsl-bindings.toml"),
+        "[annotations.\"triga:shader.Vertex\"]\nsymbol = \"vertex\"\n",
+    )
+    .expect("write wgsl bindings");
+    fs::write(
+        lib.join("rust-bindings.toml"),
+        "[annotations.\"triga:shader.Note\"]\nsymbol = \"marker\"\n",
+    )
+    .expect("write rust bindings");
+    fs::write(
+        lib.join("src/shader.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\n@ annotation { target = fn }\nclass Vertex {\n}\n\n\
+         @ public\n@ annotation { target = fn }\nclass Note {\n}\n",
+    )
+    .expect("write shader contracts");
+
+    let app_path = home.join("app.fab");
+    let app_source = "+++\nlocale = \"en\"\n+++\n\nimport from \"triga:shader\"\n\n\
+                      @ Vertex\nfn unlit_vertex(int x) → int {\n    return x\n}\n";
+    fs::write(&app_path, app_source).expect("write app");
+
+    struct LibraryHomeGuard(Option<PathBuf>);
+    impl Drop for LibraryHomeGuard {
+        fn drop(&mut self) {
+            crate::import_resolve::library_home_test_support::set_thread_library_home(self.0.take());
+        }
+    }
+    let _guard = LibraryHomeGuard(crate::import_resolve::library_home_test_support::set_thread_library_home(Some(
+        home.clone(),
+    )));
+
+    // 1. Target-agnostic default config: `prepare_program_module` loads the
+    //    union of declared library annotation bindings and suppresses WARN003.
+    let default_session = crate::driver::Session::new(crate::driver::Config::default());
+    let prepared_default =
+        super::prepare_program_module(&app_path, app_source, &default_session).expect("prepare default");
+    assert_eq!(
+        prepared_default
+            .session
+            .config
+            .lint_annotation_bindings
+            .get("triga:shader.Vertex"),
+        Some(&std::collections::BTreeSet::from(["vertex".to_owned()])),
+        "default config must load advisory stage bindings during prepare_program_module"
+    );
+    let analyzed_default = crate::driver::analyze_source(
+        &prepared_default.session,
+        &app_path.display().to_string(),
+        app_source,
+        crate::driver::AnalyzeRequest { cli_program: None, contract: prepared_default.contract },
+    )
+    .expect("analyze default");
+    assert!(
+        !analyzed_default
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.issue(), Some("unused_import" | "unused_function"))),
+        "default prepared module must suppress WARN002/WARN003 for stage-bound entry: {:?}",
+        analyzed_default.diagnostics
+    );
+
+    // 2. Explicit `target_bindings` omitting `Vertex`: disk discovery is
+    //    skipped and `unlit_vertex` MUST emit WARN003.
+    let mut explicit_bindings = crate::driver::TargetBindings::default();
+    explicit_bindings
+        .annotations
+        .insert("triga:shader.Note".to_owned(), "marker".to_owned());
+    let explicit_session =
+        crate::driver::Session::new(crate::driver::Config::default().with_target_bindings(explicit_bindings));
+    let prepared_explicit =
+        super::prepare_program_module(&app_path, app_source, &explicit_session).expect("prepare explicit bindings");
+    assert!(
+        prepared_explicit
+            .session
+            .config
+            .lint_annotation_bindings
+            .is_empty(),
+        "explicit target_bindings must skip advisory disk discovery"
+    );
+    let analyzed_explicit = crate::driver::analyze_source(
+        &prepared_explicit.session,
+        &app_path.display().to_string(),
+        app_source,
+        crate::driver::AnalyzeRequest { cli_program: None, contract: prepared_explicit.contract },
+    )
+    .expect("analyze explicit bindings");
+    assert!(
+        analyzed_explicit
+            .diagnostics
+            .iter()
+            .any(|d| d.code == Some("WARN003") && d.issue() == Some("unused_function")),
+        "explicit target_bindings omitting Vertex must emit WARN003: {:?}",
+        analyzed_explicit.diagnostics
+    );
+
+    // 3. Explicit active target `rust` (no `Vertex` stage binding): only
+    //    `[target.rust].bindings` is loaded and `unlit_vertex` MUST emit WARN003.
+    let rust_session = crate::driver::Session::new(
+        crate::driver::Config::default()
+            .with_target(crate::codegen::Target::HirRust)
+            .with_target_explicit(true),
+    );
+    let prepared_rust =
+        super::prepare_program_module(&app_path, app_source, &rust_session).expect("prepare explicit rust");
+    assert!(
+        !prepared_rust
+            .session
+            .config
+            .lint_annotation_bindings
+            .contains_key("triga:shader.Vertex"),
+        "explicit rust target must not load wgsl-text stage binding"
+    );
+    let analyzed_rust = crate::driver::analyze_source(
+        &prepared_rust.session,
+        &app_path.display().to_string(),
+        app_source,
+        crate::driver::AnalyzeRequest { cli_program: None, contract: prepared_rust.contract },
+    )
+    .expect("analyze explicit rust");
+    assert!(
+        analyzed_rust
+            .diagnostics
+            .iter()
+            .any(|d| d.code == Some("WARN003") && d.issue() == Some("unused_function")),
+        "explicit rust target must emit WARN003 for wgsl-only Vertex stage: {:?}",
+        analyzed_rust.diagnostics
+    );
+}

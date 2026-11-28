@@ -180,3 +180,122 @@ fn backend_check_defers_resource_capabilities_until_backend_selection() {
             .any(|d| d.code == Some("SEM011") && d.issue() == Some("sermo_resource_target_unsupported"))
     );
 }
+
+#[test]
+fn explicit_target_bindings_without_target_explicit_do_not_inherit_inactive_stage_roles() {
+    let dir = crate::test_support::test_temp_dir("explicit-target-bindings-check");
+    let lib = dir.path().join("triga");
+    std::fs::create_dir_all(lib.join("src")).expect("create library src");
+    std::fs::write(
+        lib.join("faber.toml"),
+        "[package]\nname = \"triga\"\n[library]\nprovider = \"triga\"\n\
+         [paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"wgsl-text\", \"rust\"]\n\
+         [target.wgsl-text]\nbindings = \"wgsl-bindings.toml\"\n\
+         [target.rust]\nbindings = \"rust-bindings.toml\"\n",
+    )
+    .expect("write manifest");
+    std::fs::write(
+        lib.join("wgsl-bindings.toml"),
+        "[annotations.\"triga:shader.Vertex\"]\nsymbol = \"vertex\"\n",
+    )
+    .expect("write wgsl bindings");
+    std::fs::write(
+        lib.join("rust-bindings.toml"),
+        "[annotations.\"triga:shader.Note\"]\nsymbol = \"marker\"\n",
+    )
+    .expect("write rust bindings");
+    std::fs::write(
+        lib.join("src/shader.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\n@ annotation { target = fn }\nclass Vertex {\n}\n\n\
+         @ public\n@ annotation { target = fn }\nclass Note {\n}\n",
+    )
+    .expect("write shader contracts");
+
+    let app_path = dir.path().join("app.fab");
+    let app_source = "+++\nlocale = \"en\"\n+++\n\nimport from \"triga:shader\"\n\n\
+                      @ Vertex\nfn unlit_vertex(int x) → int {\n    return x\n}\n";
+    std::fs::write(&app_path, app_source).expect("write app");
+
+    struct LibraryHomeGuard(Option<std::path::PathBuf>);
+    impl Drop for LibraryHomeGuard {
+        fn drop(&mut self) {
+            crate::import_resolve::library_home_test_support::set_thread_library_home(self.0.take());
+        }
+    }
+    let _guard = LibraryHomeGuard(crate::import_resolve::library_home_test_support::set_thread_library_home(Some(
+        dir.path().to_path_buf(),
+    )));
+
+    // 1. Default config (no explicit target or bindings): target-agnostic check
+    //    discovers wgsl-text's `vertex` stage binding and suppresses WARN003.
+    let agnostic_config = Config::default();
+    let agnostic = check_diagnostics_for_source_with_config(
+        &app_path.display().to_string(),
+        app_source,
+        false,
+        None,
+        None,
+        &agnostic_config,
+    );
+    assert!(agnostic.success, "{:?}", agnostic.diagnostics);
+    assert!(
+        !agnostic
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("unused_function")),
+        "target-agnostic check should recognize wgsl-text stage role: {:?}",
+        agnostic.diagnostics
+    );
+
+    // 2. Explicit `Config::target_bindings` WITHOUT setting `target_explicit` or
+    //    a backend argument: routes absent from explicit `target_bindings` must
+    //    NOT inherit wgsl-text's `vertex` stage role and MUST emit WARN003.
+    let mut explicit_bindings = crate::driver::TargetBindings::default();
+    explicit_bindings
+        .annotations
+        .insert("triga:shader.Note".to_owned(), "marker".to_owned());
+    let explicit_config = Config::default().with_target_bindings(explicit_bindings);
+    assert!(!explicit_config.target_explicit);
+    let explicit = check_diagnostics_for_source_with_config(
+        &app_path.display().to_string(),
+        app_source,
+        false,
+        None,
+        None,
+        &explicit_config,
+    );
+    assert!(explicit.success, "{:?}", explicit.diagnostics);
+    assert!(
+        explicit
+            .diagnostics
+            .iter()
+            .any(|d| d.code == Some("WARN003") && d.issue() == Some("unused_function")),
+        "explicit target_bindings omitting Vertex must not inherit wgsl-text stage role: {:?}",
+        explicit.diagnostics
+    );
+
+    // 3. Direct field mutation on `target_bindings` (without `with_target_bindings`
+    //    or `target_explicit`) must behave identically.
+    let mut mutated_config = Config::default();
+    mutated_config
+        .target_bindings
+        .functions
+        .insert("triga:shader.noop".to_owned(), "noop".to_owned());
+    let mutated = check_diagnostics_for_source_with_config(
+        &app_path.display().to_string(),
+        app_source,
+        false,
+        None,
+        None,
+        &mutated_config,
+    );
+    assert!(mutated.success, "{:?}", mutated.diagnostics);
+    assert!(
+        mutated
+            .diagnostics
+            .iter()
+            .any(|d| d.code == Some("WARN003") && d.issue() == Some("unused_function")),
+        "populated target_bindings omitting Vertex must not inherit wgsl-text stage role: {:?}",
+        mutated.diagnostics
+    );
+}

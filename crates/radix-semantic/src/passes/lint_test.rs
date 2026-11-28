@@ -1842,3 +1842,268 @@ incipit {
 ";
     assert_eq!(unreachable_count(source), 1);
 }
+
+// =============================================================================
+// Issue #2974 — annotation-only imports and stage-bound entry functions
+// =============================================================================
+
+fn contract_struct_export(name: &str, target: &str) -> crate::file_interface::FileExport {
+    crate::file_interface::FileExport {
+        name: name.to_owned(),
+        kind: crate::file_interface::FileExportKind::Struct(
+            crate::file_interface::InterfaceStructExport {
+                is_json: false,
+                implements: Vec::new(),
+                params: Vec::new(),
+                name: name.to_owned(),
+                fields: Vec::new(),
+                methods: Vec::new(),
+                annotation_contract: Some(crate::file_interface::InterfaceAnnotationContract {
+                    target: target.to_owned(),
+                    fields: Vec::new(),
+                    qualified_identity: None,
+                }),
+            },
+        ),
+    }
+}
+
+fn shader_contract_pass_config(
+    include_stage_bindings: bool,
+    include_unused_module: bool,
+) -> crate::PassConfig {
+    let mut shader_interface = crate::file_interface::FileInterface::new();
+    shader_interface.insert(contract_struct_export("Vertex", "functio"));
+    shader_interface.insert(contract_struct_export("Fragment", "functio"));
+    shader_interface.insert(contract_struct_export("Position", "field"));
+    shader_interface.insert(contract_struct_export("Tag", "functio"));
+
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(crate::test_support::latin_pack());
+    config.namespace_exports.insert(
+        "shader".to_owned(),
+        std::collections::BTreeMap::from([
+            (
+                "Vertex".to_owned(),
+                crate::passes::visibility_annotation::VisibilityTier::Publica,
+            ),
+            (
+                "Fragment".to_owned(),
+                crate::passes::visibility_annotation::VisibilityTier::Publica,
+            ),
+            (
+                "Position".to_owned(),
+                crate::passes::visibility_annotation::VisibilityTier::Publica,
+            ),
+            (
+                "Tag".to_owned(),
+                crate::passes::visibility_annotation::VisibilityTier::Publica,
+            ),
+        ]),
+    );
+    config
+        .file_interfaces
+        .insert("shader".to_owned(), shader_interface);
+
+    if include_unused_module {
+        let mut unused_interface = crate::file_interface::FileInterface::new();
+        unused_interface.insert(contract_struct_export("Other", "functio"));
+        config.namespace_exports.insert(
+            "unused".to_owned(),
+            std::collections::BTreeMap::from([(
+                "Other".to_owned(),
+                crate::passes::visibility_annotation::VisibilityTier::Publica,
+            )]),
+        );
+        config
+            .file_interfaces
+            .insert("unused".to_owned(), unused_interface);
+    }
+
+    if include_stage_bindings {
+        config.annotation_bindings.insert(
+            "triga:shader.Vertex".to_owned(),
+            std::collections::BTreeSet::from(["vertex".to_owned()]),
+        );
+        config.annotation_bindings.insert(
+            "triga:shader.Fragment".to_owned(),
+            std::collections::BTreeSet::from(["fragment".to_owned()]),
+        );
+        config.annotation_bindings.insert(
+            "triga:shader.Position".to_owned(),
+            std::collections::BTreeSet::from(["builtin(position)".to_owned()]),
+        );
+    }
+
+    config
+}
+
+#[test]
+fn annotation_only_import_and_stage_entry_functions_produce_no_unused_warnings() {
+    let source = r#"
+importa ex "triga:shader" shader
+
+genus UnlitVertex {
+    @ Position
+    varia numerus clip
+}
+
+@ Vertex
+functio unlit_vertex(numerus x) → UnlitVertex {
+    redde { clip = x } ∷ UnlitVertex
+}
+
+@ Fragment
+functio unlit_fragment(numerus c) → numerus {
+    redde c
+}
+"#;
+    let result = crate::test_support::analyze_source_with_config(
+        source,
+        shader_contract_pass_config(true, false),
+    );
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    assert!(
+        result.diagnostics.iter().all(|err| {
+            !matches!(
+                err.kind,
+                SemanticErrorKind::Warning(WarningKind::UnusedImport | WarningKind::UnusedFunction)
+            )
+        }),
+        "annotation-only import and stage entry functions must not warn: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn field_only_annotation_import_counts_as_used_while_unreferenced_import_still_warns() {
+    let source = r#"
+importa ex "triga:shader" shader
+importa ex "triga:unused" unused
+
+genus VertexOut {
+    @ Position
+    varia numerus clip
+}
+
+incipit {
+    sit VertexOut v ← { clip = 1 } ∷ VertexOut
+    nota v.clip
+}
+"#;
+    let result = crate::test_support::analyze_source_with_config(
+        source,
+        shader_contract_pass_config(true, true),
+    );
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    let unused_imports: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|err| {
+            err.kind == SemanticErrorKind::Warning(WarningKind::UnusedImport)
+                && err.issue() == Some("unused_import")
+        })
+        .collect();
+    assert_eq!(
+        unused_imports.len(),
+        1,
+        "only the unreferenced import should warn: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn non_stage_annotated_and_ordinary_unreferenced_functions_still_warn() {
+    let source = r#"
+importa ex "triga:shader" shader
+
+@ annotatio { target = functio }
+genus LocalNote {
+}
+
+@ Vertex
+functio stage_entry(numerus x) → numerus {
+    redde x
+}
+
+@ Tag
+functio dead_imported_tag() → numerus {
+    redde 1
+}
+
+@ LocalNote
+functio dead_local_note() → numerus {
+    redde 2
+}
+
+functio dead_plain() → numerus {
+    redde 3
+}
+"#;
+    let result = crate::test_support::analyze_source_with_config(
+        source,
+        shader_contract_pass_config(true, false),
+    );
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    let unused_imports: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|err| err.kind == SemanticErrorKind::Warning(WarningKind::UnusedImport))
+        .collect();
+    assert!(
+        unused_imports.is_empty(),
+        "shader import is used by annotations: {:?}",
+        result.diagnostics
+    );
+    let unused_fns: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|err| {
+            err.kind == SemanticErrorKind::Warning(WarningKind::UnusedFunction)
+                && err.issue() == Some("unused_function")
+        })
+        .collect();
+    assert_eq!(
+        unused_fns.len(),
+        3,
+        "dead_imported_tag, dead_local_note, and dead_plain must still warn while stage_entry does not: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn local_shadow_of_bound_stage_contract_does_not_suppress_unused_function() {
+    let source = r#"
+importa ex "triga:shader" shader
+
+@ annotatio { target = functio }
+genus Vertex {
+}
+
+@ Vertex
+functio fake_stage() → numerus {
+    redde 1
+}
+"#;
+    let result = crate::test_support::analyze_source_with_config(
+        source,
+        shader_contract_pass_config(true, false),
+    );
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    assert!(
+        result.diagnostics.iter().any(|err| {
+            err.kind == SemanticErrorKind::Warning(WarningKind::UnusedFunction)
+                && err.issue() == Some("unused_function")
+        }),
+        "a local annotation class shadowing a bound contract name must not silence unused_function: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.diagnostics.iter().any(|err| {
+            err.kind == SemanticErrorKind::Warning(WarningKind::UnusedImport)
+                && err.issue() == Some("unused_import")
+        }),
+        "unused imported module must still warn when local shadow resolves the annotation: {:?}",
+        result.diagnostics
+    );
+}

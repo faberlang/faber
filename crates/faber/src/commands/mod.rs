@@ -901,10 +901,12 @@ pub(crate) fn check_target_refusals(
             command.diagnostics_locale.as_deref(),
         ) {
             Ok((config, pack)) => (
-                config.with_warn_policy(radix::module::driver::WarnPolicy {
-                    deny_all_warnings: command.deny_warnings,
-                    deny_codes: command.deny_codes.clone(),
-                }),
+                config.with_target_explicit(true).with_warn_policy(
+                    radix::module::driver::WarnPolicy {
+                        deny_all_warnings: command.deny_warnings,
+                        deny_codes: command.deny_codes.clone(),
+                    },
+                ),
                 pack,
             ),
             Err(diag) => {

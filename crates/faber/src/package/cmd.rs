@@ -1319,6 +1319,11 @@ pub fn cmd_check_package(
         Ok(target) => target,
         Err(diag) => fail_with_diagnostic(&diag),
     };
+    let declared_manifest_target = match super::manifest_declared_build_target(&input_path) {
+        Ok(declared) => declared,
+        Err(diag) => fail_with_diagnostic(&diag),
+    };
+    let target_explicit = check_target.is_some() || declared_manifest_target.is_some();
     // Only declarations or explicit flags request a backend probe; an implicit analysis
     // default must not turn plain checking into compilation. Libraries are exempt from a
     // declaration-only probe because image builders require an entry that libraries lack.
@@ -1331,11 +1336,7 @@ pub fn cmd_check_package(
         } else if let Some(target) = check_target {
             Some(target)
         } else {
-            let declared = match super::manifest_declared_build_target(&input_path) {
-                Ok(declared) => declared,
-                Err(diag) => fail_with_diagnostic(&diag),
-            };
-            match declared {
+            match declared_manifest_target {
                 Some(target) => {
                     let library = match super::manifest_declares_library(&input_path) {
                         Ok(library) => library,
@@ -1360,12 +1361,14 @@ pub fn cmd_check_package(
         command.diagnostics_locale.as_deref(),
     ) {
         Ok((config, pack)) => {
-            let config = config.with_warn_policy(radix::module::driver::WarnPolicy {
-                deny_all_warnings: command.deny_warnings,
-                // Cloned: the target-refusal step rebuilds the same policy
-                // from `command` after analysis.
-                deny_codes: command.deny_codes.clone(),
-            });
+            let config = config
+                .with_target_explicit(target_explicit)
+                .with_warn_policy(radix::module::driver::WarnPolicy {
+                    deny_all_warnings: command.deny_warnings,
+                    // Cloned: the target-refusal step rebuilds the same policy
+                    // from `command` after analysis.
+                    deny_codes: command.deny_codes.clone(),
+                });
             // Each CLI flag beats its manifest `[check]` key, which beats the baked
             // default; the two budgets never borrow each other's layers.
             let check = super::manifest::manifest_check_section(&input_path);

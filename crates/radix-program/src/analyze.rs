@@ -874,7 +874,7 @@ fn analyze_package_spec_with_deadline(
         // Reader policy is file-local, but the memo identity remains package-wide.
         // Declared packs are explicit; product defaults remain eligible for the
         // driver's wrong-locale advisory rather than masking authored intent.
-        let file_config = match file.locale_pack.as_ref() {
+        let mut file_config = match file.locale_pack.as_ref() {
             Some(pack) if file.locale_declared => session
                 .config
                 .clone()
@@ -882,6 +882,32 @@ fn analyze_package_spec_with_deadline(
             Some(pack) => session.config.clone().with_locale_pack(pack.clone()),
             None => session.config.clone(),
         };
+        let library_roots: BTreeSet<PathBuf> = file
+            .library_imports
+            .iter()
+            .chain(file.expanded_library_imports.iter())
+            .filter_map(|import| {
+                import
+                    .module
+                    .interface_path
+                    .ancestors()
+                    .find(|ancestor| ancestor.join(crate::MANIFEST_FILE).is_file())
+                    .map(Path::to_path_buf)
+            })
+            .collect();
+        for (route, symbols) in
+            radix_module::program::compile::load_library_annotation_bindings_for_config(
+                &file_config,
+                &library_roots,
+                None,
+            )
+        {
+            file_config
+                .lint_annotation_bindings
+                .entry(route)
+                .or_default()
+                .extend(symbols);
+        }
         // Import-reaching initializers need the linked package closure, which
         // the single-unit driver cannot evaluate here. Only the file session
         // defers to the package hook; provider emission uses the base session.

@@ -31,12 +31,14 @@ use crate::{
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirImport, HirItem,
-    HirItemKind, HirLiteral, HirLocal, HirModule, HirParam, HirStatement, HirStatementKind,
+    HirAnnotation, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirImport,
+    HirItem, HirItemKind, HirLiteral, HirLocal, HirModule, HirParam, HirStatement,
+    HirStatementKind,
 };
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::{Interner, Span};
 use radix_types::{IndexExpr, RuntimeExtentId};
+use std::collections::{BTreeMap, BTreeSet};
 
 const ISSUE_EMPTY_MARKER_SHADOWING: &str = "empty_marker_shadowing";
 const ISSUE_EXPLICIT_IGNOTUM_ANNOTATION: &str = "explicit_ignotum_annotation";
@@ -86,25 +88,58 @@ pub fn lint(
     interner: &Interner,
     locale_pack: Option<&LocalePack>,
 ) -> Vec<SemanticError> {
-    lint_with_synthesized_locals(
+    lint_with_context(
         hir,
         resolver,
         types,
         interner,
         locale_pack,
         &FxHashSet::default(),
+        &BTreeMap::new(),
+    )
+}
+
+/// Run the HIR lint suite with caller-supplied imported annotation-contract bindings.
+///
+/// `annotation_bindings` maps `<import specifier>.<exported contract name>` to
+/// its active target-binding spelling(s) (for example `"vertex"` or `"fragment"`).
+/// Top-level functions carrying a resolved imported contract bound to a graphics
+/// stage are treated as entry points and excluded from `WARN003:unused_function`;
+/// other annotations leave dead-function detection active.
+///
+/// # Panics
+///
+/// Panics under the same arena/symbol preconditions as [`lint`].
+pub fn lint_with_annotation_bindings(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+    locale_pack: Option<&LocalePack>,
+    annotation_bindings: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<SemanticError> {
+    lint_with_context(
+        hir,
+        resolver,
+        types,
+        interner,
+        locale_pack,
+        &FxHashSet::default(),
+        annotation_bindings,
     )
 }
 
 /// Run the HIR lint suite while exempting compiler-synthesized locals (such as
-/// range `apud` coordinate locals) from binding-declaration lints.
-pub(crate) fn lint_with_synthesized_locals(
+/// range `apud` coordinate locals) and applying caller-supplied imported
+/// annotation-contract bindings.
+pub(crate) fn lint_with_context(
     hir: &HirModule,
     resolver: &Resolver,
     types: &TypeTable,
     interner: &Interner,
     locale_pack: Option<&LocalePack>,
     synthesized_locals: &FxHashSet<radix_hir::DefId>,
+    annotation_bindings: &BTreeMap<String, BTreeSet<String>>,
 ) -> Vec<SemanticError> {
     let mut ctx = LintContext::new(resolver, types, interner, locale_pack);
     ctx.synthesized_locals.clone_from(synthesized_locals);
@@ -114,8 +149,11 @@ pub(crate) fn lint_with_synthesized_locals(
         matches!(&item.kind, radix_hir::HirItemKind::Import(import) if import.target.is_some())
     });
     ctx.mutating_methods = method_receiver_mutation::collect(hir, types, interner);
+    ctx.stage_entry_contracts =
+        collect_stage_entry_contracts(hir, resolver, types, interner, annotation_bindings);
     ctx.collect_items(hir);
     ctx.mark_type_extent_uses();
+    ctx.mark_annotation_contract_uses(hir);
     ctx.check_program(hir);
 
     let mut errors = ctx.errors;
@@ -232,6 +270,10 @@ struct LintContext<'a> {
     /// recorded — immediate source and family root alike — because SEM065
     /// reads the initializer's immediate place root.
     shared_into_var: FxHashSet<radix_hir::DefId>,
+    /// Imported annotation-contract `DefId`s bound to a graphics stage
+    /// (`vertex` or `fragment`) in the caller-supplied target bindings.
+    /// Top-level functions annotated with one of these are entry points.
+    stage_entry_contracts: FxHashSet<radix_hir::DefId>,
     /// Compiler-synthesized locals (such as range `apud` coordinates) that do
     /// not emit unused-variable or shadowed-variable findings.
     synthesized_locals: FxHashSet<radix_hir::DefId>,
@@ -278,6 +320,7 @@ impl<'a> LintContext<'a> {
             alias_of: handroll::FxHashMap::default(),
             page_params: FxHashSet::default(),
             shared_into_var: FxHashSet::default(),
+            stage_entry_contracts: FxHashSet::default(),
             synthesized_locals: FxHashSet::default(),
         }
     }
@@ -318,6 +361,15 @@ impl<'a> LintContext<'a> {
                         .iter()
                         .any(|annotation| self.interner.resolve(annotation.family) == "nondum") => {
                 }
+                // A function carrying an imported annotation contract bound to a
+                // graphics stage (`vertex` / `fragment`) is an entry point, not
+                // unused local dead code.
+                HirItemKind::Function(_)
+                    if item.annotations.iter().any(|annotation| {
+                        annotation
+                            .contract_id
+                            .is_some_and(|id| self.stage_entry_contracts.contains(&id))
+                    }) => {}
                 HirItemKind::Function(func) if !item.def_id.is_hir_synthetic() => {
                     self.functions.push((
                         item.def_id,
@@ -353,6 +405,57 @@ impl<'a> LintContext<'a> {
                 self.types.get_index(id)
             {
                 self.used.insert(*def_id);
+            }
+        }
+    }
+
+    /// Annotation applications that resolved to an imported contract count as
+    /// uses of the import that brought that contract into scope.
+    fn mark_annotation_contract_uses(&mut self, hir: &HirModule) {
+        let mut used_contracts = FxHashSet::default();
+        collect_annotation_contract_ids(&hir.entry_annotations, &mut used_contracts);
+        for item in &hir.items {
+            collect_annotation_contract_ids(&item.annotations, &mut used_contracts);
+            if let HirItemKind::Struct(strukt) = &item.kind {
+                for field in &strukt.fields {
+                    collect_annotation_contract_ids(&field.annotations, &mut used_contracts);
+                }
+                for method in &strukt.methods {
+                    collect_annotation_contract_ids(&method.annotations, &mut used_contracts);
+                }
+            }
+        }
+        if used_contracts.is_empty() {
+            return;
+        }
+        for contract_id in &used_contracts {
+            self.used.insert(*contract_id);
+        }
+        for item in &hir.items {
+            let HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            for import_item in &import.items {
+                if import.selective {
+                    if self
+                        .resolver
+                        .selective_import_type(import_item.def_id)
+                        .and_then(|ty| struct_def_of_type(self.types, ty))
+                        .is_some_and(|struct_def| used_contracts.contains(&struct_def))
+                    {
+                        self.used.insert(import_item.def_id);
+                    }
+                    continue;
+                }
+                let binding = import_item.alias.unwrap_or(import_item.name);
+                if self
+                    .resolver
+                    .imported_file_type_exports(binding)
+                    .iter()
+                    .any(|export| used_contracts.contains(&export.def_id))
+                {
+                    self.used.insert(import_item.def_id);
+                }
             }
         }
     }
@@ -1191,4 +1294,106 @@ fn root_place_def_id(expr: &HirExpression) -> Option<radix_hir::DefId> {
         | HirExpressionKind::NonNull(base, _) => root_place_def_id(base),
         _ => None,
     }
+}
+
+/// Record every resolved user annotation-contract `DefId` attached to a node.
+fn collect_annotation_contract_ids(
+    annotations: &[HirAnnotation],
+    out: &mut FxHashSet<radix_hir::DefId>,
+) {
+    for annotation in annotations {
+        if let Some(contract_id) = annotation.contract_id {
+            out.insert(contract_id);
+        }
+    }
+}
+
+/// Unwrap aliases to reach an imported nominal struct `DefId`, if any.
+fn struct_def_of_type(types: &TypeTable, ty: crate::TypeId) -> Option<radix_hir::DefId> {
+    let mut current = ty;
+    loop {
+        match types.get(current) {
+            Type::Struct(def_id) => return Some(*def_id),
+            Type::Alias(_, inner) => current = *inner,
+            _ => return None,
+        }
+    }
+}
+
+/// Whether a target annotation-binding spelling marks a graphics stage entry point.
+///
+/// Field attributes such as `builtin(position)` and arbitrary non-stage bindings
+/// return false so dead-function detection stays active for non-entry contracts.
+fn is_stage_entry_binding(spelling: &str) -> bool {
+    matches!(spelling, "vertex" | "fragment")
+}
+
+/// Resolve imported contract `DefId`s whose library route (`<specifier>.<name>`)
+/// is bound to a graphics stage (`vertex` / `fragment`) in `annotation_bindings`.
+///
+/// Keying on imported export `DefId`s ensures a same-spelled local annotation
+/// class never inherits an imported contract's stage entry-point status.
+fn collect_stage_entry_contracts(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+    annotation_bindings: &BTreeMap<String, BTreeSet<String>>,
+) -> FxHashSet<radix_hir::DefId> {
+    let mut stage_contracts = FxHashSet::default();
+    if annotation_bindings.is_empty() {
+        return stage_contracts;
+    }
+    for item in &hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        let Some(specifier) = interner.strings().get(import.path.0 as usize) else {
+            continue;
+        };
+        for import_item in &import.items {
+            if import.selective {
+                let canonical =
+                    resolver.imported_export_canonical_name(import.path, import_item.name);
+                let Some(member_name) = interner.strings().get(canonical.0 as usize) else {
+                    continue;
+                };
+                if annotation_bindings
+                    .get(&format!("{specifier}.{member_name}"))
+                    .is_some_and(|spellings| {
+                        spellings
+                            .iter()
+                            .any(|spelling| is_stage_entry_binding(spelling))
+                    })
+                {
+                    stage_contracts.insert(import_item.def_id);
+                    if let Some(struct_def) = resolver
+                        .selective_import_type(import_item.def_id)
+                        .and_then(|ty| struct_def_of_type(types, ty))
+                    {
+                        stage_contracts.insert(struct_def);
+                    }
+                }
+                continue;
+            }
+            let namespace = import_item.alias.unwrap_or(import_item.name);
+            for export in resolver.imported_file_type_exports(namespace) {
+                let canonical = resolver.imported_export_canonical_name(namespace, export.member);
+                let Some(member_name) = interner.strings().get(canonical.0 as usize) else {
+                    continue;
+                };
+                if annotation_bindings
+                    .get(&format!("{specifier}.{member_name}"))
+                    .is_some_and(|spellings| {
+                        spellings
+                            .iter()
+                            .any(|spelling| is_stage_entry_binding(spelling))
+                    })
+                {
+                    stage_contracts.insert(export.def_id);
+                }
+            }
+        }
+    }
+    stage_contracts
 }

@@ -3452,6 +3452,17 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     pass_config.namespace_seams = namespace_seams;
     pass_config.namespace_declarations = namespace_declarations;
     pass_config.file_interfaces = file_interfaces;
+    pass_config.annotation_bindings = if session.config.has_explicit_target_bindings() {
+        session
+            .config
+            .target_bindings
+            .annotations
+            .iter()
+            .map(|(route, symbol)| (route.clone(), std::collections::BTreeSet::from([symbol.clone()])))
+            .collect()
+    } else {
+        session.config.lint_annotation_bindings.clone()
+    };
     pass_config.locale_pack = lex_pack;
     pass_config.import_path_templates = session.config.import_path_templates.clone();
     pass_config.complexity_budget = session.config.complexity_budget;

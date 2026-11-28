@@ -341,6 +341,17 @@ fn check_source_deferring_locale(
     // Import templates are caller-owned context: file discovery must use the
     // same expansion policy as semantic path validation, not config defaults.
     pass_config.import_path_templates = templates.cloned();
+    let explicit_bindings = locale_config.has_explicit_target_bindings();
+    pass_config.annotation_bindings = if explicit_bindings {
+        locale_config
+            .target_bindings
+            .annotations
+            .iter()
+            .map(|(route, symbol)| (route.clone(), std::collections::BTreeSet::from([symbol.clone()])))
+            .collect()
+    } else {
+        locale_config.lint_annotation_bindings.clone()
+    };
     if let Some(path) = source_path_for_import_contract(name) {
         let contract = crate::program::compile::import_contract_for_file_with_config(
             &path,
@@ -374,6 +385,17 @@ fn check_source_deferring_locale(
         pass_config.namespace_seams = contract.namespace_seams;
         pass_config.namespace_declarations = contract.namespace_declarations;
         pass_config.file_interfaces = contract.file_interfaces;
+        for (route, symbols) in crate::program::compile::load_library_annotation_bindings_for_config(
+            locale_config,
+            &contract.library_package_roots,
+            backend,
+        ) {
+            pass_config
+                .annotation_bindings
+                .entry(route)
+                .or_default()
+                .extend(symbols);
+        }
     }
     // Forward the merged reader after discovery so imported and local
     // intrinsic spellings resolve through one semantic surface.

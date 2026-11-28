@@ -946,3 +946,93 @@ main {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn package_analysis_explicit_target_bindings_do_not_inherit_inactive_stage_roles() {
+    let dir = temp_root("explicit-target-bindings-package");
+    let lib = dir.join("triga");
+    fs::create_dir_all(lib.join("src")).expect("create library src");
+    fs::write(
+        lib.join("faber.toml"),
+        "[package]\nname = \"triga\"\n[library]\nprovider = \"triga\"\n\
+         [paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"wgsl-text\", \"rust\"]\n\
+         [target.wgsl-text]\nbindings = \"wgsl-bindings.toml\"\n\
+         [target.rust]\nbindings = \"rust-bindings.toml\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        lib.join("wgsl-bindings.toml"),
+        "[annotations.\"triga:shader.Vertex\"]\nsymbol = \"vertex\"\n",
+    )
+    .expect("write wgsl bindings");
+    fs::write(
+        lib.join("rust-bindings.toml"),
+        "[annotations.\"triga:shader.Note\"]\nsymbol = \"marker\"\n",
+    )
+    .expect("write rust bindings");
+    fs::write(
+        lib.join("src/shader.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\n@ annotation { target = fn }\nclass Vertex {\n}\n\n\
+         @ public\n@ annotation { target = fn }\nclass Note {\n}\n",
+    )
+    .expect("write shader contracts");
+
+    let app = dir.join("app.fab");
+    fs::write(
+        &app,
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"triga:shader\"\n\n\
+         @ Vertex\nfn unlit_vertex(int x) → int {\n    return x\n}\n",
+    )
+    .expect("write app");
+
+    let spec = discover_package(&app).expect("discover package");
+    let resolver = LibraryResolver::with_optional_home(Some(dir.clone()));
+
+    // 1. Target-agnostic package analysis (no explicit target or bindings) discovers
+    //    wgsl-text's `vertex` stage binding and suppresses WARN003.
+    let agnostic = analyze_package_spec(
+        &Config::default(),
+        spec.clone(),
+        &resolver,
+        false,
+        None,
+        &test_seams(),
+    )
+    .expect("target-agnostic package analysis should succeed");
+    assert!(
+        !agnostic
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("unused_function")),
+        "target-agnostic package analysis should suppress WARN003: {:?}",
+        agnostic.diagnostics
+    );
+
+    // 2. Explicit `Config::target_bindings` WITHOUT setting `target_explicit`:
+    //    routes absent from explicit bindings must NOT inherit wgsl-text's
+    //    `vertex` role and MUST emit WARN003.
+    let mut explicit_bindings = radix_module::driver::TargetBindings::default();
+    explicit_bindings
+        .annotations
+        .insert("triga:shader.Note".to_owned(), "marker".to_owned());
+    let explicit_config = Config::default().with_target_bindings(explicit_bindings);
+    assert!(!explicit_config.target_explicit);
+    let explicit = analyze_package_spec(
+        &explicit_config,
+        spec,
+        &resolver,
+        false,
+        None,
+        &test_seams(),
+    )
+    .expect("package analysis with explicit target bindings should succeed");
+    assert!(
+        explicit
+            .diagnostics
+            .iter()
+            .any(|d| d.code == Some("WARN003") && d.issue() == Some("unused_function")),
+        "explicit target_bindings omitting Vertex must emit WARN003 in package analysis: {:?}",
+        explicit.diagnostics
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -27,6 +27,7 @@ use handroll::FxHashMap;
 pub use radix_types::DeviceMode;
 use radix_types::KernelLowering;
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -253,6 +254,28 @@ pub struct Config {
     /// unmatched library calls can fail closed in the leaf emitter. Other targets ignore them.
     pub target_bindings: TargetBindings,
 
+    /// Whether [`Self::target_bindings`] was explicitly supplied by the caller
+    /// (for example via [`Self::with_target_bindings`]), even when empty.
+    ///
+    /// When true (or when [`Self::target_bindings`] is non-empty), those bindings
+    /// are authoritative and advisory library manifest discovery does not merge
+    /// bindings from inactive targets.
+    pub target_bindings_explicit: bool,
+
+    /// Whether [`Self::target`] was explicitly chosen (CLI `--target` or manifest
+    /// `[build] target`) rather than an implicit analysis default.
+    ///
+    /// Advisory library annotation-binding loading scopes `[target.<name>].bindings`
+    /// strictly to [`Self::target`] when true, and collects order-independent
+    /// per-route spelling sets across declared library target tables during
+    /// target-agnostic checks when false.
+    pub target_explicit: bool,
+
+    /// Advisory route-to-spellings map loaded from imported libraries' binding
+    /// manifests for lint classification only (never consumed by codegen).
+    /// Entries in [`Self::target_bindings`] take precedence per route.
+    pub lint_annotation_bindings: BTreeMap<String, BTreeSet<String>>,
+
     /// Whether the generated program receives an emitted-host worker-count policy.
     /// `None` leaves source output unchanged; a policy emits a fixed count or runtime
     /// half-core computation for Python, C, Swift, Go, and TypeScript targets.
@@ -313,6 +336,9 @@ impl Default for Config {
             defer_imported_praefixum: false,
             cross_module_numeric_specialize: CrossModuleNumericSpecializePolicy::RefuseAndPrune,
             target_bindings: TargetBindings::default(),
+            target_bindings_explicit: false,
+            target_explicit: false,
+            lint_annotation_bindings: BTreeMap::new(),
             host_worker_count: None,
             #[cfg(feature = "mir-clif")]
             clif_engine: crate::ClifEngine::default(),
@@ -332,6 +358,13 @@ impl Config {
     #[must_use]
     pub fn with_target(mut self, target: Target) -> Self {
         self.target = target;
+        self
+    }
+
+    /// Record whether [`Self::target`] was explicitly chosen by the caller or manifest.
+    #[must_use]
+    pub fn with_target_explicit(mut self, explicit: bool) -> Self {
+        self.target_explicit = explicit;
         self
     }
 
@@ -391,11 +424,21 @@ impl Config {
         self
     }
 
-    /// Install the opaque target-binding maps (route to spelling).
+    /// Install the opaque target-binding maps (route to spelling) and mark
+    /// them authoritative so advisory manifest discovery does not merge
+    /// bindings from other targets.
     #[must_use]
     pub fn with_target_bindings(mut self, bindings: TargetBindings) -> Self {
         self.target_bindings = bindings;
+        self.target_bindings_explicit = true;
         self
+    }
+
+    /// Whether the caller explicitly supplied target bindings (either through
+    /// [`Self::with_target_bindings`] or by populating [`Self::target_bindings`]).
+    #[must_use]
+    pub fn has_explicit_target_bindings(&self) -> bool {
+        self.target_bindings_explicit || !self.target_bindings.is_empty()
     }
 
     /// Set the warning-promotion policy applied at the compilation boundary.
