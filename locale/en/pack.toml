@@ -3588,7 +3588,7 @@ help = "Use a numeric step, such as `step 2`."
 
 [diagnostics.SEM011.issues.range_step_not_positive]
 message = "range step must be positive"
-help = "write a positive step; the range bounds pick the direction (10 ‥ 0 step 2 counts down)"
+help = "write a positive step; for an explicit two-bound range, its bounds pick the direction (10 ‥ 0 step 2 counts down)"
 
 [diagnostics.SEM011.issues.intervallum_bound_required]
 message = "range bound type must be int or instant"

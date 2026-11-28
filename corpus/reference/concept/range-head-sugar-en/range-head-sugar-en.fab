@@ -99,9 +99,37 @@ main {
         print i, j
     }
 
+    print "nested and lockstep negative implied ranges"
+
+    for exclusive 2 let i, inclusive negative_bound let j {
+        print i, j
+    }
+
+    for exclusive 2 and inclusive negative_bound let i and j {
+        print i, j
+    }
+
+    print "stepped implied bounds"
+
+    for exclusive negative_bound step 2 let i {
+        print i
+    }
+
+    for inclusive negative_bound step 2 let i {
+        print i
+    }
+
+    for inclusive 0 step 2 let i {
+        print i
+    }
+
     print "explicit descending"
 
     for range 0 ‥ -3 let i {
+        print i
+    }
+
+    for range 10 … 0 step 5 let i {
         print i
     }
 
@@ -150,10 +178,16 @@ nested implied ranges
 lockstep implied ranges
 0 0
 1 1
+nested and lockstep negative implied ranges
+stepped implied bounds
+0
 explicit descending
 0
 -1
 -2
+10
+5
+0
 u64 bound
 0
 1

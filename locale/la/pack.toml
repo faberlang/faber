@@ -3143,7 +3143,7 @@ help = "use a numeric range step"
 
 [diagnostics.SEM011.issues.range_step_not_positive]
 message = "gradus intervalli positivus esse debet"
-help = "gradum positivum scribe; fines intervalli directionem monstrant (10 ‥ 0 per 2 descendit)"
+help = "gradum positivum scribe; fines directionem statuunt in intervallo explicito duobus finibus scripto"
 
 [diagnostics.SEM011.issues.intervallum_bound_required]
 message = "intervallum bound type must be numerus or instans"

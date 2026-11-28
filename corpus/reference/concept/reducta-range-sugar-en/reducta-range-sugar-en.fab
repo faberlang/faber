@@ -62,6 +62,14 @@ main {
         return k
     }
 
+    print reduce via product exclusive 0
+    print reduce via product inclusive 0
+    print reduce via sum exclusive 5 step 2
+    print reduce via sum inclusive 4 step 2
+    print reduce via sum inclusive 0 let k {
+        return k + 1
+    }
+
     print reduce via max from 0 ‥ 0
     print reduce via max exclusive 0
 
@@ -96,6 +104,11 @@ none
 none
 0
 none
+1
+0
+6
+6
+1
 none
 none
 0

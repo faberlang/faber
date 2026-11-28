@@ -4,7 +4,7 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
 category = "loop"
 canonical = true
-summary = "The four range forms: exclusive `‥`, inclusive `…`, `until` (inclusive) and `before` (exclusive); the bounds pick the direction."
+summary = "Explicit two-bound ranges follow their bounds in either direction; implied exclusive/inclusive ranges ascend from zero."
 syntax = "for range <a>‥<b> let <i> { }"
 related = ["ex", "de", "ab"]
 locale = "en"
@@ -22,8 +22,10 @@ locale = "en"
 #     `3 until 6` yields 3, 4, 5, 6.
 #   • `a before b` (la `ante`) — the word form with an exclusive end:
 #     `3 before 6` yields 3, 4, 5.
-#   • The direction lives in the bounds: the step is always a positive
+#   • The direction of explicit two-bound ranges lives in their bounds: the step is always a positive
 #     stride, so `10…0 step 5` counts down through 10, 5, 0.
+#   • Implied `exclusive` / `inclusive` ranges instead ascend from 0; a
+#     negative bound yields no iterations.
 #   • The loop binder takes no type slot: `for range a‥b let i { }` binds
 #     each element fresh (a `mut i` binder exists for bodies that rebind).
 #
@@ -40,8 +42,10 @@ locale = "en"
 #
 # POLICY:
 #   `‥` and `before` exclude the end bound; `…` and `until` include it.
-#   A negative bound is just a start or end like any other: `-2‥2` climbs
-#   from -2 up to (but not including) 2, and `2…-2 step 2` descends to the
+#   Explicit two-bound ranges are bidirectional; implied zero-start ranges
+#   ascend only. A negative implied bound yields no iterations.
+#   A negative bound in an explicit range is just a start or end like any other:
+#   `-2‥2` climbs from -2 up to (but not including) 2, and `2…-2 step 2` descends to the
 #   inclusive -2.
 
 main {

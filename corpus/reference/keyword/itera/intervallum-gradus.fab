@@ -17,11 +17,12 @@ locale = "en"
 #
 # What this teaches:
 #   • range iteration with a step value using `per` — controls stride between elements
-#   • descending ranges: the step is a positive stride, the bounds pick the direction
+#   • descending explicit two-bound ranges: the step is a positive stride,
+#     and the bounds pick the direction
 #   • exclusive (`‥`) vs inclusive (`…`) range bounds with step
 #
 # Common mistakes:
-#   • Using a step value that never reaches the end bound — the step is always a positive stride (zero or negative is an error); the bounds alone decide whether the range counts up or down.
+#   • Using a step value that never reaches the end bound — the step is always a positive stride (zero or negative is an error); explicit two-bound bounds decide whether the range counts up or down. Implied `exclusive` / `inclusive` ranges ascend from zero.
 #
 # See also: ex, de, ab
 # =============================================================================
@@ -54,7 +55,8 @@ main {
         print i
     }
 
-    # Descending: the bounds pick the direction, the step stays positive
+    # Descending explicit two-bound range: the bounds pick the direction,
+    # the step stays positive
     for range 10 ‥ 0 step 1 let i {
         print i
     }

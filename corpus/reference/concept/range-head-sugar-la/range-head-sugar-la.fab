@@ -28,6 +28,72 @@ incipit {
     itera usque terminus sit i {
         nota i
     }
+
+    sit numerus terminus_negativus ← -3
+
+    itera ante 0 sit i {
+        nota i
+    }
+
+    itera usque 0 sit i {
+        nota i
+    }
+
+    itera ante terminus_negativus sit i {
+        nota i
+    }
+
+    itera usque terminus_negativus sit i {
+        nota i
+    }
+
+    itera ante -3 sit i {
+        nota i
+    }
+
+    itera usque -3 sit i {
+        nota i
+    }
+
+    itera ante terminus per 2 sit i {
+        nota i
+    }
+
+    itera usque terminus per 2 sit i {
+        nota i
+    }
+
+    itera ante terminus_negativus per 2 sit i {
+        nota i
+    }
+
+    itera usque terminus_negativus per 2 sit i {
+        nota i
+    }
+
+    itera ante 2 sit i, usque 1 sit j {
+        nota i, j
+    }
+
+    itera ante 2 et usque 1 sit i et j {
+        nota i, j
+    }
+
+    itera ante 2 sit i, usque terminus_negativus sit j {
+        nota i, j
+    }
+
+    itera ante 2 et usque terminus_negativus sit i et j {
+        nota i, j
+    }
+
+    itera ab 0 ‥ -3 sit i {
+        nota i
+    }
+
+    itera ab 10 … 0 per 5 sit i {
+        nota i
+    }
 }
 
 +++ text stdout
@@ -49,3 +115,21 @@ incipit {
 2
 3
 4
+0
+0
+2
+0
+2
+4
+0 0
+0 1
+1 0
+1 1
+0 0
+1 1
+0
+-1
+-2
+10
+5
+0

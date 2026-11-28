@@ -39,6 +39,38 @@ incipit {
     nota reducta via summa ante 0 sit k {
         redde k
     }
+
+    sit numerus terminus_negativus ← -3
+
+    nota reducta via summa ante terminus_negativus
+    nota reducta via summa usque terminus_negativus
+    nota reducta via summa ante -3
+    nota reducta via factum usque -1
+    nota reducta via numeratio ante -3
+    nota reducta via omnia usque -1 sit k {
+        redde verum
+    }
+    nota reducta via quilibet ante -3 sit k {
+        redde falsum
+    }
+    nota reducta via maxima ante -3
+    nota reducta via minima usque -3
+    nota reducta via prima usque -3 sit k {
+        redde verum
+    }
+    nota reducta via factum ante 0
+    nota reducta via factum usque 0
+    nota reducta via summa ante 5 per 2
+    nota reducta via summa usque 4 per 2
+    nota reducta via summa usque 0 sit k {
+        redde k + 1
+    }
+    nota reducta via summa ante terminus_negativus sit k {
+        redde k
+    }
+    nota reducta via maxima usque -3 sit k {
+        redde k
+    }
 }
 
 +++ text stdout
@@ -54,3 +86,20 @@ nihil
 nihil
 0
 0
+0
+0
+0
+1
+0
+verum
+falsum
+nihil
+nihil
+nihil
+1
+0
+6
+6
+1
+0
+nihil

@@ -2632,16 +2632,24 @@ prefer sugar. Choose per module or file.
 - In an `遍歷 ... 執行緒` lane body, `傳回 執行緒` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `傳回` stays forbidden there; `傳回 執行緒` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `繼續` (en `continue`) also ends the current lane when used at that lane's top level.
 - A host `遍歷 ... 執行緒` lane body follows the kernel rules for effects and escaping errors. A direct host effect written in the lane body (such as `print`) is refused with `unproved_call_effect`, the same refusal the same effect gets inside a called helper. An error (`拋出`/`throw`) that escapes the lane is admitted, and the winner is the lowest failing lane's first throw site in program order, identical at every thread count including 1. Outside `do batch` (`執行 gregatim`, legacy `執行 全部`) it is delivered at loop completion to the enclosing `捕捉`/`catch` or caller; inside `do batch` it is delivered at the next host read or the `do batch` handler. Writes to mutated targets from other lanes on a failing loop are unspecified (partial): only the winning error is deterministic, and backends are not required to roll back lanes after the failing one. Fatal faults are unchanged.
 
-**Range step and direction (`range_tail`, `每`).** The bounds alone pick the
-direction of a range: `a ‥ b` and `a … b` count up when `a <= b` and count down
-when `a > b`. The optional `每` step is a *positive stride* applied in
-whatever direction the range moves, so `10 ‥ 0 每 2` yields `10 8 6 4 2`, `0 ‥ 10
-每 2` yields `0 2 4 6 8`, and `10 … 0 每 5` yields `10 5 0`. A step is never
-signed: a zero or negative step is an error, a compile error
-(`range_step_not_positive`) when the step is a literal and a run-time trap
-otherwise. Equal bounds walk the ascending way (`5 ‥ 5` is empty, `5 … 5` is the
-single value `5`). The step never changes which endpoint a range includes:
-`…` includes its end only when the progression reaches it.
+**Range step and direction (`range_tail`, `每`).** Explicit two-bound ranges
+`a ‥ b` and `a … b` count up when `a <= b` and count down when `a > b`.
+Their optional `每` step is a *positive stride* applied in that direction, so
+`10 ‥ 0 每 2` yields `10 8 6 4 2`, `0 ‥ 10 每 2` yields `0 2 4 6 8`, and
+`10 … 0 每 5` yields `10 5 0`. Equal two-bound ranges walk the ascending way
+(`5 ‥ 5` is empty, `5 … 5` is the single value `5`). The step never changes
+which endpoint an explicit range includes: `…` includes its end only when the
+progression reaches it.
+
+Implied-zero `exclusive n` (la `ante n`) and `inclusive n` (la `usque n`)
+forms are strictly ascending in iteration and reductions. `exclusive n` visits
+`i < n` and is empty when `n <= 0`; `inclusive n` visits `i <= n`, is empty
+when `n < 0`, and includes `i = 0` once when `n = 0`. Literal and run-time
+negative bounds are accepted. The end and any written step are evaluated once
+at range entry; the step must be positive even when the bound is non-positive.
+Zero or negative steps trap with `range step must be positive`. Empty implied-range reductions yield
+the identity for `sum`, `product`, `count`, `all`, and `any`, and `none` for
+`max`, `min`, and `first`.
 
 A range value carries its step in its type: `range<T>` has step 1, and
 `range<T, S>` carries the compile-time constant `S > 0`, as in
