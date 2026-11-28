@@ -724,6 +724,9 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
         "ordo_conversio_recovery_unsupported" => {
             Some("remove the `⊥` default; this ordo conversion cannot fail".to_owned())
         }
+        "shaped_conversion_execution_unsupported" => {
+            Some("remove the shaped conversion; `↠` and `↞` cannot execute yet".to_owned())
+        }
         "conversio_assign_route_unsupported" => {
             Some("write `target ← source ↦ T` instead of `↤` for this conversion".to_owned())
         }

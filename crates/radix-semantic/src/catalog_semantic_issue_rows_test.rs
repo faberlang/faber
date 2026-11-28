@@ -479,3 +479,37 @@ fn explicit_value_marker_and_capture_have_distinct_catalog_help() {
         );
     }
 }
+
+#[test]
+fn shaped_conversion_execution_refusal_has_catalog_and_pack_rows() {
+    let issue = "shaped_conversion_execution_unsupported";
+    let args = [DiagnosticArg::new("issue", issue)];
+    assert_eq!(
+        super::semantic_spec(SemanticErrorKind::ConversionInvalid).code,
+        "SEM016"
+    );
+    assert!(super::semantic_help(SemanticErrorKind::ConversionInvalid, &args).is_some());
+    let neighbour = [DiagnosticArg::new(
+        "issue",
+        "conversio_assign_route_unsupported",
+    )];
+    assert_eq!(
+        super::semantic_help(SemanticErrorKind::ConversionInvalid, &neighbour).as_deref(),
+        Some("write `target ← source ↦ T` instead of `↤` for this conversion")
+    );
+    for lang in ["en", "la"] {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
+        let text = fs::read_to_string(path).expect("read locale pack");
+        let pack: toml::Table = text.parse().expect("locale pack parses");
+        let row = &pack["diagnostics"]["SEM016"]["issues"][issue];
+        for field in ["message", "help"] {
+            assert!(
+                row.get(field)
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|s| !s.is_empty()),
+                "{lang}: missing {field}"
+            );
+        }
+    }
+}

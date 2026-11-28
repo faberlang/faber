@@ -4232,6 +4232,10 @@ help = "only an {ordo} whose members are numbers converts to and from numerus; c
 message = "this {ordo} conversion cannot fail, so it takes no `⊥` default"
 help = "remove the `⊥` default; this {ordo} conversion cannot fail"
 
+[diagnostics.SEM016.issues.shaped_conversion_execution_unsupported]
+message = "conversio per figuram nondum exsecutionem sustinet"
+help = "remove conversionem per figuram; `↠` et `↞` nondum exsequi possunt"
+
 [diagnostics.SEM016.issues.conversio_assign_route_unsupported]
 message = "`↤` does not yet convert through an {ordo} row"
 help = "write `target ← source ↦ T` instead of `↤` for this conversion"

@@ -236,6 +236,16 @@ Recoverable errors:
 
 `coalesce` is also local nullable elimination in expression position (`T ∪ none coalesce T → T`). It is not logical `or` (la `aut`).
 
+## Shaped conversion arrows (not yet admitted)
+
+`↠` and `↞` are reserved for elementwise width conversion of fixed-rank
+numeric `tensor`, `vector`, and `matrix` values. `value ↠ ElemType` names a
+scalar target element and preserves the container and shape; `place ↞ value`
+and a typed declaration with `↞` use the destination type and require the same
+family and shape. Their precedence, `via` and `⊥` tails follow `↦` and `↤`,
+respectively; `↞` requires a concrete place and associates right. These forms
+are not yet parsed or executable; do not use them in programs.
+
 ## Conversion-Directed Assignment (`↤`)
 
 `place ↤ value` evaluates the right side, converts it to the statically known
