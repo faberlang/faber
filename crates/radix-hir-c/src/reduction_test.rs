@@ -615,3 +615,37 @@ fn floating_range_product_stays_refused() {
         "range-sum term that is not a finite integer"
     );
 }
+
+#[test]
+fn boolean_range_reductions_use_ascending_members() {
+    use radix_codegen_shared::Codegen;
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+    let source = crate::test_support::inline(
+        "main {\n let int n ← -2\n print reduce via count exclusive n let i { return i ≻ 0 }\n print reduce via all inclusive n let i { return i ≻ 0 }\n print reduce via any inclusive 0 let i { return i ≻ 0 }\n print reduce via all from 2 … 0 let i { return i ≻ 0 }\n print reduce via count inclusive 2 let i { return i ≻ 0 }\n}",
+    );
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let analyzed =
+        analyze_source(&session, "boolean.fab", &source, AnalyzeRequest::default()).unwrap();
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "0\nverum\nfalsum\nfalsum\n2\n"
+    );
+}
+
+#[test]
+fn boolean_range_reductions_do_not_skip_terms_and_refuse_filters() {
+    let stderr = crate::test_support::run_c_failure(
+        "main { print reduce via any inclusive 2 let i { return 1 / (1 - i) ≻ 0 } }",
+    );
+    assert!(stderr.contains("integer division failed"), "{stderr}");
+    assert_eq!(
+        crate::test_support::rejected(
+            "main { print reduce via count inclusive 2 let i if i ≻ 0 { return true } }"
+        ),
+        "filtered reduction"
+    );
+}

@@ -4551,7 +4551,7 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value).with_effect(true))
     }
 
-    /// Emit a scalar integer range sum or product with checked exact arithmetic.
+    /// Emit integer range sum/product and body-based boolean count/all/any.
     /// Other reduction shapes keep a named refusal.
     fn range_sum_reduction(&mut self, expression: &HirExpression) -> Result<Operand, CodegenError> {
         let HirExpressionKind::Reduction {
@@ -4571,7 +4571,11 @@ impl Emitter<'_> {
         };
         if !matches!(
             op,
-            radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Product
+            radix_hir::HirReductionOp::Sum
+                | radix_hir::HirReductionOp::Product
+                | radix_hir::HirReductionOp::Count
+                | radix_hir::HirReductionOp::All
+                | radix_hir::HirReductionOp::Any
         ) || !coordinates.is_empty()
             || group.is_some()
             || *filum
@@ -4590,6 +4594,59 @@ impl Emitter<'_> {
                 _ => return Err(not_yet("range-sum term outside a single return")),
             }),
         };
+
+        use radix_hir::HirReductionOp;
+        if matches!(
+            op,
+            HirReductionOp::Count | HirReductionOp::All | HirReductionOp::Any
+        ) {
+            let Some(term) = term else {
+                return Err(not_yet("boolean range reduction without a body"));
+            };
+            let Some(binding) = *binding else {
+                return Err(not_yet("range reduction without an element binding"));
+            };
+            let accumulator = format!("faber_t{}", self.temps);
+            self.temps += 1;
+            let count = *op == HirReductionOp::Count;
+            let (ty, initial, value_type) = if count {
+                ("faber_i128", "0", Value::Exact)
+            } else {
+                (
+                    "bool",
+                    if *op == HirReductionOp::All {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                    Value::Truth,
+                )
+            };
+            let mut text = format!("(__extension__ ({{ {ty} {accumulator} = {initial}; ");
+            self.range_loop_with_body(&mut text, binding, source, *mutable, |emitter, out| {
+                let value = emitter.expr(term)?;
+                if value.value != Value::Truth {
+                    return Err(unsupported(
+                        "boolean range reduction term that is not boolean",
+                    ));
+                }
+                let update = match op {
+                    HirReductionOp::Count => format!(
+                        "{accumulator} = faber_add({accumulator}, (faber_i128)({}));",
+                        value.text
+                    ),
+                    HirReductionOp::All => {
+                        format!("{accumulator} = {accumulator} & ({});", value.text)
+                    }
+                    _ => format!("{accumulator} = {accumulator} | ({});", value.text),
+                };
+                emitter.line(out, &update);
+                Ok(())
+            })?;
+            text.push_str(&accumulator);
+            text.push_str("; }))");
+            return Ok(Operand::new(text, value_type).with_effect(true));
+        }
 
         let (identity, helper) = if *op == radix_hir::HirReductionOp::Product {
             self.support.need(Helper::Mul);
