@@ -117,7 +117,6 @@ fn explicit_value_family_and_options() {
     let family = [
         types.bounded_array(int, n),
         types.ranged_array(int, 1, Some(4)),
-        types.ranged_array(int, 1, None),
         types.bounded_octeti(n),
         types.bounded_textus(n),
         types.bounded_ascii(n),
@@ -137,7 +136,8 @@ fn explicit_value_family_and_options() {
     let pages = types.pages(n);
     let words = types.words(n);
     let list = types.array(int);
-    for ty in [pages, words, list, int] {
+    let unbounded_range = types.ranged_array(int, 1, None);
+    for ty in [pages, words, list, unbounded_range, int] {
         let option = types.option(ty);
         assert!(!types.is_explicit_value(ty));
         assert!(!types.is_explicit_value_through_option(option));

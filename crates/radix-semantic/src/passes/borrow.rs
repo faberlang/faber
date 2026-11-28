@@ -1179,11 +1179,6 @@ impl<'a> BorrowChecker<'a> {
     /// Borrowing locals supply a region key; ordinary reads and ownership
     /// acquisitions do not create a borrow just because they initialize a local.
     fn check_local_init(&mut self, local: &radix_hir::HirLocal, init: &HirExpression) {
-        if !local.ty.is_some_and(|ty| {
-            self.types.is_ref_view(ty) || self.types.is_copy_view(ty) || self.types.is_own_view(ty)
-        }) {
-            self.check_bounded_named_place(init);
-        }
         if local.ty.is_some_and(|ty| self.types.is_mut_view(ty))
             && let Some(param) = Self::root_def_id(init).and_then(|d| self.nonmut_tensor_origin(d))
         {
@@ -4526,7 +4521,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 self.bounded_buffer_roots = bounded_buffer_roots;
             }
             HirExpressionKind::Assign(target, value) => {
-                self.check_bounded_named_place(value);
+                // Type checking already diagnoses bounded named assignment sources.
                 let rebind = if self.flow_depth == 0 {
                     Rebind::Must
                 } else {

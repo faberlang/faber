@@ -1247,6 +1247,7 @@ impl TypeChecker<'_> {
             self.reinstate_flow_fact(def_id, info);
         }
         let value_ty = self.check_store_expr(value, target_ty, site);
+        self.reject_explicit_named_store(value, value_ty, Some(target_ty));
         // The store happens after its right-hand side: prove an indexed target
         // against the facts that survive it.
         self.record_store_index_proof(target);

@@ -175,6 +175,61 @@ impl IntSlot {
 }
 
 impl TypeChecker<'_> {
+    /// Refuse an unmarked binding or assignment of an explicit value from a named place.
+    /// The source has already been checked; do not visit it again.
+    pub(super) fn reject_explicit_named_store(
+        &mut self,
+        expr: &HirExpression,
+        value_ty: TypeId,
+        slot_ty: Option<TypeId>,
+    ) {
+        let value_ty = self.resolve_inferred_type(value_ty);
+        let marked = slot_ty
+            .map(|ty| self.resolve_inferred_type(ty))
+            .is_some_and(|ty| {
+                self.types.is_ref_view(ty)
+                    || self.types.is_own_view(ty)
+                    || self.types.is_copy_view(ty)
+            });
+        if !self.types.is_explicit_value_through_option(value_ty) || marked {
+            return;
+        }
+        fn root(expr: &HirExpression) -> Option<DefId> {
+            match &expr.kind {
+                HirExpressionKind::Path(def) => Some(*def),
+                HirExpressionKind::Field(base, _)
+                | HirExpressionKind::Index(base, _)
+                | HirExpressionKind::Deref(base) => root(base),
+                HirExpressionKind::NonNull(base, kind)
+                    if !matches!(kind, radix_hir::HirNonNullKind::Call(_)) =>
+                {
+                    root(base)
+                }
+                HirExpressionKind::OptionalChain(base, kind)
+                    if !matches!(kind, radix_hir::HirOptionalChainKind::Call(_)) =>
+                {
+                    root(base)
+                }
+                _ => None,
+            }
+        }
+        let Some(def) = root(expr) else { return };
+        let name = self
+            .binding_names
+            .get(&def)
+            .copied()
+            .or_else(|| self.resolver.get_symbol(def).map(|symbol| symbol.name));
+        let name = name
+            .and_then(|name| self.interner.map(|i| i.resolve(name).to_owned()))
+            .unwrap_or_else(|| "<value>".to_owned());
+        self.error_issue_with_args(
+            SemanticErrorKind::BoundedBufferCapture,
+            "explicit_value_needs_marker",
+            expr.span,
+            &[("name", name)],
+        );
+    }
+
     /// Reject an optional value (`T ∪ none`) stored into a declared cell that
     /// cannot hold `none`. The assignability relation unwraps
     /// `Option(T)` into `T` silently; a store into a plain cell is where that

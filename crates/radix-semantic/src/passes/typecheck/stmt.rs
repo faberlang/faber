@@ -407,6 +407,7 @@ impl TypeChecker<'_> {
             (None, None) => self.fresh_infer(),
         };
         if let Some(init) = local.init.as_ref() {
+            self.reject_explicit_named_store(init, init.ty.unwrap_or(inferred), local.ty);
             self.invalidate_assignments_in_expr(init);
         }
 

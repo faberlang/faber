@@ -1185,7 +1185,7 @@ impl TypeTable {
                 self.is_explicit_value_inner(*inner, through_option, true, seen)
             }
             Type::BoundedArray { .. }
-            | Type::RangedArray { .. }
+            | Type::RangedArray { max: Some(_), .. }
             | Type::BoundedOcteti { .. }
             | Type::BoundedTextus { .. }
             | Type::BoundedAscii { .. }
