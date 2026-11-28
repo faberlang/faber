@@ -4,7 +4,7 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "incipit_stmt", "fixum_decl", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_params", "clausura_joint", "return_clause", "fac_block", "expr_stmt", "assignment", "itera_stmt", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt"]
 category = "function"
 canonical = false
-summary = "An unmarked closure shares the enclosing scope: captured names are the enclosing bindings, by reference."
+summary = "An unmarked closure shares enclosing bindings by reference; bounded buffers cannot be captured and must be passed as parameters."
 syntax = "(<params>) → <type> ∴ <expression>"
 aliases = ["shared capture", "capture by reference"]
 related = ["clausura", "∴"]
@@ -18,7 +18,8 @@ locale = "en"
 # What this teaches:
 #   • By reference — an unmarked closure does not copy what it captures; a
 #     captured name IS the enclosing binding, so a later outer write is
-#     visible inside the closure
+#     visible inside the closure. Bounded buffers are the exception: pass
+#     them as closure parameters rather than capturing them (SEM067).
 #   • Writes flow out — a closure that assigns a captured `mut` binding changes the
 #     enclosing binding; an escaping closure (`counter`) keeps its own
 #     binding alive

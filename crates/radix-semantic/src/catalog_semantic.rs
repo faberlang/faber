@@ -88,6 +88,7 @@ pub(crate) const SEMANTIC_ERROR_KINDS: &[SemanticErrorKind] = &[
     SemanticErrorKind::TopLevelBindingForbidden,
     SemanticErrorKind::ConstSharedIntoVar,
     SemanticErrorKind::CopyNonduplicable,
+    SemanticErrorKind::BoundedBufferCapture,
 ];
 
 /// Warning categories enumerated by `all_diagnostic_specs` through the semantic warning wrapper.
@@ -366,6 +367,10 @@ pub fn semantic_spec(kind: SemanticErrorKind) -> DiagnosticSpec {
                 "share the value without `copy`, or take the resource over with `own` where the consumer may own it",
             ),
         },
+        SemanticErrorKind::BoundedBufferCapture => DiagnosticSpec {
+            code: "SEM067",
+            help: Some("pass the bounded buffer as a closure parameter instead"),
+        },
         SemanticErrorKind::Warning(kind) => warning_spec(kind),
     }
 }
@@ -471,6 +476,9 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         SemanticErrorKind::ArityMismatch => semantic_wrong_arity_help(args),
         SemanticErrorKind::ConstSharedIntoVar => Some(semantic_const_shared_into_var_help(args)),
         SemanticErrorKind::CopyNonduplicable => Some(semantic_copy_nonduplicable_help(args)),
+        SemanticErrorKind::BoundedBufferCapture => Some(
+            "bounded buffers are explicit values: bind with `copy`, `own`, or `ref`, or pass the buffer as a closure parameter instead".to_owned(),
+        ),
         SemanticErrorKind::Warning(WarningKind::MonomorphicHoleSolvedToUnion) => {
             semantic_monomorphic_hole_solved_to_union_help(args)
         }

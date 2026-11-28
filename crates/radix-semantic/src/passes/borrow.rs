@@ -77,6 +77,7 @@ const ISSUE_USE_AFTER_MOVE: &str = "use_after_move";
 const ISSUE_USE_WHILE_MUTABLY_BORROWED: &str = "use_while_mutably_borrowed";
 const ISSUE_WRITE_WHILE_BORROWED: &str = "write_while_borrowed";
 const ISSUE_TENSOR_VIEW_ESCAPE: &str = "tensor_view_escape";
+const ISSUE_BOUNDED_BUFFER_CAPTURE: &str = "bounded_buffer_capture";
 const ISSUE_TENSOR_VIEW_READ_ONLY: &str = "tensor_view_read_only";
 /// The left side of `⇇` is a view, which is never writable storage.
 const ISSUE_COPY_INTO_TARGET_VIEW: &str = "copy_into_target_view";
@@ -448,6 +449,11 @@ struct BorrowChecker<'a> {
     mut_roots: FxHashSet<DefId>,
     /// Bindings whose declared type is an exclusive `own`/`copy` value.
     own_roots: FxHashSet<DefId>,
+    /// Named places visible at the current lexical location. Capture checks use
+    /// this to recognize bounded values projected from a record or container.
+    named_roots: FxHashSet<DefId>,
+    /// Named bounded-buffer places visible before entering a closure.
+    bounded_buffer_roots: FxHashSet<DefId>,
     /// Bindings whose declared type acquires a duplicate-then-own `copy` value.
     copy_roots: FxHashSet<DefId>,
     /// Unmarked sources used as an own-bind RHS; a later use proves them live.
@@ -751,6 +757,8 @@ impl<'a> BorrowChecker<'a> {
             ref_roots: FxHashSet::default(),
             mut_roots: FxHashSet::default(),
             own_roots: FxHashSet::default(),
+            named_roots: FxHashSet::default(),
+            bounded_buffer_roots: FxHashSet::default(),
             copy_roots: FxHashSet::default(),
             unmarked_own_binds: FxHashMap::default(),
             own: OwnArgState::default(),
@@ -933,6 +941,10 @@ impl<'a> BorrowChecker<'a> {
         self.in_kernel = func.is_kernel || func.nucleum_fragment;
         for param in &func.params {
             self.names.insert(param.def_id, param.name);
+            self.named_roots.insert(param.def_id);
+            if is_sem067_bounded_buffer(param.ty, self.types) {
+                self.bounded_buffer_roots.insert(param.def_id);
+            }
             self.ensure_state(param.def_id);
             self.note_ref_root(param.def_id, param.ty);
             self.note_mut_root(param.def_id, param.ty);
@@ -985,6 +997,8 @@ impl<'a> BorrowChecker<'a> {
         self.ref_roots.clear();
         self.mut_roots.clear();
         self.own_roots.clear();
+        self.named_roots.clear();
+        self.bounded_buffer_roots.clear();
         self.copy_roots.clear();
         self.unmarked_own_binds.clear();
         self.own.reset();
@@ -1015,6 +1029,8 @@ impl<'a> BorrowChecker<'a> {
     /// callers handle syntactic branch/loop divergence separately rather than
     /// treating this walk as a reachability analysis.
     fn check_block(&mut self, block: &HirBlock) {
+        let named_roots = self.named_roots.clone();
+        let bounded_buffer_roots = self.bounded_buffer_roots.clone();
         self.push_scope();
         for stmt in &block.statements {
             self.check_stmt(stmt);
@@ -1023,6 +1039,8 @@ impl<'a> BorrowChecker<'a> {
             self.check_expr(expr);
         }
         self.pop_scope();
+        self.named_roots = named_roots;
+        self.bounded_buffer_roots = bounded_buffer_roots;
     }
 
     /// Distinguish unconditional statement rebinds from guarded/nested ones so
@@ -1107,6 +1125,14 @@ impl<'a> BorrowChecker<'a> {
     /// local records only already-known roots as possible captured outer names.
     fn check_local_decl(&mut self, local: &radix_hir::HirLocal, stmt_span: radix_lexer::Span) {
         self.names.insert(local.def_id, local.name);
+        self.named_roots.insert(local.def_id);
+        if local
+            .ty
+            .or_else(|| local.init.as_ref().and_then(|init| init.ty))
+            .is_some_and(|ty| is_sem067_bounded_buffer(ty, self.types))
+        {
+            self.bounded_buffer_roots.insert(local.def_id);
+        }
         if !local.mutable {
             self.immutable_locals.insert(local.def_id);
         }
@@ -4431,29 +4457,51 @@ impl HirVisitor for BorrowChecker<'_> {
                 for source in sources {
                     self.visit_expr(source);
                 }
-                for (binding, _) in bindings {
+                let named_roots = self.named_roots.clone();
+                let bounded_buffer_roots = self.bounded_buffer_roots.clone();
+                for (index, (binding, _)) in bindings.iter().enumerate() {
                     self.ensure_state(*binding);
+                    self.named_roots.insert(*binding);
+                    if sources
+                        .get(index)
+                        .and_then(|source| source.ty)
+                        .and_then(|ty| iterable_element_type(ty, self.types))
+                        .is_some_and(|ty| is_sem067_bounded_buffer(ty, self.types))
+                    {
+                        self.bounded_buffer_roots.insert(*binding);
+                    }
                     self.own.note_loop_binder(*binding);
                 }
                 let entry = self.loop_entry();
                 self.check_block(body);
                 self.finish_loop(&entry, body);
+                self.named_roots = named_roots;
+                self.bounded_buffer_roots = bounded_buffer_roots;
             }
             HirExpressionKind::Itera {
                 mode,
                 binding,
+                binding_ty,
                 iter,
                 body: block,
                 mutable,
                 ..
             } => {
                 self.visit_expr(iter);
+                let named_roots = self.named_roots.clone();
+                let bounded_buffer_roots = self.bounded_buffer_roots.clone();
+                self.named_roots.insert(*binding);
+                if binding_ty.is_some_and(|ty| is_sem067_bounded_buffer(ty, self.types)) {
+                    self.bounded_buffer_roots.insert(*binding);
+                }
                 self.ensure_state(*binding);
                 self.note_itera_binder_alias(*binding, *mode, iter, *mutable);
                 self.own.note_loop_binder(*binding);
                 let entry = self.loop_entry();
                 self.check_block(block);
                 self.finish_loop(&entry, block);
+                self.named_roots = named_roots;
+                self.bounded_buffer_roots = bounded_buffer_roots;
             }
             HirExpressionKind::Assign(target, value) => {
                 let rebind = if self.flow_depth == 0 {
@@ -4539,11 +4587,37 @@ impl HirVisitor for BorrowChecker<'_> {
                         expr.span,
                     );
                 }
+                let mut captures = BoundedBufferCaptureFinder {
+                    bounded_roots: &self.bounded_buffer_roots,
+                    named_roots: &self.named_roots,
+                    types: self.types,
+                    captures: FxHashSet::default(),
+                };
+                captures.visit_expr(body);
+                let mut captures = captures.captures.into_iter().collect::<Vec<_>>();
+                captures.sort_by_key(|def_id| def_id.0);
+                for def_id in captures {
+                    let mut error = SemanticError::structured(
+                        SemanticErrorKind::BoundedBufferCapture,
+                        expr.span,
+                    )
+                    .with_arg("issue", ISSUE_BOUNDED_BUFFER_CAPTURE);
+                    if let Some(name) = self.def_spelling(def_id) {
+                        error = error.with_arg("name", name);
+                    }
+                    self.errors.push(error);
+                }
                 // Closure bodies share this checker's outer state and parameter
                 // usage summaries; the new scope releases borrows, not moves.
-                // View capture rejection is a separate path-identity search.
+                let named_roots = self.named_roots.clone();
+                let bounded_buffer_roots = self.bounded_buffer_roots.clone();
                 self.push_scope();
                 for param in params {
+                    self.names.insert(param.def_id, param.name);
+                    self.named_roots.insert(param.def_id);
+                    if is_sem067_bounded_buffer(param.ty, self.types) {
+                        self.bounded_buffer_roots.insert(param.def_id);
+                    }
                     self.ensure_state(param.def_id);
                     if matches!(param.mode, HirParamMode::Owned | HirParamMode::Axis)
                         && self.types.peel_access_marker(param.ty).0.is_none()
@@ -4553,6 +4627,8 @@ impl HirVisitor for BorrowChecker<'_> {
                 }
                 self.visit_expr(body);
                 self.pop_scope();
+                self.named_roots = named_roots;
+                self.bounded_buffer_roots = bounded_buffer_roots;
             }
             HirExpressionKind::Ref(kind, inner) => match Self::root_def_id(inner) {
                 Some(def_id) if self.tracks_explicit_ref(def_id) => {
@@ -4698,6 +4774,67 @@ impl HirVisitor for BorrowChecker<'_> {
             }
             _ => walk_expr(self, expr),
         }
+    }
+}
+
+/// Bounded-buffer family named by the SEM067 ruling, excluding unrelated fixed-capacity types.
+fn is_sem067_bounded_buffer(ty: TypeId, types: &TypeTable) -> bool {
+    let (_, carrier) = types.peel_access_marker(ty);
+    match types.get(carrier) {
+        Type::Alias(_, inner) => is_sem067_bounded_buffer(*inner, types),
+        Type::BoundedArray { .. }
+        | Type::RangedArray { .. }
+        | Type::BoundedOcteti { .. }
+        | Type::BoundedTextus { .. }
+        | Type::BoundedAscii { .. }
+        | Type::BoundedQueue { .. }
+        | Type::BoundedStack { .. } => true,
+        _ => false,
+    }
+}
+
+/// Infer an iteration binder type from a collection value, if its HIR row does not carry one.
+fn iterable_element_type(ty: TypeId, types: &TypeTable) -> Option<TypeId> {
+    let (_, carrier) = types.peel_access_marker(ty);
+    match types.get(carrier) {
+        Type::Alias(_, inner) => iterable_element_type(*inner, types),
+        Type::Array(element)
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
+        | Type::BoundedQueue { element, .. }
+        | Type::BoundedStack { element, .. } => Some(*element),
+        _ => None,
+    }
+}
+
+/// Find bounded-buffer places named by a closure body. Definition identities distinguish
+/// outer captures from same-spelled closure parameters and locals; projected expressions are
+/// included when their result type is bounded and their base is an in-scope named place.
+struct BoundedBufferCaptureFinder<'a> {
+    bounded_roots: &'a FxHashSet<DefId>,
+    named_roots: &'a FxHashSet<DefId>,
+    types: &'a TypeTable,
+    captures: FxHashSet<DefId>,
+}
+
+impl HirVisitor for BoundedBufferCaptureFinder<'_> {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Path(def_id) = &expr.kind
+            && self.bounded_roots.contains(def_id)
+        {
+            self.captures.insert(*def_id);
+        }
+        if expr
+            .ty
+            .is_some_and(|ty| is_sem067_bounded_buffer(ty, self.types))
+            && let Some(root) = BorrowChecker::root_def_id(expr)
+            && self.named_roots.contains(&root)
+        {
+            self.captures.insert(root);
+        }
+        walk_expr(self, expr);
     }
 }
 

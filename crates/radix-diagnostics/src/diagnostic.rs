@@ -498,6 +498,9 @@ pub enum SemanticErrorKind {
     /// share the resource; the refusal names the member path.
     CopyNonduplicable,
 
+    /// A bounded-buffer value is captured from a named outer place by a closure.
+    BoundedBufferCapture,
+
     // Warnings
     /// Advisory finding carried alongside semantic errors; normally non-fatal.
     Warning(WarningKind),

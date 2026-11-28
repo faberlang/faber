@@ -1,0 +1,22 @@
++++ toml
+term = "bounded-buffer"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "clausura_expr", "clausura_signature", "expression", "array_literal", "nota_stmt"]
+category = "ownership"
+canonical = false
+summary = "A closure cannot capture a bounded buffer from an outer named place."
+syntax = "let () → int read ← () → int ∴ values[0] — rejected"
+related = ["clausura", "copy", "own", "ref"]
+locale = "en"
+diagnostic = "SEM067:bounded_buffer_capture"
+diagnostics = ["SEM067:bounded_buffer_capture"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int, size 4> values ← [1]
+    let () → int read ← () → int ∴ values[0]
+    print read()
+}

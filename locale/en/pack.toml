@@ -5830,6 +5830,14 @@ help = "{head} is a resource with identity: share the value without `{copy}`, or
 message = "`copy` is refused: {head} cannot be duplicated{?path| — the member path is `|`}"
 help = "{head} is a resource with identity: share the value without `{copy}`, or take the resource over with `{own}` where the consumer may own it"
 
+[diagnostics.SEM067]
+message = "cannot capture a bounded-buffer value from named place `{name}`"
+help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{de}`, or pass the buffer as a closure parameter instead"
+
+[diagnostics.SEM067.issues.bounded_buffer_capture]
+message = "cannot capture a bounded-buffer value from named place `{name}`"
+help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{de}`, or pass the buffer as a closure parameter instead"
+
 [diagnostics.WARN001]
 message = "unused variable"
 help = "remove the variable or prefix it with '_'"

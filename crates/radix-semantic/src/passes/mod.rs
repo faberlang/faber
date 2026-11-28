@@ -539,3 +539,7 @@ mod borrow_own_arg_test;
 #[cfg(test)]
 #[path = "borrow_ref_bounded_view_test.rs"]
 mod borrow_ref_bounded_view_test;
+
+#[cfg(test)]
+#[path = "borrow_bounded_capture_test.rs"]
+mod borrow_bounded_capture_test;
