@@ -5142,6 +5142,40 @@ fn host_tensor_fill_row_broadcast_rank_one_and_empty_axis() {
     }
 }
 
+#[test]
+fn host_tensor_fill_row_broadcast_rank_three_prefix() {
+    let fill = [1.5, 2.5, 3.5, 4.5, 5.5, 6.5];
+    for (name, fill_shape, valid) in [
+        ("rank-three-prefix", vec![2, 3], true),
+        ("rank-three-wrong-prefix", vec![3, 2], false),
+    ] {
+        let mut types = TypeTable::new();
+        let program = FillProgram {
+            receiver_shape: vec![2, 3, 4],
+            fill_data: fill.into_iter().map(MirConstant::Float).collect(),
+            fill_shape,
+            fill_scalar: MirConstant::Float(0.0),
+        };
+        let (program, types) = fill_row_program(&program, &mut types);
+        let output = build_and_run_emitter(name, &program, &types, &mut Interner::new(), true);
+        if valid {
+            assert!(output.status.success(), "{name}: {output:?}");
+            assert!(output.stderr.is_empty(), "{name}: {output:?}");
+            let expected = dense_line(&fill_row_broadcast(fill.len(), 4, &fill));
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                format!("{expected}{expected}")
+            );
+        } else {
+            assert!(!output.status.success(), "{name}: {output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("tensor broadcast shape mismatch"),
+                "{name}: {output:?}"
+            );
+        }
+    }
+}
+
 /// An incompatible fill shape traps the broadcast: a wrong prefix extent and a
 /// same-rank fill both refuse with the shared broadcast mismatch text.
 #[test]
