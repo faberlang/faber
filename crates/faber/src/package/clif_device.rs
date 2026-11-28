@@ -1443,10 +1443,7 @@ enum FieldCell {
 /// widened int tag, and tensors `TAG_TENSOR`.
 fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
     use radix_types::{NumericWidth, Primitive, Type};
-    let mut ty = ty.semantic_id();
-    while let Type::Alias(_, inner) = table.get(ty) {
-        ty = *inner;
-    }
+    let ty = peel_genus_aliases(table, ty.semantic_id());
     let tag = match table.get(ty) {
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => abi::TAG_FLOAT32,
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
@@ -1467,10 +1464,7 @@ fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
 /// binary32, while all other fields keep the ordinary genus field tag.
 fn record_field_cell_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
     use radix_types::{NumericWidth, Primitive, Type};
-    let mut resolved = ty.semantic_id();
-    while let Type::Alias(_, inner) = table.get(resolved) {
-        resolved = *inner;
-    }
+    let resolved = peel_genus_aliases(table, ty.semantic_id());
     let narrow_float = matches!(
         table.get(resolved),
         Type::SizedNumeric(Primitive::Fractus, width)
@@ -1646,10 +1640,7 @@ fn record_tensor_specs(
         let Type::Tensor(element, _) = ty else {
             continue;
         };
-        let mut resolved = *element;
-        while let Type::Alias(_, inner) = table.get(resolved) {
-            resolved = *inner;
-        }
+        let resolved = peel_genus_aliases(table, *element);
         if !matches!(table.get(resolved), Type::Struct(_)) {
             continue;
         }
@@ -1671,10 +1662,7 @@ fn record_tensor_specs(
                 valid = false;
                 break;
             };
-            let mut value_ty = field_ty.semantic_id();
-            while let Type::Alias(_, inner) = table.get(value_ty) {
-                value_ty = *inner;
-            }
+            let value_ty = peel_genus_aliases(table, field_ty.semantic_id());
             let field_cell = match table.get(value_ty) {
                 Type::BoundedArray { element, capacity } => {
                     let len = match table.get_index(*capacity) {
@@ -2521,7 +2509,7 @@ unsafe extern "C" fn entry_args(arena: *const Arena) -> *mut List {
     with_bridge(arena, |state| {
         // A fresh runtime list from the live run arena.
         let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
-        for argument in state.args.clone() {
+        for argument in &state.args {
             let handle = text_cell(argument.as_bytes());
             // SAFETY: fresh live list handle.
             unsafe { push_cell(arena, list, abi::TAG_TEXT as i32, handle) };
