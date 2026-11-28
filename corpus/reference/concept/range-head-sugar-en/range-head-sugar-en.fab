@@ -167,6 +167,10 @@ main {
         print i
     }
 
+    for exclusive 0 step 2 let i {
+        print i
+    }
+
     for inclusive 0 step 2 let i {
         print i
     }

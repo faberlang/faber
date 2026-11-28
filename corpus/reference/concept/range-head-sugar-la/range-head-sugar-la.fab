@@ -42,6 +42,16 @@ incipit {
         nota i
     }
 
+    sit numerus terminus_nullus ← 0
+
+    itera ante terminus_nullus per 2 sit i {
+        nota i
+    }
+
+    itera usque terminus_nullus per 2 sit i {
+        nota i
+    }
+
     sit numerus zero ← 0
     nota "dynamic zero"
 
@@ -162,6 +172,7 @@ incipit {
 4
 ante zero
 usque zero
+0
 0
 dynamic zero
 0
