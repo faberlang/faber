@@ -126,6 +126,16 @@ fn range_lockstep_checks_sources_and_binder_scope() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     checker.check_expr(&mut make(range(3, HirRangeKind::Inclusive, false)));
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+    for (end, optional) in [(0, true), (3, false)] {
+        let mut reduction = make(range(end, HirRangeKind::Exclusive, true));
+        let HirExpressionKind::Reduction { op, .. } = &mut reduction.kind else {
+            panic!()
+        };
+        *op = HirReductionOp::Max;
+        let ty = checker.check_expr(&mut reduction);
+        assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+        assert_eq!(matches!(checker.types.get(ty), Type::Option(_)), optional);
+    }
     checker.check_expr(&mut make(expr(HirExpressionKind::Literal(
         HirLiteral::Bool(true),
     ))));

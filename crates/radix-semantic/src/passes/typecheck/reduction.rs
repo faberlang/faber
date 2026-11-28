@@ -903,8 +903,10 @@ pub(super) fn check_reduction_expr(
             .intervallum_bound_type(source_ty)
             .unwrap_or_else(|| checker.number_type());
         let mut extra_bindings = Vec::with_capacity(lockstep.len());
+        let mut extras_proven_nonempty = true;
         for extra in lockstep {
             let ty = checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
+            extras_proven_nonempty &= range_proven_nonempty(&extra.source);
             let element = if let Some(bound) = checker.intervallum_bound_type(ty) {
                 checker.constant_range_loop_type(&extra.source, bound)
             } else {
@@ -923,6 +925,7 @@ pub(super) fn check_reduction_expr(
             source,
             bound,
             &extra_bindings,
+            extras_proven_nonempty,
             coordinates,
             group,
             thread,
@@ -1259,6 +1262,7 @@ fn check_range_reduction_expr(
     source: &HirExpression,
     bound: TypeId,
     extra_bindings: &[((DefId, Symbol), TypeId)],
+    extras_proven_nonempty: bool,
     coordinates: &[(DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
     thread: bool,
@@ -1373,7 +1377,7 @@ fn check_range_reduction_expr(
             "reducta_identity_type_mismatch",
         );
     } else if op == HirReductionOp::First
-        || (extremum && (has_filter || !range_proven_nonempty(source)))
+        || (extremum && (has_filter || !range_proven_nonempty(source) || !extras_proven_nonempty))
     {
         let nullable = checker.types.option(result);
         if let Some(expected) = expected {
