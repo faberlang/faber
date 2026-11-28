@@ -1119,6 +1119,16 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_handled_conversio(&mut self, request: HandledConversio<'_>) -> Option<MirOperand> {
         let HandledConversio { source, shape, source_ty, target, params, return_ty, struct_defaults, handler, span } =
             request;
+        // A conversion helper cannot return a mixed union: its failure payload must
+        // first be produced as a member and injected into the handler slot. Until
+        // that edge exists, refuse rather than emit a helper that traps on failure.
+        if matches!(self.normalized_type(handler.error_ty.semantic_id()), Type::Union(_)) {
+            self.errors.push(MirError::unsupported(
+                span,
+                "conversion into a union handler requires error payload injection",
+            ));
+            return None;
+        }
         let param_tys: Vec<MirType> = std::iter::once(source_ty)
             .chain(shape.as_ref().map(|(_, ty)| *ty))
             .collect();
@@ -1404,3 +1414,7 @@ impl FunctionBuilder<'_> {
             .unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+#[path = "conversion_handler_test.rs"]
+mod conversion_handler_test;
