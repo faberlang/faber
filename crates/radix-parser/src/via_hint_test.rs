@@ -296,3 +296,40 @@ fn a_translated_pack_does_not_claim_the_latin_spelling() {
         "Latin via is not the clause word here"
     );
 }
+
+#[test]
+fn conversion_via_stays_attached_around_generic_calls() {
+    for (source, outer_hint, inner_hint) in [
+        (
+            "sit _ n ← id<u32>(s ↦ u32 via hex) ↦ u32 via bin",
+            Some("bin"),
+            Some("hex"),
+        ),
+        (
+            "sit _ n ← id<u32>(s ↦ u32) ↦ u32 via hex",
+            Some("hex"),
+            None,
+        ),
+        (
+            "sit _ n ← id<u32>(s ↦ u32 via hex) ↦ u32",
+            None,
+            Some("hex"),
+        ),
+        (
+            "sit _ n ← receiver.method<u32>(s ↦ u32 via hex) ↦ u32 via bin",
+            Some("bin"),
+            Some("hex"),
+        ),
+    ] {
+        let result = parse_ok_la(source);
+        let outer = conversion(initializer(&result, 0));
+        assert_eq!(via_name(&result, outer).as_deref(), outer_hint);
+        let ExprKind::Call(call) = &outer.expr.kind else {
+            panic!("expected generic call");
+        };
+        assert_eq!(call.type_args.len(), 1);
+        assert_eq!(call.args.len(), 1);
+        let inner = conversion(&call.args[0].value);
+        assert_eq!(via_name(&result, inner).as_deref(), inner_hint);
+    }
+}
