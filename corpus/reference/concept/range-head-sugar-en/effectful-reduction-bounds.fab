@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "range_expr"]
+canonical = false
+summary = "Range reduction bounds run once in source order before the traversal."
+syntax = "reduce via sum from <start> ‥ <end> step <step>"
+related = ["reduce", "exclusive"]
+
++++ faber
+fn lower_bound() → int {
+    print "start"
+    return 3
+}
+
+fn upper_bound() → int {
+    print "end"
+    return 0
+}
+
+fn stride() → int {
+    print "step"
+    return 1
+}
+
+fn negative() → int {
+    print "negative"
+    return -3
+}
+
+main {
+    print reduce via sum from lower_bound() ‥ upper_bound() step stride()
+    print reduce via sum exclusive negative() step stride()
+    print reduce via sum exclusive lower_bound() let k {
+        print k
+        return k
+    }
+}
+
++++ text stdout
+start
+end
+step
+6
+negative
+step
+0
+start
+0
+1
+2
+3
