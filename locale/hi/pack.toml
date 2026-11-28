@@ -778,6 +778,10 @@ help = "स्तर को `@ {nucleum}` फ़ंक्शन घोषणा 
 message = "`@ nucleum` fragment ग्राफ़िक्स fragment annotation से टकराता है"
 help = "fragment annotation में से एक हटाएं"
 
+[diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
+message = "`@ {nucleum}` {keyword} mode समाप्त कर दिया गया है"
+help = "`@ {nucleum}` {keyword} annotation हटाएं"
+
 [diagnostics.PARSE018.issues.nucleum_double_head]
 message = "एक घोषणा में `@ {nucleum}` एनोटेशन और `{nucleum}` घोषणा-शीर्ष दोनों हैं"
 help = "एक ही शीर्ष रखें: `@ {nucleum}` एनोटेशन या `{nucleum}` घोषणा-शीर्ष"

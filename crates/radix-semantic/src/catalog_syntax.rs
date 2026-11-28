@@ -1072,6 +1072,10 @@ fn invalid_annotation_message(args: &[DiagnosticArg]) -> Option<String> {
                 "the @ kernel lane binding '{name}' was removed; a kernel never names its lane"
             ))
         }
+        "nucleum_fragment_mode_retired" => {
+            let keyword = arg_value(args, "keyword")?;
+            Some(format!("the `@ kernel` {keyword} mode is retired"))
+        }
         "wrong_locale_annotation" => {
             let annotation = arg_value(args, "annotation")?;
             Some(format!(
@@ -1103,6 +1107,10 @@ fn invalid_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
             "bind the iteration coordinate with `at` on a `thread` loop: `for from t at [i] thread lane let v`"
                 .to_owned(),
         ),
+        "nucleum_fragment_mode_retired" => {
+            let keyword = arg_value(args, "keyword")?;
+            Some(format!("remove the `@ kernel` {keyword} annotation"))
+        }
         "wrong_locale_annotation" => {
             let expected = quote_arg(args, "expected")?;
             Some(format!("use `@ {expected}` for this file's reader locale"))

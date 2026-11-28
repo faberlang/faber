@@ -778,6 +778,10 @@ help = "เขียนระดับที่การประกาศฟั
 message = "fragment `@ nucleum` ขัดแย้งกับ graphics fragment annotation"
 help = "ลบ fragment annotation รายการใดรายการหนึ่ง"
 
+[diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
+message = "โหมด {keyword} ของ `@ {nucleum}` เลิกใช้แล้ว"
+help = "ลบ annotation `@ {nucleum}` {keyword}"
+
 [diagnostics.PARSE018.issues.nucleum_double_head]
 message = "การประกาศมีทั้งหมายเหตุ `@ {nucleum}` และส่วนหัวการประกาศ `{nucleum}`"
 help = "เก็บส่วนหัวไว้เพียงหนึ่งเดียว: หมายเหตุ `@ {nucleum}` หรือส่วนหัวการประกาศ `{nucleum}`"

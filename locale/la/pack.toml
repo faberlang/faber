@@ -1009,6 +1009,10 @@ help = "gradum in declaratione functionis `@ {nucleum}` scribe, aut remove"
 message = "a `@ nucleum` fragment conflicts with a graphics fragment annotation"
 help = "remove one of the fragment annotations"
 
+[diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
+message = "modus `@ {nucleum}` {keyword} receditur"
+help = "annotationem `@ {nucleum}` {keyword} remove"
+
 [diagnostics.PARSE019]
 message = "duplicate modifier"
 help = "remove the duplicate modifier"

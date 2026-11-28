@@ -778,6 +778,10 @@ help = "اكتب المستوى على إعلان دالة `@ {nucleum}`، أو 
 message = "جزء `@ nucleum` يتعارض مع تعليمة جزء رسومي"
 help = "أزل إحدى تعليمتي الجزء"
 
+[diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
+message = "وضع {keyword} في `@ {nucleum}` أُهمل"
+help = "أزل تعليمة `@ {nucleum}` {keyword}"
+
 [diagnostics.PARSE018.issues.nucleum_double_head]
 message = "يحمل التصريح كلًا من الوسم `@ {nucleum}` ورأس التصريح `{nucleum}`"
 help = "أبقِ رأسًا واحدًا: الوسم `@ {nucleum}` أو رأس التصريح `{nucleum}`"

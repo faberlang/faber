@@ -3236,8 +3236,8 @@ fn installed_packs_render_parse018_kernel_and_depth_rows() {
         (
             ParseErrorKind::AnnotationInvalid,
             "PARSE018",
-            "nucleum_fragment_conflicts_with_fragment",
-            &[],
+            "nucleum_fragment_mode_retired",
+            &[("keyword", "fragment")],
         ),
         (
             ParseErrorKind::StatementInvalid,

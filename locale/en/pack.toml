@@ -1333,6 +1333,10 @@ help = "write the tier on an `@ {nucleum}` function declaration, or remove it"
 message = "a `@ {nucleum}` fragment conflicts with a graphics fragment annotation"
 help = "remove one of the fragment annotations"
 
+[diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
+message = "the `@ {nucleum}` {keyword} mode is retired"
+help = "remove the `@ {nucleum}` {keyword} annotation"
+
 [diagnostics.PARSE019]
 message = "duplicate modifier"
 help = "remove the duplicate modifier"
