@@ -8,7 +8,7 @@ canonical = true
 summary = "Promise-like result type associated with async finite functions."
 syntax = "promissum<T> | promissum<T ⇥ E>"
 aliases = ["promise"]
-related = ["fiet", "futura", "↢", "tacebit"]
+related = ["fiet", "futura", "tacebit"]
 locale = "en"
 
 +++ faber
