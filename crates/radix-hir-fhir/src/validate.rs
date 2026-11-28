@@ -331,50 +331,36 @@ impl radix_hir::visit::HirVisitor for AwaitBindingCollector {
     }
 }
 
-/// Index range expressions, whether each start is the required literal zero, and whether
-/// each carries the semantic implied-zero origin.
-#[derive(Default)]
-struct ImpliedRangeStartCollector {
-    /// Each interval's authored HIR id, zero-start witness, and semantic `implied_start`.
-    ranges: handroll::FxHashMap<radix_hir::HirId, (bool, bool)>,
-}
-
-impl radix_hir::visit::HirVisitor for ImpliedRangeStartCollector {
-    /// Record interval roots, then visit endpoint and step expressions.
-    fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
-        if let radix_hir::HirExpressionKind::Intervallum {
-            start,
-            implied_start,
-            ..
-        } = &expr.kind
-        {
-            self.ranges.insert(
-                expr.id,
-                (
+/// Require every implied-start interval to carry the literal zero lower endpoint.
+fn validate_implied_range_starts(
+    artifact: &HirArtifact,
+    checks: &IntegrityChecks<'_>,
+) -> Result<(), HirArtifactError> {
+    #[derive(Default)]
+    struct Collector(Vec<(radix_hir::HirId, bool)>);
+    impl radix_hir::visit::HirVisitor for Collector {
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            if let radix_hir::HirExpressionKind::Intervallum {
+                start,
+                implied_start: true,
+                ..
+            } = &expr.kind
+            {
+                self.0.push((
+                    expr.id,
                     matches!(
                         &start.kind,
                         radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0))
                     ),
-                    *implied_start,
-                ),
-            );
+                ));
+            }
+            radix_hir::visit::walk_expr(self, expr);
         }
-        radix_hir::visit::walk_expr(self, expr);
     }
-}
-
-/// Require each implied-range witness to name a unique interval with literal zero start
-/// and the semantic implied-zero origin, and require every semantically implied interval
-/// to be witnessed.
-fn validate_implied_range_starts(
-    artifact: &HirArtifact,
-    presentation: &radix_hir::HirPresentation,
-    checks: &IntegrityChecks<'_>,
-) -> Result<(), HirArtifactError> {
-    let mut collector = ImpliedRangeStartCollector::default();
+    let mut collector = Collector::default();
     radix_hir::visit::walk_program(&mut collector, &artifact.hir);
     // Folded module constants keep their authored body for source re-emission.
-    // Its implied-range witnesses must validate against that retained tree too.
+    // Validate implied starts in that retained tree as well.
     for item in &artifact.hir.items {
         if let radix_hir::HirItemKind::Constant(constant) = &item.kind
             && let Some(authored) = constant
@@ -385,53 +371,11 @@ fn validate_implied_range_starts(
             radix_hir::visit::HirVisitor::visit_expr(&mut collector, authored);
         }
     }
-    if let Some((id, _)) = collector
-        .ranges
-        .iter()
-        .find(|(_, (zero_start, implied))| *implied && !*zero_start)
-    {
-        return Err(HirArtifactError::InvalidPresentation {
-            issue: "implied_range_start_not_zero",
-            anchor: id.0,
-        });
-    }
-    let mut seen = FxHashSet::default();
-    for id in &presentation.implied_range_starts {
-        checks.check_hir(*id)?;
-        if !seen.insert(*id) {
+    for (id, starts_at_zero) in collector.0 {
+        checks.check_hir(id)?;
+        if !starts_at_zero {
             return Err(HirArtifactError::InvalidPresentation {
-                issue: "duplicate_implied_range_start",
-                anchor: id.0,
-            });
-        }
-        match collector.ranges.get(id) {
-            Some((true, true)) => {}
-            Some((false, _)) => {
-                return Err(HirArtifactError::InvalidPresentation {
-                    issue: "implied_range_start_not_zero",
-                    anchor: id.0,
-                });
-            }
-            Some((true, false)) => {
-                return Err(HirArtifactError::InvalidPresentation {
-                    issue: "implied_range_start_not_implied",
-                    anchor: id.0,
-                });
-            }
-            None => {
-                return Err(HirArtifactError::InvalidPresentation {
-                    issue: "implied_range_start_not_range",
-                    anchor: id.0,
-                });
-            }
-        }
-    }
-    // The converse: a semantically implied interval must carry its presentation
-    // witness, so the two representations cannot drift apart in transit.
-    for (id, (.., implied)) in &collector.ranges {
-        if *implied && !seen.contains(id) {
-            return Err(HirArtifactError::InvalidPresentation {
-                issue: "implied_range_start_unwitnessed",
+                issue: "implied_range_start_not_zero",
                 anchor: id.0,
             });
         }
@@ -2997,7 +2941,7 @@ pub(crate) fn validate_referential_integrity(
             checks.check_def(binding.local)?;
         }
         validate_presentation_attachments(presentation, &owner_ids, checks)?;
-        validate_implied_range_starts(artifact, presentation, checks)?;
+        validate_implied_range_starts(artifact, checks)?;
 
         validate_presentation_structural_ends(presentation)?;
 

@@ -303,7 +303,6 @@ pub fn empty_presentation() -> HirPresentation {
         // facts; the canonical default keeps the explicit `incipit` wrapper.
         entry_explicit: true,
         guard_si_ids: Vec::new(),
-        implied_range_starts: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
         coalesce_each_ids: Vec::new(),

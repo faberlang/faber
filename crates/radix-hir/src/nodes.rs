@@ -2146,7 +2146,10 @@ pub enum HirExpressionKind {
         /// Step expression, when authored.
         step: Option<Box<HirExpression>>,
 
-        /// Whether the source omitted the lower endpoint and implied zero (`exclusive` / `inclusive`, `ante` / `usque`).
+        /// Whether the zero start was implied by a range word (`ante`/`usque`,
+        /// en `exclusive`/`inclusive`) instead of authored. Only the lowered
+        /// forms carry `true`: an authored `0 ‥ n` keeps `false` so the
+        /// two-bound and implied-zero origins stay distinguishable.
         /// Implied-zero walks ascend only; explicit two-bound ranges remain bidirectional.
         #[serde(default)]
         implied_start: bool,
@@ -3445,10 +3448,6 @@ pub struct HirPresentation {
     /// statements. Emission re-sugars exactly these back to guard form;
     /// structurally identical authored conditionals stay braced.
     pub guard_si_ids: Vec<HirId>,
-
-    /// Ids of intervals whose zero start was implied by an `ante`/`usque` loop head.
-    /// Faber emission restores the range word only for these authored forms.
-    pub implied_range_starts: Vec<HirId>,
 
     /// Ids of `Discerne` expressions lowered from `elige` (en `switch`)
     /// statements. Emission re-sugars exactly these back to the `elige`

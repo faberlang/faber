@@ -83,12 +83,23 @@ fn assert_fhir_loads(unit: &AnalyzedModule) {
 }
 
 #[test]
-fn folded_local_prunes_implied_range_witness_and_loads_in_fhir() {
+fn folded_local_prunes_implied_range_from_live_hir_and_loads_in_fhir() {
     let unit = analyze_english_ok(
         "main {\n    const int result = comptime {\n        mut int total ← 0\n        for exclusive 5 let i {\n            total ← total + i\n        }\n        return total\n    }\n    print result\n}\n",
     );
     assert_eq!(local_int(&unit, "result"), 10);
-    assert!(unit.presentation.implied_range_starts.is_empty());
+    struct ImpliedRanges(usize);
+    impl radix_hir::visit::HirVisitor for ImpliedRanges {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(&expr.kind, HirExpressionKind::Intervallum { implied_start: true, .. }) {
+                self.0 += 1;
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut ranges = ImpliedRanges(0);
+    ranges.visit_program(&unit.hir);
+    assert_eq!(ranges.0, 0);
     assert_fhir_loads(&unit);
 }
 

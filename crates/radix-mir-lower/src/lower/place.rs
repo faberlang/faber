@@ -1626,7 +1626,7 @@ fn tensor_bracket_index_has_range(index: &HirExpression) -> bool {
         HirExpressionKind::Array(elements) => elements.iter().any(|element| {
             matches!(
                 element,
-                HirArrayElement::Expr(slot) if matches!(slot.kind, HirExpressionKind::Intervallum { .. })
+                HirArrayElement::Expr(slot) if matches!(slot.kind, HirExpressionKind::Intervallum { ..})
             )
         }),
         _ => false,

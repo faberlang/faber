@@ -1274,7 +1274,7 @@ impl TypeChecker<'_> {
                 ) || matches!(
                     element,
                     HirArrayElement::Expr(expr)
-                        if matches!(expr.kind, HirExpressionKind::Intervallum { .. })
+                        if matches!(expr.kind, HirExpressionKind::Intervallum { ..})
                 )
             })
         {

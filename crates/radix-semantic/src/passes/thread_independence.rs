@@ -1487,7 +1487,7 @@ fn index_has_slice_range(index: &HirExpression) -> bool {
             matches!(
                 element,
                 HirArrayElement::Expr(expr)
-                    if matches!(expr.kind, HirExpressionKind::Intervallum { .. })
+                    if matches!(expr.kind, HirExpressionKind::Intervallum { ..})
             )
         }),
         _ => false,

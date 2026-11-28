@@ -59,12 +59,12 @@ fn range(id: u32, inclusive: bool, name: DefId, implied_start: bool) -> HirExpre
                 span: Span::default(),
             }),
             step: None,
+            implied_start,
             kind: if inclusive {
                 HirRangeKind::Inclusive
             } else {
                 HirRangeKind::Exclusive
             },
-            implied_start,
         },
         ty: None,
         span: Span::default(),

@@ -897,14 +897,12 @@ pub struct FunctionProvenanceTableWire {
 /// imported authored device contracts with their body channels, closed scalar-f32 source proof
 /// contracts for imported ordinary callables, test-hook presentation facts alongside their
 /// hook-expanded semantic test bodies, word-origin division routes per binary site, affine
-/// range bounds, the renamed await HIR variants `Await` and `ReturnAwait`, implied range-head
-/// presentation witnesses, and family predicate HIR patterns (`Record`/`Tensor`, optional binding
+/// range bounds, the renamed await HIR variants `Await` and `ReturnAwait`, implied-start range semantics
+/// carried by the `Intervallum` node, and family predicate HIR patterns (`Record`/`Tensor`, optional binding
 /// and resolved member), float, fixed-width signed/unsigned integer and raw-bits generic
 /// constraints, lockstep reduction sources and binders, synthetic walk-coordinate bindings,
 /// exported AIR-lane callable markers, and the `thread lane` directive carried as data (an
-/// `Itera` lane-domain id, a `Reduction` bool, and no `Scan` field) instead of a binder pair,
-/// and the semantic implied-zero range origin on `Intervallum` (an `implied_start` bool
-/// alongside the presentation witness).
+/// `Itera` lane-domain id, a `Reduction` bool, and no `Scan` field) instead of a binder pair.
 pub const SCHEMA_VERSION: u32 = 93;
 
 /// Runtime boundary at which a retained shape equality must be enforced.

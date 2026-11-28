@@ -45,13 +45,11 @@ fn assert_fhir_loads(unit: &AnalyzedModule) {
 }
 
 #[test]
-fn folded_module_constant_retains_implied_range_for_authored_body_and_loads_in_fhir() {
+fn folded_module_constant_retains_implied_range_node_for_authored_body_and_loads_in_fhir() {
     let unit = analyze_english_ok(
         "const int TOTAL = comptime {\n    mut int total ← 0\n    for exclusive 5 let i {\n        total ← total + i\n    }\n    return total\n}\nmain {\n    print TOTAL\n}\n",
     );
     assert_eq!(int_of(&unit, "TOTAL"), 10);
-    assert_eq!(unit.presentation.implied_range_starts.len(), 1);
-    let authored_range_id = unit.presentation.implied_range_starts[0];
     let authored = unit
         .hir
         .items
@@ -63,27 +61,20 @@ fn folded_module_constant_retains_implied_range_for_authored_body_and_loads_in_f
             _ => None,
         })
         .expect("retained authored body");
-    struct FindRange {
-        id: crate::hir::HirId,
+    struct FindImpliedRange {
         found: bool,
-        implied: bool,
     }
-    impl HirVisitor for FindRange {
+    impl HirVisitor for FindImpliedRange {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if expr.id == self.id
-                && let HirExpressionKind::Intervallum { implied_start, .. } = &expr.kind
-            {
+            if matches!(&expr.kind, HirExpressionKind::Intervallum { implied_start: true, .. }) {
                 self.found = true;
-                self.implied = *implied_start;
             }
             radix_hir::visit::walk_expr(self, expr);
         }
     }
-    let mut range = FindRange { id: authored_range_id, found: false, implied: false };
+    let mut range = FindImpliedRange { found: false };
     range.visit_expr(authored);
-    assert!(range.found, "range witness remains on the authored constant body");
-    // Folding preserves the semantic implied-zero origin on the retained body.
-    assert!(range.implied, "authored range keeps its semantic implied start");
+    assert!(range.found, "authored range retains its implied-start node flag");
     assert_fhir_loads(&unit);
 }
 

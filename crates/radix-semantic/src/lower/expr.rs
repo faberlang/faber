@@ -2437,11 +2437,8 @@ impl Lowerer<'_> {
     fn lower_intervallum(
         &mut self,
         range: &radix_syntax::IntervallumExpr,
-        id: HirId,
+        _id: HirId,
     ) -> HirExpressionKind {
-        if range.implied_start {
-            self.presentation.implied_range_starts.push(id);
-        }
         HirExpressionKind::Intervallum {
             start: Box::new(lower_expr(self, &range.start)),
             end: Box::new(lower_expr(self, &range.end)),
@@ -2449,11 +2446,11 @@ impl Lowerer<'_> {
                 .step
                 .as_ref()
                 .map(|step| Box::new(lower_expr(self, step))),
+            implied_start: range.implied_start,
             kind: match range.kind {
                 radix_syntax::RangeKind::Exclusive => radix_hir::HirRangeKind::Exclusive,
                 radix_syntax::RangeKind::Inclusive => radix_hir::HirRangeKind::Inclusive,
             },
-            implied_start: range.implied_start,
         }
     }
 

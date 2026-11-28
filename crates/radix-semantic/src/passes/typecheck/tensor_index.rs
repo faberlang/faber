@@ -1769,7 +1769,7 @@ fn index_contains_range(index: &HirExpression) -> bool {
             matches!(
                 element,
                 HirArrayElement::Expr(expr)
-                    if matches!(expr.kind, HirExpressionKind::Intervallum { .. })
+                    if matches!(expr.kind, HirExpressionKind::Intervallum { ..})
             )
         }),
         _ => false,

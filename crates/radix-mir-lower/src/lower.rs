@@ -1574,7 +1574,7 @@ fn ensure_tensor_bracket_index_array_types(hir: &radix_hir::HirModule, types: &m
                 matches!(
                     element,
                     HirArrayElement::Expr(slot)
-                        if matches!(slot.kind, HirExpressionKind::Intervallum { .. })
+                        if matches!(slot.kind, HirExpressionKind::Intervallum { ..})
                 )
             }),
             _ => false,
@@ -3823,7 +3823,7 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::CarriedReduce { .. } => "reducta_carry_not_lowered",
         HirExpressionKind::Scan { .. } => "scan_not_lowered",
         HirExpressionKind::Sort { .. } => "sort_expression_not_lowered",
-        HirExpressionKind::Intervallum { .. } => "range expressions before range MIR lowering",
+        HirExpressionKind::Intervallum { ..} => "range expressions before range MIR lowering",
         HirExpressionKind::Array(_) => "array literals before aggregate MIR lowering",
         HirExpressionKind::Struct(_, _) => "struct literals before aggregate MIR lowering",
         HirExpressionKind::Tuple(..) => "tuple literals before aggregate MIR lowering",
