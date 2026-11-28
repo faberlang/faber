@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+term = "range-implied-zero-step-trap"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "itera_stmt", "itera_clause", "implied_range", "range_expr", "literal", "nota_stmt"]
+category = "loop"
+summary = "A written step on an implied-zero range is checked at entry even when the bound walks zero times."
+syntax = "for exclusive 0 step -2 let i { … }"
+related = ["itera", "exclusive", "inclusive", "range-head-sugar-en"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+# =============================================================================
+# itera — the implied-zero step contract fires even on an empty walk.
+# =============================================================================
+#
+# What this teaches:
+#   • An implied range (exclusive/inclusive) always ascends from 0, so a
+#     negative bound walks zero times — but a written step is still checked
+#     once at entry. `for exclusive 0 step s` with `mut int s ← -2` never
+#     runs its body and still aborts the run with
+#     "range step must be positive"; the earlier prints are already on
+#     stdout.
+#
+# Common mistakes:
+#   • Expecting the empty walk to skip the step check — the positivity
+#     contract is unconditional for a written step, empty bound or not.
+#   • Expecting a compile-time refusal — the step is an ordinary runtime
+#     value checked where the loop is entered.
+#
+# See also: range-runtime-step, range-head-sugar-en, itera
+# =============================================================================
+
+# range-implied-zero-step-trap — entry check, then the empty walk aborts
+#
+# POLICY:
+#   An implied-zero range is ascending-only and empty on a negative bound,
+#   and a written step must be positive; the check runs at entry before any
+#   body statement.
+
+main {
+    mut int s ← -2
+    print "start"
+
+    for exclusive 0 step s let i {
+        print i
+    }
+}
+
++++ text stdout
+start

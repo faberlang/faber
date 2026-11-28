@@ -3,9 +3,9 @@ locale = "en"
 term = "range-head-sugar-en"
 kind = "concept"
 category = "loop"
-grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr", "reducta_expr", "implied_range_tight"]
 canonical = true
-summary = "Zero-start range loops use exclusive or inclusive directly in the loop head."
+summary = "Zero-start range loops and reductions use exclusive or inclusive directly in the head."
 syntax = "for exclusive n let i { … }"
 related = ["itera", "range", "exclusive", "inclusive"]
 
@@ -18,7 +18,7 @@ main {
         print i
     }
 
-    for exclusive exclusive_bound step 2 let i {
+    for exclusive -3 step 2 let i {
         print i
     }
 
@@ -29,7 +29,7 @@ main {
         print i
     }
 
-    for inclusive inclusive_bound step 2 let i {
+    for inclusive -3 step 2 let i {
         print i
     }
 
@@ -39,7 +39,7 @@ main {
         print i
     }
 
-    for exclusive 0 let i {
+    for exclusive 0 step 2 let i {
         print i
     }
 
@@ -135,6 +135,18 @@ main {
         print i, j
     }
 
+    print "nested negative"
+
+    for exclusive -3 let i, inclusive 1 let j {
+        print i, j
+    }
+
+    print "lockstep negative"
+
+    for exclusive -3 and inclusive 1 let i and j {
+        print i, j
+    }
+
     print "nested and lockstep negative implied ranges"
 
     for exclusive 2 let i, inclusive negative_bound let j {
@@ -169,6 +181,24 @@ main {
         print i
     }
 
+    print "reduction bounds"
+
+    print reduce via sum exclusive 0
+    print reduce via sum inclusive 0
+    print reduce via sum exclusive -3
+    print reduce via sum inclusive -3
+    print reduce via count inclusive 0
+    print reduce via count exclusive -3
+    print reduce via product exclusive -3
+    print reduce via product inclusive 0
+    print reduce via max inclusive -3
+    print reduce via min exclusive -3
+
+    print reduce via sum exclusive negative_bound
+    print reduce via sum inclusive 0 let k {
+        return k * 2
+    }
+
     let u64 wide_bound ← 3
     print "u64 bound"
 
@@ -186,13 +216,7 @@ exclusive step 2
 0
 2
 4
-0
-2
-4
 inclusive step 2
-0
-2
-4
 0
 2
 4
@@ -219,6 +243,8 @@ negative nested implied range
 lockstep implied ranges
 0 0
 1 1
+nested negative
+lockstep negative
 nested and lockstep negative implied ranges
 stepped implied bounds
 0
@@ -228,6 +254,19 @@ explicit descending
 -2
 10
 5
+0
+reduction bounds
+0
+0
+0
+0
+1
+0
+1
+0
+none
+none
+0
 0
 u64 bound
 0
