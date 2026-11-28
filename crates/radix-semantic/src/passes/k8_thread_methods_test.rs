@@ -503,6 +503,28 @@ fn failable_numeric_intrinsic_is_admitted_but_its_default_is_still_checked() {
 }
 
 #[test]
+fn failable_numeric_intrinsic_in_inlined_helper_is_admitted_but_checks_default() {
+    let helper = r"
+@ nucleum
+functio finish(f32 x) → f32 {
+    redde 8.0 ÷ (x.power(4.0 ÷ 3.0) ⊥ 0.0)
+}
+";
+    accepted(&kernel_with(helper, "", "out[i] ← finish(value)"));
+
+    let helper = r"
+@ nucleum
+functio finish(de tensor<f32, [4]> out, f32 x) → f32 {
+    redde 8.0 ÷ (x.power(4.0 ÷ 3.0) ⊥ out[0])
+}
+";
+    rejected(
+        &kernel_with(helper, "", "out[i] ← finish(de out, value)"),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
 fn unhandled_failable_numeric_intrinsic_stays_declined_by_lane_proof() {
     let source =
         kernel("", "out[i] ← value.power(4.0 ÷ 3.0)").replace("→ vacuum {", "→ vacuum ⇥ textus {");
