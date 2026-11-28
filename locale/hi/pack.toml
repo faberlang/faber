@@ -781,7 +781,7 @@ message = "कर्नेल स्तर के लिए कर्नेल �
 help = "स्तर को `@ {nucleum}` फ़ंक्शन घोषणा पर लिखें, या हटा दें"
 
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
-message = "कर्नेल का {keyword} mode और annotation समाप्त कर दिए गए हैं"
+message = "कर्नेल का {keyword} mode और annotation forms समाप्त कर दिए गए हैं"
 help = "dispatch entry के लिए `{nucleum}` या साझा helper के लिए `{functio}` लिखें"
 
 [diagnostics.PARSE018.issues.nucleum_double_head]

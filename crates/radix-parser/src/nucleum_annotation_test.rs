@@ -1,11 +1,12 @@
-//! Parser tests for structured `@ kernel` / `@ kernel fragment`.
+//! Parser tests for structured kernel annotations and retired fragment syntax.
 //!
-//! `@ kernel fragment` is typed modifier data on the kernel annotation, not
-//! an untyped name/argument. Standalone `@ fragment` remains an ordinary
-//! annotation application and is not folded into this modifier.
+//! The retired modifier remains a recognized keyword for its migration diagnostic;
+//! standalone `@ fragment` is still an unrelated annotation application.
 
+use crate::ParseErrorKind;
 use crate::test_support::{
-    ParseExpectation, assert_parse_error_matches_la, parse_ok_la, symbol_name,
+    ParseExpectation, assert_parse_error_matches_la, parse_ok_la, parse_program_la, span_for,
+    symbol_name,
 };
 use radix_syntax::AnnotationKind;
 
@@ -41,6 +42,33 @@ enum AnnotationKindSnapshot {
     Braced { name: String, field_count: usize },
 }
 
+fn assert_retired_fragment(source: &str, spelling: &str) {
+    let result = parse_program_la(source);
+    let error = result
+        .errors
+        .iter()
+        .find(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired")
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "expected retired-fragment diagnostic, got {:?}",
+                result.errors
+            )
+        });
+    assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
+    assert_eq!(error.span, span_for(source, spelling));
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "keyword" && arg.value == "fragment")
+    );
+}
+
 #[test]
 fn parses_bare_kernel_sugar_as_structured_entry() {
     assert_eq!(
@@ -50,37 +78,13 @@ fn parses_bare_kernel_sugar_as_structured_entry() {
 }
 
 #[test]
-fn parses_kernel_fragment_sugar_as_structured_modifier() {
-    assert_eq!(
-        first_annotation_kind("@ nucleum fragment\nfunctio h() → vacuum { }\n"),
-        AnnotationKindSnapshot::Nucleum { fragment: true }
-    );
+fn kernel_fragment_sugar_is_rejected_at_its_keyword() {
+    assert_retired_fragment("@ nucleum fragment\nfunctio h() → vacuum { }\n", "fragment");
 }
 
 #[test]
-fn kernel_fragment_sugar_is_not_untyped_argument() {
-    let result = parse_ok_la("@ nucleum fragment\nfunctio h() → vacuum { }\n");
-    let program = result.program.as_ref().expect("program");
-    match &program.statements[0].annotations[0].kind {
-        AnnotationKind::Nucleum(nucleum) => assert!(nucleum.is_fragment),
-        AnnotationKind::Statement(stmt) => panic!(
-            "@ nucleum fragment must not be an untyped statement annotation (name={}, args={})",
-            symbol_name(&result, stmt.name.name),
-            stmt.args.len()
-        ),
-        other => panic!("expected structured nucleum, got {other:?}"),
-    }
-}
-
-#[test]
-fn rejects_same_line_kernel_fragment_sugar_before_functio() {
-    assert_parse_error_matches_la(
-        "@ nucleum fragment functio h() → vacuum { }\n",
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ nucleum"),
-        ]),
-    );
+fn rejects_same_line_kernel_fragment_sugar_with_retirement_issue() {
+    assert_retired_fragment("@ nucleum fragment functio h() → vacuum { }\n", "fragment");
 }
 
 #[test]
@@ -114,19 +118,11 @@ fn parses_bare_kernel_braced_as_structured_entry() {
 }
 
 #[test]
-fn parses_kernel_braced_fragment_verum_as_structured_modifier() {
-    assert_eq!(
-        first_annotation_kind("@ nucleum { fragment = verum }\nfunctio h() → vacuum { }\n"),
-        AnnotationKindSnapshot::Nucleum { fragment: true }
-    );
-}
-
-#[test]
-fn parses_kernel_braced_fragment_falsum_as_structured_entry() {
-    assert_eq!(
-        first_annotation_kind("@ nucleum { fragment = falsum }\nfunctio k() → vacuum { }\n"),
-        AnnotationKindSnapshot::Nucleum { fragment: false }
-    );
+fn kernel_braced_fragment_values_are_rejected_at_the_field() {
+    for value in ["verum", "falsum"] {
+        let source = format!("@ nucleum {{ fragment = {value} }}\nfunctio k() → vacuum {{ }}\n");
+        assert_retired_fragment(&source, "fragment");
+    }
 }
 
 #[test]
@@ -138,9 +134,9 @@ fn rejects_removed_lane_sugar_with_the_migration_issue() {
 }
 
 #[test]
-fn rejects_removed_lane_beside_fragment_in_braced_form() {
+fn rejects_removed_lane_with_its_migration_issue() {
     assert_parse_error_matches_la(
-        "@ nucleum { lane = \"position\", fragment = verum }\nfunctio k() → vacuum { }\n",
+        "@ nucleum { lane = \"position\" }\nfunctio k() → vacuum { }\n",
         ParseExpectation::Args(&[("issue", "nucleum_lane_removed"), ("name", "position")]),
     );
 }
@@ -165,13 +161,10 @@ fn rejects_an_unknown_word_after_kernel_as_an_unknown_tier() {
 }
 
 #[test]
-fn rejects_unexpected_token_after_kernel_fragment_sugar() {
-    assert_parse_error_matches_la(
+fn rejects_unexpected_token_after_kernel_fragment_sugar_with_retirement_issue() {
+    assert_retired_fragment(
         "@ nucleum fragment 5\nfunctio h() → vacuum { }\n",
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ nucleum"),
-        ]),
+        "fragment",
     );
 }
 
@@ -210,15 +203,12 @@ fn a_second_tier_word_is_a_duplicate_tier() {
 }
 
 #[test]
-fn a_tier_beside_fragment_is_refused_in_either_order() {
+fn a_tier_beside_retired_fragment_reports_the_retirement_issue() {
     for source in [
         "@ nucleum fragment laxus\nfunctio k() → vacuum { }\n",
         "@ nucleum laxus fragment\nfunctio k() → vacuum { }\n",
     ] {
-        assert_parse_error_matches_la(
-            source,
-            ParseExpectation::Args(&[("issue", "nucleum_tier_on_fragment")]),
-        );
+        assert_retired_fragment(source, "fragment");
     }
 }
 

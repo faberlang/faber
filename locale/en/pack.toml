@@ -1341,7 +1341,7 @@ message = "a kernel tier needs a kernel function"
 help = "write the tier on an `@ {nucleum}` function declaration, or remove it"
 
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
-message = "the {keyword} kernel mode and annotation are retired"
+message = "the kernel {keyword} mode and annotation forms are retired"
 help = "use `{nucleum}` for a dispatchable entry or `{functio}` for a shared helper"
 
 [diagnostics.PARSE019]

@@ -430,13 +430,14 @@ The canonical kernel declaration uses the `nucleum` head (en `kernel`), not
 
 `kernel_decl` takes the ordinary function name, generic parameters and parameter
 list, then function modifiers, at most one `kernel_mode`, the optional `→`
-return and `⇥` error clauses, and a required body. The mode is `laxus`, `intutus`
-or `fragment` (en `relaxed`, `unsafe`, `fragment`); omission selects the default
-tier. For example, `nucleum helper<T>(T value) fragment → T { redde value }` is a
-composition helper, not a dispatch entry. A standalone `@ fragment` is an
-unknown annotation unless a user contract declares and binds it. A fragment
-takes the tier of the entry that composes it; it does not
-also declare a tier.
+return and `⇥` error clauses, and a required body. The mode is `laxus` or
+`intutus` (en `relaxed` or `unsafe`); omission selects the default tier. The
+former `fragment` mode is retired: `kernel name(...) fragment` and legacy
+`@ kernel fragment` / `@ kernel { fragment = true }` (la `nucleum` forms) are
+rejected as `PARSE018:nucleum_fragment_mode_retired`. Use `kernel` for a
+dispatchable entry or `fn` for a shared helper. A standalone `@ fragment` is
+an unrelated annotation and remains unknown unless a user contract declares
+and binds it.
 
 The head reuses the existing `nucleum` keyword identity in every reader locale.
 It is claimed contextually only before a declaration-name/header shape:
@@ -444,12 +445,12 @@ ordinary identifier uses and `nucleum(...)` calls are not reserved. Visibility,
 `@ radix` and other annotations still stack before the head. `@ conversio`
 (en `@ conversion`) must accept that head or refuse it by name. There is no
 post-signature `functio name(...) nucleum` form. The keyword and legacy heads
-describe the same function internally, with the existing kernel flag,
-fragment/tier, parameter syntax, lowering and target contracts; this adds no
-HIR family, launch form or capability.
+describe the same function internally, with the existing kernel flag, tier,
+parameter syntax, lowering and target contracts; this adds no HIR family,
+launch form or capability.
 
 **Accepted legacy form:** `@ nucleum` followed by `functio` (en `@ kernel fn`),
-including its tier and fragment forms, remains accepted. Ordinary formatting
+including its tier forms, remains accepted. Ordinary formatting
 preserves the chosen head; only an explicit format/convert normalization may
 rewrite the annotation form to the keyword head. A declaration carrying both
 the kernel annotation and the keyword head is a named error, never a silent
@@ -465,8 +466,8 @@ checks the compiler cannot prove, so an out-of-range access is undefined
 behaviour. The mode words are contextual to the kernel signature (or to the
 accepted legacy annotation); `relaxed` and `unsafe` remain ordinary identifiers
 elsewhere. A second tier word is `duplicate_nucleum_tier`, an unknown word
-`unknown_nucleum_tier`, a tier on a `fragment` `nucleum_tier_on_fragment`, and a
-tier on anything but a kernel function `nucleum_tier_non_kernel`.
+`unknown_nucleum_tier`, and a tier on anything but a kernel function
+`nucleum_tier_non_kernel`.
 `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in
 `faber.toml` run every kernel at the default tier; they can only lower a tier
 and no environment variable controls them.
@@ -482,18 +483,18 @@ divide-by-zero refusal remains.
 
 ### Annotations
 
-The accepted legacy `@ nucleum fragment` is a modifier on the `nucleum`
-annotation (sugar or braced `fragment = verum` / `falsum`), not a fused
-annotation name. A standalone `@ fragment` is an unknown annotation without
-a user contract; graphics stages use manifest-bound annotation contracts.
-Legacy tier annotations are `@ nucleum laxus` and
-`@ nucleum intutus` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
-form carries `fragment` alone.
+Legacy tier annotations are `@ nucleum laxus` and `@ nucleum intutus` (en
+`@ kernel relaxed` and `@ kernel unsafe`). Empty braced kernel records remain
+valid. The retired fragment forms (`@ kernel fragment` and
+`@ kernel { fragment = true/false }`, with corresponding `nucleum` spellings)
+produce `PARSE018:nucleum_fragment_mode_retired`; use `kernel` for dispatch or
+`fn` for shared helpers. A standalone `@ fragment` is an unrelated annotation
+and is unknown without a user contract; graphics stages use manifest-bound
+annotation contracts.
 
 The `lane` clause of the legacy `nucleum` annotation (`@ nucleum lane "x"`,
 braced `@ nucleum { lane = "x" }`) was removed (K7): the compiler rejects it
-with `nucleum_lane_removed`. The sugar accepts a fragment or tier modifier;
-`fragment` is the only braced field. `@ radix lane` is a different annotation
+with `nucleum_lane_removed`. The sugar accepts a tier modifier; the braced kernel record is empty. `@ radix lane` is a different annotation
 and is unaffected.
 
 Braced annotation records (`@ optio { binding = verbose, ... }`)

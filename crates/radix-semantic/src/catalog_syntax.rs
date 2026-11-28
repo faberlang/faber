@@ -1074,7 +1074,7 @@ fn invalid_annotation_message(args: &[DiagnosticArg]) -> Option<String> {
         "nucleum_fragment_mode_retired" => {
             let keyword = arg_value(args, "keyword")?;
             Some(format!(
-                "the {keyword} kernel mode and annotation are retired"
+                "the kernel {keyword} mode and annotation forms are retired"
             ))
         }
         "wrong_locale_annotation" => {

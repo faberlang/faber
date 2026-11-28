@@ -5,7 +5,8 @@
 //!
 //! Identity assertions target the structured `issue`, never rendered prose.
 
-use crate::test_support::parse_ok_la;
+use crate::ParseErrorKind;
+use crate::test_support::{parse_ok_la, parse_program_la, span_for};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{AnnotationKind, ClassMemberKind, KernelTier, Stmt, StmtKind};
 
@@ -85,7 +86,7 @@ fn kernel_head_parses_as_function_with_synthesized_marker() {
 }
 
 #[test]
-fn kernel_head_mode_words_carry_tier_and_fragment() {
+fn kernel_head_tier_words_carry_tiers() {
     let tier = |source: &str| {
         let result = single_stmt(source);
         let program = result.program.as_ref().expect("program");
@@ -99,9 +100,29 @@ fn kernel_head_mode_words_carry_tier_and_fragment() {
         tier("nucleum k(f32 x) intutus → f32 { redde x }\n"),
         (false, KernelTier::Unsafe)
     );
-    assert_eq!(
-        tier("nucleum k(f32 x) fragment → vacuum { }\n"),
-        (true, KernelTier::Default)
+}
+
+#[test]
+fn kernel_head_rejects_fragment_mode_at_its_keyword() {
+    let source = "nucleum k(f32 x) fragment → vacuum { }\n";
+    let result = parse_program_la(source);
+    let error = result
+        .errors
+        .iter()
+        .find(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired")
+        })
+        .expect("retired fragment diagnostic");
+    assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
+    assert_eq!(error.span, span_for(source, "fragment"));
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "keyword" && arg.value == "fragment")
     );
 }
 

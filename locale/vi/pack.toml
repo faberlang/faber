@@ -813,7 +813,7 @@ message = "mức kernel cần một hàm kernel"
 help = "viết mức trên khai báo hàm `@ {nucleum}`, hoặc xóa nó"
 
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
-message = "chế độ và annotation {keyword} của kernel đã ngừng sử dụng"
+message = "chế độ {keyword} của kernel và các dạng annotation đã ngừng sử dụng"
 help = "dùng `{nucleum}` cho điểm vào có thể dispatch hoặc `{functio}` cho hàm trợ giúp dùng chung"
 
 [diagnostics.PARSE018.issues.nucleum_double_head]

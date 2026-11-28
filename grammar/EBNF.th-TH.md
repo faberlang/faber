@@ -65,7 +65,7 @@ functio_decl ::= 'ฟังก์ชัน' IDENTIFIER generic_params? '(' param
 # [027] kernel_decl
 kernel_decl ::= annotation* 'เคอร์เนล' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? block_stmt
 # [028] kernel_mode
-kernel_mode ::= 'ผ่อนปรน' | 'ไม่ปลอดภัย' | 'ส่วนย่อย'
+kernel_mode ::= 'ผ่อนปรน' | 'ไม่ปลอดภัย'
 # [029] param_list
 param_list ::= (parameter (',' parameter)*)?
 # [030] generic_params
@@ -153,7 +153,7 @@ functio_method_decl ::= 'ฟังก์ชัน' IDENTIFIER generic_params? '(
 # [071] annotation
 annotation ::= nucleum_annotation | radix_annotation | braced_annotation | annotation_sugar
 # [072] annotation_name
-annotation_name ::= ANNOTATION_NAME
+annotation_name ::= ANNOTATION_NAME | 'ส่วนย่อย'
 # [073] braced_annotation
 braced_annotation ::= '@' annotation_name '{' annotation_field_list? '}'
 # [074] annotation_field_list
@@ -167,490 +167,486 @@ nucleum_annotation ::= nucleum_sugar | nucleum_braced
 # [078] nucleum_sugar
 nucleum_sugar ::= '@' 'เคอร์เนล' nucleum_modifier? NEWLINE
 # [079] nucleum_braced
-nucleum_braced ::= '@' 'เคอร์เนล' '{' nucleum_field_list? '}'
+nucleum_braced ::= '@' 'เคอร์เนล' '{' '}'
 # [080] nucleum_modifier
-nucleum_modifier ::= 'ส่วนย่อย' | nucleum_tier
+nucleum_modifier ::= nucleum_tier
 # [081] nucleum_tier
 nucleum_tier ::= 'ผ่อนปรน' | 'ไม่ปลอดภัย'
-# [082] nucleum_field_list
-nucleum_field_list ::= nucleum_field (',' nucleum_field)*
-# [083] nucleum_field
-nucleum_field ::= 'ส่วนย่อย' '=' ('จริง' | 'เท็จ')
-# [084] radix_annotation
+# [082] radix_annotation
 radix_annotation ::= '@' 'radix' radix_directive NEWLINE
-# [085] radix_directive
+# [083] radix_directive
 radix_directive ::= 'lane' STRING | 'backward' STRING | 'contract' STRING | 'ชนิดนามแฝง' IDENTIFIER 'ใน' concrete_type+
-# [086] ad_annotation
+# [084] ad_annotation
 ad_annotation ::= '@' ('ถึง' | 'ตอบ') ASCII_STRING NEWLINE
-# [087] nondum_annotation
+# [085] nondum_annotation
 nondum_annotation ::= '@' 'ไม่เสถียร' NON_NEWLINE_TOKEN* NEWLINE | '@' 'ไม่เสถียร' '{' annotation_field_list? '}'
-# [088] implendum_decl
+# [086] implendum_decl
 implendum_decl ::= 'สัญญา' IDENTIFIER generic_params? '{' implendum_method_decl* '}'
-# [089] implendum_method_decl
+# [087] implendum_method_decl
 implendum_method_decl ::= annotation* 'ฟังก์ชัน' IDENTIFIER '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
-# [090] typus_decl
+# [088] typus_decl
 typus_decl ::= 'ชนิดนามแฝง' IDENTIFIER generic_params? '=' type_annotation
-# [091] ordo_decl
+# [089] ordo_decl
 ordo_decl ::= 'ลำดับ' IDENTIFIER '{' enum_member (',' enum_member)* '}'
-# [092] enum_member
+# [090] enum_member
 enum_member ::= IDENTIFIER ('=' ('-'? NUMBER | STRING))?
-# [093] discretio_decl
+# [091] discretio_decl
 discretio_decl ::= 'สหภาพแยก' IDENTIFIER generic_params? '{' union_fields? variant (',' variant)* '}'
-# [094] union_fields
+# [092] union_fields
 union_fields ::= annotation+ field_decl union_member*
-# [095] union_member
+# [093] union_member
 union_member ::= annotation* field_decl
-# [096] variant
+# [094] variant
 variant ::= IDENTIFIER ('{' variant_fields '}')?
-# [097] variant_fields
+# [095] variant_fields
 variant_fields ::= (type_annotation IDENTIFIER)*
-# [098] schema_decl
+# [096] schema_decl
 schema_decl ::= 'สคีมา' IDENTIFIER '{' (schema_column (NEWLINE schema_column)*)? '}'
-# [099] schema_column
+# [097] schema_column
 schema_column ::= 'คอลัมน์' type_annotation IDENTIFIER (':' IDENTIFIER)?
-# [100] importa_decl
+# [098] importa_decl
 importa_decl ::= importa_record | importa_sugar
-# [101] importa_record
+# [099] importa_record
 importa_record ::= 'นำเข้า' '{' import_field_list '}'
-# [102] import_field_list
+# [100] import_field_list
 import_field_list ::= import_field (',' import_field)*
-# [103] import_field
+# [101] import_field
 import_field ::= ex_field | visibilitas_field | nomen_field | ut_field | omnia_field
-# [104] ex_field
+# [102] ex_field
 ex_field ::= 'ออก' '=' STRING
-# [105] visibilitas_field
+# [103] visibilitas_field
 visibilitas_field ::= 'การมองเห็น' '=' publica
-# [106] nomen_field
+# [104] nomen_field
 nomen_field ::= 'ชื่อ' '=' IDENTIFIER
-# [107] ut_field
+# [105] ut_field
 ut_field ::= 'ในชื่อ' '=' IDENTIFIER
-# [108] omnia_field
+# [106] omnia_field
 omnia_field ::= 'ทั้งหมด' '=' IDENTIFIER
-# [109] importa_sugar
+# [107] importa_sugar
 importa_sugar ::= 'นำเข้า' 'ออก' STRING publica? (named_import | wildcard_import | selective_import)? | 'นำเข้า' import_target STRING publica? (named_import | wildcard_import | selective_import)?
-# [110] import_target
+# [108] import_target
 import_target ::= IDENTIFIER
-# [111] publica
+# [109] publica
 publica ::= 'สาธารณะ'
-# [112] named_import
+# [110] named_import
 named_import ::= 'กำหนด' IDENTIFIER | IDENTIFIER ('ในชื่อ' IDENTIFIER)?
-# [113] wildcard_import
+# [111] wildcard_import
 wildcard_import ::= '*' 'ในชื่อ' IDENTIFIER
-# [114] selective_import
+# [112] selective_import
 selective_import ::= 'กำหนด' object_pattern | 'คงที่' import_value_binding (',' import_value_binding)*
-# [115] import_value_binding
+# [113] import_value_binding
 import_value_binding ::= IDENTIFIER ('ในชื่อ' IDENTIFIER)?
-# [116] type_annotation
+# [114] type_annotation
 type_annotation ::= union_hole_type | concrete_type
-# [117] concrete_type
+# [115] concrete_type
 concrete_type ::= intersection_type ('∪' intersection_type)*
-# [118] union_hole_type
+# [116] union_hole_type
 union_hole_type ::= ('จาก' | 'แปร' | 'เป็นเจ้าของ' | 'สำเนา')? '∪'
-# [119] intersection_type
+# [117] intersection_type
 intersection_type ::= owned_type ('∩' owned_type)*
-# [120] owned_type
+# [118] owned_type
 owned_type ::= ('จาก' | 'แปร' | 'เป็นเจ้าของ' | 'สำเนา')? base_type
-# [121] base_type
+# [119] base_type
 base_type ::= hole_type | function_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
-# [122] failable_promissum_type
+# [120] failable_promissum_type
 failable_promissum_type ::= IDENTIFIER '<' type_annotation alternate_exit_clause '>'
-# [123] ratio_type
+# [121] ratio_type
 ratio_type ::= 'ratio' '<' ('*' | labeled_type_argument (',' labeled_type_argument)*) '>'
-# [124] hole_type
+# [122] hole_type
 hole_type ::= '_'
-# [125] qualified_type
+# [123] qualified_type
 qualified_type ::= type_head ('.' IDENTIFIER)*
-# [126] type_head
+# [124] type_head
 type_head ::= IDENTIFIER | 'โมดูลัส'
-# [127] type_arguments
+# [125] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
-# [128] type_argument
+# [126] type_argument
 type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
-# [129] labeled_type_argument
+# [127] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
-# [130] range_argument
+# [128] range_argument
 range_argument ::= range_bound range_glyph range_bound
-# [131] sized_range_argument
+# [129] sized_range_argument
 sized_range_argument ::= 'ขนาด' range_argument
-# [132] range_glyph
+# [130] range_glyph
 range_glyph ::= '‥' | '…'
-# [133] range_bound
+# [131] range_bound
 range_bound ::= '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'ขนาด'? IDENTIFIER (('+' | '-') NATURAL)?
-# [134] width_type_sugar
+# [132] width_type_sugar
 width_type_sugar ::= WIDTH_MARKER | WORDS_SUGAR | PAGES_SUGAR | LISTA_WIDTH_SUGAR | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix? | MATRIX_WIDTH_SUGAR shape_suffix
-# [135] shape_suffix
+# [133] shape_suffix
 shape_suffix ::= '[' figura_list? ']'
-# [136] figura
+# [134] figura
 figura ::= spelled_lift | figura_product (('+' | '-') NATURAL)*
-# [137] spelled_lift
+# [135] spelled_lift
 spelled_lift ::= 'ขนาด' lift_extent
-# [138] lift_extent
+# [136] lift_extent
 lift_extent ::= '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
-# [139] figura_product
+# [137] figura_product
 figura_product ::= figura_primary ('/' NATURAL)*
-# [140] figura_primary
+# [138] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-# [141] figura_list
+# [139] figura_list
 figura_list ::= figura (',' (figura | range_argument))*
-# [142] function_type
+# [140] function_type
 function_type ::= '(' type_list? ')' callable_purity? '→' type_annotation alternate_exit_clause?
-# [143] type_list
+# [141] type_list
 type_list ::= type_annotation (',' type_annotation)*
-# [144] si_stmt
+# [142] si_stmt
 si_stmt ::= 'ถ้า' si_tail
-# [145] si_tail
+# [143] si_tail
 si_tail ::= expression arm ('ถ้าไม่ก็' si_tail | secus_clause)?
-# [146] secus_clause
+# [144] secus_clause
 secus_clause ::= 'มิฉะนั้น' else_arm
-# [147] arm
+# [145] arm
 arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [148] else_arm
+# [146] else_arm
 else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
-# [149] dum_stmt
+# [147] dum_stmt
 dum_stmt ::= 'ขณะ' expression (block_stmt | ergo_joint statement) cape_clause?
-# [150] itera_stmt
+# [148] itera_stmt
 itera_stmt ::= 'วน' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? filum_clause? ('แปร' itera_binding | 'กำหนด'? itera_binding)? ('ถ้า' expression)* (block_stmt | ergo_joint statement) cape_clause?
-# [151] itera_clause
+# [149] itera_clause
 itera_clause ::= ('ออก' | 'ช่วง') expression ('และ' expression)* | implied_range ('และ' (implied_range | expression))*
-# [152] implied_range
+# [150] implied_range
 implied_range ::= ('ก่อน' | 'จนถึง') additive_expr ('ต่อ' additive_expr)?
-# [153] itera_binding
+# [151] itera_binding
 itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('และ' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
-# [154] apud_clause
+# [152] apud_clause
 apud_clause ::= 'ที่' '[' IDENTIFIER (',' IDENTIFIER)* ']'
-# [155] elige_stmt
+# [153] elige_stmt
 elige_stmt ::= 'เลือก' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-# [156] casu_elige_clause
+# [154] casu_elige_clause
 casu_elige_clause ::= 'กรณี' expression (block_stmt | ergo_joint statement)
-# [157] ceterum_clause
+# [155] ceterum_clause
 ceterum_clause ::= 'อื่น' (block_stmt | ergo_joint statement)
-# [158] discerne_stmt
+# [156] discerne_stmt
 discerne_stmt ::= 'แยก' 'ทั้งหมด'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
-# [159] discriminants
+# [157] discriminants
 discriminants ::= subject_path ('และ' subject_path)*
-# [160] subject_path
+# [158] subject_path
 subject_path ::= IDENTIFIER ('.' IDENTIFIER)*
-# [161] casu_variant_clause
+# [159] casu_variant_clause
 casu_variant_clause ::= 'กรณี' patterns (block_stmt | ergo_joint statement)
-# [162] patterns
+# [160] patterns
 patterns ::= pattern ('และ' pattern)*
-# [163] pattern
+# [161] pattern
 pattern ::= pattern_atom ('หรือ' pattern_atom)*
-# [164] pattern_atom
+# [162] pattern_atom
 pattern_atom ::= '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
-# [165] negated_number
+# [163] negated_number
 negated_number ::= '-' NUMBER
-# [166] type_pattern
+# [164] type_pattern
 type_pattern ::= IDENTIFIER type_arguments? ut_pattern?
-# [167] ut_pattern
+# [165] ut_pattern
 ut_pattern ::= ('ในชื่อ' IDENTIFIER) | (('กำหนด' | 'แปร') pattern_binding (',' pattern_binding)*)
-# [168] pattern_binding
+# [166] pattern_binding
 pattern_binding ::= (IDENTIFIER ('ในชื่อ' IDENTIFIER)?) | '?'
-# [169] custodi_stmt
+# [167] custodi_stmt
 custodi_stmt ::= 'คุ้มครอง' '{' si_guard_clause+ '}'
-# [170] si_guard_clause
+# [168] si_guard_clause
 si_guard_clause ::= 'ถ้า' expression (block_stmt | ergo_joint statement)
-# [171] ex_stmt
+# [169] ex_stmt
 ex_stmt ::= 'ออก' expression ('กำหนด' | 'แปร') extract_fields
-# [172] extract_fields
+# [170] extract_fields
 extract_fields ::= extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
-# [173] extract_field
+# [171] extract_field
 extract_field ::= IDENTIFIER ('ในชื่อ' IDENTIFIER)?
-# [174] ceteri_field
+# [172] ceteri_field
 ceteri_field ::= 'ที่เหลือ' IDENTIFIER
-# [175] redde_stmt
+# [173] redde_stmt
 redde_stmt ::= 'คืน' ('เส้นใย' expression? | 'รอทิ้ง' expression | expression?)
-# [176] tacebit_stmt
+# [174] tacebit_stmt
 tacebit_stmt ::= 'รอทิ้ง' expression
-# [177] cede_stmt
+# [175] cede_stmt
 cede_stmt ::= 'ให้' expression
-# [178] rumpe_stmt
+# [176] rumpe_stmt
 rumpe_stmt ::= 'หยุด'
-# [179] perge_stmt
+# [177] perge_stmt
 perge_stmt ::= 'ไปต่อ'
-# [180] tacet_stmt
+# [178] tacet_stmt
 tacet_stmt ::= 'เงียบ'
-# [181] siste_stmt
+# [179] siste_stmt
 siste_stmt ::= 'ยุติ'
-# [182] iace_stmt
+# [180] iace_stmt
 iace_stmt ::= iace_expr | iace_guarded_expr
-# [183] iace_expr
+# [181] iace_expr
 iace_expr ::= ('โยน' | 'ตาย') expression
-# [184] iace_guarded_expr
+# [182] iace_guarded_expr
 iace_guarded_expr ::= ('โยน' | 'ตาย') expression NO_NEWLINE 'ถ้า' expression
-# [185] cape_clause
+# [183] cape_clause
 cape_clause ::= 'จับ' IDENTIFIER block_stmt
-# [186] adfirma_stmt
+# [184] adfirma_stmt
 adfirma_stmt ::= 'ยืนยัน' expression ('ตาย' expression)?
-# [187] requirit_stmt
+# [185] requirit_stmt
 requirit_stmt ::= 'ต้องการ' expression 'โยน' expression
-# [188] reice_stmt
+# [186] reice_stmt
 reice_stmt ::= 'ปฏิเสธ' expression 'โยน' expression
-# [189] expression
+# [187] expression
 expression ::= assignment
-# [190] transfer
+# [188] transfer
 transfer ::= ternary ('⇇' ternary)?
-# [191] value_marker
+# [189] value_marker
 value_marker ::= 'เป็นเจ้าของ' | 'สำเนา'
-# [192] assignment
+# [190] assignment
 assignment ::= transfer ('←' 'สำเนา'? assignment | '↤' assignment via_clause? inline_default?)?
-# [193] inc_dec_stmt
+# [191] inc_dec_stmt
 inc_dec_stmt ::= place ('↑' | '↓')
-# [194] place
+# [192] place
 place ::= call_expr
-# [195] ternary
+# [193] ternary
 ternary ::= aut_expr ('✓' expression '✗' aut_expr)?
-# [196] aut_expr
+# [194] aut_expr
 aut_expr ::= et_expr (('หรือ') et_expr)*
-# [197] et_expr
+# [195] et_expr
 et_expr ::= equality (('และ') equality)*
-# [198] equality
+# [196] equality
 equality ::= comparison equality_tail*
-# [199] equality_tail
+# [197] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('เป็น' | 'ไม่' 'เป็น') type_annotation
-# [200] comparison
+# [198] comparison
 comparison ::= format_expr (('≺' | '≻' | '≤' | '≥' | '∈' | '∉') format_expr)*
-# [201] format_expr
+# [199] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
-# [202] bitwise_or_expr
+# [200] bitwise_or_expr
 bitwise_or_expr ::= bitwise_xor_expr ('∨' bitwise_xor_expr)*
-# [203] bitwise_xor_expr
+# [201] bitwise_xor_expr
 bitwise_xor_expr ::= bitwise_and_expr ('⊻' bitwise_and_expr)*
-# [204] bitwise_and_expr
+# [202] bitwise_and_expr
 bitwise_and_expr ::= shift_expr ('∧' shift_expr)*
-# [205] shift_expr
+# [203] shift_expr
 shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
-# [206] range_expr
+# [204] range_expr
 range_expr ::= additive_expr range_tail?
-# [207] range_tail
+# [205] range_tail
 range_tail ::= ('‥' | '…' | 'ก่อน' | 'จนถึง') additive_expr ('ต่อ' additive_expr)?
-# [208] additive_expr
+# [206] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicative_expr)*
-# [209] multiplicative_expr
+# [207] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
-# [210] vel_expr
+# [208] vel_expr
 vel_expr ::= unary_expr ('หรือว่าง' 'แต่ละ'? vel_rhs)*
-# [211] vel_rhs
+# [209] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
-# [212] vel_range_tail
+# [210] vel_range_tail
 vel_range_tail ::= ('‥' | '…' | 'ก่อน' | 'จนถึง') unary_expr ('ต่อ' unary_expr)?
-# [213] unary_expr
+# [211] unary_expr
 unary_expr ::= ('-' | '¬' | 'ไม่' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
-# [214] rounding_expr
+# [212] rounding_expr
 rounding_expr ::= '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
-# [215] gradient_expr
+# [213] gradient_expr
 gradient_expr ::= call_expr ('∇' gradient_selection?)?
-# [216] gradient_selection
+# [214] gradient_selection
 gradient_selection ::= '[' gradient_place (',' gradient_place)* ']'
-# [217] gradient_place
+# [215] gradient_place
 gradient_place ::= expression
-# [218] cast_expr
+# [216] cast_expr
 cast_expr ::= gradient_expr ('∷' type_annotation | conversio_expr)* inline_default?
-# [219] conversio_expr
+# [217] conversio_expr
 conversio_expr ::= conversio_tail
-# [220] conversio_tail
+# [218] conversio_tail
 conversio_tail ::= '↦' (type_annotation | interval_target) via_clause? inline_default?
-# [221] interval_target
+# [219] interval_target
 interval_target ::= range_expr
-# [222] via_clause
+# [220] via_clause
 via_clause ::= 'ผ่านทาง' IDENTIFIER
-# [223] inline_default
+# [221] inline_default
 inline_default ::= '⊥' unary_expr
-# [224] call_expr
+# [222] call_expr
 call_expr ::= primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
-# [225] call_suffix
+# [223] call_suffix
 call_suffix ::= call_type_args? '(' argument_list ')'
-# [226] member_suffix
+# [224] member_suffix
 member_suffix ::= '.' IDENTIFIER | '[' expression ']'
-# [227] transpose_suffix
+# [225] transpose_suffix
 transpose_suffix ::= 'ᵀ'
-# [228] optional_suffix
+# [226] optional_suffix
 optional_suffix ::= '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
-# [229] non_null_suffix
+# [227] non_null_suffix
 non_null_suffix ::= '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
-# [230] argument_list
+# [228] argument_list
 argument_list ::= (argument (',' argument)*)?
-# [231] argument
+# [229] argument
 argument ::= template_argument | (call_marker | 'แกน')? 'กระจาย'? expression
-# [232] call_marker
+# [230] call_marker
 call_marker ::= 'จาก' | 'แปร' | 'เป็นเจ้าของ' | 'สำเนา'
-# [233] template_argument
+# [231] template_argument
 template_argument ::= 'กระจาย'? IDENTIFIER ':' expression
-# [234] literal
+# [232] literal
 literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'จริง' | 'เท็จ' | 'ขาดหาย' | '∞' | 'nan' | 'π' | 'ℯ'
-# [235] regex_literal
+# [233] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
-# [236] primary
+# [234] primary
 primary ::= IDENTIFIER | literal | regex_literal | 'ตัวฉัน' | array_literal | json_literal | typed_constructor | iuncta_expr | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr | reducta_expr | carried_reducta_expr | scan_expr | sort_expr | capta_expr | '(' expression ')'
-# [237] ad_expr
+# [235] ad_expr
 ad_expr ::= 'ถึง' ASCII_STRING ad_opener?
-# [238] ad_opener
+# [236] ad_opener
 ad_opener ::= '(' expression ')'
-# [239] array_literal
+# [237] array_literal
 array_literal ::= '[' array_element_list? ']'
-# [240] array_element_list
+# [238] array_element_list
 array_element_list ::= array_element (',' array_element)*
-# [241] array_element
+# [239] array_element
 array_element ::= argument | '_'
-# [242] iuncta_expr
+# [240] iuncta_expr
 iuncta_expr ::= 'ทูเพิล' type_arguments '[' argument_list? ']'
-# [243] json_literal
+# [241] json_literal
 json_literal ::= '{' (json_member (',' json_member)*)? '}'
-# [244] json_member
+# [242] json_member
 json_member ::= STRING ':' json_value
-# [245] typed_constructor
+# [243] typed_constructor
 typed_constructor ::= type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
-# [246] field_list
+# [244] field_list
 field_list ::= field_init (',' field_init)*
-# [247] field_init
+# [245] field_init
 field_init ::= (field_key '=' expression) | IDENTIFIER
-# [248] field_key
+# [246] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
-# [249] construction_source
+# [247] construction_source
 construction_source ::= 'ออก' call_expr
-# [250] json_value
+# [248] json_value
 json_value ::= json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
-# [251] json_object
+# [249] json_object
 json_object ::= '{' (json_member (',' json_member)*)? '}'
-# [252] json_array
+# [250] json_array
 json_array ::= '[' (json_value (',' json_value)*)? ']'
-# [253] json_string
+# [251] json_string
 json_string ::= STRING
-# [254] json_number
+# [252] json_number
 json_number ::= NUMBER
-# [255] finge_expr
+# [253] finge_expr
 finge_expr ::= 'สร้าง' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
-# [256] qualified_ident
+# [254] qualified_ident
 qualified_ident ::= IDENTIFIER ('.' IDENTIFIER)*
-# [257] praefixum_expr
+# [255] praefixum_expr
 praefixum_expr ::= 'นำหน้า' block_stmt
-# [258] scriptum_expr
+# [256] scriptum_expr
 scriptum_expr ::= 'จารึก' '(' STRING (',' expression)* ')'
-# [259] lege_expr
+# [257] lege_expr
 lege_expr ::= 'อ่าน' 'บรรทัด'?
-# [260] reducta_head
+# [258] reducta_head
 reducta_head ::= 'ลดรูป' 'ผ่านทาง' reducta_op | '∑' | '∏' | '∀' | '∃'
-# [261] reducta_expr
+# [259] reducta_expr
 reducta_expr ::= reducta_head ('ออก' reducta_source | implied_range_tight) ('และ' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
-# [262] reducta_op
+# [260] reducta_op
 reducta_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ดัชนีค่าสูงสุด' | 'ดัชนีค่าต่ําสุด' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ' | 'ตัวแรก'
-# [263] reducta_source
+# [261] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
-# [264] implied_range_tight
+# [262] implied_range_tight
 implied_range_tight ::= ('ก่อน' | 'จนถึง') unary_expr ('ต่อ' unary_expr)?
-# [265] reducta_group
+# [263] reducta_group
 reducta_group ::= 'ตาม' (group_key | '[' expression (',' expression)* ']')
-# [266] group_key
+# [264] group_key
 group_key ::= unary_expr
-# [267] reducta_body
+# [265] reducta_body
 reducta_body ::= ('กำหนด' | 'แปร') IDENTIFIER ('และ' IDENTIFIER)* ('ถ้า' expression)* (block_stmt | '∴' expression)
-# [268] carried_reducta_expr
+# [266] carried_reducta_expr
 carried_reducta_expr ::= 'ลดรูป' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? 'พร้อม' expression 'ในชื่อ' IDENTIFIER ('แปร' itera_binding | 'กำหนด'? itera_binding)? ('ถ้า' expression)* (block_stmt | '∴' expression)
-# [269] scan_expr
+# [267] scan_expr
 scan_expr ::= 'scan' 'ผ่านทาง' scan_op ('total' ('inclusive' | 'exclusive'))? 'ออก' expression apud_clause scan_group? scan_order_clause? filum_clause 'กำหนด' IDENTIFIER conversio_tail? block_stmt
-# [270] scan_op
+# [268] scan_op
 scan_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ'
-# [271] scan_group
+# [269] scan_group
 scan_group ::= 'ตาม' expression
-# [272] scan_order_clause
+# [270] scan_order_clause
 scan_order_clause ::= 'order' ('น้อยไปมาก' | 'มากไปน้อย')
-# [273] sort_expr
+# [271] sort_expr
 sort_expr ::= 'เรียง' 'ผ่านทาง' sort_direction ('ออก' | 'จาก') expression sort_body?
-# [274] sort_direction
+# [272] sort_direction
 sort_direction ::= 'น้อยไปมาก' | 'มากไปน้อย'
-# [275] sort_body
+# [273] sort_body
 sort_body ::= ('กำหนด' | 'แปร') IDENTIFIER block_stmt
-# [276] filum_clause
+# [274] filum_clause
 filum_clause ::= 'เส้นใย' 'lane'
-# [277] capta_expr
+# [275] capta_expr
 capta_expr ::= 'ดัก' block_stmt
-# [278] object_pattern
+# [276] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [279] pattern_property
+# [277] pattern_property
 pattern_property ::= 'ที่เหลือ'? IDENTIFIER ('ในชื่อ' IDENTIFIER)?
-# [280] array_pattern
+# [278] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [281] array_pattern_element
+# [279] array_pattern_element
 array_pattern_element ::= '?' | 'ที่เหลือ'? name_slot
-# [282] nota_stmt
+# [280] nota_stmt
 nota_stmt ::= ('บันทึก' | 'ดู' | 'เตือน' | 'เขียน') expression (',' expression)*
-# [283] entry_header
+# [281] entry_header
 entry_header ::= ('อาร์กิวเมนต์' IDENTIFIER)? 'อะซิงก์'? ('ทางออก' expression)?
-# [284] incipit_stmt
+# [282] incipit_stmt
 incipit_stmt ::= 'เริ่ม' entry_header block_stmt
-# [285] probandum_decl
+# [283] probandum_decl
 probandum_decl ::= 'ทดสอบชุด' STRING proba_modifier* '{' probandum_body '}'
-# [286] probandum_body
+# [284] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [287] proba_stmt
+# [285] proba_stmt
 proba_stmt ::= 'ทดสอบ' STRING proba_modifier* block_stmt
-# [288] proba_modifier
+# [286] proba_modifier
 proba_modifier ::= 'คาดหวัง_ล้มเหลว' | 'ละเว้น' STRING | 'ค้าง' STRING | 'เฉพาะ' | 'แท็ก' STRING | 'เวลา' NATURAL | 'วัด' | 'ทำซ้ำ' NATURAL | 'เปราะบาง' NATURAL | 'เฉพาะใน' STRING
-# [289] praepara_block
+# [287] praepara_block
 praepara_block ::= ('เตรียม' | 'จะเตรียม' | 'หลังเตรียม' | 'จะหลังเตรียม') 'ทั้งหมด'? 'อะซิงก์'? block_stmt
-# [290] fac_stmt
+# [288] fac_stmt
 fac_stmt ::= 'ทำ' fac_modifier? block_stmt cape_clause? ('ขณะ' expression)?
-# [291] fac_modifier
+# [289] fac_modifier
 fac_modifier ::= 'ทั้งหมด' | 'gregatim' | 'อุปกรณ์' | 'เข้าเกณฑ์'
-# [292] IDENTIFIER
+# [290] IDENTIFIER
 IDENTIFIER ::=
-# [293] MATH_WORD
+# [291] MATH_WORD
 MATH_WORD ::=
-# [294] NUMBER
+# [292] NUMBER
 NUMBER ::=
-# [295] NATURAL
+# [293] NATURAL
 NATURAL ::=
-# [296] STRING
+# [294] STRING
 STRING ::=
-# [297] ASCII_STRING
+# [295] ASCII_STRING
 ASCII_STRING ::=
-# [298] BACKTICK_STRING
+# [296] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [299] OCTETI_STRING
+# [297] OCTETI_STRING
 OCTETI_STRING ::=
-# [300] REGEX_TYPE_WORD
+# [298] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [301] REGEX_BODY
+# [299] REGEX_BODY
 REGEX_BODY ::=
-# [302] NEWLINE
+# [300] NEWLINE
 NEWLINE ::=
-# [303] WIDTH_MARKER
+# [301] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [304] WORDS_SUGAR
+# [302] WORDS_SUGAR
 WORDS_SUGAR ::=
-# [305] PAGES_SUGAR
+# [303] PAGES_SUGAR
 PAGES_SUGAR ::=
-# [306] LISTA_WIDTH_SUGAR
+# [304] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [307] TENSOR_WIDTH_SUGAR
+# [305] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [308] SPARSA_WIDTH_SUGAR
+# [306] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [309] VECTOR_WIDTH_SUGAR
+# [307] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [310] MATRIX_WIDTH_SUGAR
+# [308] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [311] FRONTMATTER_DELIMITER
+# [309] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [312] TOML_LINES
+# [310] TOML_LINES
 TOML_LINES ::=
-# [313] TOML_MARKER
+# [311] TOML_MARKER
 TOML_MARKER ::=
-# [314] FABER_MARKER
+# [312] FABER_MARKER
 FABER_MARKER ::=
-# [315] FABER_TEST_MARKER
+# [313] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [316] STREAM_MARKER
+# [314] STREAM_MARKER
 STREAM_MARKER ::=
-# [317] STREAM_LINES
+# [315] STREAM_LINES
 STREAM_LINES ::=
-# [318] ANNOTATION_NAME
+# [316] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [319] ANNOTATION_FIELD_NAME
+# [317] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [320] NON_NEWLINE_TOKEN
+# [318] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [321] NO_NEWLINE
+# [319] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -769,8 +765,6 @@ NO_NEWLINE ::=
 | [`nucleum_braced`](#nucleum-braced) | `#nucleum-braced` | live |
 | [`nucleum_modifier`](#nucleum-modifier) | `#nucleum-modifier` | live |
 | [`nucleum_tier`](#nucleum-tier) | `#nucleum-tier` | live |
-| [`nucleum_field_list`](#nucleum-field-list) | `#nucleum-field-list` | live |
-| [`nucleum_field`](#nucleum-field) | `#nucleum-field` | live |
 | [`radix_annotation`](#radix-annotation) | `#radix-annotation` | live |
 | [`radix_directive`](#radix-directive) | `#radix-directive` | live |
 | [`ad_annotation`](#ad-annotation) | `#ad-annotation` | live |
@@ -1075,7 +1069,7 @@ productions. It is not a second keyword authority.
 | Declarations | `คงที่` | immutable binding |
 | Types | `เศษ` | float-constrained generic type parameter marker |
 | Testing | `เปราะบาง` | flaky |
-| Kernel | `ส่วนย่อย` | kernel composition-helper mode |
+| Kernel | `ส่วนย่อย` | retired kernel-mode spelling; retained for migration diagnostics |
 | Declarations | `ฟังก์ชัน` | function |
 | Testing | `ค้าง` | future |
 | Declarations | `ชนิด` | class |
@@ -1625,13 +1619,14 @@ The canonical kernel declaration uses the `เคอร์เนล` head (en `k
 
 `kernel_decl` takes the ordinary function name, generic parameters and parameter
 list, then function modifiers, at most one `kernel_mode`, the optional `→`
-return and `⇥` error clauses, and a required body. The mode is `ผ่อนปรน`, `ไม่ปลอดภัย`
-or `ส่วนย่อย` (en `relaxed`, `unsafe`, `ส่วนย่อย`); omission selects the default
-tier. For example, `เคอร์เนล helper<T>(T value) ส่วนย่อย → T { คืน value }` is a
-composition helper, not a dispatch entry. A standalone `@ ส่วนย่อย` is an
-unknown annotation unless a user contract declares and binds it. A fragment
-takes the tier of the entry that composes it; it does not
-also declare a tier.
+return and `⇥` error clauses, and a required body. The mode is `ผ่อนปรน` or
+`ไม่ปลอดภัย` (en `relaxed` or `unsafe`); omission selects the default tier. The
+former `ส่วนย่อย` mode is retired: `kernel name(...) ส่วนย่อย` and legacy
+`@ kernel ส่วนย่อย` / `@ kernel { ส่วนย่อย = true }` (la `nucleum` forms) are
+rejected as `PARSE018:nucleum_fragment_mode_retired`. Use `kernel` for a
+dispatchable entry or `fn` for a shared helper. A standalone `@ ส่วนย่อย` is
+an unrelated annotation and remains unknown unless a user contract declares
+and binds it.
 
 The head reuses the existing `เคอร์เนล` keyword identity in every reader locale.
 It is claimed contextually only before a declaration-name/header shape:
@@ -1639,12 +1634,12 @@ ordinary identifier uses and `เคอร์เนล(...)` calls are not reser
 `@ radix` and other annotations still stack before the head. `@ conversio`
 (en `@ conversion`) must accept that head or refuse it by name. There is no
 post-signature `ฟังก์ชัน name(...) เคอร์เนล` form. The keyword and legacy heads
-describe the same function internally, with the existing kernel flag,
-fragment/tier, parameter syntax, lowering and target contracts; this adds no
-HIR family, launch form or capability.
+describe the same function internally, with the existing kernel flag, tier,
+parameter syntax, lowering and target contracts; this adds no HIR family,
+launch form or capability.
 
 **Accepted legacy form:** `@ เคอร์เนล` followed by `ฟังก์ชัน` (en `@ kernel fn`),
-including its tier and fragment forms, remains accepted. Ordinary formatting
+including its tier forms, remains accepted. Ordinary formatting
 preserves the chosen head; only an explicit format/convert normalization may
 rewrite the annotation form to the keyword head. A declaration carrying both
 the kernel annotation and the keyword head is a named error, never a silent
@@ -1660,8 +1655,8 @@ checks the compiler cannot prove, so an out-of-range access is undefined
 behaviour. The mode words are contextual to the kernel signature (or to the
 accepted legacy annotation); `relaxed` and `unsafe` remain ordinary identifiers
 elsewhere. A second tier word is `duplicate_nucleum_tier`, an unknown word
-`unknown_nucleum_tier`, a tier on a `ส่วนย่อย` `nucleum_tier_on_fragment`, and a
-tier on anything but a kernel function `nucleum_tier_non_kernel`.
+`unknown_nucleum_tier`, and a tier on anything but a kernel function
+`nucleum_tier_non_kernel`.
 `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in
 `faber.toml` run every kernel at the default tier; they can only lower a tier
 and no environment variable controls them.
@@ -1677,18 +1672,18 @@ divide-by-zero refusal remains.
 
 ### Annotations
 
-The accepted legacy `@ เคอร์เนล ส่วนย่อย` is a modifier on the `เคอร์เนล`
-annotation (sugar or braced `ส่วนย่อย = จริง` / `เท็จ`), not a fused
-annotation name. A standalone `@ ส่วนย่อย` is an unknown annotation without
-a user contract; graphics stages use manifest-bound annotation contracts.
-Legacy tier annotations are `@ เคอร์เนล ผ่อนปรน` and
-`@ เคอร์เนล ไม่ปลอดภัย` (en `@ kernel relaxed` and `@ kernel unsafe`); the braced
-form carries `ส่วนย่อย` alone.
+Legacy tier annotations are `@ เคอร์เนล ผ่อนปรน` and `@ เคอร์เนล ไม่ปลอดภัย` (en
+`@ kernel relaxed` and `@ kernel unsafe`). Empty braced kernel records remain
+valid. The retired fragment forms (`@ kernel ส่วนย่อย` and
+`@ kernel { ส่วนย่อย = true/false }`, with corresponding `เคอร์เนล` spellings)
+produce `PARSE018:nucleum_fragment_mode_retired`; use `kernel` for dispatch or
+`fn` for shared helpers. A standalone `@ ส่วนย่อย` is an unrelated annotation
+and is unknown without a user contract; graphics stages use manifest-bound
+annotation contracts.
 
 The `lane` clause of the legacy `เคอร์เนล` annotation (`@ เคอร์เนล lane "x"`,
 braced `@ เคอร์เนล { lane = "x" }`) was removed (K7): the compiler rejects it
-with `nucleum_lane_removed`. The sugar accepts a fragment or tier modifier;
-`ส่วนย่อย` is the only braced field. `@ radix lane` is a different annotation
+with `nucleum_lane_removed`. The sugar accepts a tier modifier; the braced kernel record is empty. `@ radix lane` is a different annotation
 and is unaffected.
 
 Braced annotation records (`@ optio { binding = verbose, ... }`)

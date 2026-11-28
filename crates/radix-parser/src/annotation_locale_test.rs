@@ -92,9 +92,90 @@ fn assert_wrong_locale_annotation(source: &str, expected: &str) {
 #[test]
 fn en_annotation_spelling_is_sealed_in_both_kernel_forms() {
     assert!(parse_en("@ kernel\nfn probe() { }\n").success());
-    assert!(parse_en("@ kernel { fragment = true }\nfn probe() { }\n").success());
+    assert!(parse_en("@ kernel { }\nfn probe() { }\n").success());
+    for source in [
+        "@ kernel fragment\nfn probe() { }\n",
+        "@ kernel { fragment = true }\nfn probe() { }\n",
+        "@ kernel { fragment = false }\nfn probe() { }\n",
+    ] {
+        assert!(
+            parse_en(source)
+                .errors
+                .iter()
+                .any(|error| error.args.iter().any(|arg| {
+                    arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired"
+                })),
+            "expected retired-fragment diagnostic for {source:?}"
+        );
+    }
     assert_wrong_locale_annotation("@ nucleum\nfn probe() { }\n", "kernel");
     assert_wrong_locale_annotation("@ nucleum { fragment = verum }\nfn probe() { }\n", "kernel");
+}
+
+struct LocalizedKernelPack;
+
+impl KeywordPack for LocalizedKernelPack {
+    fn pack_id(&self) -> &'static str {
+        "ar"
+    }
+    fn keyword_token_kind(&self, _text: &str) -> Option<TokenKind> {
+        None
+    }
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        match text {
+            "نواة" => Some("nucleum"),
+            "جزء" => Some("fragment"),
+            "دالة" => Some("functio"),
+            "صحيح" => Some("verum"),
+            "خطأ" => Some("falsum"),
+            _ => None,
+        }
+    }
+    fn keyword_spelling(&self, key: &str) -> Option<&str> {
+        match key {
+            "nucleum" => Some("نواة"),
+            "fragment" => Some("جزء"),
+            "functio" => Some("دالة"),
+            "verum" => Some("صحيح"),
+            "falsum" => Some("خطأ"),
+            _ => None,
+        }
+    }
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn localized_fragment_spellings_keep_diagnostic_identity_argument_and_span() {
+    for source in [
+        "@ نواة جزء\nدالة probe() { }\n",
+        "@ نواة { جزء = صحيح }\nدالة probe() { }\n",
+        "@ نواة { جزء = خطأ }\nدالة probe() { }\n",
+        "نواة probe() جزء { }\n",
+    ] {
+        let result = parse(lex_with_locale_pack(source, &LocalizedKernelPack));
+        let error = result
+            .errors
+            .iter()
+            .find(|error| {
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired")
+            })
+            .unwrap_or_else(|| panic!("expected retired diagnostic: {:?}", result.errors));
+        assert_eq!(error.kind, crate::ParseErrorKind::AnnotationInvalid);
+        let span_start = source.find("جزء").expect("localized fragment spelling");
+        assert_eq!(error.span.start as usize, span_start);
+        assert_eq!(error.span.end as usize, span_start + "جزء".len());
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "keyword" && arg.value == "جزء")
+        );
+    }
 }
 
 #[test]

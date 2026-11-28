@@ -1012,7 +1012,7 @@ message = "gradus nuclei functionem nuclei requirit"
 help = "gradum in declaratione functionis `@ {nucleum}` scribe, aut remove"
 
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
-message = "modus et annotatio {keyword} nuclei receduntur"
+message = "modus {keyword} nuclei et formae eius annotationis receduntur"
 help = "scribe `{nucleum}` pro ingressu mittendo aut `{functio}` pro adiutore communi"
 
 [diagnostics.PARSE019]

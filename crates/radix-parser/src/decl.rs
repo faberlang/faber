@@ -1292,7 +1292,7 @@ impl Parser {
     /// kernel-decl := `nucleum` ident generic-params? `(` params `)`
     ///                func-modifier* kernel-mode? posture? return-clause?
     ///                alternate-exit-clause? block
-    /// kernel-mode := `laxus` | `intutus` | `fragment`
+    /// kernel-mode := `laxus` | `intutus`
     /// ```
     ///
     /// The head claims the reader pack's `nucleum` row (`kernel` in English). It produces the same
@@ -1411,52 +1411,35 @@ impl Parser {
 
     /// Parse the optional mode in a kernel head, preserving whether any mode words were written.
     ///
-    /// Grammar sketch:
-    ///
-    /// ```text
-    /// kernel-mode := `laxus` | `intutus` | `fragment`
-    /// ```
-    ///
-    /// One optional mode word in the kernel head's signature slot, after the
-    /// modifier run. Mirrors the annotation form's refusal set so both heads
-    /// teach one vocabulary: a second tier word (`duplicate_nucleum_tier`),
-    /// a tier beside `fragment` (`nucleum_tier_on_fragment`), and a word that
-    /// is no tier (`unknown_nucleum_tier`) are all refused by name.
+    /// `fragment` remains a recognized keyword only to produce the migration diagnostic.
+    /// A second tier word (`duplicate_nucleum_tier`) and a non-tier word
+    /// (`unknown_nucleum_tier`) are refused by name.
     fn parse_kernel_mode(&mut self) -> Result<ParsedKernelMode, ParseError> {
         let start = self.current_span();
-        let is_fragment = self.eat_keyword_ident(TokenKind::Fragment);
-        let tier = self.parse_kernel_mode_tier(is_fragment)?;
-        let mode_span =
-            (is_fragment || tier != KernelTier::Default).then(|| start.merge(self.previous_span()));
+        if self.check_keyword_ident(TokenKind::Fragment) {
+            return Err(self.retired_nucleum_fragment_error(start));
+        }
+        let tier = self.parse_kernel_mode_tier()?;
+        let mode_span = (tier != KernelTier::Default).then(|| start.merge(self.previous_span()));
         Ok(ParsedKernelMode {
-            is_fragment,
+            is_fragment: false,
             tier,
             mode_span,
         })
     }
 
-    /// The tier word of the kernel mode slot, mirroring the annotation
-    /// form's `parse_nucleum_tier` refusals over the signature slot's words.
-    ///
-    /// A callable-posture word is grammar structure of the shared signature
-    /// tail, not a mode: it ends the slot and reaches the posture parse (and
-    /// the semantic `nucleum_async` refusal) exactly as the annotation form
-    /// does. Any other word in the slot names an unknown tier, because after
-    /// the modifier run only a mode, a posture word, or the return and block
-    /// clauses may follow.
-    fn parse_kernel_mode_tier(&mut self, fragment: bool) -> Result<KernelTier, ParseError> {
+    /// Parse tier words in a kernel head; callable-posture words end the mode slot.
+    fn parse_kernel_mode_tier(&mut self) -> Result<KernelTier, ParseError> {
         let mut tier = KernelTier::Default;
         let mut written = false;
         while let TokenKind::Ident(symbol) = self.peek().kind {
             let next = match self.current_keyword_ident() {
                 Some(TokenKind::Laxus) => KernelTier::Relaxed,
                 Some(TokenKind::Intutus) => KernelTier::Unsafe,
-                Some(TokenKind::Fragment) if written => {
-                    return Err(self.invalid_annotation_error("nucleum_tier_on_fragment"));
+                Some(TokenKind::Fragment) => {
+                    return Err(self.retired_nucleum_fragment_error(self.current_span()));
                 }
-                Some(TokenKind::Fragment | TokenKind::Fiet | TokenKind::Fiunt) => {
-                    break;
-                }
+                Some(TokenKind::Fiet | TokenKind::Fiunt) => break,
                 _ => {
                     return Err(self
                         .invalid_annotation_error("unknown_nucleum_tier")
@@ -1465,9 +1448,6 @@ impl Parser {
             };
             if written {
                 return Err(self.invalid_annotation_error("duplicate_nucleum_tier"));
-            }
-            if fragment {
-                return Err(self.invalid_annotation_error("nucleum_tier_on_fragment"));
             }
             self.advance();
             tier = next;
@@ -3991,33 +3971,30 @@ impl Parser {
     }
 
     /// Parse kernel annotation sugar or its specialized record form into the same typed marker.
-    ///
-    /// Sugar permits an optional fragment flag or tier and rejects the removed lane binding.
-    /// The AST retains whether braces were authored; annotation-level fragment/tier conflicts
-    /// are checked here, while legality of the kernel signature belongs to semantic analysis.
+    /// Retired fragment spellings are rejected here; ordinary empty records and tiers remain.
     fn parse_nucleum_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         if self.check(&TokenKind::LBrace) {
             return self.parse_braced_nucleum_annotation();
         }
 
-        let fragment = self.eat_annotation_ident(TokenKind::Fragment);
+        if self.next_annotation_ident_is(TokenKind::Fragment) {
+            return Err(self.retired_nucleum_fragment_error(self.current_span()));
+        }
         if self.eat_annotation_ident(TokenKind::Lane) {
             return Err(self.removed_nucleum_lane_error());
         }
-        let tier = self.parse_nucleum_tier(fragment)?;
+        let tier = self.parse_nucleum_tier()?;
         self.expect_annotation_end("unexpected token after @ nucleum")?;
         Ok(AnnotationKind::Nucleum(NucleumAnnotation {
-            is_fragment: fragment,
+            is_fragment: false,
             tier,
             braced: false,
         }))
     }
 
     /// Parse the optional tier word after `@ nucleum` (`laxus` / `intutus`,
-    /// en `relaxed` / `unsafe`). A second tier word, a word that is no tier,
-    /// and a tier on a `fragment` each refuse by name; the default tier has no
-    /// word.
-    fn parse_nucleum_tier(&mut self, fragment: bool) -> Result<KernelTier, ParseError> {
+    /// en `relaxed` / `unsafe`). A second tier word and an unknown word refuse by name.
+    fn parse_nucleum_tier(&mut self) -> Result<KernelTier, ParseError> {
         let mut tier = KernelTier::Default;
         let mut written = false;
         while self.is_annotation_arg() {
@@ -4025,10 +4002,9 @@ impl Parser {
             let next = match word {
                 Some(TokenKind::Laxus) => KernelTier::Relaxed,
                 Some(TokenKind::Intutus) => KernelTier::Unsafe,
-                Some(TokenKind::Fragment) if written => {
-                    return Err(self.invalid_annotation_error("nucleum_tier_on_fragment"));
+                Some(TokenKind::Fragment) => {
+                    return Err(self.retired_nucleum_fragment_error(self.current_span()));
                 }
-                Some(TokenKind::Fragment) => break,
                 _ => {
                     let TokenKind::Ident(symbol) = self.peek().kind else {
                         break;
@@ -4040,9 +4016,6 @@ impl Parser {
             };
             if written {
                 return Err(self.invalid_annotation_error("duplicate_nucleum_tier"));
-            }
-            if fragment {
-                return Err(self.invalid_annotation_error("nucleum_tier_on_fragment"));
             }
             self.advance();
             tier = next;
@@ -4068,44 +4041,29 @@ impl Parser {
         }
     }
 
-    /// Parse a kernel record with at most one boolean `fragment` field and the default tier.
-    ///
-    /// An empty record means nonfragment/default. Duplicate, unknown, removed-lane, and nonboolean
-    /// fields return errors rather than falling back to generic annotation-record handling.
+    /// Parse a kernel record with the default tier. Empty records remain valid; fragment and
+    /// removed-lane fields return their dedicated migration diagnostics.
     fn parse_braced_nucleum_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         self.expect_issue(&TokenKind::LBrace, "nucleum_annotation_fields_start")?;
 
-        let mut fragment = false;
-        let mut saw_fragment_field = false;
-        while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
+        if !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             let field_name = self.parse_annotation_field_name()?;
             let field_name_str = self.interner.resolve(field_name.name).to_owned();
+            if field_name_str == "fragment" {
+                return Err(self.retired_nucleum_fragment_error(field_name.span));
+            }
             self.expect_issue(&TokenKind::Eq, "nucleum_annotation_field_value_separator")?;
-
-            match field_name_str.as_str() {
-                "fragment" => {
-                    if saw_fragment_field {
-                        return Err(self.invalid_annotation_error("duplicate_nucleum_field"));
-                    }
-                    saw_fragment_field = true;
-                    fragment = self.parse_nucleum_fragment_flag()?;
-                }
-                "lane" => return Err(self.removed_nucleum_lane_error()),
-                _ => {
-                    return Err(self
-                        .invalid_annotation_error("invalid_nucleum_field")
-                        .with_arg("field", field_name_str));
-                }
+            if field_name_str == "lane" {
+                return Err(self.removed_nucleum_lane_error());
             }
-
-            if !self.consume_item_separator(&TokenKind::RBrace, "nucleum_fields")? {
-                break;
-            }
+            return Err(self
+                .invalid_annotation_error("invalid_nucleum_field")
+                .with_arg("field", field_name_str));
         }
 
         self.expect_issue(&TokenKind::RBrace, "nucleum_annotation_fields_end")?;
         Ok(AnnotationKind::Nucleum(NucleumAnnotation {
-            is_fragment: fragment,
+            is_fragment: false,
             tier: KernelTier::Default,
             braced: true,
         }))
@@ -4126,18 +4084,12 @@ impl Parser {
         }
     }
 
-    /// Consume a boolean keyword value only, supporting claimed and dedicated token forms.
-    /// Arbitrary expressions are refused so the fragment flag is known when parsing conflicts.
-    fn parse_nucleum_fragment_flag(&mut self) -> Result<bool, ParseError> {
-        if self.check_keyword_ident(TokenKind::Verum) || self.check(&TokenKind::Verum) {
-            self.advance();
-            return Ok(true);
-        }
-        if self.check_keyword_ident(TokenKind::Falsum) || self.check(&TokenKind::Falsum) {
-            self.advance();
-            return Ok(false);
-        }
-        Err(self.invalid_annotation_error("invalid_nucleum_fragment_value"))
+    /// Construct the structured migration diagnostic for every retired user-authored fragment
+    /// form. The keyword argument uses the active reader surface and the span marks its token.
+    fn retired_nucleum_fragment_error(&self, span: Span) -> ParseError {
+        ParseError::structured(ParseErrorKind::AnnotationInvalid, span)
+            .with_arg("issue", "nucleum_fragment_mode_retired")
+            .with_arg("keyword", self.keyword_surface("fragment"))
     }
 
     /// Reject a second kernel marker in a completed annotation stack.

@@ -136,7 +136,7 @@ fn retired_fragment_diagnostic_names_both_alternatives() {
     let kind = ParseErrorKind::AnnotationInvalid;
     assert_eq!(
         parse_message(kind, &args).as_deref(),
-        Some("the fragment kernel mode and annotation are retired")
+        Some("the kernel fragment mode and annotation forms are retired")
     );
     assert_eq!(
         radix_semantic::catalog_syntax::parse_help(kind, &args).as_deref(),

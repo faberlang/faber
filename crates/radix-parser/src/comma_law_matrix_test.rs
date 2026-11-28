@@ -175,20 +175,12 @@ functio f() → vacuum { }"#,
         r#"@ optio { binding = verbose brevis = "v" }
 functio f() → vacuum { }"#,
     ),
-    // 12. braced nucleum field (singleton item list)
-    accept(
+    // 12. kernel annotation records now accept only the empty record; retired fields reject by name.
+    accept(12, "@ nucleum { }\nfunctio k() → vacuum { }"),
+    fixed_issue(
         12,
+        "nucleum_fragment_mode_retired",
         "@ nucleum { fragment = verum }\nfunctio k() → vacuum { }",
-    ),
-    trailing(
-        12,
-        "nucleum_fields",
-        "@ nucleum { fragment = verum, }\nfunctio k() → vacuum { }",
-    ),
-    missing(
-        12,
-        "nucleum_fields",
-        "@ nucleum { fragment = verum extra = 1 }\nfunctio k() → vacuum { }",
     ),
     // 13. generic declaration parameters
     accept(13, "functio f<T, U>(T a, U b) → vacuum { }"),

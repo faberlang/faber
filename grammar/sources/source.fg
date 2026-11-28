@@ -786,7 +786,7 @@ tree_sitter_missing = []
 # | Builtin | `lege` | read |
 # | Builtin | `lineam` | line |
 # | Builtin | `scriptum` | write |
-# | Kernel | `fragment` | kernel composition-helper mode |
+# | Kernel | `fragment` | retired kernel-mode spelling; retained for migration diagnostics |
 # | Kernel | `laxus` | kernel tier after the signature (en `relaxed`); contextual |
 # | Kernel | `intutus` | kernel tier after the signature (en `unsafe`); contextual |
 # | Annotation | `nondum` | availability marker `@ nondum` (en `@ unstable`) |
@@ -1106,7 +1106,7 @@ functio_decl     := 'functio' IDENTIFIER generic_params? '(' param_list ')' func
 # `@ conversion`) must accept the kernel head or refuse it by name, not silently
 # require `functio`.
 kernel_decl   := annotation* 'nucleum' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? block_stmt
-kernel_mode   := 'laxus' | 'intutus' | 'fragment'
+kernel_mode   := 'laxus' | 'intutus'
 param_list    := (parameter (',' parameter)*)?
 generic_params := '<' (type_param_list (',' size_param_list)? | size_param_list) '>'
 # Type parameters come first and `magnitudo` size parameters after them: a type
@@ -1217,30 +1217,26 @@ field_decl    := (('sit' | 'varia')? type_annotation IDENTIFIER 'sponte'? ('=' c
 functio_method_decl   := 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
 
 annotation            := nucleum_annotation | radix_annotation | braced_annotation | annotation_sugar
-annotation_name        := ANNOTATION_NAME
+annotation_name        := ANNOTATION_NAME | 'fragment'
 braced_annotation      := '@' annotation_name '{' annotation_field_list? '}'
 annotation_field_list   := annotation_field (',' annotation_field)*
 annotation_field       := ANNOTATION_FIELD_NAME '=' (expression | concrete_type)
 annotation_sugar       := '@' annotation_name NON_NEWLINE_TOKEN* NEWLINE
 # Accepted legacy kernel annotations on `functio` (en `@ kernel fn`), including
-# tier and fragment forms. Ordinary formatting preserves this spelling; only
-# an explicit normalization may rewrite it to `kernel_decl`.
+# tier forms. Ordinary formatting preserves this spelling; only an explicit
+# normalization may rewrite it to `kernel_decl`.
 nucleum_annotation     := nucleum_sugar | nucleum_braced
 # A tier word (`laxus`, `intutus`; en `relaxed`, `unsafe`) sets the kernel's
 # safety tier (operator ruling 2026-10-28). The keyword head takes its optional
 # `kernel_mode` after the signature; legacy sugar takes it after `@ nucleum`.
 # The tiers are ordered and one choice, never both: a second tier word is
-# `duplicate_nucleum_tier`, an unknown word `unknown_nucleum_tier`. A tier belongs to a kernel function:
-# on a `fragment` it is `nucleum_tier_on_fragment` (a fragment takes the tier
-# of the entry that composes it), and on any other declaration it is
-# `nucleum_tier_non_kernel`. `--safe` / `safe = true` lowers every kernel to
-# the default tier. The braced form carries `fragment` only.
+# `duplicate_nucleum_tier`, an unknown word `unknown_nucleum_tier`. A tier belongs to a kernel function;
+# on any other declaration it is `nucleum_tier_non_kernel`. `--safe` /
+# `safe = true` lowers every kernel to the default tier.
 nucleum_sugar          := '@' 'nucleum' nucleum_modifier? NEWLINE
-nucleum_braced         := '@' 'nucleum' '{' nucleum_field_list? '}'
-nucleum_modifier       := 'fragment' | nucleum_tier
+nucleum_braced         := '@' 'nucleum' '{' '}'
+nucleum_modifier       := nucleum_tier
 nucleum_tier           := 'laxus' | 'intutus'
-nucleum_field_list      := nucleum_field (',' nucleum_field)*
-nucleum_field          := 'fragment' '=' ('verum' | 'falsum')
 # `@ radix` is reserved for compiler-owned metadata; applications must not
 # define or rely on it. Directive words `lane` and `backward` are claimed by
 # exact spelling after `@ radix`. The braced records `@ radix { lane = STRING }`
