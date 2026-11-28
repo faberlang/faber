@@ -891,3 +891,61 @@ fn package_mir_artifact_version_is_13_for_lane_math() {
 // `device-runtime`), so it stays faber-side with the other device
 // tests (`crates/faber/src/package/mir/mir_test.rs`); RP5 moves only the
 // compiler-owned tests here.
+
+#[test]
+fn corpus_return_shapes_check_through_package_lowering() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
+    let config = Config::default().with_target(radix_module::codegen::Target::MirClif);
+    let seams = crate::test_support::test_mir_seams();
+    for (case, names) in [
+        (
+            "const-share-into-var/reference-result-alias-free-function-two-reference-params-over-fresh-locals-is-accepted",
+            &["pick", "f"][..],
+        ),
+        (
+            "fieldless-type-access/pinned-exception-message-on-unknown-is-accepted",
+            &["f"][..],
+        ),
+        (
+            "fieldless-type-access/pinned-exception-nuntius-on-textus-is-accepted",
+            &["f"][..],
+        ),
+        (
+            "fieldless-type-access/pinned-exception-map-dot-key-lookup-is-accepted",
+            &["f"][..],
+        ),
+        (
+            "named-type-defaults/zero-argument-named-types-apply-trailing-defaults",
+            &["use_alias", "make_box", "make_maybe", "use_contract"][..],
+        ),
+        (
+            "typecheck/accepts-stored-failable-async-future-without-immediate-alternate-exit",
+            &["store"][..],
+        ),
+    ] {
+        let path = root.join(case).join("main.fab");
+        with_check_lowered_package_mir(&config, &path, &seams, |lowered| {
+            for name in names {
+                let function = lowered
+                    .validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|function| {
+                        function
+                            .name
+                            .is_some_and(|symbol| lowered.interner.resolve(symbol) == *name)
+                    })
+                    .unwrap_or_else(|| panic!("{case}: missing function {name}"));
+                assert!(
+                    function.blocks.iter().any(|block| matches!(
+                        block.terminator.kind,
+                        radix_mir::MirTerminatorKind::Return(Some(_))
+                    )),
+                    "{case}: {name} has no value return"
+                );
+            }
+        })
+        .unwrap_or_else(|errors| panic!("{case}: {errors:?}"));
+    }
+}
