@@ -308,6 +308,16 @@ pub(super) unsafe extern "C" fn tensor_map(
                         }
                         Value::Float(result)
                     }
+                    (105, Value::Float(value)) => {
+                        if !(value > 0.0) {
+                            trap(arena, "tensor log requires positive input");
+                        }
+                        let result = value.ln();
+                        if !result.is_finite() {
+                            trap(arena, "tensor log produced non-finite result");
+                        }
+                        Value::Float(result)
+                    }
                     (102, Value::Float(value)) => Value::Float(value),
                     (102, Value::Int(value)) => Value::Float(value as f64),
                     (102, Value::UInt(value)) => Value::Float(value as f64),
@@ -340,7 +350,9 @@ pub(super) unsafe extern "C" fn tensor_map(
                     _ => trap(arena, "tensor unary element type mismatch"),
                 };
                 match (output_kind, result) {
-                    (Some(DenseKind::F32), Value::Float(value)) if !matches!(op, 101 | 103) => {
+                    (Some(DenseKind::F32), Value::Float(value))
+                        if !matches!(op, 101 | 103 | 105) =>
+                    {
                         Value::Float(f64::from(narrow_f64(value)))
                     }
                     (Some(DenseKind::U32), Value::Int(value)) if value >= 0 => {

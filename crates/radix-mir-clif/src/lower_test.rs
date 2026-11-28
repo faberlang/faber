@@ -5475,7 +5475,13 @@ fn tensor_unary_activations_lower_through_tensor_map_and_refuse_mismatched_math(
     };
     let locals = || vec![local(0, tensor), local(1, tensor)];
 
-    for op in [MirUnOp::Gelu, MirUnOp::Tanh, MirUnOp::Relu, MirUnOp::Exp] {
+    for op in [
+        MirUnOp::Gelu,
+        MirUnOp::Tanh,
+        MirUnOp::Relu,
+        MirUnOp::Exp,
+        MirUnOp::Log,
+    ] {
         let bytes = lower_device_statement(&types, locals(), statement(op));
         assert!(
             names(&bytes, crate::abi::device::TENSOR_MAP.name),
@@ -5483,7 +5489,7 @@ fn tensor_unary_activations_lower_through_tensor_map_and_refuse_mismatched_math(
         );
     }
 
-    for op in [MirUnOp::Sqrt, MirUnOp::Log] {
+    for op in [MirUnOp::Sqrt] {
         let error = try_lower_device_statement(&types, locals(), statement(op))
             .expect_err("tensor unary with mismatched or absent map semantics must decline");
         assert_eq!(error.slug, Some("clif_unary_operation_on_not_yet"));

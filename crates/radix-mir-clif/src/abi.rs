@@ -2435,8 +2435,10 @@ pub mod device {
     /// catalogued tensor math functions (0..=17); 100..101 are relu and gelu,
     /// 102 converts numeric cells to the requested floating kind, 103 is the
     /// checked tensor Exp MIR unary operation (unrounded, unlike TensorMath(Exp)),
-    /// and 104 converts numeric cells elementwise to a trapping fixed-width integer
-    /// kind (using the store kind codes so narrow signed widths check their range).
+    /// 104 converts numeric cells elementwise to a trapping fixed-width integer
+    /// kind (using the store kind codes so narrow signed widths check their range),
+    /// and 105 is the checked tensor Log MIR unary operation (the scalar log
+    /// domain and non-finite guards, unrounded).
     pub const TENSOR_MAP: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_map",
         params: &[I64, I64, I64],

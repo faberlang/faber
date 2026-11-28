@@ -16,17 +16,20 @@ fn positive_power_of_two_shift(operand: &MirOperand) -> Option<u32> {
 }
 
 /// A tensor-valued `MirUnOp` whose elementwise bridge row `TENSOR_MAP` already carries.
-/// `Exp` keeps its checked code 103; relu and gelu are the activation rows 100 and 101, and
-/// tanh shares `TensorMath` code 14.
+/// `Exp` and `Log` keep their checked codes 103 and 105; relu and gelu are the activation
+/// rows 100 and 101, and tanh shares `TensorMath` code 14.
 fn tensor_unary_map_code(op: MirUnOp) -> Option<i64> {
     match op {
         // WHY: unlike TensorMath(Exp)'s unchecked code 3, 103 rejects non-finite results.
         MirUnOp::Exp => Some(103),
+        // WHY: unlike TensorMath(Ln)'s unchecked code 4, 105 keeps the scalar log domain
+        // (strictly positive cells) and rejects non-finite results.
+        MirUnOp::Log => Some(105),
         MirUnOp::Relu => Some(100),
         MirUnOp::Gelu => Some(101),
         MirUnOp::Tanh => Some(14),
-        // WHY: map code 1 returns NaN for negative inputs rather than trapping like MIR Sqrt;
-        // tensor Log has no reference implementation. Neither shares the tensor map path.
+        // WHY: map code 1 returns NaN for negative inputs rather than trapping like MIR Sqrt.
+        // Sqrt does not share the tensor map path.
         _ => None,
     }
 }
