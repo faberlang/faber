@@ -1054,3 +1054,24 @@ fn bounded_marked_bindings_returned_in_both_modes() {
         );
     }
 }
+
+#[test]
+fn bounded_marked_locals_in_return_branches_in_both_modes() {
+    let source = "fn copied(list<int, size 4> a) → list<int, size 4> {\n    let list<int, size 4> b ← copy a\n    return true ✓ b ✗ b\n}\nfn moved() → list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    let list<int, size 4> b ← own a\n    return false ✓ b ✗ b\n}\nmain {}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        assert!(
+            !result.diagnostics.iter().any(|d| d.is_error()),
+            "borrow_analysis={borrow_analysis}: {:?}",
+            result.diagnostics
+        );
+    }
+}
