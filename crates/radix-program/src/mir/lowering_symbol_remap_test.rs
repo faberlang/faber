@@ -62,7 +62,7 @@ fn sibling_lowering_added_text_symbols_remap_into_merged_interner() {
         |lowered| {
             let message = lowered
                 .interner
-                .lookup("itera lockstep sources must have equal length")
+                .lookup("iteration sources must have equal length")
                 .map(MirConstant::String);
             (message, format!("{:?}", lowered.validated.program()))
         },

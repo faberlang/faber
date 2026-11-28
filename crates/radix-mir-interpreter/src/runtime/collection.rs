@@ -511,7 +511,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 }
                 other => Err(RunnerError::internal(
                     span,
-                    format!("tensor shape element is not numerus: {other:?}"),
+                    format!("tensor shape element is not integer: {other:?}"),
                 )),
             })
             .collect()

@@ -1413,7 +1413,7 @@ fn shape_element(
         Value::Int(_) => Err(RunnerError::internal(span, negative_message)),
         other => Err(RunnerError::internal(
             span,
-            format!("tensor shape element is not numerus: {other:?}"),
+            format!("tensor shape element is not integer: {other:?}"),
         )),
     }
 }

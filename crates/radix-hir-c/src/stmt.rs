@@ -2049,7 +2049,7 @@ impl Emitter<'_> {
                     "if ({length} != {}) {{ {}; }}",
                     lengths[0],
                     crate::trap::c_abort_lit(
-                        "itera lockstep sources must have equal length",
+                        "iteration sources must have equal length",
                         radix_runtime_contract::trap::TrapKind::ProgramLogic
                     ),
                 ),

@@ -121,7 +121,7 @@ fn corpus_sexp_eager_build_rejects_runtime_trap() {
     assert_eq!(row["phase"], "build", "{row}");
     let reason = row["reason"].as_str().expect("build failure reason");
     assert!(reason.contains("build failed:"), "{row}");
-    assert!(reason.contains("tabula missing key"), "{row}");
+    assert!(reason.contains("map missing key"), "{row}");
     assert_eq!(rows[1]["type"], "summary");
     assert_eq!(rows[1]["passed"], 0);
     assert_eq!(rows[1]["failed"], 1);

@@ -11,7 +11,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "tabula missing key"
+stderr_contains = "map missing key"
 
 +++ faber
 # =============================================================================

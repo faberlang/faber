@@ -419,7 +419,7 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value).with_effect(effect))
     }
 
-    /// Emit a presence assertion, yielding the payload or aborting with `unwrap of nihil`.
+    /// Emit a presence assertion, yielding the payload or aborting with `unwrap of none`.
     /// Nonoptional operands pass through unchanged. An optional is held in a fresh temporary
     /// before testing its pointer or flag, so its expression runs once. Registers trap support
     /// and returns the payload read form with the input's effect flag. The abort is in generated
@@ -440,7 +440,7 @@ impl Emitter<'_> {
         let abort = format!(
             "{};",
             crate::trap::c_abort_lit(
-                "unwrap of nihil",
+                "unwrap of none",
                 radix_runtime_contract::trap::TrapKind::ProgramLogic,
             )
         );

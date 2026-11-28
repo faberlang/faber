@@ -1334,7 +1334,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 let mut out = FxHashMap::default();
                 for (key, item) in items.iter() {
                     let MapKey::Str(text) = key else {
-                        return Err(RunnerError::internal(span, "map key is not textus valor"));
+                        return Err(RunnerError::internal(span, "map key is not text value"));
                     };
                     out.insert(
                         MapKey::Str(text.clone()),
@@ -1410,7 +1410,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             Value::Map(items) => items.borrow().iter().try_fold(true, |acc, (key, item)| {
                 if !matches!(key, MapKey::Str(_)) {
-                    return Err(RunnerError::internal(span, "map key is not textus valor"));
+                    return Err(RunnerError::internal(span, "map key is not text value"));
                 }
                 Ok(acc && self.json_node_is_safe(item, span)?)
             }),
@@ -1436,7 +1436,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             | Value::GradientHandle(_)
             | Value::Cursor(_) => Err(RunnerError::internal(
                 span,
-                "value variant is outside kernel valor bridge",
+                "value variant is outside kernel value bridge",
             )),
         }
     }
@@ -1507,7 +1507,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 let mut entries: Vec<(String, String)> = Vec::with_capacity(items.len());
                 for (key, item) in items.iter() {
                     let MapKey::Str(text) = key else {
-                        return Err(RunnerError::internal(span, "map key is not textus valor"));
+                        return Err(RunnerError::internal(span, "map key is not text value"));
                     };
                     entries.push((text.clone(), self.value_to_json_wire(item, span)?));
                 }
@@ -1567,7 +1567,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             | Value::Cursor(_) => {
                 return Err(RunnerError::internal(
                     span,
-                    "value variant is outside kernel valor bridge",
+                    "value variant is outside kernel value bridge",
                 ));
             }
         })

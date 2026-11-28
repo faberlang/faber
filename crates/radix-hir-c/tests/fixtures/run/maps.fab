@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 # Maps (`tabula<K,V>`) are arena pointers over parallel key/value lists. Keys
-# are unique, a bracket read traps `tabula missing key`, `get` is the checked
+# are unique, a bracket read traps `map missing key`, `get` is the checked
 # optional, and key order is unspecified, so projections are sorted.
 main {
     mut map<string, int> m ← empty

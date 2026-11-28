@@ -352,8 +352,7 @@ fn lockstep_implied_mismatch_traps_before_body() {
     let run = crate::test_support::run_c_output(&lockstep_from_nested(source));
     assert!(!run.status.success());
     assert!(
-        String::from_utf8_lossy(&run.stderr)
-            .contains("itera lockstep sources must have equal length")
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
     );
 }
 
@@ -414,8 +413,7 @@ fn lockstep_compares_lengths_beyond_signed_integer_limit() {
     let run = crate::test_support::run_c_output(&lockstep_from_nested(source));
     assert!(!run.status.success());
     assert!(
-        String::from_utf8_lossy(&run.stderr)
-            .contains("itera lockstep sources must have equal length")
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
     );
 }
 

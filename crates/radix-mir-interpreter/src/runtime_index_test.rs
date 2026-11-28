@@ -78,7 +78,7 @@ fn non_optional_tabula_missing_key_is_a_hard_runner_error() {
         .expect_err("tabula<textus, numerus> missing key must fail hard, not return nihil");
     assert_eq!(error.code, "runner_internal");
     assert_eq!(error.issue, "runner_tabula_missing_key");
-    assert_eq!(error.arg("detail").as_deref(), Some("tabula missing key"));
+    assert_eq!(error.arg("detail").as_deref(), Some("map missing key"));
     assert_eq!(error.arg("fault_family").as_deref(), Some("MapFault"));
     assert_eq!(error.arg("fault_variant").as_deref(), Some("MissingKey"));
 }

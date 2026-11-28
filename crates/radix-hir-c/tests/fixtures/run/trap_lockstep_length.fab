@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 # A lockstep walk over sources of unequal length aborts
-# `itera lockstep sources must have equal length`, as the runner does.
+# `iteration sources must have equal length`, as the runner does.
 main {
     let list<int> a ← [1, 2, 3]
     let list<int> b ← [10, 20]

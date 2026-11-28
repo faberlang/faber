@@ -827,7 +827,7 @@ fn extents_from_list(arena: &Arena, shape: *mut List) -> Vec<i64> {
         .map(|(tag, bits)| match (tag == abi::TAG_INT as i32, bits) {
             (true, dim) if dim >= 0 => dim,
             (true, dim) => trap(arena, &format!("size lift must be non-negative: {dim}")),
-            (false, _) => trap(arena, "tensor shape element is not numerus"),
+            (false, _) => trap(arena, "tensor shape element is not integer"),
         })
         .collect()
 }

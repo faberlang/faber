@@ -205,7 +205,7 @@ pub mod text {
     pub const NEGATIVE_SHIFT_COUNT: &str = "negative shift count";
 
     /// A successful non-null assertion was made on `nihil`.
-    pub const UNWRAP_OF_NIHIL: &str = "unwrap of nihil";
+    pub const UNWRAP_OF_NIHIL: &str = "unwrap of none";
 
     /// A `mut` union parameter returned holding a different member than the concrete
     /// argument place passed in.
@@ -241,7 +241,7 @@ pub mod text {
     pub const LIST_INDEX_OUT_OF_BOUNDS: &str = "array index out of bounds";
 
     /// A keyed read of a map (or ledger) whose key is absent.
-    pub const MAP_MISSING_KEY: &str = "tabula missing key";
+    pub const MAP_MISSING_KEY: &str = "map missing key";
 
     /// An index into a byte list (`list<b8>`) that is out of range.
     pub const BYTES_INDEX_TRAP: &str = "list<b8> index trap";
@@ -363,7 +363,7 @@ pub mod text {
         "recoverable runtime failure requires text-compatible alternate-exit type";
 
     /// A `sermo` value could not be materialized into its result cell.
-    pub const SERMO_MATERIALIZATION_FAILED: &str = "sermo materialization failed";
+    pub const SERMO_MATERIALIZATION_FAILED: &str = "channel materialization failed";
 
     /// An ascii pack width is too large for the packed cell.
     pub const ASCII_PACK_WIDTH_OVERFLOW: &str = "ascii_pack_width_overflow";
@@ -399,10 +399,10 @@ pub mod text {
 
     /// A value kind has no representation in the kernel valor bridge.
     pub const VALUE_OUTSIDE_KERNEL_VALOR_BRIDGE: &str =
-        "value variant is outside kernel valor bridge";
+        "value variant is outside kernel value bridge";
 
     /// A map key reached the kernel valor bridge as something other than textus.
-    pub const MAP_KEY_NOT_TEXTUS_VALOR: &str = "map key is not textus valor";
+    pub const MAP_KEY_NOT_TEXTUS_VALOR: &str = "map key is not text value";
 
     /// Native call frames exceeded the runner's depth limit.
     pub const CALL_DEPTH_LIMIT_EXCEEDED: &str = "call depth limit of 10000 exceeded";
@@ -444,7 +444,7 @@ pub mod text {
     #[must_use]
     pub fn inf_digit_ceiling_exceeded(digits: usize) -> String {
         format!(
-            "inf size exhausted in textus to inf: the digit token exceeds the runner ceiling of \
+            "inf size exhausted in text to inf: the digit token exceeds the runner ceiling of \
              {digits} digits"
         )
     }
@@ -461,17 +461,17 @@ pub mod text {
     /// A `sermo` route was opened with no host provider registered.
     #[must_use]
     pub fn sermo_route_before_provider(route: &str) -> String {
-        format!("sermo route {route} before runner provider runtime")
+        format!("channel route {route} before runner provider runtime")
     }
 
     /// A flush of a conversation's outbound view after that view's finish closed it.
     /// The same words the MIR runner's flush failure carries, so both routes read alike.
-    pub const SERMO_FLUSH_AFTER_CLOSED_SEND_HALF: &str = "sermo flush after closed send half";
+    pub const SERMO_FLUSH_AFTER_CLOSED_SEND_HALF: &str = "channel flush after closed send half";
 
     /// Two list operands of a list lift have different lengths.
     #[must_use]
     pub fn list_lift_length_mismatch(operation: &str) -> String {
-        format!("lista {operation} length mismatch")
+        format!("list {operation} length mismatch")
     }
 
     /// A tensor value reached a runtime operation with the wrong element kind.
@@ -487,7 +487,7 @@ pub mod text {
     pub const TENSOR_EXTREMUM_ELEMENT_TYPE: &str = "tensor extremum element type";
 
     /// A tensor shape list holds an element that is not a numerus.
-    pub const TENSOR_SHAPE_ELEMENT_NOT_NUMERUS: &str = "tensor shape element is not numerus";
+    pub const TENSOR_SHAPE_ELEMENT_NOT_NUMERUS: &str = "tensor shape element is not integer";
 
     /// A tensor conversion produced the wrong number of elements.
     pub const TENSOR_CONVERSION_COUNT: &str = "tensor conversion count";

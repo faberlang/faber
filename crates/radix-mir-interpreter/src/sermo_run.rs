@@ -452,7 +452,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 Err(RunnerError::not_yet(
                     span,
                     &format!(
-                        "sermo route {} before runner provider runtime",
+                        "channel route {} before runner provider runtime",
                         conversation.route
                     ),
                 ))
@@ -512,7 +512,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         if sermo.borrow().conversation.borrow().meus_closed {
             return Err(RunnerError::internal(
                 span,
-                "sermo flush after closed send half",
+                "channel flush after closed send half",
             ));
         }
         Ok(Value::Unit)

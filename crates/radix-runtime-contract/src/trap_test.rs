@@ -97,9 +97,43 @@ fn classes_are_sysexits_and_never_shell_or_signal_statuses() {
 fn the_trap_line_is_error_then_the_text() {
     assert_eq!(TRAP_LINE_PREFIX, "error: ");
     assert_eq!(ABORT_LINE_PREFIX, "abort: ");
-    assert_eq!(text::UNWRAP_OF_NIHIL, "unwrap of nihil");
+    assert_eq!(text::UNWRAP_OF_NIHIL, "unwrap of none");
     assert_eq!(text::ASSERTION_FAILED, "assertion failed");
     assert_eq!(trap_line("integer overflow"), "error: integer overflow");
+}
+
+#[test]
+fn remaining_runtime_traps_use_english_words() {
+    assert_eq!(text::MAP_MISSING_KEY, "map missing key");
+    assert_eq!(
+        text::SERMO_MATERIALIZATION_FAILED,
+        "channel materialization failed"
+    );
+    assert_eq!(
+        text::VALUE_OUTSIDE_KERNEL_VALOR_BRIDGE,
+        "value variant is outside kernel value bridge"
+    );
+    assert_eq!(text::MAP_KEY_NOT_TEXTUS_VALOR, "map key is not text value");
+    assert_eq!(
+        text::SERMO_FLUSH_AFTER_CLOSED_SEND_HALF,
+        "channel flush after closed send half"
+    );
+    assert_eq!(
+        text::TENSOR_SHAPE_ELEMENT_NOT_NUMERUS,
+        "tensor shape element is not integer"
+    );
+    assert_eq!(
+        text::list_lift_length_mismatch("multiply"),
+        "list multiply length mismatch"
+    );
+    assert_eq!(
+        text::sermo_route_before_provider("other"),
+        "channel route other before runner provider runtime"
+    );
+    assert_eq!(
+        text::inf_digit_ceiling_exceeded(42),
+        "inf size exhausted in text to inf: the digit token exceeds the runner ceiling of 42 digits"
+    );
 }
 
 #[test]
@@ -390,7 +424,7 @@ fn language_traps_render_their_full_error_lines() {
             Trap::BytesIndexOutOfBounds,
             "error[ERR023]: list<b8> index trap",
         ),
-        (Trap::MapMissingKey, "error[ERR025]: tabula missing key"),
+        (Trap::MapMissingKey, "error[ERR025]: map missing key"),
         (
             Trap::MapChangedDuringIteration,
             "error[ERR026]: map changed size during iteration",
@@ -415,7 +449,7 @@ fn language_traps_render_their_full_error_lines() {
             Trap::IntervalClampEmpty,
             "error[ERR031]: interval clamp produced an empty interval",
         ),
-        (Trap::UnwrapOfNihil, "error: unwrap of nihil"),
+        (Trap::UnwrapOfNihil, "error: unwrap of none"),
     ];
     for (trap, expected) in cases {
         assert_eq!(trap.prefix(), TRAP_LINE_PREFIX, "{trap:?}");
@@ -446,11 +480,11 @@ fn the_clif_route_uses_the_shared_trap_texts() {
     );
     assert_eq!(
         trap_line(&text::list_lift_length_mismatch("add")),
-        "error: lista add length mismatch"
+        "error: list add length mismatch"
     );
     assert_eq!(
         trap_line(&text::sermo_route_before_provider("signum")),
-        "error: sermo route signum before runner provider runtime"
+        "error: channel route signum before runner provider runtime"
     );
     assert_eq!(text::clif::TENSOR_HANDLE, "clif tensor handle");
     assert_eq!(

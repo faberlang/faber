@@ -395,10 +395,7 @@ fn small_unwrap_and_open_integer_programs_preserve_output_and_abort() {
         assert_eq!(jit.stdout, runner.stdout);
         assert_eq!(failure_line(&jit), failure_line(&runner));
         if status == 70 {
-            assert_eq!(
-                failure_line(&jit).as_deref(),
-                Some("abort: unwrap of nihil")
-            );
+            assert_eq!(failure_line(&jit).as_deref(), Some("abort: unwrap of none"));
         }
     }
 }

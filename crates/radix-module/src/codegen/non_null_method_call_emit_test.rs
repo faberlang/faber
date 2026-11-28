@@ -70,11 +70,11 @@ fn rust_emits_method_calls_on_the_asserted_payload() {
 #[test]
 fn ts_emits_method_calls_on_the_asserted_payload() {
     let code = emit(Target::HirTypeScript);
-    // The assertion aborts with the runner's `unwrap of nihil` line (a throw
+    // The assertion aborts with the runner's `unwrap of none` line (a throw
     // flagged as an abort) and then the method runs on the narrowed payload.
     let unwrap = |name: &str, ty: &str| {
         format!(
-            r#"(({name}) ?? (() => {{ throw Object.assign(new Error("unwrap of nihil"), {{ __faberAbort: true }}); }})()) as {ty})"#
+            r#"(({name}) ?? (() => {{ throw Object.assign(new Error("unwrap of none"), {{ __faberAbort: true }}); }})()) as {ty})"#
         )
     };
     let xs = unwrap("l_xs", "Array<number | bigint>");
@@ -95,10 +95,10 @@ fn go_emits_method_calls_through_the_pointer_storage() {
     // A mutating receiver writes through the pointer storage.
     assert!(code.contains("(*l_xs) = append((*l_xs), 3)"), "{code}");
     // A read asserts the pointer first, aborting with the runner's
-    // `unwrap of nihil` line, then dereferences the checked pointer.
+    // `unwrap of none` line, then dereferences the checked pointer.
     let unwrap = |name: &str, ty: &str| {
         format!(
-            r#"(*func() *{ty} {{ p := {name}; if p == nil {{ panic(rt.TrapAbort("unwrap of nihil")) }}; return p }}())"#
+            r#"(*func() *{ty} {{ p := {name}; if p == nil {{ panic(rt.TrapAbort("unwrap of none")) }}; return p }}())"#
         )
     };
     let xs = unwrap("l_xs", "[]int");
@@ -112,7 +112,7 @@ fn go_emits_method_calls_through_the_pointer_storage() {
 
 #[test]
 fn swift_emits_the_assertion_through_the_unwrap_property() {
-    // The asserted payload aborts with the runner's `unwrap of nihil` line
+    // The asserted payload aborts with the runner's `unwrap of none` line
     // (the trap contract) through the `faberUnwrapped` property, whose
     // `_modify` accessor keeps a mutating receiver mutating in place
     // (`xs!.append(3)`); a helper function would return an immutable copy
@@ -124,7 +124,7 @@ fn swift_emits_the_assertion_through_the_unwrap_property() {
     assert!(code.contains("l_t.faberUnwrapped.unicodeScalars.count"), "{code}");
     assert!(code.contains("var faberUnwrapped: Wrapped"), "{code}");
     assert!(code.contains("_modify"), "{code}");
-    assert!(code.contains("faberAbort(\"unwrap of nihil\")"), "{code}");
+    assert!(code.contains("faberAbort(\"unwrap of none\")"), "{code}");
 }
 
 #[test]

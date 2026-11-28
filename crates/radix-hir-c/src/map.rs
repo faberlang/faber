@@ -233,7 +233,7 @@ impl Emitter<'_> {
     /// Emit bracket access using a checked out-parameter lookup.
     /// The caller must supply the base's classified key/value pair; the key is checked through
     /// `element`, while the base class is not rechecked here. Receiver/key effects are sequenced.
-    /// Generated code traps with `tabula missing key` on absence, otherwise yields the value's
+    /// Generated code traps with `map missing key` on absence, otherwise yields the value's
     /// read form. Registers map support and conservatively marks the result effectful.
     ///
     /// # Errors
@@ -264,7 +264,7 @@ impl Emitter<'_> {
         let text = format!(
             "(__extension__ ({{ {c_type} {slot} = 0; if (!{call}) {{ {trap}; }} {slot}; }}))",
             trap = crate::trap::c_trap_lit(
-                "tabula missing key",
+                "map missing key",
                 radix_runtime_contract::trap::TrapKind::ProgramLogic,
             ),
         );

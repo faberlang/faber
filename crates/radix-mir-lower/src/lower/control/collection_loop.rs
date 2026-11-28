@@ -847,7 +847,7 @@ impl FunctionBuilder<'_> {
                 HirExpressionKind::Intervallum { step: Some(step), implied_start: true, .. } => {
                     self.errors.push(MirError::not_yet(
                         step.span,
-                        "itera lockstep implied range with authored step before MIR lowering",
+                        "iteration implied range with authored step before MIR lowering",
                     ));
                     return None;
                 }
@@ -860,10 +860,8 @@ impl FunctionBuilder<'_> {
                         matches!(self.normalized_type(ty), Type::Intervallum(..))
                     }) =>
                 {
-                    self.errors.push(MirError::not_yet(
-                        source.span,
-                        "itera lockstep source before lista MIR lowering",
-                    ));
+                    self.errors
+                        .push(MirError::not_yet(source.span, "iteration source before lista MIR lowering"));
                     return None;
                 }
                 _ => {}
@@ -873,14 +871,14 @@ impl FunctionBuilder<'_> {
         if sources.len() < 2 || sources.len() != bindings.len() {
             self.errors.push(MirError::not_yet(
                 expr.span,
-                "itera lockstep source and binder arity before MIR lowering",
+                "iteration source and binder arity before MIR lowering",
             ));
             return None;
         }
         for source in sources {
             let Some(source_ty) = source.ty else {
                 self.errors
-                    .push(MirError::missing_type(source.span, "itera lockstep collection source"));
+                    .push(MirError::missing_type(source.span, "iteration collection source"));
                 return None;
             };
             let semantic = match self.normalized_type(source_ty) {
@@ -891,10 +889,8 @@ impl FunctionBuilder<'_> {
                 self.types.get(semantic),
                 Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } | Type::Tensor(..)
             ) {
-                self.errors.push(MirError::not_yet(
-                    source.span,
-                    "itera lockstep source before lista MIR lowering",
-                ));
+                self.errors
+                    .push(MirError::not_yet(source.span, "iteration source before lista MIR lowering"));
                 return None;
             }
         }
@@ -905,7 +901,7 @@ impl FunctionBuilder<'_> {
         for source in sources {
             let Some(source_ty) = source.ty else {
                 self.errors
-                    .push(MirError::missing_type(source.span, "itera lockstep collection source"));
+                    .push(MirError::missing_type(source.span, "iteration collection source"));
                 return None;
             };
             let semantic = match self.normalized_type(source_ty) {
@@ -923,10 +919,8 @@ impl FunctionBuilder<'_> {
                     (*inner, rank != Some(1))
                 }
                 _ => {
-                    self.errors.push(MirError::not_yet(
-                        source.span,
-                        "itera lockstep source before lista MIR lowering",
-                    ));
+                    self.errors
+                        .push(MirError::not_yet(source.span, "iteration source before lista MIR lowering"));
                     return None;
                 }
             };
@@ -935,7 +929,7 @@ impl FunctionBuilder<'_> {
                 let Some(flat_ty) = self.types.find_array(element) else {
                     self.errors.push(MirError::not_yet(
                         source.span,
-                        "itera lockstep tensor flatten requires interned list element type",
+                        "iteration tensor flatten requires interned list element type",
                     ));
                     return None;
                 };

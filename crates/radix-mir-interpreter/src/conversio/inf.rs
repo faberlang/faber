@@ -41,7 +41,7 @@ fn parse_digits_exhausted(span: Span) -> RunnerError {
     let mut error = RunnerError::internal_with_issue(
         span,
         format!(
-            "inf size exhausted in textus to inf: the digit token exceeds the runner ceiling of \
+            "inf size exhausted in text to inf: the digit token exceeds the runner ceiling of \
              {RUNNER_INF_PARSE_DIGIT_CEILING} digits"
         ),
         RUNNER_ISSUE_INF_SIZE_EXHAUSTED,
