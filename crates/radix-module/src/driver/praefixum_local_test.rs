@@ -221,3 +221,17 @@ fn reemit_keeps_the_local_body_even_under_a_default_target_session() {
     assert!(code.contains("praefixum {"), "{code}");
     assert!(!code.contains("fixum numerus n = 4"), "{code}");
 }
+
+#[test]
+fn reemit_comptime_preserves_implied_and_explicit_range_origins() {
+    let session = Session::new(Config::default().with_latin_locale().with_dev_locale_root());
+    let result = crate::driver::reemit_faber(
+        &session,
+        &crate::locale::latin_locale_pack(),
+        "praefixum_local.fab",
+        "incipit {\n    fixum numerus n = praefixum {\n        varia numerus total ← 0\n        itera ante 3 sit i {\n            total ← total + i\n        }\n        itera ab 0 ‥ 3 sit i {\n            total ← total + i\n        }\n        redde total\n    }\n    nota n\n}\n",
+    );
+    let code = result.output.expect("re-emission").code;
+    assert!(code.contains("itera ante 3"), "{code}");
+    assert!(code.contains("itera ab 0 ‥ 3"), "{code}");
+}
