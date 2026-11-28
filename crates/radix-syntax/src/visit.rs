@@ -726,6 +726,12 @@ fn walk_reducta_expr<V: Visitor>(visitor: &mut V, reduction: &ReductaExpr) {
     for binding in &reduction.lockstep_bindings {
         visitor.visit_ident(binding);
     }
+    if let Some(tail) = &reduction.binding_conversion {
+        walk_conversio_tail(visitor, tail);
+    }
+    for tail in reduction.lockstep_binding_conversions.iter().flatten() {
+        walk_conversio_tail(visitor, tail);
+    }
     for filter in &reduction.filters {
         visitor.visit_expr(filter);
     }

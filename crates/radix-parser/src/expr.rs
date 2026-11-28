@@ -2475,18 +2475,55 @@ impl Parser {
             None
         };
         let has_body = !body_barred && self.inline_lockstep_body_head();
-        let (mutability, binding, lockstep_bindings, filters, body) = if has_body {
+        let (
+            mutability,
+            binding,
+            lockstep_bindings,
+            binding_conversion,
+            lockstep_binding_conversions,
+            filters,
+            body,
+        ) = if has_body {
             let mutability = self.parse_binder_mutability()?;
-            let mut binders = vec![self.parse_ident()?];
-            while self.eat_keyword_ident(TokenKind::Et) {
+            let mut binders = Vec::new();
+            let mut conversions = Vec::new();
+            loop {
                 binders.push(self.parse_ident()?);
+                let conversion = if self.check(&TokenKind::Conversio) {
+                    let arrow_span = self.current_span();
+                    self.advance();
+                    Some(self.parse_conversion_tail(arrow_span)?)
+                } else {
+                    None
+                };
+                conversions.push(conversion);
+                if !self.eat_keyword_ident(TokenKind::Et) {
+                    break;
+                }
             }
             let binding = Some(binders.remove(0));
+            let binding_conversion = conversions.remove(0);
             let filters = self.parse_loop_filters()?;
             let body = Some(self.parse_reducta_body()?);
-            (mutability, binding, binders, filters, body)
+            (
+                mutability,
+                binding,
+                binders,
+                binding_conversion,
+                conversions,
+                filters,
+                body,
+            )
         } else {
-            (AstMutability::Immutable, None, Vec::new(), Vec::new(), None)
+            (
+                AstMutability::Immutable,
+                None,
+                Vec::new(),
+                None,
+                Vec::new(),
+                Vec::new(),
+                None,
+            )
         };
         if lockstep_active && !has_body {
             return Err(self.reducta_named_error_at("reducta_lockstep_requires_body", start));
@@ -2518,6 +2555,8 @@ impl Parser {
                 mutability,
                 binding,
                 lockstep_bindings,
+                binding_conversion,
+                lockstep_binding_conversions,
                 filters,
                 body,
                 identity,
@@ -2856,6 +2895,49 @@ impl Parser {
             ) || self.keyword_ident_at(offset) == Some(TokenKind::Si)
             {
                 return true;
+            }
+            if self.peek_at(offset).kind == TokenKind::Conversio {
+                offset += 1;
+                let (mut parens, mut brackets, mut braces, mut angles) =
+                    (0usize, 0usize, 0usize, 0usize);
+                loop {
+                    let kind = self.peek_at(offset).kind.clone();
+                    if parens == 0 && brackets == 0 && braces == 0 && angles == 0 {
+                        if matches!(kind, TokenKind::LBrace | TokenKind::Therefore)
+                            || self.keyword_ident_at(offset) == Some(TokenKind::Si)
+                        {
+                            return true;
+                        }
+                        if self.keyword_ident_at(offset) == Some(TokenKind::Et)
+                            && matches!(self.peek_at(offset + 1).kind, TokenKind::Ident(_))
+                        {
+                            offset += 2;
+                            break;
+                        }
+                    }
+                    match kind {
+                        TokenKind::LParen => parens += 1,
+                        TokenKind::RParen => parens = parens.saturating_sub(1),
+                        TokenKind::LBracket => brackets += 1,
+                        TokenKind::RBracket => brackets = brackets.saturating_sub(1),
+                        TokenKind::LBrace => braces += 1,
+                        TokenKind::RBrace => braces = braces.saturating_sub(1),
+                        // Parenthesized and bracketed expressions can contain ASCII
+                        // comparisons; only track type angles at the outer level.
+                        TokenKind::LtAscii if parens == 0 && brackets == 0 && braces == 0 => {
+                            angles += 1;
+                        }
+                        TokenKind::GtAscii if parens == 0 && brackets == 0 && braces == 0 => {
+                            angles = angles.saturating_sub(1);
+                        }
+                        _ => {}
+                    }
+                    if kind == TokenKind::Eof {
+                        return false;
+                    }
+                    offset += 1;
+                }
+                continue;
             }
             if self.keyword_ident_at(offset) != Some(TokenKind::Et)
                 || !matches!(self.peek_at(offset + 1).kind, TokenKind::Ident(_))

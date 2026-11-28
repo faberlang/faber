@@ -1929,6 +1929,9 @@ fn resolve_expr(
             // The `filum` word is a directive, not a binding: it defines no
             // symbol, so a body reference to it stays an unknown identifier.
             if let Some(binding) = &expr.binding {
+                if let Some(tail) = &expr.binding_conversion {
+                    resolve_conversio_tail(resolver, interner, tail, errors);
+                }
                 define_symbol(
                     resolver,
                     binding.name,
@@ -1938,7 +1941,14 @@ fn resolve_expr(
                     errors,
                 );
             }
-            for binding in &expr.lockstep_bindings {
+            for (index, binding) in expr.lockstep_bindings.iter().enumerate() {
+                if let Some(tail) = expr
+                    .lockstep_binding_conversions
+                    .get(index)
+                    .and_then(Option::as_ref)
+                {
+                    resolve_conversio_tail(resolver, interner, tail, errors);
+                }
                 define_symbol(
                     resolver,
                     binding.name,

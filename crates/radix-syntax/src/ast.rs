@@ -1732,6 +1732,10 @@ pub struct ReductaExpr {
     pub binding: Option<Ident>,
     /// Additional lockstep binders joined by `et`, in source order after `binding`.
     pub lockstep_bindings: Vec<Ident>,
+    /// Conversion tail on the primary binder, or `None` when unwritten.
+    pub binding_conversion: Option<ConversioTail>,
+    /// Conversion tails for lockstep binders, parallel to `lockstep_bindings`.
+    pub lockstep_binding_conversions: Vec<Option<ConversioTail>>,
     /// Repeatable `si <cond>` filter guards after binders, combined as logical `and`.
     pub filters: Vec<Expr>,
     /// Optional mapped-value/predicate body; absent together with `binding`.

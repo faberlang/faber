@@ -555,6 +555,77 @@ fn binder_arity_names_the_expected_and_actual_counts() {
 }
 
 #[test]
+fn reduction_binder_conversion_tails_survive_filters_and_compact_bodies() {
+    let result = parse_ok_la(
+        "reducta via summa ex xs et ys sit x ↦ f32 via hex ⊥ 0 et y ↦ 0‥10 si x ≻ 0 ∴ x + y",
+    );
+    let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+        panic!("expected Reducta expression");
+    };
+    let first = reduction.binding_conversion.as_ref().expect("primary tail");
+    assert!(matches!(
+        &first.target,
+        radix_syntax::ConversioTarget::Explicit(_)
+    ));
+    assert!(first.via.is_some());
+    assert!(first.recovery.is_some());
+    assert_eq!(reduction.lockstep_binding_conversions.len(), 1);
+    assert!(matches!(
+        &reduction.lockstep_binding_conversions[0]
+            .as_ref()
+            .expect("lockstep tail")
+            .target,
+        radix_syntax::ConversioTarget::Intervallum(_)
+    ));
+    assert_eq!(reduction.filters.len(), 1);
+    let body = reduction.body.as_ref().expect("compact body");
+    assert_eq!(body.statements.len(), 1);
+    assert!(matches!(body.statements[0].kind, StmtKind::Redde(_)));
+}
+
+#[test]
+fn reduction_conversion_recovery_comparisons_preserve_body_and_diagnostic() {
+    for body in ["∴ x", "{ redde x }"] {
+        let source = format!("reducta via summa ex xs sit x ↦ lista<lista<i32>> ⊥ (a < b) {body}");
+        let result = parse_program_la(&source);
+        assert_eq!(result.errors.len(), 1, "{source}: {:?}", result.errors);
+        assert!(
+            result.errors[0]
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "comparison_ascii_retired")
+        );
+        let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+            panic!("expected reduction: {source}");
+        };
+        assert!(
+            reduction
+                .binding_conversion
+                .as_ref()
+                .unwrap()
+                .recovery
+                .is_some()
+        );
+        assert!(reduction.body.is_some());
+    }
+    let result =
+        parse_ok_la("reducta via summa ex xs sit x ↦ lista<lista<i32>> ⊥ (a ≺ b) si x ≻ 0 ∴ x");
+    let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+        panic!("expected reduction");
+    };
+    assert!(
+        reduction
+            .binding_conversion
+            .as_ref()
+            .unwrap()
+            .recovery
+            .is_some()
+    );
+    assert_eq!(reduction.filters.len(), 1);
+    assert!(reduction.body.is_some());
+}
+
+#[test]
 fn for_and_reduce_heads_accept_repeatable_filter_guards() {
     let for_en = parse_ok_en("for from xs let x if x ≻ 0 if x ≺ 10 { print x }");
     let StmtKind::Itera(itera) = &for_en.program.as_ref().unwrap().statements[0].kind else {
