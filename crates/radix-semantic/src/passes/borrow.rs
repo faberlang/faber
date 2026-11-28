@@ -1157,29 +1157,32 @@ impl<'a> BorrowChecker<'a> {
         }
     }
 
+    /// Refuse implicit acquisition of an inline bounded value from a place.
+    fn check_bounded_named_place(&mut self, value: &HirExpression) {
+        if let Some(source) = Self::root_def_id(value)
+            && self.named_roots.contains(&source)
+            && value.ty.is_some_and(|ty| self.types.is_explicit_value(ty))
+        {
+            let mut error =
+                SemanticError::structured(SemanticErrorKind::BoundedBufferCapture, value.span)
+                    .with_arg("issue", "bounded_buffer_named_place");
+            if let Some(name) = self.def_spelling(source) {
+                error = error.with_arg("name", name);
+            }
+            self.errors.push(error);
+        }
+    }
+
     /// Apply acquisition semantics before recording ordinary storage aliases.
     /// Tensor views may only bind as immutable, nonexclusive views with known
     /// backing roots; aggregates containing views are refused as escapes.
     /// Borrowing locals supply a region key; ordinary reads and ownership
     /// acquisitions do not create a borrow just because they initialize a local.
     fn check_local_init(&mut self, local: &radix_hir::HirLocal, init: &HirExpression) {
-        // A named-place bind of a bounded value must choose an acquisition mode.
-        if let Some(source) = Self::root_def_id(init)
-            && self.named_roots.contains(&source)
-            && init.ty.is_some_and(|ty| self.types.is_explicit_value(ty))
-            && !local.ty.is_some_and(|ty| {
-                self.types.is_ref_view(ty)
-                    || self.types.is_copy_view(ty)
-                    || self.types.is_own_view(ty)
-            })
-        {
-            let mut error =
-                SemanticError::structured(SemanticErrorKind::BoundedBufferCapture, init.span)
-                    .with_arg("issue", "bounded_buffer_named_place");
-            if let Some(name) = self.def_spelling(source) {
-                error = error.with_arg("name", name);
-            }
-            self.errors.push(error);
+        if !local.ty.is_some_and(|ty| {
+            self.types.is_ref_view(ty) || self.types.is_copy_view(ty) || self.types.is_own_view(ty)
+        }) {
+            self.check_bounded_named_place(init);
         }
         if local.ty.is_some_and(|ty| self.types.is_mut_view(ty))
             && let Some(param) = Self::root_def_id(init).and_then(|d| self.nonmut_tensor_origin(d))
@@ -4523,6 +4526,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 self.bounded_buffer_roots = bounded_buffer_roots;
             }
             HirExpressionKind::Assign(target, value) => {
+                self.check_bounded_named_place(value);
                 let rebind = if self.flow_depth == 0 {
                     Rebind::Must
                 } else {
@@ -4572,6 +4576,23 @@ impl HirVisitor for BorrowChecker<'_> {
                     self.visit_expr(value);
                 }
                 self.flow_depth -= 1;
+            }
+            HirExpressionKind::Struct(_, fields) => {
+                for (_, value) in fields {
+                    self.check_bounded_named_place(value);
+                    self.visit_expr(value);
+                }
+            }
+            HirExpressionKind::Verte {
+                entries: Some(entries),
+                ..
+            } => {
+                for field in entries {
+                    if let Some(value) = &field.value {
+                        self.check_bounded_named_place(value);
+                    }
+                }
+                walk_expr(self, expr);
             }
             HirExpressionKind::CopyInto { target, value } => {
                 self.check_copy_into(target, value);

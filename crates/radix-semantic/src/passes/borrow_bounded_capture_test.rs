@@ -179,3 +179,52 @@ fn bounded_parameter_bind_is_refused() {
         result.diagnostics
     );
 }
+
+#[test]
+fn bounded_named_store_and_construction_field_are_refused() {
+    let result = analyze(
+        "class Holder {\n    mut list<int, size 4> values\n}\nmain {\n    let list<int, size 4> a ← [1]\n    mut Holder h ← Holder { values = a }\n    h.values ← a\n    print h.values[0]\n}\n",
+    );
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|d| issue(d) == Some("bounded_buffer_named_place"))
+            .count(),
+        2,
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_fresh_and_copy_store_and_construction_are_allowed() {
+    let result = analyze(
+        "class Holder {\n    mut list<int, size 4> values\n}\nmain {\n    let list<int, size 4> a ← [1]\n    mut Holder h ← Holder { values = [2] }\n    h.values ← copy a\n    print h.values[0]\n}\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_projected_source_store_is_refused() {
+    let result = analyze(
+        "class Holder {\n    mut list<int, size 4> values\n}\nmain {\n    let Holder source ← Holder { values = [1] }\n    mut Holder dest ← Holder { values = [2] }\n    dest.values ← source.values\n    print dest.values[0]\n}\n",
+    );
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|d| issue(d) == Some("bounded_buffer_named_place"))
+            .count(),
+        1,
+        "{:?}",
+        result.diagnostics
+    );
+}
