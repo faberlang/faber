@@ -218,6 +218,50 @@ fn constant_authored_artifact() -> crate::artifact::HirArtifact {
 }
 
 #[test]
+fn folded_authored_range_origin_survives_both_wire_formats() {
+    for implied in [true, false] {
+        let mut artifact = constant_authored_artifact();
+        let HirItemKind::Constant(constant) = &mut artifact.hir.items[1].kind else {
+            panic!("expected constant");
+        };
+        let HirExpressionKind::Intervallum { implied_start, .. } = &mut constant
+            .statica
+            .as_mut()
+            .unwrap()
+            .authored
+            .as_mut()
+            .unwrap()
+            .kind
+        else {
+            panic!("expected interval");
+        };
+        *implied_start = implied;
+
+        let binary = decode(&encode(&artifact).unwrap()).unwrap();
+        let msgpack =
+            crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap())
+                .unwrap();
+        for decoded in [binary, msgpack] {
+            let HirItemKind::Constant(constant) = &decoded.hir.items[1].kind else {
+                panic!("expected constant");
+            };
+            let HirExpressionKind::Intervallum { implied_start, .. } = &constant
+                .statica
+                .as_ref()
+                .unwrap()
+                .authored
+                .as_ref()
+                .unwrap()
+                .kind
+            else {
+                panic!("expected interval");
+            };
+            assert_eq!(*implied_start, implied);
+        }
+    }
+}
+
+#[test]
 fn folded_module_constant_body_validates_implied_start() {
     let mut artifact = constant_authored_artifact();
     decode(&encode(&artifact).expect("encode artifact")).expect("valid authored body");
