@@ -869,6 +869,35 @@ impl FunctionBuilder<'_> {
                 _ => {}
             }
         }
+        // Reject malformed or unsupported heads before emitting any source.
+        if sources.is_empty() || sources.len() != bindings.len() {
+            self.errors.push(MirError::not_yet(
+                expr.span,
+                "itera lockstep source and binder arity before MIR lowering",
+            ));
+            return None;
+        }
+        for source in sources {
+            let Some(source_ty) = source.ty else {
+                self.errors
+                    .push(MirError::missing_type(source.span, "itera lockstep collection source"));
+                return None;
+            };
+            let semantic = match self.normalized_type(source_ty) {
+                Type::Ref(_, inner) => *inner,
+                _ => source_ty,
+            };
+            if !matches!(
+                self.types.get(semantic),
+                Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } | Type::Tensor(..)
+            ) {
+                self.errors.push(MirError::not_yet(
+                    source.span,
+                    "itera lockstep source before lista MIR lowering",
+                ));
+                return None;
+            }
+        }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
 
