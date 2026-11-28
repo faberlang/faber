@@ -388,6 +388,209 @@ fn bounded_projected_source_store_is_refused() {
 }
 
 #[test]
+fn bounded_container_read_methods_require_marker() {
+    let result = analyze(
+        "main {\n    let list<list<int, size 4>> values ← [[1]]\n    let list<int, size 4> ∪ none a ← values.get(0)\n    let list<int, size 4> ∪ none b ← values.first()\n    mut list<int, size 4> ∪ none c ← null\n    c ← values.last()\n}\n",
+    );
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .collect();
+    assert_eq!(errors.len(), 3, "{:?}", result.diagnostics);
+    assert!(
+        errors
+            .iter()
+            .all(|d| crate::semantic_spec(d.kind).code == "SEM067")
+    );
+    assert_eq!(
+        result.diagnostics.iter().filter(|d| d.is_error()).count(),
+        3,
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_container_read_on_fresh_receiver_is_accepted() {
+    let result = analyze(
+        "fn make() → list<list<int, size 4>> { return [[1]] }\nmain {\n    let list<int, size 4> ∪ none a ← make().first()\n}\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_map_read_requires_marker() {
+    let result = analyze(
+        "main {\n    let map<string, list<int, size 4>> values ← empty\n    let list<int, size 4> ∪ none found ← values.get(\"a\")\n}\n",
+    );
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .collect();
+    assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    assert_eq!(
+        result.diagnostics.iter().filter(|d| d.is_error()).count(),
+        1,
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_coalesced_named_read_requires_marker() {
+    let result = analyze(
+        "fn make() → list<int, size 4> { return [2] }\nmain {\n    let list<list<int, size 4>> values ← [[1]]\n    let list<int, size 4> a ← values.first() coalesce make()\n    let list<int, size 4> ∪ none missing ← null\n    let list<int, size 4> fallback ← [3]\n    let list<int, size 4> b ← missing coalesce fallback\n}\n",
+    );
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .collect();
+    assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
+    assert!(
+        errors
+            .iter()
+            .all(|d| crate::semantic_spec(d.kind).code == "SEM067")
+    );
+    assert_eq!(
+        result.diagnostics.iter().filter(|d| d.is_error()).count(),
+        2,
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn scalar_container_reads_and_fresh_coalesce_are_accepted() {
+    let result = analyze(
+        "fn make() → list<int, size 4> { return [3] }\nmain {\n    let list<int> values ← [1]\n    let int a ← values.first() coalesce 2\n    let list<int, size 4> ∪ none missing ← null\n    let list<int, size 4> b ← copy missing coalesce make()\n    print a + b[0]\n}\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_read_from_aliased_and_borrowed_containers_requires_marker() {
+    let result = analyze(
+        "type Buffers = list<list<int, size 4>>\nfn read(ref Buffers values) {\n    let list<int, size 4> ∪ none a ← values.first()\n}\nmain {\n    let Buffers values ← [[1]]\n    read(values)\n}\n",
+    );
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .collect();
+    assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    assert_eq!(
+        result.diagnostics.iter().filter(|d| d.is_error()).count(),
+        1,
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_container_read_with_copy_is_accepted() {
+    let result = analyze(
+        "main {\n    let list<list<int, size 4>> values ← [[1]]\n    let list<int, size 4> ∪ none a ← copy values.first()\n}\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_container_read_in_latin_requires_marker() {
+    let result = crate::test_support::analyze_source_la(
+        "incipit {\n    sit lista<lista<numerus, magnitudo 4>> valores ← [[1]]\n    sit lista<numerus, magnitudo 4> ∪ nihil primum ← valores.primus()\n}\n",
+    );
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .collect();
+    assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    assert_eq!(
+        result.diagnostics.iter().filter(|d| d.is_error()).count(),
+        1,
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_predicate_read_requires_marker() {
+    let result = crate::test_support::analyze_source_la(
+        "functio test(lista<numerus, magnitudo 4> d) → bivalens { redde d.longitudo() ≻ 0 }\nincipit {\n    sit lista<lista<numerus, magnitudo 4>> valores ← [[1]]\n    sit lista<numerus, magnitudo 4> ∪ nihil primum ← valores.reperta(test)\n}\n",
+    );
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .collect();
+    assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    assert_eq!(
+        result.diagnostics.iter().filter(|d| d.is_error()).count(),
+        1,
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn user_method_named_first_returns_fresh_value() {
+    let result = analyze(
+        "class Factory {\n    fn first() → list<int, size 4> { return [1] }\n}\nmain {\n    let Factory f ← Factory {}\n    let list<int, size 4> a ← f.first()\n    print a[0]\n}\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn bounded_container_read_with_latin_copy_is_accepted() {
+    let result = crate::test_support::analyze_source_la(
+        "incipit {\n    sit lista<lista<numerus, magnitudo 4>> valores ← [[1]]\n    sit lista<numerus, magnitudo 4> ∪ nihil primum ← exemplum valores.primus()\n}\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn bounded_returns_distinguish_parameters_projections_and_locals() {
     let result = analyze(
         "class Holder {\n    mut list<int, size 4> values\n}\nfn parameter(list<int, size 4> a) → list<int, size 4> { return a }\nfn field(Holder h) → list<int, size 4> { return h.values }\nfn local() → list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    return a\n}\nmain { print local()[0] }\n",

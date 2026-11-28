@@ -194,26 +194,44 @@ impl TypeChecker<'_> {
         if !self.types.is_explicit_value_through_option(value_ty) || marked {
             return;
         }
-        fn root(expr: &HirExpression) -> Option<DefId> {
+        fn root(checker: &TypeChecker<'_>, expr: &HirExpression) -> Option<DefId> {
             match &expr.kind {
                 HirExpressionKind::Path(def) => Some(*def),
                 HirExpressionKind::Field(base, _)
                 | HirExpressionKind::Index(base, _)
-                | HirExpressionKind::Deref(base) => root(base),
+                | HirExpressionKind::Deref(base) => root(checker, base),
                 HirExpressionKind::NonNull(base, kind)
                     if !matches!(kind, radix_hir::HirNonNullKind::Call(_)) =>
                 {
-                    root(base)
+                    root(checker, base)
                 }
                 HirExpressionKind::OptionalChain(base, kind)
                     if !matches!(kind, radix_hir::HirOptionalChainKind::Call(_)) =>
                 {
-                    root(base)
+                    root(checker, base)
+                }
+                HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, left, right) => {
+                    root(checker, left).or_else(|| root(checker, right))
+                }
+                // Only intrinsic reads of existing elements preserve a named source;
+                // ordinary calls and removal methods produce fresh values.
+                HirExpressionKind::MethodCall(base, method, _, _, _) => {
+                    let name = checker.interner?.resolve(*method);
+                    let ty = checker.resolve_inferred_type(base.ty?);
+                    let (_, ty) = checker.types.peel_access_marker(ty);
+                    let read = match checker.types.get(ty) {
+                        Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } => {
+                            matches!(name, "accipe" | "apud" | "primus" | "ultimus" | "reperta")
+                        }
+                        Type::Map(..) | Type::Ledger(..) => matches!(name, "accipe" | "apud"),
+                        _ => false,
+                    };
+                    read.then(|| root(checker, base)).flatten()
                 }
                 _ => None,
             }
         }
-        let Some(def) = root(expr) else { return };
+        let Some(def) = root(self, expr) else { return };
         let name = self
             .binding_names
             .get(&def)
