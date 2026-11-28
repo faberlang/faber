@@ -4176,3 +4176,29 @@ fn tensor_lockstep_shape_issue_renders_in_all_installed_packs() {
         assert!(rendered.help.is_some(), "{locale}.{issue}");
     }
 }
+
+#[test]
+fn retired_fragment_help_names_localized_kernel_and_function() {
+    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let pack = installed_pack(locale);
+        let diagnostic = parse_diagnostic(
+            ParseErrorKind::AnnotationInvalid,
+            vec![
+                diagnostic_arg("issue", "nucleum_fragment_mode_retired"),
+                diagnostic_arg("keyword", "fragment"),
+            ],
+        );
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .expect("render")
+            .expect("row");
+        let help = rendered.help.expect("migration help");
+        for key in ["nucleum", "functio"] {
+            assert!(
+                help.contains(&format!("`{}`", pack.keywords[key].canonical)),
+                "{locale}: missing {key} in {help}"
+            );
+        }
+        assert!(rendered.message.contains("fragment"), "{locale}: {}", rendered.message);
+    }
+}

@@ -825,8 +825,8 @@ message = "kernel 層級需要 kernel 函式"
 help = "把層級寫在 `@ {nucleum}` 函式宣告上，或刪除它"
 
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
-message = "`@ {nucleum}` {keyword} 模式已廢棄"
-help = "請移除 `@ {nucleum}` {keyword} annotation"
+message = "內核的 {keyword} 模式和 annotation 已廢棄"
+help = "可派送入口使用 `{nucleum}`，共用輔助函式使用 `{functio}`"
 
 [diagnostics.PARSE018.issues.nucleum_double_head]
 message = "此宣告同時帶有 `@ {nucleum}` 註解與 `{nucleum}` 宣告頭"

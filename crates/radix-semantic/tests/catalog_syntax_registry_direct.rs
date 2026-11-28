@@ -126,3 +126,20 @@ fn latin_reduce_source_registry_direct_has_an_arm() {
         "reducta_source must use its own arm, not the generic fallback: {rendered}"
     );
 }
+
+#[test]
+fn retired_fragment_diagnostic_names_both_alternatives() {
+    let args = args(&[
+        ("issue", "nucleum_fragment_mode_retired"),
+        ("keyword", "fragment"),
+    ]);
+    let kind = ParseErrorKind::AnnotationInvalid;
+    assert_eq!(
+        parse_message(kind, &args).as_deref(),
+        Some("the fragment kernel mode and annotation are retired")
+    );
+    assert_eq!(
+        radix_semantic::catalog_syntax::parse_help(kind, &args).as_deref(),
+        Some("use `kernel` for a dispatchable entry or `fn` for a shared helper")
+    );
+}

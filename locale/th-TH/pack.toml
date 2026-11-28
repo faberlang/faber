@@ -781,8 +781,8 @@ message = "ระดับเคอร์เนลต้องใช้กับ
 help = "เขียนระดับที่การประกาศฟังก์ชัน `@ {nucleum}` หรือลบออก"
 
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
-message = "โหมด {keyword} ของ `@ {nucleum}` เลิกใช้แล้ว"
-help = "ลบ annotation `@ {nucleum}` {keyword}"
+message = "โหมดและ annotation {keyword} ของเคอร์เนลเลิกใช้แล้ว"
+help = "ใช้ `{nucleum}` สำหรับจุดเริ่มต้นที่ dispatch ได้ หรือ `{functio}` สำหรับ helper ที่ใช้ร่วมกัน"
 
 [diagnostics.PARSE018.issues.nucleum_double_head]
 message = "การประกาศมีทั้งหมายเหตุ `@ {nucleum}` และส่วนหัวการประกาศ `{nucleum}`"

@@ -781,8 +781,8 @@ message = "يتطلب مستوى النواة دالة نواة"
 help = "اكتب المستوى على إعلان دالة `@ {nucleum}`، أو احذفه"
 
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
-message = "وضع {keyword} في `@ {nucleum}` أُهمل"
-help = "أزل تعليمة `@ {nucleum}` {keyword}"
+message = "وضع وتعليمة {keyword} للنواة أُهملا"
+help = "استخدم `{nucleum}` لنقطة دخول قابلة للإطلاق أو `{functio}` لدالة مساعدة مشتركة"
 
 [diagnostics.PARSE018.issues.nucleum_double_head]
 message = "يحمل التصريح كلًا من الوسم `@ {nucleum}` ورأس التصريح `{nucleum}`"

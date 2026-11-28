@@ -825,8 +825,8 @@ message = "kernel 层级需要 kernel 函数"
 help = "把层级写在 `@ {nucleum}` 函数声明上，或删除它"
 
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
-message = "`@ {nucleum}` {keyword} 模式已废弃"
-help = "请移除 `@ {nucleum}` {keyword} annotation"
+message = "内核的 {keyword} 模式和 annotation 已废弃"
+help = "可分派入口使用 `{nucleum}`，共享辅助函数使用 `{functio}`"
 
 [diagnostics.PARSE018.issues.nucleum_double_head]
 message = "该声明同时带有 `@ {nucleum}` 注解和 `{nucleum}` 声明头"
