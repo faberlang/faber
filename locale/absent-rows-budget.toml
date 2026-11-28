@@ -75,10 +75,11 @@
 # them, translated packs budget the absent translation.
 # 2026-11-28: -2 each after retiring SEM010.issues.ranged_policy_float_store_not_built
 # (message + help) when ranged float store lowering landed (#2222, #2099).
+# SEM010.reducta_lockstep_shape_unproven: message and help in en/la.
 [budget]
-ar = 909
-hi = 910
-"th-TH" = 910
-vi = 911
-"zh-Hans" = 916
-"zh-Hant" = 918
+ar = 911
+hi = 912
+"th-TH" = 912
+vi = 913
+"zh-Hans" = 918
+"zh-Hant" = 920

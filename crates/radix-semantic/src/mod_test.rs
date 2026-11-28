@@ -304,14 +304,10 @@ fn carried_reduction_lowers_and_checks_cleanly() {
 }
 
 #[test]
-fn lockstep_reduction_is_refused_at_typecheck_by_name() {
-    // Lowering retains every joined source and binder; typecheck refuses the
-    // still-unsupported execution form instead of accepting a single source.
+fn lockstep_reduction_with_equal_shapes_typechecks() {
+    // Equal-shaped tensor sources retain their separate binders.
     let issues = lowering_issues(
         "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a et b sit x et y { redde x * y } }",
     );
-    assert_eq!(
-        issues,
-        vec![("reducta_lockstep_unsupported".to_string(), 1)]
-    );
+    assert!(issues.is_empty(), "{issues:?}");
 }

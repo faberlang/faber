@@ -3,17 +3,18 @@ term = "reducta"
 kind = "reject"
 grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
 category = "reduction"
-summary = "A parsed lockstep reduction is refused at lowering by name rather than lowered as single-source."
-syntax = "reducta via <op> ex <tensor> et <tensor> sit x et y { redde term }"
+summary = "A parenthesized range lockstep reduction is refused at target qualification by name."
+syntax = "reducta via <op> ex (<range>) et (<range>) sit x et y { redde term }"
 related = ["reducta", "et", "sit"]
 locale = "la"
 diagnostics = ["SEM008:reducta_lockstep_unsupported"]
 
-[case.expect]
-check_only = true
+[build]
+target = "clif"
 
 +++ faber
 
-functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus {
-    redde reducta via summa ex a et b sit x et y { redde x * y }
+functio total() → numerus {
+    redde reducta via summa ex (0 ‥ 4) et (0 ‥ 4) sit x et y { redde x + y }
 }
+incipit { nota total() }

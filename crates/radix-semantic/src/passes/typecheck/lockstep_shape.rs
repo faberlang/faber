@@ -37,7 +37,7 @@ pub(super) enum ShapeFailure {
 
 impl ShapeFailure {
     /// Stable diagnostic argument separating lack of proof from a known mismatch.
-    fn reason(self) -> &'static str {
+    pub(super) fn reason(self) -> &'static str {
         match self {
             Self::UnknownRank => "unproven_rank",
             Self::RankMismatch => "rank_mismatch",

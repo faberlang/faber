@@ -880,6 +880,7 @@ pub(super) fn check_reduction_expr(
     source: &mut HirExpression,
     lockstep: &mut [radix_hir::HirReductionLockstep],
     coordinates: &[(DefId, Symbol)],
+    walk_coordinates: &mut Vec<(DefId, Symbol)>,
     group: Option<&mut Box<HirExpression>>,
     thread: bool,
     binding: Option<(DefId, Symbol)>,
@@ -890,6 +891,14 @@ pub(super) fn check_reduction_expr(
     expected_group_rank: Option<usize>,
     span: Span,
 ) -> TypeId {
+    if !lockstep.is_empty() && (group.is_some() || thread) {
+        checker.error_issue(
+            SemanticErrorKind::LoweringError,
+            "reducta_lockstep_unsupported",
+            span,
+        );
+        return checker.error_type;
+    }
     let has_filter = filter.is_some();
     let source_ty = if matches!(source.kind, HirExpressionKind::Intervallum { .. }) {
         checker.check_expr_allowing_direct_intervallum_step(source)
@@ -950,6 +959,9 @@ pub(super) fn check_reduction_expr(
     let (element, shape) = match checker.types.get(dispatch) {
         Type::Tensor(element, shape) | Type::Matrix(element, shape) => (*element, *shape),
         _ => {
+            for extra in lockstep.iter_mut() {
+                checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
+            }
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE,
@@ -958,6 +970,7 @@ pub(super) fn check_reduction_expr(
             return checker.error_type;
         }
     };
+    let extra_bindings = super::reduction_lockstep::check_sources(checker, shape, lockstep);
     let element = checker.resolve_inferred_type(element);
     let dimensions = crate::i64s_from_literal_index(shape, checker.types);
     // Positional results need a rank even during recovery. If shape rank is unknown,
@@ -976,12 +989,24 @@ pub(super) fn check_reduction_expr(
         }
         None => coordinates.len().max(1),
     };
-    match apud_arity(
-        checker.types,
-        dispatch,
-        !coordinates.is_empty(),
-        coordinates.len(),
-    ) {
+    if !lockstep.is_empty() && coordinates.is_empty() && walk_coordinates.is_empty() {
+        let name = binding.map_or(Symbol(0), |(_, name)| name);
+        for _ in 0..rank {
+            walk_coordinates.push((DefId(checker.next_synthetic_def), name));
+            checker.next_synthetic_def += 1;
+        }
+    }
+    let arity = if !lockstep.is_empty() && coordinates.is_empty() {
+        ApudArity::Admitted
+    } else {
+        apud_arity(
+            checker.types,
+            dispatch,
+            !coordinates.is_empty(),
+            coordinates.len(),
+        )
+    };
+    match arity {
         ApudArity::Admitted => {}
         ApudArity::RequiresShaped => checker.error_issue(
             SemanticErrorKind::TypeMismatch,
@@ -1111,6 +1136,9 @@ pub(super) fn check_reduction_expr(
     let boolean = checker.types.primitive(Primitive::Bivalens);
     let term_ty = if let (Some(binding), Some(body)) = (binding, body) {
         checker.insert_binding(binding.0, element);
+        for (id, ty) in extra_bindings {
+            checker.insert_binding(id, ty);
+        }
         if let Some(filter) = filter {
             checker.check_condition(filter);
         }

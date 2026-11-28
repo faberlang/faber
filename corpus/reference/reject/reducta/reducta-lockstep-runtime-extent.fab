@@ -1,0 +1,19 @@
++++ toml
+term = "reducta"
+kind = "reject"
+grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
+category = "reduction"
+summary = "A lockstep reduction with a runtime extent that cannot be proved equal is refused before lowering."
+syntax = "reducta via <op> ex <tensor> et <tensor> sit x et y { redde term }"
+related = ["reducta", "et", "sit"]
+locale = "la"
+diagnostics = ["SEM010:reducta_lockstep_shape_unproven"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio total(numerus n, tensor<numerus, [4]> a, tensor<numerus, [n]> b) → numerus {
+    redde reducta via summa ex a et b sit x et y { redde x * y }
+}

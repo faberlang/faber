@@ -1434,6 +1434,7 @@ impl TypeChecker<'_> {
                 source,
                 lockstep,
                 coordinates,
+                walk_coordinates,
                 group,
                 filum: thread,
                 binding,
@@ -1442,22 +1443,6 @@ impl TypeChecker<'_> {
                 identity,
                 ..
             } => {
-                if !lockstep.is_empty()
-                    && !matches!(source.kind, HirExpressionKind::Intervallum { .. })
-                {
-                    // Keep the refusal, but diagnose each source in the enclosing scope
-                    // before returning. No reduction binder is in scope here.
-                    self.check_expr(source);
-                    for extra in lockstep.iter_mut() {
-                        self.check_expr_allowing_direct_intervallum_step(&mut extra.source);
-                    }
-                    self.error_issue(
-                        SemanticErrorKind::LoweringError,
-                        "reducta_lockstep_unsupported",
-                        expr.span,
-                    );
-                    return self.error_type;
-                }
                 // An axis expansion supplies its own bucket shape.
                 let expected = self.axis_reduction_results.remove(&expr.id).or(expected);
                 let expected_rank = self.axis_reduction_ranks.remove(&expr.id);
@@ -1467,6 +1452,7 @@ impl TypeChecker<'_> {
                     source,
                     lockstep,
                     coordinates,
+                    walk_coordinates,
                     group.as_mut(),
                     *thread,
                     *binding,

@@ -6416,6 +6416,10 @@ help = "execute resource scopes with the runner or generated Rust"
 message = "formae fontium tensorum pari passu aequales non probantur"
 help = "Utere fontibus tensorum eiusdem ordinis noti et extensionis aequalis probatae in omni axe; numeri elementorum aequales non sufficiunt."
 
+[diagnostics.SEM010.issues.reducta_lockstep_shape_unproven]
+message = "formae fontium tensorum pari passu aequales non probantur"
+help = "Utere fontibus tensorum eiusdem ordinis noti et extensionis aequalis probatae in omni axe; numeri elementorum aequales non sufficiunt."
+
 # Engine-route rows: see the same rows in the `en` pack.
 [diagnostics.ENGINE001]
 message = "recusatur in interprete MIR exsequi: {detail}"

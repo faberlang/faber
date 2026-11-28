@@ -316,6 +316,8 @@ pub mod pattern;
 pub mod range;
 /// Reduction admission, term purity, and axis-reduction normalization.
 pub mod reduction;
+/// Shape evidence and element bindings for lockstep reductions.
+mod reduction_lockstep;
 #[cfg(test)]
 #[path = "reduction_test.rs"]
 mod reduction_test;

@@ -64,7 +64,12 @@ impl HirVisitorMut for Rewriter<'_> {
             return;
         };
 
-        if lockstep.is_empty() || body.is_none() || tensor_shape(source.ty, self.types).is_none() {
+        if lockstep.is_empty()
+            || body.is_none()
+            || group.is_some()
+            || filum
+            || tensor_shape(source.ty, self.types).is_none()
+        {
             expr.kind = HirExpressionKind::Reduction {
                 op,
                 source,
@@ -115,7 +120,22 @@ impl HirVisitorMut for Rewriter<'_> {
             })
             .unwrap_or(1);
         if coordinates.is_empty() && !walk_coordinates.is_empty() {
-            coordinates = walk_coordinates;
+            // Typecheck allocates the identities without mutable access to the interner.
+            // Give each hidden coordinate a distinct spelling before target lowering.
+            coordinates = walk_coordinates
+                .into_iter()
+                .map(|(id, _)| {
+                    let name = loop {
+                        let serial = self.ids.next_coord;
+                        self.ids.next_coord += 1;
+                        let name = format!("__reducta_coord_{serial}");
+                        if self.interner.lookup(&name).is_none() {
+                            break self.interner.intern(&name);
+                        }
+                    };
+                    (id, name)
+                })
+                .collect();
         } else if coordinates.is_empty() {
             coordinates = (0..rank)
                 .map(|_| {

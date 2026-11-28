@@ -363,3 +363,53 @@ fn range_and_tensor_lockstep_are_not_desugared_as_tensor_indexing() {
         );
     }
 }
+
+#[test]
+fn synthetic_walk_coordinates_keep_ids_but_get_distinct_names() {
+    let mut types = TypeTable::new();
+    let (elem, tensor) = tensor_types(&mut types);
+    let mut interner = Interner::new();
+    let binder_name = interner.intern("__reducta_coord_0");
+    let mut original = reduction(path(FIRST, 11, tensor), path(SECOND, 12, tensor), elem);
+    let HirExpressionKind::Reduction {
+        walk_coordinates, ..
+    } = &mut original.kind
+    else {
+        panic!()
+    };
+    *walk_coordinates = vec![(DefId(200), binder_name), (DefId(201), binder_name)];
+    let mut hir = module(original);
+    desugar(&mut hir, &mut types, &mut interner);
+    let HirExpressionKind::Reduction { coordinates, .. } = &reduction_tail(&hir).kind else {
+        panic!()
+    };
+    assert_eq!(
+        coordinates.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [DefId(200), DefId(201)]
+    );
+    assert_ne!(coordinates[0].1, binder_name);
+    assert_ne!(coordinates[0].1, coordinates[1].1);
+}
+
+#[test]
+fn grouped_and_thread_lockstep_remain_for_qualification() {
+    let mut types = TypeTable::new();
+    let (elem, tensor) = tensor_types(&mut types);
+    for (grouped, thread) in [(true, false), (false, true), (true, true)] {
+        let mut original = reduction(path(FIRST, 11, tensor), path(SECOND, 12, tensor), elem);
+        let HirExpressionKind::Reduction { group, filum, .. } = &mut original.kind else {
+            panic!()
+        };
+        *group = grouped.then(|| Box::new(path(FIRST, 13, elem)));
+        *filum = thread;
+        let mut hir = module(original);
+        desugar(&mut hir, &mut types, &mut Interner::new());
+        let HirStatementKind::Expr(expr) = &hir.entry.as_ref().unwrap().statements[0].kind else {
+            panic!()
+        };
+        let HirExpressionKind::Reduction { lockstep, .. } = &expr.kind else {
+            panic!("unsupported head must remain intact")
+        };
+        assert_eq!(lockstep.len(), 1);
+    }
+}

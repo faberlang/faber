@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+term = "reducta-lockstep-check"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
+summary = "Equal tensor shapes admit a lockstep reduction."
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn total(tensor<int, [4]> a, tensor<int, [4]> b) → int {
+    return reduce via sum from a and b let x and y { return x * y }
+}

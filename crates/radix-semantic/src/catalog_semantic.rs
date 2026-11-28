@@ -434,7 +434,10 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         return Some("use an ordinary loop, or prove own-coordinate writes and same-coordinate reads of written storage without loop-carried locals or hidden effects".to_owned());
     }
     if kind == SemanticErrorKind::TypeMismatch
-        && arg_value(args, "issue") == Some("itera_lockstep_tensor_shape_unproven")
+        && matches!(
+            arg_value(args, "issue"),
+            Some("itera_lockstep_tensor_shape_unproven" | "reducta_lockstep_shape_unproven")
+        )
     {
         return Some(
             "use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough"

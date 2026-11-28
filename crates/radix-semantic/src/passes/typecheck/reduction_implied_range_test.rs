@@ -477,11 +477,63 @@ fn refused_non_range_lockstep_checks_sources_before_binders() {
         checker
             .errors
             .iter()
-            .any(|e| e.issue() == Some("reducta_lockstep_unsupported"))
+            .any(|e| e.issue() == Some("reducta_requires_shaped_iterable"))
     );
     assert!(
         checker.errors.len() >= 2,
         "binder is not in scope in a later source: {:?}",
         checker.errors
     );
+}
+
+#[test]
+fn lockstep_group_and_thread_are_refused_before_source_dispatch() {
+    use radix_hir::HirReductionLockstep;
+    use radix_lexer::{Span, Symbol};
+    use radix_target::Target;
+
+    let resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let elem = types.primitive(radix_types::Primitive::Numerus);
+    let extent = types.intern_index(crate::IndexExpr::Literal(4));
+    let shape = types.intern_index(crate::IndexExpr::Tuple(vec![extent]));
+    let tensor = types.intern(Type::Tensor(elem, shape));
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    for tensor_source in [false, true] {
+        for (grouped, thread) in [(true, false), (false, true), (true, true)] {
+            let source = || {
+                if tensor_source {
+                    let mut source = expr(HirExpressionKind::Path(DefId(100)));
+                    source.ty = Some(tensor);
+                    source
+                } else {
+                    range(4, HirRangeKind::Exclusive, true)
+                }
+            };
+            let mut reduction = expr(HirExpressionKind::Reduction {
+                op: HirReductionOp::Sum,
+                source: Box::new(source()),
+                lockstep: vec![HirReductionLockstep {
+                    source: source(),
+                    binding: (DefId(101), Symbol(1)),
+                }],
+                coordinates: vec![],
+                walk_coordinates: vec![],
+                group: grouped.then(|| Box::new(expr(HirExpressionKind::Path(DefId(102))))),
+                filum: thread,
+                binding: Some((DefId(103), Symbol(2))),
+                filter: None,
+                body: None,
+                identity: None,
+                mutable: false,
+            });
+            checker.errors.clear();
+            checker.check_expr(&mut reduction);
+            assert_eq!(checker.errors.len(), 1, "{:?}", checker.errors);
+            let error = &checker.errors[0];
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM008");
+            assert_eq!(error.issue(), Some("reducta_lockstep_unsupported"));
+            assert_eq!(error.span, Span::default());
+        }
+    }
 }

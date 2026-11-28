@@ -7072,6 +7072,10 @@ help = "execute resource scopes with the runner or generated Rust"
 message = "tensor lockstep sources do not have proved equal shapes"
 help = "Use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough."
 
+[diagnostics.SEM010.issues.reducta_lockstep_shape_unproven]
+message = "tensor lockstep sources do not have proved equal shapes"
+help = "Use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough."
+
 # Engine-route refusals (never a fault in the program): no program runs on an
 # interpreter unless the caller asked for it with `--device interpreter`. The
 # cause is in `detail`. `ENGINE001` refuses the host half on the MIR
