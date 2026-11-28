@@ -1301,6 +1301,7 @@ fn check_range_reduction_expr(
                     | HirReductionOp::Max
                     | HirReductionOp::Min
                     | HirReductionOp::Count
+                    | HirReductionOp::First
             ) =>
         {
             checker.constant_range_loop_type(source, bound)
@@ -1341,7 +1342,8 @@ fn check_range_reduction_expr(
         op,
         HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count | HirReductionOp::First
     ) {
-        let bodyless_fold = bodyless_value && op == HirReductionOp::Count;
+        let bodyless_fold =
+            bodyless_value && matches!(op, HirReductionOp::Count | HirReductionOp::First);
         if !bodyless_fold && term_ty != boolean {
             refuse(checker, "reducta_term_type_not_bool");
         }

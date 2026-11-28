@@ -240,12 +240,14 @@ fn range_reduction_first_selects_integer_members_and_requires_boolean_predicates
 }
 
 #[test]
-fn range_reduction_first_requires_body() {
-    use crate::test_support::assert_rejects_with_issue_la;
+fn range_reduction_first_bodyless_is_optional() {
+    use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
 
     for source in ["ante 4", "usque 0", "ex 0 ‥ 4", "ex 3 … 0"] {
-        let program = format!("incipit {{ nota reducta via prima {source} }}");
-        assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
+        let program = format!("incipit {{ sit numerus ∪ nihil x ← reducta via prima {source} }}");
+        let _ = analyze_ok_la(&program);
+        let nonoptional = format!("incipit {{ sit numerus x ← reducta via prima {source} }}");
+        assert_rejects_with_issue_la(&nonoptional, "reducta_nullable_result_requires_coalesce");
     }
 }
 
