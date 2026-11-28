@@ -4,6 +4,8 @@
 //! type arena alone do not carry a `DefId`. The returned map owns only axis indices, so
 //! later substitution of size values cannot change it.
 
+use crate::index::IndexId;
+use crate::{IndexExpr, Type, TypeId, TypeTable};
 use radix_hir::DefId;
 
 /// Facts known about one axis before size substitution.
@@ -26,6 +28,8 @@ pub enum AxisPermutationError {
     InvalidPermutation,
     /// An axis index lies outside the rank.
     InvalidAxis,
+    /// A carrier, element type, or shape is invalid for correspondence.
+    InvalidType,
     /// The known axes cannot be matched.
     Unmatched,
     /// Several moving axes have the same remaining identity or extent.
@@ -63,6 +67,71 @@ impl AxisPermutation {
     pub fn as_slice(&self) -> &[usize] {
         &self.0
     }
+}
+
+/// Resolve two tensor types using caller-resolved size declarations for each shape.
+/// The callbacks are separate because identical parameter symbols can belong to
+/// different scopes. Inference and runtime dimensions remain unmatched.
+/// Type and index IDs must belong to `types` and aliases must be acyclic.
+pub fn resolve_tensor_axis_correspondence(
+    source: TypeId,
+    target: TypeId,
+    types: &TypeTable,
+    source_size: impl Fn(IndexId) -> Option<DefId>,
+    target_size: impl Fn(IndexId) -> Option<DefId>,
+) -> Result<AxisPermutation, AxisPermutationError> {
+    fn tensor(ty: TypeId, types: &TypeTable) -> Option<(TypeId, IndexId)> {
+        let (_, ty) = types.peel_access_marker(ty);
+        match types.get(ty) {
+            Type::Alias(_, inner) => tensor(*inner, types),
+            Type::Tensor(element, shape) => Some((*element, *shape)),
+            _ => None,
+        }
+    }
+    fn axes(
+        shape: IndexId,
+        types: &TypeTable,
+        size: &impl Fn(IndexId) -> Option<DefId>,
+    ) -> Result<Vec<Axis>, AxisPermutationError> {
+        let dimensions = match types.get_index(shape) {
+            IndexExpr::Tuple(dims) => dims.clone(),
+            IndexExpr::Unspecified => return Err(AxisPermutationError::InvalidType),
+            _ => vec![shape],
+        };
+        dimensions
+            .into_iter()
+            .map(|dim| {
+                if matches!(
+                    types.get_index(dim),
+                    IndexExpr::Tuple(_) | IndexExpr::Unspecified
+                ) {
+                    return Err(AxisPermutationError::InvalidType);
+                }
+                let extent = radix_types::evaluate_index_dimension(dim, types)
+                    .map_err(|_| AxisPermutationError::InvalidType)?;
+                let identity = if matches!(types.get_index(dim), IndexExpr::Param(_)) {
+                    size(dim)
+                } else {
+                    None
+                };
+                Ok(Axis {
+                    size: identity,
+                    extent,
+                })
+            })
+            .collect()
+    }
+    let (source_element, source_shape) =
+        tensor(source, types).ok_or(AxisPermutationError::InvalidType)?;
+    let (target_element, target_shape) =
+        tensor(target, types).ok_or(AxisPermutationError::InvalidType)?;
+    if !types.equals(source_element, target_element) {
+        return Err(AxisPermutationError::InvalidType);
+    }
+    resolve_axis_correspondence(
+        &axes(source_shape, types, &source_size)?,
+        &axes(target_shape, types, &target_size)?,
+    )
 }
 
 /// Resolve identity first, then static extents, keeping matching axes in place.
