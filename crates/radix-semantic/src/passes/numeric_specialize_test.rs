@@ -209,7 +209,8 @@ incipit {
 fn template_referenced_by_symbolic_kernel_call_is_kept() {
     let mut fixture = analyze_source_for_target_la(
         r#"
-@ nucleum fragment
+@ publica
+@ nucleum
 functio helper<fractus F>(F x) → F {
     redde x
 }
@@ -242,14 +243,15 @@ incipit {
     .expect("numeric_specialize succeeds");
 
     let names = function_names(&hir, &interner);
-    assert!(
-        names.contains(&"helper__f32".to_owned()),
-        "names: {names:?}"
-    );
+    // `helper` is a kernel, so its f32 host launch specializes at MIR
+    // lowering (see float_generic_kernel_test), not in this HIR pass; what
+    // this pass must do is keep the template that the symbolic kernel call
+    // references.
     assert!(
         names.contains(&"helper".to_owned()),
         "template with symbolic kernel caller must be kept: {names:?}"
     );
+    assert!(names.contains(&"kern".to_owned()), "names: {names:?}");
 }
 
 fn float_scale_interface() -> FileInterface {

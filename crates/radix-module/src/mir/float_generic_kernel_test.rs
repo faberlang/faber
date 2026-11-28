@@ -129,7 +129,7 @@ main {
 #[test]
 fn float_generic_kernel_calling_float_generic_helper_keeps_template_and_monomorphizes() {
     let source = r"
-@ kernel fragment
+@ kernel
 fn helper_scale<float F>(F x) → F {
     return x * 2.0
 }
@@ -213,14 +213,17 @@ main {
         assert!(!body_contains_type_param(func, types));
     }
 
+    // The helpers are private kernels; their monomorphized instances copy the
+    // Kernel role, so the launch-kernel census excludes the helper source.
     let kernel_instances: Vec<&MirFunction> = program
         .functions
         .iter()
         .filter(|func| {
-            lowered
-                .device_function_metadata
-                .get(&func.id)
-                .is_some_and(|meta| meta.role == MirDeviceRole::Kernel)
+            func.source != Some(helper_def)
+                && lowered
+                    .device_function_metadata
+                    .get(&func.id)
+                    .is_some_and(|meta| meta.role == MirDeviceRole::Kernel)
         })
         .collect();
     assert_eq!(kernel_instances.len(), 2);

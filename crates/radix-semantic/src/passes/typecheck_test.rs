@@ -1080,7 +1080,7 @@ fn gpu_builtin_call_rejects_non_device_function() {
 fn gpu_builtin_call_typechecks_inside_device_function_but_is_a_raw_lane_id() {
     let result = crate::test_support::analyze_source_la(
         r"
-@ nucleum fragment
+@ nucleum
 functio helper() → u32 {
     redde workgroup_size_y()
 }

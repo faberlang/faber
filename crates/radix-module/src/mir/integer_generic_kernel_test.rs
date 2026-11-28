@@ -268,14 +268,13 @@ main {
 
 #[test]
 fn signed_and_unsigned_kernels_calling_generic_helpers_monomorphize() {
-    with_device_mir(
-        r"
-@ kernel fragment
+    let source = r"
+@ kernel
 fn helper_signed<signed I>(I x) → I {
     return x + 1
 }
 
-@ kernel fragment
+@ kernel
 fn helper_unsigned<unsigned U>(U x) → U {
     return x + 2
 }
@@ -306,27 +305,61 @@ main {
     mut tensor<u32, [size N]> u32_out ← xu ↦ tensor<u32, [size N]>
     k_unsigned(u32_in, mut u32_out)
 }
-",
-        |lowered| {
-            let program = lowered.validated.program();
-            let types = &*lowered.validated.validation().types;
+";
+    let config = Config::default().with_target(Target::MirClif);
+    let session = Session::new(config.clone());
+    let wrapped = english(source);
+    let mut unit = analyze_prepared_program_name(&session, "integer-generic-kernel.fab", &wrapped)
+        .unwrap_or_else(|errors| panic!("source must analyze: {errors:?}"));
+    qualify_for_target(&mut unit, &config, "integer-generic-kernel.fab", &wrapped)
+        .unwrap_or_else(|errors| panic!("qualify_for_target must succeed: {errors:?}"));
 
-            let kernel_instances: Vec<&MirFunction> = program
-                .functions
-                .iter()
-                .filter(|func| {
-                    lowered
-                        .device_function_metadata
-                        .get(&func.id)
-                        .is_some_and(|meta| meta.role == MirDeviceRole::Kernel)
-                })
-                .collect();
-            assert_eq!(kernel_instances.len(), 2);
-            for func in &kernel_instances {
-                assert!(!body_contains_type_param(func, types));
+    let helper_defs: Vec<_> = unit
+        .hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(func)
+                if matches!(unit.interner.resolve(func.name), "helper_signed" | "helper_unsigned")
+                    && !func.type_params.is_empty() =>
+            {
+                Some(item.def_id)
             }
-        },
-    );
+            _ => None,
+        })
+        .collect();
+    assert_eq!(helper_defs.len(), 2, "helper templates must resolve in HIR");
+
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("MIR lowering must succeed: {errors:?}"));
+
+    let program = lowered.validated.program();
+    let types = &*lowered.validated.validation().types;
+
+    let kernel_role_instances: Vec<&MirFunction> = program
+        .functions
+        .iter()
+        .filter(|func| {
+            lowered
+                .device_function_metadata
+                .get(&func.id)
+                .is_some_and(|meta| meta.role == MirDeviceRole::Kernel)
+        })
+        .collect();
+
+    // The helpers are private kernels; their monomorphized instances copy the
+    // Kernel role, so the launch-kernel census excludes the helper sources.
+    let launch_kernels: Vec<&&MirFunction> = kernel_role_instances
+        .iter()
+        .filter(|func| !func.source.is_some_and(|src| helper_defs.contains(&src)))
+        .collect();
+    assert_eq!(launch_kernels.len(), 2);
+
+    // Every Kernel-role instance, helper instances included, must have no
+    // remaining Type::Param.
+    for func in &kernel_role_instances {
+        assert!(!body_contains_type_param(func, types));
+    }
 }
 
 #[test]
@@ -669,9 +702,8 @@ main {
 
 #[test]
 fn bits_kernel_calling_bits_helper_and_mixed_unsigned_monomorphize() {
-    with_device_mir(
-        r"
-@ kernel fragment
+    let source = r"
+@ kernel
 fn helper_bits<bits B>(B x) → B {
     return ¬x ∧ 0xff
 }
@@ -694,24 +726,59 @@ main {
     mut tensor<u32, [size N]> out32 ← xu ↦ tensor<u32, [size N]>
     k_bits_to_u(x32, mut out32)
 }
-",
-        |lowered| {
-            let program = lowered.validated.program();
-            let types = &*lowered.validated.validation().types;
+";
+    let config = Config::default().with_target(Target::MirClif);
+    let session = Session::new(config.clone());
+    let wrapped = english(source);
+    let mut unit = analyze_prepared_program_name(&session, "integer-generic-kernel.fab", &wrapped)
+        .unwrap_or_else(|errors| panic!("source must analyze: {errors:?}"));
+    qualify_for_target(&mut unit, &config, "integer-generic-kernel.fab", &wrapped)
+        .unwrap_or_else(|errors| panic!("qualify_for_target must succeed: {errors:?}"));
 
-            let kernel_instances: Vec<&MirFunction> = program
-                .functions
-                .iter()
-                .filter(|func| {
-                    lowered
-                        .device_function_metadata
-                        .get(&func.id)
-                        .is_some_and(|meta| meta.role == MirDeviceRole::Kernel)
-                })
-                .collect();
-            assert_eq!(kernel_instances.len(), 1);
-            assert!(has_bits_width_param(kernel_instances[0], types, BitsWidth::B32));
-            assert!(!body_contains_type_param(kernel_instances[0], types));
-        },
-    );
+    let helper_defs: Vec<_> = unit
+        .hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(func)
+                if unit.interner.resolve(func.name) == "helper_bits" && !func.type_params.is_empty() =>
+            {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(helper_defs.len(), 1, "helper template must resolve in HIR");
+
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("MIR lowering must succeed: {errors:?}"));
+
+    let program = lowered.validated.program();
+    let types = &*lowered.validated.validation().types;
+
+    let kernel_role_instances: Vec<&MirFunction> = program
+        .functions
+        .iter()
+        .filter(|func| {
+            lowered
+                .device_function_metadata
+                .get(&func.id)
+                .is_some_and(|meta| meta.role == MirDeviceRole::Kernel)
+        })
+        .collect();
+
+    // helper_bits is a private kernel; its monomorphized instance copies the
+    // Kernel role, so the launch-kernel census excludes the helper source.
+    let launch_kernels: Vec<&&MirFunction> = kernel_role_instances
+        .iter()
+        .filter(|func| !func.source.is_some_and(|src| helper_defs.contains(&src)))
+        .collect();
+    assert_eq!(launch_kernels.len(), 1);
+    assert!(has_bits_width_param(launch_kernels[0], types, BitsWidth::B32));
+
+    // Every Kernel-role instance, helper instances included, must have no
+    // remaining Type::Param.
+    for func in &kernel_role_instances {
+        assert!(!body_contains_type_param(func, types));
+    }
 }

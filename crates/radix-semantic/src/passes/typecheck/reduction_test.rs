@@ -106,7 +106,7 @@ functio grouped(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<n
         "reducta_group_op_unsupported",
     );
     assert_rejects_with_issue_la(
-        r"@ nucleum fragment
+        r"@ nucleum
 functio grouped_helper(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i] pro [keys[i]]
 }",

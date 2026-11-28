@@ -433,6 +433,7 @@ fn package_dependencies_survive_round_trip() {
 /// `@ nucleum` helper — visibility is the launch surface.
 fn kernel_source() -> &'static str {
     r"
+@ nucleum
 functio helper(f32 x) → f32 {
     redde x
 }
@@ -474,12 +475,15 @@ fn kernel_item<'a>(metadata: &'a NucleumProgramMetadata, name: &str) -> &'a Nucl
 #[test]
 fn kernel_metadata_filters_launch_surface_by_public_visibility() {
     // DFV2-5: dispatch/reflection metadata admits only `@ nucleum @ publica`.
-    // A private kernel never gets a launch row; the ordinary helper is not
-    // recorded as a device entry.
+    // A private kernel never gets a launch row; the private helper kernel and
+    // `secret` are omitted from target symbols too.
     let unit = analyze("device.fab", kernel_source());
     let metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect nucleum metadata");
     assert_eq!(metadata.dispatch_and_reflection_names(), vec!["k".to_owned()]);
-    assert_eq!(metadata.omitted_target_symbol_names(), vec!["secret".to_owned()]);
+    assert_eq!(
+        metadata.omitted_target_symbol_names(),
+        vec!["helper".to_owned(), "secret".to_owned()]
+    );
 
     let k = kernel_item(&metadata, "k");
     assert_eq!(k.role, crate::hir::NucleumRole::Entry);
@@ -529,7 +533,10 @@ fn kernel_package_round_trip_preserves_visibility_roles() {
     .expect("build package");
     let loaded = load_package(&encode_package_msgpack(&pkg).expect("encode")).expect("load");
     assert_eq!(loaded.nucleum.dispatch_and_reflection_names(), vec!["k".to_owned()]);
-    assert_eq!(loaded.nucleum.omitted_target_symbol_names(), vec!["secret".to_owned()]);
+    assert_eq!(
+        loaded.nucleum.omitted_target_symbol_names(),
+        vec!["helper".to_owned(), "secret".to_owned()]
+    );
     assert_eq!(kernel_item(&loaded.nucleum, "k").visibility, NucleumVisibility::Public);
     assert_eq!(kernel_item(&loaded.nucleum, "secret").visibility, NucleumVisibility::Private);
 }
@@ -742,7 +749,7 @@ fn non_launch_device_bodies_are_omitted_from_target_symbols() {
     let unit = analyze("device.fab", kernel_source());
     let metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect");
     let symbols = metadata.omitted_target_symbol_names();
-    assert_eq!(symbols, vec!["secret".to_owned()]);
+    assert_eq!(symbols, vec!["helper".to_owned(), "secret".to_owned()]);
     for omitted in &symbols {
         assert!(!metadata.dispatch_and_reflection_names().contains(omitted));
     }
@@ -971,8 +978,11 @@ fn compiled_device_metadata_preserves_both_compilation_modes() {
         decoded
             .require_compilation_mode(mode)
             .expect("matching mode");
+        // The launch entry's canonical body attaches; the private helper is
+        // inlined into its caller and pruned from the lowered program, so its
+        // sidecar body stays a stub without a canonical mode.
         assert_eq!(
-            kernel_item(&decoded, "helper")
+            kernel_item(&decoded, "k")
                 .body
                 .as_ref()
                 .expect("body")
