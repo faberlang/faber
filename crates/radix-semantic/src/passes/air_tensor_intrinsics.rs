@@ -1,8 +1,8 @@
 //! Shared method-name admission for the AIR pure tensor subset.
 //!
 //! `air_unroll` uses this set while screening loop bodies; `air_purity` reuses it for method
-//! admission and separately requires a typed tensor receiver. `fragment_definition` derives
-//! its narrower device-method set by subtracting its exclusions from these rows. Module
+//! admission and separately requires a typed tensor receiver. `device_helpers` derives its
+//! narrower device-method set by subtracting its exclusions from these rows. Module
 //! intrinsic-coverage tests read the same set through `allowed_tensor_intrinsics` instead of
 //! maintaining another candidate list; that coverage probe is gated by the device feature.
 //!
@@ -31,7 +31,7 @@ const ALLOWED_TENSOR_INTRINSICS: &[&str] = &[
     "maxima",
     "minima",
     // Arg-reduction names participate in admission independently of whether a later
-    // consumer has an implementation. The device-fragment set excludes them explicitly.
+    // consumer has an implementation. The device-method set excludes them explicitly.
     "argmaxima",
     "argminima",
     "matmul",

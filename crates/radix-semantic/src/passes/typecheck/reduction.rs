@@ -4,7 +4,7 @@
 //! softmax calls before ordinary method checking. Source admission, grouping rank, identities,
 //! optional selection results, and term types live here. Scans share the structural body-law
 //! walk but own their shape and finite grouping-domain rules in `scan.rs`. General arithmetic,
-//! call compatibility, and fragment-definition validation remain in their respective passes.
+//! call compatibility remain in their respective checks.
 //!
 //! Inputs are resolved HIR plus the same analysis's type arena, interner, resolver, function
 //! roles, constant values, and lexical/range state. Lowering supplies a body and element binder
@@ -30,7 +30,7 @@ use super::expr::{ApudArity, ISSUE_ITERA_APUD_ARITY_MISMATCH, apud_arity};
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use crate::passes::fragment_definition::{
+use crate::passes::device_helpers::{
     is_allowed_device_method, is_device_value_type, struct_def_from_type,
 };
 use radix_hir::{HirAxisMethod, HirAxisSugar, HirCallArg, HirReductionOp, HirStoreKind};

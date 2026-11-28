@@ -610,7 +610,7 @@ impl HirVisitor for CallGraphScan<'_, '_> {
         if let HirExpressionKind::MethodCall(receiver, method, ..) = &expr.kind
             && let Some(target) = receiver
                 .ty
-                .and_then(|ty| super::fragment_definition::struct_def_from_type(ty, self.env.types))
+                .and_then(|ty| super::device_helpers::struct_def_from_type(ty, self.env.types))
                 .and_then(|id| self.env.facts.method_index.get(&(id, *method)).copied())
         {
             self.calls.push(target);

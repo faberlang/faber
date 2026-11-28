@@ -26,7 +26,7 @@
 //! the shared function-body path. No files are accessed, tools launched, or device work executed;
 //! later target admission, composition, and MIR validation must still succeed.
 
-use super::fragment_definition::struct_def_from_type;
+use super::device_helpers::struct_def_from_type;
 use super::kernel_legality::{
     Env, ISSUE_ASYNC, ISSUE_HOST_CALL, ISSUE_HOST_EFFECT, ISSUE_HOST_TYPE, ISSUE_KERNEL_INT,
     ISSUE_PACKED_TENSOR_WRITE, ISSUE_POSITIONAL_LANE_PARAM, ISSUE_PRIVATE_HOST_CALL,

@@ -659,8 +659,7 @@ fn parameter_roots(
         if own {
             continue;
         }
-        let Some(struct_def) = super::fragment_definition::struct_def_from_type(param.ty, types)
-        else {
+        let Some(struct_def) = super::device_helpers::struct_def_from_type(param.ty, types) else {
             continue;
         };
         let Some(tensor_fields) = struct_fields.and_then(|map| map.get(&struct_def)) else {

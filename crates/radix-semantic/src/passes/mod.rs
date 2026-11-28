@@ -91,6 +91,8 @@ pub(crate) mod coverage;
 pub mod decimal_integer_literal;
 /// Enforce binding initialization and write discipline on retained HIR.
 pub mod definite_assignment;
+/// Share device-value and method classification across semantic checks.
+pub mod device_helpers;
 /// Discover and validate device regions and summarize their boundary requirements.
 pub mod device_region;
 /// Check typed match coverage and provide coverage queries for return analysis.
@@ -99,8 +101,6 @@ pub mod exhaustive;
 pub mod float_literal_fold;
 /// Compute narrow-float host arithmetic in `f64` and round once at the store.
 pub mod float_widen;
-/// Validate fragment bodies against device-safe effects and summarize those effects.
-pub mod fragment_definition;
 /// Reject malformed parsed import specifiers using caller-supplied path templates.
 pub mod import_path;
 /// Classify declaration importability across caller-described package boundaries.
@@ -330,8 +330,8 @@ mod exhaustive_coverage_test;
 mod exhaustive_test;
 
 #[cfg(test)]
-#[path = "fragment_definition_test.rs"]
-mod fragment_definition_test;
+#[path = "device_helpers_test.rs"]
+mod device_helpers_test;
 
 #[cfg(test)]
 #[path = "import_path_test.rs"]
