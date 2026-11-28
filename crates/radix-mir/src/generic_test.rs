@@ -1919,3 +1919,103 @@ fn concrete_intersection_fallback_rejects_an_unassignable_type() {
     ));
     assert!(bindings.is_empty());
 }
+
+/// `T ∩ Nomen` against a reordered intersection operand binds the parameter to the
+/// one leftover member, whichever side carries the parameter (the corpus cluster
+/// `inferred-generic-intersection-*`). Concrete members consume by identity, so
+/// member order never decides the binding.
+#[test]
+fn parameter_intersection_witness_binds_the_leftover_member_either_side() {
+    let mut types = TypeTable::new();
+    let nomen = types.primitive(Primitive::Textus);
+    let salutans = types.primitive(Primitive::Bivalens);
+    let param = Symbol(310);
+    let param_ty = types.intern(Type::Param(param));
+    let mut bindings = MirGenericBindings::default();
+
+    let param_first = types.intern(Type::Intersection(vec![param_ty, nomen]));
+    let swapped = types.intern(Type::Intersection(vec![salutans, nomen]));
+    assert!(bind_generic_type_witness(
+        &types,
+        MirType::semantic(param_first),
+        MirType::semantic(swapped),
+        &mut bindings,
+    ));
+    assert_eq!(
+        bindings.get(&param).copied().map(MirType::semantic_id),
+        Some(salutans)
+    );
+
+    let param_last = types.intern(Type::Intersection(vec![nomen, param_ty]));
+    let ordered = types.intern(Type::Intersection(vec![nomen, salutans]));
+    let mut later = MirGenericBindings::default();
+    assert!(bind_generic_type_witness(
+        &types,
+        MirType::semantic(param_last),
+        MirType::semantic(ordered),
+        &mut later,
+    ));
+    assert_eq!(
+        later.get(&param).copied().map(MirType::semantic_id),
+        Some(salutans)
+    );
+}
+
+/// A nominal operand of a parameter intersection binds the parameter to itself:
+/// its conformance was proved by the semantic check, so the witness carries the
+/// operand's own identity (`inferred-generic-call-binds-through-intersection`).
+#[test]
+fn parameter_intersection_witness_binds_a_nominal_operand_to_itself() {
+    let mut types = TypeTable::new();
+    let nomen = types.primitive(Primitive::Textus);
+    let civis = types.primitive(Primitive::Bivalens);
+    let param = Symbol(311);
+    let param_ty = types.intern(Type::Param(param));
+    let expected = types.intern(Type::Intersection(vec![param_ty, nomen]));
+    let mut bindings = MirGenericBindings::default();
+
+    assert!(bind_generic_type_witness(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(civis),
+        &mut bindings,
+    ));
+    assert_eq!(
+        bindings.get(&param).copied().map(MirType::semantic_id),
+        Some(civis)
+    );
+}
+
+/// Several parameter members leave the intersection to the caller's compatibility
+/// fallback (no binding is inserted on the refused pair), and a parameter-free expected
+/// type is accepted without comparison, so it also binds nothing.
+#[test]
+fn parameter_intersection_witness_refuses_without_a_single_parameter() {
+    let mut types = TypeTable::new();
+    let nomen = types.primitive(Primitive::Textus);
+    let civis = types.primitive(Primitive::Bivalens);
+    let first = Symbol(312);
+    let second = Symbol(313);
+    let first_ty = types.intern(Type::Param(first));
+    let second_ty = types.intern(Type::Param(second));
+    let two_params = types.intern(Type::Intersection(vec![first_ty, second_ty, nomen]));
+    let no_param = types.intern(Type::Intersection(vec![nomen, civis]));
+    let mut bindings = MirGenericBindings::default();
+
+    assert!(!bind_generic_type_witness(
+        &types,
+        MirType::semantic(two_params),
+        MirType::semantic(civis),
+        &mut bindings,
+    ));
+    assert!(bindings.is_empty());
+    // A parameter-free expected type is accepted without comparison, so this
+    // acceptance binds nothing either.
+    assert!(bind_generic_type_witness(
+        &types,
+        MirType::semantic(no_param),
+        MirType::semantic(civis),
+        &mut bindings,
+    ));
+    assert!(bindings.is_empty());
+}
