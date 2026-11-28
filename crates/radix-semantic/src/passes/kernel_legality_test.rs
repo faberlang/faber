@@ -321,6 +321,23 @@ functio k(f32 x) → f32 { redde twice(x) }
 }
 
 #[test]
+fn a_helper_with_a_host_effect_remains_usable_on_the_host() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.infer_kernel_helpers = true;
+    let fixture = analyze_source_with_config_la(
+        r"
+functio noisy(f32 x) → f32 {
+    nota x
+    redde x
+}
+functio host(f32 x) → f32 { redde noisy(x) }
+",
+        config,
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+}
+
+#[test]
 fn an_ordinary_helper_with_a_host_effect_is_not_admitted_as_device_code() {
     let mut config = PassConfig::for_target(Target::HirRust);
     config.infer_kernel_helpers = true;

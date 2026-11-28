@@ -175,3 +175,59 @@ fn the_safe_switch_lowers_every_kernel_to_the_default_tier() {
         .with_safe_kernels();
     assert_eq!(lowered_tiers(config), [KernelTier::Default; 3]);
 }
+
+#[test]
+fn an_inlined_entry_keeps_the_calling_entry_tier() {
+    let source = r#"+++
+locale = "en"
++++
+@ kernel
+fn helper(f32 x) → f32 { return x + 1.0 }
+@ kernel unsafe
+@ public
+fn launch(f32 x) → f32 { return helper(x) }
+main {}
+"#;
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let unit = analyze_prepared_program_name(&session, "tier-entry.fab", source)
+        .unwrap_or_else(|errors| panic!("entry source must analyze: {errors:?}"));
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("entry composition must lower: {errors:?}"));
+    let functions = &lowered.validated.program().functions;
+    let launch = functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|name| lowered.interner.resolve(name) == "launch")
+        })
+        .expect("launch body");
+    assert_eq!(
+        lowered
+            .device_function_metadata
+            .get(&launch.id)
+            .expect("launch metadata")
+            .tier,
+        KernelTier::Unsafe
+    );
+    assert!(
+        launch
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::Assign {
+                    value: radix_mir::MirValue { kind: MirValueKind::Binary { op: MirBinOp::Add, .. }, .. },
+                    ..
+                }
+            )),
+        "callee addition must be composed into the caller"
+    );
+    assert!(
+        !functions.iter().any(|function| function
+            .name
+            .is_some_and(|name| lowered.interner.resolve(name) == "helper")),
+        "composed entry must not survive"
+    );
+}
