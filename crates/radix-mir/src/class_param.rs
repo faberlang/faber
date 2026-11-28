@@ -47,8 +47,7 @@ pub struct ClassParamUse {
     pub used_fields: FxHashSet<Symbol>,
     /// Fields whose elements or cells appear on an assignment/call write target.
     pub written_fields: FxHashSet<Symbol>,
-    /// Conservative fallback: set when the whole parameter escapes to an opaque place or copy,
-    /// forcing all declared fields to be treated as live.
+    /// Whether the whole parameter is used, so every declared field must remain live.
     pub whole_used: bool,
     /// Declaration-ordered live non-tensor fields (scalars, vectors, bounded arrays, nested records).
     pub uniform_fields: Vec<Symbol>,
@@ -118,6 +117,8 @@ pub fn collect_class_param_uses(
                     used: FxHashSet::default(),
                     written: FxHashSet::default(),
                     whole_used: false,
+                    whole_escaped: false,
+                    escaped_fields: FxHashSet::default(),
                 },
             );
         }
@@ -144,6 +145,8 @@ struct RawUse {
     used: FxHashSet<Symbol>,
     written: FxHashSet<Symbol>,
     whole_used: bool,
+    whole_escaped: bool,
+    escaped_fields: FxHashSet<Symbol>,
 }
 
 impl RawUse {
@@ -155,7 +158,7 @@ impl RawUse {
         let mut uniform_fields = Vec::new();
         let mut tensor_fields = Vec::new();
         let mut used_fields = self.used;
-        let written_fields = self.written;
+        let mut written_fields = self.written;
 
         if let (Some(order), Some(fields)) = (
             validation.struct_field_order.get(&self.struct_def),
@@ -174,6 +177,11 @@ impl RawUse {
                 };
                 if is_tensor_field_type(field_ty, validation) {
                     let declared_mutable = mutable_set.is_some_and(|set| set.contains(&name));
+                    if declared_mutable
+                        && (self.whole_escaped || self.escaped_fields.contains(&name))
+                    {
+                        written_fields.insert(name);
+                    }
                     let writable = self.param_mode == MirParamMode::MutRef && declared_mutable;
                     let written_in_body = written_fields.contains(&name);
                     tensor_fields.push(ClassTensorFieldUse {
@@ -231,7 +239,13 @@ fn collect_aliases(
         .keys()
         .map(|&local| (AliasKey::Local(local), ClassOrigin::Whole(local)))
         .collect();
-    for _ in 0..8 {
+    let pass_limit = function
+        .blocks
+        .iter()
+        .map(|block| block.statements.len())
+        .sum::<usize>()
+        .saturating_add(1);
+    for _ in 0..pass_limit {
         let mut changed = false;
         for block in &function.blocks {
             for stmt in &block.statements {
@@ -245,7 +259,12 @@ fn collect_aliases(
                                 map.get(&AliasKey::of(&src.base)).copied(),
                                 src.projections.as_slice(),
                             ) {
-                                (Some(origin), []) => Some(origin),
+                                (Some(ClassOrigin::Whole(root)), []) => {
+                                    Some(ClassOrigin::Whole(root))
+                                }
+                                (Some(ClassOrigin::Field(root, field)), []) => {
+                                    Some(ClassOrigin::Field(root, field))
+                                }
                                 (Some(ClassOrigin::Whole(root)), [MirProjection::Field(field)]) => {
                                     Some(ClassOrigin::Field(root, *field))
                                 }
@@ -318,9 +337,9 @@ struct UsageCollector<'a> {
 }
 
 impl UsageCollector<'_> {
-    fn note_place(&mut self, place: &MirPlace, written: bool) {
-        match self.aliases.get(&AliasKey::of(&place.base)).copied() {
-            Some(ClassOrigin::Field(root, field)) => {
+    fn note_origin(&mut self, origin: ClassOrigin, projections: &[MirProjection], written: bool) {
+        match origin {
+            ClassOrigin::Field(root, field) => {
                 if let Some(entry) = self.uses.get_mut(&root) {
                     entry.used.insert(field);
                     if written {
@@ -328,8 +347,8 @@ impl UsageCollector<'_> {
                     }
                 }
             }
-            Some(ClassOrigin::Whole(root)) => {
-                if let Some(MirProjection::Field(field)) = place.projections.first() {
+            ClassOrigin::Whole(root) => {
+                if let Some(MirProjection::Field(field)) = projections.first() {
                     if let Some(entry) = self.uses.get_mut(&root) {
                         entry.used.insert(*field);
                         if written {
@@ -340,7 +359,111 @@ impl UsageCollector<'_> {
                     entry.whole_used = true;
                 }
             }
-            None => {}
+        }
+    }
+
+    fn note_place(&mut self, place: &MirPlace, written: bool) {
+        if let Some(origin) = self.aliases.get(&AliasKey::of(&place.base)).copied() {
+            self.note_origin(origin, &place.projections, written);
+        }
+    }
+
+    fn note_operand(&mut self, operand: &MirOperand, written: bool) {
+        match operand {
+            MirOperand::Place(place) => self.note_place(place, written),
+            MirOperand::Temp(temp) => {
+                if let Some(origin) = self.aliases.get(&AliasKey::Temp(*temp)).copied() {
+                    self.note_origin(origin, &[], written);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn note_escape(&mut self, operand: &MirOperand) {
+        let (origin, projections) = match operand {
+            MirOperand::Place(place) => (
+                self.aliases.get(&AliasKey::of(&place.base)).copied(),
+                place.projections.as_slice(),
+            ),
+            MirOperand::Temp(temp) => (self.aliases.get(&AliasKey::Temp(*temp)).copied(), &[][..]),
+            _ => (None, &[][..]),
+        };
+        let Some(origin) = origin else {
+            return;
+        };
+        match origin {
+            ClassOrigin::Whole(root) => {
+                if let Some(MirProjection::Field(field)) = projections.first() {
+                    if let Some(entry) = self.uses.get_mut(&root) {
+                        entry.used.insert(*field);
+                        entry.escaped_fields.insert(*field);
+                    }
+                } else if let Some(entry) = self.uses.get_mut(&root) {
+                    entry.whole_used = true;
+                    entry.whole_escaped = true;
+                }
+            }
+            ClassOrigin::Field(root, field) => {
+                if let Some(entry) = self.uses.get_mut(&root) {
+                    entry.used.insert(field);
+                    entry.escaped_fields.insert(field);
+                }
+            }
+        }
+    }
+
+    fn note_opaque_args(&mut self, args: &[MirOperand]) {
+        for arg in args {
+            self.note_escape(arg);
+        }
+    }
+
+    fn is_alias_binding(&self, operand: &MirOperand) -> bool {
+        match operand {
+            MirOperand::Place(place) => match (
+                self.aliases.get(&AliasKey::of(&place.base)).copied(),
+                place.projections.as_slice(),
+            ) {
+                (Some(ClassOrigin::Whole(_)), [])
+                | (Some(ClassOrigin::Field(..)), [])
+                | (Some(ClassOrigin::Whole(_)), [MirProjection::Field(_)]) => true,
+                _ => false,
+            },
+            MirOperand::Temp(temp) => self.aliases.contains_key(&AliasKey::Temp(*temp)),
+            _ => false,
+        }
+    }
+
+    fn note_alias_binding(&mut self, operand: &MirOperand) {
+        match operand {
+            MirOperand::Place(place) => {
+                let origin = self.aliases.get(&AliasKey::of(&place.base)).copied();
+                if matches!(origin, Some(ClassOrigin::Field(..)))
+                    || matches!(
+                        (origin, place.projections.as_slice()),
+                        (Some(ClassOrigin::Whole(_)), [MirProjection::Field(_)])
+                    )
+                {
+                    self.note_place(place, false);
+                }
+                for projection in &place.projections {
+                    if let MirProjection::Index(index) | MirProjection::ProvenIndex(index) =
+                        projection
+                    {
+                        self.visit_operand(index);
+                    }
+                }
+            }
+            MirOperand::Temp(temp)
+                if matches!(
+                    self.aliases.get(&AliasKey::Temp(*temp)),
+                    Some(ClassOrigin::Field(..))
+                ) =>
+            {
+                self.note_operand(operand, false);
+            }
+            MirOperand::Temp(_) | MirOperand::Value(_) | MirOperand::Constant(_) => {}
         }
     }
 }
@@ -351,13 +474,11 @@ impl MirVisitor for UsageCollector<'_> {
             MirStatementKind::Assign { place, value } => {
                 let is_temp_alias_rhs = place.projections.is_empty()
                     && matches!(place.base, MirPlaceBase::Temp(_))
-                    && matches!(
-                        &value.kind,
-                        MirValueKind::Operand(MirOperand::Place(src))
-                            if self.aliases.contains_key(&AliasKey::of(&src.base))
-                                && src.projections.is_empty()
-                    );
+                    && matches!(&value.kind, MirValueKind::Operand(operand) if self.is_alias_binding(operand));
                 if is_temp_alias_rhs {
+                    if let MirValueKind::Operand(operand) = &value.kind {
+                        self.note_alias_binding(operand);
+                    }
                     return;
                 }
                 self.note_place(place, true);
@@ -374,6 +495,7 @@ impl MirVisitor for UsageCollector<'_> {
                 args,
             } => {
                 self.visit_callee(callee);
+                self.note_opaque_args(args);
                 if let Some(dst) = destination {
                     self.note_place(dst, true);
                     for projection in &dst.projections {
@@ -389,6 +511,15 @@ impl MirVisitor for UsageCollector<'_> {
                 }
             }
             MirStatementKind::RuntimeCall { call, destination } => {
+                if matches!(
+                    call.intrinsic,
+                    MirIntrinsic::Collection(
+                        MirCollectionOp::TensorSet | MirCollectionOp::TensorCopyInto
+                    )
+                ) && let Some(receiver) = call.args.first()
+                {
+                    self.note_operand(receiver, true);
+                }
                 let is_temp_alias_dst = destination.as_ref().is_some_and(|dst| {
                     dst.projections.is_empty()
                         && matches!(dst.base, MirPlaceBase::Temp(_))
@@ -426,28 +557,30 @@ impl MirVisitor for UsageCollector<'_> {
     }
 
     fn visit_operand(&mut self, operand: &MirOperand) {
-        if let MirOperand::Temp(temp) = operand
-            && let Some(&origin) = self.aliases.get(&AliasKey::Temp(*temp))
-        {
-            match origin {
-                ClassOrigin::Whole(root) => {
-                    if let Some(entry) = self.uses.get_mut(&root) {
-                        entry.whole_used = true;
-                    }
-                }
-                ClassOrigin::Field(root, field) => {
-                    if let Some(entry) = self.uses.get_mut(&root) {
-                        entry.used.insert(field);
-                    }
-                }
+        let whole = match operand {
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                self.aliases.get(&AliasKey::of(&place.base))
             }
+            MirOperand::Temp(temp) => self.aliases.get(&AliasKey::Temp(*temp)),
+            _ => None,
+        };
+        if matches!(whole, Some(ClassOrigin::Whole(_))) {
+            self.note_escape(operand);
         }
+        self.note_operand(operand, false);
         crate::visit::walk_operand(self, operand);
     }
 
     fn visit_place(&mut self, place: &MirPlace) {
         self.note_place(place, false);
         crate::visit::walk_place(self, place);
+    }
+
+    fn visit_terminator(&mut self, terminator: &crate::MirTerminator) {
+        if let crate::MirTerminatorKind::TryCall { args, .. } = &terminator.kind {
+            self.note_opaque_args(args);
+        }
+        crate::visit::walk_terminator(self, terminator);
     }
 }
 
