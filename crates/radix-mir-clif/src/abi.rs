@@ -505,6 +505,13 @@ pub const TEXT_FROM_RECORD: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// Render a conversion fault from its variant and site type names; null means unknown identity.
+pub const CONVERSION_FAULT_TEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_conversion_fault_text",
+    params: &[Ptr, Ptr, Ptr],
+    ret: Some(Ptr),
+};
+
 /// New empty list.
 pub const LIST_NEW: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_new",
@@ -3274,6 +3281,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     RECORD_GET,
     PRINT_RECORD,
     TEXT_FROM_RECORD,
+    CONVERSION_FAULT_TEXT,
     PRINT_TEXT,
     READ_LINE,
     READ_ALL,

@@ -1365,6 +1365,34 @@ pub unsafe extern "C" fn __faber_clif_v1_text_from_opt(
     text_new(arena, opt_top_text(handle, dynamic != 0).as_bytes())
 }
 
+/// Render a conversion fault with its registry code and site type names.
+/// Returns null for an unknown variant name or missing registry code.
+///
+/// # Safety
+///
+/// `variant`, `from` and `to` are live text handles, and `arena` is a live arena.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_conversion_fault_text(
+    arena: *const Arena,
+    variant: *const u8,
+    from: *const u8,
+    to: *const u8,
+) -> *const u8 {
+    let variant = unsafe { text_string(variant) };
+    let from = unsafe { text_string(from) };
+    let to = unsafe { text_string(to) };
+    let Some(trap) = radix_runtime_contract::trap::ConversionTrap::from_fault_identity(
+        "ConversioFault",
+        &variant,
+        &from,
+        &to,
+    ) else {
+        return std::ptr::null();
+    };
+    trap.fault_display()
+        .map_or(std::ptr::null(), |text| text_new(arena, text.as_bytes()))
+}
+
 /// New empty record.
 ///
 /// # Safety

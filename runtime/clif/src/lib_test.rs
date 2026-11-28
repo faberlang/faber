@@ -2188,3 +2188,31 @@ fn keyed_text_sort_keeps_the_generic_ordering_path_stable() {
         &[(TAG_INT, 22), (TAG_INT, 33), (TAG_INT, 11)]
     );
 }
+
+#[test]
+fn conversion_fault_text_uses_variant_and_site_names() {
+    let arena = crate::test_arena_ptr();
+    let from = text_new(arena, b"textus");
+    let to = text_new(arena, b"numerus");
+    for (variant, expected) in [
+        ("Failed", "[ERR016] text to integer conversion failed"),
+        (
+            "OutOfRange",
+            "[ERR017] text to integer conversion out of range",
+        ),
+    ] {
+        let variant = text_new(arena, variant.as_bytes());
+        let result = unsafe { __faber_clif_v1_conversion_fault_text(arena, variant, from, to) };
+        assert!(!result.is_null());
+        assert_eq!(unsafe { text_string(result) }, expected);
+    }
+    let unknown = text_new(arena, b"Other");
+    assert!(unsafe { __faber_clif_v1_conversion_fault_text(arena, unknown, from, to) }.is_null());
+    let number = text_new(arena, b"numerus");
+    let range = text_new(arena, b"OutOfRange");
+    let result = unsafe { __faber_clif_v1_conversion_fault_text(arena, range, number, number) };
+    assert_eq!(
+        unsafe { text_string(result) },
+        "[ERR017] integer conversion out of range"
+    );
+}

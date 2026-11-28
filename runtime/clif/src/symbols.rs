@@ -184,6 +184,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_text_from_map),
         sym!(root, __faber_clif_v1_text_from_opt),
         sym!(root, __faber_clif_v1_text_from_record),
+        sym!(root, __faber_clif_v1_conversion_fault_text),
         sym!(root, __faber_clif_v1_text_from_wide),
         sym!(root, __faber_clif_v1_text_ascii),
         sym!(root, __faber_clif_v1_text_index),
