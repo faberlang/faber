@@ -57,6 +57,12 @@ fn witness_ended_ranges_follow_the_run_time_store_check_targets() {
         radix_diagnostics::parse_arg_value(&error.args, "issue").as_deref(),
         Some("ranged_witness_store_not_built_not_yet")
     );
+    let error = reject_ranged_int_type(&types, Target::HirC)
+        .expect_err("C still refuses a genuinely declared witness-ended ranged integer");
+    assert_eq!(
+        radix_diagnostics::parse_arg_value(&error.args, "issue").as_deref(),
+        Some("ranged_witness_store_not_built_not_yet")
+    );
     for target in [Target::MirStepper, Target::HirRust, Target::MirClif] {
         assert!(
             reject_ranged_int_type(&types, target).is_ok(),
