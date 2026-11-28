@@ -891,7 +891,11 @@ pub(super) fn check_reduction_expr(
     span: Span,
 ) -> TypeId {
     let has_filter = filter.is_some();
-    let source_ty = checker.check_expr(source);
+    let source_ty = if matches!(source.kind, HirExpressionKind::Intervallum { .. }) {
+        checker.check_expr_allowing_direct_intervallum_step(source)
+    } else {
+        checker.check_expr(source)
+    };
     if matches!(source.kind, HirExpressionKind::Intervallum { .. })
         && let Some(bound) = checker.intervallum_bound_type(source_ty)
     {
