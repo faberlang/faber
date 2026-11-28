@@ -133,7 +133,7 @@ fn stored_failable_async_future_validates_at_return() {
 fn return_shapes_with_callers_validate() {
     let reference =
         include_str!("../../../../corpus/behavior/const-share-into-var/reference-result-alias-call-runtime/main.fab");
-    lower_source(corpus_body(reference), &["pick", "f"])
+    lower_source(corpus_body(reference), &["pick", "f", "empty_first"])
         .unwrap_or_else(|errors| panic!("reference return with caller MIR failed: {errors:?}"));
 
     let defaults =
