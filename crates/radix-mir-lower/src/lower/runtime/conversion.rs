@@ -286,14 +286,37 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        self.materialize_witness_bound(expression, arguments, span)
+    }
+
+    /// Materialize one lowered witness end as a run-time `numerus` operand.
+    ///
+    /// A literal extent is a constant. A top-level `Affine { base, offset }` is peeled: the
+    /// non-negative base crosses the `u64` shape bridge as `TensorShapeSize` → `Convert` →
+    /// `numerus`, and the signed offset rides a `numerus` add, so an end below zero (an empty or
+    /// inverted range) reaches the store trap as a `numerus` instead of failing in the bridge.
+    fn materialize_witness_bound(
+        &mut self,
+        expression: MirShapeExpr,
+        arguments: Vec<MirOperand>,
+        span: Span,
+    ) -> Option<MirOperand> {
+        if let MirShapeExpr::Literal(value) = expression {
+            let value = i64::try_from(value).ok()?;
+            return Some(MirOperand::Constant(MirConstant::Int(value)));
+        }
+        let (base, offset) = match expression {
+            MirShapeExpr::Affine { base, offset } => (*base, offset),
+            expression => (expression, 0),
+        };
         let scalar = self.runtime_call_value(
-            MirIntrinsic::TensorShapeSize(expression),
+            MirIntrinsic::TensorShapeSize(base),
             arguments,
             MirType::semantic(self.types.primitive(Primitive::Fractus)),
             span,
         );
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        Some(self.runtime_call_value(
+        let converted = self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {
                 store: None,
                 flavor: MirConversionFlavor::Runtime,
@@ -305,6 +328,19 @@ impl FunctionBuilder<'_> {
                 struct_defaults: Vec::new(),
             }),
             vec![scalar],
+            numerus,
+            span,
+        );
+        let offset = i64::try_from(offset).ok()?;
+        if offset == 0 {
+            return Some(converted);
+        }
+        Some(self.assign_temp(
+            MirValueKind::Binary {
+                op: MirBinOp::Add,
+                lhs: converted,
+                rhs: MirOperand::Constant(MirConstant::Int(offset)),
+            },
             numerus,
             span,
         ))
@@ -466,32 +502,7 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
-        if let MirShapeExpr::Literal(value) = expression {
-            let value = i64::try_from(value).ok()?;
-            return Some(MirOperand::Constant(MirConstant::Int(value)));
-        }
-        let scalar = self.runtime_call_value(
-            MirIntrinsic::TensorShapeSize(expression),
-            shape_arguments,
-            MirType::semantic(self.types.primitive(Primitive::Fractus)),
-            span,
-        );
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        Some(self.runtime_call_value(
-            MirIntrinsic::Convert(MirConversion {
-                store: None,
-                flavor: MirConversionFlavor::Runtime,
-                source_ty: MirType::semantic(self.types.primitive(Primitive::Fractus)),
-                target_ty: numerus,
-                params: Vec::new(),
-                recovery: None,
-                recovery_block: None,
-                struct_defaults: Vec::new(),
-            }),
-            vec![scalar],
-            numerus,
-            span,
-        ))
+        self.materialize_witness_bound(expression, shape_arguments, span)
     }
 
     /// Lower one index term, substituting callee generic size parameters at a call boundary.

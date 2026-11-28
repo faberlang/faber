@@ -1,0 +1,38 @@
++++ toml
+term = "inverted witness-ended trapping range"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "assignment", "place"]
+category = "arithmetic"
+canonical = false
+summary = "An inverted run-time size witness makes 1 ‥ N - 1 empty and traps at a trapping store."
+syntax = "let size N ← runtime_extent(1); let trapping<u32, 1 ‥ N - 1> boom ← 0"
+related = ["trapping<W, lo ‥ hi>", "let size N ← n"]
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "0 does not fit in `trapping<u32, witness range>` (declaration of `boom`)"
+
++++ faber
+# =============================================================================
+# An inverted size witness empties the range and the trapping store traps
+# =============================================================================
+#
+# N is one, so the inclusive high end is N - 2: below the low end 1. The peeled
+# witness end crosses the shape bridge as numerus, and the inverted range traps
+# at the store instead of failing in the bridge.
+# =============================================================================
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let size N ← runtime_extent(1)
+    print 1
+    let trapping<u32, 1 ‥ N - 1> boom ← 0
+    print boom
+}
+
++++ text stdout
+1

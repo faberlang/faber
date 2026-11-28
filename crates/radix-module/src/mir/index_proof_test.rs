@@ -28,7 +28,9 @@ use crate::semantic::Primitive;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirExpression, HirExpressionKind, HirId};
 use radix_mir::visit::MirVisitor;
-use radix_mir::{MirCollectionOp, MirIntrinsic, MirPlace, MirProjection, MirShapeExpr, MirStatementKind};
+use radix_mir::{
+    MirBinOp, MirCollectionOp, MirIntrinsic, MirPlace, MirProjection, MirShapeExpr, MirStatementKind, MirValueKind,
+};
 
 fn analyze(source: &str) -> AnalyzedModule {
     analyze_prepared_program_name(
@@ -262,10 +264,11 @@ main {
         "lo is the literal start"
     );
     // The explicit `size 4` argument binds the callee's `A` statically, so the
-    // store's inclusive high end is the `numerus` conversion of the shape
-    // expression `4 - 1`: the binding supplies the base, not the sibling tensor
-    // axis. `TensorShapeSize` still carries the affine term because the deferred
-    // store lowers its end through the same shape-expression path either way.
+    // store's inclusive high end is the numerus `4 - 1`: the binding supplies the
+    // base, not the sibling tensor axis. The affine term is peeled out of the
+    // shape bridge: the non-negative base crosses as `TensorShapeSize` →
+    // `Convert` → `numerus`, and the signed offset rides a numerus add, so an
+    // end below zero reaches the store trap instead of failing in the bridge.
     let define = |temp: radix_mir::MirTempId| {
         statements
             .iter()
@@ -281,9 +284,35 @@ main {
     let radix_mir::MirOperand::Temp(hi) = call.args[2] else {
         panic!("the high end is a run-time extent, got {:?}", call.args[2]);
     };
-    let hi_convert = define(hi);
+    let converted = statements
+        .iter()
+        .find_map(|statement| {
+            let MirStatementKind::Assign { place, value } = &statement.kind else {
+                return None;
+            };
+            let MirPlace { base: radix_mir::MirPlaceBase::Temp(candidate), .. } = place else {
+                return None;
+            };
+            if *candidate != hi {
+                return None;
+            }
+            let MirValueKind::Binary { op: MirBinOp::Add, lhs, rhs } = &value.kind else {
+                panic!("the high end is a numerus add, got {:?}", value.kind);
+            };
+            let radix_mir::MirOperand::Temp(converted) = lhs else {
+                panic!("the high end add reads a converted temp, got {lhs:?}");
+            };
+            assert_eq!(
+                rhs,
+                &radix_mir::MirOperand::Constant(radix_mir::MirConstant::Int(-1)),
+                "the inclusive high end subtracts one"
+            );
+            Some(*converted)
+        })
+        .expect("the high end adds the peeled offset to a converted base");
+    let hi_convert = define(converted);
     let MirIntrinsic::Convert(hi_conversion) = &hi_convert.intrinsic else {
-        panic!("the high end temp is a conversion, got {:?}", hi_convert.intrinsic);
+        panic!("the converted base temp is a conversion, got {:?}", hi_convert.intrinsic);
     };
     assert!(hi_conversion.store.is_none(), "the high end carries no store site");
     assert_eq!(
@@ -296,8 +325,8 @@ main {
     };
     assert_eq!(
         define(*extent).intrinsic,
-        MirIntrinsic::TensorShapeSize(MirShapeExpr::Affine { base: Box::new(MirShapeExpr::Literal(4)), offset: -1 }),
-        "the explicit size binding supplies the base of the inclusive high end"
+        MirIntrinsic::TensorShapeSize(MirShapeExpr::Literal(4)),
+        "the explicit size binding supplies the peeled base of the inclusive high end"
     );
     assert_eq!(
         store.slot.map(|slot| unit.interner.resolve(slot)),

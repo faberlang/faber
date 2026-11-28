@@ -823,7 +823,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "write the policy word first, such as saturating<u32, 0 ‥ 8>, trapping<i32, -2 ‥ 3> or wrapping<u32, 0 ‥ 8>".to_owned(),
         ),
         WidthLowerIssue::RANGED_BOUND_NOT_CONSTANT => Some(
-            "write both ends as integer literals, such as 0 ‥ 8; a named or size end is not built yet".to_owned(),
+            "write both ends as integer literals, a size name, or a size name with an offset, such as 0 ‥ 8 or 0 ‥ N - 1; another value name is not a range end".to_owned(),
         ),
         WidthLowerIssue::RANGED_ARITY => {
             Some("write policy<W, lo ‥ hi>, such as saturating<u32, 0 ‥ 8>".to_owned())
