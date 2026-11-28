@@ -3529,6 +3529,10 @@ pub struct HirPresentation {
     /// than the `figendum` or `variandum` morphology.
     pub await_assignment_bindings: Vec<DefId>,
 
+    /// Scan expressions whose first body local materializes a head conversion.
+    #[serde(default)]
+    pub scan_binder_conversions: Vec<HirScanBinderConversion>,
+
     /// Locals declared as compile-time constants (`fixum T x = e`). They are
     /// ordinary immutable locals in the HIR; this list marks
     /// the ones whose initializer is a compile-time fact so typecheck applies
@@ -3596,6 +3600,15 @@ pub struct HirPresentation {
     /// and the explicit normalization emits the keyword head for every
     /// kernel. Decl ids of functions and methods of this unit.
     pub kernel_head_defs: Vec<DefId>,
+}
+
+/// One scan head conversion's hidden source binder and body-local presentation witness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirScanBinderConversion {
+    /// Scan expression whose head owns the conversion syntax.
+    pub expr: HirId,
+    /// Converted `HirLocal` at the start of that scan's body.
+    pub local: DefId,
 }
 
 /// Which function modifier introduced a runtime-provided binding local.

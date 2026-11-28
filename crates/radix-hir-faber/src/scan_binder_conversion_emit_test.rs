@@ -1,0 +1,56 @@
+//! Scan binder conversions re-emit as head syntax and hide their materialized local.
+
+use crate::FaberCodegen;
+use crate::surface::{KeywordSurface, TypeBindingKind};
+use radix_lexer::{TokenKind, lex};
+use radix_parser::parse;
+use radix_semantic::PassConfig;
+use radix_types::Primitive;
+
+struct LaSurface;
+
+impl KeywordSurface for LaSurface {
+    fn keyword(&self, kind: TokenKind) -> &'static str {
+        match kind {
+            TokenKind::Functio => "functio",
+            TokenKind::Redde => "redde",
+            TokenKind::Via => "via",
+            TokenKind::Ex => "ex",
+            TokenKind::Apud => "apud",
+            TokenKind::Sit => "sit",
+            kind => panic!("unexpected keyword {kind:?}"),
+        }
+    }
+
+    fn contextual_keyword(&self, key: &'static str) -> &str {
+        key
+    }
+
+    fn type_surface(&self, kind: TypeBindingKind) -> &'static str {
+        match kind {
+            TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
+            TypeBindingKind::Primitive(Primitive::Fractus) => "fractus",
+            _ => "type",
+        }
+    }
+}
+
+#[test]
+fn scan_head_conversion_reemits_tail_and_skips_only_its_local() {
+    let source = "@ nucleum\nfunctio prefixes(tensor<fractus, [4]> xs) → tensor<fractus, [4]> {\n    redde scan via summa ex xs apud [i] filum lane sit value ↦ fractus {\n        redde value\n    }\n}";
+    let mut parsed = parse(lex(source));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().expect("program");
+    let mut interner = parsed.interner;
+    let analysis = radix_semantic::analyze(&program, &PassConfig::base(), &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().expect("HIR");
+    let emitted = FaberCodegen::new(&analysis.types, &interner)
+        .generate(hir, &analysis.presentation, &LaSurface)
+        .expect("emission")
+        .code;
+    assert!(emitted.contains("sit value ↦ fractus"), "{emitted}");
+    assert!(!emitted.contains("__scan_element_"), "{emitted}");
+    let reparsed = parse(lex(&emitted));
+    assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+}

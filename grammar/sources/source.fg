@@ -250,7 +250,7 @@ glyph = "↦"
 codepoint = "U+21A6"
 unicode_name = "RIGHTWARDS ARROW FROM BAR"
 role = "conversion"
-claiming_slots = ["conversio_expr"]
+claiming_slots = ["conversio_expr", "conversio_tail"]
 
 [[glyphs]]
 glyph = "⇇"
@@ -1631,7 +1631,8 @@ cast_expr       := gradient_expr ('∷' type_annotation | conversio_expr)* inlin
 # argument (`ascii<N, hex>`, `littera<code>`) and as a bracketed tail
 # (`lista<b8, 16><le>`) — are parse errors (`conversio_hint_type_argument`,
 # `conversio_hint_tail_argument`), not productions of this grammar.
-conversio_expr        := '↦' (type_annotation | interval_target) via_clause? inline_default?
+conversio_expr        := conversio_tail
+conversio_tail        := '↦' (type_annotation | interval_target) via_clause? inline_default?
 # `interval_target` is the interval clamp: `15 ↦ 0 ‥ 10` clamps the value into the
 # half-open range (9), `15 ↦ 0 … 10` into the closed one (10), and `x ↦ fines`
 # clamps into a stored `range` value; a range-typed source clamps into the
@@ -1809,7 +1810,7 @@ carried_reducta_expr := 'reducta' (itera_clause (',' itera_clause)* | 'de' expre
 # so a trailing coalesce wraps the complete source-shaped scan result and is
 # never captured as an accumulator seed. The total mode defaults to inclusive;
 # grouped keys require a compiler-proven finite domain.
-scan_expr := 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER block_stmt
+scan_expr := 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER conversio_tail? block_stmt
 scan_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'omnia' | 'quilibet' | 'numeratio'
 scan_group := 'pro' expression
 scan_order_clause := 'scan_order' ('ascendens' | 'descendens')

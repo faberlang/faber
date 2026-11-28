@@ -422,6 +422,7 @@ impl<'a> Lowerer<'a> {
                 template_holes: Vec::new(),
                 insere_exprs: Vec::new(),
                 function_modifier_bindings: Vec::new(),
+                scan_binder_conversions: Vec::new(),
                 kernel_head_defs: Vec::new(),
                 test_hooks: Vec::new(),
                 region: None,

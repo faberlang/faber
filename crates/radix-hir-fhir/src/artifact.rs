@@ -905,7 +905,7 @@ pub struct FunctionProvenanceTableWire {
 /// `Itera` lane-domain id, a `Reduction` bool, and no `Scan` field) instead of a binder pair,
 /// and the semantic implied-zero range origin on `Intervallum` (an `implied_start` bool
 /// alongside the presentation witness).
-pub const SCHEMA_VERSION: u32 = 92;
+pub const SCHEMA_VERSION: u32 = 93;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -2603,6 +2603,25 @@ impl Parser {
         let thread = self.parse_filum_lane_directive()?;
         self.expect_keyword_ident(TokenKind::Sit)?;
         let binding = self.parse_ident()?;
+        let binding_conversion = if self.check_keyword(&TokenKind::Conversio) {
+            let arrow = self.current_span();
+            self.advance();
+            Some(self.parse_conversion_tail(arrow)?)
+        } else {
+            None
+        };
+        if let TokenKind::Ident(name) = self.peek().kind
+            && !self.check(&TokenKind::LBrace)
+        {
+            return Err(
+                ParseError::structured(ParseErrorKind::BlockAbsent, self.current_span())
+                    .with_arg("block", "{ ... }")
+                    .with_arg("ergo", self.keyword_surface("ergo"))
+                    .with_arg("issue", "scan_binder_type_before_name")
+                    .with_arg("type", self.interner.resolve(binding.name).to_owned())
+                    .with_arg("binder", self.interner.resolve(name).to_owned()),
+            );
+        }
         let body = self.parse_block()?;
 
         Ok(Expr {
@@ -2616,6 +2635,7 @@ impl Parser {
                 order,
                 filum: thread,
                 binding,
+                binding_conversion,
                 body,
             })),
             span: start.merge(self.previous_span()),

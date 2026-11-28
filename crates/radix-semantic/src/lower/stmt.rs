@@ -1276,7 +1276,7 @@ impl Lowerer<'_> {
     /// gets its own definition and is scope-bound. The returned local
     /// initializes it with the conversion over the hidden binder's path; the
     /// caller splices it at the top of the clause's own body.
-    fn lower_itera_conversio_tail(
+    pub(super) fn lower_itera_conversio_tail(
         &mut self,
         authored: &radix_syntax::Ident,
         hidden: radix_hir::DefId,

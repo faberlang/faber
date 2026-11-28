@@ -1976,8 +1976,11 @@ fn resolve_expr(
             if let Some(group) = &expr.group {
                 resolve_expr(resolver, interner, group, errors);
             }
-            // The `filum` word is a directive, not a binding: it defines no
-            // symbol, so a body reference to it stays an unknown identifier.
+            if let Some(tail) = &expr.binding_conversion {
+                resolve_conversio_tail(resolver, interner, tail, errors);
+            }
+            // The `filum` word is a directive, not a binding. The conversion
+            // tail resolves before the body binder is introduced.
             define_symbol(
                 resolver,
                 expr.binding.name,

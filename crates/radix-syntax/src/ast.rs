@@ -1784,6 +1784,8 @@ pub struct ScanExpr {
     pub filum: Ident,
     /// Required immutable per-element binder.
     pub binding: Ident,
+    /// Optional conversion applied to each source element before it is exposed to the body.
+    pub binding_conversion: Option<ConversioTail>,
     /// Required per-element value/predicate block.
     pub body: BlockStmt,
 }

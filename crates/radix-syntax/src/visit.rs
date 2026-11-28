@@ -777,6 +777,9 @@ fn walk_scan_expr<V: Visitor>(visitor: &mut V, scan: &ScanExpr) {
     }
     visitor.visit_ident(&scan.filum);
     visitor.visit_ident(&scan.binding);
+    if let Some(tail) = &scan.binding_conversion {
+        walk_conversio_tail(visitor, tail);
+    }
     visitor.visit_block(&scan.body);
 }
 

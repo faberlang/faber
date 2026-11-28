@@ -42,6 +42,8 @@
 # them, translated packs budget the absent translation.
 # 2026-11-25: +2 each for PARSE022.issues.itera_binder_type_before_name
 # (message + help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-28: +2 each for PARSE022.issues.scan_binder_type_before_name
+# (message + help); en/la carry it, translated packs budget the absent translation.
 # 2026-11-25: +8 each for the four SEM010 field-walk refusal rows (message + help
 # each); en/la carry them, translated packs budget the absent translation.
 # 2026-11-25: -2 each after the translated packs gained SEM008.capacity_hole_requires_size
@@ -74,9 +76,9 @@
 # 2026-11-28: -2 each after retiring SEM010.issues.ranged_policy_float_store_not_built
 # (message + help) when ranged float store lowering landed (#2222, #2099).
 [budget]
-ar = 907
-hi = 908
-"th-TH" = 908
-vi = 909
-"zh-Hans" = 914
-"zh-Hant" = 916
+ar = 909
+hi = 910
+"th-TH" = 910
+vi = 911
+"zh-Hans" = 916
+"zh-Hant" = 918

@@ -226,7 +226,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Construct(ty) => lowerer.lower_construct(ty, id, expr.span),
         ExprKind::Reducta(reduction) => lower_reducta(lowerer, reduction),
         ExprKind::CarriedReducta(reduction) => lower_carried_reducta(lowerer, reduction, span),
-        ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr),
+        ExprKind::Scan(scan_expr) => lower_scan(lowerer, scan_expr, id),
         ExprKind::Sort(sort) => lower_sort(lowerer, sort),
         // `⇇` copy-into lowers to the typed HIR node; typecheck owns the
         // tensor-storage, exact-type and alias rules.
@@ -402,7 +402,11 @@ fn lower_carried_reducta(
 ///
 /// Panics for `ArgMax`, `ArgMin`, or `First`. `parse_scan_expr` in the parser
 /// rejects these operators, although the AST shares the reduction operator enum.
-fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpressionKind {
+fn lower_scan(
+    lowerer: &mut Lowerer,
+    scan: &radix_syntax::ScanExpr,
+    scan_id: radix_hir::HirId,
+) -> HirExpressionKind {
     let source = Box::new(lower_expr(lowerer, &scan.source));
     lowerer.push_scope();
     let coordinates = scan
@@ -419,11 +423,34 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
         .as_ref()
         .map(|expr| Box::new(lower_expr(lowerer, expr)));
     // The `filum` word is a directive, not a binding (see lower_reduction).
-    let binding_id = lowerer.next_def_id();
-    lowerer.bind_local(scan.binding.name, binding_id);
+    let (binding_id, binding_name, conversion_local) = if let Some(tail) = &scan.binding_conversion
+    {
+        let binding_id = lowerer.next_def_id();
+        let binding_name = lowerer
+            .interner
+            .intern(&format!("__scan_element_{}", binding_id.0));
+        let local = lowerer.lower_itera_conversio_tail(&scan.binding, binding_id, tail, false);
+        (binding_id, binding_name, Some(local))
+    } else {
+        let binding_id = lowerer.next_def_id();
+        lowerer.bind_local(scan.binding.name, binding_id);
+        (binding_id, scan.binding.name, None)
+    };
     lowerer.body_frames.push(super::BodyFrame::TermBody);
-    let body = lowerer.lower_block(&scan.body);
+    let mut body = lowerer.lower_block(&scan.body);
     lowerer.body_frames.pop();
+    if let Some(local) = conversion_local {
+        if let radix_hir::HirStatementKind::Local(local_data) = &local.kind {
+            lowerer
+                .presentation
+                .scan_binder_conversions
+                .push(radix_hir::HirScanBinderConversion {
+                    expr: scan_id,
+                    local: local_data.def_id,
+                });
+        }
+        body.statements.insert(0, local);
+    }
     lowerer.pop_scope();
 
     let op = match scan.op {
@@ -456,7 +483,7 @@ fn lower_scan(lowerer: &mut Lowerer, scan: &radix_syntax::ScanExpr) -> HirExpres
         group,
         group_domain: None,
         order,
-        binding: (binding_id, scan.binding.name),
+        binding: (binding_id, binding_name),
         body,
     }
 }

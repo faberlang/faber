@@ -1396,6 +1396,10 @@ help = "add '{block}' or introduce a single statement with '{ergo}'"
 message = "expected '{block}' block or '{ergo}' body after the binder type"
 help = "write the conversion after the name: '{binder} ↦ {type}'"
 
+[diagnostics.PARSE022.issues.scan_binder_type_before_name]
+message = "expected '{block}' block or '{ergo}' body after the scan binder type"
+help = "write the conversion after the name: '{binder} ↦ {type}'"
+
 [diagnostics.PARSE026]
 message = "∴ is only for compact clausurae; use {ergo} for a single-statement body"
 help = "use '{ergo}' for a single-statement body, or wrap the body in braces"

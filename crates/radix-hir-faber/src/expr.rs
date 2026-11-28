@@ -1630,6 +1630,23 @@ impl super::FaberCodegen<'_> {
                 body,
                 ..
             } => {
+                let conversion = self
+                    .scan_binder_conversions
+                    .get(&expr.id)
+                    .and_then(|local_id| {
+                        body.statements.iter().find_map(|statement| {
+                            let radix_hir::HirStatementKind::Local(local) = &statement.kind else {
+                                return None;
+                            };
+                            if local.def_id != *local_id {
+                                return None;
+                            }
+                            local.init.as_ref().and_then(|init| {
+                                matches!(init.kind, HirExpressionKind::Conversio { .. })
+                                    .then_some((local, init))
+                            })
+                        })
+                    });
                 writer.write(surface.contextual_keyword("scan"));
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Via));
@@ -1659,16 +1676,34 @@ impl super::FaberCodegen<'_> {
                 // The grammar requires `thread lane` on every scan, so the
                 // clause is emitted unconditionally.
                 self.write_thread_clause(true, surface, writer);
-                self.write_binder_body_clause(
-                    Some(*binding),
-                    None,
-                    Some(body),
-                    false,
-                    false,
-                    names,
-                    surface,
-                    writer,
+                writer.write(" ");
+                writer.write(loop_binder_keyword(false, surface));
+                writer.write(" ");
+                writer.write(
+                    &self.symbol_to_string(conversion.map_or(binding.1, |(local, _)| local.name)),
                 );
+                if let Some((_, conversion_expr)) = conversion {
+                    writer.write(" ↦ ");
+                    self.write_scan_conversion_tail(conversion_expr, names, surface, writer);
+                }
+                writer.writeln(" {");
+                writer.indented(|writer| {
+                    if let Some((local, _)) = conversion {
+                        let mut authored_body = body.clone();
+                        authored_body.statements.retain(|statement| {
+                            !matches!(
+                                &statement.kind,
+                                radix_hir::HirStatementKind::Local(candidate)
+                                    if candidate.def_id == local.def_id
+                            )
+                        });
+                        self.write_block(&authored_body, names, surface, writer);
+                    } else {
+                        self.write_block(body, names, surface, writer);
+                    }
+                    self.write_block_end_trivia(body, writer);
+                });
+                writer.write("}");
             }
             HirExpressionKind::Sort {
                 direction,
@@ -1926,6 +1961,55 @@ impl super::FaberCodegen<'_> {
             writer.write(" ");
             writer.write(surface.contextual_keyword("filum"));
             writer.write(" lane");
+        }
+    }
+
+    /// Emit only the target and policy tail of a scan binder's lowered conversion.
+    fn write_scan_conversion_tail(
+        &self,
+        expr: &HirExpression,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        let HirExpressionKind::Conversio {
+            target,
+            params,
+            recovery,
+            ..
+        } = &expr.kind
+        else {
+            return;
+        };
+        match target {
+            HirConversioTarget::Type(ty) => {
+                let site = HirTypeSite {
+                    owner: HirOwnerRef::Hir(expr.id),
+                    slot: HirTypeSlot::ConversionTarget,
+                };
+                let mut target = self
+                    .type_to_faber_at(&site, *ty, names, surface)
+                    .unwrap_or_else(|error| self.record_type_emission_error(error));
+                if let Some(hint) = params.first() {
+                    target.push(' ');
+                    target.push_str(surface.keyword(TokenKind::Via));
+                    target.push(' ');
+                    let hint = self.symbol_to_string(*hint);
+                    if let Some(policy) = radix_syntax::ConversioPolicy::from_key(&hint) {
+                        target.push_str(surface.contextual_keyword(policy.keyword_key()));
+                    } else {
+                        target.push_str(&hint);
+                    }
+                }
+                writer.write(&target);
+            }
+            HirConversioTarget::Intervallum(operand) => {
+                self.write_expr_prec(operand, 10, names, surface, writer);
+            }
+        }
+        if let Some(recovery) = recovery {
+            writer.write(" ⊥ ");
+            self.write_expr_prec(recovery, 12, names, surface, writer);
         }
     }
 

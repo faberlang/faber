@@ -2,8 +2,50 @@
 //! 2026-11-26 ruling): lowering on the single-binder paths, the shared SEM016
 //! conversion check, and the named series-site refusals.
 
-use crate::test_support::{AnalyzedFixture, analyze_ok_la, assert_rejects_with_issue_la};
+use crate::test_support::{
+    AnalyzedFixture, analyze_ok_la, analyze_source_with_config, assert_rejects_with_issue_la,
+};
+use crate::{PassConfig, locale::LocalePack};
 use radix_hir::{HirExpression, HirExpressionKind, HirStatementKind};
+use radix_target::Target;
+
+fn analyze_scan_en(source: &str) -> AnalyzedFixture {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    analyze_source_with_config(source, config)
+}
+
+#[test]
+fn scan_head_tail_lowers_conversion_local_and_typechecks_the_body() {
+    let unit = analyze_scan_en(
+        "@ public\nkernel scan_floats(tensor<f32, [4]> xs) → tensor<f32, [4]> {\n    return scan via sum from xs at [i] thread lane let j ↦ f32 {\n        return j\n    }\n}",
+    );
+    assert!(unit.success(), "{:?}", unit.diagnostics);
+    let hir = unit.hir.as_ref().expect("hir");
+    let radix_hir::HirItemKind::Function(function) = &hir.items[0].kind else {
+        panic!("expected function");
+    };
+    let body = function.body.as_ref().expect("function body");
+    let HirStatementKind::Redde(Some(scan)) = &body.statements[0].kind else {
+        panic!("expected scan return");
+    };
+    let HirExpressionKind::Scan { binding, body, .. } = &scan.kind else {
+        panic!("expected Scan HIR");
+    };
+    let first = body.statements.first().expect("conversion local");
+    let HirStatementKind::Local(local) = &first.kind else {
+        panic!("expected leading Local, got {:?}", first.kind);
+    };
+    assert_eq!(unit.interner.resolve(local.name), "j");
+    let init = local.init.as_ref().expect("conversion initializer");
+    let HirExpressionKind::Conversio { source, .. } = &init.kind else {
+        panic!("expected conversion, got {:?}", init.kind);
+    };
+    assert!(matches!(source.kind, HirExpressionKind::Path(source) if source == binding.0));
+}
 
 /// The first `Itera` expression statement in the entry block.
 fn entry_itera(unit: &AnalyzedFixture) -> &HirExpression {

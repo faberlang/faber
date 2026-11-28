@@ -1,7 +1,64 @@
 //! Parser pins for the source-shaped ordered prefix expression.
 
-use crate::test_support::parse_ok_la;
+use crate::test_support::{parse_ok_la, parse_program_la};
 use radix_syntax::{BinOp, ExprKind, ReductaOp, ScanTotal, SortDirection, StmtKind};
+
+#[test]
+fn scan_binder_conversion_tail_is_retained_and_type_before_name_is_refused() {
+    let source = "functio t(tensor<numerus, [4]> xs) → tensor<f32, [4]> { redde scan via summa ex xs apud [i] filum lane sit j ↦ f32 { redde j } }";
+    let result = parse_ok_la(source);
+    let program = result.program.expect("program");
+    let StmtKind::Func(function) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let StmtKind::Redde(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
+        panic!("expected return");
+    };
+    let ExprKind::Scan(scan) = &statement.value.as_ref().expect("return value").kind else {
+        panic!("expected Scan node");
+    };
+    let tail = scan
+        .binding_conversion
+        .as_ref()
+        .expect("head conversion tail");
+    assert!(matches!(
+        tail.target,
+        radix_syntax::ConversioTarget::Explicit(_)
+    ));
+
+    let bad = parse_program_la(
+        "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { redde scan via summa ex xs apud [i] filum lane sit f32 j { redde j } }",
+    );
+    let error = bad
+        .errors
+        .iter()
+        .find(|error| error.kind == crate::ParseErrorKind::BlockAbsent)
+        .expect("PARSE022");
+    assert_eq!(
+        error
+            .args
+            .iter()
+            .find(|arg| arg.name == "issue")
+            .map(|arg| arg.value.as_str()),
+        Some("scan_binder_type_before_name")
+    );
+    assert_eq!(
+        error
+            .args
+            .iter()
+            .find(|arg| arg.name == "type")
+            .map(|arg| arg.value.as_str()),
+        Some("f32")
+    );
+    assert_eq!(
+        error
+            .args
+            .iter()
+            .find(|arg| arg.name == "binder")
+            .map(|arg| arg.value.as_str()),
+        Some("j")
+    );
+}
 
 #[test]
 fn scan_node_keeps_default_inclusive_row_major_order() {

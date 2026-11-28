@@ -137,6 +137,8 @@ pub struct FaberCodegen<'a> {
     /// Authored destructuring declarations keyed by the first statement id
     /// of their lowered run; emission re-sugars the run to the pattern.
     pub(crate) destructure_bindings: FxHashMap<radix_hir::HirId, radix_hir::HirDestructureBinding>,
+    /// Scan expression ids mapped to the exact body local carrying a head conversion.
+    pub(crate) scan_binder_conversions: FxHashMap<radix_hir::HirId, DefId>,
     /// Definitions whose awaited initializer used the `↢` spelling.
     pub(crate) await_assignment_bindings: FxHashSet<DefId>,
     /// Locals authored as compile-time bindings (`fixum T x = e`), printed with `=`.
@@ -223,6 +225,7 @@ impl<'a> FaberCodegen<'a> {
             axis_sugar: FxHashMap::default(),
             discard_bindings: FxHashMap::default(),
             destructure_bindings: FxHashMap::default(),
+            scan_binder_conversions: FxHashMap::default(),
             await_assignment_bindings: FxHashSet::default(),
             compile_time_locals: FxHashSet::default(),
             ordo_enums: FxHashMap::default(),
@@ -320,6 +323,7 @@ pub fn empty_presentation() -> HirPresentation {
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
         function_modifier_bindings: Vec::new(),
+        scan_binder_conversions: Vec::new(),
         kernel_head_defs: Vec::new(),
         test_hooks: Vec::new(),
         region: None,
@@ -468,6 +472,11 @@ impl FaberCodegen<'_> {
             .destructure_bindings
             .iter()
             .filter_map(|binding| Some((*binding.stmt_ids.first()?, binding.clone())))
+            .collect();
+        self.scan_binder_conversions = presentation
+            .scan_binder_conversions
+            .iter()
+            .map(|binding| (binding.expr, binding.local))
             .collect();
         self.await_assignment_bindings = presentation
             .await_assignment_bindings

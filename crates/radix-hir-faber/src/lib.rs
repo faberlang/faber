@@ -102,6 +102,9 @@ mod variant_emit_test;
 #[cfg(test)]
 mod wrap_test;
 
+#[cfg(test)]
+mod scan_binder_conversion_emit_test;
+
 /// Generation context, owned source result, and presentation-free fallback from [`module`].
 pub use module::{FaberCodegen, FaberOutput, empty_presentation};
 /// Locale spelling interface and type-family identities exposed through [`surface`].
