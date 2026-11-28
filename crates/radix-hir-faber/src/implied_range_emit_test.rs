@@ -392,3 +392,45 @@ fn implied_range_loop_keeps_its_word_and_explicit_range_keeps_its_glyph() {
         "{inclusive_long:?}"
     );
 }
+
+#[test]
+fn explicit_zero_range_reduction_keeps_its_bounds() {
+    for (inclusive, body) in [(false, false), (true, true)] {
+        let types = TypeTable::new();
+        let mut interner = Interner::new();
+        let n = interner.intern("n");
+        let k = interner.intern("k");
+        let expr = HirExpression {
+            id: HirId(30),
+            kind: HirExpressionKind::Reduction {
+                op: HirReductionOp::Sum,
+                source: Box::new(range(10, inclusive, DefId(1), false)),
+                lockstep: Vec::new(),
+                coordinates: Vec::new(),
+                walk_coordinates: Vec::new(),
+                group: None,
+                filum: false,
+                binding: body.then_some((DefId(2), k)),
+                filter: None,
+                body: body.then(|| HirBlock::simple(Vec::new(), None, Span::default())),
+                identity: None,
+                mutable: false,
+            },
+            ty: None,
+            span: Span::default(),
+        };
+        let names = FxHashMap::from_iter([(DefId(1), n)]);
+        let codegen = FaberCodegen::new(&types, &interner);
+        let mut writer = CodeWriter::new();
+        codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
+        let emitted = writer.finish();
+        let expected = if inclusive {
+            "from 0 … n"
+        } else {
+            "from 0 ‥ n"
+        };
+        assert!(emitted.contains(expected), "{emitted:?}");
+        assert!(!emitted.contains("exclusive n"), "{emitted:?}");
+        assert!(!emitted.contains("inclusive n"), "{emitted:?}");
+    }
+}
