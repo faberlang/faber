@@ -1462,6 +1462,28 @@ fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
     i32::try_from(tag).ok()
 }
 
+/// Record-tensor cells use the CLIF value carrier: floats narrower than binary64 arrive as
+/// binary32, while all other fields keep the ordinary genus field tag.
+fn record_field_cell_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
+    use radix_types::{NumericWidth, Primitive, Type};
+    let mut resolved = ty.semantic_id();
+    while let Type::Alias(_, inner) = table.get(resolved) {
+        resolved = *inner;
+    }
+    let narrow_float = matches!(
+        table.get(resolved),
+        Type::SizedNumeric(Primitive::Fractus, width)
+            | Type::PolicyFloat(_, width)
+            | Type::RangedFloat { width, .. }
+            if *width != NumericWidth::F64
+    );
+    if narrow_float {
+        i32::try_from(abi::TAG_FLOAT32).ok()
+    } else {
+        genus_field_tag(ty, table)
+    }
+}
+
 /// Exact runtime cell carrier tag for bridge value decoding/writeback (distinguishing `u64`
 /// unsigned carriers via `TAG_U64`).
 fn genus_carrier_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
@@ -1604,9 +1626,9 @@ fn build_struct_genus_spec(
 }
 
 /// Collect packed dense row layouts and host cell schemas for every struct element type of a
-/// tensor in the program. A struct with `f16`/`bf16`/vector/bits fields still registers its
-/// [`RecordLayout`] so `raw -> tensor<Struct, [...]>` byte reinterpretation works even when host
-/// cell unboxing omits `RecordCellSpec` (the bridge reports by name if a call actually unboxes it).
+/// tensor in the program. Structs with `f16`/`bf16` fields register a [`RecordCellSpec`] using
+/// the binary32 carrier; vector/bits fields still omit the cell spec. Each resolved struct keeps
+/// its [`RecordLayout`] so `raw -> tensor<Struct, [...]>` byte reinterpretation works.
 fn record_tensor_specs(
     validated: &radix_mir::ValidatedMir<'_>,
     interner: &radix::module::lexer::Interner,
@@ -1658,10 +1680,10 @@ fn record_tensor_specs(
                         IndexExpr::Literal(count) => usize::try_from(*count).ok(),
                         _ => None,
                     };
-                    len.zip(genus_field_tag(MirType::semantic(*element), table))
+                    len.zip(record_field_cell_tag(MirType::semantic(*element), table))
                         .map(|(len, lane_tag)| FieldCell::Array { lane_tag, len })
                 }
-                _ => genus_field_tag(field_ty, table).map(FieldCell::Scalar),
+                _ => record_field_cell_tag(field_ty, table).map(FieldCell::Scalar),
             };
             let Some(field_cell) = field_cell else {
                 valid = false;

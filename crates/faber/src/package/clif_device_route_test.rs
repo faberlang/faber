@@ -324,7 +324,7 @@ fn record_tensor_field_store_writes_back_owned_rows() {
 }
 
 #[test]
-fn record_tensor_with_f16_field_keeps_layout_without_cell_schema() {
+fn record_tensor_with_f16_field_roundtrips_binary32_cell() {
     unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
         let arena = unsafe { &*pointer.cast::<Arena>() };
         use radix::module::lexer::{Interner, Span};
@@ -393,8 +393,10 @@ fn record_tensor_with_f16_field_keeps_layout_without_cell_schema() {
             "f16-field record layout was dropped"
         );
         assert!(
-            !record_cells.contains_key(&def),
-            "f16 fields have no scalar cell tag; the by-value cell spec must stay absent"
+            record_cells
+                .get(&def)
+                .is_some_and(|spec| matches!(spec.fields[0].2, FieldCell::Scalar(tag) if tag == abi::TAG_FLOAT32 as i32)),
+            "f16 fields use the binary32 host cell carrier"
         );
         install_host_tensors(
             Vec::new(),
@@ -419,7 +421,37 @@ fn record_tensor_with_f16_field_keeps_layout_without_cell_schema() {
             }
             push_cell(arena, shape, abi::TAG_INT as i32, 2);
             let tensor = tensor_from_record_bytes(arena, bytes, shape, i64::from(record_ty.0));
-            assert_ne!(tensor, 0, "layout alone must decode raw record rows");
+            assert_ne!(tensor, 0, "record layout must decode raw rows");
+            let index = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            push_cell(arena, index, abi::TAG_INT as i32, 1);
+            let record_handle = tensor_get(arena, tensor, index);
+            let record = record_handle as *mut faber_rt_clif::Record;
+            assert_eq!(
+                faber_rt_clif::__faber_clif_v1_record_get(arena, record, 0),
+                i64::from_ne_bytes(2.0_f64.to_bits().to_ne_bytes())
+            );
+            assert_eq!(
+                faber_rt_clif::__faber_clif_v1_record_get(arena, record, 1),
+                9
+            );
+            faber_rt_clif::__faber_clif_v1_record_set(
+                arena,
+                record,
+                0,
+                text_cell(b"scale") as *const u8,
+                abi::TAG_FLOAT32 as i32,
+                i64::from_ne_bytes(3.5_f64.to_bits().to_ne_bytes()),
+            );
+            tensor_set(arena, tensor, index, abi::TAG_STRUCT as i32, record_handle);
+            let roundtripped = tensor_get(arena, tensor, index) as *mut faber_rt_clif::Record;
+            assert_eq!(
+                faber_rt_clif::__faber_clif_v1_record_get(arena, roundtripped, 0),
+                i64::from_ne_bytes(3.5_f64.to_bits().to_ne_bytes())
+            );
+            assert_eq!(
+                faber_rt_clif::__faber_clif_v1_record_get(arena, roundtripped, 1),
+                9
+            );
         }
         BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
         0

@@ -1793,7 +1793,7 @@ fn view_bridge_symbols_are_installed_once() {
 }
 
 #[test]
-fn record_tensor_specs_keeps_layout_for_narrow_float_and_bits_fields() {
+fn record_tensor_specs_gives_narrow_float_cells_but_not_vector_fields() {
     use radix::module::lexer::{Interner, Span};
     use radix_mir::{
         MirBlock, MirBlockId, MirFunction, MirFunctionId, MirLocalId, MirParam, MirParamMode,
@@ -1811,6 +1811,10 @@ fn record_tensor_specs_keeps_layout_for_narrow_float_and_bits_fields() {
     let block_ty = types.intern(Type::Struct(def));
     let two = types.intern_index(IndexExpr::Literal(2));
     let tensor_ty = types.intern(Type::Tensor(block_ty, two));
+    let vector_def = DefId(90_011);
+    let vector_ty = types.intern(Type::Vector(f16_ty, two));
+    let vector_block_ty = types.intern(Type::Struct(vector_def));
+    let _vector_tensor_ty = types.intern(Type::Tensor(vector_block_ty, two));
     let void = types.primitive(Primitive::Vacuum);
     let mut interner = Interner::new();
     let scale = interner.intern("scale");
@@ -1824,6 +1828,12 @@ fn record_tensor_specs_keeps_layout_for_narrow_float_and_bits_fields() {
         ]),
     );
     context.struct_field_order.insert(def, vec![scale, quants]);
+    let lanes = interner.intern("lanes");
+    context.struct_fields.insert(
+        vector_def,
+        handroll::FxHashMap::from_iter([(lanes, MirType::semantic(vector_ty))]),
+    );
+    context.struct_field_order.insert(vector_def, vec![lanes]);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1861,9 +1871,24 @@ fn record_tensor_specs_keeps_layout_for_narrow_float_and_bits_fields() {
         .get(&block_ty)
         .expect("f16 record tensor layout must remain registered for byte reinterpretation");
     assert_eq!(layout.size(), 6);
+    let cells = record_cells
+        .get(&def)
+        .expect("f16 record tensor must have a host cell schema");
+    assert!(matches!(
+        cells.fields[0].2,
+        FieldCell::Scalar(tag) if tag == abi::TAG_FLOAT32 as i32
+    ));
     assert!(
-        !record_cells.contains_key(&def),
-        "host cell schema stays omitted when a field has no CLIF ABI tag"
+        !record_cells.contains_key(&vector_def),
+        "vector fields still do not have a host cell schema"
+    );
+    assert!(
+        record_field_cell_tag(
+            MirType::semantic(vector_ty),
+            validated.validation().types.as_table()
+        )
+        .is_none(),
+        "vector fields do not acquire a scalar carrier tag"
     );
     let storage = DenseStorage::from_record_bytes(
         Arc::clone(layout),
