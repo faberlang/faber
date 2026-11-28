@@ -334,16 +334,9 @@ impl RewriteVerb {
         past: "converted",
         applied: "converted",
     };
-    /// Report vocabulary for insertion-only field rewriting.
-    pub(super) const CODEMOD: Self = Self {
-        imperative: "codemod",
-        past: "codemodded",
-        applied: "codemodded",
-    };
 }
 
-/// Per-run counters and summary lines shared by the three in-place rewriters
-/// (`format`, `convert`, `field-modifier-codemod`):
+/// Per-run counters and summary lines shared by the in-place rewriters (`format`, `convert`):
 /// report by default, `--write` applies.
 ///
 /// Callers increment changed/write-failure counters only after the corresponding comparison/write.

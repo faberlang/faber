@@ -47,21 +47,26 @@ fn verify_library_accepts_dot_and_relative_manifest_paths() {
     let root = tempfile::tempdir().expect("create temp root");
     write_wgsl_library(root.path());
 
-    for input in [".", "./faber.toml", "faber.toml"] {
+    for args in [
+        vec!["library", "verify", "--target", "wgsl-text"],
+        vec!["library", "verify", ".", "--target", "wgsl-text"],
+        vec!["library", "verify", "./faber.toml", "--target", "wgsl-text"],
+        vec!["library", "verify", "faber.toml", "--target", "wgsl-text"],
+    ] {
         let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["verify-library", input, "--target", "wgsl-text"])
+            .args(&args)
             .current_dir(root.path())
             .output()
-            .expect("run faber verify-library");
+            .expect("run faber library verify");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             output.status.success(),
-            "verify-library `{input}` failed:\nstdout: {stdout}\nstderr: {stderr}"
+            "library verify `{args:?}` failed:\nstdout: {stdout}\nstderr: {stderr}"
         );
         assert!(
             stdout.contains("ok: verified 1 declarations and 1 bindings for target wgsl-text"),
-            "unexpected stdout for `{input}`: {stdout}"
+            "unexpected stdout for `{args:?}`: {stdout}"
         );
     }
 }

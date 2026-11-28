@@ -4,9 +4,30 @@
 //! The actual gate uses the same per-file reader selection as the command adapter, which delegates
 //! to radix-module's `rewrite_zero_start_range_heads` service.
 
-use super::range_word_codemod::codemod_range_word;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Resolve a file's reader locale and delegate its complete source to the span-based service.
+fn codemod_range_word(
+    path: &Path,
+    source: &str,
+) -> Result<radix::services::RangeWordCodemod, String> {
+    let session = super::format::format_session(path, None, source).map_err(|diagnostic| {
+        let code = diagnostic.code.as_deref().unwrap_or("DIAG");
+        let issue = diagnostic
+            .args
+            .iter()
+            .find(|arg| arg.name == "issue")
+            .map_or("unknown", |arg| arg.value.as_str());
+        format!("{code}:{issue}")
+    })?;
+    let pack = session
+        .config
+        .locale_pack
+        .as_ref()
+        .ok_or_else(|| "reader locale did not resolve".to_owned())?;
+    radix::services::rewrite_zero_start_range_heads(pack, source)
+}
 
 const ROOTS: [&str; 2] = ["corpus", "lib/norma"];
 const EXCLUDED_ROOTS: [&str; 1] = ["corpus/reference"];

@@ -50,8 +50,6 @@ mod emit;
 #[path = "emit_test.rs"]
 mod emit_test;
 mod explain;
-mod fac_batch_codemod;
-mod field_modifier_codemod;
 mod format;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "format_blank_lines_test.rs"]
@@ -92,7 +90,6 @@ mod locale_lanes_test;
 mod mir_dump_test;
 mod model;
 mod perf;
-mod range_word_codemod;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "range_word_sweep_test.rs"]
 mod range_word_sweep_test;
@@ -141,14 +138,11 @@ use cost::cmd_cost;
 use doc::cmd_doc;
 use doctor::cmd_doctor;
 use explain::cmd_explain;
-use fac_batch_codemod::cmd_fac_batch_codemod;
-use field_modifier_codemod::cmd_field_modifier_codemod;
 use format::cmd_format;
 use host::cmd_host;
 use init::cmd_init;
 use model::cmd_model;
 use perf::cmd_perf;
-use range_word_codemod::cmd_range_word_codemod;
 #[cfg(feature = "run")]
 use run::cmd_run;
 #[cfg(feature = "interpreter")]
@@ -504,7 +498,10 @@ fn dispatch(command: Command) {
         Command::Corpus(args) => cmd_corpus(&args),
         Command::Perf(args) => cmd_perf(&args),
         Command::Targets => cmd_targets(),
-        Command::CheckLibrary(args) => cmd_check_library(&args),
+        Command::Library(args) => match args.command {
+            crate::cli::LibraryCommand::Check(check_args) => cmd_check_library(&check_args),
+            crate::cli::LibraryCommand::Verify(verify_args) => cmd_verify_library(verify_args),
+        },
         Command::Doctor(_) => cmd_doctor(),
         Command::Doc(args) => cmd_doc(&doc::DocCommand {
             input: args.input,
@@ -521,7 +518,6 @@ fn dispatch(command: Command) {
             cmd_cost(&args);
         }
         Command::Check(args) => cmd_check(args),
-        Command::VerifyLibrary(args) => cmd_verify_library(args),
         Command::Init(args) => cmd_init(args),
         Command::Explain(args) => cmd_explain(args),
         #[cfg(feature = "run")]
@@ -550,16 +546,6 @@ fn dispatch(command: Command) {
         #[cfg(not(feature = "run"))]
         Command::Test(_) => exit_runner_feature_unavailable("test"),
         Command::Debug(args) => dispatch_debug_command(args.command),
-        Command::Lex(args) => cmd_inspect_lex(&args.input),
-        Command::Parse(args) => cmd_inspect_parse(&args.input),
-        Command::Hir(args) => cmd_inspect_hir(&args.input, args.load),
-        #[cfg(feature = "run")]
-        Command::Mir(args) => {
-            cmd_inspect_mir(&args.input.input, args.library.library_home.as_deref())
-        }
-        #[cfg(not(feature = "run"))]
-        Command::Mir(_) => exit_runner_feature_unavailable("mir"),
-        Command::CliIr(args) => cmd_inspect_cli_ir(&args.input),
         Command::Emit(args) => {
             reject_in_memory_engine(Some(args.target));
             let fhir_package_input = args.target == crate::cli::FaberCliTarget::HirFhir
@@ -649,31 +635,6 @@ fn dispatch(command: Command) {
             width: args.width.and_then(std::num::NonZeroU32::new),
             normalize_kernel_heads: args.normalize_kernel_heads,
         }),
-        Command::FacBatchCodemod(args) => {
-            cmd_fac_batch_codemod(&fac_batch_codemod::FacBatchCodemodCommand {
-                paths: args.paths,
-                check: args.check,
-                stdout: args.stdout,
-                write: args.write,
-            });
-        }
-        Command::FieldModifierCodemod(args) => {
-            cmd_field_modifier_codemod(&field_modifier_codemod::FieldModifierCodemodCommand {
-                paths: args.paths,
-                check: args.check,
-                stdout: args.stdout,
-                write: args.write,
-            });
-        }
-        Command::RangeWordCodemod(args) => {
-            cmd_range_word_codemod(&range_word_codemod::RangeWordCodemodCommand {
-                paths: args.paths,
-                exclude: args.exclude,
-                check: args.check,
-                stdout: args.stdout,
-                write: args.write,
-            });
-        }
         Command::Host(args) => cmd_host(args.command),
         Command::Model(args) => cmd_model(args.command),
         Command::Update(args) => cmd_update(&args),

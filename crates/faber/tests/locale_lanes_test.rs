@@ -75,11 +75,12 @@ fn check_lane_reads_declared_locale_on_installed_binary() {
 #[test]
 fn lex_lane_reads_declared_locale_on_installed_binary() {
     let (dir, file) = latin_file("lex");
-    let (stdout, stderr, ok) = run_faber(&dir, &["lex", file.to_str().expect("file path")]);
+    let (stdout, stderr, ok) =
+        run_faber(&dir, &["debug", "lex", file.to_str().expect("file path")]);
 
     assert!(
         ok,
-        "faber lex must read the Latin frontmatter file: {stderr}"
+        "faber debug lex must read the Latin frontmatter file: {stderr}"
     );
     assert!(
         stdout.contains("\"keyword\": \"functio\""),
@@ -90,11 +91,12 @@ fn lex_lane_reads_declared_locale_on_installed_binary() {
 #[test]
 fn parse_lane_reads_declared_locale_on_installed_binary() {
     let (dir, file) = latin_file("parse");
-    let (stdout, stderr, ok) = run_faber(&dir, &["parse", file.to_str().expect("file path")]);
+    let (stdout, stderr, ok) =
+        run_faber(&dir, &["debug", "parse", file.to_str().expect("file path")]);
 
     assert!(
         ok,
-        "faber parse must read the Latin frontmatter file: {stderr}"
+        "faber debug parse must read the Latin frontmatter file: {stderr}"
     );
     assert!(
         stdout.contains("\"success\": true"),

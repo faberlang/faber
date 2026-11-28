@@ -1847,7 +1847,7 @@ fn source_policy_corpus_mir_forwards_only_explicit_home() {
     let calls = probe_invocations(&log);
     let mir: Vec<_> = calls
         .iter()
-        .filter(|line| line.starts_with("mir "))
+        .filter(|line| line.starts_with("debug mir "))
         .collect();
     assert_eq!(mir.len(), 2, "{calls:?}");
     assert!(mir[0].contains(&format!("--library-home {}", home.display())));

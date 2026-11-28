@@ -275,7 +275,7 @@ locale = "en"
 +++ faber
 main { print 1 }'                    # one-liner through the runner (reads en unless the frontmatter says otherwise)
 faber test <file-or-package>       # test cases on the Cranelift JIT, one process per case: a file's `+++ faber test` section, test-only `.fab` files, and `.proba` files alike; `--device cpu` runs kernels on a CPU device session
-faber parse <file>                   # parse-only AST JSON (`faber lex|hir|mir|emit` likewise)
+faber debug parse <file>             # parse-only AST JSON (`faber debug lex|hir|mir|cli-ir` and `faber emit` likewise)
 faber init <dir>                     # scaffold: faber.toml ([package], [paths], [build] kind = "bin") + src/main.fab
 faber doctor                         # resolved library home and per-library availability (`norma:*` is embedded in the binary)
 faber explain --list                 # glyph / keyword / grammar-term reference

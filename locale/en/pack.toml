@@ -1190,7 +1190,7 @@ help = "keep one modifier: `{sit}` or `{varia}` for an instance field, `{fixum}`
 
 [diagnostics.PARSE010.issues.field_modifier_missing]
 message = "a {genus} field must declare {sit}, {varia} or {fixum}"
-help = "write `{varia} T name` to keep today's meaning (or {sit} when never reassigned); `faber field-modifier-codemod <PATH>` migrates whole files"
+help = "write `{varia} T name` for a mutable field, `{sit} T name` when never reassigned, or `{fixum} T name = value` for a type constant"
 
 [diagnostics.PARSE010.issues.module_declaration_misplaced]
 message = "a {regio} declaration must be the first declaration of the file, before any {importa}"

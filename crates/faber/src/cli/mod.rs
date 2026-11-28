@@ -66,7 +66,7 @@ Run semantic analysis on a file or package.
 
 Package directories and faber.toml inputs use package mode. A directory
 without a faber.toml manifest is treated as a legacy package whose entry is
-<main.fab>; named libraries without that manifest use `faber check-library`
+<main.fab>; named libraries without that manifest use `faber library check`
 instead.
 
 Library resolution: --library-home (or `[paths] library_home` in faber.toml)
@@ -200,6 +200,44 @@ pub struct LibraryHomeArgs {
     pub library_home: Option<PathBuf>,
 }
 
+/// Grouped root help template organizing visible subcommands into logical sections.
+const ROOT_HELP_TEMPLATE: &str = "\
+{before-help}{about-with-newline}
+{usage-heading} {usage}
+
+Package & Execution:
+  init       Create a new Faber package
+  check      Run semantic analysis on a file or package
+  build      Compile a file or package and write output to disk
+  run        Run Faber source (single file, package, or archive)
+  test       Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
+  repl       Interactive runner REPL (requires `--device interpreter`)
+
+Source & Reference:
+  format     Format Faber source (HIR re-emit at the source's own locale)
+  convert    Convert source between reader-locale surfaces
+  emit       Compile to target for stdout
+  doc        Render exported declarations with their signatures and doc comments
+  explain    Explain a Faber glyph, keyword, or grammar term
+  cost       Report static runtime-cost classes over lowered MIR
+
+Library & Verification:
+  library    Check or verify Faber libraries (`check`, `verify`)
+  corpus     Verify a corpus case or suite against the sections in its input files
+  perf       Run performance benchmarks on a corpus suite, scenario directory, or .fab file
+  targets    Show supported targets and current capability notes
+
+Toolchain & Runtime:
+  doctor     Show resolved library home, probing provenance, and availability
+  host       Script host introspection (kernel manifest)
+  model      Inspect model file metadata (safetensors)
+  worker     Execute prepared device entries as a worker
+  update     Check for or install a newer released faber
+  versions   List installed faber versions and the active one
+  uninstall  Remove installed faber versions (product files only)
+
+{options}{after-help}";
+
 /// Root parser for the `faber` binary; parsing does not dispatch a command.
 ///
 /// Root arguments conflict with subcommands. Clap still permits neither form, so the dispatcher
@@ -210,6 +248,7 @@ pub struct LibraryHomeArgs {
     name = "faber",
     bin_name = "faber",
     about = "Faber project and package tool",
+    help_template = ROOT_HELP_TEMPLATE,
     after_long_help = FABER_AFTER_HELP,
     args_conflicts_with_subcommands = true,
     version
@@ -260,9 +299,8 @@ pub enum Command {
     #[command(long_about = CHECK_LONG_ABOUT)]
     Check(CheckArgs),
 
-    /// Check a named library from the library home (dev checkout root only)
-    #[command(name = "check-library", long_about = CHECK_LIBRARY_LONG_ABOUT)]
-    CheckLibrary(CheckLibraryArgs),
+    /// Check or verify Faber libraries
+    Library(LibraryArgs),
 
     /// Show resolved library home, probing provenance, and availability
     Doctor(DoctorArgs),
@@ -279,10 +317,6 @@ pub enum Command {
     /// Report static runtime-cost classes over lowered MIR
     #[command(long_about = COST_LONG_ABOUT)]
     Cost(CostArgs),
-
-    /// Verify a library package's target binding manifest
-    #[command(long_about = VERIFY_LIBRARY_LONG_ABOUT)]
-    VerifyLibrary(VerifyLibraryArgs),
 
     /// Create a new Faber package
     Init(InitArgs),
@@ -310,26 +344,6 @@ pub enum Command {
     #[command(hide = true)]
     Debug(DebugArgs),
 
-    /// Tokenize source and output JSON (one-release hidden compatibility alias for `debug lex`)
-    #[command(hide = true)]
-    Lex(InputArgs),
-
-    /// Parse source and output AST as JSON (one-release hidden compatibility alias for `debug parse`)
-    #[command(hide = true)]
-    Parse(InputArgs),
-
-    /// Lower AST to HIR and output as JSON (one-release hidden compatibility alias for `debug hir`)
-    #[command(hide = true)]
-    Hir(InputArgs),
-
-    /// Lower checked HIR to MIR and output a deterministic text dump (one-release hidden compatibility alias for `debug mir`)
-    #[command(hide = true)]
-    Mir(MirInputArgs),
-
-    /// Validate and output normalized CLI IR as JSON (one-release hidden compatibility alias for `debug cli-ir`)
-    #[command(hide = true)]
-    CliIr(InputArgs),
-
     /// Compile to target for stdout (compatibility alias for `radix emit`)
     Emit(EmitArgs),
 
@@ -346,23 +360,6 @@ pub enum Command {
     /// is given (see `faber convert --help`)
     #[command(long_about = CONVERT_LONG_ABOUT)]
     Convert(ConvertArgs),
-
-    /// Replace legacy `fac all` modifiers with the reader locale's `batch` spelling (span-based;
-    /// report-only unless `--write` is given)
-    #[command(name = "fac-batch-codemod")]
-    FacBatchCodemod(FacBatchCodemodArgs),
-
-    /// Insert `mut` before every unmarked class field (span-based, every
-    /// other byte unchanged; report-only unless `--write`
-    /// is given)
-    #[command(name = "field-modifier-codemod")]
-    FieldModifierCodemod(FieldModifierCodemodArgs),
-
-    /// Rewrite `range 0 ‥ n` loop heads to `exclusive n` in the reader
-    /// locale (span-based, every other byte unchanged; report-only unless
-    /// `--write` is given)
-    #[command(name = "range-word-codemod")]
-    RangeWordCodemod(RangeWordCodemodArgs),
 
     /// Script host introspection (kernel manifest)
     Host(crate::commands::host::HostArgs),
@@ -405,8 +402,7 @@ impl Command {
                 args.library.library_home.clone(),
                 args.input.first().map(PathBuf::from),
             ),
-            Self::Mir(args)
-            | Self::Debug(DebugArgs {
+            Self::Debug(DebugArgs {
                 command: DebugCommand::Mir(args),
             }) => (
                 args.library.library_home.clone(),
@@ -417,7 +413,9 @@ impl Command {
                 args.library.library_home.clone(),
                 args.paths.first().cloned(),
             ),
-            Self::CheckLibrary(args) => (args.library.library_home.clone(), None),
+            Self::Library(LibraryArgs {
+                command: LibraryCommand::Check(args),
+            }) => (args.library.library_home.clone(), None),
             Self::Doctor(args) => (args.library.library_home.clone(), None),
             _ => (None, None),
         }
@@ -431,7 +429,7 @@ impl Command {
     /// read the manifest, suppressing errors that the real build later reports. Other variants
     /// use only their flags; this method itself never installs or materializes anything.
     ///
-    /// `doctor` and `check-library` deliberately return false: they resolve provenance directly,
+    /// `doctor` and `library check` deliberately return false: they resolve provenance directly,
     /// and pre-installing fallback would make an embedded home appear configured. True only
     /// requests an installation attempt; existing configuration and materialization failure are
     /// handled by `configure_embedded_library_home_if_unset` in the product library.
@@ -686,76 +684,6 @@ pub struct ConvertArgs {
     pub normalize_kernel_heads: bool,
 }
 
-/// Span-based fac modifier rewrite request; the reader locale controls the replacement spelling.
-/// Report mode is the default and writes no source files.
-#[derive(clap::Args, Debug)]
-pub struct FacBatchCodemodArgs {
-    /// Files or directories to codemod (default: current directory)
-    #[arg(value_name = "PATH")]
-    pub paths: Vec<PathBuf>,
-
-    /// Report files that would change without writing (the default; explicit spelling); exit 1 on drift
-    #[arg(long, conflicts_with_all = ["write", "stdout"])]
-    pub check: bool,
-
-    /// Print rewritten source instead of reporting (exactly one input file)
-    #[arg(long, conflicts_with_all = ["check", "write"])]
-    pub stdout: bool,
-
-    /// Rewrite changed files in place (default is report-only)
-    #[arg(long, conflicts_with_all = ["check", "stdout"])]
-    pub write: bool,
-}
-
-/// Span-based zero-start loop-head rewrite request; no HIR re-emission is implied.
-#[derive(clap::Args, Debug)]
-pub struct RangeWordCodemodArgs {
-    /// Files or directories to codemod (default: current directory)
-    #[arg(value_name = "PATH")]
-    pub paths: Vec<PathBuf>,
-
-    /// Drop this path (or every file beneath it) from the resolved inputs; repeatable
-    #[arg(long, value_name = "PATH")]
-    pub exclude: Vec<PathBuf>,
-
-    /// Report files that would change without writing (the default; explicit spelling); exit 1 on drift
-    #[arg(long, conflicts_with_all = ["write", "stdout"])]
-    pub check: bool,
-
-    /// Print rewritten source instead of reporting (exactly one input file)
-    #[arg(long, conflicts_with_all = ["check", "write"])]
-    pub stdout: bool,
-
-    /// Rewrite changed files in place (default is report-only)
-    #[arg(long, conflicts_with_all = ["check", "stdout"])]
-    pub write: bool,
-}
-
-/// Span-based field-modifier rewrite request; no HIR re-emission is implied.
-///
-/// Clap excludes conflicting modes. The handler discovers files and inserts the reader pack's
-/// modifier spelling only after parsing; construction does not inspect or rewrite a file.
-#[derive(clap::Args, Debug)]
-pub struct FieldModifierCodemodArgs {
-    /// Files or directories to codemod (default: current directory)
-    #[arg(value_name = "PATH")]
-    pub paths: Vec<PathBuf>,
-
-    /// Report files that would change without writing (the default; explicit
-    /// spelling); exit 1 if any file would change
-    #[arg(long, conflicts_with_all = ["write", "stdout"])]
-    pub check: bool,
-
-    /// Write the codemodded source to stdout instead of reporting (exactly
-    /// one input file)
-    #[arg(long, conflicts_with_all = ["check", "write"])]
-    pub stdout: bool,
-
-    /// Write codemodded source back to the file (default is report-only)
-    #[arg(long, conflicts_with_all = ["check", "stdout"])]
-    pub write: bool,
-}
-
 /// File/package build policy and output destination.
 ///
 /// The handler resolves the effective target from the flag, manifest, or Cranelift default, checks
@@ -1005,6 +933,26 @@ pub struct MirInputArgs {
     pub library: LibraryHomeArgs,
 }
 
+/// Library inspection and verification commands.
+#[derive(clap::Args, Debug)]
+pub struct LibraryArgs {
+    /// Selected library subcommand.
+    #[command(subcommand)]
+    pub command: LibraryCommand,
+}
+
+/// Library subcommands under `faber library`.
+#[derive(Subcommand, Debug)]
+pub enum LibraryCommand {
+    /// Check a named library from the library home (dev checkout root only)
+    #[command(long_about = CHECK_LIBRARY_LONG_ABOUT)]
+    Check(CheckLibraryArgs),
+
+    /// Verify a library package's target binding manifest
+    #[command(long_about = VERIFY_LIBRARY_LONG_ABOUT)]
+    Verify(VerifyLibraryArgs),
+}
+
 /// Named-provider interface-graph check, distinct from application package checking.
 ///
 /// Dispatch applies library-home policy before `commands/check_library.rs` resolves the provider,
@@ -1180,14 +1128,15 @@ pub struct InitArgs {
     pub path: PathBuf,
 }
 
-/// Arguments for `faber verify-library`.
+/// Arguments for `faber library verify`.
 #[derive(clap::Args, Debug)]
 pub struct VerifyLibraryArgs {
     /// Target binding surface to verify.
     #[arg(long, default_value = "rust")]
     pub target: String,
 
-    /// Library package root or faber.toml path. Requires a faber.toml at the library root.
+    /// Library package root or faber.toml path (default: current directory). Requires a faber.toml at the library root.
+    #[arg(default_value = ".", value_name = "PATH")]
     pub input: PathBuf,
 }
 

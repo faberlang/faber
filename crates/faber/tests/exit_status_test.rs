@@ -215,10 +215,12 @@ fn source_reading_rejects_oversize_and_non_utf8_for_check_and_inspection() {
     let non_utf8 = dir.path().join("non-utf8.txt");
     fs::write(&non_utf8, [0xff, 0xfe]).expect("write invalid UTF-8");
 
-    for command in ["check", "lex"] {
+    for args_prefix in [vec!["check"], vec!["debug", "lex"]] {
         for path in [&oversized, &non_utf8] {
-            let (code, stderr) = faber(&[command, path.to_str().expect("utf8")]);
-            assert_eq!(code, Some(DATA_ERROR), "{command} {path:?}:\n{stderr}");
+            let mut argv = args_prefix.clone();
+            argv.push(path.to_str().expect("utf8"));
+            let (code, stderr) = faber(&argv);
+            assert_eq!(code, Some(DATA_ERROR), "{argv:?}:\n{stderr}");
         }
     }
 }
@@ -233,9 +235,9 @@ fn missing_input_file_or_path_exits_66() {
     let mut commands = vec![
         vec!["check", missing],
         vec!["check", missing_package],
-        vec!["lex", missing],
-        vec!["parse", missing],
-        vec!["hir", missing],
+        vec!["debug", "lex", missing],
+        vec!["debug", "parse", missing],
+        vec!["debug", "hir", missing],
         vec!["run", missing],
         vec!["format", "--stdout", missing],
         vec!["convert", "--to", "la", "--stdout", missing],

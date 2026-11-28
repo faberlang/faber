@@ -2003,8 +2003,7 @@ impl Parser {
             let field = self.parse_field_decl(true)?;
             if field.modifier.is_none() {
                 // Every genus field declares exactly one modifier.
-                // Recoverable, so one run reports every unmarked field; the
-                // migration is `faber field-modifier-codemod`.
+                // Recoverable, so one run reports every unmarked field.
                 self.errors.push(
                     ParseError::structured(
                         ParseErrorKind::DeclarationInvalid,

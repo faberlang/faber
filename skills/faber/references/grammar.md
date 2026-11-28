@@ -384,9 +384,7 @@ instead the extraction statement (`from p let x, y`). Exactly one source per lit
 **Field modifiers and privacy:** every field declares exactly one of `let`
 (la `sit`: per instance, set once in the construction literal), `mut` (la `varia`: per instance, reassignable), or `const T X = e` (la `fixum`: the type-level compile-time constant, one per type, read through the type name `Person.ORIGIN`; a store is `SEM020 assignment_to_const_member`, a missing `=` is `PARSE010 const_member_requires_initializer`); an unmarked field is `PARSE010 field_modifier_missing`, `static` is `PARSE010 static_member_retired`, and `ref` (la `de`) on a field is `ref_field_refused`. Members are public
 by default; `@ private` is module-scoped (accessible to the class's own methods, same-file functions, and co-located `+++ faber test` sections; hidden outside the defining file), and `@ internal` is package-scoped (accessible anywhere in the defining package; hidden outside it). A construction literal `Class { … }` and update `Class { … } from p` are legal only where every instance field of `Class` is visible. Reading/writing/calling/constructing an inaccessible member from outside its scope is `SEM063`.
-`@ public` on a member is a redundant-annotation warning (`WARN028`). `field-modifier-codemod` (see
-`faber field-modifier-codemod --help`) inserts `mut` (mutable) before every unmarked field, and
-nothing else. `class` types compose through `implements` contracts only.
+`@ public` on a member is a redundant-annotation warning (`WARN028`). `class` types compose through `implements` contracts only.
 
 Imports:
 
@@ -816,7 +814,7 @@ When asked whether syntax is valid:
 4. If behavior depends on codegen or CLI runtime, inspect the live driver and the relevant backend.
 5. Probe small: write a `.fab` under the scratchpad (a file with no `locale` frontmatter reads as en), then
    `faber check f.fab` (message and help text; `check --no-diagnostics` prints only the code and issue),
-   `faber explain <CODE>` for a diagnostic, and `faber run f.fab`. `faber parse` / `faber lex` print the AST/tokens.
+   `faber explain <CODE>` for a diagnostic, and `faber run f.fab`. `faber debug parse` / `faber debug lex` print the AST/tokens.
 
 **1.17 command boundaries**
 

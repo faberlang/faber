@@ -848,6 +848,7 @@ fn run_case(
         let mut emit_args = match mode {
             "mir" => vec![
                 faber.display().to_string(),
+                "debug".to_owned(),
                 "mir".to_owned(),
                 case.input.display().to_string(),
             ],

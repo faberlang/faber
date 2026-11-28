@@ -58,11 +58,11 @@ fn faber_binary() -> String {
         .unwrap_or_else(|_| panic!("CARGO_BIN_EXE_faber not set; run with `cargo test`"))
 }
 
-/// Helper: run `faber hir --load <path>` and return (stdout, stderr, `exit_code`).
+/// Helper: run `faber debug hir --load <path>` and return (stdout, stderr, `exit_code`).
 fn run_hir_load(path: &str) -> (String, String, Option<i32>) {
     let bin = faber_binary();
     let output = Command::new(&bin)
-        .args(["hir", "--load", path])
+        .args(["debug", "hir", "--load", path])
         .output()
         .unwrap_or_else(|e| panic!("failed to execute {bin}: {e}"));
 

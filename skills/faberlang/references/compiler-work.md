@@ -110,7 +110,7 @@ Smallest proof first, then widen:
 
 - targeted `_test.rs` files in the owning crate
 - `cargo test -p <owning-crate>`
-- `faber parse|check|emit` on `corpus/` files that exercise the construct
+- `faber debug parse` / `faber check` / `faber emit` on `corpus/` files that exercise the construct
 - `faber corpus corpus/reference --target interpreter` and `--target roundtrip`
   when behavior crosses phases or the formatter
 

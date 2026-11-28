@@ -8,7 +8,8 @@ LLM Guidance:
      faber --help
      faber <command> --help
      faber doctor
-     faber check-library <name>
+     faber library check <name>
+     faber library verify [path]
   3. Establish project shape before compiling:
      faber init my-app
      faber targets
@@ -33,7 +34,6 @@ Developer tools (hidden from the main command list):
   faber debug mir [FILE]
   faber debug cli-ir [FILE]
   faber debug abi [--format json|rust] [-o PATH]
-  The former top-level phase-dump spellings remain accepted, hidden, for one release.
 
 Common flows:
   Install or update:
@@ -141,7 +141,7 @@ Common flows:
 
   Inspect resolved library home (--library-home, [paths] library_home, or the embedded lib/):
     faber doctor
-    faber check-library norma
+    faber library check norma
 
   Package-aware check/emit (directory or faber.toml):
     faber check path/to/pkg
@@ -149,9 +149,9 @@ Common flows:
     faber build --target fmir-text path/to/pkg
     faber build --target fmir path/to/pkg
 
-  Inspect phases without a package (radix-compatible aliases):
-    faber lex corpus/reference/keyword/incipit/salve-munde.fab
-    faber parse corpus/reference/keyword/incipit/salve-munde.fab
+  Inspect phases without a package (developer tools):
+    faber debug lex corpus/reference/keyword/incipit/salve-munde.fab
+    faber debug parse corpus/reference/keyword/incipit/salve-munde.fab
 
   MIR probe emit on single `.fab` files (systems lane; package MIR image targets use `build`):
     faber emit -t llvm-text corpus/reference/keyword/incipit/salve-munde.fab
@@ -168,10 +168,10 @@ Output contract:
     forwards runtime args after `--`; nothing is compiled
   - `init`: manifest path on stdout
   - `explain`: human text on stdout; `--json` for one term, or with `--list` for the index as a JSON array
-  - `lex`, `parse`, `hir`, `cli-ir`: JSON on stdout (same as `radix`)
+  - `debug lex`, `debug parse`, `debug hir`, `debug cli-ir`: JSON on stdout
   - `targets`: capability rows on stdout
   - `doctor`: resolved library home and per-library availability as key=value on stdout
-  - `check-library`: selected home/root as key=value on stdout; diagnostics on stderr
+  - `library check`: selected home/root as key=value on stdout; diagnostics on stderr
   - `update --check`: current and latest version on stdout; exit 0 current, 1 update available, 2 lookup error
   - `versions`: one installed version per line; `*` marks the active one
   - errors: stderr with hints (e.g. `faber explain --list`)

@@ -14,34 +14,43 @@ fn run(args: &[&str]) -> Output {
 }
 
 #[test]
-fn debug_phase_commands_and_legacy_spellings_execute() {
+fn debug_phase_commands_execute_and_retired_top_level_spellings_fail() {
     let directory = tempfile::tempdir().expect("temporary fixture directory");
     let source = directory.path().join("main.fab");
     std::fs::write(&source, "main {\n    print 1\n}\n").expect("write source fixture");
     let source_path = source.to_str().expect("UTF-8 temp path");
 
-    for (new_spelling, legacy_spelling) in [
-        ("lex", "lex"),
-        ("parse", "parse"),
-        ("hir", "hir"),
-        ("mir", "mir"),
-        ("cli-ir", "cli-ir"),
+    for subcommand in ["lex", "parse", "hir", "mir", "cli-ir"] {
+        let output = run(&["debug", subcommand, source_path]);
+        assert!(
+            output.status.success(),
+            "faber debug {subcommand} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !output.stdout.is_empty(),
+            "faber debug {subcommand} produced no inspection output"
+        );
+
+        let retired = run(&[subcommand, source_path]);
+        assert!(
+            !retired.status.success(),
+            "retired top-level `faber {subcommand}` must be rejected"
+        );
+    }
+
+    for retired_cmd in [
+        "fac-batch-codemod",
+        "field-modifier-codemod",
+        "range-word-codemod",
+        "check-library",
+        "verify-library",
     ] {
-        for args in [
-            vec!["debug", new_spelling, source_path],
-            vec![legacy_spelling, source_path],
-        ] {
-            let output = run(&args);
-            assert!(
-                output.status.success(),
-                "faber {args:?} failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(
-                !output.stdout.is_empty(),
-                "faber {args:?} produced no inspection output"
-            );
-        }
+        let retired = run(&[retired_cmd, "--help"]);
+        assert!(
+            !retired.status.success(),
+            "retired command `faber {retired_cmd}` must be rejected"
+        );
     }
 }
 

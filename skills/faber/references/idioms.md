@@ -170,8 +170,6 @@ fn name() → string {
 }
 ```
 
-`faber field-modifier-codemod <PATH>` migrates an old file whose fields have no modifier.
-
 ## Conversion-Directed Assignment (`↤`)
 
 Prefer `place ↤ value` when the right side needs the `↦` route to reach the

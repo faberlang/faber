@@ -41,7 +41,7 @@ fn cli_debug_group_is_hidden_from_root_commands_but_has_a_help_entry() {
 }
 
 #[test]
-fn cli_parses_debug_and_hidden_phase_dump_spellings() {
+fn cli_parses_debug_and_rejects_retired_top_level_spellings() {
     let debug =
         Cli::try_parse_from(["faber", "debug", "lex", "sample.fab"]).expect("parse debug lex");
     assert!(matches!(
@@ -51,9 +51,23 @@ fn cli_parses_debug_and_hidden_phase_dump_spellings() {
         }))
     ));
 
-    let alias = Cli::try_parse_from(["faber", "lex", "sample.fab"])
-        .expect("parse hidden top-level lex alias");
-    assert!(matches!(alias.command, Some(crate::cli::Command::Lex(_))));
+    for retired in [
+        "lex",
+        "parse",
+        "hir",
+        "mir",
+        "cli-ir",
+        "fac-batch-codemod",
+        "field-modifier-codemod",
+        "range-word-codemod",
+        "check-library",
+        "verify-library",
+    ] {
+        assert!(
+            Cli::try_parse_from(["faber", retired, "sample.fab"]).is_err(),
+            "retired top-level command `{retired}` must be rejected"
+        );
+    }
 
     let abi = Cli::try_parse_from(["faber", "debug", "abi", "--format", "rust", "-o", "abi.rs"])
         .expect("parse debug abi");
@@ -66,6 +80,34 @@ fn cli_parses_debug_and_hidden_phase_dump_spellings() {
             })
         }))
     ));
+}
+
+#[test]
+fn cli_root_help_groups_every_visible_subcommand() {
+    let command = Cli::command();
+    let help = command.clone().render_help().to_string();
+    for heading in [
+        "Package & Execution:",
+        "Source & Reference:",
+        "Library & Verification:",
+        "Toolchain & Runtime:",
+    ] {
+        assert!(
+            help.contains(heading),
+            "root help must contain heading `{heading}`:\n{help}"
+        );
+    }
+    for sub in command.get_subcommands() {
+        let name = sub.get_name();
+        if sub.is_hide_set() || name == "help" {
+            continue;
+        }
+        assert!(
+            help.lines()
+                .any(|line| line.trim_start().starts_with(&format!("{name} "))),
+            "visible subcommand `{name}` missing from grouped root help:\n{help}"
+        );
+    }
 }
 
 #[test]
@@ -264,46 +306,63 @@ fn cli_parses_emit_external_target_names() {
 }
 
 #[test]
-fn cli_parses_lex_subcommand() {
-    let lex = Cli::try_parse_from(["faber", "lex", "main.fab"]).expect("parse lex");
-    let Some(crate::cli::Command::Lex(args)) = lex.command else {
-        panic!("expected lex subcommand");
+fn cli_parses_debug_lex_subcommand() {
+    let lex = Cli::try_parse_from(["faber", "debug", "lex", "main.fab"]).expect("parse debug lex");
+    let Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+        command: crate::cli::DebugCommand::Lex(args),
+    })) = lex.command
+    else {
+        panic!("expected debug lex subcommand");
     };
     assert_eq!(args.input, vec!["main.fab"]);
 }
 
 #[test]
-fn cli_parses_parse_subcommand() {
-    let parse = Cli::try_parse_from(["faber", "parse", "main.fab"]).expect("parse parse");
-    let Some(crate::cli::Command::Parse(args)) = parse.command else {
-        panic!("expected parse subcommand");
+fn cli_parses_debug_parse_subcommand() {
+    let parse =
+        Cli::try_parse_from(["faber", "debug", "parse", "main.fab"]).expect("parse debug parse");
+    let Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+        command: crate::cli::DebugCommand::Parse(args),
+    })) = parse.command
+    else {
+        panic!("expected debug parse subcommand");
     };
     assert_eq!(args.input, vec!["main.fab"]);
 }
 
 #[test]
-fn cli_parses_hir_subcommand() {
-    let hir = Cli::try_parse_from(["faber", "hir", "main.fab"]).expect("parse hir");
-    let Some(crate::cli::Command::Hir(args)) = hir.command else {
-        panic!("expected hir subcommand");
+fn cli_parses_debug_hir_subcommand() {
+    let hir = Cli::try_parse_from(["faber", "debug", "hir", "main.fab"]).expect("parse debug hir");
+    let Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+        command: crate::cli::DebugCommand::Hir(args),
+    })) = hir.command
+    else {
+        panic!("expected debug hir subcommand");
     };
     assert_eq!(args.input, vec!["main.fab"]);
 }
 
 #[test]
-fn cli_parses_mir_subcommand() {
-    let mir = Cli::try_parse_from(["faber", "mir", "main.fab"]).expect("parse mir");
-    let Some(crate::cli::Command::Mir(args)) = mir.command else {
-        panic!("expected mir subcommand");
+fn cli_parses_debug_mir_subcommand() {
+    let mir = Cli::try_parse_from(["faber", "debug", "mir", "main.fab"]).expect("parse debug mir");
+    let Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+        command: crate::cli::DebugCommand::Mir(args),
+    })) = mir.command
+    else {
+        panic!("expected debug mir subcommand");
     };
     assert_eq!(args.input.input, vec!["main.fab"]);
 }
 
 #[test]
-fn cli_parses_cli_ir_subcommand() {
-    let cli_ir = Cli::try_parse_from(["faber", "cli-ir", "main.fab"]).expect("parse cli-ir");
-    let Some(crate::cli::Command::CliIr(args)) = cli_ir.command else {
-        panic!("expected cli-ir subcommand");
+fn cli_parses_debug_cli_ir_subcommand() {
+    let cli_ir =
+        Cli::try_parse_from(["faber", "debug", "cli-ir", "main.fab"]).expect("parse debug cli-ir");
+    let Some(crate::cli::Command::Debug(crate::cli::DebugArgs {
+        command: crate::cli::DebugCommand::CliIr(args),
+    })) = cli_ir.command
+    else {
+        panic!("expected debug cli-ir subcommand");
     };
     assert_eq!(args.input, vec!["main.fab"]);
 }
@@ -660,24 +719,17 @@ fn cli_parses_convert_target_locale() {
 }
 
 #[test]
-fn cli_convert_and_field_modifier_codemod_parse_write_flag() {
+fn cli_convert_parses_write_flag() {
     let convert = Cli::try_parse_from(["faber", "convert", "--to", "en", "--write", "main.fab"])
         .expect("parse convert --write");
     let Some(crate::cli::Command::Convert(args)) = convert.command else {
         panic!("expected convert subcommand");
     };
     assert!(args.write && !args.check && !args.stdout);
-
-    let codemod = Cli::try_parse_from(["faber", "field-modifier-codemod", "--write", "main.fab"])
-        .expect("parse field-modifier-codemod --write");
-    let Some(crate::cli::Command::FieldModifierCodemod(args)) = codemod.command else {
-        panic!("expected field-modifier-codemod subcommand");
-    };
-    assert!(args.write && !args.check && !args.stdout);
 }
 
 #[test]
-fn convert_and_field_modifier_codemod_help_state_report_default_and_write_flag() {
+fn convert_help_states_report_default_and_write_flag() {
     let mut command = Cli::command();
     let convert = command
         .find_subcommand_mut("convert")
@@ -692,18 +744,6 @@ fn convert_and_field_modifier_codemod_help_state_report_default_and_write_flag()
     assert!(
         words.contains("Write converted source back to the file (default is report-only)"),
         "{convert}"
-    );
-
-    let mut command = Cli::command();
-    let codemod = command
-        .find_subcommand_mut("field-modifier-codemod")
-        .expect("field-modifier-codemod subcommand")
-        .render_long_help()
-        .to_string();
-    let words = codemod.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        words.contains("Write codemodded source back to the file (default is report-only)"),
-        "{codemod}"
     );
 }
 
@@ -1109,11 +1149,14 @@ fn cli_parses_explain_diagnostics_locale_with_term() {
 }
 
 #[test]
-fn cli_parses_verify_library_subcommand() {
-    let cli = Cli::try_parse_from(["faber", "verify-library", "--target", "rust", "sqlite"])
-        .expect("parse verify-library");
-    let Some(crate::cli::Command::VerifyLibrary(args)) = cli.command else {
-        panic!("expected verify-library subcommand");
+fn cli_parses_library_verify_subcommand() {
+    let cli = Cli::try_parse_from(["faber", "library", "verify", "--target", "rust", "sqlite"])
+        .expect("parse library verify");
+    let Some(crate::cli::Command::Library(crate::cli::LibraryArgs {
+        command: crate::cli::LibraryCommand::Verify(args),
+    })) = cli.command
+    else {
+        panic!("expected library verify subcommand");
     };
     assert_eq!(args.target, "rust");
     assert_eq!(args.input, std::path::PathBuf::from("sqlite"));
@@ -1166,11 +1209,25 @@ fn cli_test_defaults_to_current_directory() {
 }
 
 #[test]
-fn cli_verify_library_uses_default_rust_target() {
-    let cli = Cli::try_parse_from(["faber", "verify-library", "sqlite"])
-        .expect("parse verify-library defaults");
-    let Some(crate::cli::Command::VerifyLibrary(args)) = cli.command else {
-        panic!("expected verify-library subcommand");
+fn cli_library_verify_defaults_to_current_dir_and_rust_target() {
+    let cli =
+        Cli::try_parse_from(["faber", "library", "verify"]).expect("parse library verify defaults");
+    let Some(crate::cli::Command::Library(crate::cli::LibraryArgs {
+        command: crate::cli::LibraryCommand::Verify(args),
+    })) = cli.command
+    else {
+        panic!("expected library verify subcommand");
+    };
+    assert_eq!(args.target, "rust");
+    assert_eq!(args.input, std::path::PathBuf::from("."));
+
+    let explicit = Cli::try_parse_from(["faber", "library", "verify", "sqlite"])
+        .expect("parse library verify explicit path");
+    let Some(crate::cli::Command::Library(crate::cli::LibraryArgs {
+        command: crate::cli::LibraryCommand::Verify(args),
+    })) = explicit.command
+    else {
+        panic!("expected library verify subcommand");
     };
     assert_eq!(args.target, "rust");
     assert_eq!(args.input, std::path::PathBuf::from("sqlite"));
@@ -1179,14 +1236,17 @@ fn cli_verify_library_uses_default_rust_target() {
 #[test]
 fn verify_library_long_help_states_faber_toml_requirement() {
     let mut command = Cli::command();
-    let verify_library = command
-        .find_subcommand_mut("verify-library")
-        .expect("verify-library subcommand");
+    let library = command
+        .find_subcommand_mut("library")
+        .expect("library subcommand");
+    let verify_library = library
+        .find_subcommand_mut("verify")
+        .expect("library verify subcommand");
     let help = verify_library.render_long_help().to_string();
 
     assert!(
         help.contains("Requires a faber.toml manifest at the library root"),
-        "verify-library --help must state the faber.toml requirement:\n{help}"
+        "library verify --help must state the faber.toml requirement:\n{help}"
     );
 }
 
@@ -1325,11 +1385,26 @@ fn format_accepts_library_home_flag() {
 }
 
 #[test]
-fn cli_parses_check_library_subcommand() {
-    let cli =
-        Cli::try_parse_from(["faber", "check-library", "norma"]).expect("parse check-library");
-    let Some(crate::cli::Command::CheckLibrary(args)) = cli.command else {
-        panic!("expected check-library subcommand");
+fn cli_parses_library_check_subcommand() {
+    let cli = Cli::try_parse_from([
+        "faber",
+        "library",
+        "check",
+        "norma",
+        "--library-home",
+        "/tmp/libs",
+    ])
+    .expect("parse library check");
+    let command = cli.command.expect("library subcommand");
+    assert_eq!(
+        command.library_home_inputs(),
+        (Some(std::path::PathBuf::from("/tmp/libs")), None)
+    );
+    let crate::cli::Command::Library(crate::cli::LibraryArgs {
+        command: crate::cli::LibraryCommand::Check(args),
+    }) = command
+    else {
+        panic!("expected library check subcommand");
     };
     assert_eq!(args.name, "norma");
 }
@@ -1514,7 +1589,7 @@ fn provenance_reporting_commands_never_install_the_embedded_fallback() {
     // embedded home as configured.
     for argv in [
         vec!["faber", "doctor"],
-        vec!["faber", "check-library", "norma"],
+        vec!["faber", "library", "check", "norma"],
     ] {
         let cli = Cli::try_parse_from(argv).expect("parse provenance command");
         let command = cli.command.expect("subcommand");
@@ -1589,9 +1664,12 @@ fn check_file_package_refusal_matches_radix_rerun_instruction() {
 #[test]
 fn check_library_long_help_states_v1_library_home_rule() {
     let mut command = Cli::command();
-    let check_library = command
-        .find_subcommand_mut("check-library")
-        .expect("check-library subcommand");
+    let library = command
+        .find_subcommand_mut("library")
+        .expect("library subcommand");
+    let check_library = library
+        .find_subcommand_mut("check")
+        .expect("library check subcommand");
     let help = check_library.render_long_help().to_string();
 
     assert!(help.contains("library home"));

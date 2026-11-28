@@ -140,10 +140,10 @@ fn check_library_cli_reports_selected_root() {
 
     let binary = faber_binary();
     let output = Command::new(&binary)
-        .args(["check-library", "norma", "--library-home"])
+        .args(["library", "check", "norma", "--library-home"])
         .arg(root.path())
         .output()
-        .expect("run check-library");
+        .expect("run library check");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
@@ -170,10 +170,10 @@ fn check_library_cli_unknown_name_exits_nonzero() {
     let root = tempfile::tempdir().expect("temp home");
     let binary = faber_binary();
     let output = Command::new(&binary)
-        .args(["check-library", "nope", "--library-home"])
+        .args(["library", "check", "nope", "--library-home"])
         .arg(root.path())
         .output()
-        .expect("run check-library");
+        .expect("run library check");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         !output.status.success(),

@@ -8,10 +8,10 @@ fn run_mir(args: &[&str]) -> (bool, String, String) {
         .canonicalize()
         .expect("locate faber binary");
     let output = Command::new(binary)
-        .arg("mir")
+        .args(["debug", "mir"])
         .args(args)
         .output()
-        .expect("run faber mir");
+        .expect("run faber debug mir");
     (
         output.status.success(),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -61,12 +61,12 @@ fn mir_reads_plain_english_source_on_stdin() {
         .canonicalize()
         .expect("locate faber binary");
     let mut child = Command::new(binary)
-        .args(["mir", "-"])
+        .args(["debug", "mir", "-"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("spawn faber mir -");
+        .expect("spawn faber debug mir -");
     child
         .stdin
         .take()
