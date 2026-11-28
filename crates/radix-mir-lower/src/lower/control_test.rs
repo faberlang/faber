@@ -3220,3 +3220,68 @@ fn lockstep_preflights_empty_and_mismatched_heads() {
         assert!(builder.blocks[entry.0 as usize].terminator.is_none());
     }
 }
+
+#[test]
+fn lockstep_preflights_multiple_coordinates_before_collection_evaluation() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let list = types.array(numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Array(vec![radix_hir::HirArrayElement::Expr(int_literal(1, numerus, HirId(2)))]),
+        ty: Some(list),
+        span: Span::default(),
+    };
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let expr = HirExpression { id: HirId(3), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    assert!(
+        builder
+            .lower_itera_lockstep_expr(
+                &[source.clone(), source],
+                &[(DefId(40), Symbol(9)), (DefId(41), Symbol(10))],
+                &[(BINDER, ITEM), (DefId(32), Symbol(8))],
+                &body,
+                &expr,
+            )
+            .is_none()
+    );
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_iteration_coordinate_arity_before_mir_lowering_not_yet"
+    );
+    assert!(builder.blocks[entry.0 as usize].statements.is_empty());
+    assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+}
+
+#[test]
+fn lockstep_accepts_one_coordinate_for_list_sources() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let list = types.array(numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let source =
+        HirExpression { id: HirId(1), kind: HirExpressionKind::Array(vec![]), ty: Some(list), span: Span::default() };
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let expr = HirExpression { id: HirId(3), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    assert!(
+        builder
+            .lower_itera_lockstep_expr(
+                &[source.clone(), source],
+                &[(DefId(40), Symbol(9))],
+                &[(BINDER, ITEM), (DefId(32), Symbol(8))],
+                &body,
+                &expr,
+            )
+            .is_some()
+    );
+    assert!(builder.errors.is_empty());
+    assert!(builder.bindings.contains_key(&DefId(40)));
+}

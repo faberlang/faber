@@ -820,12 +820,9 @@ impl FunctionBuilder<'_> {
     /// heads are refused before a source lowers until their mismatch law is ruled.
     ///
     /// # Errors
-    /// Missing types, non-list sources, non-`vacuum` results, or failed lowering return
-    /// `None`; successful construction returns unit, not proof of runtime lengths.
-    ///
-    /// # Panics
-    /// An empty `sources` slice indexes a missing first collection; counts are assumed,
-    /// not validated here, and extra binders/coordinates are not all consumed.
+    /// Empty or mismatched heads, multiple coordinates, missing types, non-list
+    /// sources, non-`vacuum` results, or failed lowering return `None`; successful
+    /// construction returns unit, not proof of runtime lengths.
     pub(in crate::lower) fn lower_itera_lockstep_expr(
         &mut self,
         sources: &[HirExpression],
@@ -868,6 +865,11 @@ impl FunctionBuilder<'_> {
             }
         }
         // Reject malformed or unsupported heads before emitting any source.
+        if coordinates.len() > 1 {
+            self.errors
+                .push(MirError::not_yet(expr.span, "iteration coordinate arity before MIR lowering"));
+            return None;
+        }
         if sources.len() < 2 || sources.len() != bindings.len() {
             self.errors.push(MirError::not_yet(
                 expr.span,
