@@ -3082,18 +3082,6 @@ impl FunctionLower<'_, '_> {
                 if handle_rep != Rep::Tensor {
                     return Err(Decline::new("tensor fill receiver"));
                 }
-                if matches!(
-                    resolve(
-                        self.state.input.types,
-                        self.operand_type(fill)?.semantic_id()
-                    ),
-                    Type::Tensor(..) | Type::Vector(..)
-                ) {
-                    return Err(crate::lower::decline_not_yet!(
-                        "tensor_fill_broadcast_or_vector_element",
-                        "tensor fill broadcast or vector element"
-                    ));
-                }
                 let element = self.tensor_element_type(receiver)?;
                 if record_tensor_kind_code(self.state.input.types, element).is_some() {
                     return Err(crate::lower::decline_not_yet!(
@@ -3102,6 +3090,47 @@ impl FunctionLower<'_, '_> {
                     ));
                 }
                 let element_ty = MirType::semantic(element);
+                // A tensor fill operand is the row broadcast with the AIR `Fill` shape
+                // semantics: the fill tensor's shape must equal the receiver's shape
+                // without its last axis, and each fill cell fills one row of that last
+                // axis (the expansion of a last-axis reduction). The runtime checks the
+                // shape rule and traps a mismatch; the lowering checks only what the
+                // static types carry: both elements must be the same dense scalar kind.
+                if let Type::Tensor(fill_element, _) = resolve(
+                    self.state.input.types,
+                    self.operand_type(fill)?.semantic_id(),
+                ) {
+                    if tensor_kind_code(self.state.input.types, element).is_none()
+                        || *fill_element != element
+                    {
+                        return Err(Decline::new("tensor fill broadcast element"));
+                    }
+                    let (fill_handle, fill_rep) = self.scalar(fill)?;
+                    if fill_rep != Rep::Tensor {
+                        return Err(Decline::new("tensor fill broadcast operand"));
+                    }
+                    let copy = self
+                        .builder
+                        .ins()
+                        .iconst(types::I32, i64::from(destination.is_some()));
+                    let filled = self.call_runtime(
+                        &abi::device::TENSOR_FILL_ROW,
+                        &[handle, fill_handle, copy],
+                    )?;
+                    return self.finish_collection(destination, (filled, Rep::Tensor));
+                }
+                if matches!(
+                    resolve(
+                        self.state.input.types,
+                        self.operand_type(fill)?.semantic_id()
+                    ),
+                    Type::Vector(..)
+                ) {
+                    return Err(crate::lower::decline_not_yet!(
+                        "tensor_fill_vector_element",
+                        "tensor fill vector element"
+                    ));
+                }
                 let (value, rep) = self.element_operand(fill, element_ty)?;
                 let (tag, bits) =
                     self.tensor_cell(value, rep, element_ty, element, "tensor fill")?;

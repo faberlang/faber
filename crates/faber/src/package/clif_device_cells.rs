@@ -1342,6 +1342,89 @@ pub(super) unsafe extern "C" fn tensor_fill(
     })
 }
 
+/// Row broadcast fill keeps the scalar fill's bound/dropped contract. The fill tensor's
+/// shape must equal the receiver's shape without its last axis (the AIR `Fill` shape rule
+/// that expands a last-axis reduction); each fill cell fills one row of the receiver's
+/// last axis, and an incompatible shape traps like any broadcast mismatch.
+///
+/// # Safety
+///
+/// `arena` and the handles belong to the running bridge.
+pub(super) unsafe extern "C" fn tensor_fill_row(
+    arena: *const Arena,
+    handle: i64,
+    fill: i64,
+    copy: i32,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle, fill]);
+        let tensor = lookup_tensor(arena, state, handle);
+        let source = lookup_tensor(arena, state, fill);
+        let snapshot = tensor.borrow().clone();
+        let fill_snapshot = source.borrow().clone();
+        let prefix = fill_snapshot.shape.len() + 1 == snapshot.shape.len()
+            && fill_snapshot
+                .shape
+                .iter()
+                .zip(&snapshot.shape)
+                .all(|(cell, receiver)| cell == receiver);
+        if snapshot.data.kind() != fill_snapshot.data.kind() || !prefix {
+            trap(arena, ERR_BROADCAST_SHAPE);
+        }
+        let Some(rows) = tensor_shape_element_count(&fill_snapshot.shape) else {
+            trap(arena, ERR_BROADCAST_SHAPE);
+        };
+        let last = usize::try_from(*snapshot.shape.last().unwrap_or(&0))
+            .unwrap_or_else(|_| trap(arena, ERR_BROADCAST_SHAPE));
+        let count = snapshot
+            .logical_len()
+            .unwrap_or_else(|| trap(arena, "tensor fill row input layout is invalid"));
+        if count != rows.saturating_mul(last) || fill_snapshot.logical_len() != Some(rows) {
+            trap(arena, ERR_BROADCAST_SHAPE);
+        }
+        let Some(row_values) = fill_snapshot.logical_values() else {
+            match fill_snapshot.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor fill row source layout is invalid"),
+            }
+        };
+        if copy != 0 {
+            let mut cells = Vec::with_capacity(count);
+            for value in &row_values {
+                for _ in 0..last {
+                    cells.push(value.clone());
+                }
+            }
+            return match tensor_value_kind(
+                cells,
+                snapshot.data.kind(),
+                snapshot.shape,
+                Span::default(),
+            ) {
+                Ok(Value::Tensor(filled)) => tensor_handle(state, &filled),
+                Ok(_) => trap(arena, "tensor fill row result carrier"),
+                Err(error) => trap(arena, &error.message),
+            };
+        }
+        for (row, value) in row_values.iter().enumerate() {
+            for column in 0..last {
+                if snapshot
+                    .set_value_at(row * last + column, value.clone())
+                    .is_none()
+                {
+                    match snapshot.take_residency_error() {
+                        Some(error) => fail_run(arena, state, &error),
+                        None => trap(arena, "tensor fill row receiver is a lazy edge view"),
+                    }
+                }
+            }
+        }
+        handle
+    })
+}
+
 /// Copy tensor cells into the destination's existing backing.
 ///
 /// # Safety

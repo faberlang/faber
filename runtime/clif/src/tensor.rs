@@ -32,10 +32,11 @@
 )]
 
 use radix_runtime_contract::tensor::{
-    ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
-    ERR_INDEX_OUT_OF_BOUNDS, ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION,
-    ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK, ERR_PONDE_INVALID_INDEX,
-    ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset, tensor_shape_element_count,
+    ERR_ACCIPE_INVALID_INDEX, ERR_BROADCAST_SHAPE, ERR_CREA_INVALID_SHAPE,
+    ERR_ELEMENT_COUNT_OVERFLOW, ERR_INDEX_OUT_OF_BOUNDS, ERR_MATMUL_ARGUMENT_RANK,
+    ERR_MATMUL_BATCH_DIMENSION, ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK,
+    ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset,
+    tensor_shape_element_count,
 };
 use radix_runtime_contract::trap::TrapKind;
 use radix_runtime_contract::trap::text::{
@@ -2243,6 +2244,77 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill(
         // SAFETY: live arena; the handle names the same registry tensor.
         let tensor = unsafe { host(arena) }.get_mut(handle);
         tensor.cells.fill(cell);
+        handle
+    }
+}
+
+/// Row broadcast fill: (handle, fill handle, copy flag) -> handle. The fill tensor's shape
+/// must equal the receiver's shape without its last axis, the shape rule AIR `Fill` gives
+/// the expansion of a last-axis reduction; each fill cell fills one row of the receiver's
+/// last axis (`receiver[r, j] = fill[r]`). A bound result (flag set) is a fresh tensor; a
+/// dropped result writes the receiver's existing storage and returns its handle. An
+/// incompatible fill shape traps like any broadcast mismatch.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; the handles name registry tensors.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_fill_row(
+    arena: *const Arena,
+    handle: i64,
+    fill: i64,
+    copy: i32,
+) -> i64 {
+    // SAFETY: live arena; both handles name registry tensors.
+    let (kind, shape, cells_len) = {
+        let tensor = unsafe { host(arena) }.get(handle);
+        (tensor.kind, clone_copy(&tensor.shape), tensor.cells.len())
+    };
+    let (fill_kind, fill_shape, fill_cells) = {
+        let source = unsafe { host(arena) }.get(fill);
+        (
+            source.kind,
+            clone_copy(&source.shape),
+            clone_copy(&source.cells),
+        )
+    };
+    let rows = tensor_shape_element_count(&fill_shape)
+        .unwrap_or_else(|| exit_trap(ERR_BROADCAST_SHAPE, TrapKind::ProgramLogic));
+    let last = usize::try_from(*shape.last().unwrap_or(&0)).unwrap_or(0);
+    if kind != fill_kind
+        || fill_shape.len() + 1 != shape.len()
+        || fill_shape
+            .iter()
+            .zip(&shape)
+            .any(|(fill, cell)| fill != cell)
+        || fill_cells.len() != rows
+        || cells_len != rows.saturating_mul(last)
+    {
+        exit_trap(ERR_BROADCAST_SHAPE, TrapKind::ProgramLogic);
+    }
+    // Row-major dense layout: one row of `last` cells per fill cell. A zero
+    // last axis leaves no cells to write, and the closure never divides.
+    let broadcast = from_fn(*fill_cells.allocator(), cells_len, |index| {
+        fill_cells[index / last.max(1)]
+    });
+    if copy != 0 {
+        // SAFETY: live arena for the call; both source handles stay rooted.
+        unsafe {
+            register(
+                arena,
+                Tensor {
+                    kind,
+                    shape,
+                    cells: broadcast,
+                    lanes: None,
+                },
+                &[handle, fill],
+            )
+        }
+    } else {
+        // SAFETY: live arena; the handle names the same registry tensor.
+        let tensor = unsafe { host(arena) }.get_mut(handle);
+        tensor.cells = broadcast;
         handle
     }
 }

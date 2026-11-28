@@ -50,10 +50,11 @@ use radix_mir_values::{
     recoverable_shape_expression_value, tensor_value_filled, tensor_value_kind,
 };
 use radix_runtime_contract::tensor::{
-    ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
-    ERR_INDEX_OUT_OF_BOUNDS, ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH,
-    ERR_TENSOR_EDGE_NOT_SHIFTED, ERR_TENSOR_EDGE_POLICY_INVALID, ERR_TENSOR_EDGE_RANK_MISMATCH,
-    tensor_flat_offset, tensor_shape_element_count,
+    ERR_ACCIPE_INVALID_INDEX, ERR_BROADCAST_SHAPE, ERR_CREA_INVALID_SHAPE,
+    ERR_ELEMENT_COUNT_OVERFLOW, ERR_INDEX_OUT_OF_BOUNDS, ERR_PONDE_INVALID_INDEX,
+    ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, ERR_TENSOR_EDGE_NOT_SHIFTED,
+    ERR_TENSOR_EDGE_POLICY_INVALID, ERR_TENSOR_EDGE_RANK_MISMATCH, tensor_flat_offset,
+    tensor_shape_element_count,
 };
 
 mod blocks;
@@ -82,11 +83,11 @@ use cells::{
     cell_value, collect_if_due, frame_enter, frame_leave, genus_struct_value, integer_cell_value,
     kind_from_code, list_cells, lookup_tensor, push_cell, read_text_cell, shape_argument_value,
     shape_from_list, sparse_nonzero_count, tensor_copy_into, tensor_create, tensor_create_lanes,
-    tensor_empty, tensor_extremum, tensor_fill, tensor_flat_failure, tensor_flatten,
-    tensor_from_bytes, tensor_from_flat, tensor_from_flat_lanes, tensor_from_record_bytes,
-    tensor_get, tensor_get_opt, tensor_get_rank1, tensor_handle, tensor_index,
-    tensor_kind_from_code, tensor_length, tensor_pin, tensor_rank, tensor_set, tensor_sum,
-    text_cell, value_cell,
+    tensor_empty, tensor_extremum, tensor_fill, tensor_fill_row, tensor_flat_failure,
+    tensor_flatten, tensor_from_bytes, tensor_from_flat, tensor_from_flat_lanes,
+    tensor_from_record_bytes, tensor_get, tensor_get_opt, tensor_get_rank1, tensor_handle,
+    tensor_index, tensor_kind_from_code, tensor_length, tensor_pin, tensor_rank, tensor_set,
+    tensor_sum, text_cell, value_cell,
 };
 use lift::{
     lift_result_tensor, lift_result_value, lift_values, narrow_f64, tensor_arithmetic,
@@ -1981,6 +1982,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
         (device::TENSOR_FILL.name, tensor_fill as *const u8),
+        (device::TENSOR_FILL_ROW.name, tensor_fill_row as *const u8),
         (device::TENSOR_COPY_INTO.name, tensor_copy_into as *const u8),
         (device::TENSOR_RESHAPE.name, tensor_reshape as *const u8),
         (device::TENSOR_EXPAND.name, tensor_expand as *const u8),

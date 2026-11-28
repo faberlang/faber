@@ -4875,3 +4875,449 @@ fn stepped_walk_interleaves_with_a_resumable_producer() {
         "100\n0\n101\n102\n2\n103\n104\n4\n999\n"
     );
 }
+
+/// One fill row: a rank-one tf64 tensor whose cells repeat across one row of the
+/// receiver's last axis.
+struct FillRowCase {
+    name: &'static str,
+    rows: usize,
+    columns: usize,
+    fill: [f64; 2],
+}
+
+/// Independent shape-aware reference for the AIR `Fill` row broadcast: a rank-one
+/// fill of extent `rows` tiles each cell across one row of `columns` columns, the
+/// exact expansion of a last-axis reduction. Used instead of replaying the
+/// lowering so a wrong broadcast cannot agree with itself.
+fn fill_row_broadcast(rows: usize, columns: usize, fill: &[f64]) -> Vec<f64> {
+    assert_eq!(
+        fill.len(),
+        rows,
+        "AIR Fill row rule: fill extent equals receiver rows"
+    );
+    (0..rows * columns)
+        .map(|index| fill[index / columns])
+        .collect()
+}
+
+/// Format one dense row-major line the way `nota` prints dense tensor cells.
+fn dense_line(cells: &[f64]) -> String {
+    let rendered: Vec<String> = cells.iter().map(|cell| format!("{cell}")).collect();
+    format!("[{}]\n", rendered.join(", "))
+}
+
+/// One program body shared by the row-broadcast and scalar-fill execution tests:
+/// build the receiver with `TensorCreate`, optionally build a rank-one fill
+/// tensor with `TensorFromFlat`, run one bound and one dropped `TensorFill`, and
+/// print both results.
+struct FillProgram {
+    receiver_shape: Vec<i64>,
+    fill_data: Vec<MirConstant>,
+    fill_shape: Vec<i64>,
+    fill_scalar: MirConstant,
+}
+
+fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, TypeTable) {
+    let float_id = types.primitive(Primitive::Fractus);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let receiver_axes: Vec<_> = case
+        .receiver_shape
+        .iter()
+        .map(|extent| radix_types::IndexExpr::Literal(*extent as u64))
+        .map(|expr| types.intern_index(expr))
+        .collect();
+    let tensor_element = types.intern_index(radix_types::IndexExpr::Tuple(receiver_axes));
+    let receiver_id = types.intern(Type::Tensor(float_id, tensor_element));
+    let receiver = MirType::semantic(receiver_id);
+    let fill_axes: Vec<_> = case
+        .fill_shape
+        .iter()
+        .map(|extent| radix_types::IndexExpr::Literal(*extent as u64))
+        .map(|expr| types.intern_index(expr))
+        .collect();
+    let fill_extents = types.intern_index(radix_types::IndexExpr::Tuple(fill_axes));
+    let fill_tensor = MirType::semantic(types.intern(Type::Tensor(float_id, fill_extents)));
+    let shape_list = MirType::semantic(types.array(integer_id));
+    let data_list = MirType::semantic(types.array(float_id));
+    let float = MirType::semantic(float_id);
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+
+    let place = |id| MirPlace::local(MirLocalId(id));
+    let construct = |id, ty, kind, items| {
+        statement(MirStatementKind::Construct {
+            destination: place(id),
+            aggregate: MirAggregate {
+                kind,
+                ty,
+                fields: MirAggregateFields::Ordered(items),
+            },
+        })
+    };
+    let call = |destination: Option<MirPlace>,
+                intrinsic: MirIntrinsic,
+                args: Vec<MirOperand>,
+                return_ty: MirType| {
+        statement(MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty,
+            },
+        })
+    };
+    let list_items = |items: &[MirConstant]| {
+        items
+            .iter()
+            .map(|item| MirAggregateItem::Operand(MirOperand::Constant(item.clone())))
+            .collect()
+    };
+    let mut statements = vec![
+        construct(0, receiver, MirAggregateKind::Tensor, vec![]),
+        construct(
+            1,
+            shape_list,
+            MirAggregateKind::Array,
+            list_items(
+                &case
+                    .receiver_shape
+                    .iter()
+                    .map(|extent| MirConstant::Int(*extent))
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        assign(
+            place(2),
+            0,
+            float,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
+        ),
+        call(
+            Some(place(0)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+            vec![
+                MirOperand::Place(place(0)),
+                MirOperand::Place(place(2)),
+                MirOperand::Place(place(1)),
+            ],
+            receiver,
+        ),
+        construct(3, fill_tensor, MirAggregateKind::Tensor, vec![]),
+        construct(
+            4,
+            data_list,
+            MirAggregateKind::Array,
+            list_items(&case.fill_data),
+        ),
+        construct(
+            5,
+            shape_list,
+            MirAggregateKind::Array,
+            list_items(
+                &case
+                    .fill_shape
+                    .iter()
+                    .map(|extent| MirConstant::Int(*extent))
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        call(
+            Some(place(3)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+            vec![
+                MirOperand::Place(place(3)),
+                MirOperand::Place(place(4)),
+                MirOperand::Place(place(5)),
+            ],
+            fill_tensor,
+        ),
+        // The bound fill owns fresh storage; the dropped statement writes the
+        // receiver's existing cells in place.
+        call(
+            Some(place(6)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![MirOperand::Place(place(0)), MirOperand::Place(place(3))],
+            receiver,
+        ),
+        nota(MirOperand::Place(place(6)), unit),
+        call(
+            None,
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![MirOperand::Place(place(0)), MirOperand::Place(place(3))],
+            receiver,
+        ),
+        nota(MirOperand::Place(place(0)), unit),
+    ];
+    let locals = [
+        receiver,
+        shape_list,
+        float,
+        fill_tensor,
+        data_list,
+        shape_list,
+        receiver,
+    ]
+    .into_iter()
+    .zip(0..)
+    .map(|(ty, id)| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: false,
+        span: span(),
+    })
+    .collect();
+    (
+        MirProgram {
+            functions: vec![function(
+                1,
+                vec![],
+                locals,
+                vec![],
+                vec![block(0, statements, MirTerminatorKind::Return(None))],
+                unit,
+            )],
+        },
+        take_table(types),
+    )
+}
+
+/// The row broadcast that expands a last-axis reduction executes on the linked
+/// archive: a rank-one fill of extent two spreads its distinct cells across one
+/// row each of a `[2, 3]` receiver, the bound fill owns fresh storage, the
+/// dropped statement writes the receiver in place, and both results match the
+/// independent shape-aware reference.
+#[test]
+fn host_tensor_fill_row_broadcast_expands_distinct_rows() {
+    let case = FillRowCase {
+        name: "row-broadcast",
+        rows: 2,
+        columns: 3,
+        fill: [1.5, 2.5],
+    };
+    let mut types = TypeTable::new();
+    let program = FillProgram {
+        receiver_shape: vec![case.rows as i64, case.columns as i64],
+        fill_data: case.fill.map(MirConstant::Float).to_vec(),
+        fill_shape: vec![case.rows as i64],
+        fill_scalar: MirConstant::Float(0.0),
+    };
+    let (program, types) = fill_row_program(&program, &mut types);
+    let output = build_and_run_emitter(case.name, &program, &types, &mut Interner::new(), true);
+    assert!(output.status.success(), "{}: {output:?}", case.name);
+    assert!(output.stderr.is_empty(), "{}: {output:?}", case.name);
+    let expected = dense_line(&fill_row_broadcast(case.rows, case.columns, &case.fill));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{expected}{expected}"),
+        "{}: bound fill and dropped statement both carry the broadcast rows",
+        case.name
+    );
+}
+
+/// An incompatible fill shape traps the broadcast: a wrong prefix extent and a
+/// same-rank fill both refuse with the shared broadcast mismatch text.
+#[test]
+fn host_tensor_fill_rejects_incompatible_row_shapes() {
+    for (name, fill_data, fill_shape) in [
+        ("prefix-extent-mismatch", vec![1.5, 2.5, 3.5], vec![3]),
+        (
+            "rank-mismatch",
+            vec![1.5, 2.5, 3.0, 4.0, 5.0, 6.0],
+            vec![2, 3],
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let program = FillProgram {
+            receiver_shape: vec![2, 3],
+            fill_data: fill_data.into_iter().map(MirConstant::Float).collect(),
+            fill_shape,
+            fill_scalar: MirConstant::Float(0.0),
+        };
+        let (program, types) = fill_row_program(&program, &mut types);
+        let output = build_and_run_emitter(name, &program, &types, &mut Interner::new(), true);
+        assert!(
+            !output.status.success(),
+            "{name}: an incompatible fill shape must not pass: {output:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("tensor broadcast shape mismatch"),
+            "{name}: the trap names the broadcast mismatch: {output:?}"
+        );
+    }
+}
+
+/// Scalar fill stays scalar on the linked archive: a bound fill spreads one
+/// float across a rank-two receiver, and a dropped integer fill rewrites a
+/// rank-one tensor whose storage came from `TensorFromFlat`.
+#[test]
+fn host_tensor_scalar_fill_keeps_rank_one_and_rank_two_coverage() {
+    let mut types = TypeTable::new();
+    let float_id = types.primitive(Primitive::Fractus);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let two = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let three = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let rank_two = types.intern_index(radix_types::IndexExpr::Tuple(vec![two, three]));
+    let rank_one = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let receiver = MirType::semantic(types.intern(Type::Tensor(float_id, rank_two)));
+    let int_tensor = MirType::semantic(types.intern(Type::Tensor(integer_id, rank_one)));
+    let shape_list = MirType::semantic(types.array(integer_id));
+    let data_list = MirType::semantic(types.array(integer_id));
+    let float = MirType::semantic(float_id);
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let place = |id| MirPlace::local(MirLocalId(id));
+    let construct = |id, ty, kind, items| {
+        statement(MirStatementKind::Construct {
+            destination: place(id),
+            aggregate: MirAggregate {
+                kind,
+                ty,
+                fields: MirAggregateFields::Ordered(items),
+            },
+        })
+    };
+    let call = |destination: Option<MirPlace>,
+                intrinsic: MirIntrinsic,
+                args: Vec<MirOperand>,
+                return_ty: MirType| {
+        statement(MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty,
+            },
+        })
+    };
+    let statements = vec![
+        construct(0, receiver, MirAggregateKind::Tensor, vec![]),
+        construct(
+            1,
+            shape_list,
+            MirAggregateKind::Array,
+            vec![
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2))),
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(3))),
+            ],
+        ),
+        assign(
+            place(2),
+            0,
+            float,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
+        ),
+        call(
+            Some(place(0)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+            vec![
+                MirOperand::Place(place(0)),
+                MirOperand::Place(place(2)),
+                MirOperand::Place(place(1)),
+            ],
+            receiver,
+        ),
+        assign(
+            place(2),
+            1,
+            float,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(7.5))),
+        ),
+        call(
+            Some(place(3)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![MirOperand::Place(place(0)), MirOperand::Place(place(2))],
+            receiver,
+        ),
+        nota(MirOperand::Place(place(3)), unit),
+        construct(4, int_tensor, MirAggregateKind::Tensor, vec![]),
+        construct(
+            5,
+            data_list,
+            MirAggregateKind::Array,
+            vec![
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(1))),
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2))),
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(3))),
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(4))),
+            ],
+        ),
+        construct(
+            6,
+            shape_list,
+            MirAggregateKind::Array,
+            vec![MirAggregateItem::Operand(MirOperand::Constant(
+                MirConstant::Int(4),
+            ))],
+        ),
+        call(
+            Some(place(4)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+            vec![
+                MirOperand::Place(place(4)),
+                MirOperand::Place(place(5)),
+                MirOperand::Place(place(6)),
+            ],
+            int_tensor,
+        ),
+        assign(
+            place(7),
+            2,
+            MirType::semantic(integer_id),
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(9))),
+        ),
+        call(
+            None,
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![MirOperand::Place(place(4)), MirOperand::Place(place(7))],
+            int_tensor,
+        ),
+        nota(MirOperand::Place(place(4)), unit),
+    ];
+    let locals = [
+        receiver,
+        shape_list,
+        float,
+        receiver,
+        int_tensor,
+        data_list,
+        shape_list,
+        MirType::semantic(integer_id),
+    ]
+    .into_iter()
+    .zip(0..)
+    .map(|(ty, id)| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: false,
+        span: span(),
+    })
+    .collect();
+    let program = MirProgram {
+        functions: vec![function(
+            1,
+            vec![],
+            locals,
+            vec![],
+            vec![block(0, statements, MirTerminatorKind::Return(None))],
+            unit,
+        )],
+    };
+    let output = build_and_run_emitter(
+        "tensor-scalar-fill",
+        &program,
+        &types,
+        &mut Interner::new(),
+        true,
+    );
+    assert!(output.status.success(), "scalar fill: {output:?}");
+    assert!(output.stderr.is_empty(), "scalar fill: {output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "[{}]\n[9, 9, 9, 9]\n",
+            ["7.5", "7.5", "7.5", "7.5", "7.5", "7.5"].join(", ")
+        ),
+        "bound rank-two float fill and dropped rank-one integer fill"
+    );
+}

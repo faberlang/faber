@@ -2355,6 +2355,16 @@ pub mod device {
         params: &[I64, I32, I64, I32],
         ret: Some(I64),
     };
+    /// Row broadcast fill (handle, fill handle, copy flag) -> handle. The fill tensor's shape
+    /// must equal the receiver's shape without its last axis (the AIR `Fill` shape rule that
+    /// expands a last-axis reduction); each fill cell fills one row of the receiver's last
+    /// axis. A dropped-result statement writes existing storage; a bound result is a fresh
+    /// tensor. An incompatible fill shape traps.
+    pub const TENSOR_FILL_ROW: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_fill_row",
+        params: &[I64, I64, I32],
+        ret: Some(I64),
+    };
     /// Deep-copy one tensor: (handle) -> handle. A `copy` binding is independent
     /// storage, so writes through one name never cross the other.
     pub const TENSOR_DUPLICATE: RuntimeSymbol = RuntimeSymbol {
@@ -2827,6 +2837,7 @@ pub mod device {
             TENSOR_CREATE.name,
             TENSOR_CREATE_LANES.name,
             TENSOR_FILL.name,
+            TENSOR_FILL_ROW.name,
             TENSOR_EMPTY.name,
             TENSOR_FROM_BYTES.name,
             TENSOR_FROM_RECORD_BYTES.name,
@@ -3427,6 +3438,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_NARROW_FAILURE,
     device::TENSOR_FROM_BYTES,
     device::TENSOR_FILL,
+    device::TENSOR_FILL_ROW,
     device::TENSOR_DUPLICATE,
     device::TENSOR_CREATE_LANES,
     device::TENSOR_SHAPE_CHECK,
