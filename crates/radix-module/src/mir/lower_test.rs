@@ -2779,6 +2779,26 @@ incipit {
 }
 
 #[test]
+fn lowers_value_and_range_clamp_conversions_to_interval_clamp() {
+    let dump = dump_source(
+        r"
+incipit {
+    sit intervallum<numerus> bounds ← 0‥10
+    sit numerus exclusive ← 15 ↦ bounds
+    sit numerus inclusive ← 15 ↦ 0…10
+    sit intervallum<numerus> wide ← 0…20
+    sit intervallum<numerus> narrowed ← wide ↦ bounds
+    nota exclusive
+    nota inclusive
+    nota narrowed
+}
+",
+    );
+
+    assert_eq!(dump.matches("runtime collection interval_clamp").count(), 3, "{dump}");
+}
+
+#[test]
 fn lowers_range_clamp_to_interval_clamp() {
     let dump = dump_source(
         r"
