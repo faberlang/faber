@@ -744,6 +744,57 @@ fn boolean_range_reductions_do_not_skip_terms_and_refuse_filters() {
 }
 
 #[test]
+fn implied_bodyless_count_and_first_fold_the_walked_members() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind as E, HirReductionOp, HirStatementKind as S};
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let source = crate::test_support::inline(
+        "main {\n print reduce via sum exclusive -3\n print reduce via sum inclusive 0\n print reduce via sum from 3 … 1\n print reduce via max exclusive -1\n print reduce via max inclusive 0\n print reduce via max from 3 … 1\n}",
+    );
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let mut analyzed = analyze_source(&session, "bodyless.fab", &source, AnalyzeRequest::default())
+        .expect("analyze bodyless reductions");
+    let statements = &mut analyzed.hir.entry.as_mut().unwrap().statements;
+    let optional = {
+        let S::Expr(print) = &statements[3].kind else {
+            panic!("print")
+        };
+        let E::Scribe(_, args) = &print.kind else {
+            panic!("scribe")
+        };
+        args[0].ty.expect("optional maximum result")
+    };
+    for (index, statement) in statements.iter_mut().enumerate() {
+        let S::Expr(print) = &mut statement.kind else {
+            panic!("print")
+        };
+        let E::Scribe(_, args) = &mut print.kind else {
+            panic!("scribe")
+        };
+        if index >= 3 {
+            args[0].ty = Some(optional);
+        }
+        let E::Reduction { op, .. } = &mut args[0].kind else {
+            panic!("reduction")
+        };
+        *op = if index < 3 {
+            HirReductionOp::Count
+        } else {
+            HirReductionOp::First
+        };
+    }
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .expect("emit bodyless range reductions")
+        .code;
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "0\n1\n3\nnihil\n0\n3\n"
+    );
+}
+
+#[test]
 fn implied_first_range_selects_members_and_evaluates_all_predicates() {
     use radix_codegen_shared::Codegen;
     use radix_hir::{

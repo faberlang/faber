@@ -4551,7 +4551,7 @@ impl Emitter<'_> {
         Ok(Operand::new(text, value).with_effect(true))
     }
 
-    /// Emit integer range sum/product/extrema and body-based boolean count/all/any.
+    /// Emit integer range folds, optional first matches, and boolean count/all/any.
     /// Other reduction shapes keep a named refusal.
     fn range_sum_reduction(&mut self, expression: &HirExpression) -> Result<Operand, CodegenError> {
         let HirExpressionKind::Reduction {
@@ -4604,11 +4604,40 @@ impl Emitter<'_> {
 
         use radix_hir::HirReductionOp;
         if *op == HirReductionOp::First {
+            let Some(binding) = *binding else {
+                if term.is_some() {
+                    return Err(not_yet("range reduction without an element binding"));
+                }
+                if !matches!(
+                    expression
+                        .ty
+                        .map(|ty| classify(self.type_view(), ty))
+                        .transpose()?,
+                    Some(Ty::Opt(Inner::Int))
+                ) {
+                    return Err(not_yet("range first outside optional integer result"));
+                }
+                let n = self.temps;
+                self.temps += 1;
+                let seen = format!("faber_seen{n}");
+                let first = format!("faber_first{n}");
+                let candidate = format!("faber_candidate{n}");
+                let mut text =
+                    format!("(__extension__ ({{ bool {seen} = false; int64_t {first} = 0; ");
+                self.range_loop_with_value(&mut text, source, |emitter, out, value| {
+                    emitter.line(out, &format!("int64_t {candidate} = (int64_t)({value});"));
+                    emitter.line(
+                        out,
+                        &format!("if (!{seen}) {{ {first} = {candidate}; {seen} = true; }}"),
+                    );
+                    Ok(())
+                })?;
+                self.need_class(Ty::Opt(Inner::Int));
+                text.push_str(&format!("((faber_opt_i64){{{seen}, {first}}}); }}))"));
+                return Ok(Operand::new(text, Value::Opt(Inner::Int)).with_effect(true));
+            };
             let Some(term) = term else {
                 return Err(not_yet("first range reduction without a body"));
-            };
-            let Some(binding) = *binding else {
-                return Err(not_yet("range reduction without an element binding"));
             };
             if !matches!(
                 expression
@@ -4719,6 +4748,24 @@ impl Emitter<'_> {
             op,
             HirReductionOp::Count | HirReductionOp::All | HirReductionOp::Any
         ) {
+            if *op == HirReductionOp::Count && term.is_none() {
+                if binding.is_some() {
+                    return Err(not_yet("range reduction with incomplete body metadata"));
+                }
+                let accumulator = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let mut text = format!("(__extension__ ({{ faber_i128 {accumulator} = 0; ");
+                self.range_loop_with_value(&mut text, source, |emitter, out, _value| {
+                    emitter.line(
+                        out,
+                        &format!("{accumulator} = faber_add({accumulator}, (faber_i128)1);"),
+                    );
+                    Ok(())
+                })?;
+                text.push_str(&accumulator);
+                text.push_str("; }))");
+                return Ok(Operand::new(text, Value::Exact).with_effect(true));
+            }
             let Some(term) = term else {
                 return Err(not_yet("boolean range reduction without a body"));
             };
