@@ -594,6 +594,7 @@ impl<'a> BodyProof<'a> {
             bound_depth: 0,
             issue,
             skip_arguments: false,
+            failable_intrinsic_handler_depth: 0,
         }
     }
 

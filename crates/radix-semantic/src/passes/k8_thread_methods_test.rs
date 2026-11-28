@@ -494,6 +494,22 @@ fn method_recursion_is_declined_by_name() {
 }
 
 #[test]
+fn failable_numeric_intrinsic_is_admitted_but_its_default_is_still_checked() {
+    accepted(&kernel("", "out[i] ← value.power(4.0 ÷ 3.0) ⊥ 0.0"));
+    rejected(
+        &kernel("", "out[i] ← value.power(4.0 ÷ 3.0) ⊥ out[0]"),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn unhandled_failable_numeric_intrinsic_stays_declined_by_lane_proof() {
+    let source =
+        kernel("", "out[i] ← value.power(4.0 ÷ 3.0)").replace("→ vacuum {", "→ vacuum ⇥ textus {");
+    rejected(&source, "unproved_call_effect");
+}
+
+#[test]
 fn host_method_call_stays_declined() {
     rejected(
         &kernel(OVER_OUT, "out[i] ← s.host_method(value)"),

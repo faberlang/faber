@@ -806,8 +806,10 @@ pub(super) fn is_construct_call(
 
 /// A value-returning method of a scalar or register-class receiver. It reads
 /// its receiver and arguments and writes nothing: the in-place numeric twins
-/// were desugared to stores before this pass, and none of these families
-/// returns `vacuum` for a value method.
+/// were desugared to stores before this pass, and none of these value methods
+/// returns `vacuum`. A failable intrinsic is admitted only inside its
+/// `CallDefault` handler (or for the existing rounding-glyph special case);
+/// typechecking still validates the error conversion and default.
 fn is_pure_value_method(
     receiver: &HirExpression,
     name: Symbol,
@@ -815,6 +817,7 @@ fn is_pure_value_method(
     types: &TypeTable,
     interner: &Interner,
     numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    failable_intrinsic_is_handled: bool,
 ) -> bool {
     let raw_name = interner.resolve(name);
     let is_rounding_glyph = raw_name.starts_with("__faber_glyph_round:");
@@ -827,7 +830,7 @@ fn is_pure_value_method(
             lookup_method_with_numeric_params(ty, types, lookup_name, argc, numeric_params)
         })
         .is_some_and(|entry| {
-            (!entry.failable || is_rounding_glyph)
+            (!entry.failable || failable_intrinsic_is_handled || is_rounding_glyph)
                 && matches!(
                     entry.receiver,
                     IntrinsicReceiver::Numeric
@@ -1631,6 +1634,8 @@ struct BodyProof<'a> {
     /// Arguments of an inlined call are not visited (a reduction body's
     /// own checks already own them).
     skip_arguments: bool,
+    /// Depth of `CallDefault` bodies protecting failable intrinsic calls.
+    failable_intrinsic_handler_depth: usize,
 }
 
 /// Preserve the declared axis order when turning HIR coordinate bindings into affine variables.
@@ -1961,6 +1966,7 @@ impl BodyProof<'_> {
                 self.frames
                     .last()
                     .map_or(self.numeric_params, |f| f.numeric_params),
+                self.failable_intrinsic_handler_depth > 0,
             ) => {}
             _ => self.decline(expr.span, "unproved_call_effect"),
         }
@@ -2179,6 +2185,12 @@ impl HirVisitor for BodyProof<'_> {
             }
             HirExpressionKind::IteraLockstep { .. } | HirExpressionKind::IteraCampi { .. } => {
                 self.decline(expr.span, "unproved_loop_form");
+            }
+            HirExpressionKind::CallDefault { body, default, .. } => {
+                self.failable_intrinsic_handler_depth += 1;
+                self.visit_block(body);
+                self.failable_intrinsic_handler_depth -= 1;
+                self.visit_expr(default);
             }
             HirExpressionKind::Clausura(..)
             | HirExpressionKind::Handled { .. }
