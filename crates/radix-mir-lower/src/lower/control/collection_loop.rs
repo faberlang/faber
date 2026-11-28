@@ -839,6 +839,19 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
         }
+        // Refuse range sources before lowering any earlier collection expression.
+        // A future range lockstep lowering must handle the whole aligned walk;
+        // partially evaluating a mixed head is not a valid fallback.
+        if let Some(source) = sources
+            .iter()
+            .find(|source| matches!(source.kind, HirExpressionKind::Intervallum { .. }))
+        {
+            self.errors.push(MirError::not_yet(
+                source.span,
+                "itera lockstep source before lista MIR lowering",
+            ));
+            return None;
+        }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
 

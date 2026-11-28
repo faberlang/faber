@@ -565,6 +565,44 @@ functio mutate_range() → vacuum {
 }
 
 #[test]
+fn implied_and_explicit_nested_ranges_keep_distinct_origins() {
+    let unit = test_support::analyze_ok_la(
+        r"
+functio grid(numerus m, numerus n) → vacuum {
+    itera ante m, ab 0‥n sit i, j { nota i, j }
+}
+",
+    );
+    let body = function_body(&unit);
+    let HirStatementKind::Expr(outer) = &body.statements[0].kind else {
+        panic!("expected outer loop");
+    };
+    let HirExpressionKind::Itera { iter, body, .. } = &outer.kind else {
+        panic!("expected outer range loop");
+    };
+    assert!(matches!(
+        iter.kind,
+        HirExpressionKind::Intervallum {
+            implied_start: true,
+            ..
+        }
+    ));
+    let HirStatementKind::Expr(inner) = &body.statements[0].kind else {
+        panic!("expected inner loop");
+    };
+    let HirExpressionKind::Itera { iter, .. } = &inner.kind else {
+        panic!("expected inner range loop");
+    };
+    assert!(matches!(
+        iter.kind,
+        HirExpressionKind::Intervallum {
+            implied_start: false,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn joined_ranges_are_refused_with_the_range_lockstep_issue() {
     assert_issue_kind(
         r#"
