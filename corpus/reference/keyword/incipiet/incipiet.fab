@@ -1,0 +1,69 @@
++++ toml
+term = "incipiet"
+explains = ["incipiet"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Declares the asynchronous program entry point."
+syntax = "main async { … }"
+related = ["incipit", "figendum", "tacebit"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# incipiet — Declares the asynchronous program entry point
+# =============================================================================
+#
+# What this teaches:
+#   • Declares the asynchronous program entry point.
+#   • Related keywords: incipit, figendum, tacebit
+#
+# Common mistakes:
+#   • Calling a `fiet` function without consuming its promissum; use
+#     `figendum`, `variandum`, `reddet`, or `tacebit` inside an `incipiet`.
+#
+# See also: incipit, figendum, tacebit
+# =============================================================================
+
+# main async — async program entry point
+#
+# main async { <body> }
+#
+# GRAMMAR:
+#   asyncEntry :← 'incipit' 'fiet' block
+#
+# EXPECTED OUTPUT:
+#   none — Rust async runtime whitelist (compile-only in harness)
+#
+# BACKEND:
+#   Pairs with `fiet` and await-directed bindings; contrast with incipit
+#   (synchronous entry).
+
+# Helper async finite function
+fn accipe() async → string {
+    # Simulates async finite operation
+    return "datum paratum"
+}
+
+fn metire(string datum) async → int {
+    return datum.length()
+}
+
+# Futura entry point
+main async {
+    print "incipiet initium"
+
+    # Await fiet functions with figendum
+    let string datum ↢ accipe()
+    print "acceptum: §"(datum)
+    let int longitudo ↢ metire(datum)
+    print "longitudo: §"(longitudo)
+    print "opus perfectum"
+}
+
++++ text stdout
+incipiet initium
+acceptum: datum paratum
+longitudo: 13
+opus perfectum

@@ -1,0 +1,65 @@
++++ toml
+term = "fient"
+explains = ["fient"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "cede_stmt", "itera_stmt", "itera_binding", "nota_stmt", "call_expr", "call_suffix", "argument_list", "expression", "literal"]
+category = "async"
+canonical = true
+summary = "Callable posture for asynchronous stream functions."
+syntax = "functio name(…) fient → T"
+related = ["fiunt", "fiet", "cede"]
+# The example code teaches the Latin keyword surface (functio/fiet/…); the
+# frontmatter locale is the SOURCE reader locale, so a Latin example body
+# declares `la` — not `en`, whose pack owns English surfaces.
+locale = "la"
+
++++ faber
+# =============================================================================
+# fient — Asynchronous stream callable posture
+# =============================================================================
+#
+# What this teaches:
+#   • Async stream posture: `fient → T` yields promised pulls of `T`.
+#   • Yield with `cede`; consume the stream with `itera ex` inside an async body.
+#
+# Common mistakes:
+#   • Expecting every backend to lower `fient` — some backends may still fail
+#     closed. Go uses the same lazy range-over-func iterator as `fiunt` and
+#     materializes awaited calls synchronously.
+#
+# See also: fiunt, fiet, cede
+# =============================================================================
+
+# GRAMMAR:
+#   callablePosture :← 'fient'
+#
+# BACKEND:
+#   Rust uses the async-cursor carrier; Go lowers `fient` as its existing lazy
+#   range-over-func iterator and emits awaits synchronously. Other backends may
+#   keep a target-specific refusal.
+
+functio responde() fiet → numerus {
+    nota "await"
+    redde 1
+}
+
+functio stream() fient → numerus {
+    figendum numerus first ← responde()
+    nota "produce §"(first)
+    cede first
+    nota "produce 2"
+    cede 2
+}
+
+incipiet {
+    itera ex stream() sit n {
+        nota "consume §"(n)
+    }
+}
+
++++ text stdout
+await
+produce 1
+consume 1
+produce 2
+consume 2
