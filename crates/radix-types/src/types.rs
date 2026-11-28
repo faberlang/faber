@@ -1154,6 +1154,50 @@ impl TypeTable {
         }
     }
 
+    /// Whether `ty` belongs to the bounded explicit-value family. Aliases and
+    /// access markers peel; unrelated fixed-capacity Pages are excluded.
+    #[must_use]
+    pub fn is_explicit_value(&self, ty: TypeId) -> bool {
+        self.is_explicit_value_inner(ty, false, false, &mut FxHashSet::default())
+    }
+
+    /// Explicit values also remain explicit when wrapped in an option.
+    #[must_use]
+    pub fn is_explicit_value_through_option(&self, ty: TypeId) -> bool {
+        self.is_explicit_value_inner(ty, true, false, &mut FxHashSet::default())
+    }
+
+    fn is_explicit_value_inner(
+        &self,
+        ty: TypeId,
+        through_option: bool,
+        marked: bool,
+        seen: &mut FxHashSet<TypeId>,
+    ) -> bool {
+        if !seen.insert(ty) {
+            return false;
+        }
+        match self.get(ty) {
+            Type::Alias(_, inner) => {
+                self.is_explicit_value_inner(*inner, through_option, marked, seen)
+            }
+            Type::Ref(_, inner) if !marked => {
+                self.is_explicit_value_inner(*inner, through_option, true, seen)
+            }
+            Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::BoundedOcteti { .. }
+            | Type::BoundedTextus { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedQueue { .. }
+            | Type::BoundedStack { .. } => true,
+            _ if through_option => self
+                .nullable_inner(ty)
+                .is_some_and(|inner| self.is_explicit_value_inner(inner, true, false, seen)),
+            _ => false,
+        }
+    }
+
     /// [`Self::is_aliasing_container`] peeled through `T ∪ nihil`: an
     /// unmarked bind of an optional container aliases the container place
     /// through the option.

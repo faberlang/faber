@@ -5850,6 +5850,10 @@ help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{d
 message = "cannot use bounded-buffer value from named place `{name}` without an explicit acquisition"
 help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{de}`"
 
+[diagnostics.SEM067.issues.explicit_value_needs_marker]
+message = "cannot use bounded-buffer value from named place `{name}` without an explicit acquisition"
+help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{de}`"
+
 [diagnostics.SEM067.issues.bounded_buffer_capture]
 message = "cannot capture a bounded-buffer value from named place `{name}`"
 help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{de}`, or pass the buffer as a closure parameter instead"

@@ -942,7 +942,7 @@ impl<'a> BorrowChecker<'a> {
         for param in &func.params {
             self.names.insert(param.def_id, param.name);
             self.named_roots.insert(param.def_id);
-            if is_sem067_bounded_buffer(param.ty, self.types) {
+            if self.types.is_explicit_value(param.ty) {
                 self.bounded_buffer_roots.insert(param.def_id);
             }
             self.ensure_state(param.def_id);
@@ -1129,7 +1129,7 @@ impl<'a> BorrowChecker<'a> {
         if local
             .ty
             .or_else(|| local.init.as_ref().and_then(|init| init.ty))
-            .is_some_and(|ty| is_sem067_bounded_buffer(ty, self.types))
+            .is_some_and(|ty| self.types.is_explicit_value(ty))
         {
             self.bounded_buffer_roots.insert(local.def_id);
         }
@@ -1165,9 +1165,7 @@ impl<'a> BorrowChecker<'a> {
         // A named-place bind of a bounded value must choose an acquisition mode.
         if let Some(source) = Self::root_def_id(init)
             && self.named_roots.contains(&source)
-            && init
-                .ty
-                .is_some_and(|ty| is_sem067_bounded_buffer(ty, self.types))
+            && init.ty.is_some_and(|ty| self.types.is_explicit_value(ty))
             && !local.ty.is_some_and(|ty| {
                 self.types.is_ref_view(ty)
                     || self.types.is_copy_view(ty)
@@ -4486,7 +4484,7 @@ impl HirVisitor for BorrowChecker<'_> {
                         .get(index)
                         .and_then(|source| source.ty)
                         .and_then(|ty| iterable_element_type(ty, self.types))
-                        .is_some_and(|ty| is_sem067_bounded_buffer(ty, self.types))
+                        .is_some_and(|ty| self.types.is_explicit_value(ty))
                     {
                         self.bounded_buffer_roots.insert(*binding);
                     }
@@ -4511,7 +4509,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 let named_roots = self.named_roots.clone();
                 let bounded_buffer_roots = self.bounded_buffer_roots.clone();
                 self.named_roots.insert(*binding);
-                if binding_ty.is_some_and(|ty| is_sem067_bounded_buffer(ty, self.types)) {
+                if binding_ty.is_some_and(|ty| self.types.is_explicit_value(ty)) {
                     self.bounded_buffer_roots.insert(*binding);
                 }
                 self.ensure_state(*binding);
@@ -4635,7 +4633,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 for param in params {
                     self.names.insert(param.def_id, param.name);
                     self.named_roots.insert(param.def_id);
-                    if is_sem067_bounded_buffer(param.ty, self.types) {
+                    if self.types.is_explicit_value(param.ty) {
                         self.bounded_buffer_roots.insert(param.def_id);
                     }
                     self.ensure_state(param.def_id);
@@ -4797,22 +4795,6 @@ impl HirVisitor for BorrowChecker<'_> {
     }
 }
 
-/// Bounded-buffer family named by the SEM067 ruling, excluding unrelated fixed-capacity types.
-fn is_sem067_bounded_buffer(ty: TypeId, types: &TypeTable) -> bool {
-    let (_, carrier) = types.peel_access_marker(ty);
-    match types.get(carrier) {
-        Type::Alias(_, inner) => is_sem067_bounded_buffer(*inner, types),
-        Type::BoundedArray { .. }
-        | Type::RangedArray { .. }
-        | Type::BoundedOcteti { .. }
-        | Type::BoundedTextus { .. }
-        | Type::BoundedAscii { .. }
-        | Type::BoundedQueue { .. }
-        | Type::BoundedStack { .. } => true,
-        _ => false,
-    }
-}
-
 /// Infer an iteration binder type from a collection value, if its HIR row does not carry one.
 fn iterable_element_type(ty: TypeId, types: &TypeTable) -> Option<TypeId> {
     let (_, carrier) = types.peel_access_marker(ty);
@@ -4846,9 +4828,7 @@ impl HirVisitor for BoundedBufferCaptureFinder<'_> {
         {
             self.captures.insert(*def_id);
         }
-        if expr
-            .ty
-            .is_some_and(|ty| is_sem067_bounded_buffer(ty, self.types))
+        if expr.ty.is_some_and(|ty| self.types.is_explicit_value(ty))
             && let Some(root) = BorrowChecker::root_def_id(expr)
             && self.named_roots.contains(&root)
         {

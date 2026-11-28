@@ -453,7 +453,11 @@ fn declaration_parse_messages_use_the_pack_keyword() {
 fn bounded_named_place_and_capture_render_localized_guidance() {
     for locale in ["en", "la"] {
         let pack = load_pack(locale);
-        for issue in ["bounded_buffer_named_place", "bounded_buffer_capture"] {
+        for issue in [
+            "bounded_buffer_named_place",
+            "bounded_buffer_capture",
+            "explicit_value_needs_marker",
+        ] {
             let diagnostic = Diagnostic::error("SEM067")
                 .with_code("SEM067")
                 .with_arg("issue", issue)

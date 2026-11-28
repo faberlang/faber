@@ -107,3 +107,48 @@ fn pages_is_buffer_class_and_words_is_value_class() {
     assert!(!types.is_scalar_for_access_marker(pages));
     assert_eq!(types.first_authored_pages(), Some(count));
 }
+
+#[test]
+fn explicit_value_family_and_options() {
+    use crate::{AccessMarker, DefId, Type, TypeId};
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Numerus);
+    let n = types.intern_index(IndexExpr::Literal(4));
+    let family = [
+        types.bounded_array(int, n),
+        types.ranged_array(int, 1, Some(4)),
+        types.ranged_array(int, 1, None),
+        types.bounded_octeti(n),
+        types.bounded_textus(n),
+        types.bounded_ascii(n),
+        types.bounded_queue(int, n),
+        types.bounded_stack(int, n),
+    ];
+    for (i, ty) in family.into_iter().enumerate() {
+        let alias = types.intern(Type::Alias(DefId(i as u32), ty));
+        let marked = types.access_marker(AccessMarker::Ref, alias);
+        let optional = types.option(alias);
+        let alias_option = types.intern(Type::Alias(DefId(100 + i as u32), optional));
+        assert!(types.is_explicit_value(ty));
+        assert!(types.is_explicit_value(marked));
+        assert!(!types.is_explicit_value(alias_option));
+        assert!(types.is_explicit_value_through_option(alias_option));
+    }
+    let pages = types.pages(n);
+    let words = types.words(n);
+    let list = types.array(int);
+    for ty in [pages, words, list, int] {
+        let option = types.option(ty);
+        assert!(!types.is_explicit_value(ty));
+        assert!(!types.is_explicit_value_through_option(option));
+    }
+    let nihil = types.primitive(Primitive::Nihil);
+    let union = types.intern(Type::Union(vec![family[0], nihil]));
+    assert!(types.is_explicit_value_through_option(union));
+    let next = u32::try_from(types.type_count()).unwrap();
+    let cycle = types.intern(Type::Alias(DefId(500), TypeId(next)));
+    assert!(!types.is_explicit_value(cycle));
+    assert!(!types.is_explicit_value_through_option(cycle));
+    assert!(types.is_aliasing_container(family[0]));
+    assert!(types.is_aliasing_container(pages));
+}

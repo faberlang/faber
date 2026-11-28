@@ -434,3 +434,22 @@ fn air_purity_first_reduction_sort_and_recovery_issues_render_through_the_catalo
         assert_eq!(help, super::AIR_PURITY_HELP, "{issue}");
     }
 }
+
+#[test]
+fn explicit_value_marker_and_capture_have_distinct_catalog_help() {
+    for issue in [
+        "explicit_value_needs_marker",
+        "bounded_buffer_named_place",
+        "bounded_buffer_capture",
+    ] {
+        let args = [DiagnosticArg::new("issue", issue)];
+        let help = super::semantic_help(SemanticErrorKind::BoundedBufferCapture, &args).unwrap();
+        for marker in ["copy", "own", "ref"] {
+            assert!(help.contains(marker), "{issue}: {help}");
+        }
+        assert_eq!(
+            help.contains("closure parameter"),
+            issue == "bounded_buffer_capture"
+        );
+    }
+}

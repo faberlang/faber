@@ -477,7 +477,7 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         SemanticErrorKind::ConstSharedIntoVar => Some(semantic_const_shared_into_var_help(args)),
         SemanticErrorKind::CopyNonduplicable => Some(semantic_copy_nonduplicable_help(args)),
         SemanticErrorKind::BoundedBufferCapture => Some(
-            if arg_value(args, "issue") == Some("bounded_buffer_named_place") {
+            if matches!(arg_value(args, "issue"), Some("bounded_buffer_named_place" | "explicit_value_needs_marker")) {
                 "bounded buffers are explicit values: bind with `copy`, `own`, or `ref`"
             } else {
                 "bounded buffers are explicit values: bind with `copy`, `own`, or `ref`, or pass the buffer as a closure parameter instead"
