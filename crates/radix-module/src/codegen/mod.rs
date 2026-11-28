@@ -2084,6 +2084,7 @@ fn emit_provider_module_code(
             interner: provider.interner(),
             libraries: &radix_hir::LibraryRegistry::default(),
             test_selection: None,
+            host_worker_count: None,
             function_facts: None,
             shape_obligations: Some(&shape_obligations),
             tensor_edge_policies: Some(provider.tensor_edge_policies()),
