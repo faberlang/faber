@@ -163,3 +163,83 @@ fn construct_non_extent_type_is_refused_by_name() {
         "expected name_not_value for scalar type in value position, got: {found:?}"
     );
 }
+
+#[test]
+fn lockstep_reduction_sources_resolve_before_shadowing_binders() {
+    let source =
+        "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → tensor<numerus, [4]> {
+    sit _ v ← reducta via summa ex a et b sit a et b { redde a * b }
+    redde a
+}";
+    let pack = crate::locale::latin_locale_pack();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "parse errors: {:?}", parsed.errors);
+    let program = parsed.program.take().unwrap();
+    let mut resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    crate::passes::collect::collect(&program, &mut resolver, &mut types).unwrap();
+    crate::passes::resolve::resolve(&program, &mut resolver, &parsed.interner, &mut types).unwrap();
+    let (lowered, errors) = crate::lower::lower(crate::lower::LowerRequest {
+        program: &program,
+        resolver: &mut resolver,
+        types: &mut types,
+        interner: &mut parsed.interner,
+        cli_program: None,
+        locale_pack: Some(&pack),
+        annotation_contracts: None,
+    });
+    assert!(errors.is_empty(), "lowering errors: {errors:?}");
+    let radix_hir::HirItemKind::Function(function) = &lowered.hir.items[0].kind else {
+        panic!("function")
+    };
+    #[derive(Default)]
+    struct Reductions(Vec<HirExpression>);
+    impl HirVisitor for Reductions {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(expr.kind, HirExpressionKind::Reduction { .. }) {
+                self.0.push(expr.clone());
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut reductions = Reductions::default();
+    reductions.visit_block(function.body.as_ref().unwrap());
+    assert_eq!(reductions.0.len(), 1);
+    let HirExpressionKind::Reduction {
+        source,
+        lockstep,
+        binding: Some(binding),
+        body: Some(body),
+        ..
+    } = &reductions.0[0].kind
+    else {
+        panic!("reduction")
+    };
+    assert_eq!(lockstep.len(), 1);
+    assert!(matches!(source.kind, HirExpressionKind::Path(id) if id == function.params[0].def_id));
+    assert!(
+        matches!(lockstep[0].source.kind, HirExpressionKind::Path(id) if id == function.params[1].def_id)
+    );
+    assert_ne!(binding.0, function.params[0].def_id);
+    assert_ne!(lockstep[0].binding.0, function.params[1].def_id);
+    #[derive(Default)]
+    struct Paths(Vec<radix_types::DefId>);
+    impl HirVisitor for Paths {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Path(id) = expr.kind {
+                self.0.push(id);
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut paths = Paths::default();
+    paths.visit_block(body);
+    assert!(paths.0.contains(&binding.0));
+    assert!(paths.0.contains(&lockstep[0].binding.0));
+    let radix_hir::HirStatementKind::Redde(Some(after)) =
+        &function.body.as_ref().unwrap().statements[1].kind
+    else {
+        panic!("return after reduction")
+    };
+    assert!(matches!(after.kind, HirExpressionKind::Path(id) if id == function.params[0].def_id));
+}

@@ -313,3 +313,54 @@ fn kernel_coordinates_use_i32() {
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32)
     ));
 }
+
+#[test]
+fn range_and_tensor_lockstep_are_not_desugared_as_tensor_indexing() {
+    let mut types = TypeTable::new();
+    let (elem, tensor) = tensor_types(&mut types);
+    let range_ty = types.intervallum(elem);
+    let range = HirExpression {
+        id: HirId(40),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(path(DefId(50), 41, elem)),
+            end: Box::new(path(DefId(51), 42, elem)),
+            step: None,
+            implied_start: true,
+            kind: radix_hir::HirRangeKind::Exclusive,
+        },
+        ty: Some(range_ty),
+        span: Span::default(),
+    };
+    for (first, second) in [
+        (range.clone(), path(SECOND, 12, tensor)),
+        (path(FIRST, 11, tensor), range.clone()),
+    ] {
+        let mut hir = module(reduction(first, second, elem));
+        desugar(&mut hir, &mut types, &mut Interner::new());
+        let HirStatementKind::Expr(expr) = &hir.entry.as_ref().unwrap().statements[0].kind else {
+            panic!("reduction")
+        };
+        let HirExpressionKind::Reduction {
+            source, lockstep, ..
+        } = &expr.kind
+        else {
+            panic!("mixed sources must remain a lockstep reduction")
+        };
+        assert_eq!(lockstep.len(), 1);
+        assert!(
+            matches!(
+                source.kind,
+                HirExpressionKind::Intervallum {
+                    implied_start: true,
+                    ..
+                }
+            ) || matches!(
+                lockstep[0].source.kind,
+                HirExpressionKind::Intervallum {
+                    implied_start: true,
+                    ..
+                }
+            )
+        );
+    }
+}

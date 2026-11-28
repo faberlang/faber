@@ -1293,3 +1293,17 @@ functio declined(numerus n, lista<numerus> left, lista<numerus> right) → vacuu
         "itera_filum_requires_single_source",
     );
 }
+
+#[test]
+fn nested_lockstep_mixed_range_and_collection_keeps_mixed_mode_diagnostic() {
+    for source in [
+        "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ante n, ex xs et 0‥n sit outer, x et i { nota outer, x, i } }",
+        "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ante n, ex 0‥n et xs sit outer, i et x { nota outer, x, i } }",
+    ] {
+        assert_issue_kind(
+            source,
+            crate::SemanticErrorKind::LoweringError,
+            "itera_lockstep_mixed_source_modes",
+        );
+    }
+}

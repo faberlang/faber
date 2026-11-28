@@ -208,3 +208,46 @@ fn lockstep_coordinate_does_not_shadow_source() {
     assert!(matches!(sources[1].kind, HirExpressionKind::Path(id) if id == i.def_id));
     assert_ne!(coordinates[0].0, i.def_id);
 }
+
+#[test]
+fn nested_lockstep_sources_see_outer_range_binder_before_shadowing() {
+    let unit = analyze_ok_la(
+        "incipit {\n    itera ante 2, ex [i, i] et [i, i] sit i, i et j { nota i, j }\n}",
+    );
+    let outer = entry_itera(&unit);
+    let HirExpressionKind::Itera { binding, body, .. } = &outer.kind else {
+        panic!("outer range")
+    };
+    let HirStatementKind::Expr(inner) = &body.statements[0].kind else {
+        panic!("inner loop")
+    };
+    let HirExpressionKind::IteraLockstep {
+        sources,
+        bindings,
+        body,
+        ..
+    } = &inner.kind
+    else {
+        panic!("inner lockstep")
+    };
+    #[derive(Default)]
+    struct Paths(Vec<radix_types::DefId>);
+    impl radix_hir::visit::HirVisitor for Paths {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Path(id) = expr.kind {
+                self.0.push(id);
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    for source in sources {
+        let mut paths = Paths::default();
+        radix_hir::visit::HirVisitor::visit_expr(&mut paths, source);
+        assert_eq!(paths.0, vec![*binding, *binding]);
+    }
+    assert_ne!(bindings[0].0, *binding);
+    let mut paths = Paths::default();
+    radix_hir::visit::HirVisitor::visit_block(&mut paths, body);
+    assert!(paths.0.contains(&bindings[0].0));
+    assert!(paths.0.contains(&bindings[1].0));
+}
