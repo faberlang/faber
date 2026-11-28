@@ -1261,7 +1261,7 @@ pub(super) fn check_reduction_expr(
 ///
 /// A range has no coordinates, no buckets and no lanes, so `at`, `per` and `thread` are
 /// refused by name. Positional arg-extrema are refused; `first` selects the first range value
-/// matching its required predicate body and is always optional. Extrema are optional unless an
+/// matching an optional predicate body and is always optional. Extrema are optional unless an
 /// identity is written or the range's constant bounds prove it nonempty.
 #[allow(clippy::too_many_arguments)]
 fn check_range_reduction_expr(
@@ -1308,6 +1308,7 @@ fn check_range_reduction_expr(
                     | HirReductionOp::Product
                     | HirReductionOp::Max
                     | HirReductionOp::Min
+                    | HirReductionOp::First
             ) || (op == HirReductionOp::Count && implied_start_range(source)) =>
         {
             checker.constant_range_loop_type(source, bound)
@@ -1351,7 +1352,8 @@ fn check_range_reduction_expr(
         op,
         HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count | HirReductionOp::First
     ) {
-        let bodyless_fold = bodyless_value && op == HirReductionOp::Count;
+        let bodyless_fold =
+            bodyless_value && matches!(op, HirReductionOp::Count | HirReductionOp::First);
         if !bodyless_fold && term_ty != boolean {
             refuse(checker, "reducta_term_type_not_bool");
         }
