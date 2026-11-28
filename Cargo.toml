@@ -36,7 +36,8 @@ resolver = "2"
 # list from `cargo tree -p faber -e normal,dev --prefix none`: it is the
 # workspace part of faber's default-feature dependency and test-support
 # closure, minus the crates that only emit or drive another target —
-# radix-hir-* other than radix-hir, radix-mir-{llvm,metal,wgsl,wasm,fmir,sexp},
+# radix-hir-* other than radix-hir and radix-hir-faber,
+# radix-mir-{llvm,metal,wgsl,wasm,fmir,sexp},
 # radix-kir-ptx, and the GPU device runtimes (metal, cuda, amd). The CPU route
 # keeps radix-device-core, -cpu and -cluster. Re-derive after changing a
 # feature or dependency. `cargo test` at the root then exercises this set;
@@ -49,6 +50,7 @@ default-members = [
     "crates/radix",
     "crates/radix-module",
     "crates/radix-codegen-shared",
+    "crates/radix-hir-faber",
     "crates/radix-mir",
     "crates/radix-mir-lower",
     "crates/radix-mir-clif",
