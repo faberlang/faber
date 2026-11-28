@@ -588,11 +588,12 @@ pub struct DeviceProgramBuildOptions {
     /// dispatcher honor `right_transposed`: today the unspanned MSL and NVVM images.
     pub resident_transposes: bool,
     /// Give a matrix product or a row operation (softmax, causal softmax, RMS norm, layer norm) a
-    /// group of its own: the epilogue after it, and the computation before a product, become
-    /// separate elementwise kernels connected through the buffer the recipe writes
-    /// ([`crate::kernel_decomposition::decompose_kernel_function_split`]). Without it the fused
-    /// body is one kernel carrying the recipe's plan. Only for a target whose launch owns the bare
-    /// recipes (the KIR product and row recipes).
+    /// group of its own: the epilogue after it, and the computation before it, become separate
+    /// elementwise kernels connected through the buffer the recipe reads or writes
+    /// ([`crate::kernel_decomposition::decompose_kernel_function_split`]). The additive-mask prefix
+    /// of masked softmax stays fused into its row recipe. Without it the fused body is one kernel
+    /// carrying the recipe's plan. Only for a target whose launch owns the bare recipes (the KIR
+    /// product and row recipes).
     pub split_recipes: bool,
 }
 

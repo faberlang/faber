@@ -275,10 +275,10 @@ fn is_plain_move(statement: &MirStatement) -> bool {
 /// With `split_recipes`, a matrix product or row operation (see [`is_splittable_recipe`]) owns its
 /// group alone with the moves around it: the computation that follows it (a fused epilogue) opens
 /// its own elementwise group, which reads the recipe's result from the buffer the recipe's group
-/// exposes, and the computation of a lineage-free prefix before a product closes into its own
-/// group (a row operation keeps its prefix: the additive mask of a masked softmax is part of its
-/// plan). Only a consumer that launches those bare operations (the KIR recipes) may ask for it;
-/// without it the fused forms keep their single group, as every other consumer expects.
+/// exposes, and the computation of a lineage-free prefix before a product or row operation closes
+/// into its own group. The one additive-mask prefix of masked softmax remains part of its plan.
+/// Only a consumer that launches those bare operations (the KIR recipes) may ask for it; without it
+/// the fused forms keep their single group, as every other consumer expects.
 ///
 /// # Errors
 ///
@@ -446,6 +446,61 @@ pub fn decompose_kernel_function_split(
             crate::collection_ops::statement_collection_op(held).filter(|op| is_recipe_op(*op))
         })
     };
+    // KIR's row-softmax recipe can take the additive-mask idiom as its input, but not a general
+    // elementwise prefix. Keep only that exact one-add prefix fused; other producers become an
+    // upstream stage whose output the row recipe reads.
+    let row_keeps_mask_prefix = |current: &[usize], row_index: usize| {
+        let row_statement = &block.statements[row_index];
+        let MirStatementKind::RuntimeCall { call, .. } = &row_statement.kind else {
+            return false;
+        };
+        if call.intrinsic != crate::MirIntrinsic::Collection(crate::MirCollectionOp::TensorSoftmax)
+        {
+            return false;
+        }
+        let Some(row_input) = call.args.first().and_then(|operand| match operand {
+            MirOperand::Place(place) if place.projections.is_empty() => Some(place.base.clone()),
+            MirOperand::Temp(temp) => Some(MirPlaceBase::Temp(*temp)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let mut additions = current.iter().copied().filter(|&at| {
+            crate::collection_ops::statement_collection_op(&block.statements[at])
+                == Some(crate::MirCollectionOp::TensorAdd)
+        });
+        let Some(addition_at) = additions.next() else {
+            return false;
+        };
+        if additions.next().is_some()
+            || current
+                .iter()
+                .any(|&at| at != addition_at && !is_plain_move(&block.statements[at]))
+        {
+            return false;
+        }
+        if crate::read_analysis::statement_destination_place(&block.statements[addition_at])
+            .is_none_or(|place| !place.projections.is_empty() || place.base != row_input)
+        {
+            return false;
+        }
+        let mut indices = current.to_vec();
+        indices.push(row_index);
+        let candidate = build_subchain_function(
+            function,
+            &indices,
+            &[],
+            false,
+            false,
+            None,
+            validation.types.as_table(),
+        );
+        matches!(
+            resolve_subchain_plan(&candidate, function, validation),
+            Ok(CollectionKernelPlan::RowSoftmax(plan))
+                if plan.batched.as_ref().is_some_and(|batch| batch.mask.is_some())
+        )
+    };
     let mut index = 0usize;
     while index < block.statements.len() {
         let statement = &block.statements[index];
@@ -485,8 +540,10 @@ pub fn decompose_kernel_function_split(
                 if current_has_recipe
                     || !current_lineage.is_empty()
                     || (split_recipes
-                        && op == crate::MirCollectionOp::TensorMatMul
-                        && group_computes(&current))
+                        && group_computes(&current)
+                        && (op == crate::MirCollectionOp::TensorMatMul
+                            || (is_splittable_recipe(op)
+                                && !row_keeps_mask_prefix(&current, index))))
                 {
                     close_current(
                         &mut slices,

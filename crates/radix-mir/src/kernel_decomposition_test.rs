@@ -3880,26 +3880,109 @@ fn split_recipes_cut_the_computation_after_a_row_operation() {
 }
 
 #[test]
-fn split_recipes_keep_the_prefix_of_a_row_operation() {
-    // `s = add(x, mask); r = softmax(s)`: the additive mask is part of the softmax's plan.
+fn split_recipes_stage_unmasked_additions_before_softmax() {
+    let mut types = TypeTable::new();
+    let r2 = rank2_tensor_ty(&mut types, [4, 4]);
+    let r3 = rank3_tensor_ty(&mut types, [2, 4, 4]);
+    for shape in [r2, r3] {
+        let function = device_function(
+            &[(0, shape), (1, shape)],
+            vec![
+                collection_statement(MirCollectionOp::TensorAdd, &[0, 1], 2, shape),
+                collection_statement(MirCollectionOp::TensorSoftmax, &[2], 3, shape),
+            ],
+            Some(3),
+            shape,
+        );
+        let decomposition = split_decomposition(&function, &types).expect("the body splits");
+        let [addition, row] = decomposition.subchains.as_slice() else {
+            panic!("expected two stages: {:?}", decomposition.subchains);
+        };
+        assert!(matches!(addition.plan, CollectionKernelPlan::Elementwise));
+        assert_eq!(addition.statements, vec![0]);
+        assert!(matches!(row.plan, CollectionKernelPlan::RowSoftmax(_)));
+        assert_eq!(row.statements, vec![1]);
+        assert_eq!(row.consumes, vec![0]);
+        assert_eq!(addition.outputs, vec![MirLocalId(2)]);
+    }
+}
+
+#[test]
+fn split_recipes_stage_a_general_elementwise_prefix_before_a_row_operation() {
+    // `t = mul(x, y); s = softmax(t)`: unlike the additive-mask idiom, the input transform is
+    // not part of the row recipe and must produce a buffer for its standalone row stage.
     let mut types = TypeTable::new();
     let r2 = rank2_tensor_ty(&mut types, [4, 4]);
     let function = device_function(
         &[(0, r2), (1, r2)],
         vec![
-            collection_statement(MirCollectionOp::TensorAdd, &[0, 1], 2, r2),
+            collection_statement(MirCollectionOp::TensorMul, &[0, 1], 2, r2),
             collection_statement(MirCollectionOp::TensorSoftmax, &[2], 3, r2),
         ],
         Some(3),
         r2,
     );
+    let ordinary = decompose_kernel_function(&function, &MirValidationContext::new(&types))
+        .expect("the ordinary fused form remains representable");
+    assert_eq!(ordinary.subchains.len(), 1);
     let decomposition = split_decomposition(&function, &types).expect("the body splits");
-    assert_eq!(
-        decomposition.subchains.len(),
-        1,
-        "{:?}",
-        decomposition.subchains
+    assert_eq!(decomposition.subchains.len(), 2);
+    let [input, row] = decomposition.subchains.as_slice() else {
+        unreachable!()
+    };
+    assert!(matches!(input.plan, CollectionKernelPlan::Elementwise));
+    assert_eq!(input.statements, vec![0]);
+    assert!(matches!(row.plan, CollectionKernelPlan::RowSoftmax(_)));
+    assert_eq!(row.statements, vec![1]);
+    assert_eq!(row.consumes, vec![0]);
+    assert_eq!(row.outputs, vec![MirLocalId(3)]);
+}
+
+#[test]
+fn split_row_elementwise_reduction_stages_keep_order_and_dependencies() {
+    // `s = softmax(x); t = mul(s, y); r = sum_axis(t, 1)`: each recipe/transform is a
+    // stage, and the two consumers must bind the immediately preceding stage's shape and value.
+    let mut types = TypeTable::new();
+    let r2 = rank2_tensor_ty(&mut types, [4, 4]);
+    let r1 = rank1_tensor_ty(&mut types, 4);
+    let function = device_function(
+        &[(0, r2), (1, r2)],
+        vec![
+            collection_statement(MirCollectionOp::TensorSoftmax, &[0], 2, r2),
+            collection_statement(MirCollectionOp::TensorMul, &[2, 1], 3, r2),
+            collection_statement_operands(
+                MirCollectionOp::TensorSumAxis,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                ],
+                4,
+                r1,
+            ),
+        ],
+        Some(4),
+        r1,
     );
+    let decomposition = split_decomposition(&function, &types).expect("the stages resolve");
+    assert_eq!(decomposition.subchains.len(), 3);
+    let [row, elementwise, reduction] = decomposition.subchains.as_slice() else {
+        unreachable!()
+    };
+    assert!(matches!(row.plan, CollectionKernelPlan::RowSoftmax(_)));
+    assert_eq!(row.statements, vec![0]);
+    assert!(matches!(
+        elementwise.plan,
+        CollectionKernelPlan::Elementwise
+    ));
+    assert_eq!(elementwise.statements, vec![1]);
+    assert_eq!(elementwise.consumes, vec![0]);
+    assert!(matches!(
+        reduction.plan,
+        CollectionKernelPlan::AxisReduction(_)
+    ));
+    assert_eq!(reduction.statements, vec![2]);
+    assert_eq!(reduction.consumes, vec![1]);
+    assert_eq!(reduction.outputs, vec![MirLocalId(4)]);
 }
 
 #[test]

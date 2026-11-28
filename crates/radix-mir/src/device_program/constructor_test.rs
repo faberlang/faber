@@ -732,6 +732,119 @@ fn constructor_decomposes_multi_recipe_body_into_subchain_kernels() {
         .expect("the decomposed program passes the shared semantic gate");
 }
 
+/// A split row stage, elementwise stage, and axis reduction are materialized as separate kernels;
+/// buffer identity and typed shape carry each dependency through the constructor.
+#[test]
+fn constructor_splits_row_elementwise_reduction_with_buffer_dependencies() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let r2 = rank2_tensor_ty(&mut types, [4, 4]);
+    let r1 = rank1_tensor_ty(&mut types, 4);
+    let reduction = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(4))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorSumAxis),
+                args: vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                    MirOperand::Constant(crate::MirConstant::Int(1)),
+                ],
+                return_ty: r1,
+            },
+        },
+        span: span(),
+    };
+    let function = device_function(
+        1,
+        &mut interner,
+        "row_loss",
+        &[
+            (0, "x", r2),
+            (1, "y", r2),
+            (2, "probabilities", r2),
+            (3, "weighted", r2),
+            (4, "loss", r1),
+        ],
+        &[0, 1],
+        vec![
+            collection_statement(MirCollectionOp::TensorSoftmax, &[0], 2, r2),
+            collection_statement(MirCollectionOp::TensorMul, &[2, 1], 3, r2),
+            reduction,
+        ],
+        Some(MirOperand::Place(MirPlace::local(MirLocalId(4)))),
+        Vec::new(),
+        r1,
+        true,
+    );
+    let validated = validated(&types, vec![function]);
+    let mut options = crate::device_program::DeviceProgramBuildOptions::default();
+    options.split_recipes = true;
+    let (program, semantics, _, emissions) =
+        crate::device_program::build_device_program_with_emissions(
+            &validated,
+            &interner,
+            &MirCompanionMap::default(),
+            None,
+            DeviceProgramLifetime::SingleRun,
+            0,
+            &fixture_metadata(&validated.program().functions),
+            &options,
+            None,
+        )
+        .expect("the fused row-loss body becomes three kernels");
+    assert_eq!(program.kernels.len(), 3);
+    assert!(matches!(
+        program.kernels[0].plan,
+        CollectionKernelPlan::RowSoftmax(_)
+    ));
+    assert!(matches!(
+        program.kernels[1].plan,
+        CollectionKernelPlan::Elementwise
+    ));
+    assert!(matches!(
+        program.kernels[2].plan,
+        CollectionKernelPlan::AxisReduction(_)
+    ));
+    assert_eq!(emissions.len(), 3);
+
+    let buffer_for_local = |stage: usize, local: MirLocalId| {
+        let emission = &emissions[stage];
+        let kernel = &program.kernels[stage];
+        let binding = std::iter::once(&emission.signature.input)
+            .chain(&emission.signature.extra_inputs)
+            .chain(std::iter::once(&emission.signature.output))
+            .chain(&emission.signature.extra_outputs)
+            .find(|resource| {
+                resource.kind == MirKernelResourceKind::StorageBuffer
+                    && resource.source_local == Some(local)
+            })
+            .expect("the source local is a storage resource");
+        kernel
+            .resources
+            .iter()
+            .find(|resource| {
+                resource.binding.group == binding.group
+                    && resource.binding.binding == binding.binding
+            })
+            .expect("the signature resource has a program buffer")
+    };
+    let row_output = buffer_for_local(0, MirLocalId(2));
+    let elementwise_input = buffer_for_local(1, MirLocalId(2));
+    assert_eq!(row_output.buffer.id, elementwise_input.buffer.id);
+    assert_eq!(row_output.version.shape, Some(vec![4, 4]));
+    assert_eq!(elementwise_input.version.shape, Some(vec![4, 4]));
+    let elementwise_output = buffer_for_local(1, MirLocalId(3));
+    let reduction_input = buffer_for_local(2, MirLocalId(3));
+    assert_eq!(elementwise_output.buffer.id, reduction_input.buffer.id);
+    assert_eq!(elementwise_output.version.shape, Some(vec![4, 4]));
+    assert_eq!(reduction_input.version.shape, Some(vec![4, 4]));
+    let reduction_output = buffer_for_local(2, MirLocalId(4));
+    assert_eq!(reduction_output.version.shape, Some(vec![4]));
+    program
+        .validate_with_semantics(&semantics)
+        .expect("the staged dependencies validate");
+}
+
 /// Each kernel's emission is the body, signature and subchain types it was
 /// emitted from: for a decomposed function, the subchain's own synthetic body
 /// (one recipe statement) and a signature whose resources are the kernel's
