@@ -288,9 +288,6 @@ pub struct CCodegen<'a> {
     discard_binding_exprs: FxHashSet<HirId>,
     /// Semantic word-division route rows keyed by binary-expression identity.
     word_routes: FxHashMap<HirId, radix_hir::WordRouteFact>,
-    /// Range expression IDs whose zero start was implied by an `exclusive`/`inclusive`
-    /// loop head: their walk is ascending only, never a descending hull.
-    implied_range_starts: FxHashSet<HirId>,
 }
 
 impl<'a> CCodegen<'a> {
@@ -311,7 +308,6 @@ impl<'a> CCodegen<'a> {
             cli: None,
             discard_binding_exprs: FxHashSet::default(),
             word_routes: FxHashMap::default(),
-            implied_range_starts: FxHashSet::default(),
         }
     }
 
@@ -345,14 +341,8 @@ impl<'a> CCodegen<'a> {
         self.word_routes = routes.into_iter().collect();
     }
 
-    /// Supply semantic witnesses for zero-start range syntax.
-    ///
-    /// The IDs must belong to this codegen module's HIR; an ID absent from the
-    /// set keeps the bidirectional explicit-range walk. Copies only the IDs
-    /// supplied; it does not infer an implied start from a literal zero.
-    pub fn set_implied_range_starts(&mut self, starts: &[HirId]) {
-        self.implied_range_starts = starts.iter().copied().collect();
-    }
+    /// Retained for callers using presentation data; range direction comes from HIR.
+    pub fn set_implied_range_starts(&mut self, _starts: &[HirId]) {}
 
     /// Replace namespace call facts keyed by receiver `DefId` and member `Symbol` in this module.
     ///
@@ -783,7 +773,6 @@ impl CCodegen<'_> {
             cli: self.cli.clone(),
             discard_binding_exprs: self.discard_binding_exprs.clone(),
             word_routes: self.word_routes.clone(),
-            implied_range_starts: &self.implied_range_starts,
             cli_bindings: FxHashMap::default(),
             cli_entry_var: None,
             awaiting_async_function: None,
@@ -979,9 +968,6 @@ pub(crate) struct Emitter<'a> {
     discard_binding_exprs: FxHashSet<HirId>,
     /// Semantic word-division routes carried by the matching analyzed sidecar.
     word_routes: FxHashMap<HirId, radix_hir::WordRouteFact>,
-    /// Range expression IDs whose zero start was implied by an `exclusive`/`inclusive`
-    /// loop head: their walk is ascending only, never a descending hull.
-    implied_range_starts: &'a FxHashSet<HirId>,
     /// A binding holding a CLI argument record: its surface index and the
     /// claimed C variable name, by definition id.
     cli_bindings: FxHashMap<DefId, (usize, String)>,

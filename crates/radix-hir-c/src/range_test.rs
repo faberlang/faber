@@ -58,3 +58,10 @@ fn implied_zero_bounds_execute_as_ascending_member_sets() {
         "negative implied bounds are empty, inclusive zero runs once, explicit walks descend"
     );
 }
+
+/// Bounds and strides are held once even when an implied range is empty.
+#[test]
+fn implied_empty_range_evaluates_bound_and_step_once() {
+    let source = "fn bound() → int { print 11\n return -1 }\nfn stride() → int { print 22\n return 2 }\nmain {\n    for inclusive bound() step stride() let i { print i }\n    for range 3 … 0 step 2 let j { print j }\n}";
+    assert_eq!(run_c(source), "11\n22\n3\n1\n");
+}

@@ -351,6 +351,7 @@ impl Emitter<'_> {
             end,
             step,
             kind,
+            implied_start,
             ..
         } = &range.kind
         else {
@@ -358,7 +359,7 @@ impl Emitter<'_> {
         };
         // A loop head whose zero start was implied (`exclusive n` / `inclusive n`)
         // never walks downward: an end below zero simply holds no members.
-        let implied = self.implied_range_starts.contains(&range.id);
+        let implied = *implied_start;
         let n = self.temps;
         self.temps += 1;
         let start_raw = format!("faber_a{n}");
