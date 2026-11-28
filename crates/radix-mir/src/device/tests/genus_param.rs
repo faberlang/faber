@@ -771,6 +771,58 @@ fn tensor_fields_flatten_with_read_and_mut_readwrite_bindings() {
 }
 
 #[test]
+fn mutable_read_and_written_fields_keep_bindings_and_disable_legacy_output() {
+    let run = run_with_mut(
+        &[Field::F32, Field::Tensor, Field::Tensor],
+        &[1, 2],
+        "Gi",
+        Body::MixedTensorAndUniformWrite {
+            scalar_field: 0,
+            read_tensor: 1,
+            write_tensor: 2,
+        },
+        true,
+    );
+    assert!(run.gate.is_capable(), "{:?}", shapes(&run.gate));
+    let signature = run.signature.expect("mixed class signature");
+    let resources: Vec<_> = signature
+        .resources_by_binding()
+        .map(|r| {
+            (
+                r.binding,
+                r.role,
+                r.access,
+                r.source_local,
+                r.source_field(),
+            )
+        })
+        .collect();
+    use crate::abi::{MirKernelResourceAccess as Access, MirKernelResourceRole as Role};
+    assert_eq!(
+        resources,
+        vec![
+            (
+                0,
+                Role::Input,
+                Access::Read,
+                Some(MirLocalId(0)),
+                Some(sym(1))
+            ),
+            (
+                1,
+                Role::Output,
+                Access::ReadWrite,
+                Some(MirLocalId(0)),
+                Some(sym(2))
+            ),
+            (2, Role::Input, Access::Read, Some(MirLocalId(0)), None),
+            (3, Role::Input, Access::Read, Some(MirLocalId(1)), None),
+        ]
+    );
+    assert_eq!(signature.output.binding, 1);
+}
+
+#[test]
 fn mutable_class_tensor_reads_stay_inputs_and_legacy_output_uses_last_parameter() {
     let run = run_with_mut(&[Field::Tensor], &[0], "Gi", Body::TensorRead(0), true);
     assert!(run.gate.is_capable(), "{:?}", shapes(&run.gate));
