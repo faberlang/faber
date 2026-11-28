@@ -3930,3 +3930,7 @@ mod ref_param_arg_test;
 #[cfg(test)]
 #[path = "lower/return_shape_test.rs"]
 mod return_shape_test;
+
+#[cfg(test)]
+#[path = "lower/failable_copy_test.rs"]
+mod failable_copy_test;
