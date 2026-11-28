@@ -227,6 +227,31 @@ fn a_loop_to_a_signed_endpoint_of_unknown_sign_proves_nothing() {
 }
 
 #[test]
+fn implied_range_loop_is_ascending_even_for_unknown_signed_end() {
+    for (head, strict) in [("ante", true), ("usque", false)] {
+        let source = int_fn(
+            "numerus x",
+            &format!("    itera {head} x per 2 sit i {{ n ← i }}"),
+        );
+        let seen = reads(&source, "i");
+        assert_eq!(lower_const(&seen[0]), Some(0));
+        assert!(matches!(upper_key(&seen[0]), Some((BoundKey::Binding(_), s)) if s == strict));
+    }
+}
+
+#[test]
+fn explicit_descending_range_with_positive_step_keeps_descending_interval() {
+    assert_eq!(
+        reads(&range_loop("10‥0 per 2"), "i"),
+        vec![Some(within(1, 10))]
+    );
+    assert_eq!(
+        reads(&range_loop("10…0 per 5"), "i"),
+        vec![Some(within(0, 10))]
+    );
+}
+
+#[test]
 fn a_loop_to_an_unsigned_endpoint_is_bounded_by_it() {
     let source = int_fn("u32 len", "    itera ab 0‥len sit i { n ← i }");
     let seen = reads(&source, "i");

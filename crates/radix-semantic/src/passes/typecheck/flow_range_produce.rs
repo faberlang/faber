@@ -822,14 +822,14 @@ impl TypeChecker<'_> {
 
     /// The interval a range loop's binder lies in, from the endpoints captured
     /// at entry. `None` means unsupported range syntax or no retained endpoint, not an empty
-    /// loop. A direction is selected only from proven absolute ordering; otherwise both possible
-    /// directions contribute to a hull. Inclusive ranges include the end in either direction.
+    /// loop. Implied-start ranges ascend; explicit ranges use proven ordering or a hull of
+    /// both directions. Inclusive ranges include the end in either direction.
     fn range_loop_interval(&self, iter: &HirExpression) -> Option<IntRange> {
         let HirExpressionKind::Intervallum {
             start,
             end,
-            step,
             kind,
+            implied_start,
             ..
         } = &iter.kind
         else {
@@ -841,13 +841,7 @@ impl TypeChecker<'_> {
             lo: lower_through(false, start.lo.as_ref()),
             hi: lower_through(!inclusive, end.hi.as_ref()),
         };
-        // An explicit step is positive on every path that enters its body.
-        // A lane-domain size generic supplies that fact statically; other
-        // steps retain the sign-split interval below.
-        if step.as_deref().is_some_and(|step| {
-            self.range_of_expr(step)
-                .proves_at_least(&BoundKey::Const(1), false)
-        }) {
+        if *implied_start {
             return Some(ascending.normalized()).filter(|range| !range.is_unbounded());
         }
         // Descending: i ≤ start, and end < i (end ≤ i when inclusive).
