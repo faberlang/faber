@@ -334,7 +334,8 @@ main {
 }
 
 #[test]
-fn float_and_inf_widths_take_no_range() {
+fn float_and_inf_ranges_refuse_for_distinct_reasons() {
+    // #2353: float store policies have a separate diagnostic from unsupported widths.
     refused(
         r"
 main {
@@ -342,7 +343,7 @@ main {
     print x
 }
 ",
-        "ranged_policy_width_unsupported",
+        "ranged_policy_float_store_not_built",
     );
     refused(
         r"

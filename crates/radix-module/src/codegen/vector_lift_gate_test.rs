@@ -1,13 +1,9 @@
 //! A2-LIFT G02 and the operator-consistency lift: a scalar operator against a
 //! register vector or matrix (`v * s`, `s - m`, `-v`), `÷` and `⤒ ⤓` between
-//! two registers unroll per lane in MIR, so only the MIR-backed targets
-//! execute them. The Rust and TypeScript emitters lower the forms they own; the
-//! remaining HIR-backed source targets reject the form with the
-//! named `vector_lift_unsupported_on_target_not_yet` (or
-//! `matrix_lift_unsupported_on_target_not_yet`) diagnostic instead of printing the
-//! scalar operator between an aggregate and a number. Register with register
-//! `+ -` and the `⊙ ⊘` products keep their own emitters and are never gated
-//! here.
+//! two registers unroll per lane in MIR. Rust, Python, Go and TypeScript
+//! emit the forms their backends own; Swift and Haskell refuse these lifts.
+//! Other unsupported forms retain the named vector or matrix lift diagnostic.
+//! Register `+ -` and `⊙ ⊘` have their own emitters and are not gated here.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
@@ -205,12 +201,17 @@ fn rust_emits_register_logic_and_select() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_python_and_haskell_never_emit_register_logic_and_select() {
-    for target in [Target::HirSwift, Target::HirPython, Target::HirHaskell] {
+fn swift_and_haskell_refuse_logic_select_while_python_emits() {
+    for target in [Target::HirSwift, Target::HirHaskell] {
         for (body, _) in MASKED {
             let (_, emitted) = masked_issues(target, body);
             assert!(!emitted, "{target:?} `{body}` emitted code");
         }
+    }
+    // 1b42d71644 added Python register lane lowering.
+    for (body, _) in MASKED {
+        let (found, emitted) = masked_issues(Target::HirPython, body);
+        assert!(emitted, "Python `{body}`: {found:?}");
     }
 }
 
@@ -345,8 +346,8 @@ fn rust_emits_the_lifted_register_forms() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_python_and_haskell_never_emit_the_lifted_register_forms() {
-    for target in [Target::HirSwift, Target::HirPython, Target::HirHaskell] {
+fn swift_and_haskell_refuse_unowned_lifts_while_python_emits() {
+    for target in [Target::HirSwift, Target::HirHaskell, Target::HirPython] {
         for body in LIFTED.iter().chain(LIFTED_MATRIX) {
             let session = Session::new(
                 Config::default()
@@ -356,9 +357,15 @@ fn swift_python_and_haskell_never_emit_the_lifted_register_forms() {
             );
             let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
             let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
-            // Swift and Python may stop earlier on the vector type itself;
-            // they must still fail, never emit.
-            assert!(result.output.is_none(), "{target:?} `{body}` emitted code");
+            if target == Target::HirPython {
+                assert!(
+                    result.output.is_some(),
+                    "{target:?} `{body}` did not emit: {:?}",
+                    result.diagnostics
+                );
+            } else {
+                assert!(result.output.is_none(), "{target:?} `{body}` emitted code");
+            }
         }
     }
 }

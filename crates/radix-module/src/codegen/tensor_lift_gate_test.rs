@@ -1,6 +1,5 @@
-//! The shared gate rejects shaped forms only for targets whose emitters do not
-//! own that policy; TypeScript checks its own lowering subset and uses the same
-//! diagnostic identities for forms it cannot emit.
+//! Tensor lifts are gated per emitter: Swift owns a subset, Haskell refuses
+//! these forms, and TypeScript checks its own lowering subset with named issues.
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
@@ -230,13 +229,9 @@ fn rust_emits_the_lifted_forms() {
 
 #[cfg(feature = "hir-swift")]
 #[test]
-fn swift_lowers_numeric_negation_while_haskell_rejects_the_lifted_forms() {
-    let swift_negation = "sit tensor<f32, [2]> r ← -a";
-    for body in LIFTED[1..].iter() {
+fn swift_emits_owned_tensor_lifts_haskell_refuses_rest() {
+    for (index, body) in LIFTED.iter().enumerate() {
         for target in [Target::HirSwift, Target::HirHaskell] {
-            if target == Target::HirSwift && *body == swift_negation {
-                continue;
-            }
             let session = Session::new(
                 Config::default()
                     .with_latin_locale()
@@ -245,18 +240,10 @@ fn swift_lowers_numeric_negation_while_haskell_rejects_the_lifted_forms() {
             );
             let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
             let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
-            assert!(result.output.is_none(), "{target:?} `{body}` emitted code");
+            let emits = target == Target::HirSwift && [0, 1, 3, 5].contains(&index);
+            assert_eq!(result.output.is_some(), emits, "{target:?} `{body}`: {:?}", result.diagnostics);
         }
     }
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_target(Target::HirSwift)
-            .with_dev_locale_root(),
-    );
-    let source = format!("incipit {{\n{PRELUDE}{swift_negation}\n}}\n");
-    let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
-    assert!(result.output.is_some(), "Swift `{swift_negation}` did not emit");
 }
 
 #[cfg(feature = "hir-faber")]
