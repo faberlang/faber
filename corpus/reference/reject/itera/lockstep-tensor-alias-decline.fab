@@ -1,0 +1,25 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Lockstep tensor sources must name distinct storage: the same path twice, or a local alias of one source, is refused even when the shapes are equal."
+syntax = "for from <xs> and <xs> let <x> and <y>"
+related = ["ex", "itera", "et"]
+locale = "en"
+diagnostics = ["SEM010:filum_independence_unproven"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn same(tensor<int, [2]> xs) → void {
+    for from xs and xs let x and y { print x, y }
+}
+
+fn local_alias(tensor<int, [2]> xs) → void {
+    let tensor<int, [2]> ys ← xs
+
+    for from xs and ys let x and y { print x, y }
+}
