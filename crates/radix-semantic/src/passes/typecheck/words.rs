@@ -150,7 +150,7 @@ impl TypeChecker<'_> {
         params.len() == 1
             && self
                 .interner
-                .is_some_and(|interner| matches!(interner.resolve(params[0]), "hex" | "Hex"))
+                .is_some_and(|interner| interner.resolve(params[0]) == "hex")
     }
 
     fn words_literal_count(&mut self, count: IndexId) -> Option<u64> {

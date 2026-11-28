@@ -5160,10 +5160,10 @@ fn rounding_mode(interner: &Interner, params: &[Symbol]) -> Rounding {
     params
         .iter()
         .find_map(|param| match interner.resolve(*param) {
-            "floor" | "Floor" => Some(Rounding::Floor),
-            "ceil" | "Ceil" => Some(Rounding::Ceil),
-            "half_even" | "HalfEven" => Some(Rounding::HalfEven),
-            "trunc" | "Trunc" => Some(Rounding::Trunc),
+            "floor" => Some(Rounding::Floor),
+            "ceil" => Some(Rounding::Ceil),
+            "half_even" => Some(Rounding::HalfEven),
+            "trunc" => Some(Rounding::Trunc),
             _ => None,
         })
         .unwrap_or(Rounding::Trunc)

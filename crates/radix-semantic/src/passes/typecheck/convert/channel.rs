@@ -334,10 +334,10 @@ impl TypeChecker<'_> {
                     params
                         .iter()
                         .find_map(|param| match interner.resolve(*param) {
-                            "floor" | "Floor" => Some("floor"),
-                            "ceil" | "Ceil" => Some("ceil"),
-                            "half_even" | "HalfEven" => Some("half_even"),
-                            "trunc" | "Trunc" => Some("trunc"),
+                            "floor" => Some("floor"),
+                            "ceil" => Some("ceil"),
+                            "half_even" => Some("half_even"),
+                            "trunc" => Some("trunc"),
                             _ => None,
                         })
                 });

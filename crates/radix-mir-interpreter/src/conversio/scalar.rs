@@ -865,15 +865,15 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
 
     /// Return base 16, 2, or 8 for the first recognized radix hint in parameter order.
     ///
-    /// Accepts `hex`/`Hex`, `bin`/`Bin`, and `oct`/`Oct`. Symbols use this runner's interner;
+    /// Accepts `hex`, `bin`, and `oct`. Symbols use this runner's interner;
     /// an empty list or unrelated hints return `None`, allowing the caller's decimal default.
     pub(super) fn numerus_radix(&self, params: &[Symbol]) -> Option<u32> {
         params
             .iter()
             .find_map(|param| match self.interner.resolve(*param) {
-                "hex" | "Hex" => Some(16),
-                "bin" | "Bin" => Some(2),
-                "oct" | "Oct" => Some(8),
+                "hex" => Some(16),
+                "bin" => Some(2),
+                "oct" => Some(8),
                 _ => None,
             })
     }

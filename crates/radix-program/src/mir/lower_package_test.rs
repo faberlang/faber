@@ -169,7 +169,7 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
     use radix_module::hir::HirConversioTarget;
     let mut source = Interner::new();
     let _pad = source.intern("padding");
-    let hint = source.intern("Hex");
+    let hint = source.intern("hex");
     let slot = source.intern("slot");
     let source_types = TypeTable::new();
     let target = source_types.primitive(Primitive::Numerus);
@@ -211,7 +211,7 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
         panic!("conversion")
     };
     assert!(route.is_none());
-    assert_eq!(entry.resolve(params[0]), "Hex");
+    assert_eq!(entry.resolve(params[0]), "hex");
     assert!(recovery.is_some());
     assert_eq!(
         entry.resolve(implicit.as_ref().and_then(|s| s.slot).expect("slot")),

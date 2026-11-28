@@ -288,10 +288,17 @@ fn ascii_format_hints_are_hex_bin_oct_only() {
     }
     // `via Bits` retired: no longer a conversion hint.
     assert!(!is_conversio_radix_hint("Bits"));
-    // Lower-case spellings are accepted alongside the title-case surface form.
+    // Lower-case only; title-case spellings are not conversion hints.
     assert!(is_ascii_format_hint("hex"));
     assert!(is_conversio_radix_hint("le"));
     assert!(is_conversio_radix_hint("code"));
+    for marker in ["Hex", "Bin", "Oct", "Be", "Le", "Code"] {
+        assert!(!is_ascii_format_hint(marker), "{marker} must be rejected");
+        assert!(
+            !is_conversio_radix_hint(marker),
+            "{marker} must be rejected"
+        );
+    }
 }
 
 // S03-1: lowering failures cross the producer boundary as typed issues, not

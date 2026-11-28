@@ -597,9 +597,9 @@ fn integer_width_range(width: NumericWidth) -> Option<(i128, i128)> {
 /// zero, as the runner does.
 fn float_rounding_fits(value: f64, mode: Option<&str>, (lo, hi): (i128, i128)) -> bool {
     let rounded = match mode {
-        Some("floor" | "Floor") => value.floor(),
-        Some("ceil" | "Ceil") => value.ceil(),
-        Some("half_even" | "HalfEven") => value.round_ties_even(),
+        Some("floor") => value.floor(),
+        Some("ceil") => value.ceil(),
+        Some("half_even") => value.round_ties_even(),
         _ => value.trunc(),
     };
     if !rounded.is_finite() {
@@ -1930,9 +1930,7 @@ impl TypeChecker<'_> {
         let Some(interner) = self.interner else {
             return false;
         };
-        params
-            .iter()
-            .any(|param| matches!(interner.resolve(*param), "be" | "Be"))
+        params.iter().any(|param| interner.resolve(*param) == "be")
     }
 
     /// Whether the clause is exactly one byte-order hint (`via le` / `via be`).
@@ -1943,7 +1941,7 @@ impl TypeChecker<'_> {
         params.len() == 1 && self.conversion_has_endian_hint(params)
     }
 
-    /// Whether any `via` parameter names `be`, `Be`, `le`, or `Le`.
+    /// Whether any `via` parameter names `be` or `le`.
     ///
     /// Symbols must come from the checker's interner. An empty slice or absent
     /// interner yields `false`; this membership query does not reject extra or
@@ -1954,7 +1952,7 @@ impl TypeChecker<'_> {
         };
         params
             .iter()
-            .any(|param| matches!(interner.resolve(*param), "be" | "Be" | "le" | "Le"))
+            .any(|param| matches!(interner.resolve(*param), "be" | "le"))
     }
 
     /// Require explicit rounding for classified real-to-integer conversions.
@@ -1980,13 +1978,9 @@ impl TypeChecker<'_> {
                 .iter()
                 .find_map(|param| match interner.resolve(*param) {
                     "floor" => Some("floor"),
-                    "Floor" => Some("Floor"),
                     "ceil" => Some("ceil"),
-                    "Ceil" => Some("Ceil"),
                     "half_even" => Some("half_even"),
-                    "HalfEven" => Some("HalfEven"),
                     "trunc" => Some("trunc"),
-                    "Trunc" => Some("Trunc"),
                     _ => None,
                 })
         });
@@ -2035,10 +2029,8 @@ impl TypeChecker<'_> {
         params
             .iter()
             .find_map(|param| match interner.resolve(*param) {
-                "hex" | "Hex" | "bin" | "Bin" | "oct" | "Oct" => {
-                    Some(ISSUE_DECIMAL_RADIX_HINT_REJECTED)
-                }
-                "be" | "Be" | "le" | "Le" => Some(ISSUE_DECIMAL_ENDIAN_HINT_REJECTED),
+                "hex" | "bin" | "oct" => Some(ISSUE_DECIMAL_RADIX_HINT_REJECTED),
+                "be" | "le" => Some(ISSUE_DECIMAL_ENDIAN_HINT_REJECTED),
                 _ => None,
             })
     }
@@ -2143,9 +2135,9 @@ impl TypeChecker<'_> {
         params
             .iter()
             .find_map(|param| match interner.resolve(*param) {
-                "hex" | "Hex" => Some(16),
-                "bin" | "Bin" => Some(2),
-                "oct" | "Oct" => Some(8),
+                "hex" => Some(16),
+                "bin" => Some(2),
+                "oct" => Some(8),
                 _ => None,
             })
     }

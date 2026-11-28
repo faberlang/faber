@@ -29,15 +29,15 @@ pub(crate) enum RoundingMode {
 }
 
 impl RoundingMode {
-    /// Recognize the lower-case or title-case spelling of a rounding hint.
+    /// Recognize the lower-case spelling of a rounding hint.
     ///
     /// Returns `None` for any other word; unrelated conversion hints can share the parameter list.
     pub(super) fn from_hint(name: &str) -> Option<Self> {
         match name {
-            "floor" | "Floor" => Some(Self::Floor),
-            "ceil" | "Ceil" => Some(Self::Ceil),
-            "half_even" | "HalfEven" => Some(Self::HalfEven),
-            "trunc" | "Trunc" => Some(Self::Trunc),
+            "floor" => Some(Self::Floor),
+            "ceil" => Some(Self::Ceil),
+            "half_even" => Some(Self::HalfEven),
+            "trunc" => Some(Self::Trunc),
             _ => None,
         }
     }

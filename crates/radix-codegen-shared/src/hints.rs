@@ -1,7 +1,7 @@
 //! Byte-order hint classification shared by emitters and execution consumers.
 //!
 //! These pure probes classify already-resolved names; they do not read locale
-//! packs or validate hint combinations. Only `Be`/`be` and `Le`/`le` are recognized.
+//! packs or validate hint combinations. Only lower-case `be` and `le` are recognized.
 //! The generic scan preserves parameter order and returns the first recognized
 //! hint, leaving duplicate or contradictory hints to upstream validation.
 
@@ -25,15 +25,15 @@ pub enum HintKind {
     Other,
 }
 
-/// Classify only `Be`/`be` and `Le`/`le`; all other spellings are `Other`.
+/// Classify only lower-case `be` and `le`; all other spellings are `Other`.
 ///
 /// The input must already be resolved text. No case folding or locale lookup
-/// is performed, so mixed-case `bE` and uppercase `BE` do not match.
+/// is performed, so title-case `Be`/`Le`, mixed-case `bE`, and uppercase `BE` do not match.
 #[must_use]
 pub fn classify(name: &str) -> HintKind {
     match name {
-        "be" | "Be" => HintKind::Be,
-        "le" | "Le" => HintKind::Le,
+        "be" => HintKind::Be,
+        "le" => HintKind::Le,
         _ => HintKind::Other,
     }
 }

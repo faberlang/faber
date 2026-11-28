@@ -1,0 +1,32 @@
++++ toml
+kind = "reject"
+no_expected = "rejects"
+diagnostic = "SEM016:conversio_via_unknown_hint"
+term = "via"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "conversio_expr", "inline_default", "via_clause", "expression", "literal", "nota_stmt"]
+category = "conversion"
+canonical = false
+summary = "Conversion policy words are lower-case; title-case spellings like Floor and Hex are refused as unknown hints."
+syntax = "x ↦ int via Floor — rejected; write via floor"
+related = ["↦", "via"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# Title-case conversion policy words — refused as ordinary unknown hints.
+# =============================================================================
+#
+# What this teaches:
+#   • Built-in conversion policy words are lower-case (`floor`, `ceil`,
+#     `half_even`, `trunc`, `hex`, `bin`, `oct`, `be`, `le`, `code`).
+#   • Title-case spellings such as `Floor` and `Hex` are refused with
+#     `SEM016:conversio_via_unknown_hint`, with no retired-word diagnostic.
+#
+main {
+    let f64 x ← 1.5
+    let int rounded ← x ↦ int via Floor
+    let i32 parsed ← "ff" ↦ i32 via Hex
+}

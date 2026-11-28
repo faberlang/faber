@@ -108,80 +108,80 @@ const ROWS: &[Row] = &[
     Row {
         name: "hex",
         frame: "functio f(textus s) → i32 {{ redde s {} ⊥ 0 }}",
-        legacy: "↦ numerus<i32, Hex>",
+        legacy: "↦ numerus<i32, hex>",
         via: "↦ i32 via hex",
     },
     Row {
         name: "bin",
         frame: "functio f(textus s) → u8 {{ redde s {} ⊥ 0 }}",
-        legacy: "↦ numerus<u8, Bin>",
+        legacy: "↦ numerus<u8, bin>",
         via: "↦ u8 via bin",
     },
     Row {
         name: "oct",
         frame: "functio f(textus s) → i32 {{ redde s {} ⊥ 0 }}",
-        legacy: "↦ numerus<i32, Oct>",
+        legacy: "↦ numerus<i32, oct>",
         via: "↦ i32 via oct",
     },
     Row {
         name: "be",
         frame: "incipit {{ sit _ v ← |de ad be ef|[0‥4] {} }}",
-        legacy: "↦ numerus<u32, Be>",
+        legacy: "↦ numerus<u32, be>",
         via: "↦ u32 via be",
     },
     Row {
         name: "le",
         frame: "incipit {{ sit _ v ← |de ad be ef|[0‥4] {} }}",
-        legacy: "↦ numerus<u32, Le>",
+        legacy: "↦ numerus<u32, le>",
         via: "↦ u32 via le",
     },
     Row {
         name: "be float",
         frame: "incipit {{ sit _ v ← |3f 80 00 00|[0‥4] {} }}",
-        legacy: "↦ fractus<f32, Be>",
+        legacy: "↦ fractus<f32, be>",
         via: "↦ f32 via be",
     },
     Row {
         name: "le float",
         frame: "incipit {{ sit _ v ← |00 00 80 3f|[0‥4] {} }}",
-        legacy: "↦ fractus<f32, Le>",
+        legacy: "↦ fractus<f32, le>",
         via: "↦ f32 via le",
     },
     Row {
         name: "code read",
         frame: "functio f(littera c) → u32 {{ redde c {} }}",
-        legacy: "↦ numerus<u32, Code>",
+        legacy: "↦ numerus<u32, code>",
         via: "↦ u32 via code",
     },
     Row {
         name: "code build",
         frame: "functio f(numerus n) → littera {{ redde n {} ⊥ '?' }}",
-        legacy: "↦ littera<Code>",
+        legacy: "↦ littera<code>",
         via: "↦ littera via code",
     },
     Row {
         name: "ascii hex",
         frame: "functio f(u32 n) → ascii<magnitudo 8> {{ redde n {} ⊥ '--' }}",
-        legacy: "↦ ascii<8, Hex>",
+        legacy: "↦ ascii<8, hex>",
         via: "↦ ascii<magnitudo 8> via hex",
     },
     Row {
         name: "ascii bin",
         frame: "functio f(u8 n) → ascii<magnitudo 8> {{ redde n {} ⊥ '--' }}",
-        legacy: "↦ ascii<8, Bin>",
+        legacy: "↦ ascii<8, bin>",
         via: "↦ ascii<magnitudo 8> via bin",
     },
     Row {
         name: "ascii oct",
         frame: "functio f(u16 n) → ascii<magnitudo 8> {{ redde n {} ⊥ '--' }}",
-        legacy: "↦ ascii<8, Oct>",
+        legacy: "↦ ascii<8, oct>",
         via: "↦ ascii<magnitudo 8> via oct",
     },
     Row {
         name: "ascii solved hole",
         frame: "incipit {{ sit _ v ← 255 {} }}",
-        legacy: "↦ ascii<_, Hex>",
-        via: "↦ ascii<size _> via hex",
+        legacy: "↦ ascii<_, hex>",
+        via: "↦ ascii<magnitudo _> via hex",
     },
 ];
 
@@ -219,14 +219,14 @@ fn every_retired_type_argument_spelling_is_rejected_pointing_at_the_clause() {
 #[test]
 fn the_retired_type_argument_is_rejected_under_the_english_surface() {
     for source in [
-        "fn f(string s) → i32 { return s ↦ int<i32, Hex> ⊥ 0 }",
+        "fn f(string s) → i32 { return s ↦ int<i32, hex> ⊥ 0 }",
         "fn f(u32 n) → f32 { return n ↦ float<f32, Bits> }",
-        "fn f(char c) → u32 { return c ↦ int<u32, Code> }",
+        "fn f(char c) → u32 { return c ↦ int<u32, code> }",
     ] {
         assert_issue(&diagnostics_with(english_config(), source), "numeric_wrapper_retired");
     }
     assert_issue(
-        &diagnostics_with(english_config(), "fn f(char c) → char { return c ↦ char<Code> ⊥ '?' }"),
+        &diagnostics_with(english_config(), "fn f(char c) → char { return c ↦ char<code> ⊥ '?' }"),
         "conversio_hint_type_argument",
     );
 }
@@ -318,6 +318,43 @@ fn an_unknown_hint_after_via_is_a_structured_error() {
 }
 
 #[test]
+fn title_case_policy_word_is_rejected_as_unknown_hint() {
+    for (source, hint) in [
+        ("fn f(f64 x) → int { return x ↦ int via Floor }", "Floor"),
+        ("fn f(f64 x) → int { return x ↦ int via Ceil }", "Ceil"),
+        ("fn f(f64 x) → int { return x ↦ int via Trunc }", "Trunc"),
+        ("fn f(f64 x) → int { return x ↦ int via HalfEven }", "HalfEven"),
+        ("fn f(string s) → i32 { return s ↦ i32 via Hex ⊥ 0 }", "Hex"),
+        ("fn f(string s) → u8 { return s ↦ u8 via Bin ⊥ 0 }", "Bin"),
+        ("fn f(string s) → i32 { return s ↦ i32 via Oct ⊥ 0 }", "Oct"),
+        ("main { let _ v ← |de ad be ef|[0‥4] ↦ u32 via Be }", "Be"),
+        ("main { let _ v ← |de ad be ef|[0‥4] ↦ u32 via Le }", "Le"),
+        ("fn f(char c) → u32 { return c ↦ u32 via Code }", "Code"),
+    ] {
+        let diagnostics = diagnostics_with(english_config(), source);
+        assert_eq!(
+            diagnostics.len(),
+            1,
+            "{source}: expected exactly one diagnostic, got {diagnostics:?}"
+        );
+        let diagnostic = &diagnostics[0];
+        assert!(diagnostic.is_error(), "{source}: {diagnostic:?}");
+        assert_eq!(diagnostic.code, Some("SEM016"), "{source}: {diagnostic:?}");
+        assert_eq!(
+            diagnostic.issue(),
+            Some("conversio_via_unknown_hint"),
+            "{source}: {diagnostic:?}"
+        );
+        let hint_arg = diagnostic
+            .args
+            .iter()
+            .find(|arg| arg.name == "hint")
+            .map(|arg| arg.value.as_str());
+        assert_eq!(hint_arg, Some(hint), "{source}: {diagnostic:?}");
+    }
+}
+
+#[test]
 fn via_on_a_target_that_takes_no_hint_is_a_structured_error() {
     for source in [
         "functio f(numerus n) → textus { redde n ↦ textus via hex }",
@@ -347,8 +384,8 @@ fn a_register_target_takes_a_via_hint() {
 #[test]
 fn the_retired_register_tail_is_rejected_pointing_at_the_clause() {
     for source in [
-        "functio w(lista<b8> c) → vector<u32, magnitudo 4> { redde c[0‥16] ↦ vector<u32, magnitudo 4><Be> }",
-        "functio o(vector<u32, magnitudo 4> v) → lista<b8, magnitudo 16> { redde v ↦ lista<b8, magnitudo 16><Le> }",
+        "functio w(lista<b8> c) → vector<u32, magnitudo 4> { redde c[0‥16] ↦ vector<u32, magnitudo 4><be> }",
+        "functio o(vector<u32, magnitudo 4> v) → lista<b8, magnitudo 16> { redde v ↦ lista<b8, magnitudo 16><le> }",
     ] {
         assert_issue(&diagnostics_with(latin_config(), source), "conversio_hint_tail_argument");
     }

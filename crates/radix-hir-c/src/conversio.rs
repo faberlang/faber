@@ -1477,16 +1477,14 @@ impl Emitter<'_> {
         let mut radix = 10;
         for param in params {
             match self.names.resolve_symbol(*param) {
-                "Hex" | "hex" => radix = 16,
-                "Bin" | "bin" => radix = 2,
-                "Oct" | "oct" => radix = 8,
+                "hex" => radix = 16,
+                "bin" => radix = 2,
+                "oct" => radix = 8,
                 _ => {}
             }
         }
         if radix == 10 {
-            return Err(not_yet(
-                "ascii pack without a Hex/hex, Bin/bin, or Oct/oct hint",
-            ));
+            return Err(not_yet("ascii pack without a hex, bin, or oct hint"));
         }
         let n = self.temps;
         self.temps += 1;
@@ -2205,16 +2203,16 @@ impl Emitter<'_> {
 
     /// Map the first recognized rounding hint to the runtime integer mode.
     ///
-    /// Modes are floor `0`, ceiling `1`, truncation `2`, and half-even `3`; each accepts the
-    /// title-case and lowercase spelling shown in the match. Other hints are ignored. Missing
-    /// a recognized mode returns a named refusal rather than choosing implicit rounding.
+    /// Modes are floor `0`, ceiling `1`, truncation `2`, and half-even `3`, matched in lower case.
+    /// Other hints are ignored. Missing a recognized mode returns a named refusal rather than
+    /// choosing implicit rounding.
     fn rounding_mode(&self, params: &[Symbol]) -> Result<u8, CodegenError> {
         for param in params {
             match self.names.resolve_symbol(*param) {
-                "Floor" | "floor" => return Ok(0),
-                "Ceil" | "ceil" => return Ok(1),
-                "Trunc" | "trunc" => return Ok(2),
-                "HalfEven" | "half_even" => return Ok(3),
+                "floor" => return Ok(0),
+                "ceil" => return Ok(1),
+                "trunc" => return Ok(2),
+                "half_even" => return Ok(3),
                 _ => {}
             }
         }
@@ -2259,21 +2257,19 @@ impl Emitter<'_> {
         }
     }
 
-    /// Choose a text-integer radix: decimal by default, or the last `Hex`/`hex`, `Bin`/`bin`, or
-    /// `Oct`/`oct` hint.
+    /// Choose a text-integer radix: decimal by default, or the last `hex`, `bin`, or `oct` hint.
     ///
-    /// Other hints are ignored except `Be`/`be`, `Le`/`le`, and `Code`/`code`, which return a named
-    /// refusal.
+    /// Other hints are ignored except `be`, `le`, and `code`, which return a named refusal.
     /// This helper is also called by the checked integer and float-to-integer paths, although
     /// those runtime attempts do not consume its radix result.
     fn radix_hint(&self, params: &[Symbol]) -> Result<u32, CodegenError> {
         let mut radix = 10;
         for param in params {
             match self.names.resolve_symbol(*param) {
-                "Hex" | "hex" => radix = 16,
-                "Bin" | "bin" => radix = 2,
-                "Oct" | "oct" => radix = 8,
-                "Be" | "be" | "Le" | "le" | "Code" | "code" => {
+                "hex" => radix = 16,
+                "bin" => radix = 2,
+                "oct" => radix = 8,
+                "be" | "le" | "code" => {
                     return Err(not_yet("byte-order or code conversion hint"));
                 }
                 _ => {}

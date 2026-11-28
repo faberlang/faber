@@ -18,8 +18,7 @@ pub use radix_types::numeric_width::*;
 
 /// Recognize the supported rounding hints for fractional-to-integer conversions.
 ///
-/// Accepts exactly `floor`, `ceil`, `half_even`, and `trunc`, or the alternate spellings
-/// `Floor`, `Ceil`, `HalfEven`, and `Trunc`. The mixed-case form is `HalfEven`, not `Half_even`.
+/// Accepts only lower-case `floor`, `ceil`, `half_even`, and `trunc`.
 /// Other casing, surrounding whitespace, and unknown spellings return `false`; this function
 /// does not normalize input or choose a rounding mode.
 ///
@@ -29,8 +28,5 @@ pub use radix_types::numeric_width::*;
 /// its destination type is known, so this predicate must not imply target-family admission.
 #[must_use]
 pub fn is_float_rounding_hint(marker: &str) -> bool {
-    matches!(
-        marker,
-        "floor" | "Floor" | "ceil" | "Ceil" | "half_even" | "HalfEven" | "trunc" | "Trunc"
-    )
+    matches!(marker, "floor" | "ceil" | "half_even" | "trunc")
 }

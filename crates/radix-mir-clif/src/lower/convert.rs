@@ -3305,8 +3305,8 @@ impl FunctionLower<'_, '_> {
             .params
             .iter()
             .find_map(|param| match self.state.input.interner.resolve(*param) {
-                "be" | "Be" => Some(1),
-                "le" | "Le" => Some(0),
+                "be" => Some(1),
+                "le" => Some(0),
                 _ => None,
             })
             .ok_or_else(|| Decline::new(missing_hint))
@@ -3468,9 +3468,9 @@ impl FunctionLower<'_, '_> {
                 .params
                 .iter()
                 .find_map(|param| match self.state.input.interner.resolve(*param) {
-                    "hex" | "Hex" => Some(16),
-                    "bin" | "Bin" => Some(2),
-                    "oct" | "Oct" => Some(8),
+                    "hex" => Some(16),
+                    "bin" => Some(2),
+                    "oct" => Some(8),
                     _ => None,
                 })
                 .ok_or_else(|| Decline::new("ascii pack without a radix"))?;
@@ -4796,10 +4796,10 @@ impl FunctionLower<'_, '_> {
         params
             .iter()
             .find_map(|param| match self.state.input.interner.resolve(*param) {
-                "floor" | "Floor" => Some(Rounding::Floor),
-                "ceil" | "Ceil" => Some(Rounding::Ceil),
-                "half_even" | "HalfEven" => Some(Rounding::HalfEven),
-                "trunc" | "Trunc" => Some(Rounding::Trunc),
+                "floor" => Some(Rounding::Floor),
+                "ceil" => Some(Rounding::Ceil),
+                "half_even" => Some(Rounding::HalfEven),
+                "trunc" => Some(Rounding::Trunc),
                 _ => None,
             })
             .unwrap_or(default)
@@ -4811,9 +4811,9 @@ impl FunctionLower<'_, '_> {
             .params
             .iter()
             .find_map(|param| match self.state.input.interner.resolve(*param) {
-                "hex" | "Hex" => Some(16),
-                "bin" | "Bin" => Some(2),
-                "oct" | "Oct" => Some(8),
+                "hex" => Some(16),
+                "bin" => Some(2),
+                "oct" => Some(8),
                 _ => None,
             })
             .unwrap_or(10)
@@ -5381,7 +5381,7 @@ impl FunctionLower<'_, '_> {
     fn words_big_endian(&mut self, params: &[radix_lexer::Symbol]) -> Lowered<Value> {
         let is_be = params
             .iter()
-            .any(|sym| matches!(self.state.input.interner.resolve(*sym), "be" | "Be"));
+            .any(|sym| self.state.input.interner.resolve(*sym) == "be");
         Ok(self.builder.ins().iconst(types::I8, i64::from(is_be)))
     }
 
