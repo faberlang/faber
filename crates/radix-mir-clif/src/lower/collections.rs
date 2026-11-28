@@ -4,8 +4,9 @@ use super::{
     MirBuiltinEdgePolicy, MirCollectionOp, MirLiftOp, MirMathFunction, MirNamedOperand, MirOperand,
     MirPlace, MirProjection, MirRuntimeCall, MirShapeCheck, MirType, Module, NumericWidth,
     Primitive, Rep, RuntimeSymbol, Type, TypeId, TypeTable, Value, abi, convert,
-    dense_vector_lanes, lift, optional_tensor_kind_code, record_tensor_kind_code, rep_of, resolve,
-    tensor_kind_code, tensor_store_kind_code, trap_text, types,
+    dense_vector_lanes, lift, optional_tensor_kind_code, packed_tensor_kind_code,
+    record_tensor_kind_code, rep_of, resolve, tensor_kind_code, tensor_store_kind_code, trap_text,
+    types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -2628,10 +2629,11 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("index of a non-tensor"));
                 };
                 // A vector element of dense scalar lanes reads as a fresh list of its lane cells,
-                // the register-vector representation; any other element without a dense
-                // carrier has no host read.
+                // the register-vector representation; any other element without a dense or
+                // packed carrier has no host read.
                 if tensor_kind_code(self.state.input.types, *element).is_none()
                     && dense_vector_lanes(self.state.input.types, *element).is_none()
+                    && packed_tensor_kind_code(self.state.input.types, *element).is_none()
                 {
                     return Err(crate::lower::decline_not_yet!(
                         "tensor_index_element_representation",
@@ -2966,7 +2968,9 @@ impl FunctionLower<'_, '_> {
                 // A vector element of dense scalar lanes repeats its fill vector per cell
                 // through the lanes-aware bridge symbol; the storage keeps boxed vectors,
                 // as the interpreter's own construction does.
-                if tensor_kind_code(self.state.input.types, *element).is_none() {
+                if tensor_kind_code(self.state.input.types, *element).is_none()
+                    && packed_tensor_kind_code(self.state.input.types, *element).is_none()
+                {
                     let (lane_kind, lanes) = dense_vector_lanes(self.state.input.types, *element)
                         .ok_or_else(|| {
                         crate::lower::decline_not_yet!(
@@ -2991,9 +2995,14 @@ impl FunctionLower<'_, '_> {
                         .expect("tensor create returns a handle");
                     return self.define_result(destination, Some(handle), Rep::Tensor);
                 }
-                let kind = tensor_kind_code(self.state.input.types, *element).ok_or_else(|| {
-                    crate::lower::decline_not_yet!("tensor_create_element", "tensor create element")
-                })?;
+                let kind = tensor_kind_code(self.state.input.types, *element)
+                    .or_else(|| packed_tensor_kind_code(self.state.input.types, *element))
+                    .ok_or_else(|| {
+                        crate::lower::decline_not_yet!(
+                            "tensor_create_element",
+                            "tensor create element"
+                        )
+                    })?;
                 let element_ty = MirType::semantic(*element);
                 let (fill, rep) = self.element_operand(fill, element_ty)?;
                 let (tag, bits) =
@@ -3033,6 +3042,14 @@ impl FunctionLower<'_, '_> {
                     return Err(crate::lower::decline_not_yet!(
                         "vector_tensor_element_read",
                         "vector tensor element read"
+                    ));
+                }
+                // A packed element read stays declined: the widened integer carrier has no
+                // optional crossing yet.
+                if optional && packed_tensor_kind_code(self.state.input.types, element).is_some() {
+                    return Err(crate::lower::decline_not_yet!(
+                        "packed_tensor_optional_read",
+                        "packed tensor optional read"
                     ));
                 }
                 if optional {

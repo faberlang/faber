@@ -2288,6 +2288,60 @@ pub mod device {
     /// Boxed, already-rounded F16 float cells; not a typed dense backing or byte decoder kind.
     pub const TENSOR_KIND_F16: i64 = 15;
 
+    /// First packed element-kind code, above every sparse code: the dense and boxed kinds own
+    /// `0..=15`, so no packed code can collide with a sparse member and the sparse admission
+    /// table stays untouched.
+    pub const PACKED_KIND_BASE: i64 = 16;
+
+    /// Packed element-kind code for a non-native bit-packed integer element
+    /// (`tensor<uK|iK, …>`): `PACKED_KIND_BASE + 2·bits + signed`. Width and signedness ride
+    /// inside one code instead of one sparse member per width, so every admitted K (unsigned
+    /// 1..=63, signed 2..=63) has a collision-free code. `None` outside the admitted widths
+    /// (`i0`, `i1`, `u0` and 64+-bit spellings have no packed carrier here), exactly the widths
+    /// `radix_mir::non_native_int_width` admits.
+    #[must_use]
+    pub const fn packed_kind_code(bits: u8, signed: bool) -> Option<i64> {
+        let admitted = match (signed, bits) {
+            (false, 1..=63) | (true, 2..=63) => true,
+            _ => false,
+        };
+        if admitted {
+            // `bits` is at most 63 and the offset at most 127, so the widening casts are exact.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "the admitted widths bound the encoded offset to 127"
+            )]
+            Some(PACKED_KIND_BASE + (bits as i64) * 2 + (signed as i64))
+        } else {
+            None
+        }
+    }
+
+    /// Decode a packed element-kind code into `(bits, signed)`. `None` for every sparse code
+    /// and for the gap codes the encoding never produces (width 0 and signed width 1), so a sparse kind can never
+    /// be misread as packed and vice versa.
+    #[must_use]
+    pub const fn packed_kind_of(code: i64) -> Option<(u8, bool)> {
+        if code < PACKED_KIND_BASE + 2 || code > PACKED_KIND_BASE + 127 {
+            return None;
+        }
+        let offset = code - PACKED_KIND_BASE;
+        // `offset` is `bits * 2 + signed` for an admitted width, so the quotient is 1..=63.
+        #[expect(
+            clippy::cast_sign_loss,
+            clippy::cast_possible_truncation,
+            reason = "the range check above bounds the offset to one admitted width encoding"
+        )]
+        let bits = (offset / 2) as u8;
+        let signed = offset % 2 == 1;
+        if packed_kind_code(bits, signed).is_some() {
+            Some((bits, signed))
+        } else {
+            None
+        }
+    }
+
     /// Decode fixed-layout little-endian record rows: (byte list, shape list, semantic element type id).
     pub const TENSOR_FROM_RECORD_BYTES: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_from_record_bytes",

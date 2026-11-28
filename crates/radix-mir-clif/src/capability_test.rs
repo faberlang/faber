@@ -2728,6 +2728,84 @@ fn half_float_tensor_bridge_admits_boxed_cells_without_claiming_a_dense_byte_lay
 }
 
 #[test]
+fn packed_tensor_elements_carry_width_and_signedness_outside_the_sparse_codes() {
+    // The packed codes never collide with a sparse kind, the decode refuses the width-0 gap,
+    // and the admitted widths round-trip exactly as `non_native_int_width` admits them.
+    for sparse in 0..=crate::abi::device::TENSOR_KIND_F16 {
+        assert_eq!(crate::abi::device::packed_kind_of(sparse), None);
+    }
+    assert_eq!(crate::abi::device::packed_kind_code(0, false), None);
+    assert_eq!(crate::abi::device::packed_kind_code(1, true), None);
+    assert_eq!(
+        crate::abi::device::packed_kind_of(crate::abi::device::PACKED_KIND_BASE + 3),
+        None
+    );
+    assert_eq!(crate::abi::device::packed_kind_of(i64::MIN), None);
+    assert_eq!(crate::abi::device::packed_kind_code(64, false), None);
+    assert_eq!(crate::abi::device::packed_kind_code(64, true), None);
+    for bits in 1_u8..=63 {
+        let unsigned = crate::abi::device::packed_kind_code(bits, false).expect("u admitted");
+        assert_eq!(
+            crate::abi::device::packed_kind_of(unsigned),
+            Some((bits, false))
+        );
+        assert!(unsigned > crate::abi::device::TENSOR_KIND_F16);
+        if bits >= 2 {
+            let signed = crate::abi::device::packed_kind_code(bits, true).expect("i admitted");
+            assert_eq!(
+                crate::abi::device::packed_kind_of(signed),
+                Some((bits, true))
+            );
+            assert_ne!(signed, unsigned);
+            assert!(signed > crate::abi::device::TENSOR_KIND_F16);
+        }
+    }
+    // Every sparse code keeps its old spelling: packed admission adds no member to the table.
+    assert_eq!(crate::abi::device::DENSE_KIND_F32, 0);
+    assert_eq!(crate::abi::device::TENSOR_KIND_F16, 15);
+
+    // A packed element is admitted as a device value under its packed code and refused on
+    // the object route, and the code derivation follows the element type.
+    let mut types = TypeTable::new();
+    let packed = types.sized_numeric(Primitive::Numerus, NumericWidth::UnsignedBits(4));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(8));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(packed, extent)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tensor)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let route = crate::capability::DeviceRoute::default();
+    let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(verdict.is_capable(), "packed tensor bridge: {verdict:?}");
+    let code = crate::lower::packed_tensor_kind_code(&types, packed);
+    assert_eq!(
+        code,
+        Some(crate::abi::device::packed_kind_code(4, false).unwrap())
+    );
+    assert_eq!(crate::lower::tensor_kind_code(&types, packed), None);
+    assert_eq!(crate::lower::dense_kind_code(&types, packed), None);
+    assert_eq!(
+        crate::lower::rep_of(&types, MirType::semantic(packed)),
+        Ok(crate::lower::Rep::Int)
+    );
+    let packed_tensor_ty = types.intern(Type::Tensor(packed, extent));
+    let tensor_rep = crate::lower::rep_of(&types, MirType::semantic(packed_tensor_ty));
+    assert_eq!(tensor_rep, Ok(crate::lower::Rep::Tensor));
+    let object = classify_with_types(&program, &types);
+    assert_eq!(
+        object.gaps()[0].shape(),
+        "device value (tensor): conversion requires the device bridge"
+    );
+}
+
+#[test]
 fn ledger_types_share_map_capabilities_in_parameters_and_nested_values() {
     let mut types = TypeTable::new();
     let text = types.primitive(Primitive::Textus);

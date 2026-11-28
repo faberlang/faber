@@ -831,7 +831,8 @@ impl<'a> ClifCapability<'a> {
                 (crate::lower::tensor_kind_code(self.types, *element).is_none()
                     && crate::lower::dense_vector_lanes(self.types, *element).is_none()
                     && crate::lower::optional_tensor_kind_code(self.types, *element).is_none()
-                    && crate::lower::record_tensor_kind_code(self.types, *element).is_none())
+                    && crate::lower::record_tensor_kind_code(self.types, *element).is_none()
+                    && crate::lower::packed_tensor_kind_code(self.types, *element).is_none())
                 .then(|| Gap::Policy("device value (tensor)".to_owned()))
             }
             Type::Tensor(..) => Some(Gap::Policy(

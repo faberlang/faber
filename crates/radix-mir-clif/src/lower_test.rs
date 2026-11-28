@@ -930,6 +930,174 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     }
 }
 
+/// Packed (`uK|iK`) tensor cells lower through the same bridge symbols under their
+/// packed kind code, the optional read keeps its named decline, and the index projection
+/// reads without a coordinate list.
+#[test]
+fn packed_tensor_cells_lower_to_the_bridge_symbols_and_optional_reads_decline() {
+    let mut types = TypeTable::new();
+    let element_id = types.sized_numeric(Primitive::Numerus, NumericWidth::UnsignedBits(4));
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let packed = MirType::semantic(element_id);
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element_id, extent)));
+    let index_list = MirType::semantic(types.array(integer));
+    let optional_element = MirType::semantic(types.intern(Type::Option(element_id)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let route = crate::capability::DeviceRoute::default();
+    let interner = Interner::new();
+
+    // The packed kind code rides above the sparse table: no sparse admission changed.
+    let code = crate::lower::packed_tensor_kind_code(&types, element_id).expect("u4 packs");
+    assert_eq!(
+        code,
+        crate::abi::device::packed_kind_code(4, false).unwrap()
+    );
+    assert!(code > crate::abi::device::TENSOR_KIND_F16);
+    assert_eq!(crate::lower::tensor_kind_code(&types, element_id), None);
+
+    for (result_ty, optional) in [(packed, false), (optional_element, true)] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![
+                local(0, tensor),
+                local(1, index_list),
+                local(2, result_ty),
+                local(3, ty(&types, Primitive::Numerus)),
+            ],
+            temps: Vec::new(),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(0)),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::Tensor,
+                            ty: tensor,
+                            fields: MirAggregateFields::Ordered(Vec::new()),
+                        },
+                    },
+                    span: sample_span(),
+                },
+                runtime_call(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    ],
+                    Some(MirPlace::local(MirLocalId(0))),
+                    tensor,
+                ),
+                runtime_call(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    ],
+                    Some(MirPlace::local(MirLocalId(2))),
+                    result_ty,
+                ),
+                runtime_call(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    ],
+                    None,
+                    vacuum,
+                ),
+            ],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        if !optional {
+            let verdict =
+                crate::capability::classify_with_types_and_device(&program, &types, &route);
+            assert!(verdict.is_capable(), "packed tensor bridge: {verdict:?}");
+        }
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: Some(&route),
+        };
+        if optional {
+            let error = lower_program(&input).expect_err("optional packed reads must decline");
+            assert_eq!(error.shape, "packed tensor optional read");
+        } else {
+            let bytes = lower_program(&input).expect("packed tensor cells lower");
+            for symbol in [
+                crate::abi::device::TENSOR_CREATE.name,
+                crate::abi::device::TENSOR_EMPTY.name,
+                crate::abi::device::TENSOR_GET.name,
+                crate::abi::device::TENSOR_SET.name,
+            ] {
+                assert!(
+                    bytes
+                        .windows(symbol.len())
+                        .any(|window| window == symbol.as_bytes()),
+                    "missing {symbol}"
+                );
+            }
+        }
+    }
+
+    // A linear index projection on a packed tensor lowers through `TENSOR_INDEX` without
+    // a coordinate list: the widened integer carrier needs no element-kind decode.
+    let index = MirOperand::Constant(MirConstant::Int(2));
+    let projection = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tensor), local(1, packed)],
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(0)),
+                        projections: vec![MirProjection::Index(index)],
+                    })),
+                    ty: packed,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &projection,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: Some(&route),
+    };
+    let bytes = lower_program(&input).expect("a packed index projection reads its cell");
+    let symbol = crate::abi::device::TENSOR_INDEX.name;
+    assert!(
+        bytes
+            .windows(symbol.len())
+            .any(|window| window == symbol.as_bytes()),
+        "missing {symbol}"
+    );
+}
+
 /// A projection fixture whose imports expose accidental per-element list allocation.
 fn tensor_projection_program(types: &mut TypeTable, element_id: radix_types::TypeId) -> MirProgram {
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));

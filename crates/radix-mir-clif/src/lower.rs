@@ -426,6 +426,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             }
             NumericWidth::D64 => Ok(Rep::Dec),
             NumericWidth::Inf => Ok(Rep::Inf),
+            // A packed element or scalar crosses as its widened integer carrier; the K-bit
+            // range ruling lives at the tensor cell stores the bridge and the interpreter
+            // both check, not in the carrier.
+            width if radix_mir::non_native_int_width(*width).is_some() => Ok(Rep::Int),
             _ => Err(crate::lower::decline_not_yet!(
                 "sized_integer_value",
                 "sized integer value"
@@ -456,7 +460,8 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             if tensor_kind_code(table, *element).is_some()
                 || dense_vector_lanes(table, *element).is_some()
                 || optional_tensor_kind_code(table, *element).is_some()
-                || record_tensor_kind_code(table, *element).is_some() =>
+                || record_tensor_kind_code(table, *element).is_some()
+                || packed_tensor_kind_code(table, *element).is_some() =>
         {
             Ok(Rep::Tensor)
         }
@@ -518,6 +523,22 @@ pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64
 
 pub(crate) fn record_tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     matches!(resolve(table, element), Type::Struct(_)).then_some(abi::device::TENSOR_KIND_RECORD)
+}
+
+/// Packed element-kind code for a bare non-native bit-packed integer tensor element
+/// (`tensor<uK|iK, …>`), or `None` for any other element. The code carries the K-bit width
+/// and signedness (`abi::device::packed_kind_code`) outside the sparse kind space, so the
+/// wire stays collision-free without adding sparse members; host storage is the runner's
+/// packed word backing, and the widened `i64` carrier crosses the bridge as a `TAG_INT` cell.
+pub(crate) fn packed_tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
+    match table.get(element) {
+        Type::Alias(_, inner) => packed_tensor_kind_code(table, *inner),
+        Type::SizedNumeric(Primitive::Numerus, width) => {
+            let (bits, signed) = radix_mir::non_native_int_width(*width)?;
+            abi::device::packed_kind_code(bits, signed)
+        }
+        _ => None,
+    }
 }
 
 /// Bridge storage code for an optional tensor element (`T ∪ none` whose inner carrier

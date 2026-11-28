@@ -2543,6 +2543,10 @@ mod edge_test;
 mod narrow_test;
 
 #[cfg(test)]
+#[path = "clif_device_packed_test.rs"]
+mod packed_test;
+
+#[cfg(test)]
 #[path = "clif_device_matmul_test.rs"]
 mod matmul_test;
 
