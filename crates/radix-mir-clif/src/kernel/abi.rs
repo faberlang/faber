@@ -5,8 +5,11 @@
 //! element width), a three-word status record, and a lane interval passed to an
 //! executor whose loop runs inside the compiled body. That crate deliberately
 //! carries no compiler dependency, so this module mirrors the machine-level
-//! shapes and the adapter in `crates/faber` converts field by field — no
-//! transmute, so a layout change on either side cannot pass silently.
+//! shapes. `PackedArgRepr` and `radix-device-cpu`'s `PackedArg` are one
+//! shared `#[repr(C)]` layout — equal size, alignment and field offsets,
+//! pinned by a layout test in `crates/faber` — so the adapter passes each
+//! call's descriptor rows through a pointer cast, with no per-call
+//! conversion and no transmute.
 //!
 //! The entry this module declares is `unsafe extern "C" fn(lane_start, lane_end,
 //! args, args_len, status_out)`: it writes `[kind, lane, detail]` to
@@ -16,7 +19,10 @@
 /// scratch for a write target, the shared byte length, and the element width
 /// of a write target (0 marks a read-only argument).
 ///
-/// Mirrors `radix_device_cpu::native::PackedArg` field for field.
+/// Shares one frozen `#[repr(C)]` layout with
+/// `radix_device_cpu::native::PackedArg` — equal size, alignment and field
+/// offsets, pinned by a layout test in `crates/faber` — so a call's rows
+/// pass to an entry through a pointer cast.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PackedArgRepr {
