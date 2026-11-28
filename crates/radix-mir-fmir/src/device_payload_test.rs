@@ -2691,13 +2691,21 @@ fn repeating_step_lifetime_round_trips_on_the_wire() {
     program.lifetime = WireProgramLifetime::RepeatingStep;
     let mut section = sample_device_section();
     section.device_program.program = program;
-    let image = text_image_with_device(Some(section));
+    let image = text_image_with_device(Some(section.clone()));
     let decoded = decode_text_image(&encode_text_image(&image).unwrap(), TOOLCHAIN)
         .expect("a RepeatingStep program admits without a wire step count");
     assert_eq!(
         decoded.device.unwrap().device_program.program.lifetime,
         WireProgramLifetime::RepeatingStep,
-        "the repeating lifetime survives the wire round-trip"
+        "the repeating lifetime survives the text wire round-trip"
+    );
+    let image = binary_image_with_device(Some(section));
+    let decoded = decode_binary_image(&encode_binary_image(&image).unwrap(), TOOLCHAIN)
+        .expect("a RepeatingStep program admits through the binary codec");
+    assert_eq!(
+        decoded.device.unwrap().device_program.program.lifetime,
+        WireProgramLifetime::RepeatingStep,
+        "the repeating lifetime survives the binary wire round-trip"
     );
 }
 
