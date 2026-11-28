@@ -17,9 +17,19 @@ static _Noreturn void lane_test_trap(const char *message) {
     longjmp(trapped, 1);
 }
 
+static size_t fail_calloc_at;
+static size_t calloc_calls;
+
+static void *lane_test_calloc(size_t count, size_t size) {
+    if (fail_calloc_at != 0 && ++calloc_calls == fail_calloc_at) return NULL;
+    return calloc(count, size);
+}
+
+#define calloc lane_test_calloc
 #define faber_trap lane_test_trap
 #include "faber_lane_launch.h"
 #undef faber_trap
+#undef calloc
 
 static void chunk_ranges_match_the_rust_table(void) {
     static const size_t lane_counts[] = {0, 1, 7, 64};
@@ -130,6 +140,25 @@ static void same_chunk_overlap_publishes_the_last_write(void) {
     assert(memcmp(data, "bbaa", 4) == 0);
     assert(data[4] == 'x');
     assert(fault_error == NULL);
+}
+
+static void allocation_failures_trap(void) {
+    size_t failure;
+    for (failure = 1; failure <= 4; failure++) {
+        size_t fault_lane = 0;
+        void *fault_error = NULL;
+        calloc_calls = 0;
+        fail_calloc_at = failure;
+        trapped_expected = true;
+        if (setjmp(trapped) == 0) {
+            (void)faber_lane_launch(2, 1, NULL, NULL, same_chunk_overlap, NULL, 0,
+                                    &fault_lane, &fault_error);
+            assert(false);
+        }
+        trapped_expected = false;
+        fail_calloc_at = 0;
+        assert(strcmp(trapped_text, "out of memory") == 0);
+    }
 }
 
 /* Cross-chunk overlap: two chunks write bytes 0..4 of buffer 0. */
@@ -297,12 +326,251 @@ static void worker_arena_text_survives_join_and_splice(void) {
     assert(fault_error == NULL);
 }
 
+/* Executor partitioning and worker reuse, observed through real pool runs:
+ * every chunk is dispatched exactly once with the chunk-table range, and the
+ * pool hands several chunks to one worker instead of one thread per chunk. */
+static pthread_t reuse_threads[8];
+static size_t reuse_lo[8];
+static size_t reuse_hi[8];
+
+static void reuse_body(void *context, faber_arena *arena, size_t chunk,
+                       size_t lo, size_t hi) {
+    (void)context;
+    (void)arena;
+    assert(chunk < 8);
+    assert(reuse_lo[chunk] == SIZE_MAX);
+    reuse_threads[chunk] = pthread_self();
+    reuse_lo[chunk] = lo;
+    reuse_hi[chunk] = hi;
+}
+
+static void executor_partitions_lanes_and_reuses_workers_within_a_launch(void) {
+    size_t chunk;
+    size_t distinct = 0;
+
+    /* One worker: all chunks reuse the caller's thread, one after another. */
+    for (chunk = 0; chunk < 8; chunk++) {
+        reuse_threads[chunk] = pthread_self();
+        reuse_lo[chunk] = SIZE_MAX;
+        reuse_hi[chunk] = SIZE_MAX;
+    }
+    assert(faber_lane_chunk_count(17, 1) == 4);
+    assert(faber_lane_pool_run(17, 1, NULL, NULL, reuse_body) == 0);
+    for (chunk = 0; chunk < 4; chunk++) {
+        size_t lo = SIZE_MAX;
+        size_t hi = SIZE_MAX;
+        assert(faber_lane_chunk_range(17, 1, chunk, &lo, &hi) == 1);
+        assert(reuse_lo[chunk] == lo);
+        assert(reuse_hi[chunk] == hi);
+        assert(pthread_equal(reuse_threads[chunk], pthread_self()));
+    }
+    assert(reuse_lo[4] == SIZE_MAX);
+
+    /* Two workers: the eight chunks run on at most two threads. */
+    for (chunk = 0; chunk < 8; chunk++) {
+        reuse_threads[chunk] = pthread_self();
+        reuse_lo[chunk] = SIZE_MAX;
+        reuse_hi[chunk] = SIZE_MAX;
+    }
+    assert(faber_lane_chunk_count(17, 2) == 8);
+    assert(faber_lane_pool_run(17, 2, NULL, NULL, reuse_body) == 0);
+    for (chunk = 0; chunk < 8; chunk++) {
+        size_t lo = SIZE_MAX;
+        size_t hi = SIZE_MAX;
+        size_t earlier;
+        assert(reuse_lo[chunk] != SIZE_MAX);
+        assert(faber_lane_chunk_range(17, 2, chunk, &lo, &hi) == 1);
+        assert(reuse_lo[chunk] == lo);
+        assert(reuse_hi[chunk] == hi);
+        for (earlier = 0; earlier < chunk; earlier++) {
+            if (pthread_equal(reuse_threads[earlier], reuse_threads[chunk])) break;
+        }
+        if (earlier == chunk) distinct++;
+    }
+    assert(distinct <= 2);
+}
+
+/* In-place host callbacks: a launch chunk dispatches its own pool run and
+ * writes through the context directly, with no kernel log involved. */
+static char nested_inner[2][5];
+
+static void nested_inner_body(void *context, faber_arena *arena, size_t chunk,
+                              size_t lo, size_t hi) {
+    char *out = context;
+    size_t lane;
+    (void)arena;
+    (void)chunk;
+    for (lane = lo; lane < hi; lane++) out[lane] = (char)('a' + lane);
+}
+
+static int nested_outer_chunk(void *context, faber_arena *arena, size_t lo,
+                              size_t hi, faber_lane_log *log, size_t *fault_lane,
+                              void **fault_error) {
+    size_t chunk = lo;
+    (void)context;
+    (void)arena;
+    (void)hi;
+    (void)log;
+    (void)fault_lane;
+    (void)fault_error;
+    assert(hi == lo + 1);
+    assert(faber_lane_pool_run(4, 1, nested_inner[chunk], NULL,
+                               nested_inner_body) == 0);
+    return 0;
+}
+
+static void nested_host_callback_dispatches_its_own_pool(void) {
+    void *buffers[2] = {NULL, NULL};
+    size_t fault_lane = SIZE_MAX;
+    void *fault_error = (void *)1;
+    size_t slot;
+
+    assert(faber_lane_chunk_count(2, 2) == 2);
+    assert(faber_lane_launch(2, 2, NULL, NULL, nested_outer_chunk, buffers, 2,
+                             &fault_lane, &fault_error) == 0);
+    for (slot = 0; slot < 2; slot++) {
+        assert(memcmp(nested_inner[slot], "abcd", 4) == 0);
+    }
+    assert(fault_error == NULL);
+}
+
+/* Two launches in flight at once, each on its own caller thread and pool. */
+typedef struct concurrent_launch {
+    char pattern;
+    char data[8];
+} concurrent_launch;
+
+static int concurrent_pattern_chunk(void *context, faber_arena *arena, size_t lo,
+                                    size_t hi, faber_lane_log *log,
+                                    size_t *fault_lane, void **fault_error) {
+    concurrent_launch *launch = context;
+    size_t lane;
+    (void)arena;
+    (void)fault_lane;
+    (void)fault_error;
+    for (lane = lo; lane < hi; lane++) {
+        faber_lane_log_write(log, 0, lane, 1, &launch->pattern);
+    }
+    return 0;
+}
+
+static void *concurrent_launch_thread(void *opaque) {
+    concurrent_launch *launch = opaque;
+    void *buffers[1];
+    size_t fault_lane = SIZE_MAX;
+    void *fault_error = (void *)1;
+    buffers[0] = launch->data;
+    assert(faber_lane_launch(8, 2, launch, NULL, concurrent_pattern_chunk,
+                             buffers, 1, &fault_lane, &fault_error) == 0);
+    assert(fault_error == NULL);
+    return NULL;
+}
+
+static void concurrent_launches_stay_independent(void) {
+    concurrent_launch first = {'p', {'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x'}};
+    concurrent_launch second = {'q', {'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x'}};
+    pthread_t threads[2];
+    size_t lane;
+
+    assert(faber_lane_chunk_count(8, 2) == 8);
+    assert(pthread_create(&threads[0], NULL, concurrent_launch_thread, &first) == 0);
+    assert(pthread_create(&threads[1], NULL, concurrent_launch_thread, &second) == 0);
+    assert(pthread_join(threads[0], NULL) == 0);
+    assert(pthread_join(threads[1], NULL) == 0);
+    for (lane = 0; lane < 8; lane++) {
+        assert(first.data[lane] == 'p');
+        assert(second.data[lane] == 'q');
+    }
+}
+
+/* Kernel fault under two workers: the faulting chunk is the last, so the
+ * whole prefix publishes and the report carries its lane no matter which
+ * worker ran which chunk. */
+static int last_chunk_fault(void *context, faber_arena *arena, size_t lo,
+                            size_t hi, faber_lane_log *log, size_t *fault_lane,
+                            void **fault_error) {
+    size_t lane = lo;
+    char byte;
+    (void)arena;
+    (void)hi;
+    assert(hi == lo + 1);
+    byte = (char)('a' + lane);
+    faber_lane_log_write(log, 0, lane, 1, &byte);
+    if (lane == 3) {
+        *fault_lane = lane;
+        *fault_error = context;
+        return 1;
+    }
+    return 0;
+}
+
+static void last_chunk_fault_publishes_the_prefix_under_two_workers(void) {
+    char data[4] = {'x', 'x', 'x', 'x'};
+    void *buffers[1];
+    size_t fault_lane = SIZE_MAX;
+    void *fault_error = NULL;
+    int marker = 11;
+
+    buffers[0] = data;
+    assert(faber_lane_chunk_count(4, 2) == 4);
+    assert(faber_lane_launch(4, 2, &marker, NULL, last_chunk_fault, buffers, 1,
+                             &fault_lane, &fault_error) != 0);
+    assert(fault_lane == 3);
+    assert(fault_error == &marker);
+    assert(memcmp(data, "abcd", 4) == 0);
+}
+
+/* Cross-chunk overlap under two workers: chunks 0 and 2 write the same bytes
+ * and the independence check still traps after the workers join. */
+static int spaced_cross_overlap(void *context, faber_arena *arena, size_t lo,
+                                size_t hi, faber_lane_log *log,
+                                size_t *fault_lane, void **fault_error) {
+    size_t chunk = lo;
+    (void)context;
+    (void)arena;
+    (void)hi;
+    (void)fault_lane;
+    (void)fault_error;
+    assert(hi == lo + 1);
+    if (chunk == 0 || chunk == 2) {
+        faber_lane_log_write(log, 0, 0, 4, "cccc");
+    }
+    return 0;
+}
+
+static void cross_chunk_overlap_traps_under_two_workers(void) {
+    char data[4] = {'x', 'x', 'x', 'x'};
+    void *buffers[1];
+    size_t fault_lane = 0;
+    void *fault_error = NULL;
+
+    buffers[0] = data;
+    assert(faber_lane_chunk_count(4, 2) == 4);
+    trapped_expected = true;
+    if (setjmp(trapped) == 0) {
+        (void)faber_lane_launch(4, 2, NULL, NULL, spaced_cross_overlap, buffers, 1,
+                                &fault_lane, &fault_error);
+        assert(false);
+    }
+    trapped_expected = false;
+    assert(strcmp(trapped_text,
+                  "buffer 0: chunks 0 and 2 both write bytes 0..4 (lanes must "
+                  "write disjoint ranges)") == 0);
+    assert(memcmp(data, "xxxx", 4) == 0);
+}
+
 int main(void) {
+    allocation_failures_trap();
     chunk_ranges_match_the_rust_table();
     same_chunk_overlap_publishes_the_last_write();
     cross_chunk_overlap_traps();
     fault_prefix_keeps_chunks_through_the_fault();
     publication_follows_chunk_order_not_thread_order();
     worker_arena_text_survives_join_and_splice();
+    executor_partitions_lanes_and_reuses_workers_within_a_launch();
+    nested_host_callback_dispatches_its_own_pool();
+    concurrent_launches_stay_independent();
+    last_chunk_fault_publishes_the_prefix_under_two_workers();
+    cross_chunk_overlap_traps_under_two_workers();
     return 0;
 }
