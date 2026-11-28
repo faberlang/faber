@@ -53,6 +53,7 @@ use crate::arena_region::{
 };
 use allocator_api2::boxed::Box as RegionBox;
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use crate::{Arena, List, exit_trap, list_new_from, list_ref, text_new};
 
@@ -341,12 +342,167 @@ impl TensorSlot {
     }
 }
 
-/// One dense host tensor: row-major raw cells under a shape, or a vector-lane
-/// tensor whose every logical cell is one boxed lane vector of tagged cells.
+/// Dense storage in native representations. Sparse high bits preserve raw
+/// words copied across unlike kinds.
+enum Cells {
+    F32(RegionVec<f32>, HashMap<usize, u64>),
+    F64(RegionVec<f64>, HashMap<usize, u64>),
+    I32(RegionVec<i32>, HashMap<usize, u64>),
+    I64(RegionVec<i64>, HashMap<usize, u64>),
+    U8(RegionVec<u8>, HashMap<usize, u64>),
+    U32(RegionVec<u32>, HashMap<usize, u64>),
+    U64(RegionVec<u64>),
+    Bool(RegionVec<u8>, HashMap<usize, u64>),
+}
+impl Cells {
+    fn new(kind: DenseKind, alloc: RegionAllocator, capacity: usize) -> Self {
+        macro_rules! vec {
+            ($t:ty) => {
+                RegionVec::<$t>::with_capacity_in(capacity, alloc)
+            };
+        }
+        match kind {
+            DenseKind::F32 => Self::F32(vec![f32], HashMap::new()),
+            DenseKind::F64 => Self::F64(vec![f64], HashMap::new()),
+            DenseKind::I32 => Self::I32(vec![i32], HashMap::new()),
+            DenseKind::I64 => Self::I64(vec![i64], HashMap::new()),
+            DenseKind::U8 => Self::U8(vec![u8], HashMap::new()),
+            DenseKind::U32 => Self::U32(vec![u32], HashMap::new()),
+            DenseKind::U64 => Self::U64(vec![u64]),
+            DenseKind::Bool => Self::Bool(vec![u8], HashMap::new()),
+        }
+    }
+    fn kind(&self) -> DenseKind {
+        match self {
+            Self::F32(..) => DenseKind::F32,
+            Self::F64(..) => DenseKind::F64,
+            Self::I32(..) => DenseKind::I32,
+            Self::I64(..) => DenseKind::I64,
+            Self::U8(..) => DenseKind::U8,
+            Self::U32(..) => DenseKind::U32,
+            Self::U64(..) => DenseKind::U64,
+            Self::Bool(..) => DenseKind::Bool,
+        }
+    }
+    fn len(&self) -> usize {
+        match self {
+            Self::F32(v, _) => v.len(),
+            Self::F64(v, _) => v.len(),
+            Self::I32(v, _) => v.len(),
+            Self::I64(v, _) => v.len(),
+            Self::U8(v, _) => v.len(),
+            Self::U32(v, _) => v.len(),
+            Self::U64(v) => v.len(),
+            Self::Bool(v, _) => v.len(),
+        }
+    }
+    fn raw(&self, i: usize) -> u64 {
+        match self {
+            Self::F32(v, s) => u64::from(v[i].to_bits()) | s.get(&i).copied().unwrap_or(0),
+            Self::F64(v, s) => v[i].to_bits() | s.get(&i).copied().unwrap_or(0),
+            Self::I32(v, s) => u64::from(v[i] as u32) | s.get(&i).copied().unwrap_or(0),
+            Self::I64(v, s) => v[i] as u64 | s.get(&i).copied().unwrap_or(0),
+            Self::U8(v, s) => u64::from(v[i]) | s.get(&i).copied().unwrap_or(0),
+            Self::U32(v, s) => u64::from(v[i]) | s.get(&i).copied().unwrap_or(0),
+            Self::U64(v) => v[i],
+            Self::Bool(v, s) => u64::from(v[i]) | s.get(&i).copied().unwrap_or(0),
+        }
+    }
+    fn set_raw(&mut self, i: usize, raw: u64) {
+        macro_rules! extra {
+            ($s:expr,$bits:expr) => {
+                if $bits == 0 {
+                    $s.remove(&i);
+                } else {
+                    $s.insert(i, $bits);
+                }
+            };
+        }
+        match self {
+            Self::F32(v, s) => {
+                v[i] = f32::from_bits(raw as u32);
+                extra!(s, raw & !u64::from(u32::MAX));
+            }
+            Self::F64(v, s) => {
+                v[i] = f64::from_bits(raw);
+                extra!(s, 0);
+            }
+            Self::I32(v, s) => {
+                v[i] = raw as u32 as i32;
+                extra!(s, raw & !u64::from(u32::MAX));
+            }
+            Self::I64(v, s) => {
+                v[i] = raw as i64;
+                extra!(s, 0);
+            }
+            Self::U8(v, s) => {
+                v[i] = raw as u8;
+                extra!(s, raw & !0xff);
+            }
+            Self::U32(v, s) => {
+                v[i] = raw as u32;
+                extra!(s, raw & !u64::from(u32::MAX));
+            }
+            Self::U64(v) => v[i] = raw,
+            Self::Bool(v, s) => {
+                v[i] = raw as u8;
+                extra!(s, raw & !0xff);
+            }
+        }
+    }
+    fn push(&mut self, raw: u64) {
+        match self {
+            Self::F32(v, _) => v.push(f32::from_bits(raw as u32)),
+            Self::F64(v, _) => v.push(f64::from_bits(raw)),
+            Self::I32(v, _) => v.push(raw as u32 as i32),
+            Self::I64(v, _) => v.push(raw as i64),
+            Self::U8(v, _) => v.push(raw as u8),
+            Self::U32(v, _) => v.push(raw as u32),
+            Self::U64(v) => v.push(raw),
+            Self::Bool(v, _) => v.push(raw as u8),
+        }
+        self.set_raw(self.len() - 1, raw);
+    }
+    fn allocator(&self) -> &RegionAllocator {
+        match self {
+            Self::F32(v, _) => v.allocator(),
+            Self::F64(v, _) => v.allocator(),
+            Self::I32(v, _) => v.allocator(),
+            Self::I64(v, _) => v.allocator(),
+            Self::U8(v, _) => v.allocator(),
+            Self::U32(v, _) => v.allocator(),
+            Self::U64(v) => v.allocator(),
+            Self::Bool(v, _) => v.allocator(),
+        }
+    }
+    fn raw_vec(&self) -> Vec<u64> {
+        (0..self.len()).map(|i| self.raw(i)).collect()
+    }
+    fn from_raw(
+        kind: DenseKind,
+        alloc: RegionAllocator,
+        raw: impl IntoIterator<Item = u64>,
+    ) -> Self {
+        let mut out = Self::new(kind, alloc, 0);
+        for x in raw {
+            out.push(x)
+        }
+        out
+    }
+    fn clone_in(&self, alloc: RegionAllocator) -> Self {
+        Self::from_raw(self.kind(), alloc, self.raw_vec())
+    }
+    fn fill(&mut self, raw: u64) {
+        for i in 0..self.len() {
+            self.set_raw(i, raw)
+        }
+    }
+}
+
+/// One dense host tensor backed by typed contiguous cells.
 pub(crate) struct Tensor {
-    kind: DenseKind,
     shape: RegionVec<i64>,
-    cells: RegionVec<u64>,
+    cells: Cells,
     /// Vector-lane storage (a tensor of vector elements); `None` for dense
     /// scalars. Lane tensors are kernel-adjacent: only creation, shape, the
     /// coordinate read/write of one lane vector and flatten are served.
@@ -365,19 +521,25 @@ impl Tensor {
             .ok_or_else(|| ERR_ELEMENT_COUNT_OVERFLOW.to_owned())?;
         let cell = Self::store_cell(kind, fill)?;
         Ok(Self {
-            kind,
             shape,
-            cells: repeated(alloc, cell, count),
+            cells: {
+                let mut cells = Cells::new(kind, alloc, count);
+                for _ in 0..count {
+                    cells.push(cell);
+                }
+                cells
+            },
             lanes: None,
         })
     }
 
     /// The empty tensor: rank zero, one cell, the interpreter's only vacua form.
     fn empty(alloc: RegionAllocator) -> Self {
+        let mut cells = Cells::new(DenseKind::F64, alloc, 1);
+        cells.push(0);
         Self {
-            kind: DenseKind::F64,
             shape: RegionVec::new_in(alloc),
-            cells: repeated(alloc, 0, 1),
+            cells,
             lanes: None,
         }
     }
@@ -417,14 +579,13 @@ impl Tensor {
     /// One cell's carrier: floats widen to the binary64 carrier, integers carry
     /// widened `i64` bits (a `u64` keeps its bit pattern), booleans carry 0/1.
     fn load_cell(&self, offset: usize) -> i64 {
-        let bits = self.cells[offset];
-        match self.kind {
-            DenseKind::F32 => f64::from(f32::from_bits(bits as u32)).to_bits() as i64,
-            DenseKind::F64 => bits as i64,
-            DenseKind::I32 => i64::from(i32::from_ne_bytes((bits as u32).to_ne_bytes())),
-            DenseKind::I64 | DenseKind::U64 | DenseKind::U8 | DenseKind::U32 | DenseKind::Bool => {
-                bits as i64
-            }
+        match &self.cells {
+            Cells::F32(values, _) => f64::from(values[offset]).to_bits() as i64,
+            Cells::F64(values, _) => values[offset].to_bits() as i64,
+            Cells::I32(values, _) => i64::from(values[offset]),
+            Cells::I64(values, _) => values[offset],
+            Cells::U8(..) | Cells::U32(..) | Cells::Bool(..) => self.cells.raw(offset) as i64,
+            Cells::U64(values) => values[offset] as i64,
         }
     }
 
@@ -438,7 +599,7 @@ impl Tensor {
         high: i128,
         is_u64: bool,
     ) -> Result<u64, String> {
-        let (exact, source_kind) = match self.kind {
+        let (exact, source_kind) = match self.cells.kind() {
             DenseKind::F32 | DenseKind::F64 => {
                 let rounded = f64::from_bits(raw as u64).trunc();
                 let out_of_range = || trap_text::conversion_out_of_range("fractus", "numerus");
@@ -488,7 +649,7 @@ impl Tensor {
     /// The carrier tag one element crosses the optional box under, as the
     /// bridge's value cell does: floats widen to the binary64 carrier.
     fn value_tag(&self) -> i32 {
-        match self.kind {
+        match self.cells.kind() {
             DenseKind::F32 | DenseKind::F64 => TAG_FLOAT,
             DenseKind::Bool => TAG_BOOL,
             DenseKind::U64 => TAG_U64,
@@ -498,9 +659,9 @@ impl Tensor {
 
     /// One element as a float, or `None` for a non-float kind.
     fn float_at(&self, offset: usize) -> Option<f64> {
-        match self.kind {
-            DenseKind::F32 => Some(f64::from(f32::from_bits(self.cells[offset] as u32))),
-            DenseKind::F64 => Some(f64::from_bits(self.cells[offset])),
+        match &self.cells {
+            Cells::F32(values, _) => Some(f64::from(values[offset])),
+            Cells::F64(values, _) => Some(values[offset]),
             _ => None,
         }
     }
@@ -508,15 +669,13 @@ impl Tensor {
     /// One element as a signed 128-bit integer (unsigned kinds zero-extend), or
     /// `None` for float and boolean kinds.
     fn int_at(&self, offset: usize) -> Option<i128> {
-        match self.kind {
-            DenseKind::I32 => Some(i128::from(i32::from_ne_bytes(
-                (self.cells[offset] as u32).to_ne_bytes(),
-            ))),
-            DenseKind::I64 => Some(i128::from(self.cells[offset] as i64)),
-            DenseKind::U8 => Some(i128::from(self.cells[offset] as u8)),
-            DenseKind::U32 => Some(i128::from(self.cells[offset] as u32)),
-            DenseKind::U64 => Some(i128::from(self.cells[offset])),
-            DenseKind::F32 | DenseKind::F64 | DenseKind::Bool => None,
+        match &self.cells {
+            Cells::I32(values, _) => Some(i128::from(values[offset])),
+            Cells::I64(values, _) => Some(i128::from(values[offset])),
+            Cells::U8(values, _) => Some(i128::from(values[offset])),
+            Cells::U32(values, _) => Some(i128::from(values[offset])),
+            Cells::U64(values) => Some(i128::from(values[offset])),
+            Cells::F32(..) | Cells::F64(..) | Cells::Bool(..) => None,
         }
     }
 }
@@ -1093,7 +1252,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set(
     // SAFETY: live arena; the handle names a registry tensor.
     let (cell, offset, length) = {
         let tensor = unsafe { host(arena) }.get(handle);
-        let cell = Tensor::store_cell(tensor.kind, (value_tag, value_bits))
+        let cell = Tensor::store_cell(tensor.cells.kind(), (value_tag, value_bits))
             .unwrap_or_else(|message| exit_trap(&message, TrapKind::ProgramLogic));
         let offset = tensor_flat_offset(&tensor.shape, &index);
         (cell, offset, tensor.cells.len())
@@ -1101,7 +1260,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set(
     match offset {
         Some(offset) if offset < length => {
             // SAFETY: live arena; the handle names the same registry tensor.
-            unsafe { host(arena) }.get_mut(handle).cells[offset] = cell;
+            unsafe { host(arena) }
+                .get_mut(handle)
+                .cells
+                .set_raw(offset, cell);
         }
         _ => exit_trap(ERR_PONDE_INVALID_INDEX, TrapKind::ProgramLogic),
     }
@@ -1554,7 +1716,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
         let source = host.get(source);
         (
             clone_copy(&source.shape),
-            clone_copy(&source.cells),
+            source.cells.raw_vec(),
             source
                 .lanes
                 .as_ref()
@@ -1580,7 +1742,11 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
                 slot.copy_from_slice(lane);
             }
         }
-        (None, None) => destination.cells.copy_from_slice(&source_cells),
+        (None, None) => {
+            for (i, raw) in source_cells.into_iter().enumerate() {
+                destination.cells.set_raw(i, raw)
+            }
+        }
         _ => exit_trap(
             trap_text::TENSOR_COPY_INTO_ELEMENT_KIND,
             TrapKind::ProgramLogic,
@@ -1639,20 +1805,51 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_mean(arena: *const Arena, handle
             TrapKind::ProgramLogic,
         );
     }
-    let mut sum = 0.0;
-    for offset in 0..tensor.logical_len() {
-        let value = tensor
-            .float_at(offset)
-            .or_else(|| tensor.int_at(offset).map(|integer| integer as f64))
-            .unwrap_or_else(|| {
-                exit_trap(
-                    trap_text::TENSOR_NUMERIC_ELEMENT_TYPE_MISMATCH,
-                    TrapKind::ProgramLogic,
-                )
-            });
-        sum += value;
+    let len = tensor.cells.len();
+    let mut sum = 0.0_f64;
+    match &tensor.cells {
+        Cells::F32(values, _) => {
+            for &value in values {
+                sum += f64::from(value);
+            }
+        }
+        Cells::F64(values, _) => {
+            for &value in values {
+                sum += value;
+            }
+        }
+        Cells::I32(values, _) => {
+            for &value in values {
+                sum += f64::from(value);
+            }
+        }
+        Cells::I64(values, _) => {
+            for &value in values {
+                sum += value as f64;
+            }
+        }
+        Cells::U8(values, _) | Cells::Bool(values, _) if len == 0 => {}
+        Cells::U8(values, _) => {
+            for &value in values {
+                sum += f64::from(value);
+            }
+        }
+        Cells::U32(values, _) => {
+            for &value in values {
+                sum += f64::from(value);
+            }
+        }
+        Cells::U64(values) => {
+            for &value in values {
+                sum += value as f64;
+            }
+        }
+        Cells::Bool(_, _) => exit_trap(
+            trap_text::TENSOR_NUMERIC_ELEMENT_TYPE_MISMATCH,
+            TrapKind::ProgramLogic,
+        ),
     }
-    sum / tensor.logical_len() as f64
+    sum / len as f64
 }
 
 /// Sum a dense tensor's logical cells using the scalar carrier of its element kind.
@@ -1668,18 +1865,23 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
     match kind {
         DenseKind::F32 | DenseKind::F64 => {
             let mut total = crate::float_sum::ExactF64Sum::default();
-            for offset in 0..tensor.cells.len() {
-                match tensor.float_at(offset) {
-                    Some(value) => {
-                        if total.add(value).is_none() {
+            macro_rules! add_float {
+                ($values:expr,$convert:expr) => {
+                    for &value in $values {
+                        if total.add($convert(value)).is_none() {
                             exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic);
                         }
                     }
-                    None => exit_trap(
-                        trap_text::TENSOR_SUM_ELEMENT_TYPE_MISMATCH,
-                        TrapKind::ProgramLogic,
-                    ),
-                }
+                };
+            }
+            match &tensor.cells {
+                Cells::F32(values, _) => add_float!(values, f64::from),
+                Cells::F64(values, _) => add_float!(values, |x: f64| x),
+                _ if tensor.cells.len() == 0 => {}
+                _ => exit_trap(
+                    trap_text::TENSOR_SUM_ELEMENT_TYPE_MISMATCH,
+                    TrapKind::ProgramLogic,
+                ),
             }
             let total = total
                 .total()
@@ -1688,18 +1890,26 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
         }
         DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
             let mut total: i128 = 0;
-            for offset in 0..tensor.cells.len() {
-                match tensor.int_at(offset) {
-                    Some(value) => {
+            macro_rules! add_int {
+                ($values:expr,$convert:expr) => {
+                    for &value in $values {
                         total = total
-                            .checked_add(value)
+                            .checked_add($convert(value))
                             .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
                     }
-                    None => exit_trap(
-                        trap_text::TENSOR_SUM_ELEMENT_TYPE_MISMATCH,
-                        TrapKind::ProgramLogic,
-                    ),
-                }
+                };
+            }
+            match &tensor.cells {
+                Cells::I32(values, _) => add_int!(values, |x: i32| i128::from(x)),
+                Cells::I64(values, _) => add_int!(values, |x: i64| i128::from(x)),
+                Cells::U8(values, _) => add_int!(values, |x: u8| i128::from(x)),
+                Cells::U32(values, _) => add_int!(values, |x: u32| i128::from(x)),
+                Cells::U64(values) => add_int!(values, |x: u64| i128::from(x)),
+                _ if tensor.cells.len() == 0 => {}
+                _ => exit_trap(
+                    trap_text::TENSOR_SUM_ELEMENT_TYPE_MISMATCH,
+                    TrapKind::ProgramLogic,
+                ),
             }
             i64::try_from(total)
                 .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic))
@@ -1707,7 +1917,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
         DenseKind::U64 => {
             let mut total: u128 = 0;
             for offset in 0..tensor.cells.len() {
-                let bits = tensor.cells[offset];
+                let bits = tensor.cells.raw(offset);
                 total = total
                     .checked_add(u128::from(bits))
                     .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
@@ -1728,6 +1938,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
 /// # Safety
 ///
 /// `handle` names a live tensor; `identity` is null or a live optional float cell.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "integer extrema are widened to binary64 as before"
+)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_extremum(
     arena: *const Arena,
@@ -1737,31 +1951,35 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_extremum(
 ) -> *const crate::Present {
     // SAFETY: live arena and tensor handle for the call.
     let tensor = unsafe { host(arena) }.get(handle);
-    let number = |offset| {
-        tensor.float_at(offset).unwrap_or_else(|| {
-            #[allow(clippy::cast_precision_loss)]
-            tensor.int_at(offset).map_or_else(
-                || {
-                    exit_trap(
-                        trap_text::TENSOR_EXTREMUM_ELEMENT_TYPE,
-                        TrapKind::ProgramLogic,
-                    )
-                },
-                |value| value as f64,
-            )
-        })
-    };
-    if tensor.cells.is_empty() {
+    if tensor.cells.len() == 0 {
         return identity;
     }
-    let mut result = number(0);
-    for offset in 1..tensor.cells.len() {
-        result = if maximum != 0 {
-            result.max(number(offset))
-        } else {
-            result.min(number(offset))
-        };
+    macro_rules! fold_extremum {
+        ($values:expr, $convert:expr) => {{
+            let mut result = $convert($values[0]);
+            for &value in &$values[1..] {
+                result = if maximum != 0 {
+                    result.max($convert(value))
+                } else {
+                    result.min($convert(value))
+                };
+            }
+            result
+        }};
     }
+    let result = match &tensor.cells {
+        Cells::F32(values, _) => fold_extremum!(values, f64::from),
+        Cells::F64(values, _) => fold_extremum!(values, |x: f64| x),
+        Cells::I32(values, _) => fold_extremum!(values, |x: i32| f64::from(x)),
+        Cells::I64(values, _) => fold_extremum!(values, |x: i64| x as f64),
+        Cells::U8(values, _) => fold_extremum!(values, |x: u8| f64::from(x)),
+        Cells::U32(values, _) => fold_extremum!(values, |x: u32| f64::from(x)),
+        Cells::U64(values) => fold_extremum!(values, |x: u64| x as f64),
+        Cells::Bool(_, _) => exit_trap(
+            trap_text::TENSOR_EXTREMUM_ELEMENT_TYPE,
+            TrapKind::ProgramLogic,
+        ),
+    };
     crate::__faber_clif_v1_opt_some(arena, TAG_FLOAT, result.to_bits() as i64)
 }
 
@@ -1834,9 +2052,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_flat(
         return 0;
     }
     let mut tensor = Tensor {
-        kind,
         shape: collect(unsafe { allocator(arena) }, shape),
-        cells: RegionVec::with_capacity_in(count, unsafe { allocator(arena) }),
+        cells: Cells::new(kind, unsafe { allocator(arena) }, count),
         lanes: None,
     };
     for cell in cells {
@@ -1892,34 +2109,33 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
         DenseKind::F64 | DenseKind::I64 | DenseKind::U64 => 8,
         DenseKind::U8 | DenseKind::Bool => 1,
     };
+    if count > image.len() / width {
+        return 0;
+    }
     let big_endian = flags & 1 != 0;
-    let mut raw = RegionVec::with_capacity_in(count, unsafe { allocator(arena) });
+    let mut typed = Cells::new(kind, unsafe { allocator(arena) }, count);
     for index in 0..count {
         let start = index * width;
-        if start + width > image.len() {
-            return 0;
-        }
         let mut word: u64 = 0;
         for byte in 0..width {
             let position = if big_endian { width - 1 - byte } else { byte };
             word |= u64::from(image[start + position]) << (8 * byte);
         }
-        raw.push(word);
-    }
-    if kind == DenseKind::Bool && raw.iter().any(|&cell| cell > 1) {
-        exit_trap(
-            trap_text::TENSOR_STORE_ELEMENT_RANGE,
-            TrapKind::ProgramLogic,
-        );
+        if kind == DenseKind::Bool && word > 1 {
+            exit_trap(
+                trap_text::TENSOR_STORE_ELEMENT_RANGE,
+                TrapKind::ProgramLogic,
+            );
+        }
+        typed.push(word);
     }
     // SAFETY: live arena for the call.
     unsafe {
         register(
             arena,
             Tensor {
-                kind,
                 shape: collect(allocator(arena), shape),
-                cells: raw,
+                cells: typed,
                 lanes: None,
             },
             &[],
@@ -1954,7 +2170,7 @@ unsafe fn operand(arena: *const Arena, tag: i32, bits: i64) -> Operand {
     }
     // SAFETY: live arena; the handle names a registry tensor.
     let tensor = unsafe { host(arena) }.get(bits);
-    if DenseKind::is_float(tensor.kind) {
+    if DenseKind::is_float(tensor.cells.kind()) {
         Operand::Tensor {
             shape: clone_copy(&tensor.shape),
             floats: Some(
@@ -2086,9 +2302,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
         register(
             arena,
             Tensor {
-                kind,
                 shape,
-                cells,
+                cells: Cells::from_raw(kind, alloc, cells),
                 lanes: None,
             },
             &roots,
@@ -2201,7 +2416,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
         let left = host.get(left);
         let right = host.get(right);
         let values = |tensor: &Tensor| {
-            if DenseKind::is_float(tensor.kind) || DenseKind::is_float(kind) {
+            if DenseKind::is_float(tensor.cells.kind()) || DenseKind::is_float(kind) {
                 Either::Float(
                     (0..tensor.cells.len())
                         .map(|offset| {
@@ -2222,10 +2437,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
                         })
                         .collect(),
                 )
-            } else if kind == DenseKind::U64 || tensor.kind == DenseKind::U64 {
+            } else if kind == DenseKind::U64 || tensor.cells.kind() == DenseKind::U64 {
                 Either::Unsigned(
                     (0..tensor.cells.len())
-                        .map(|offset| u128::from(tensor.cells[offset]))
+                        .map(|offset| u128::from(tensor.cells.raw(offset)))
                         .collect(),
                 )
             } else {
@@ -2365,9 +2580,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
         register(
             arena,
             Tensor {
-                kind,
                 shape,
-                cells,
+                cells: Cells::from_raw(kind, allocator(arena), cells),
                 lanes: None,
             },
             &[left, right],
@@ -2600,9 +2814,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_create_lanes(
     let mut lane_storage = RegionVec::with_capacity_in(count, alloc);
     lane_storage.resize_with(count, || clone_copy(&lane_cells));
     let tensor = Tensor {
-        kind: DenseKind::F64,
         shape: collect(alloc, shape),
-        cells: RegionVec::new_in(alloc),
+        cells: Cells::new(DenseKind::F64, alloc, 0),
         lanes: Some(lane_storage),
     };
     // SAFETY: live arena for the call.
@@ -2911,7 +3124,11 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill(
     // SAFETY: live arena; the handle names a registry tensor.
     let (kind, shape, length) = {
         let tensor = unsafe { host(arena) }.get(handle);
-        (tensor.kind, clone_copy(&tensor.shape), tensor.logical_len())
+        (
+            tensor.cells.kind(),
+            clone_copy(&tensor.shape),
+            tensor.logical_len(),
+        )
     };
     let cell = Tensor::store_cell(kind, (value_tag, value_bits))
         .unwrap_or_else(|message| exit_trap(&message, TrapKind::ProgramLogic));
@@ -2921,9 +3138,14 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill(
             register(
                 arena,
                 Tensor {
-                    kind,
                     shape,
-                    cells: repeated(allocator(arena), cell, length),
+                    cells: {
+                        let mut c = Cells::new(kind, allocator(arena), length);
+                        for _ in 0..length {
+                            c.push(cell);
+                        }
+                        c
+                    },
                     lanes: None,
                 },
                 &[handle],
@@ -2957,14 +3179,18 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill_row(
     // SAFETY: live arena; both handles name registry tensors.
     let (kind, shape, cells_len) = {
         let tensor = unsafe { host(arena) }.get(handle);
-        (tensor.kind, clone_copy(&tensor.shape), tensor.cells.len())
+        (
+            tensor.cells.kind(),
+            clone_copy(&tensor.shape),
+            tensor.cells.len(),
+        )
     };
     let (fill_kind, fill_shape, fill_cells) = {
         let source = unsafe { host(arena) }.get(fill);
         (
-            source.kind,
+            source.cells.kind(),
             clone_copy(&source.shape),
-            clone_copy(&source.cells),
+            source.cells.raw_vec(),
         )
     };
     let rows = tensor_shape_element_count(&fill_shape)
@@ -2983,7 +3209,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill_row(
     }
     // Row-major dense layout: one row of `last` cells per fill cell. A zero
     // last axis leaves no cells to write, and the closure never divides.
-    let broadcast = from_fn(*fill_cells.allocator(), cells_len, |index| {
+    let broadcast = from_fn(unsafe { allocator(arena) }, cells_len, |index| {
         fill_cells[index / last.max(1)]
     });
     if copy != 0 {
@@ -2992,9 +3218,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill_row(
             register(
                 arena,
                 Tensor {
-                    kind,
                     shape,
-                    cells: broadcast,
+                    cells: Cells::from_raw(kind, allocator(arena), broadcast),
                     lanes: None,
                 },
                 &[handle, fill],
@@ -3003,7 +3228,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill_row(
     } else {
         // SAFETY: live arena; the handle names the same registry tensor.
         let tensor = unsafe { host(arena) }.get_mut(handle);
-        tensor.cells = broadcast;
+        tensor.cells = Cells::from_raw(kind, unsafe { allocator(arena) }, broadcast);
         handle
     }
 }
@@ -3020,9 +3245,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_duplicate(arena: *const Arena, h
     let copy = {
         let tensor = unsafe { host(arena) }.get(handle);
         Tensor {
-            kind: tensor.kind,
             shape: clone_copy(&tensor.shape),
-            cells: clone_copy(&tensor.cells),
+            cells: tensor.cells.clone_in(*tensor.cells.allocator()),
             lanes: tensor.lanes.as_ref().map(|lanes| {
                 let mut copy = RegionVec::with_capacity_in(lanes.len(), *lanes.allocator());
                 let mut iter = lanes.iter();
@@ -3081,7 +3305,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
                 };
                 let cells = from_fn(alloc, len, |offset| {
                     let raw = source.load_cell(offset);
-                    let float = match source.kind {
+                    let float = match source.cells.kind() {
                         DenseKind::F32 | DenseKind::F64 => f64::from_bits(raw as u64),
                         DenseKind::U64 => (raw as u64) as f64,
                         DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
@@ -3098,9 +3322,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
                     }
                 });
                 Tensor {
-                    kind: target_kind,
                     shape,
-                    cells,
+                    cells: Cells::from_raw(target_kind, alloc, cells),
                     lanes: None,
                 }
             }
@@ -3113,9 +3336,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
                         .unwrap_or_else(|message| exit_trap(&message, TrapKind::ProgramLogic))
                 });
                 Tensor {
-                    kind: target_kind,
                     shape,
-                    cells,
+                    cells: Cells::from_raw(target_kind, alloc, cells),
                     lanes: None,
                 }
             }
@@ -3157,8 +3379,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map2(
             exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
         }
         let cells = from_fn(alloc, len, |offset| {
-            let y = cell_f64(left.kind, left.load_cell(offset));
-            let x = cell_f64(right.kind, right.load_cell(offset));
+            let y = cell_f64(left.cells.kind(), left.load_cell(offset));
+            let x = cell_f64(right.cells.kind(), right.load_cell(offset));
             let value = match op {
                 0 => y.atan2(x),
                 1 => y.hypot(x),
@@ -3171,9 +3393,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map2(
             }
         });
         Tensor {
-            kind: target_kind,
             shape,
-            cells,
+            cells: Cells::from_raw(target_kind, alloc, cells),
             lanes: None,
         }
     };
@@ -3233,9 +3454,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_narrow_checked(
         }
         (
             Tensor {
-                kind: target_kind,
                 shape,
-                cells,
+                cells: Cells::from_raw(target_kind, alloc, cells),
                 lanes: None,
             },
             failure,
@@ -3359,8 +3579,8 @@ fn row_peer(arena: *const Arena, handle: i64, why: &str) -> RowPeer {
     }
     RowPeer {
         shape: peer.shape.iter().copied().collect(),
-        cells: peer.cells.iter().copied().collect(),
-        kind: peer.kind,
+        cells: peer.cells.raw_vec(),
+        kind: peer.cells.kind(),
     }
 }
 
@@ -3386,9 +3606,8 @@ fn row_register(
     roots: &[i64],
 ) -> i64 {
     let tensor = Tensor {
-        kind,
         shape: collect(alloc, shape.iter().copied()),
-        cells: collect(alloc, cells),
+        cells: Cells::from_raw(kind, alloc, cells),
         lanes: None,
     };
     // SAFETY: live arena; the call's handles are extra roots for the collection.
@@ -3658,9 +3877,9 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
             exit_trap("tensor row layout is invalid", TrapKind::ProgramLogic);
         }
         (
-            source.kind,
+            source.cells.kind(),
             source.shape.iter().copied().collect::<Vec<_>>(),
-            source.cells.iter().copied().collect::<Vec<_>>(),
+            source.cells.raw_vec(),
             *source.cells.allocator(),
         )
     };

@@ -8,10 +8,11 @@ use super::{
     __faber_clif_v1_packed_tensor_set_index, __faber_clif_v1_packed_tensor_to_bytes,
     __faber_clif_v1_packed_tensor_to_words, __faber_clif_v1_tensor_copy_into,
     __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_extent,
-    __faber_clif_v1_tensor_get, __faber_clif_v1_tensor_length, __faber_clif_v1_tensor_lift,
-    __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_mean, __faber_clif_v1_tensor_pin,
-    __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_shape, __faber_clif_v1_tensor_sum,
-    DenseKind, TAG_FLOAT, TAG_INT, TAG_LIST, Tensor, TensorHost, TensorSlot, host,
+    __faber_clif_v1_tensor_fill, __faber_clif_v1_tensor_from_bytes, __faber_clif_v1_tensor_get,
+    __faber_clif_v1_tensor_length, __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul,
+    __faber_clif_v1_tensor_mean, __faber_clif_v1_tensor_pin, __faber_clif_v1_tensor_set,
+    __faber_clif_v1_tensor_shape, __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT,
+    TAG_LIST, Tensor, TensorHost, TensorSlot, host,
 };
 use crate::arena_region::{RegionAllocator, collect};
 use crate::{Arena, List, list_new_from, test_arena_ptr};
@@ -316,9 +317,273 @@ fn tensor_mean_matches_binary64_float_and_integer_folds_and_empty_nan() {
     );
     assert_eq!(unsafe { __faber_clif_v1_tensor_mean(arena, integers) }, 2.0);
 
-    let empty = f64_tensor(arena, 0.0, &[0]);
-    // SAFETY: the empty tensor handle is live in this test's arena.
-    assert!(unsafe { __faber_clif_v1_tensor_mean(arena, empty) }.is_nan());
+    let empty_f64 = f64_tensor(arena, 7.0, &[0]);
+    assert!(unsafe { __faber_clif_v1_tensor_mean(arena, empty_f64) }.is_nan());
+
+    let empty_bool = unsafe {
+        __faber_clif_v1_tensor_create(arena, super::TAG_BOOL, 0, shape_list(arena, &[0]), 7)
+    };
+    assert!(unsafe { __faber_clif_v1_tensor_mean(arena, empty_bool) }.is_nan());
+
+    const CHILD: &str = "FABER_TEST_BOOL_MEAN";
+    if std::env::var(CHILD).is_ok() {
+        let nonempty = unsafe {
+            __faber_clif_v1_tensor_create(arena, super::TAG_BOOL, 1, shape_list(arena, &[1]), 7)
+        };
+        unsafe { __faber_clif_v1_tensor_mean(arena, nonempty) };
+        panic!("nonempty Bool mean returned");
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tensor::tests::tensor_mean_matches_binary64_float_and_integer_folds_and_empty_nan",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+}
+
+#[test]
+fn tensor_copy_fill_populates_all_cells() {
+    let arena = arena();
+    let source = f64_tensor(arena, 1.5, &[3]);
+    let copy = unsafe {
+        __faber_clif_v1_tensor_fill(arena, source, TAG_FLOAT, 4.25_f64.to_bits() as i64, 1)
+    };
+
+    assert_eq!(unsafe { __faber_clif_v1_tensor_length(arena, copy) }, 3);
+    for index in 0..3 {
+        assert_eq!(element(arena, copy, &[index]), 4.25);
+    }
+    assert_eq!(element(arena, source, &[0]), 1.5);
+}
+
+#[test]
+fn typed_cells_decode_independent_bytes_in_both_orders_and_keep_cross_kind_bits() {
+    let arena = arena();
+    let cases: &[(i64, &[u8], &[u8], u64)] = &[
+        (
+            0,
+            &[0x3f, 0xc0, 0, 0],
+            &[0, 0, 0xc0, 0x3f],
+            1.5_f32.to_bits() as u64,
+        ),
+        (
+            1,
+            &[0xc0, 0x04, 0, 0, 0, 0, 0, 0],
+            &[0, 0, 0, 0, 0, 0, 0x04, 0xc0],
+            (-2.5_f64).to_bits(),
+        ),
+        (
+            2,
+            &[0xff, 0xff, 0xff, 0xfe],
+            &[0xfe, 0xff, 0xff, 0xff],
+            (-2_i32) as u32 as u64,
+        ),
+        (
+            3,
+            &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe],
+            &[0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+            (-2_i64) as u64,
+        ),
+        (4, &[0xab], &[0xab], 0xab),
+        (
+            5,
+            &[0x89, 0xab, 0xcd, 0xef],
+            &[0xef, 0xcd, 0xab, 0x89],
+            0x89ab_cdef,
+        ),
+        (
+            6,
+            &[0x80, 0, 0, 0, 0, 0, 0, 1],
+            &[1, 0, 0, 0, 0, 0, 0, 0x80],
+            0x8000_0000_0000_0001,
+        ),
+        (7, &[1], &[1], 1),
+    ];
+    for &(kind, big, little, expected) in cases {
+        for (bytes, flag) in [(big, 1), (little, 0)] {
+            let image: Vec<_> = bytes.iter().map(|&b| (TAG_INT, i64::from(b))).collect();
+            let tensor = unsafe {
+                __faber_clif_v1_tensor_from_bytes(
+                    arena,
+                    cell_list(arena, &image),
+                    shape_list(arena, &[1]),
+                    kind,
+                    flag,
+                )
+            };
+            assert_ne!(tensor, 0, "kind {kind}, endian {flag}");
+            assert_eq!(
+                unsafe { host(arena) }.get(tensor).cells.raw(0),
+                expected,
+                "kind {kind}, endian {flag}"
+            );
+            let carrier_tag = match kind {
+                0 | 1 => TAG_FLOAT,
+                6 => super::TAG_U64,
+                7 => super::TAG_BOOL,
+                _ => TAG_INT,
+            };
+            let initial_bits = if carrier_tag == TAG_FLOAT {
+                0.0_f64.to_bits() as i64
+            } else {
+                0
+            };
+            let created = unsafe {
+                __faber_clif_v1_tensor_create(
+                    arena,
+                    carrier_tag,
+                    initial_bits,
+                    shape_list(arena, &[1]),
+                    kind,
+                )
+            };
+            let source_value = unsafe { host(arena) }.get(tensor).load_cell(0);
+            unsafe {
+                __faber_clif_v1_tensor_set(
+                    arena,
+                    created,
+                    shape_list(arena, &[0]),
+                    carrier_tag,
+                    source_value,
+                )
+            };
+            assert_eq!(
+                unsafe { __faber_clif_v1_tensor_get(arena, created, shape_list(arena, &[0])) },
+                source_value,
+                "create/set/get kind {kind}"
+            );
+            let flat =
+                unsafe { super::__faber_clif_v1_tensor_flatten(arena, created, carrier_tag) };
+            let encode_flags = flag | if kind == 0 { 4 } else { 0 };
+            let encoded = unsafe {
+                crate::__faber_clif_v1_list_encode_bytes(
+                    arena,
+                    flat,
+                    bytes.len() as i32,
+                    encode_flags,
+                )
+            };
+            let expected_bytes = bytes
+                .iter()
+                .map(|&b| (crate::TAG_BITS, i64::from(b)))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                cells_of(encoded),
+                expected_bytes,
+                "production encoding kind {kind}, endian {flag}"
+            );
+        }
+    }
+    let wide = unsafe {
+        __faber_clif_v1_tensor_create(arena, super::TAG_U64, -1, shape_list(arena, &[1]), 6)
+    };
+    let narrow =
+        unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, &[1]), 4) };
+    unsafe { __faber_clif_v1_tensor_copy_into(arena, narrow, wide) };
+    assert_eq!(unsafe { host(arena) }.get(narrow).cells.raw(0), u64::MAX);
+    let restored = unsafe {
+        __faber_clif_v1_tensor_create(arena, super::TAG_U64, 0, shape_list(arena, &[1]), 6)
+    };
+    unsafe { __faber_clif_v1_tensor_copy_into(arena, restored, narrow) };
+    assert_eq!(unsafe { host(arena) }.get(restored).cells.raw(0), u64::MAX);
+}
+
+#[test]
+fn tensor_f32_stores_round_once_and_u64_preserves_top_bit() {
+    let arena = arena();
+    let halfway = 1.0_f64 + 2.0_f64.powi(-24);
+    let f32_tensor = unsafe {
+        __faber_clif_v1_tensor_create(
+            arena,
+            TAG_FLOAT,
+            halfway.to_bits() as i64,
+            shape_list(arena, &[1]),
+            0,
+        )
+    };
+    assert_eq!(element(arena, f32_tensor, &[0]), 1.0);
+    let u64_tensor = unsafe {
+        __faber_clif_v1_tensor_create(
+            arena,
+            super::TAG_U64,
+            i64::MIN + 1,
+            shape_list(arena, &[1]),
+            6,
+        )
+    };
+    assert_eq!(
+        unsafe { host(arena) }.get(u64_tensor).cells.raw(0),
+        0x8000_0000_0000_0001
+    );
+}
+
+#[test]
+fn dense_bytes_short_input_precedes_bool_validation() {
+    let arena = arena();
+    for flag in [0, 1] {
+        let invalid = cell_list(arena, &[(TAG_INT, 2)]);
+        assert_eq!(
+            unsafe {
+                __faber_clif_v1_tensor_from_bytes(arena, invalid, shape_list(arena, &[2]), 7, flag)
+            },
+            0
+        );
+        let short_word = cell_list(arena, &[(TAG_INT, 1), (TAG_INT, 2), (TAG_INT, 3)]);
+        assert_eq!(
+            unsafe {
+                __faber_clif_v1_tensor_from_bytes(
+                    arena,
+                    short_word,
+                    shape_list(arena, &[1]),
+                    5,
+                    flag,
+                )
+            },
+            0
+        );
+    }
+}
+
+#[test]
+fn dense_bool_bytes_reject_values_other_than_zero_and_one() {
+    const CHILD: &str = "FABER_TEST_DENSE_BOOL_BYTES";
+    if std::env::var(CHILD).is_ok() {
+        let arena = arena();
+        let bytes = cell_list(arena, &[(TAG_INT, 2)]);
+        unsafe { __faber_clif_v1_tensor_from_bytes(arena, bytes, shape_list(arena, &[1]), 7, 0) };
+        panic!("invalid Bool bytes decoded");
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tensor::tests::dense_bool_bytes_reject_values_other_than_zero_and_one",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
+}
+
+#[test]
+fn dense_narrow_store_traps_on_out_of_range_values() {
+    const CHILD: &str = "FABER_TEST_DENSE_NARROW_STORE";
+    if std::env::var(CHILD).is_ok() {
+        let arena = arena();
+        unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 256, shape_list(arena, &[1]), 4) };
+        panic!("out-of-range narrow store returned");
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tensor::tests::dense_narrow_store_traps_on_out_of_range_values",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(70));
 }
 
 /// A copy binding is independent storage: writes through one name never cross.
@@ -390,7 +655,7 @@ fn collectible_tensor_storage_plateaus_and_live_payloads_stay_independent() {
         force_collection(host);
         host.collect_if_due(&[]);
         assert!(host.live(last).is_none());
-        assert!(host.get(pinned).cells.iter().all(|&cell| cell == 7));
+        assert!((0..host.get(pinned).cells.len()).all(|i| host.get(pinned).cells.raw(i) == 7));
         if round == 2 {
             plateau = arena.allocations();
         } else if round > 2 {
@@ -431,9 +696,8 @@ fn nested_lane_copies_keep_independent_collectible_buffers() {
     let alloc = unsafe { RegionAllocator::new(&raw const arena) };
     let lanes = crate::arena_region::repeated(alloc, collect(alloc, [(TAG_INT, 7)]), 2);
     let tensor = Tensor {
-        kind: DenseKind::F64,
         shape: collect(alloc, [2]),
-        cells: crate::arena_region::RegionVec::new_in(alloc),
+        cells: super::Cells::new(DenseKind::F64, alloc, 0),
         lanes: Some(lanes),
     };
     let source = unsafe { host(&raw const arena) }.register(TensorSlot::Dense(tensor));
