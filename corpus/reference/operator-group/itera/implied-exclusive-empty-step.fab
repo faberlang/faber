@@ -1,0 +1,39 @@
++++ toml
+term = "itera"
+kind = "operator-group"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+category = "loop"
+canonical = false
+summary = "An empty exclusive range still checks its dynamic step."
+syntax = "for exclusive <end> step <step> let <item> { <body> }"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return 0
+}
+
+fn stride() → int {
+    print "step"
+    return -2
+}
+
+main {
+    print "before"
+
+    for exclusive bound() step stride() let i {
+        print i
+    }
+
+    print "after"
+}
+
++++ text stdout
+before
+bound
+step

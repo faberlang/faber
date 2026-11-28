@@ -1,0 +1,28 @@
++++ toml
+term = "itera"
+kind = "operator-group"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+category = "loop"
+canonical = false
+summary = "A negative exclusive bound still checks its negative step."
+syntax = "for exclusive <end> step <step> let <item> { <body> }"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+main {
+    mut int stride ← -2
+    print "before"
+
+    for exclusive -3 step stride let i {
+        print i
+    }
+
+    print "after"
+}
+
++++ text stdout
+before
