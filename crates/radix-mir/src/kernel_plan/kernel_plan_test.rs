@@ -3449,6 +3449,177 @@ fn admit_quantized_gather_resolves_packed_embedding_tables() {
 }
 
 #[test]
+fn scatter_add_facts_build_for_literal_runtime_and_empty_shapes() {
+    let u32_element = |types: &mut TypeTable| {
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32))
+    };
+    let mut types = TypeTable::new();
+    let ids_element = u32_element(&mut types);
+    let function = scatter_typed_function(
+        &mut types,
+        vec![IndexExpr::Literal(3)],
+        vec![IndexExpr::Literal(3), IndexExpr::Literal(5)],
+        vec![IndexExpr::Literal(11), IndexExpr::Literal(5)],
+        ids_element,
+    );
+    let signature = scatter_signature(&mut types, [3, 15, 55]);
+    let validation = MirValidationContext::new(&types);
+    let facts = scatter_add_facts(&signature, &function, &validation).expect("literal facts");
+    assert_eq!(facts.id_count, PlanDim::Literal(3));
+    assert_eq!(facts.result_rows, PlanDim::Literal(11));
+    let refusal =
+        crate::device_program_plans::kernel_plan_for_function(&function, &signature, &validation)
+            .expect_err("scatter-add is recognized but not device-admitted");
+    assert_eq!(
+        refusal.args,
+        vec![("reason", "scatter_dispatch_unimplemented".to_owned())]
+    );
+    let mut wrong_resource_count = signature.clone();
+    wrong_resource_count.extra_inputs[0].element_count = 14;
+    assert!(scatter_add_facts(&wrong_resource_count, &function, &validation).is_none());
+
+    let mut types = TypeTable::new();
+    let ids_element = u32_element(&mut types);
+    let mismatched = scatter_typed_function(
+        &mut types,
+        vec![IndexExpr::Literal(3)],
+        vec![IndexExpr::Literal(4), IndexExpr::Literal(5)],
+        vec![IndexExpr::Literal(11), IndexExpr::Literal(5)],
+        ids_element,
+    );
+    let signature = scatter_signature(&mut types, [3, 20, 55]);
+    let validation = MirValidationContext::new(&types);
+    assert!(scatter_add_facts(&signature, &mismatched, &validation).is_none());
+
+    let mut types = TypeTable::new();
+    let ids_element = u32_element(&mut types);
+    let mut mismatched_type = scatter_typed_function(
+        &mut types,
+        vec![IndexExpr::Literal(3)],
+        vec![IndexExpr::Literal(3), IndexExpr::Literal(5)],
+        vec![IndexExpr::Literal(11), IndexExpr::Literal(5)],
+        ids_element,
+    );
+    let f16 = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F16));
+    let f16_result = scatter_tensor_ty(
+        &mut types,
+        f16,
+        vec![IndexExpr::Literal(11), IndexExpr::Literal(5)],
+    );
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut mismatched_type.blocks[0].statements[0].kind
+    else {
+        unreachable!("scatter fixture contains its collection runtime call");
+    };
+    call.return_ty = f16_result;
+    mismatched_type.locals[2].ty = f16_result;
+    mismatched_type.return_ty = f16_result;
+    let signature = scatter_signature(&mut types, [3, 15, 55]);
+    let validation = MirValidationContext::new(&types);
+    assert!(scatter_add_facts(&signature, &mismatched_type, &validation).is_none());
+
+    let mut types = TypeTable::new();
+    let ids_element = u32_element(&mut types);
+    let function = scatter_typed_function(
+        &mut types,
+        vec![IndexExpr::Unspecified],
+        vec![IndexExpr::Unspecified, IndexExpr::Literal(5)],
+        vec![IndexExpr::Literal(11), IndexExpr::Literal(5)],
+        ids_element,
+    );
+    let runtime = crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+    let signature = scatter_signature(&mut types, [runtime, runtime, 55]);
+    let validation = MirValidationContext::new(&types);
+    let facts = scatter_add_facts(&signature, &function, &validation).expect("runtime facts");
+    assert_eq!(
+        (facts.id_count, facts.update_rows),
+        (PlanDim::Runtime, PlanDim::Runtime)
+    );
+
+    let mut types = TypeTable::new();
+    let ids_element = u32_element(&mut types);
+    let function = scatter_typed_function(
+        &mut types,
+        vec![IndexExpr::Literal(0)],
+        vec![IndexExpr::Literal(0), IndexExpr::Literal(5)],
+        vec![IndexExpr::Literal(11), IndexExpr::Literal(5)],
+        ids_element,
+    );
+    let signature = scatter_signature(&mut types, [0, 0, 55]);
+    let validation = MirValidationContext::new(&types);
+    let facts = scatter_add_facts(&signature, &function, &validation).expect("empty update facts");
+    assert_eq!(
+        (facts.id_count, facts.update_rows),
+        (PlanDim::Literal(0), PlanDim::Literal(0))
+    );
+}
+
+#[test]
+fn scatter_add_fact_validation_covers_literal_runtime_empty_and_refusals() {
+    use crate::MirScalarLayout;
+    use crate::kernel_plan::ScatterAddPlan;
+
+    let literal = ScatterAddPlan {
+        id_count: PlanDim::Literal(3),
+        update_rows: PlanDim::Literal(3),
+        update_cols: PlanDim::Literal(5),
+        result_rows: PlanDim::Literal(11),
+        result_cols: PlanDim::Literal(5),
+        ids_layout: MirScalarLayout::U32,
+        element_layout: MirScalarLayout::F32,
+    };
+    assert!(super::validate::validate_scatter_add_plan(&literal));
+
+    let runtime = ScatterAddPlan {
+        id_count: PlanDim::Runtime,
+        update_rows: PlanDim::Runtime,
+        update_cols: PlanDim::Literal(5),
+        result_rows: PlanDim::Runtime,
+        result_cols: PlanDim::Literal(5),
+        ids_layout: MirScalarLayout::U32,
+        element_layout: MirScalarLayout::F16,
+    };
+    assert!(super::validate::validate_scatter_add_plan(&runtime));
+
+    let empty = ScatterAddPlan {
+        id_count: PlanDim::Literal(0),
+        update_rows: PlanDim::Literal(0),
+        update_cols: PlanDim::Literal(5),
+        result_rows: PlanDim::Literal(11),
+        result_cols: PlanDim::Literal(5),
+        ids_layout: MirScalarLayout::U32,
+        element_layout: MirScalarLayout::Bf16,
+    };
+    assert!(super::validate::validate_scatter_add_plan(&empty));
+
+    let mut invalid = literal;
+    invalid.update_rows = PlanDim::Literal(4);
+    assert!(!super::validate::validate_scatter_add_plan(&invalid));
+    let mut invalid = literal;
+    invalid.result_cols = PlanDim::Literal(6);
+    assert!(!super::validate::validate_scatter_add_plan(&invalid));
+    let mut invalid = literal;
+    invalid.ids_layout = MirScalarLayout::I32;
+    assert!(!super::validate::validate_scatter_add_plan(&invalid));
+    let mut invalid = literal;
+    invalid.element_layout = MirScalarLayout::I32;
+    assert!(!super::validate::validate_scatter_add_plan(&invalid));
+    let mut invalid = literal;
+    invalid.result_rows = PlanDim::Literal(0);
+    assert!(!super::validate::validate_scatter_add_plan(&invalid));
+}
+
+#[test]
+fn scatter_add_is_a_recipe_boundary_but_not_elementwise() {
+    assert!(crate::collection_recipe_ops::is_recipe_op(
+        MirCollectionOp::TensorScatterAdd
+    ));
+    assert!(!crate::collection_recipe_ops::is_elementwise_collection_op(
+        MirCollectionOp::TensorScatterAdd
+    ));
+}
+
+#[test]
 fn gather_plan_dim_carries_runtime_extents() {
     assert!(PlanDim::Runtime.is_runtime());
     assert_eq!(PlanDim::Literal(7).literal(), Some(7));
@@ -3460,6 +3631,145 @@ fn gather_plan_dim_carries_runtime_extents() {
     });
     plan.validate()
         .expect("runtime gather extents are not zero dimensions");
+}
+
+fn scatter_tensor_ty(types: &mut TypeTable, element: MirType, dims: Vec<IndexExpr>) -> MirType {
+    let dim_ids = dims
+        .into_iter()
+        .map(|dim| types.intern_index(dim))
+        .collect::<Vec<_>>();
+    let shape = types.intern_index(IndexExpr::Tuple(dim_ids));
+    MirType::semantic(types.intern(Type::Tensor(element.semantic_id(), shape)))
+}
+
+fn scatter_typed_function(
+    types: &mut TypeTable,
+    ids_dims: Vec<IndexExpr>,
+    update_dims: Vec<IndexExpr>,
+    result_dims: Vec<IndexExpr>,
+    ids_element: MirType,
+) -> MirFunction {
+    let f32 = f32_ty(types);
+    let ids = scatter_tensor_ty(types, ids_element, ids_dims);
+    let updates = scatter_tensor_ty(types, f32, update_dims);
+    let result = scatter_tensor_ty(types, f32, result_dims);
+    let locals = [ids, updates, result]
+        .into_iter()
+        .enumerate()
+        .map(|(index, ty)| MirLocal {
+            id: MirLocalId(index as u32),
+            name: None,
+            ty,
+            mutable: false,
+            span: test_span(),
+        })
+        .collect();
+    MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: ids,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: updates,
+                mode: MirParamMode::Owned,
+                span: test_span(),
+            },
+        ],
+        locals,
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(2))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorScatterAdd),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        ],
+                        return_ty: result,
+                    },
+                },
+                span: test_span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span: test_span(),
+            },
+            span: test_span(),
+        }],
+        return_ty: result,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: test_span(),
+    }
+}
+
+fn scatter_signature(types: &mut TypeTable, counts: [u64; 3]) -> MirKernelSignature {
+    let element_ty = f32_ty(types);
+    let ids_element_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let resource = |binding: u32, role, access, element_ty, element_count| MirKernelResource {
+        group: 0,
+        binding,
+        kind: MirKernelResourceKind::StorageBuffer,
+        role,
+        access,
+        element_ty,
+        element_count,
+        source_local: None,
+        source_name: None,
+        reduced_projection: None,
+        class_origin: None,
+    };
+    MirKernelSignature {
+        function: MirFunctionId(0),
+        input: resource(
+            0,
+            MirKernelResourceRole::Input,
+            MirKernelResourceAccess::Read,
+            ids_element_ty,
+            counts[0],
+        ),
+        extra_inputs: vec![resource(
+            1,
+            MirKernelResourceRole::Input,
+            MirKernelResourceAccess::Read,
+            element_ty,
+            counts[1],
+        )],
+        output: resource(
+            2,
+            MirKernelResourceRole::Output,
+            MirKernelResourceAccess::Write,
+            element_ty,
+            counts[2],
+        ),
+        extra_outputs: Vec::new(),
+        accumulation_buffers: Vec::new(),
+        builtin_inputs: Vec::new(),
+        called_builtins: Vec::new(),
+        workgroup: MirWorkgroupSize { x: 1, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize {
+            x: counts[2],
+            y: 1,
+            z: 1,
+        },
+    }
 }
 
 /// A tensor type over the given dims (`IndexExpr::Unspecified` is a run-time

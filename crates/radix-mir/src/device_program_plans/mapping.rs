@@ -421,6 +421,17 @@ fn resolve_recipe_for_ops(
         {
             continue;
         }
+        if op == MirCollectionOp::TensorScatterAdd {
+            if crate::kernel_plan::scatter_add_facts(signature, function, validation).is_none() {
+                return Err(PlanMappingError::mapping(
+                    "TensorScatterAdd has no coherent typed facts for IDs, updates, result, or resources",
+                ));
+            }
+            return Err(PlanMappingError::mapping(
+                "TensorScatterAdd device admission is refused: scatter dispatch is not implemented",
+            )
+            .with_arg("reason", "scatter_dispatch_unimplemented"));
+        }
         if is_transformer_recipe_op(op) {
             // The transformer recipes have no `CollectionOpContract`
             // variant; the plan pass resolves them from the function's typed

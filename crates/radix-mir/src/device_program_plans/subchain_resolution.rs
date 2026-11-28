@@ -99,6 +99,12 @@ pub fn resolve_subchain_plan(
     let Some(recipe_op) = recipe_op else {
         return Ok(CollectionKernelPlan::Elementwise);
     };
+    if recipe_op == MirCollectionOp::TensorScatterAdd {
+        return Err(PlanMappingError::mapping(
+            "TensorScatterAdd device admission is refused: scatter dispatch is not implemented",
+        )
+        .with_arg("reason", "scatter_dispatch_unimplemented"));
+    }
     if is_transformer_recipe_op(recipe_op) {
         // This classification uses shape/constant facts directly, even for row recipes that
         // can also receive a specialized ABI contract. Keep the same recipe constructor as

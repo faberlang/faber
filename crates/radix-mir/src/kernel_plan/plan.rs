@@ -345,6 +345,26 @@ pub struct GatherPlan {
     pub id_count: PlanDim,
 }
 
+/// Typed shape and element-layout facts for scatter-add: IDs `[T]`, updates `[T, D]`,
+/// and result `[V, D]`. The record is not a device-admission token; dispatch remains refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScatterAddPlan {
+    /// Number of IDs, paired with the update row count. A literal zero is a valid empty update.
+    pub id_count: PlanDim,
+    /// Number of update rows, paired with `id_count`.
+    pub update_rows: PlanDim,
+    /// Update width, paired with the result width.
+    pub update_cols: PlanDim,
+    /// Destination/result row count; literal zero is not admitted.
+    pub result_rows: PlanDim,
+    /// Destination/result width, paired with the update width.
+    pub result_cols: PlanDim,
+    /// IDs must use the u32 carrier.
+    pub ids_layout: crate::MirScalarLayout,
+    /// Updates and result must share this supported floating-point carrier.
+    pub element_layout: crate::MirScalarLayout,
+}
+
 /// Last-axis RMS normalization: `x / sqrt(mean(x*x) + epsilon) * gamma`.
 ///
 /// There is no mean subtraction. Construction checks gamma's one-dimensional shape and its

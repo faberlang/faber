@@ -29,6 +29,33 @@ use super::plan::{
 };
 use std::fmt;
 
+/// Check scatter-add's retained shape and element-carrier laws.
+///
+/// IDs may be empty, while destination rows and row width must be positive when literal. Paired
+/// extents are accepted only when both sides are the same literal or both are launch-bound.
+pub(super) fn validate_scatter_add_plan(plan: &super::plan::ScatterAddPlan) -> bool {
+    fn paired(left: PlanDim, right: PlanDim) -> bool {
+        match (left, right) {
+            (PlanDim::Literal(left), PlanDim::Literal(right)) => left == right,
+            (PlanDim::Runtime, PlanDim::Runtime) => true,
+            _ => false,
+        }
+    }
+    let positive = |dim: PlanDim| !matches!(dim, PlanDim::Literal(0));
+    paired(plan.id_count, plan.update_rows)
+        && paired(plan.update_cols, plan.result_cols)
+        && positive(plan.result_rows)
+        && positive(plan.result_cols)
+        && plan.ids_layout == crate::MirScalarLayout::U32
+        && matches!(
+            plan.element_layout,
+            crate::MirScalarLayout::F16
+                | crate::MirScalarLayout::Bf16
+                | crate::MirScalarLayout::F32
+                | crate::MirScalarLayout::F64
+        )
+}
+
 /// Check the flat-reduction structure, returning the first failure.
 ///
 /// Barrier shape precedes partial-count, per-buffer memory, and padding-range checks so a zero or

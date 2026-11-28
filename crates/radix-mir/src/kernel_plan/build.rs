@@ -1887,6 +1887,124 @@ fn plan_dims_agree(left: PlanDim, right: PlanDim) -> bool {
     }
 }
 
+/// Resolve a scatter-add's typed operand facts without admitting device dispatch.
+///
+/// The call must carry `[ids: u32[T], updates: float[T,D]] -> float[V,D]`; each paired
+/// extent must be equal literal-to-literal or runtime-to-runtime. Signature resources are checked
+/// independently against the corresponding shape. This function only builds a validated fact
+/// record; callers must still refuse device admission until a scatter dispatch/lowering exists.
+#[must_use]
+pub fn scatter_add_facts(
+    signature: &MirKernelSignature,
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+) -> Option<super::plan::ScatterAddPlan> {
+    let args = transformer_statement_args(function, MirCollectionOp::TensorScatterAdd)?;
+    if args.len() != 2
+        || signature.extra_inputs.len() != 1
+        || !signature.extra_outputs.is_empty()
+        || !signature.accumulation_buffers.is_empty()
+        || signature.input.kind != crate::abi::MirKernelResourceKind::StorageBuffer
+        || signature.input.role != crate::abi::MirKernelResourceRole::Input
+        || signature.input.access != crate::abi::MirKernelResourceAccess::Read
+        || signature.extra_inputs[0].kind != crate::abi::MirKernelResourceKind::StorageBuffer
+        || signature.extra_inputs[0].role != crate::abi::MirKernelResourceRole::Input
+        || signature.extra_inputs[0].access != crate::abi::MirKernelResourceAccess::Read
+        || signature.output.kind != crate::abi::MirKernelResourceKind::StorageBuffer
+        || signature.output.role != crate::abi::MirKernelResourceRole::Output
+        || signature.output.access != crate::abi::MirKernelResourceAccess::Write
+    {
+        return None;
+    }
+    let ids_ty = crate::local_ty::operand_ty(function, &args[0])?;
+    let updates_ty = crate::local_ty::operand_ty(function, &args[1])?;
+    let return_ty = transformer_statement_return_ty(function, MirCollectionOp::TensorScatterAdd)?;
+    let ids_layout = tensor_scalar_layout(ids_ty, validation)?;
+    let updates_layout = tensor_scalar_layout(updates_ty, validation)?;
+    let result_layout = tensor_scalar_layout(return_ty, validation)?;
+    let ids_dims = crate::tensor_type::tensor_dims(ids_ty, validation).ok()?;
+    let updates_dims = crate::tensor_type::tensor_dims(updates_ty, validation).ok()?;
+    let result_dims = crate::tensor_type::tensor_dims(return_ty, validation).ok()?;
+    if ids_dims.len() != 1 || updates_dims.len() != 2 || result_dims.len() != 2 {
+        return None;
+    }
+    let plan = super::plan::ScatterAddPlan {
+        id_count: plan_dim(ids_dims[0]),
+        update_rows: plan_dim(updates_dims[0]),
+        update_cols: plan_dim(updates_dims[1]),
+        result_rows: plan_dim(result_dims[0]),
+        result_cols: plan_dim(result_dims[1]),
+        ids_layout,
+        element_layout: updates_layout,
+    };
+    if !super::validate::validate_scatter_add_plan(&plan)
+        || updates_layout != result_layout
+        || scalar_layout_for_type(signature.input.element_ty, validation) != Some(ids_layout)
+        || scalar_layout_for_type(signature.extra_inputs[0].element_ty, validation)
+            != Some(updates_layout)
+        || scalar_layout_for_type(signature.output.element_ty, validation) != Some(result_layout)
+        || !scatter_resource_matches_shape(&signature.input, &ids_dims)
+        || !scatter_resource_matches_shape(&signature.extra_inputs[0], &updates_dims)
+        || !scatter_resource_matches_shape(&signature.output, &result_dims)
+    {
+        return None;
+    }
+    Some(plan)
+}
+
+fn tensor_scalar_layout(
+    ty: crate::MirType,
+    validation: &MirValidationContext<'_>,
+) -> Option<MirScalarLayout> {
+    match validation.layouts.layout_for_type(ty).ok()?.kind {
+        crate::MirLayoutKind::DeviceView(view) => view.element.scalar(),
+        _ => None,
+    }
+}
+
+fn scalar_layout_for_type(
+    ty: crate::MirType,
+    validation: &MirValidationContext<'_>,
+) -> Option<MirScalarLayout> {
+    match validation.layouts.layout_for_type(ty).ok()?.kind {
+        crate::MirLayoutKind::Scalar(scalar) => Some(scalar),
+        crate::MirLayoutKind::DeviceView(view) => view.element.scalar(),
+        _ => None,
+    }
+}
+
+fn scatter_resource_matches_shape(resource: &crate::abi::MirKernelResource, dims: &[Dim]) -> bool {
+    if dims.iter().any(|dim| matches!(dim, Dim::Runtime)) {
+        return resource.is_runtime_shaped();
+    }
+    let Some(count) = dims.iter().try_fold(1_u64, |count, dim| match dim {
+        Dim::Literal(extent) => count.checked_mul(*extent),
+        Dim::Runtime => None,
+    }) else {
+        return false;
+    };
+    count != crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT && resource.element_count == count
+}
+
+fn transformer_statement_return_ty(
+    function: &MirFunction,
+    op: MirCollectionOp,
+) -> Option<crate::MirType> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|statement| {
+            if crate::collection_ops::statement_collection_op(statement) != Some(op) {
+                return None;
+            }
+            let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                return None;
+            };
+            Some(call.return_ty)
+        })
+}
+
 /// Resolve table rows/columns and id count from the first gather's typed operands and result.
 ///
 /// The table must be rank 2 with no literal zero extent; the result must be `[T, D]` with a
