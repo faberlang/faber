@@ -778,3 +778,89 @@ fn packed_layout_checks_row_padding_and_allocation_limits() {
     assert!(PackedLayout::new(&[i64::MAX, 1], 1, false).is_none());
     assert!(PackedLayout::new(&[i64::MAX, 3], 64, false).is_none());
 }
+
+#[test]
+fn packed_storage_crosses_words_and_preserves_row_padding() {
+    let mut cells = super::PackedStorage::new(allocator(), &[2, 11], 3, true).unwrap();
+    for i in 0..22 {
+        cells.set(i, TAG_INT, (i % 8) as i64 - 4).unwrap();
+    }
+    for i in 0..22 {
+        assert_eq!(cells.get(i), Some((i % 8) as i64 - 4));
+    }
+    assert_eq!(cells.words[1] & !1, 0);
+    assert_eq!(cells.words[3] & !1, 0);
+    assert_eq!(cells.words[0] & 0x3f, 0b101_100);
+    assert_eq!(cells.set(10, TAG_INT, 4), Err(super::NUMERUS_OVERFLOW));
+    assert_eq!(
+        cells.set(10, super::TAG_U64, 1),
+        Err(super::trap_text::TENSOR_STORE_ELEMENT_KIND)
+    );
+    assert_eq!(cells.get(10), Some(-2));
+    assert_eq!(cells.get(22), None);
+    assert!(cells.set(22, TAG_INT, 0).is_err());
+
+    let mut wide = super::PackedStorage::new(allocator(), &[3], 63, false).unwrap();
+    wide.set(1, super::TAG_U64, i64::MAX).unwrap();
+    assert_eq!(wide.get(0), Some(0));
+    assert_eq!(wide.get(1), Some(i64::MAX));
+    assert_eq!(wide.get(2), Some(0));
+    assert!(wide.set(1, TAG_INT, -1).is_err());
+    assert!(wide.set(1, super::TAG_U64, i64::MIN).is_err());
+    let mut full = super::PackedStorage::new(allocator(), &[1], 64, false).unwrap();
+    full.set(0, super::TAG_U64, -1).unwrap();
+    assert_eq!(full.get(0), Some(-1));
+    let empty = super::PackedStorage::new(allocator(), &[3, 0], 1, false).unwrap();
+    assert_eq!(empty.get(0), None);
+}
+
+#[test]
+fn packed_storage_all_widths_round_trip_and_isolate_neighbors() {
+    for width in 1..=64 {
+        for signed in [false, true] {
+            if signed && width == 1 {
+                continue;
+            }
+            let mut cells =
+                super::PackedStorage::new(allocator(), &[2, 37], width, signed).unwrap();
+            let (tag, low, high) = if signed {
+                let low = if width == 64 {
+                    i64::MIN
+                } else {
+                    -(1i64 << (width - 1))
+                };
+                let high = if width == 64 {
+                    i64::MAX
+                } else {
+                    (1i64 << (width - 1)) - 1
+                };
+                (TAG_INT, low, high)
+            } else {
+                let high = if width == 64 {
+                    -1
+                } else {
+                    ((1u64 << width) - 1) as i64
+                };
+                (super::TAG_U64, 0, high)
+            };
+            for index in 0..74 {
+                cells
+                    .set(index, tag, if index % 2 == 0 { low } else { high })
+                    .unwrap();
+            }
+            for index in 0..74 {
+                assert_eq!(
+                    cells.get(index),
+                    Some(if index % 2 == 0 { low } else { high }),
+                    "width {width}, signed {signed}, index {index}"
+                );
+            }
+            let used = (37 * usize::from(width)) % 32;
+            if used != 0 {
+                let mask = u32::MAX << used;
+                assert_eq!(cells.words[cells.layout.row_words - 1] & mask, 0);
+                assert_eq!(cells.words[2 * cells.layout.row_words - 1] & mask, 0);
+            }
+        }
+    }
+}

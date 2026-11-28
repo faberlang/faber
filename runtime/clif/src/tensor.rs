@@ -153,6 +153,103 @@ impl PackedLayout {
     }
 }
 
+/// Row-padded packed cells. This storage is not yet exposed through the ABI.
+#[allow(dead_code)]
+struct PackedStorage {
+    layout: PackedLayout,
+    width: u8,
+    signed: bool,
+    words: RegionVec<u32>,
+}
+
+#[allow(dead_code)]
+impl PackedStorage {
+    fn new(alloc: RegionAllocator, shape: &[i64], width: u8, signed: bool) -> Option<Self> {
+        let layout = PackedLayout::new(shape, width, signed)?;
+        let words = repeated(alloc, 0, layout.words);
+        Some(Self {
+            layout,
+            width,
+            signed,
+            words,
+        })
+    }
+
+    /// Returns the word and bit offset for a checked row-major logical index.
+    fn position(&self, index: usize) -> Option<(usize, u32)> {
+        if index >= self.layout.len {
+            return None;
+        }
+        let row = index / self.layout.inner;
+        let bit = (index % self.layout.inner) as u128 * u128::from(self.width);
+        let word = row * self.layout.row_words + usize::try_from(bit / 32).ok()?;
+        Some((word, (bit % 32) as u32))
+    }
+
+    fn get(&self, index: usize) -> Option<i64> {
+        let (mut word, mut bit) = self.position(index)?;
+        let mut remaining = u32::from(self.width);
+        let mut shift = 0;
+        let mut value = 0u64;
+        while remaining != 0 {
+            let take = remaining.min(32 - bit);
+            let mask = (1u64 << take) - 1;
+            value |= ((u64::from(self.words[word]) >> bit) & mask) << shift;
+            remaining -= take;
+            shift += take;
+            word += 1;
+            bit = 0;
+        }
+        if self.signed && self.width < 64 {
+            Some(((value << (64 - self.width)) as i64) >> (64 - self.width))
+        } else {
+            Some(value as i64)
+        }
+    }
+
+    /// Validate before touching storage, so rejected stores cannot alter neighbors.
+    fn set(&mut self, index: usize, tag: i32, bits: i64) -> Result<(), &'static str> {
+        let (mut word, mut bit) = self.position(index).ok_or(ERR_INDEX_OUT_OF_BOUNDS)?;
+        let value = if self.signed {
+            if tag != TAG_INT {
+                return Err(trap_text::TENSOR_STORE_ELEMENT_KIND);
+            }
+            if self.width < 64 {
+                let limit = 1i64 << (self.width - 1);
+                if bits < -limit || bits >= limit {
+                    return Err(NUMERUS_OVERFLOW);
+                }
+            }
+            bits as u64
+        } else {
+            if tag != TAG_INT && tag != TAG_U64 {
+                return Err(trap_text::TENSOR_STORE_ELEMENT_KIND);
+            }
+            if tag == TAG_INT && bits < 0 {
+                return Err(NUMERUS_OVERFLOW);
+            }
+            let value = bits as u64;
+            if self.width < 64 && value >= (1u64 << self.width) {
+                return Err(NUMERUS_OVERFLOW);
+            }
+            value
+        };
+        let mut remaining = u32::from(self.width);
+        let mut shift = 0;
+        while remaining != 0 {
+            let take = remaining.min(32 - bit);
+            let mask = ((1u64 << take) - 1) as u32;
+            self.words[word] =
+                (self.words[word] & !(mask << bit)) | (((value >> shift) as u32 & mask) << bit);
+            remaining -= take;
+            shift += take;
+            word += 1;
+            bit = 0;
+        }
+        Ok(())
+    }
+}
+
 /// One dense host tensor: row-major raw cells under a shape, or a vector-lane
 /// tensor whose every logical cell is one boxed lane vector of tagged cells.
 pub(crate) struct Tensor {
