@@ -105,6 +105,38 @@ fn range_lockstep_length_evidence_and_binder_types() {
 }
 
 #[test]
+fn mixed_range_and_list_keeps_length_diagnostic() {
+    let resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut sources = [
+        range(integer(3), true, HirRangeKind::Exclusive, None),
+        expr(HirExpressionKind::Array(vec![
+            HirArrayElement::Expr(integer(1)),
+            HirArrayElement::Expr(integer(2)),
+        ])),
+    ];
+    let mut body = HirBlock::simple(Vec::new(), None, Span::default());
+    check_lockstep_expr(
+        &mut checker,
+        &mut sources,
+        &[],
+        &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
+        false,
+        &mut body,
+        Span::default(),
+    );
+    assert!(
+        checker
+            .errors
+            .iter()
+            .any(|error| error.issue() == Some(ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH)),
+        "{:?}",
+        checker.errors
+    );
+}
+
+#[test]
 fn interval_valued_collection_lockstep_remains_refused() {
     crate::test_support::assert_rejects_with_issue_la(
         "incipit { sit intervallum<numerus> r ← 0 ‥ 3

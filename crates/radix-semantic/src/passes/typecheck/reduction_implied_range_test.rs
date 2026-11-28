@@ -136,6 +136,29 @@ fn range_lockstep_checks_sources_and_binder_scope() {
         assert!(checker.errors.is_empty(), "{:?}", checker.errors);
         assert_eq!(matches!(checker.types.get(ty), Type::Option(_)), optional);
     }
+    // Every source contributes to the empty-range possibility, including a
+    // later source in a head with more than two ranges.
+    for (primary_end, last_end, optional) in [(4, -1, true), (0, 3, true), (4, 3, false)] {
+        let mut reduction = make(range(2, HirRangeKind::Exclusive, true));
+        let HirExpressionKind::Reduction {
+            op,
+            source,
+            lockstep,
+            ..
+        } = &mut reduction.kind
+        else {
+            panic!()
+        };
+        *op = HirReductionOp::Max;
+        **source = range(primary_end, HirRangeKind::Exclusive, true);
+        lockstep.push(HirReductionLockstep {
+            source: range(last_end, HirRangeKind::Inclusive, true),
+            binding: (DefId(502), Symbol(3)),
+        });
+        let ty = checker.check_expr(&mut reduction);
+        assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+        assert_eq!(matches!(checker.types.get(ty), Type::Option(_)), optional);
+    }
     checker.check_expr(&mut make(expr(HirExpressionKind::Literal(
         HirLiteral::Bool(true),
     ))));
