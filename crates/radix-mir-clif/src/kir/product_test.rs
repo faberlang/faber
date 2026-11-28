@@ -445,6 +445,23 @@ fn native_gemm_rejects_unsupported_layouts() {
     assert!(!super::native_gemm_layout(&call));
 }
 
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn native_gemm_non_macos_refuses_by_name() {
+    let mut target = Target::cranelift();
+    target.routines = radix_kir::target::accelerate_routines();
+    let program = routine_program();
+    assert!(matches!(
+        super::compile_lane_stage(&program, &target, 0),
+        Err(radix_kir::printer::PrintError::RoutineStage { stage: 1, routine, .. })
+            if routine == "product.routine_gemm"
+    ));
+    assert!(matches!(
+        super::compile_lane_stage(&program, &target, 1),
+        Err(radix_kir::printer::PrintError::NotImplemented { .. })
+    ));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn native_gemm_compiler_refuses_valid_reordered_and_literal_calls() {
