@@ -19,6 +19,8 @@ enum ProbeElement {
     I64,
     U64,
     WordU64,
+    WordU63,
+    WordI63,
     D64,
     Bf16,
     F64,
@@ -30,6 +32,8 @@ fn probe_element_type(types: &mut TypeTable, element: ProbeElement) -> MirType {
         ProbeElement::I64 => types.sized_numeric(Primitive::Numerus, NumericWidth::I64),
         ProbeElement::U64 => types.sized_numeric(Primitive::Numerus, NumericWidth::U64),
         ProbeElement::WordU64 => types.intern(Type::ModularWord(NumericWidth::U64)),
+        ProbeElement::WordU63 => types.intern(Type::ModularWord(NumericWidth::UnsignedBits(63))),
+        ProbeElement::WordI63 => types.intern(Type::ModularWord(NumericWidth::SignedBits(63))),
         ProbeElement::D64 => types.sized_numeric(Primitive::Numerus, NumericWidth::D64),
         ProbeElement::F64 => types.sized_numeric(Primitive::Fractus, NumericWidth::F64),
         ProbeElement::Bf16 => types.sized_numeric(Primitive::Fractus, NumericWidth::BF16),
@@ -40,8 +44,8 @@ fn probe_element_type(types: &mut TypeTable, element: ProbeElement) -> MirType {
 
 fn probe_codec(element: ProbeElement) -> CellCodec {
     match element {
-        ProbeElement::I64 | ProbeElement::D64 => CellCodec::I64,
-        ProbeElement::U64 | ProbeElement::WordU64 => CellCodec::U64,
+        ProbeElement::I64 | ProbeElement::D64 | ProbeElement::WordI63 => CellCodec::I64,
+        ProbeElement::U64 | ProbeElement::WordU64 | ProbeElement::WordU63 => CellCodec::U64,
         ProbeElement::F64 => CellCodec::F64,
         ProbeElement::Bf16 => CellCodec::Bf16,
         ProbeElement::Bool => CellCodec::Bool,
@@ -145,16 +149,6 @@ fn compile_probe_kernel_projected(
         ty: value_scalar,
         span: span(),
     };
-    let statement = MirStatement {
-        kind: MirStatementKind::Assign {
-            place: MirPlace {
-                base: MirPlaceBase::Local(MirLocalId(output_local)),
-                projections: vec![MirProjection::Index(lane)],
-            },
-            value,
-        },
-        span: span(),
-    };
     let mut params = vec![param(0, left_type, MirParamMode::Ref)];
     let mut locals = vec![local(0, left_type, false)];
     if let Some(right_tensor) = right_tensor {
@@ -165,6 +159,36 @@ fn compile_probe_kernel_projected(
     params.push(param(lane_local, lane_type, MirParamMode::Owned));
     locals.push(local(output_local, output_tensor, true));
     locals.push(local(lane_local, lane_type, false));
+    let mut statements = Vec::new();
+    let value = if matches!(value_element, ProbeElement::WordU63 | ProbeElement::WordI63) {
+        let local_id = MirLocalId(lane_local + 1);
+        locals.push(local(lane_local + 1, value_scalar, true));
+        statements.push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(local_id),
+                value,
+            },
+            span: span(),
+        });
+        MirValue {
+            id: MirValueId(1),
+            kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(local_id))),
+            ty: value_scalar,
+            span: span(),
+        }
+    } else {
+        value
+    };
+    statements.push(MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace {
+                base: MirPlaceBase::Local(MirLocalId(output_local)),
+                projections: vec![MirProjection::Index(lane)],
+            },
+            value,
+        },
+        span: span(),
+    });
     let function = MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -174,7 +198,7 @@ fn compile_probe_kernel_projected(
         temps: Vec::new(),
         blocks: vec![MirBlock {
             id: MirBlockId(0),
-            statements: vec![statement],
+            statements,
             terminator: MirTerminator {
                 kind: MirTerminatorKind::Return(None),
                 span: span(),
@@ -687,6 +711,41 @@ fn vector_lane_stores_decline_without_a_writable_vector_binding() {
         Some("kernel tensor projection"),
         "read-only packed vector support must not emit a store through a null scratch pointer"
     );
+}
+
+#[test]
+fn kernel_wrapping_u63_and_i63_stores() {
+    for element in [ProbeElement::WordU63, ProbeElement::WordI63] {
+        let jit = compile_probe_kernel(element, None, element, element, None, None);
+        let input = [0_u64, 1, (1_u64 << 62) - 1, (1_u64 << 63) - 1];
+        let mut output = [0_u64; 4];
+        let mut args = [descriptor(&input, 0), writable_descriptor(&mut output, 8)];
+        assert_eq!(
+            invoke_probe(&jit, &mut args),
+            [abi::STATUS_OK, abi::LANE_NONE, 0]
+        );
+        let expected = match element {
+            ProbeElement::WordI63 => [0, 1, (1_u64 << 62) - 1, u64::MAX],
+            _ => input,
+        };
+        assert_eq!(output, expected);
+    }
+    let jit = compile_probe_kernel(
+        ProbeElement::WordU63,
+        None,
+        ProbeElement::WordU63,
+        ProbeElement::WordU63,
+        Some(MirBinOp::Add),
+        Some(MirConstant::Int(1)),
+    );
+    let input = [(1_u64 << 63) - 1, u64::MAX, 0, 1_u64 << 63];
+    let mut output = [0_u64; 4];
+    let mut args = [descriptor(&input, 0), writable_descriptor(&mut output, 8)];
+    assert_eq!(
+        invoke_probe(&jit, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [0, 0, 1, 1]);
 }
 
 #[test]

@@ -4365,7 +4365,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         if bits == 64 {
             return value;
         }
-        let mask = self.builder.ins().iconst(types::I64, (1_i64 << bits) - 1);
+        let mask = self
+            .builder
+            .ins()
+            .iconst(types::I64, i64::MAX >> (63 - bits));
         let reduced = self.builder.ins().band(value, mask);
         if width.is_signed_int() {
             let shift = i64::from(64 - bits);
