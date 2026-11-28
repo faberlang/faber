@@ -1983,11 +1983,11 @@ impl Lowerer<'_> {
     /// an error expression before lowering sources or the body. This node carries
     /// only name bindings, not per-binder patterns or lane metadata.
     ///
-    /// Unlike single-source and range-product lowering, this helper binds the
-    /// coordinates and elements before lowering its sources, all in one temporary
-    /// scope that also contains the body. The scope is popped before an optional
-    /// catch wraps the whole loop. Count equality and coordinate cardinality are
-    /// left to typecheck; this helper neither truncates nor pads mismatched lists.
+    /// Sources lower in the enclosing scope, before coordinates and elements are
+    /// bound in the temporary body scope, as for nested lockstep clauses. The
+    /// scope is popped before an optional catch wraps the whole loop. Count
+    /// equality and coordinate cardinality are left to typecheck; this helper
+    /// neither truncates nor pads mismatched lists.
     fn lower_lockstep_itera(&mut self, iter_stmt: &IteraLowerInput<'_>) -> HirExpression {
         // Series shapes cannot lower a head conversion yet; refuse by name
         // instead of silently dropping the tail.
@@ -2025,6 +2025,11 @@ impl Lowerer<'_> {
             return error_expr(self, self.current_span);
         };
 
+        let sources = clause
+            .sources
+            .iter()
+            .map(|source| self.lower_expr(source))
+            .collect();
         self.push_scope();
         let coordinate_bindings = iter_stmt
             .apud
@@ -2042,11 +2047,6 @@ impl Lowerer<'_> {
                 self.bind_local(*name, *def_id);
             }
         }
-        let sources = clause
-            .sources
-            .iter()
-            .map(|source| self.lower_expr(source))
-            .collect();
         let body = self.lower_itera_body_with_filters(iter_stmt);
         self.pop_scope();
         let expr = HirExpression {

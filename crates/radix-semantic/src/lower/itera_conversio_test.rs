@@ -140,3 +140,71 @@ fn tail_default_cannot_name_its_own_binder() {
         "undefined_name",
     );
 }
+
+#[test]
+fn lockstep_sources_resolve_before_shadowing_binders() {
+    let unit = analyze_ok_la(
+        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ ys ← [3, 4]\n    itera ex xs et ys sit xs et ys { nota xs, ys }\n}",
+    );
+    let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Local(xs) = &entry.statements[0].kind else {
+        panic!("xs local")
+    };
+    let HirStatementKind::Local(ys) = &entry.statements[1].kind else {
+        panic!("ys local")
+    };
+    let HirStatementKind::Expr(loop_expr) = &entry.statements[2].kind else {
+        panic!("loop")
+    };
+    let HirExpressionKind::IteraLockstep {
+        sources,
+        bindings,
+        body,
+        ..
+    } = &loop_expr.kind
+    else {
+        panic!("lockstep")
+    };
+    assert!(matches!(sources[0].kind, HirExpressionKind::Path(id) if id == xs.def_id));
+    assert!(matches!(sources[1].kind, HirExpressionKind::Path(id) if id == ys.def_id));
+    assert_ne!(bindings[0].0, xs.def_id);
+    assert_ne!(bindings[1].0, ys.def_id);
+    #[derive(Default)]
+    struct Paths(Vec<radix_types::DefId>);
+    impl radix_hir::visit::HirVisitor for Paths {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Path(id) = expr.kind {
+                self.0.push(id);
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut paths = Paths::default();
+    radix_hir::visit::HirVisitor::visit_block(&mut paths, body);
+    assert!(paths.0.contains(&bindings[0].0));
+    assert!(paths.0.contains(&bindings[1].0));
+}
+
+#[test]
+fn lockstep_coordinate_does_not_shadow_source() {
+    let unit = analyze_ok_la(
+        "incipit {\n    sit _ xs ← [1, 2]\n    sit _ i ← [3, 4]\n    itera ex xs et i apud [i] sit a et b { nota i, a, b }\n}",
+    );
+    let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Local(i) = &entry.statements[1].kind else {
+        panic!("i local")
+    };
+    let HirStatementKind::Expr(loop_expr) = &entry.statements[2].kind else {
+        panic!("loop")
+    };
+    let HirExpressionKind::IteraLockstep {
+        sources,
+        coordinates,
+        ..
+    } = &loop_expr.kind
+    else {
+        panic!("lockstep")
+    };
+    assert!(matches!(sources[1].kind, HirExpressionKind::Path(id) if id == i.def_id));
+    assert_ne!(coordinates[0].0, i.def_id);
+}
