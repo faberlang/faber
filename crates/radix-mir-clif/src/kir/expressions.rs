@@ -210,7 +210,7 @@ impl Lane<'_, '_> {
                 }
                 Ok(Val::int(elem, acc))
             }
-            Expr::PackedLoad { from, width } => self.packed_load(from, *width),
+            Expr::PackedLoad { from, width, .. } => self.packed_load(from, *width),
             Expr::IntDot {
                 a,
                 b,
