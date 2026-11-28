@@ -33,6 +33,12 @@ impl Emitter<'_> {
     /// one. Constants keep their folded facts; every other fact is erased because a
     /// struct literal has no single integer value.
     ///
+    /// An implied zero-start head (`exclusive n` / `inclusive n`) stores its
+    /// ascending member set: the carrier struct has no implied cell, so a negative
+    /// end clamps to the empty window at zero and the inclusive flag folds away
+    /// when that window holds nothing. The stored walk reads direction from
+    /// `start <= end`, so the construction is where the origin survives.
+    ///
     /// # Errors
     /// Rejects a missing analyzed type, bounds or a step outside the integer carrier,
     /// and recursive operand failures.
@@ -42,6 +48,7 @@ impl Emitter<'_> {
         end: &HirExpression,
         step: Option<&HirExpression>,
         kind: HirRangeKind,
+        implied_start: bool,
         expr_ty: Option<TypeId>,
     ) -> Result<Operand, CodegenError> {
         self.need_class(Ty::Range);
@@ -58,12 +65,30 @@ impl Emitter<'_> {
         let mut parts = [start, end, step];
         let effect = parts.iter().any(|part| part.effect);
         let prelude = self.sequence(&mut parts)?;
+        // After sequencing, every part reads a constant or a held cell, so the
+        // implied clamps may repeat the end's read form without evaluating it
+        // twice.
+        let (end_text, flag_text) = if implied_start {
+            let end_read = &parts[1].text;
+            let clamped = format!("(({}) < 0 ? (int64_t)0 : ({}))", end_read, end_read);
+            let flag = if inclusive {
+                format!("(({}) >= 0)", end_read)
+            } else {
+                "false".to_owned()
+            };
+            (clamped, flag)
+        } else {
+            (
+                parts[1].text.clone(),
+                if inclusive { "true" } else { "false" }.to_owned(),
+            )
+        };
         Ok(Operand::new(
             wrap(
                 &prelude,
                 &format!(
                     "(faber_range){{ {}, {}, {}, {} }}",
-                    parts[0].text, parts[1].text, parts[2].text, inclusive
+                    parts[0].text, end_text, parts[2].text, flag_text
                 ),
             ),
             Value::Range,

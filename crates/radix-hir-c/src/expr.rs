@@ -836,13 +836,18 @@ impl Emitter<'_> {
             }
             HirExpressionKind::Ad { route, opener } => self.ad_route(*route, opener.as_deref()),
             // A stored range value (`0 ‥ 6` as a value, not a loop header).
+            // An implied head carries its ascending origin into the stored
+            // carrier so a later stored walk never descends.
             HirExpressionKind::Intervallum {
                 start,
                 end,
                 step,
                 kind,
+                implied_start,
                 ..
-            } => self.intervallum_value(start, end, step.as_deref(), *kind, expr.ty),
+            } => {
+                self.intervallum_value(start, end, step.as_deref(), *kind, *implied_start, expr.ty)
+            }
             // `v ↦ lo‥hi`: clamp into the interval's member span. A range
             // source takes the target's inclusivity and stride instead.
             HirExpressionKind::Conversio {

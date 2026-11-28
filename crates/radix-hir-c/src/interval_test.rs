@@ -2,6 +2,56 @@
 
 use crate::test_support::{emitted, rejected, run_c};
 
+/// An implied zero-start head stores its ascending member set: a negative end
+/// clamps to the empty window at zero and the inclusive flag folds away, so
+/// the stored walk — which reads its direction from the stored bounds — never
+/// descends. The surface parser refuses implied heads in value positions, so
+/// the HIR surgery mirrors the imported-HIR paths that can carry the node.
+#[test]
+fn stored_implied_ranges_keep_their_ascending_member_set() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind as E, HirRangeKind, HirStatementKind as S};
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let source = crate::test_support::inline(
+        "fn ending() → int { print \"end\"\n    return -1 }\nmain {\n    let range<int> neg ← 0 ‥ ending()\n    for range neg let i { print i }\n    let range<int> closed ← 0 ‥ ending()\n    for range closed let j { print j }\n}",
+    );
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let mut analyzed = analyze_source(&session, "stored.fab", &source, AnalyzeRequest::default())
+        .expect("analyze stored ranges");
+    let statements = &mut analyzed.hir.entry.as_mut().unwrap().statements;
+    let mut flip = |statement: &mut radix_hir::HirStatement, inclusive: bool| {
+        let S::Local(local) = &mut statement.kind else {
+            panic!("local binding")
+        };
+        let E::Intervallum {
+            implied_start,
+            kind,
+            ..
+        } = &mut local.init.as_mut().unwrap().kind
+        else {
+            panic!("range initializer")
+        };
+        *implied_start = true;
+        *kind = if inclusive {
+            HirRangeKind::Inclusive
+        } else {
+            HirRangeKind::Exclusive
+        };
+    };
+    flip(&mut statements[0], false);
+    flip(&mut statements[2], true);
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .expect("emit stored implied ranges")
+        .code;
+    // Both ends evaluate once at construction and clamp to the empty window:
+    // the walks print nothing, and each side-effecting bound prints once.
+    assert_eq!(crate::test_support::run_c_code(&code), "end\nend\n");
+    assert!(code.contains("? (int64_t)0 :"), "{code}");
+    assert!(code.contains(" >= 0) }"), "{code}");
+}
+
 #[test]
 fn a_stored_range_local_lowers_to_the_by_value_carrier() {
     let code =
