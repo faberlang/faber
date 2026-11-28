@@ -16,6 +16,7 @@ enum Probe {
     TypedExp,
     Product,
     Lift,
+    LiftPair { op: MirLiftOp },
     DeclaredSum,
     CollectionSum,
     Scan { exclusive: bool, reverse: bool },
@@ -67,6 +68,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
         span,
     };
     let scalar_result = matches!(probe, Probe::DeclaredSum | Probe::CollectionSum);
+    let two_tensor = matches!(probe, Probe::LiftPair { .. });
     let result_ty = if scalar_result { float } else { result_tensor };
     let mut statements = Vec::new();
     let mut functions = Vec::new();
@@ -78,6 +80,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
         ))),
         Probe::Product => Some(MirIntrinsic::Collection(MirCollectionOp::TensorMul)),
         Probe::Lift => Some(MirIntrinsic::TensorLift(MirLiftOp::Mul)),
+        Probe::LiftPair { op } => Some(MirIntrinsic::TensorLift(op)),
         Probe::CollectionSum => Some(MirIntrinsic::Collection(MirCollectionOp::Sum)),
         Probe::DeclaredSum => Some(MirIntrinsic::FilumReduce(MirFilumReduceOp {
             op: MirReduceOp::Sum,
@@ -143,6 +146,9 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                 1.0 + 2_f64.powi(-24),
             )));
         }
+        if matches!(probe, Probe::LiftPair { .. }) {
+            args.push(local(1));
+        }
         if matches!(probe, Probe::Scan { .. }) {
             args.push(MirOperand::Constant(MirConstant::Function(MirFunctionId(
                 1,
@@ -206,7 +212,11 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             id: MirFunctionId(0),
             source: None,
             name: None,
-            params: vec![param(0, tensor)],
+            params: if two_tensor {
+                vec![param(0, tensor), param(1, tensor)]
+            } else {
+                vec![param(0, tensor)]
+            },
             locals: vec![
                 MirLocal {
                     id: MirLocalId(0),
@@ -218,8 +228,8 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                 MirLocal {
                     id: MirLocalId(1),
                     name: None,
-                    ty: float,
-                    mutable: true,
+                    ty: if two_tensor { tensor } else { float },
+                    mutable: !two_tensor,
                     span,
                 },
                 MirLocal {
@@ -263,31 +273,45 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
         types: &types,
         interner: &interner,
         function: MirFunctionId(0),
-        params: vec![ParamSeed::Tensor {
-            local: MirLocalId(0),
-            binding: 0,
-        }],
-        bindings: vec![
-            BindingFact::Tensor {
+        params: {
+            let mut params = vec![ParamSeed::Tensor {
+                local: MirLocalId(0),
+                binding: 0,
+            }];
+            if two_tensor {
+                params.push(ParamSeed::Tensor {
+                    local: MirLocalId(1),
+                    binding: 1,
+                });
+            }
+            params
+        },
+        bindings: {
+            let mut bindings = vec![BindingFact::Tensor {
                 codec,
-                extent_args: if matches!(probe, Probe::Transpose) {
-                    vec![2, 3]
-                } else {
-                    vec![2]
+                extent_args: match probe {
+                    Probe::Transpose => vec![2, 3],
+                    Probe::LiftPair { .. } => vec![3],
+                    _ => vec![2],
                 },
-            },
-            BindingFact::Output { codec },
-            BindingFact::Scalar {
+            }];
+            if two_tensor {
+                bindings.push(BindingFact::Tensor {
+                    codec,
+                    extent_args: vec![4],
+                });
+            }
+            bindings.push(BindingFact::Output { codec });
+            bindings.push(BindingFact::Scalar {
                 codec: CellCodec::U32,
-            },
-        ]
-        .into_iter()
-        .chain(
-            matches!(probe, Probe::Transpose).then_some(BindingFact::Scalar {
-                codec: CellCodec::U32,
-            }),
-        )
-        .collect(),
+            });
+            if matches!(probe, Probe::Transpose | Probe::LiftPair { .. }) {
+                bindings.push(BindingFact::Scalar {
+                    codec: CellCodec::U32,
+                });
+            }
+            bindings
+        },
         recoverable: vec![],
         checked_slots: vec![],
     })
@@ -303,6 +327,17 @@ fn run(probe: Probe, input: &[f32], output_len: usize) -> ([u32; 3], Vec<f32>) {
     run_shaped(probe, input, output_len, &extents)
 }
 
+fn run_pair(probe: Probe, left: &[f32], right: &[f32], output_len: usize) -> ([u32; 3], Vec<f32>) {
+    let kernel = compile(probe);
+    let mut output = vec![-99.0_f32; output_len];
+    let extents = [
+        u32::try_from(left.len()).expect("small probe"),
+        u32::try_from(right.len()).expect("small probe"),
+    ];
+    let status = run_cells(&kernel, &[left, right], &mut output, &extents);
+    (status, output)
+}
+
 fn run_shaped(
     probe: Probe,
     input: &[f32],
@@ -311,13 +346,13 @@ fn run_shaped(
 ) -> ([u32; 3], Vec<f32>) {
     let kernel = compile(probe);
     let mut output = vec![-99.0_f32; output_len];
-    let status = run_cells(&kernel, input, &mut output, extents);
+    let status = run_cells(&kernel, &[input], &mut output, extents);
     (status, output)
 }
 
 fn run_cells<T>(
     kernel: &LaneKernelJit,
-    input: &[T],
+    inputs: &[&[T]],
     output: &mut [T],
     extents: &[u32],
 ) -> [u32; 3] {
@@ -327,17 +362,19 @@ fn run_cells<T>(
         len,
         element: 0,
     };
-    let mut args = vec![
-        read(input.as_ptr().cast(), std::mem::size_of_val(input)),
-        read(output.as_ptr().cast(), std::mem::size_of_val(output)),
-    ];
+    let mut args: Vec<abi::PackedArgRepr> = inputs
+        .iter()
+        .map(|input| read(input.as_ptr().cast(), std::mem::size_of_val(*input)))
+        .collect();
+    args.push(read(output.as_ptr().cast(), std::mem::size_of_val(output)));
     args.extend(
         extents
             .iter()
             .map(|extent| read(std::ptr::from_ref(extent).cast(), 4)),
     );
-    args[1].scratch = output.as_mut_ptr().cast();
-    args[1].element = u32::try_from(std::mem::size_of::<T>()).expect("small cell");
+    let output_slot = inputs.len();
+    args[output_slot].scratch = output.as_mut_ptr().cast();
+    args[output_slot].element = u32::try_from(std::mem::size_of::<T>()).expect("small cell");
     let mut status = [99_u32; 3];
     // SAFETY: the descriptors and their read/scratch allocations outlive the native call;
     // only the disjoint output is writable, and status exposes exactly three words.
@@ -376,6 +413,47 @@ fn tensor_lift_and_collection_keep_their_distinct_operand_rounding() {
     assert_eq!(status[0], abi::STATUS_OK);
     assert_eq!(lifted, input);
     assert_ne!(collection, lifted);
+}
+
+#[test]
+fn tensor_lift_arithmetic_computes_natively_in_binary32() {
+    let pairs: &[(&str, f32, f32)] = &[
+        ("subnormals", f32::from_bits(1), f32::from_bits(0x007F_FFFF)),
+        ("near overflow", f32::MAX, 1.999_999_9),
+        ("tie to even", 1.0 + 2_f32.powi(-23), 2_f32.powi(-24)),
+        ("inexact", 1.0, 3.0),
+        ("opposite zeros", 0.0, -0.0),
+        ("negative zeros", -0.0, -0.0),
+        ("infinities", f32::INFINITY, f32::NEG_INFINITY),
+        ("not a number", f32::NAN, 1.0),
+    ];
+    for op in [
+        MirLiftOp::Add,
+        MirLiftOp::Sub,
+        MirLiftOp::Mul,
+        MirLiftOp::Div,
+    ] {
+        for (name, left, right) in pairs {
+            let (status, output) = run_pair(Probe::LiftPair { op }, &[*left], &[*right], 1);
+            assert_eq!(status[0], abi::STATUS_OK, "{op:?} {name}");
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "the oracle rounds the exact binary64 operation at the binary32 result"
+            )]
+            let oracle = match op {
+                MirLiftOp::Add => (f64::from(*left) + f64::from(*right)) as f32,
+                MirLiftOp::Sub => (f64::from(*left) - f64::from(*right)) as f32,
+                MirLiftOp::Mul => (f64::from(*left) * f64::from(*right)) as f32,
+                MirLiftOp::Div => (f64::from(*left) / f64::from(*right)) as f32,
+                _ => unreachable!("the lift pair probe covers only + - * /"),
+            };
+            if left.is_nan() || right.is_nan() || oracle.is_nan() {
+                assert!(output[0].is_nan(), "{op:?} {name}");
+            } else {
+                assert_eq!(output[0].to_bits(), oracle.to_bits(), "{op:?} {name}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -546,13 +624,13 @@ fn unary_tensor_exp_input_guard_matches_libm_at_the_binary64_overflow_boundary()
         [-0.0, 0.0, -1.0, 1.0],
     ] {
         let mut output = [-99.0; 4];
-        let status = run_cells(&kernel, &input, &mut output, &[4]);
+        let status = run_cells(&kernel, &[&input], &mut output, &[4]);
         assert_eq!(status[0], abi::STATUS_OK);
         assert_eq!(output, input.map(|x| x.exp() + 1.0));
     }
     for input in [limit.next_up(), f64::INFINITY, f64::NAN] {
         let mut output = [-99.0; 4];
-        let status = run_cells(&kernel, &[input; 4], &mut output, &[4]);
+        let status = run_cells(&kernel, &[&[input; 4]], &mut output, &[4]);
         assert_eq!(status[0], abi::STATUS_FATAL);
         assert_eq!(output, [-99.0; 4]);
     }

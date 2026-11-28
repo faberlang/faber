@@ -470,21 +470,42 @@ impl KernelLowerer<'_, '_> {
                 args,
                 element,
             } => {
+                // Native binary32 lift arithmetic: like `float_binary`, the
+                // hardware f32 operation reproduces the interpreter's law
+                // (operands rounded, the operation in f64, the result rounded
+                // back) exactly for + - * /. Every other intrinsic keeps the
+                // f64 path and the store-side rounding.
+                let native_f32 = matches!(
+                    intrinsic,
+                    MirIntrinsic::TensorLift(
+                        radix_mir::MirLiftOp::Add
+                            | radix_mir::MirLiftOp::Sub
+                            | radix_mir::MirLiftOp::Mul
+                            | radix_mir::MirLiftOp::Div
+                    )
+                ) && rounds_f32(self.types, *element);
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
                     let (value, carrier) = self.tensor_element(arg, index)?;
-                    let value = self.widen_to_f64(value, carrier)?;
-                    // Lift arithmetic rounds operands at the declared element width; the
-                    // older Collection operations compute in f64 and round only the store.
-                    values.push(
+                    let value = if native_f32 {
+                        // Operands rounded to binary32: a binary32 cell as is,
+                        // anything wider demoted the way the interpreter rounds
+                        // an operand.
+                        self.coerce(value, carrier, super::Carrier::F32)?
+                    } else {
+                        let value = self.widen_to_f64(value, carrier)?;
+                        // Lift arithmetic rounds operands at the declared element
+                        // width; the older Collection operations compute in f64
+                        // and round only the store.
                         if matches!(intrinsic, MirIntrinsic::TensorLift(_))
                             && rounds_f32(self.types, *element)
                         {
                             self.round_f32(value)
                         } else {
                             value
-                        },
-                    );
+                        }
+                    };
+                    values.push(value);
                 }
                 let binary = match intrinsic {
                     MirIntrinsic::Collection(MirCollectionOp::TensorAdd)
@@ -531,17 +552,19 @@ impl KernelLowerer<'_, '_> {
                         }
                     }
                 };
-                Ok(
-                    if matches!(
-                        intrinsic,
-                        MirIntrinsic::TensorLift(_)
-                            | MirIntrinsic::Collection(MirCollectionOp::TensorMath(_))
-                    ) {
-                        self.round_result(value, *element)
-                    } else {
-                        (value, super::Carrier::Float)
-                    },
-                )
+                Ok(if native_f32 {
+                    // Already binary32: the hardware operation rounded it, so
+                    // no store-side rounding is needed.
+                    (value, super::Carrier::F32)
+                } else if matches!(
+                    intrinsic,
+                    MirIntrinsic::TensorLift(_)
+                        | MirIntrinsic::Collection(MirCollectionOp::TensorMath(_))
+                ) {
+                    self.round_result(value, *element)
+                } else {
+                    (value, super::Carrier::Float)
+                })
             }
         }
     }
