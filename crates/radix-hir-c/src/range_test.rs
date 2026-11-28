@@ -193,3 +193,75 @@ fn implied_empty_range_evaluates_bound_and_step_once() {
     let source = "fn bound() → int { print 11\n return -1 }\nfn stride() → int { print 22\n return 2 }\nmain {\n    for inclusive bound() step stride() let i { print i }\n    for range 3 … 0 step 2 let j { print j }\n}";
     assert_eq!(run_c(source), "11\n22\n3\n1\n");
 }
+
+#[test]
+fn presentation_free_first_empty_range_evaluates_and_checks_step() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind as E, HirReductionOp, HirStatementKind as S};
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    for (head, bound, stride, succeeds) in [
+        ("inclusive", -1, 2, true),
+        ("inclusive", -1, 0, false),
+        ("inclusive", -1, -2, false),
+        ("exclusive", 0, 2, true),
+        ("exclusive", 0, -2, false),
+    ] {
+        let source = crate::test_support::inline(&format!(
+            "fn bound() → int {{ print 11\n return {bound} }}\nfn stride() → int {{ print 22\n return {stride} }}\nmain {{\n for exclusive bound() step stride() let i {{ print i }}\n print reduce via max inclusive -1\n print reduce via count {head} bound() let k {{ return true }}\n}}"
+        ));
+        let session = Session::new(Config::default().with_dev_locale_root());
+        let mut analyzed = analyze_source(
+            &session,
+            "first_step.fab",
+            &source,
+            AnalyzeRequest::default(),
+        )
+        .unwrap();
+        let statements = &mut analyzed.hir.entry.as_mut().unwrap().statements;
+        let S::Expr(loop_expr) = &statements[0].kind else {
+            panic!("loop")
+        };
+        let E::Itera { iter, .. } = &loop_expr.kind else {
+            panic!("walk")
+        };
+        let E::Intervallum { step, .. } = &iter.kind else {
+            panic!("range")
+        };
+        let step = step.clone();
+        let S::Expr(print) = &statements[1].kind else {
+            panic!("print")
+        };
+        let E::Scribe(_, args) = &print.kind else {
+            panic!("scribe")
+        };
+        let optional = args[0].ty;
+        let S::Expr(print) = &mut statements[2].kind else {
+            panic!("print")
+        };
+        let E::Scribe(_, args) = &mut print.kind else {
+            panic!("scribe")
+        };
+        args[0].ty = optional;
+        let E::Reduction { op, source, .. } = &mut args[0].kind else {
+            panic!("reduction")
+        };
+        *op = HirReductionOp::First;
+        let E::Intervallum { step: target, .. } = &mut source.kind else {
+            panic!("source")
+        };
+        *target = step;
+        statements.drain(..2);
+        let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+            .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+            .unwrap()
+            .code;
+        let run = crate::test_support::run_c_output(&code);
+        assert_eq!(run.status.success(), succeeds);
+        if succeeds {
+            assert_eq!(String::from_utf8_lossy(&run.stdout), "11\n22\nnihil\n");
+        } else {
+            assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
+        }
+    }
+}
