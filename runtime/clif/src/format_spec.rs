@@ -1,11 +1,12 @@
 //! The `¶` format-spec parser and renderers for the CLIF runtime.
 //!
-//! A verbatim copy of the parse and render halves of
+//! Based on the parse and render halves of
 //! `crates/radix-types/src/format_spec.rs` (the runtime staticlib cannot depend
 //! on the compiler crates, as `regex_program.rs` is a copy for the same
 //! reason). Validation against the subject type stays in the compiler; a spec
 //! reaching this module has already passed it. The MIR runner executes the
-//! reference renderer and the corpus golden pins the two together.
+//! reference renderer and the corpus golden pins the two together. The `d` and
+//! `X` runtime paths are building blocks; the compiler does not yet admit them.
 
 use super::magnus::{Magnus, Radix};
 
@@ -30,8 +31,12 @@ pub(crate) enum FormatAlign {
 /// Presentation kind for numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormatKind {
+    /// `d` decimal integer.
+    Decimal,
     /// `x` lowercase hexadecimal.
     Hex,
+    /// `X` uppercase hexadecimal.
+    UpperHex,
     /// `b` binary.
     Binary,
     /// `o` octal.
@@ -153,7 +158,9 @@ pub(crate) fn parse_format_spec(text: &str) -> Result<FormatSpec, FormatSpecErro
         spec.precision = Some(digits(&chars, &mut at)?.ok_or(FormatSpecError::Malformed)?);
     }
     spec.kind = match chars.get(at) {
+        Some('d') => Some(FormatKind::Decimal),
         Some('x') => Some(FormatKind::Hex),
+        Some('X') => Some(FormatKind::UpperHex),
         Some('b') => Some(FormatKind::Binary),
         Some('o') => Some(FormatKind::Octal),
         Some('e') => Some(FormatKind::Scientific),
@@ -214,6 +221,7 @@ pub(crate) fn render_integer(value: i128, spec: &LayoutSpec) -> String {
     let magnitude = value.unsigned_abs();
     let body = match spec.kind {
         Some(FormatKind::Hex) => format!("{magnitude:x}"),
+        Some(FormatKind::UpperHex) => format!("{magnitude:X}"),
         Some(FormatKind::Binary) => format!("{magnitude:b}"),
         Some(FormatKind::Octal) => format!("{magnitude:o}"),
         Some(FormatKind::Scientific) => {
@@ -221,7 +229,7 @@ pub(crate) fn render_integer(value: i128, spec: &LayoutSpec) -> String {
             let float = magnitude as f64;
             scientific(float, spec.precision)
         }
-        None => match spec.precision {
+        None | Some(FormatKind::Decimal) => match spec.precision {
             Some(p) if p > 0 => format!("{magnitude}.{}", "0".repeat(p)),
             _ => magnitude.to_string(),
         },
@@ -244,10 +252,11 @@ pub(crate) fn render_magnus(value: &Magnus, spec: &LayoutSpec) -> String {
     let magnitude = value.abs();
     let body = match spec.kind {
         Some(FormatKind::Hex) => magnitude.to_string_radix(Radix::Hex),
+        Some(FormatKind::UpperHex) => magnitude.to_string_radix(Radix::Hex).to_ascii_uppercase(),
         Some(FormatKind::Binary) => magnitude.to_string_radix(Radix::Bin),
         Some(FormatKind::Octal) => magnitude.to_string_radix(Radix::Oct),
         Some(FormatKind::Scientific) => scientific_digits(&magnitude, spec.precision),
-        None => {
+        None | Some(FormatKind::Decimal) => {
             let digits = magnitude.to_string_radix(Radix::Dec);
             match spec.precision {
                 Some(p) if p > 0 => format!("{digits}.{}", "0".repeat(p)),

@@ -42,3 +42,32 @@ fn presets_and_malformed_specs_are_told_apart() {
     ));
     assert!(parse_format_spec("5q").is_err());
 }
+
+#[test]
+fn decimal_and_upper_hex_integer_runtime_building_blocks() {
+    use super::{Magnus, render_magnus};
+
+    for (text, value, expected) in [
+        ("07d", -42, "-000042"),
+        ("+05d", 42, "+0042"),
+        ("06X", -255, "-000FF"),
+        ("02x", 255, "ff"),
+        ("08b", 5, "00000101"),
+        ("04o", 8, "0010"),
+    ] {
+        let spec = layout(text);
+        assert_eq!(render_integer(value, &spec), expected, "{text}");
+        assert_eq!(
+            render_magnus(&Magnus::from(value), &spec),
+            expected,
+            "{text}"
+        );
+    }
+    let big =
+        Magnus::parse_decimal("340282366920938463463374607431768211456").expect("large integer");
+    assert_eq!(
+        render_magnus(&big, &layout("X")),
+        "100000000000000000000000000000000"
+    );
+    assert!(parse_format_spec("07dX").is_err());
+}
