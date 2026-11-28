@@ -47,28 +47,28 @@ locale = "la"
 incipit {
     sit lista<f32> squares ← [4.0, 9.0, 16.0, 1.0]
     sit tensor<f32, [2, 2]> grid ← squares ↦ tensor<f32, [2, 2]>
-    nota grid.sqrt().planata()
+    nota grid.sqrt().flatten()
     sit lista<f32> signed ← [-1.0, 2.0, -3.0, 4.0]
     sit tensor<f32, [4]> mixed ← signed ↦ tensor<f32, [4]>
-    nota mixed.abs().planata()
+    nota mixed.abs().flatten()
     sit lista<f32> zeros ← [0.0, 0.0]
     sit tensor<f32, [2]> origin ← zeros ↦ tensor<f32, [2]>
-    nota origin.exp().planata()
-    nota origin.sin().planata()
+    nota origin.exp().flatten()
+    nota origin.sin().flatten()
     sit lista<f32> decades ← [100.0, 1000.0]
     sit tensor<f32, [2]> powers ← decades ↦ tensor<f32, [2]>
-    nota powers.log10().planata()
+    nota powers.log10().flatten()
     sit lista<f32> units ← [1.0, 1.0]
     sit tensor<f32, [2]> ones ← units ↦ tensor<f32, [2]>
-    nota ones.ln().planata()
-    nota origin.cos().planata()
+    nota ones.ln().flatten()
+    nota origin.cos().flatten()
     sit lista<f32> edge ← [1.0, -1.0]
     sit tensor<f32, [2]> domain ← edge ↦ tensor<f32, [2]>
-    nota domain.sqrt().planata()
+    nota domain.sqrt().flatten()
     sit lista<i32> counts ← [-3, 0, 5]
     sit tensor<i32, [3]> whole ← counts ↦ tensor<i32, [3]>
-    nota whole.abs().planata()
-    nota whole.abs().magnitudines()
+    nota whole.abs().flatten()
+    nota whole.abs().shape()
 }
 
 +++ text stdout

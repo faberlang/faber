@@ -6,7 +6,7 @@ category = "tensor"
 canonical = false
 summary = "length() is the element count on a tensor, vector and matrix; rank() is the number of extents and norm() the Euclidean norm."
 syntax = "t.length() | t.rank() | t.norm() | v.length() | v.norm() | m.length()"
-related = ["tensor", "vector", "matrix", "lista", "magnitudines"]
+related = ["tensor", "vector", "matrix", "lista", "shape"]
 locale = "en"
 
 +++ faber

@@ -207,7 +207,7 @@ fn accepts_transpone_tensor_method_in_air_lane() {
         r#"
 @ radix lane "air"
 functio trans(tf32[2, 3] x) → tf32[3, 2] {
-    redde x.transpone()
+    redde x.transpose()
 }
 "#,
     );
@@ -224,7 +224,7 @@ fn accepts_tensor_method_in_air_lane() {
         r#"
 @ radix lane "air"
 functio reshape(tf32[6] x) → tf32[2, 3] {
-    redde x.forma([2, 3])
+    redde x.reshape([2, 3])
 }
 "#,
     );

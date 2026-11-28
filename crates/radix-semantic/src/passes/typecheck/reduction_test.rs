@@ -134,7 +134,7 @@ fn runtime_extent_axis_sum_and_mean_are_admitted() {
         r#"
 functio sum0(tensor<f32, [_, _]> t) → vacuum { nota t.summa(axis 0) }
 functio sum1(tensor<f32, [_, _]> t) → vacuum { nota t.summa(axis 1) }
-functio mean1(tensor<f32, [_, _]> t) → vacuum { nota t.media(axis 1) }
+functio mean1(tensor<f32, [_, _]> t) → vacuum { nota t.mean(axis 1) }
 "#,
     );
 }

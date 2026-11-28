@@ -8,7 +8,7 @@ use crate::ty::{IntWidth, TensorElem};
 
 #[test]
 fn planata_of_a_nested_literal_tensor_prints_the_row_major_list() {
-    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tensor<f32, [2, 2]> t ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>\n    nota t.planata()\n}\n";
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tensor<f32, [2, 2]> t ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>\n    nota t.flatten()\n}\n";
     let code = crate::test_support::program("tensor_literal_planata.fab", source);
     assert!(
         code.contains("faber_list_f32_of(faber_a"),

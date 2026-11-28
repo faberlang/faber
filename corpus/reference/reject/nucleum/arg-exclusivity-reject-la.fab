@@ -73,7 +73,7 @@ incipit {
     scala(u, varia t)
 
     # 4. a view of the writable argument's storage
-    axpy(varia t, t.forma([3]))
+    axpy(varia t, t.reshape([3]))
 
     # 5. two `penes` arguments sharing one storage
     cap2(penes t, penes u)

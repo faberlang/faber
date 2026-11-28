@@ -78,15 +78,16 @@ impl radix_hir::visit::HirVisitor for MethodCallCollector {
 #[test]
 fn softmax_axis_last_is_accepted_and_cleared() {
     let source = r"functio rows(tf32[2, 8] x) → tf32[2, 8] {
-    redde x.activatio_softmax(axis 1)
+    redde x.softmax(axis 1)
 }";
     let fixture = analyze_ok_la(source);
     let mut collector = MethodCallCollector { calls: Vec::new() };
     radix_hir::visit::walk_program(&mut collector, fixture.hir.as_ref().expect("hir"));
     assert!(
-        collector.calls.iter().any(|(name, arity)| {
-            fixture.interner.resolve(*name) == "activatio_softmax" && *arity == 0
-        }),
+        collector
+            .calls
+            .iter()
+            .any(|(name, arity)| { fixture.interner.resolve(*name) == "softmax" && *arity == 0 }),
         "the explicit last axis clears to the bare call: {:?}",
         collector.calls
     );
@@ -95,7 +96,7 @@ fn softmax_axis_last_is_accepted_and_cleared() {
 #[test]
 fn softmax_axis_bare_call_stays_accepted() {
     let source = r"functio rows(tf32[2, 8] x) → tf32[2, 8] {
-    redde x.activatio_softmax()
+    redde x.softmax()
 }";
     let _ = analyze_ok_la(source);
 }
@@ -103,7 +104,7 @@ fn softmax_axis_bare_call_stays_accepted() {
 #[test]
 fn softmax_axis_rank_one_last_is_accepted() {
     let source = r"functio vector(tf32[8] x) → tf32[8] {
-    redde x.activatio_softmax(axis 0)
+    redde x.softmax(axis 0)
 }";
     let _ = analyze_ok_la(source);
 }

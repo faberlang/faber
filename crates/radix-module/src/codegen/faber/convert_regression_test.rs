@@ -198,13 +198,13 @@ functio nil() → vacuum {
 @ radix lane "air"
 @ radix backward "loss_backward"
 functio simple_loss(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → f32 {
-    redde (x ⊙ w).media()
+    redde (x ⊙ w).mean()
 }
 
 functio gradientes(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → f32 {
     sit _ grads ← loss_backward(x, w, nil(), 1.0)
     sit [?, gw] ← grads
-    redde gw.media()
+    redde gw.mean()
 }
 "#;
     let code = convert_to_en(source);

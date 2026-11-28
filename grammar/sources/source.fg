@@ -1658,7 +1658,7 @@ inline_default    := '⊥' unary_expr
 call_expr          := primary (call_suffix | member_suffix | transpose_suffix | optional_suffix | non_null_suffix)*
 call_suffix    := call_type_args? '(' argument_list ')'
 member_suffix  := '.' IDENTIFIER | '[' expression ']'
-# Postfix rank-2 tensor transpose (U+1D40); sugar for the `transpone` intrinsic.
+# Postfix rank-2 tensor transpose (U+1D40); sugar for the `transpose` intrinsic.
 transpose_suffix := 'ᵀ'
 optional_suffix := '?.' IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
 non_null_suffix := '!.' IDENTIFIER | '![' expression ']' | '!(' argument_list ')'

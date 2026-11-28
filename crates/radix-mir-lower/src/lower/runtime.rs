@@ -1327,12 +1327,12 @@ enum VectorMethodKind {
 /// Map canonical vector method spellings to deferred operations; `None` lets dispatch continue.
 fn vector_method_kind(method_name: &str) -> Option<VectorMethodKind> {
     match method_name {
-        "productum" => Some(VectorMethodKind::Dot),
-        "transversum" => Some(VectorMethodKind::Cross),
+        "dot" => Some(VectorMethodKind::Dot),
+        "cross" => Some(VectorMethodKind::Cross),
         "swizzle" => Some(VectorMethodKind::Swizzle),
         "longitudo" => Some(VectorMethodKind::Longitudo),
         "norm" => Some(VectorMethodKind::Norm),
-        "normalizata" => Some(VectorMethodKind::Normalizata),
+        "normalize" => Some(VectorMethodKind::Normalizata),
         "crea" => Some(VectorMethodKind::Crea),
         "addita" => Some(VectorMethodKind::Elementwise(MirLaneOp::Add)),
         "subtracta" => Some(VectorMethodKind::Elementwise(MirLaneOp::Sub)),
@@ -1359,12 +1359,12 @@ fn matrix_method_kind(method_name: &str) -> Option<MirLaneOp> {
 /// and row-vector/matrix contraction are handled before this mapping.
 fn glyph_method_name(op: HirBinOp, lhs_ty: &Type, rhs_ty: &Type) -> Option<&'static str> {
     match (op, lhs_ty, rhs_ty) {
-        (HirBinOp::Dot, Type::Vector(..), Type::Vector(..)) => Some("productum"),
+        (HirBinOp::Dot, Type::Vector(..), Type::Vector(..)) => Some("dot"),
         (HirBinOp::Dot, Type::Matrix(..), Type::Matrix(..)) | (HirBinOp::Dot, Type::Tensor(..), Type::Tensor(..)) => {
             Some("matmul")
         }
         (HirBinOp::Dot, Type::Matrix(..), Type::Vector(..)) => Some("applica"),
-        (HirBinOp::Cross, Type::Vector(..), Type::Vector(..)) => Some("transversum"),
+        (HirBinOp::Cross, Type::Vector(..), Type::Vector(..)) => Some("cross"),
         (HirBinOp::Hadamard, Type::Vector(..), Type::Vector(..))
         | (HirBinOp::Hadamard, Type::Matrix(..), Type::Matrix(..))
         | (HirBinOp::Hadamard, Type::Tensor(..), Type::Tensor(..)) => Some("multiplicata"),

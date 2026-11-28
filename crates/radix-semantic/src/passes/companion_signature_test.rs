@@ -161,7 +161,7 @@ fn companion_call_with_correct_arity_typechecks() {
 @ radix lane "air"
 @ radix backward "mean_backward"
 functio mean(tf32[5] x, tf32[5] y) → fractus {
-    redde (x + y).media()
+    redde (x + y).mean()
 }
 
 incipit {
@@ -213,7 +213,7 @@ fn companion_call_with_correctly_typed_args_typechecks_fully() {
 @ radix lane "air"
 @ radix backward "mean_backward"
 functio mean(tf32[5] x, tf32[5] y) → fractus {
-    redde (x + y).media()
+    redde (x + y).mean()
 }
 
 functio nil() → vacuum {
@@ -307,7 +307,7 @@ functio simple_loss<magnitudo R, magnitudo C>(
     tensor<f32, [R, C]> x, tensor<f32, [R, C]> w
 ) → f32 {
     sit tensor<f32, [R, C]> product ← x ⊙ w
-    redde product.media()
+    redde product.mean()
 }
 "#;
 
@@ -424,7 +424,7 @@ fn generic_companion_result_tuple_annotation_unifies_shapes() {
 #[test]
 fn generic_companion_variable_to_variable_consumer_stays_green() {
     let source = format!(
-        "{GENERIC_TWO_TENSOR_PRIMAL}\nfunctio nil() → vacuum {{\n    tacet\n}}\n\nfunctio grad_wrap<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x, tensor<f32, [M, N]> w, f32 upstream) → f32 {{\n    sit iuncta<tensor<f32, [M, N]>, tensor<f32, [M, N]>> grads ← loss_backward(x, w, nil(), upstream)\n    sit _ gw ← grads[1]\n    redde upstream + gw.media()\n}}\n\nincipit {{\n    sit tensor<f32, [2, 2]> x ← vacua\n    sit tensor<f32, [2, 2]> w ← vacua\n    sit f32 upstream ← 1.0\n    sit f32 packed ← grad_wrap(x, w, upstream)\n    nota packed\n}}"
+        "{GENERIC_TWO_TENSOR_PRIMAL}\nfunctio nil() → vacuum {{\n    tacet\n}}\n\nfunctio grad_wrap<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x, tensor<f32, [M, N]> w, f32 upstream) → f32 {{\n    sit iuncta<tensor<f32, [M, N]>, tensor<f32, [M, N]>> grads ← loss_backward(x, w, nil(), upstream)\n    sit _ gw ← grads[1]\n    redde upstream + gw.mean()\n}}\n\nincipit {{\n    sit tensor<f32, [2, 2]> x ← vacua\n    sit tensor<f32, [2, 2]> w ← vacua\n    sit f32 upstream ← 1.0\n    sit f32 packed ← grad_wrap(x, w, upstream)\n    nota packed\n}}"
     );
     let result = analyze_result(&source);
     let errors = &result.diagnostics;
@@ -460,7 +460,7 @@ fn concrete_primal_companion_frozen_form_regression() {
 @ radix backward "loss2_backward"
 functio concrete_loss(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → f32 {
     sit tensor<f32, [2, 2]> product ← x ⊙ w
-    redde product.media()
+    redde product.mean()
 }
 
 functio nil() → vacuum {

@@ -49,7 +49,7 @@ functio simple_loss<magnitudo R, magnitudo C>(
     tensor<f32, [R, C]> x, tensor<f32, [R, C]> w
 ) → f32 {
     sit tensor<f32, [R, C]> product ← x ⊙ w
-    redde product.media()
+    redde product.mean()
 }
 "#;
 
@@ -205,7 +205,7 @@ functio simple_loss<magnitudo R, magnitudo C>(
     tensor<f32, [R, C]> x, tensor<f32, [R, C]> w
 ) → f32 {
     sit tensor<f32, [R, C]> product ← x ⊙ w
-    redde product.media()
+    redde product.mean()
 }
 
 functio nil() → vacuum {
@@ -248,7 +248,7 @@ fn broadcast_using_generic_primal_avoids_missing_broadcast_reduction_type() {
 functio broad_loss<magnitudo R, magnitudo C>(
     tensor<f32, [R, C]> a, tensor<f32, [C]> b
 ) → f32 {
-    redde a.addita_bias(b).media()
+    redde a.addita_bias(b).mean()
 }
 
 incipit {
@@ -315,7 +315,7 @@ functio lane_sum(tensor<f32, [4]> x) → f32 {
     itera ab 0‥4 sit i {
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#;
 
@@ -373,7 +373,7 @@ functio generic_lane_sum<magnitudo N>(tensor<f32, [N]> x) → f32 {
     itera ex x sit value {
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 
 incipit {
@@ -460,7 +460,7 @@ functio generic_masked_mean<magnitudo N>(
     itera ex x sit value {
         acc ← acc + x
     }
-    redde (acc ⊙ mask).media()
+    redde (acc ⊙ mask).mean()
 }
 
 incipit {
@@ -530,7 +530,7 @@ functio masked_lane_mean(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
     itera ab 0‥4 sit i {
         acc ← acc + x
     }
-    redde (acc ⊙ mask).media()
+    redde (acc ⊙ mask).mean()
 }
 "#;
 
@@ -737,7 +737,7 @@ fn local_helper_companion_names_resolve_through_validated_context() {
 @ radix backward "loss_backward"
 functio simple_loss(tensor<f32, [2,2]> x, tensor<f32, [2,2]> w) → f32 {
     sit tensor<f32, [2,2]> product ← x ⊙ inner(x, w)
-    redde product.media()
+    redde product.mean()
 }
 
 @ radix lane "air"
@@ -787,13 +787,13 @@ const DEVICE_AND_HOST_BACKWARD_SOURCE: &str = r#"
 @ radix lane "air"
 @ radix backward "kernel_loss_backward"
 functio kernel_loss(tensor<f32, [4]> x) → f32 {
-    redde x.media()
+    redde x.mean()
 }
 
 @ radix lane "air"
 @ radix backward "host_loss_backward"
 functio host_loss(tensor<f32, [4]> x) → f32 {
-    redde x.media()
+    redde x.mean()
 }
 "#;
 

@@ -866,7 +866,7 @@ fn list_slice_is_not_a_tensor_view() {
 
 #[test]
 fn matrix_transpose_is_not_a_tensor_view() {
-    let source = "functio f(mf32[2, 2] m) → mf32[2, 2] { redde m.transpone() }\nincipit { }";
+    let source = "functio f(mf32[2, 2] m) → mf32[2, 2] { redde m.transpose() }\nincipit { }";
     let (escaped, diagnostics) = has_tensor_view_escape(source);
     assert!(!escaped, "matrix transpone is a copy: {diagnostics:?}");
 }
@@ -876,11 +876,11 @@ fn tensor_receiver_view_methods_still_escape() {
     for (label, source) in [
         (
             "returned",
-            "functio f(tf32[2, 2] x) → tf32[2, 2] { redde x.transpone() }\nincipit { }",
+            "functio f(tf32[2, 2] x) → tf32[2, 2] { redde x.transpose() }\nincipit { }",
         ),
         (
             "bound then returned",
-            "functio f(tf32[2, 2] x) → tf32[2, 2] {\n    sit tf32[2, 2] v ← x.transpone()\n    redde v\n}\nincipit { }",
+            "functio f(tf32[2, 2] x) → tf32[2, 2] {\n    sit tf32[2, 2] v ← x.transpose()\n    redde v\n}\nincipit { }",
         ),
     ] {
         let (escaped, diagnostics) = has_tensor_view_escape(source);
@@ -952,7 +952,7 @@ fn returned_borrow_with_two_regions_of_different_provenance_is_incoherent() {
     let result = analyze_source_la(
         r"
 functio duo(tf32[2, 2] a, tf32[2, 2] b, bivalens cond) → de tf32[2, 2] {
-    sit de tf32[2, 2] view ← cond ✓ a.transpone() ✗ b.transpone()
+    sit de tf32[2, 2] view ← cond ✓ a.transpose() ✗ b.transpose()
     redde view
 }
 incipit { }

@@ -450,8 +450,7 @@ impl Parser {
             .collect();
         let mut interner = interner;
         // The glyph marker names the parsed Ident; the canonical intrinsic
-        // spellings exist for the semantic rewrite and are never read back.
-        interner.intern("transpone");
+        // spelling exists for the semantic rewrite and is never read back.
         interner.intern("transpose");
         let transpose_marker_glyph_method = interner.intern(expr::GLYPH_TRANSPOSE_METHOD);
         let mut parser = Self {

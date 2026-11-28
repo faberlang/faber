@@ -1077,8 +1077,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Sparsa, "accipe", 1, &[IntrinsicParamKind::NumerusArray], Inner, collection SparseGet),
     intrinsic!(Sparsa, "densata", 0, &[], DenseFromSparsa, collection SparseDensify),
     intrinsic!(Sparsa, "longitudo", 0, &[], Numerus, collection Length),
-    intrinsic!(Sparsa, "magnitudines", 0, &[], ArrayInner, collection TensorShape),
-    intrinsic!(Sparsa, "nonnihil", 0, &[], Numerus, collection SparseNonzeroCount),
+    intrinsic!(Sparsa, "shape", 0, &[], ArrayInner, collection TensorShape),
+    intrinsic!(Sparsa, "count_nonzero", 0, &[], Numerus, collection SparseNonzeroCount),
     intrinsic!(
         Sparsa,
         "ponde",
@@ -1093,10 +1093,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "longitudo", 0, &[], Numerus, collection Length),
     intrinsic!(Tensor, "rank", 0, &[], Numerus, collection TensorRank),
     intrinsic!(Tensor, "norm", 0, &[], Inner, collection TensorNorm),
-    intrinsic!(Tensor, "magnitudines", 0, &[], ArrayInner, collection TensorShape),
+    intrinsic!(Tensor, "shape", 0, &[], ArrayInner, collection TensorShape),
     intrinsic!(
         Tensor,
-        "forma",
+        "reshape",
         1,
         &[IntrinsicParamKind::NumerusArray],
         SameAsReceiver,
@@ -1178,7 +1178,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "maximus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Maximum),
     intrinsic!(Tensor, "minimus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Minimum),
     intrinsic!(Tensor, "summa", 0, &[], NumericSum, collection Sum),
-    intrinsic!(Tensor, "media", 0, &[], FractusFromElement, collection TensorMean),
+    intrinsic!(Tensor, "mean", 0, &[], FractusFromElement, collection TensorMean),
     // Whole-tensor extrema use the same non-empty scalar result contract as tensor reductions;
     // the axis-call sugar below supplies a seed for empty output buckets.
     intrinsic!(Tensor, "maxima", 0, &[], Inner, collection TensorMax),
@@ -1216,7 +1216,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         range_checked_arg: None,
         axis_arg: None,
     },
-    intrinsic!(Tensor, "planata", 0, &[], ArrayInner, collection TensorFlatten),
+    intrinsic!(Tensor, "flatten", 0, &[], ArrayInner, collection TensorFlatten),
     // Gather derives a new shape from its ID tensor, whereas normalization/rotation keep the
     // receiver recipe and carry axis or magnitude policy. These tags alone do not establish
     // that a target implements the specialized operation.
@@ -1324,7 +1324,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "hypot", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, tensor_math2 Hypot),
     intrinsic!(
         Tensor,
-        "activatio_relu",
+        "relu",
         0,
         &[],
         SameAsReceiver,
@@ -1332,7 +1332,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     intrinsic!(
         Tensor,
-        "crux_entropia",
+        "cross_entropy",
         1,
         &[IntrinsicParamKind::TensorPeer],
         NumericInner,
@@ -1340,7 +1340,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     intrinsic!(
         Tensor,
-        "activatio_softmax",
+        "softmax",
         0,
         &[],
         SameAsReceiver,
@@ -1356,7 +1356,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     intrinsic!(
         Tensor,
-        "transpone",
+        "transpose",
         0,
         &[],
         SameAsReceiver,
@@ -1526,7 +1526,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Matrix, "inversa", 0, &[], OptionReceiver, CodegenOnly),
     // Rank-2 transpose: [R, C] → [C, R]. The return type is specialized in
     // typecheck (SameAsReceiver would keep the receiver shape).
-    intrinsic!(Matrix, "transpone", 0, &[], SameAsReceiver, CodegenOnly),
+    intrinsic!(Matrix, "transpose", 0, &[], SameAsReceiver, CodegenOnly),
     // Cellwise extremum (`⤒`/`⤓`) against a scalar or a same-shape matrix.
     intrinsic!(
         Matrix,
@@ -1642,7 +1642,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     intrinsic!(
         Vector,
-        "productum",
+        "dot",
         1,
         &[IntrinsicParamKind::ReceiverSelf],
         Inner,
@@ -1650,7 +1650,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     intrinsic!(
         Vector,
-        "transversum",
+        "cross",
         1,
         &[IntrinsicParamKind::ReceiverSelf],
         SameAsReceiver,
@@ -1677,7 +1677,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // Vector length is its lane count; a Euclidean norm must not share that identity.
     intrinsic!(Vector, "longitudo", 0, &[], Numerus, CodegenOnly),
     intrinsic!(Vector, "norm", 0, &[], Inner, CodegenOnly),
-    intrinsic!(Vector, "normalizata", 0, &[], SameAsReceiver, CodegenOnly),
+    intrinsic!(Vector, "normalize", 0, &[], SameAsReceiver, CodegenOnly),
     intrinsic!(
         Vector,
         "swizzle",

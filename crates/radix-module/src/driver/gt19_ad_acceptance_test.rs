@@ -73,7 +73,7 @@ const GT19_ROPE_SOURCE: &str = r#"
 @ radix backward "rope_backward"
 functio rot(tf32[2, 8] x, tf32[2, 4, 3] table) → fractus {
     sit tensor<f32, [2, 8]> y ← x.rope_norm<magnitudo 8>(8, table)
-    redde y.media()
+    redde y.mean()
 }
 
 functio unitas() → vacuum {
@@ -114,7 +114,7 @@ fn gt19_rope_backward_prepares_tensor_constant_carriers_without_source_lists() {
 @ radix lane "air"
 @ radix backward "rope_backward"
 functio rot(tf32[2, 8] x, tf32[2, 4, 3] table) → fractus {
-    redde x.rope_norm<magnitudo 8>(8, table).media()
+    redde x.rope_norm<magnitudo 8>(8, table).mean()
 }
 incipit { tacet }
 "#;

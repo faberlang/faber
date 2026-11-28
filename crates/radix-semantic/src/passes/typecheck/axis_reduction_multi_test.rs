@@ -98,7 +98,7 @@ fn mean_over_two_axes_divides_by_product() {
     let shape = result_shape(
         r"incipit {
     sit tensor<f32, [2, 3, 4, 5]> g ← vacua
-    sit tensor<f32, [2, 5]> kept ← g.media(axis 1, axis 2)
+    sit tensor<f32, [2, 5]> kept ← g.mean(axis 1, axis 2)
     nota kept
 }",
     );

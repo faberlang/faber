@@ -53,12 +53,12 @@ const ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED: &str = "bracket_range_static_b
 pub(super) const ISSUE_KERNEL_SLICE_UNPROVEN: &str = "kernel_slice_unproven";
 
 // Shape rules dispatch on canonical intrinsic names, not localized source spellings.
-const TENSOR_FORMA: &str = "forma";
+const TENSOR_FORMA: &str = "reshape";
 const TENSOR_GATHER: &str = "gather";
 const TENSOR_SECTIO: &str = "sectio";
 const TENSOR_EXPANDE: &str = "expande";
 /// Canonical intrinsic name used after source transpose-glyph admission.
-pub(super) const TENSOR_TRANSPONE: &str = "transpone";
+pub(super) const TENSOR_TRANSPONE: &str = "transpose";
 /// Lowering-only method marker that preserves the glyph's stricter rank checks.
 pub(super) const GLYPH_TRANSPOSE_METHOD: &str = "__faber_glyph_transpose";
 /// Glyph rejection for a receiver outside the tensor and matrix families.

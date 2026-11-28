@@ -6,7 +6,7 @@
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
     "capable": 551,
-    "analyzable": 633
+    "analyzable": 645
   },
   "terms": [
     {
@@ -475,7 +475,7 @@
       "term": "itera",
       "rule": "keyword",
       "capable": 37,
-      "analyzable": 38
+      "analyzable": 42
     },
     {
       "term": "iuncta",
@@ -817,7 +817,7 @@
       "term": "saturating<W, lo ‥ hi>",
       "rule": "operator-group",
       "capable": 1,
-      "analyzable": 1
+      "analyzable": 3
     },
     {
       "term": "scribe",
@@ -961,7 +961,7 @@
       "term": "trapping<W, lo ‥ hi>",
       "rule": "operator-group",
       "capable": 2,
-      "analyzable": 3
+      "analyzable": 9
     },
     {
       "term": "typus",

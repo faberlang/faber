@@ -737,7 +737,7 @@ fn host_function_with_a_repeated_size_symbol_keeps_its_entry_relation() {
     let fixture = analyze_source_la(
         r"
 functio same<magnitudo N>(tensor<f32, [N]> left, tensor<f32, [N]> right) → f32 {
-    redde left.media() + right.media()
+    redde left.mean() + right.mean()
 }
 
 incipit {

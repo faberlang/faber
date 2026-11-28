@@ -3254,7 +3254,7 @@ functio simple_loss(
     tensor<f32, [2,2]> w
 ) → f32 {
     sit tensor<f32, [2,2]> product ← x ⊙ w
-    redde product.media()
+    redde product.mean()
 }
 "#,
     )
@@ -3452,7 +3452,7 @@ functio simple_loss(
     tensor<f32, [2,2]> w
 ) → f32 {
     sit tensor<f32, [2,2]> product ← x ⊙ inner(x, w)
-    redde product.media()
+    redde product.mean()
 }
 "#,
     )

@@ -10,7 +10,7 @@ use radix_hir::HirAxisMethod;
 #[test]
 fn axis_reduction_expansion_is_recorded_as_sugar() {
     let source = "functio f(tf32[2, 3] g) → tf32[3] { redde g.summa(axis 0) }\n\
-functio m(tf32[2, 3] g) → tf32[2] { redde g.media(axis 1) }\n\
+functio m(tf32[2, 3] g) → tf32[2] { redde g.mean(axis 1) }\n\
 functio a(tf32[2, 3] g) → tensor<numerus ∪ nihil, [2]> { redde g.argmaxima(axis 1) }\n\
 incipit { }";
     let analyzed = analyze_ok_la(source);

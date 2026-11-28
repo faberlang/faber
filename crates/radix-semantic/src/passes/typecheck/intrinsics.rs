@@ -63,7 +63,7 @@ const ISSUE_MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
 /// type failure, not an individual coordinate's bounds failure.
 pub(super) const ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS: &str =
     "tensor_index_vector_integer_elements";
-const ISSUE_TENSOR_MEDIA_DECIMAL: &str = "tensor_media_decimal_rejected";
+const ISSUE_TENSOR_MEDIA_DECIMAL: &str = "tensor_mean_decimal_rejected";
 pub(super) const ISSUE_IMPERATIVUS_OPERATOR_METHOD_REQUIRES_VARIA_RECEIVER: &str =
     "imperativus_operator_method_requires_varia_receiver";
 const ISSUE_MUTATING_RECEIVER_THROUGH_CONST: &str = "mutating_receiver_through_const";
@@ -782,11 +782,11 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.check_tensor_extremum(receiver_ty, args, span));
     }
 
-    // Matrix `transpone`: [R, C] → [C, R] — the result shape is swapped, so
+    // Matrix `transpose`: [R, C] → [C, R] — the result shape is swapped, so
     // `SameAsReceiver` cannot publish it. The registry owns the zero-arity
     // contract; this helper only swaps the shape terms.
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
-        && entry.faber_name == "transpone"
+        && entry.faber_name == "transpose"
     {
         return Some(check_matrix_transpone(checker, receiver_ty));
     }
@@ -1502,7 +1502,7 @@ fn resolve_return_type(
                 entry.receiver,
                 radix_intrinsics::IntrinsicReceiver::Tensor
                     | radix_intrinsics::IntrinsicReceiver::Sparsa
-            ) && entry.faber_name == "magnitudines"
+            ) && entry.faber_name == "shape"
             {
                 // A known rank fixes the shape list's capacity even when the
                 // dimension values are runtime data. A whole-shape parameter or
@@ -2338,7 +2338,7 @@ fn validate_edge_policy_callback_signature(
 fn tensor_shape_hole_argument(method: &str, arg_index: usize) -> bool {
     matches!(
         (method, arg_index),
-        ("forma" | "expande", 0) | ("crea" | "strue", 1)
+        ("reshape" | "expande", 0) | ("crea" | "strue", 1)
     )
 }
 

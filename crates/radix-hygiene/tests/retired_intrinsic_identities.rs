@@ -1,17 +1,24 @@
-//! Ratchet at budget 0: the retired Latin identities of the lifted math
-//! and scalar numeric intrinsics no longer appear as quoted literals in
-//! production sources.
+//! Ratchet at budget 0: the retired Latin identities of the lifted math,
+//! scalar numeric, and tensor/ML intrinsics no longer appear as quoted
+//! literals in production sources.
 //!
 //! Operator ruling 2026-11-25: a clean break with no aliases. The canonical
 //! keys `radix`, `radix_cubica`, `exponentia`, `logarithmus`,
 //! `logarithmus_decimalis` and `absolutum` became `sqrt`, `cbrt`, `exp`,
 //! `ln`, `log10` and `abs`; `signum`, `pavimentum`, `rotunda`, `tectum`,
 //! `trunca`, `potentia` and `coercere` became `sign`, `floor`, `round`,
-//! `ceiling`, `truncate`, `power` and `clamp`. A later alias or lookup by a
-//! retired spelling is a failure here, not a number to raise. `radix` and
-//! `signum` are not on the retired list: `radix` is the live annotation
-//! keyword and project name, and `signum` stays the MIR collection op and
-//! runtime symbol name (`MirCollectionOp::Signum`, `inf.signum`).
+//! `ceiling`, `truncate`, `power` and `clamp`; `activatio_relu`,
+//! `activatio_softmax`, `crux_entropia`, `transpone`, `forma`, `planata`,
+//! `productum`, `transversum`, `media`, `magnitudines`, `nonnihil` and
+//! `normalizata` became `relu`, `softmax`, `cross_entropy`, `transpose`,
+//! `reshape`, `flatten`, `dot`, `cross`, `mean`, `shape`, `count_nonzero`
+//! and `normalize`. A later alias or lookup by a retired spelling is a
+//! failure here, not a number to raise. `radix`, `signum`, `forma` and
+//! `media` are not on the retired list: `radix` is the live annotation
+//! keyword and project name, `signum` stays the MIR collection op and
+//! runtime symbol name (`MirCollectionOp::Signum`, `inf.signum`), `forma`
+//! is the template-literal builtin type, and `media` collides with internal
+//! names.
 //!
 //! Scanned set — every non-test `.rs` file under `crates/`: files ending in
 //! `_test.rs`, and files under a `tests/` or `test_support` directory, are
@@ -20,9 +27,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The retired canonical keys, quoted or bare. `radix` and `signum` are
-/// deliberately absent: `radix` is the annotation keyword and project name,
-/// and `signum` stays the MIR op and runtime symbol name.
+/// The retired canonical keys, quoted or bare. `radix`, `signum`, `forma` and
+/// `media` are deliberately absent: `radix` is the annotation keyword and
+/// project name, `signum` stays the MIR op and runtime symbol name, `forma`
+/// is the template-literal builtin type, and `media` collides with internal
+/// names.
 const RETIRED: &[&str] = &[
     "radix_cubica",
     "exponentia",
@@ -35,6 +44,16 @@ const RETIRED: &[&str] = &[
     "trunca",
     "potentia",
     "coercere",
+    "activatio_relu",
+    "activatio_softmax",
+    "crux_entropia",
+    "transpone",
+    "planata",
+    "productum",
+    "transversum",
+    "magnitudines",
+    "nonnihil",
+    "normalizata",
 ];
 
 /// One hit: the retired spelling and the file that still quotes it.

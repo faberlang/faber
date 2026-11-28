@@ -39,10 +39,10 @@ locale = "la"
 # `generic_scaled_dot_product_method_body_typechecks`.
 
 functio scaled_dot_product<magnitudo B, magnitudo D>(tensor<f32, [B, D]> qb, tensor<f32, [B, D]> kb, tensor<f32, [B, D]> vb, tensor<f32, [B, B]> scale) → tensor<f32, [B, D]> {
-    sit tensor<f32, [D, B]> kt ← kb.transpone()
+    sit tensor<f32, [D, B]> kt ← kb.transpose()
     sit tensor<f32, [B, B]> scores ← qb.matmul(kt)
     sit tensor<f32, [B, B]> scaled ← scores ⊙ scale
-    sit tensor<f32, [B, B]> attn ← scaled.activatio_softmax()
+    sit tensor<f32, [B, B]> attn ← scaled.softmax()
     sit tensor<f32, [B, D]> context ← attn.matmul(vb)
     redde context
 }

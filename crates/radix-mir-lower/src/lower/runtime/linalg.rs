@@ -231,7 +231,7 @@ impl FunctionBuilder<'_> {
             let result_ty = self.expr_ty(expr)?;
             return Some(self.lower_matrix_inversa(&lhs, rows, columns, elem_ty, matrix_ty, result_ty, expr));
         }
-        if method_name == "transpone" {
+        if method_name == "transpose" {
             if !args.is_empty() {
                 return None;
             }

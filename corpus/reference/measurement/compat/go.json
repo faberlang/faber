@@ -5,8 +5,8 @@
   "lane": "hir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 558,
-    "analyzable": 625
+    "capable": 570,
+    "analyzable": 637
   },
   "terms": [
     {
@@ -474,8 +474,8 @@
     {
       "term": "itera",
       "rule": "keyword",
-      "capable": 36,
-      "analyzable": 38
+      "capable": 40,
+      "analyzable": 42
     },
     {
       "term": "iuncta",
@@ -816,8 +816,8 @@
     {
       "term": "saturating<W, lo ‥ hi>",
       "rule": "operator-group",
-      "capable": 1,
-      "analyzable": 1
+      "capable": 3,
+      "analyzable": 3
     },
     {
       "term": "scribe",
@@ -960,8 +960,8 @@
     {
       "term": "trapping<W, lo ‥ hi>",
       "rule": "operator-group",
-      "capable": 3,
-      "analyzable": 3
+      "capable": 9,
+      "analyzable": 9
     },
     {
       "term": "typus",

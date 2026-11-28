@@ -443,7 +443,7 @@ impl Emitter<'_> {
         matrix.effect = false;
         self.matrices.insert((element, rows, columns));
         match (name, args) {
-            ("transpone" | "transpose", []) => {
+            ("transpose", []) => {
                 let (out_element, out_rows, out_columns) =
                     matrix_result_layout(self.types, expr.ty)?;
                 if element != out_element || out_rows != columns || out_columns != rows {

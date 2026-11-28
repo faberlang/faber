@@ -33,7 +33,7 @@ fn matrix_transpose_typechecks_and_swaps_parametric_shape() {
     accepts(
         r"
 functio transpose<magnitudo R, magnitudo C>(matrix<f32, [R, C]> m) → matrix<f32, [C, R]> {
-    redde m.transpone()
+    redde m.transpose()
 }
 ",
     );

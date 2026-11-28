@@ -230,8 +230,8 @@ fn list_sum_is_promoted_to_mir_collection_sum() {
 
 #[test]
 fn sparse_count_nonzero_is_promoted_to_distinct_mir_operation() {
-    let nonnihil = lookup_method(IntrinsicReceiver::Sparsa, "nonnihil", 0).expect("sparsa nonnihil");
-    assert_eq!(mir_collection_op(nonnihil), Some(MirCollectionOp::SparseNonzeroCount));
+    let count_nonzero = lookup_method(IntrinsicReceiver::Sparsa, "count_nonzero", 0).expect("sparsa count_nonzero");
+    assert_eq!(mir_collection_op(count_nonzero), Some(MirCollectionOp::SparseNonzeroCount));
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn tensor_activation_relu_is_registered_as_mir_tensor_relu() {
     let tensor_id = types.intern(Type::Tensor(f32_ty, shape));
     let tensor_ty = types.get(tensor_id);
 
-    let relu = lookup_method_for_type(tensor_ty, "activatio_relu", 0).expect("tensor activatio_relu");
+    let relu = lookup_method_for_type(tensor_ty, "relu", 0).expect("tensor relu");
     assert_eq!(relu.receiver, IntrinsicReceiver::Tensor);
     assert_eq!(relu.arg_count, 0);
     assert_eq!(mir_collection_op(relu), Some(MirCollectionOp::TensorRelu));
@@ -411,8 +411,8 @@ fn cci1_additive_rows_preserve_existing_tensor_rows() {
     let matmul = lookup_method_for_type(tensor_ty, "matmul", 1).expect("tensor matmul");
     assert_eq!(mir_collection_op(matmul), Some(MirCollectionOp::TensorMatMul));
 
-    let activatio_softmax = lookup_method_for_type(tensor_ty, "activatio_softmax", 0).expect("tensor softmax");
-    assert_eq!(mir_collection_op(activatio_softmax), Some(MirCollectionOp::TensorSoftmax));
+    let softmax = lookup_method_for_type(tensor_ty, "softmax", 0).expect("tensor softmax");
+    assert_eq!(mir_collection_op(softmax), Some(MirCollectionOp::TensorSoftmax));
 }
 
 /// e2133f3f: `softmax_causal` is the source spelling for the causal-masked

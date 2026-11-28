@@ -503,7 +503,7 @@ Scope: numeric/tensor code. When reviewing method-call spellings of operations t
 
 ## tensor-glyph-transpose
 
-**A matrix transpose uses the postfix `ᵀ` glyph (`[M,N] → [N,M]`; a tensor of known rank 3 or more swaps its last two axes), not the non-preferred `transpose()` method twin (la `transpone`); the glyph is sugar over the existing `Transpose` plan.**
+**A matrix transpose uses the postfix `ᵀ` glyph (`[M,N] → [N,M]`; a tensor of known rank 3 or more swaps its last two axes), not the non-preferred `transpose()` method twin; the glyph is sugar over the existing `Transpose` plan.**
 
 preferred · Evidence: `corpus/reference/operator-group/transpose/glyph-transpose.fab`, `grammar/EBNF.md` (Postfix tensor transpose); the method twin is `transpose`; the la spelling of it written in an en file is `SEM004 unknown_method`
 

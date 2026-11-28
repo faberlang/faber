@@ -38,10 +38,10 @@ locale = "la"
 # that binds B=2, D=8 from the argument shapes.
 
 functio scaled_dot_product<magnitudo B, magnitudo D>(tensor<f32, [B, D]> qb, tensor<f32, [B, D]> kb, tensor<f32, [B, D]> vb, tensor<f32, [B, B]> scale) → tensor<f32, [B, D]> {
-    sit tensor<f32, [D, B]> kt ← kb.transpone()
+    sit tensor<f32, [D, B]> kt ← kb.transpose()
     sit tensor<f32, [B, B]> scores ← qb.matmul(kt)
     sit tensor<f32, [B, B]> scaled ← scores ⊙ scale
-    sit tensor<f32, [B, B]> attn ← scaled.activatio_softmax()
+    sit tensor<f32, [B, B]> attn ← scaled.softmax()
     sit tensor<f32, [B, D]> context ← attn.matmul(vb)
     redde context
 }
@@ -55,7 +55,7 @@ incipit {
     sit tensor<f32, [2, 2]> scale ← ones4 ↦ tensor<f32, [2, 2]>
     sit tensor<f32, [2, 8]> ctx ← scaled_dot_product(qb, kb, vb, scale)
     nota "shape-generic scaled_dot_product [2, 8] ligata"
-    nota ctx.planata().longitudo()
+    nota ctx.flatten().longitudo()
 }
 
 +++ text stdout

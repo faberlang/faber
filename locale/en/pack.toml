@@ -436,21 +436,21 @@ truncate = "truncate"
 
 # sparse (6) — accipe / longitudo shared with lista above.
 densata = "densify"
-magnitudines = "shape"
-nonnihil = "count_nonzero"
+shape = "shape"
+count_nonzero = "count_nonzero"
 ponde = "set"
 
 # tensor (34) — longitudo / magnitudines / accipe / addita / subtracta /
 # multiplicata / nega / summa / ponde / sectio shared with earlier families.
-forma = "reshape"
+reshape = "reshape"
 addita_bias = "added_bias"
 matmul = "matmul"
-media = "mean"
+mean = "mean"
 maxima = "max"
 minima = "min"
 reple = "fill"
 crea = "create"
-planata = "flatten"
+flatten = "flatten"
 gather = "gather"
 rms_norm = "norm_rms"
 rope_norm = "norm_rope"
@@ -484,10 +484,10 @@ log2 = "log2"
 expm1 = "expm1"
 log1p = "log1p"
 hypot = "hypot"
-activatio_relu = "relu"
-crux_entropia = "cross_entropy"
-activatio_softmax = "softmax"
-transpone = "transpose"
+relu = "relu"
+cross_entropy = "cross_entropy"
+softmax = "softmax"
+transpose = "transpose"
 # K6: an explicit zero-copy broadcast view; `expande` remains the Latin id.
 expande = "expanded"
 disloco = "shift"
@@ -504,9 +504,9 @@ applica = "apply"
 
 # vector (10) — addita / subtracta / multiplicata / divisa / longitudo / crea
 # shared with earlier families.
-productum = "dot"
-transversum = "cross"
-normalizata = "normalize"
+dot = "dot"
+cross = "cross"
+normalize = "normalize"
 # Q-X1: the tensor rank and the Euclidean norm (tensor and vector) are named methods; `longitudo` is the element count.
 rank = "rank"
 norm = "norm"
@@ -4263,8 +4263,8 @@ message = "{formata} requires a complete tensor type argument; use grid.{formata
 help = "pass a complete type, such as `grid.{formata}<tf32[2, 3]>()` for a six-element tensor"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
-message = "{formata} does not accept value arguments; use grid.{forma}(shape) for a run-time reshape"
-help = "use `grid.{forma}(shape)` for a run-time reshape"
+message = "{formata} does not accept value arguments; use grid.{reshape}(shape) for a run-time reshape"
+help = "use `grid.{reshape}(shape)` for a run-time reshape"
 
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument must be a complete tensor type such as tf32[2, 2] or tensor<int, [4]>"
@@ -4314,9 +4314,9 @@ help = "declare a direct `@ {conversio}` from the failure type to the declared e
 message = "decimal values are not valid tensor bracket indices"
 help = "index the tensor with an integer"
 
-[diagnostics.SEM011.issues.tensor_media_decimal_rejected]
-message = "decimal values are not valid tensor media operands"
-help = "use `{media}()` with a tensor whose elements are integers or floats"
+[diagnostics.SEM011.issues.tensor_mean_decimal_rejected]
+message = "decimal values are not valid tensor mean operands"
+help = "use `{mean}()` with a tensor whose elements are integers or floats"
 
 [diagnostics.SEM011.issues.tensor_shape_hole_requires_shape_argument]
 message = "a shape hole requires a shape argument"
@@ -4624,7 +4624,7 @@ help = "convert element widths explicitly before changing representation"
 
 [diagnostics.SEM016.issues.sparsa_tensor_shape_mismatch]
 message = "tensor and sparse {conversio} requires the same Figura shape; reshape explicitly before `↦`"
-help = "for sparse input, call `.{densata}()` first; reshape and materialize to the target shape with `.{forma}(newshape).{materialize}()` before converting"
+help = "for sparse input, call `.{densata}()` first; reshape and materialize to the target shape with `.{reshape}(newshape).{materialize}()` before converting"
 
 [diagnostics.SEM016.issues.tensor_to_scalar_unsupported]
 message = "tensor to scalar conversion has no default element pick; use `accipe(index)` for indexed reads"
@@ -4636,7 +4636,7 @@ help = "construct or fill the tensor explicitly"
 
 [diagnostics.SEM016.issues.tensor_shape_mismatch]
 message = "tensor shape conversion is not supported for this pair"
-help = "reshape and materialize the tensor to the target shape with `.{forma}(newshape).{materialize}()` before converting"
+help = "reshape and materialize the tensor to the target shape with `.{reshape}(newshape).{materialize}()` before converting"
 
 [diagnostics.SEM016.issues.tensor_element_mismatch]
 message = "tensor element-type conversion is not supported for this pair"

@@ -588,9 +588,9 @@ impl Aliases {
                     // coordinate of its parent, so its map is unknown: it
                     // certifies a read of storage the body never writes, and
                     // nothing else.
-                    "disloco" | "forma" | "expande" => Transform::Unknown,
+                    "disloco" | "reshape" | "expande" => Transform::Unknown,
                     "limes" if builtin_edge_policy(type_args, types) => Transform::Unknown,
-                    "transpone" | "__faber_glyph_transpose" => Transform::Transpose,
+                    "transpose" | "__faber_glyph_transpose" => Transform::Transpose,
                     "sectio" if args.len() >= 2 => {
                         let start = super::const_int_value(&args[0].expr);
                         let step = args
@@ -1944,10 +1944,10 @@ impl BodyProof<'_> {
             "ponde" if args.len() == 2 => {
                 self.access(receiver, Some(&args[0].expr), true, expr.span);
             }
-            "transpone"
+            "transpose"
             | "__faber_glyph_transpose"
             | "sectio"
-            | "forma"
+            | "reshape"
             | "expande"
             | "disloco" => {}
             "limes" if builtin_edge_policy(type_args, self.types) => {}

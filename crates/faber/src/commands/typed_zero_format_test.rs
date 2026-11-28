@@ -38,9 +38,9 @@ incipit {
     sit vf32[4] sv ← vf32[4] {}
     sit mf32[2, 2] sm ← mf32[2, 2] {}
     sit matrix<f32, [2, 2]> lm ← matrix<f32, [2, 2]> {}
-    nota grid.magnitudines()
-    nota long.magnitudines()
-    nota lanes.magnitudines()
+    nota grid.shape()
+    nota long.shape()
+    nota lanes.shape()
     nota v[3]
     nota sv[3]
 }

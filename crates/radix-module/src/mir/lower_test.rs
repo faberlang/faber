@@ -562,7 +562,7 @@ fn lowers_matrix_transpose_to_cell_permutation() {
     let dump = dump_source(
         r"
 functio swap(matrix<f32, [2, 2]> m) → matrix<f32, [2, 2]> {
-    redde m.transpone()
+    redde m.transpose()
 }
 ",
     );
@@ -579,7 +579,7 @@ fn lowers_matrix_transpose_non_square_swaps_shape() {
     let dump = dump_source(
         r"
 functio swap(matrix<f32, [2, 3]> m) → matrix<f32, [3, 2]> {
-    redde m.transpone()
+    redde m.transpose()
 }
 ",
     );
@@ -1220,7 +1220,7 @@ fn lowers_copy_into_to_one_tensor_copy_into_with_the_value_evaluated_once() {
 fn lowers_copy_into_of_a_view_source_with_one_call() {
     let dump = dump_source(
         r"functio copy(tf32[2, 3] a, varia tf32[3, 2] out) → vacuum {
-    out ⇇ a.transpone()
+    out ⇇ a.transpose()
 }",
     );
 
@@ -1833,7 +1833,7 @@ fn lowers_tensor_activation_relu_to_tensor_relu_runtime_call() {
     let dump = dump_source(
         r"
 functio muta(tf32[2] input) → tf32[2] {
-    redde input.activatio_relu()
+    redde input.relu()
 }
 ",
     );
@@ -2630,19 +2630,19 @@ fn lowers_tensor_intrinsic_methods_to_collection_ops() {
 incipit {
     sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     varia tf32[2, 2] grid ← flat ↦ tf32[2, 2]
-    nota grid.magnitudines()
-    sit tf32[4] reshaped ← grid.forma([4]).materialize()
+    nota grid.shape()
+    sit tf32[4] reshaped ← grid.reshape([4]).materialize()
     grid.ponde([0, 0], 9.0)
     sit f32 corner ← grid.accipe([0, 0])
     varia tf32[2, 2] filler ← tf32[2, 2] {}.reple(1.0)
     filler.reple(4.0)
     sit tf32[1, 2] slice ← grid.sectio(0, 1)
-    sit lista<f32> out ← slice.planata()
+    sit lista<f32> out ← slice.flatten()
     sit tf32[2, 2] sum ← grid + filler
     sit tf32[2, 2] diff ← sum - filler
     sit tf32[2, 2] prod ← diff ⊙ grid
     nota prod.summa()
-    nota prod.media()
+    nota prod.mean()
     nota reshaped.longitudo()
     nota corner
     nota out.longitudo()
@@ -2710,7 +2710,7 @@ fn lowers_shaped_list_to_tensor_conversion_to_tensor_from_flat() {
 incipit {
     sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     sit tf32[2, 2] grid ← flat ↦ tf32[2, 2]
-    nota grid.magnitudines()
+    nota grid.shape()
 }
 ",
     );
@@ -2722,7 +2722,7 @@ fn lowers_rectangular_list_literal_to_tensor_conversion_to_tensor_from_flat() {
         r"
 incipit {
     sit tf32[2, 2] grid ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2]
-    nota grid.magnitudines()
+    nota grid.shape()
 }
 ",
     );
@@ -3779,7 +3779,7 @@ fn sparse_count_nonzero_lowers_to_distinct_runtime_operation() {
         r"incipit {
     sit tf32[2, 2] dense ← [[1.0, 0.0], [0.0, 2.0]] ↦ tf32[2, 2]
     sit sf32[2, 2] sparse ← dense ↦ sf32[2, 2]
-    nota sparse.nonnihil()
+    nota sparse.count_nonzero()
 }",
     );
     assert!(dump.contains("runtime collection sparse_nonzero_count("), "{dump}");
@@ -3807,7 +3807,7 @@ fn sparse_representation_empty_access_and_densify_lower_distinctly() {
 fn sparse_shape_lowers_to_tensor_shape_and_validates() {
     let source = r"incipit {
     sit sf32[2, 3] sparse ← vacua
-    sit _ shape ← sparse.magnitudines()
+    sit _ shape ← sparse.shape()
     nota shape
 }";
     let dump = dump_source(source);

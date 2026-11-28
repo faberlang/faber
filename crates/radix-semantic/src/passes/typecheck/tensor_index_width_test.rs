@@ -20,7 +20,7 @@ fn shape_accepts_inline_shape_literal() {
     accepts(
         r"incipit {
     sit tf32 seed ← vacua
-    sit tf32 reshaped ← seed.forma([2, 2])
+    sit tf32 reshaped ← seed.reshape([2, 2])
     nota reshaped.longitudo()
 }",
     );

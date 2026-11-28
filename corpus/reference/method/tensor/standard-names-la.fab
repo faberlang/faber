@@ -4,8 +4,8 @@ kind = "method"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "unary_expr", "MATH_WORD", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "tensor"
 canonical = false
-summary = "The lifted math and scalar numeric families keep their standard names in Latin source too: sqrt, cbrt, exp, ln, log10, abs, sign, floor, round, ceiling, truncate, power and clamp."
-syntax = "x.sqrt() | x.exp() | x.ln() | x.abs() | x.floor() | x.power(2) | r.clamp(2…8) | exp <operand>"
+summary = "The lifted math, scalar numeric and tensor/ML families keep their standard names in Latin source too: sqrt, cbrt, exp, ln, log10, abs, sign, floor, round, ceiling, truncate, power, clamp, relu, softmax, cross_entropy, transpose, reshape, flatten, dot, cross, mean, shape, count_nonzero and normalize."
+syntax = "x.sqrt() | x.exp() | x.ln() | x.abs() | x.floor() | x.power(2) | r.clamp(2…8) | t.relu() | t.softmax() | t.transpose() | t.mean() | t.shape() | exp <operand>"
 related = ["tensor", "fractus", "math-word-la"]
 locale = "la"
 
@@ -40,12 +40,12 @@ incipit {
 
     sit lista<f32> units ← [4.0, 9.0]
     sit tensor<f32, [2]> squares ← units ↦ tensor<f32, [2]>
-    nota squares.sqrt().planata()
-    nota squares.exp().planata() - squares.exp().planata()
-    nota squares.ln().planata() - squares.ln().planata()
+    nota squares.sqrt().flatten()
+    nota squares.exp().flatten() - squares.exp().flatten()
+    nota squares.ln().flatten() - squares.ln().flatten()
     sit lista<i32> counts ← [-3, 4]
     sit tensor<i32, [2]> whole ← counts ↦ tensor<i32, [2]>
-    nota whole.abs().planata()
+    nota whole.abs().flatten()
 
     sit f64 y ← 2.7
     nota y.floor()
@@ -53,6 +53,16 @@ incipit {
     sit intervallum<numerus> wide ← 0‥10
     sit intervallum<numerus> narrow ← wide.clamp(2…8)
     nota narrow.longitudo()
+
+    sit lista<f32> vals ← [-1.0, 2.0, 0.0, 3.0]
+    sit tensor<f32, [2, 2]> mat ← vals ↦ tensor<f32, [2, 2]>
+    nota mat.shape()
+    nota mat.mean()
+    nota mat.relu().flatten()
+    nota mat.transpose().flatten()
+    sit lista<f32> pair ← [1.0, 1.0]
+    sit tensor<f32, [2]> eq ← pair ↦ tensor<f32, [2]>
+    nota eq.softmax().flatten()
 }
 
 +++ text stdout
@@ -70,3 +80,8 @@ verum
 2
 9
 7
+[2, 2]
+1.0
+[0.0, 2.0, 0.0, 3.0]
+[-1.0, 0.0, 2.0, 3.0]
+[0.5, 0.5]

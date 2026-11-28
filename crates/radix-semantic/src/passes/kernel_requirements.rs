@@ -4650,7 +4650,7 @@ impl BodyFacts<'_> {
             // cell. The receiver's extents carry its launch requirements.
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
                 args.is_empty()
-                    && self.interner.resolve(*method) == "magnitudines"
+                    && self.interner.resolve(*method) == "shape"
                     && receiver.ty.is_some_and(|ty| is_tensor_type(ty, self.types))
             }
             HirExpressionKind::Reduction { .. } => self.range_proven_reduction(expr),

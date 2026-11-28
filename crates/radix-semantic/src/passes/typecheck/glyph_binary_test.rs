@@ -236,6 +236,31 @@ fn glyph_transpose_matrix_parametric_swaps_shape_terms() {
 }
 
 #[test]
+fn glyph_transpose_desugars_to_transpose_method_call() {
+    let fixture = crate::test_support::analyze_ok_la(
+        r"@ publica
+functio flip(matrix<f32, [2, 3]> grid) → matrix<f32, [3, 2]> {
+    redde gridᵀ
+}",
+    );
+    let hir = fixture.result.hir.as_ref().expect("hir");
+    let radix_hir::HirItemKind::Function(func) = &hir.items[0].kind else {
+        panic!("expected function item");
+    };
+    let body = func.body.as_ref().expect("body");
+    let radix_hir::HirStatementKind::Redde(Some(ret)) = &body.statements[0].kind else {
+        panic!("expected redde");
+    };
+    let radix_hir::HirExpressionKind::MethodCall(_, method, type_args, args, _) = &ret.kind else {
+        panic!("expected MethodCall, got {:?}", ret.kind);
+    };
+    assert_eq!(fixture.interner.resolve(*method), "transpose");
+    assert!(type_args.is_empty());
+    assert!(args.is_empty());
+    assert!(fixture.result.presentation.glyph_ids.contains(&ret.id));
+}
+
+#[test]
 fn glyph_dot_tensor_f32_bf16_stays_fail_closed() {
     rejects_with_issue(
         r"functio apply(tensor<f32, [2, 3]> weights, tensor<bf16, [3]> input) → tensor<f32, [2]> {

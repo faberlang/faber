@@ -65,13 +65,13 @@ fn air_lane_backward_handles_two_backward_functions() {
 @ radix lane "air"
 @ radix backward "loss_a_backward"
 functio loss_a(tf32[5] x, tf32[5] y) → fractus {
-    redde (x + y).media()
+    redde (x + y).mean()
 }
 
 @ radix lane "air"
 @ radix backward "loss_b_backward"
 functio loss_b(tf32[5] a, tf32[5] b) → fractus {
-    redde (a ⊙ b).media()
+    redde (a ⊙ b).mean()
 }
 "#;
     let functions = lower_functions(source);
@@ -104,7 +104,7 @@ fn air_lane_mixed_backward_and_non_backward() {
 @ radix lane "air"
 @ radix backward "diff_backward"
 functio diff(tf32[5] x, tf32[5] y) → fractus {
-    redde (x + y).media()
+    redde (x + y).mean()
 }
 
 @ radix lane "air"
@@ -131,7 +131,7 @@ fn air_lane_backward_companion_has_unique_function_id() {
 @ radix lane "air"
 @ radix backward "mean_backward"
 functio mean(tf32[5] x, tf32[5] y) → fractus {
-    redde (x + y).media()
+    redde (x + y).mean()
 }
 "#;
     let functions = lower_functions(source);
@@ -154,7 +154,7 @@ functio single(tf32[5] x, tf32[5] y) → tf32[5] {
 @ radix lane "air"
 @ radix backward "multi_backward"
 functio multi(tf32[5] x, tf32[5] y) → fractus {
-    redde ((x + y) ⊙ x).media()
+    redde ((x + y) ⊙ x).mean()
 }
 "#;
     let functions = lower_functions(source);
@@ -180,7 +180,7 @@ fn companion_name_call_completes_through_driver() {
 @ radix lane "air"
 @ radix backward "mean_backward"
 functio mean(tf32[5] x, tf32[5] y) → fractus {
-    redde (x + y).media()
+    redde (x + y).mean()
 }
 
 functio nil() → vacuum {

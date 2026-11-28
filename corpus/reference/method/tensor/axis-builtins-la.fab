@@ -5,12 +5,12 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 canonical = false
 summary = "Rank-2 tensor reductions along one axis with the axis marker."
-syntax = "tensor.summa(axis n) | tensor.media(axis n)"
+syntax = "tensor.summa(axis n) | tensor.mean(axis n)"
 related = ["tensor", "fractus", "lista"]
 locale = "la"
 
 +++ faber
-# axis reductions: `t.summa(axis n)` and `t.media(axis n)` remove axis n
+# axis reductions: `t.summa(axis n)` and `t.mean(axis n)` remove axis n
 #
 # grid = [[1,2,3],[4,5,6]] (shape [2, 3]):
 #   summa(axis 0) = [5, 7, 9]      shape [3]
@@ -24,7 +24,7 @@ incipit {
     sit tf32[2, 3] grid ← flat ↦ tensor<f32, [2, 3]>
     sit tf32[3] down ← grid.summa(axis 0)
     sit tf32[2] across ← grid.summa(axis 1)
-    sit tf32[2] means ← grid.media(axis 1)
+    sit tf32[2] means ← grid.mean(axis 1)
     nota down[0]
     nota down[1]
     nota down[2]

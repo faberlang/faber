@@ -75,7 +75,7 @@ fn matrix_method_put_accepts() {
 #[test]
 fn tensor_slice_literal_invalid_bounds_require_a_handler() {
     for bounds in ["0, 5", "2, 1", "-1, 2", "0, -1"] {
-        let call = format!("xs.sectio({bounds}).magnitudines()");
+        let call = format!("xs.sectio({bounds}).shape()");
         crate::test_support::assert_rejects_with_issue_la(
             &format!("functio f(tensor<numerus, [2]> xs) {{ nota {call} }}"),
             "failable_call_requires_handler",
@@ -90,10 +90,10 @@ fn tensor_slice_literal_invalid_bounds_require_a_handler() {
 fn tensor_slice_proven_windows_need_no_handler() {
     for bounds in ["0, 2", "2, 2", "0, 0", "0, 2, 2"] {
         let _ = crate::test_support::analyze_ok_la(&format!(
-            "functio f(tensor<numerus, [2]> xs) {{ nota xs.sectio({bounds}).magnitudines() }}"
+            "functio f(tensor<numerus, [2]> xs) {{ nota xs.sectio({bounds}).shape() }}"
         ));
         let _ = crate::test_support::analyze_ok_la(&format!(
-            "functio f(tensor<numerus, [2]> xs) {{ fac {{ nota xs.sectio({bounds}).magnitudines() }} cape err {{ nota err }} }}"
+            "functio f(tensor<numerus, [2]> xs) {{ fac {{ nota xs.sectio({bounds}).shape() }} cape err {{ nota err }} }}"
         ));
     }
 }

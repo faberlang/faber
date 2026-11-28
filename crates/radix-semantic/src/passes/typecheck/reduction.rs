@@ -177,7 +177,7 @@ impl TypeChecker<'_> {
             .map_or(surface, str::to_owned);
         let (op, mean, axis_method) = match canonical.as_str() {
             "summa" => (HirReductionOp::Sum, false, HirAxisMethod::Sum),
-            "media" => (HirReductionOp::Sum, true, HirAxisMethod::Mean),
+            "mean" => (HirReductionOp::Sum, true, HirAxisMethod::Mean),
             "maxima" => (HirReductionOp::Max, false, HirAxisMethod::Max),
             "minima" => (HirReductionOp::Min, false, HirAxisMethod::Min),
             "argmaxima" => (HirReductionOp::ArgMax, false, HirAxisMethod::ArgMax),
@@ -761,7 +761,7 @@ impl TypeChecker<'_> {
                 pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, &surface)
             })
             .map_or(surface, str::to_owned);
-        if canonical != "activatio_softmax" {
+        if canonical != "softmax" {
             return SoftmaxAxis::NotApplicable;
         }
         let receiver_ty = self.check_expr(receiver);

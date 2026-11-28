@@ -213,7 +213,7 @@ incipit {
     sit lista<u32> rows ← []
     sit tensor<u32, [0]> ids ← rows ↦ tensor<u32, [0]>
     sit tf32[0, 3] out ← table.gather(ids)
-    nota out.magnitudines()
+    nota out.shape()
 }
 ";
     let mut host = BufferHost::default();

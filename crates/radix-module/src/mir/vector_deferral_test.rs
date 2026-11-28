@@ -27,9 +27,9 @@ fn literal_width_methods_leave_no_deferred_op_in_the_program() {
     for width in 2..=4 {
         for (result, call) in [
             ("vf32", "a.addita(b)"),
-            ("f32", "a.productum(b)"),
+            ("f32", "a.dot(b)"),
             ("f32", "a.norm()"),
-            ("vf32", "a.normalizata()"),
+            ("vf32", "a.normalize()"),
             ("vf32", "a.crea()"),
         ] {
             let result_ty = if result == "vf32" {

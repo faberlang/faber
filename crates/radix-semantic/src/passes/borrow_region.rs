@@ -663,9 +663,9 @@ fn is_tensor_view_method(name: &str) -> bool {
         name,
         "sectio"
             | "disloco"
-            | "transpone"
+            | "transpose"
             | "__faber_glyph_transpose"
-            | "forma"
+            | "reshape"
             | "expande"
             | "limes"
     )

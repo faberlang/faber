@@ -3817,8 +3817,8 @@ message = "formata requires a complete tensor type argument; use grid.formata<Co
 help = "provide a complete tensor type argument"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
-message = "formata does not accept value arguments; use grid.forma(shape) for runtime reshape"
-help = "use grid.forma(shape) for runtime reshape"
+message = "formata does not accept value arguments; use grid.reshape(shape) for runtime reshape"
+help = "use grid.reshape(shape) for runtime reshape"
 
 [diagnostics.SEM011.issues.tensor_type_arg_incomplete]
 message = "tensor type argument must be a complete tensor type such as tf32[2, 2] or tensor<numerus, [4]>"
@@ -3859,6 +3859,10 @@ help = "use a ranged index within 0‥{bound} or widen the axis"
 [diagnostics.SEM011.issues.kernel_slice_unproven]
 message = "kernel tensor slice requires a proven slot or axis at {slot}"
 help = "use literal range bounds and a static base extent, and index the slice only with proven coordinates"
+
+[diagnostics.SEM011.issues.tensor_mean_decimal_rejected]
+message = "valores decimales non sunt operandi validi pro tensoris `{mean}()`"
+help = "utere `{mean}()` cum tensore cuius elementa sunt numeri integri aut fracti"
 
 [diagnostics.SEM012]
 message = "not callable"

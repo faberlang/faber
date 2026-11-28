@@ -219,7 +219,7 @@ functio lane_sum(tensor<f32, [4]> x) → f32 {
     itera ab 0‥4 sit i {
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#;
 
@@ -266,7 +266,7 @@ functio grid_sum(tensor<f32, [2, 3]> x) → f32 {
     itera ex x apud [i, j] sit cell {
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#;
 
@@ -312,7 +312,7 @@ functio line_sum(tensor<f32, [8]> x) → f32 {
     itera ex x apud [i] sit cell {
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#,
     );
@@ -345,7 +345,7 @@ functio cube_sum(tensor<f32, [2, 2, 2]> x) → f32 {
     itera ex x apud [i, j, k] sit cell {
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#,
     );
@@ -668,7 +668,7 @@ functio too_wide(tensor<f32, [4]> x) → f32 {
     itera ab 0‥65 sit i {
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#,
     );
@@ -700,9 +700,9 @@ fn unsupported_return_declines_with_reason() {
 functio early(tensor<f32, [4]> x) → f32 {
     varia tensor<f32, [4]> acc ← copy x
     itera ab 0‥4 sit i {
-        redde acc.media()
+        redde acc.mean()
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#,
     );
@@ -719,7 +719,7 @@ functio runtime_n(numerus n, tensor<f32, [4]> x) → f32 {
     itera ab 0‥n sit i {
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#,
     );
@@ -759,7 +759,7 @@ functio masked_lane_mean(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
     itera ab 0‥4 sit i {
         acc ← acc + x
     }
-    redde (acc ⊙ mask).media()
+    redde (acc ⊙ mask).mean()
 }
 "#;
 
@@ -793,7 +793,7 @@ functio pair_sum(tensor<f32, [4]> a, tensor<f32, [4]> b) → f32 {
     itera ab 0‥4 sit i {
         acc ← acc + b
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#,
     );
@@ -819,7 +819,7 @@ functio fill_mask(tensor<f32, [4]> x) → f32 {
     itera ab 0‥4 sit i {
         acc ← acc + x
     }
-    redde (acc ⊙ mask).media()
+    redde (acc ⊙ mask).mean()
 }
 "#,
     );
@@ -840,7 +840,7 @@ functio cmp_mask(tensor<f32, [4]> x, numerus len) → f32 ⇥ textus {
         }
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#,
     );
@@ -858,7 +858,7 @@ functio unsafe_div(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
     itera ab 0‥4 sit i {
         acc ← acc + x
     }
-    redde (acc ⊙ mask).media()
+    redde (acc ⊙ mask).mean()
 }
 "#,
     );
@@ -876,7 +876,7 @@ functio unsafe_div_verte(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
     itera ab 0‥4 sit i {
         acc ← acc + x
     }
-    redde (acc ⊙ mask).media()
+    redde (acc ⊙ mask).mean()
 }
 "#,
     );
@@ -894,7 +894,7 @@ functio unsafe_div_conversio(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 
     itera ab 0‥4 sit i {
         acc ← acc + x
     }
-    redde (acc ⊙ mask).media()
+    redde (acc ⊙ mask).mean()
 }
 "#,
     );
@@ -912,7 +912,7 @@ functio unmasked_exit(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
     itera ab 0‥4 sit i {
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#,
     );
@@ -1428,7 +1428,7 @@ functio mixed(tensor<f32, [40]> x) → f32 {
     itera ex x apud [i] sit cell {
         acc ← acc + x
     }
-    redde acc.media()
+    redde acc.mean()
 }
 "#,
     );

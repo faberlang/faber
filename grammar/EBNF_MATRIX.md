@@ -33,23 +33,23 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| rust | 625 | 625 | 100% |
-| go | 558 | 625 | 89% |
-| ts | 625 | 625 | 100% |
-| faber | 625 | 625 | 100% |
+| rust | 637 | 637 | 100% |
+| go | 570 | 637 | 89% |
+| ts | 637 | 637 | 100% |
+| faber | 637 | 637 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 588 | 633 | 93% |
-| wasm-text | 523 | 633 | 83% |
-| wasm | 523 | 633 | 83% |
-| metal-text | 11 | 633 | 2% |
-| wgsl-text | 5 | 633 | 1% |
-| sexp-struct | 594 | 633 | 94% |
-| sexp | 586 | 633 | 93% |
-| interpreter | 551 | 633 | 87% |
+| llvm-text | 592 | 645 | 92% |
+| wasm-text | 527 | 645 | 82% |
+| wasm | 527 | 645 | 82% |
+| metal-text | 10 | 645 | 2% |
+| wgsl-text | 5 | 645 | 1% |
+| sexp-struct | 598 | 645 | 93% |
+| sexp | 591 | 645 | 92% |
+| interpreter | 551 | 645 | 85% |
 
 ## Keywords — application lane
 
@@ -295,7 +295,7 @@ pages of the documentation site.
 | <a id="incipit"></a>`incipit` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="insere"></a>`insere` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="instans"></a>`instans` | ✓ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ◐ |
-| <a id="itera"></a>`itera` | ◐ | ◐ | ◐ | ◐ | ✕ | ✓ | ◐ | ◐ |
+| <a id="itera"></a>`itera` | ◐ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="iuncta"></a>`iuncta` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lege"></a>`lege` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lineam"></a>`lineam` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -384,7 +384,7 @@ pages of the documentation site.
 | <a id="modulus-u8"></a>`modulus<u8>` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="non-est"></a>`non est` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="saturating-w-0-rows"></a>`saturating<W, 0 ‥ ROWS>` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="saturating-w-lo-hi"></a>`saturating<W, lo ‥ hi>` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |
+| <a id="saturating-w-lo-hi"></a>`saturating<W, lo ‥ hi>` | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ◐ |
 | <a id="trapping-w-0-rows"></a>`trapping<W, 0 ‥ ROWS>` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="trapping-w-lo-hi"></a>`trapping<W, lo ‥ hi>` | ◐ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ◐ |
 | <a id="vel"></a>`vel` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |

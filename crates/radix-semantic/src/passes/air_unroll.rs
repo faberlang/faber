@@ -2922,7 +2922,7 @@ fn is_fill_method(name: &str) -> bool {
 ///
 /// This selected set is narrower than the tensor intrinsic allowlist.
 fn is_reduction_method(name: &str) -> bool {
-    matches!(name, "media" | "summa" | "crux_entropia" | "summa_axis")
+    matches!(name, "mean" | "summa" | "cross_entropy" | "summa_axis")
 }
 
 /// Comparisons recognized by both mask-construction and runtime-guard heuristics.

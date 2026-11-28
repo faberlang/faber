@@ -32,7 +32,7 @@ fn intrinsic_methods_check_on_applied_alias_receivers() {
         "{LOCAL_ALIASES}\
 functio probe(Vector<3> a, Vector<3> b) → f32 {{
     sit Vector<3> swapped ← a.swizzle(\"zyx\")
-    redde a.addita(b).productum(a) + swapped.productum(a) + a.transversum(b).productum(a)
+    redde a.addita(b).dot(a) + swapped.dot(a) + a.cross(b).dot(a)
 }}"
     ));
 }
@@ -45,7 +45,7 @@ functio probe(Vector<3> a, Vector<2> b) → f32 {{
     sit Matrix<3, 2> outer ← a ⊗ b
     sit Matrix<2, 3> inner ← b ⊗ a
     sit Matrix<3, 3> product ← outer · inner
-    redde (product · a).productum(a)
+    redde (product · a).dot(a)
 }}"
     ));
 }
@@ -58,7 +58,7 @@ functio probe() → f32 {{
     sit Vector<2> a ← [1.0, 2.0] ↦ Vector<2>
     sit Vector<3> b ← [1.0, 2.0, 3.0] ↦ Vector<3>
     sit Vector<4> c ← [1.0, 2.0, 3.0, 4.0] ↦ Vector<4>
-    redde a.productum(a) + b.productum(b) + c.productum(c)
+    redde a.dot(a) + b.dot(b) + c.dot(c)
 }}"
     ));
 }
@@ -73,7 +73,7 @@ functio probe() → f32 {{
     sit vector<f32, magnitudo 4> s ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
     sit vector<f32, magnitudo 3> t ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
     sit Matrix<4, 3> outer ← s ⊗ t
-    redde (outer · t).productum(s)
+    redde (outer · t).dot(s)
 }}"
     ));
 }
@@ -90,7 +90,7 @@ functio probe() → f32 {{
     sit Vector<2> a ← [1.0, 2.0] ↦ Vector<2>
     sit Vector<2> b ← [2.0, 4.0] ↦ Vector<2>
     sit Vector<2> s ← addita2(a, b)
-    redde s.productum(b)
+    redde s.dot(b)
 }}"
     ));
 }
@@ -102,13 +102,13 @@ fn concrete_alias_signature_call_checks_green() {
     test_support::assert_accepts_la(&format!(
         "{LOCAL_ALIASES}\
 functio transversum3(Vector<3> a, Vector<3> b) → Vector<3> {{
-    redde a.transversum(b)
+    redde a.cross(b)
 }}
 
 functio probe() → f32 {{
     sit Vector<3> a ← [1.0, 2.0, 3.0] ↦ Vector<3>
     sit Vector<3> x ← transversum3(a, a)
-    redde x.productum(a)
+    redde x.dot(a)
 }}"
     ));
 }
@@ -125,7 +125,7 @@ fn wrong_width_literal_conversion_keeps_builtin_diagnostic() {
             "{LOCAL_ALIASES}\
 functio probe() → f32 {{
     sit Vector<3> v ← [1.0, 2.0] ↦ Vector<3>
-    redde v.productum(v)
+    redde v.dot(v)
 }}"
         ),
         "vector_constructor_width_arity",
@@ -141,7 +141,7 @@ functio probe() → f32 {{
     sit vector<f32, magnitudo 3> s ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
     sit vector<f32, magnitudo 4> t ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
     sit Matrix<4, 3> bad ← s ⊗ t
-    redde bad.productum(bad)
+    redde bad.dot(bad)
 }}"
         ),
         "incompatible_tensor_index",
@@ -161,7 +161,7 @@ functio probe() → f32 {{
     sit Vector<2> a ← [1.0, 2.0] ↦ Vector<2>
     sit Vector<3> b ← [1.0, 2.0, 3.0] ↦ Vector<3>
     sit Vector<2> s ← addita2(a, b)
-    redde s.productum(a)
+    redde s.dot(a)
 }}"
         ),
         "incompatible_tensor_index",
@@ -240,7 +240,7 @@ functio probe() → f32 {
     sit vector<f32, magnitudo 4> s ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
     sit vector<f32, magnitudo 3> t ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
     sit gmt.Matrix<4, 3> outer ← s ⊗ t
-    redde (outer · t).productum(s)
+    redde (outer · t).dot(s)
 }"#,
     );
     assert!(
@@ -259,7 +259,7 @@ functio probe() → f32 {
     sit vector<f32, magnitudo 3> s ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
     sit vector<f32, magnitudo 4> t ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
     sit gmt.Matrix<4, 3> bad ← s ⊗ t
-    redde (bad · t).productum(t)
+    redde (bad · t).dot(t)
 }"#,
     );
     assert!(

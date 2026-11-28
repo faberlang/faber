@@ -1203,7 +1203,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "tensor_creata_complete_type_arg_required" | "tensor_formata_complete_type_arg_required" => {
             Some("provide a complete tensor type argument".to_owned())
         }
-        "tensor_formata_forbids_value_args" => Some("use grid.forma(shape) for runtime reshape".to_owned()),
+        "tensor_formata_forbids_value_args" => Some("use grid.reshape(shape) for runtime reshape".to_owned()),
         "tensor_type_arg_incomplete" => {
             Some("include both element type and shape in the tensor type argument".to_owned())
         }

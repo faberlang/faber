@@ -235,7 +235,7 @@ fn lane_permutations_map_views_to_physical_coordinates() {
     let view_store = r"@ nucleum
 functio view_store<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
         varia tensor<i32, [P, N]> o) → vacuum {
-    itera ex src apud [i, p] filum lane sit v { o.transpone()[[i, p]] ← v }
+    itera ex src apud [i, p] filum lane sit v { o.transpose()[[i, p]] ← v }
 }";
     let view_result = analyze_source_la(view_store);
     assert!(
@@ -273,7 +273,7 @@ functio slice_store<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
         r"@ nucleum
 functio view_read<magnitudo N>(tensor<i32, [N, N]> src,
         varia tensor<i32, [N, N]> o) → vacuum {
-    sit tensor<i32, [N, N]> view ← o.transpone()
+    sit tensor<i32, [N, N]> view ← o.transpose()
     itera ex src apud [i, p] filum lane sit v {
         o[[p, i]] ← v
         sit i32 neighbor ← view[[p, i]]
@@ -588,7 +588,7 @@ fn transformed_view_neighbor_rejected() {
         r"incipit {
     varia tensor<numerus, [2, 2]> grid ← vacua
     itera ex grid apud [i, j] filum lane sit value {
-        sit numerus neighbor ← grid.transpone().accipe([i, j])
+        sit numerus neighbor ← grid.transpose().accipe([i, j])
         grid.ponde([i, j], neighbor)
     }
 }",

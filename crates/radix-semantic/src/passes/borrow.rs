@@ -3559,9 +3559,9 @@ impl<'a> BorrowChecker<'a> {
             name,
             "sectio"
                 | "disloco"
-                | "transpone"
+                | "transpose"
                 | "__faber_glyph_transpose"
-                | "forma"
+                | "reshape"
                 | "expande"
                 | "limes"
         )

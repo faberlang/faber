@@ -3285,7 +3285,7 @@ impl super::FaberCodegen<'_> {
         writer.write(".");
         let canonical = match sugar.method {
             radix_hir::HirAxisMethod::Sum => "summa",
-            radix_hir::HirAxisMethod::Mean => "media",
+            radix_hir::HirAxisMethod::Mean => "mean",
             radix_hir::HirAxisMethod::Max => "maxima",
             radix_hir::HirAxisMethod::Min => "minima",
             radix_hir::HirAxisMethod::ArgMax => "argmaxima",
