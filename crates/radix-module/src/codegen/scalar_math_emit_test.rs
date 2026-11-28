@@ -35,6 +35,17 @@ fn has_args(diagnostics: &[crate::Diagnostic], expected: &[(&str, &str)]) -> boo
     })
 }
 
+/// The Rust backend's std `f64` method spelling: std has no `expm1`/`log1p`
+/// method, so the emitter calls `exp_m1`/`ln_1p` (`intrinsics.rs`), matching
+/// how the MIR runner computes the family in `f64`.
+pub(crate) fn rust_name(function: radix_types::MirMathFunction) -> &'static str {
+    match function {
+        radix_types::MirMathFunction::Expm1 => "exp_m1",
+        radix_types::MirMathFunction::Log1p => "ln_1p",
+        other => other.name(),
+    }
+}
+
 #[cfg(feature = "hir-python")]
 #[test]
 fn python_lowers_every_function_through_the_ieee_helper() {
@@ -60,6 +71,20 @@ fn python_lowers_every_function_through_the_ieee_helper() {
 fn swift_lowers_every_function_to_the_foundation_free_function() {
     for function in radix_types::MirMathFunction::SCALAR {
         for ty in ["f32", "f64"] {
+            // Foundation has no `expm1`/`log1p`; the backend refuses those two
+            // by name rather than substituting `exp(x) - 1` or `log(1 + x)`.
+            if matches!(
+                function,
+                radix_types::MirMathFunction::Expm1 | radix_types::MirMathFunction::Log1p
+            ) {
+                let diagnostics = failure_diagnostics(Target::HirSwift, &source(function.latin_name(), ty));
+                assert!(
+                    has_args(&diagnostics, &[("issue", "swift_scalar_math_unsupported_not_yet")]),
+                    "swift {ty} {}: {diagnostics:?}",
+                    function.name()
+                );
+                continue;
+            }
             let result = compile(Target::HirSwift, &source(function.latin_name(), ty));
             let Some(Output::Swift(out)) = result.output else {
                 panic!("swift output for {}: {:?}", function.name(), result.diagnostics);
@@ -103,7 +128,7 @@ fn rust_f64_calls_the_std_function_directly() {
             panic!("rust output for {}: {:?}", function.name(), result.diagnostics);
         };
         assert!(
-            out.code.contains(&format!("x.{}()", function.name())),
+            out.code.contains(&format!("x.{}()", rust_name(function))),
             "{}:\n{}",
             function.name(),
             out.code
@@ -121,7 +146,7 @@ fn rust_f32_computes_in_f64_and_rounds_back() {
         };
         assert!(
             out.code
-                .contains(&format!("((p_x as f64).{}() as f32)", function.name())),
+                .contains(&format!("((p_x as f64).{}() as f32)", rust_name(function))),
             "{}:\n{}",
             function.name(),
             out.code
