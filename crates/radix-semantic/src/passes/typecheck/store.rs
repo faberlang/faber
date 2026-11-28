@@ -210,6 +210,12 @@ impl TypeChecker<'_> {
                 {
                     root(checker, base)
                 }
+                HirExpressionKind::Verte { source, .. } => root(checker, source),
+                HirExpressionKind::Block(_)
+                | HirExpressionKind::Si { .. }
+                | HirExpressionKind::Discerne { .. } => radix_hir::tails::branch_tails(expr)
+                    .into_iter()
+                    .find_map(|tail| root(checker, tail)),
                 HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, left, right) => {
                     root(checker, left).or_else(|| root(checker, right))
                 }

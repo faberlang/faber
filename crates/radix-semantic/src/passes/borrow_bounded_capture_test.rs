@@ -994,3 +994,32 @@ fn bounded_nonnull_call_returns_are_fresh_in_both_modes() {
         assert_eq!(names, ["h", "xs"]);
     }
 }
+
+#[test]
+fn bounded_branch_and_ascribed_named_acquisitions_require_marker() {
+    let result = analyze(
+        "main {\n    let list<int, size 4> a ← [1]\n    let list<int, size 4> b ← true ✓ [2] ✗ a\n    mut list<int, size 4> c ← [3]\n    c ← a ∷ list<int, size 4>\n}\n",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
+    assert!(
+        errors
+            .iter()
+            .all(|d| issue(d) == Some("explicit_value_needs_marker")
+                && crate::semantic_spec(d.kind).code == "SEM067")
+    );
+}
+
+#[test]
+fn bounded_fresh_branches_are_accepted() {
+    let result =
+        analyze("main {\n    let list<int, size 4> b ← true ✓ [1] ✗ [2]\n    print b[0]\n}\n");
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
