@@ -683,8 +683,7 @@ fn bounded_return_controls_in_both_modes() {
 
 #[test]
 fn bounded_inferred_closure_conditional_return_in_both_modes() {
-    let source =
-        "main {\n    let _ f ← (list<int, size 4> a) ∴ true ✓ a ✗ a\n    print f([1])[0]\n}\n";
+    let source = "main {\n    let list<int, size 4> a ← [2]\n    let _ f ← (list<int, size 4> a) ∴ true ✓ a ✗ a\n    print f(a)[0]\n}\n";
     for borrow_analysis in [false, true] {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.borrow_analysis = borrow_analysis;
@@ -795,9 +794,8 @@ fn bounded_hir_function_and_method_result_tails_in_both_modes() {
 fn bounded_hir_inferred_function_and_method_result_tails_in_both_modes() {
     use radix_hir::{HirItemKind, HirStatementKind};
 
-    let mut fixture = analyze(
-        "class Holder {\n    mut list<int, size 4> values\n    fn get(list<int, size 4> a) → list<int, size 4> { return a }\n}\nfn f(list<int, size 4> a) → list<int, size 4> { return a }\nfn field(Holder h) → list<int, size 4> { return h.values }\nfn shadow(list<int, size 4> a) → list<int, size 4> {\n    let list<int, size 4> a ← [2]\n    return a\n}\nmain {}\n",
-    );
+    let source = "class Holder {\n    mut list<int, size 4> values\n    fn get(list<int, size 4> a) → list<int, size 4> { return true ✓ a ✗ a }\n}\nfn f(list<int, size 4> a) → list<int, size 4> { return true ✓ a ✗ a }\nfn field(Holder h) → list<int, size 4> { return h.values }\nfn shadow_param(list<int, size 4> a) → list<int, size 4> {\n    if true { let list<int, size 4> a ← [3] }\n    return a\n}\nfn shadow(list<int, size 4> a) → list<int, size 4> {\n    let list<int, size 4> a ← [2]\n    return a\n}\nmain {}\n";
+    let mut fixture = analyze(source);
     let hir = fixture.result.hir.as_mut().expect("typed HIR");
     let mut changed = 0;
     for item in &mut hir.items {
@@ -815,7 +813,7 @@ fn bounded_hir_inferred_function_and_method_result_tails_in_both_modes() {
         body.expr = Some(Box::new(expr));
         changed += 1;
     }
-    assert_eq!(changed, 4);
+    assert_eq!(changed, 5);
     let hir = fixture.result.hir.as_ref().unwrap();
     for borrow_analysis in [false, true] {
         let result = if borrow_analysis {
@@ -837,9 +835,17 @@ fn bounded_hir_inferred_function_and_method_result_tails_in_both_modes() {
         let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
         assert_eq!(
             errors.len(),
-            3,
+            6,
             "borrow_analysis={borrow_analysis}: {diagnostics:?}"
         );
+        let parameter_return = source.find("return a\n}\nfn shadow(").unwrap() + "return ".len();
+        let local_return = source.rfind("return a\n}").unwrap() + "return ".len();
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.span.start as usize == parameter_return)
+        );
+        assert!(!errors.iter().any(|d| d.span.start as usize == local_return));
         for error in errors {
             assert_eq!(issue(error), Some("bounded_buffer_named_place"));
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
@@ -1026,4 +1032,25 @@ fn bounded_fresh_branches_are_accepted() {
         "{:?}",
         result.diagnostics
     );
+}
+
+#[test]
+fn bounded_marked_bindings_returned_in_both_modes() {
+    let source = "fn copied(list<int, size 4> a) → list<int, size 4> {\n    let list<int, size 4> b ← copy a\n    return b\n}\nfn moved() → list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    let list<int, size 4> b ← own a\n    return b\n}\nmain {}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(source, config);
+        assert!(
+            !result.diagnostics.iter().any(|d| d.is_error()),
+            "borrow_analysis={borrow_analysis}: {:?}",
+            result.diagnostics
+        );
+    }
 }
