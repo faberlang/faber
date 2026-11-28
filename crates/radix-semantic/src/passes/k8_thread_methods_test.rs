@@ -252,14 +252,14 @@ fn method_through_an_iteration_local_receiver_is_accepted() {
 
 #[test]
 fn method_through_a_receiver_that_holds_no_known_storage_is_declined() {
-    // A genus parameter has no roots, so its field is not storage the
+    // An `own` parameter gets no root, so its field is not storage the
     // analysis can place: the write declines instead of being assumed own.
     rejected(
         &format!(
             r"{STENCIL}
 @ nucleum
 @ publica
-functio k(varia Stencil s, de {GRID} src) → vacuum {{
+functio k(own Stencil s, de {GRID} src) → vacuum {{
     itera ex src apud [i] filum lane sit value {{
         s.put(i, value)
     }}
@@ -268,6 +268,24 @@ functio k(varia Stencil s, de {GRID} src) → vacuum {{
         ),
         "unknown_storage_identity",
     );
+}
+
+#[test]
+fn method_through_a_varia_class_param_receiver_writes_its_own_coordinate() {
+    // A genus parameter with tensor fields is rooted per field via the module
+    // struct-field table, so the write to `ego.data` at the lane's own
+    // coordinate is accepted.
+    accepted(&format!(
+        r"{STENCIL}
+@ nucleum
+@ publica
+functio k(varia Stencil s, de {GRID} src) → vacuum {{
+    itera ex src apud [i] filum lane sit value {{
+        s.put(i, value)
+    }}
+}}
+"
+    ));
 }
 
 // =============================================================================

@@ -627,10 +627,11 @@ impl Aliases {
 ///   its siblings;
 /// - an `own` parameter gets no root: the call site registers no borrow for a
 ///   non-exclusive argument passed to it, so `k(own a, mut b)` may overlap;
-/// - parameters whose payload after peeling aliases and one access marker is
-///   not a tensor (for example a list, genus, map, or optional) get no root.
-///   This routine does not establish call-site separation for those shapes;
-///   their accesses retain the unknown-identity decline.
+/// - a genus parameter with tensor fields gets a root per field via the
+///   module struct-field table, so a write through it is judged at the
+///   lane's own coordinate; list, map, optional, `own` and tensor-field-free
+///   genus parameters get no root, and their accesses retain the
+///   unknown-identity decline.
 ///
 /// The shared class intentionally over-approximates aliasing: distinct runtime tensors passed
 /// through shared or unmarked parameters still compare as one root. Independence is therefore
