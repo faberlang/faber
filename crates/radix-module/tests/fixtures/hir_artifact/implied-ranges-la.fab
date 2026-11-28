@@ -1,0 +1,41 @@
++++
+locale = "la"
+
++++
+incipit {
+    itera ante 4 sit i {
+        itera usque 2 sit inner {
+            nota i
+        }
+    }
+
+    itera usque 2 sit j {
+        nota j
+    }
+
+    itera ante -3 sit negative {
+        nota negative
+    }
+
+    itera ante 6 per 2 sit stepped {
+        nota stepped
+    }
+
+    itera ab 0 ‥ 3 sit explicit {
+        nota explicit
+    }
+
+    itera ante 2, usque 1 sit i, j {
+        nota i, j
+    }
+
+    nota reducta via summa ante 4
+    nota reducta via summa usque 3
+    nota reducta via summa usque -2
+    nota reducta via summa ante 4 sit k {
+        redde k
+    }
+    nota reducta via summa usque 3 per 2 sit k {
+        redde k
+    }
+}

@@ -1,0 +1,41 @@
++++
+locale = "en"
+
++++
+main {
+    for exclusive 4 let i {
+        for inclusive 2 let inner {
+            print i
+        }
+    }
+
+    for inclusive 2 let j {
+        print j
+    }
+
+    for exclusive -3 let negative {
+        print negative
+    }
+
+    for exclusive 6 step 2 let stepped {
+        print stepped
+    }
+
+    for range 0 ‥ 3 let explicit {
+        print explicit
+    }
+
+    for exclusive 2, inclusive 1 let i, j {
+        print i, j
+    }
+
+    print reduce via sum exclusive 4
+    print reduce via sum inclusive 3
+    print reduce via sum inclusive -2
+    print reduce via sum exclusive 4 let k {
+        return k
+    }
+    print reduce via sum inclusive 3 step 2 let k {
+        return k
+    }
+}

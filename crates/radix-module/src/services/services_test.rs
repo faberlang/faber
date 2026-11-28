@@ -1851,6 +1851,208 @@ fn emit_fhir_round_trip_hello_world() {
     );
 }
 
+#[cfg(all(feature = "hir-fhir", feature = "hir-faber"))]
+#[derive(Debug, Clone, PartialEq)]
+struct FhirRangeFacts {
+    kind: radix_hir::HirRangeKind,
+    implied_start: bool,
+    start: String,
+    end: String,
+    step: Option<String>,
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-faber"))]
+fn fhir_range_endpoint(expr: &radix_hir::HirExpression) -> String {
+    match &expr.kind {
+        radix_hir::HirExpressionKind::Literal(literal) => format!("literal:{literal:?}"),
+        radix_hir::HirExpressionKind::Unary(op, operand) => {
+            format!("unary:{op:?}({})", fhir_range_endpoint(operand))
+        }
+        kind => format!("{kind:?}"),
+    }
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-faber"))]
+fn fhir_range_facts(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts> {
+    use radix_hir::visit::HirVisitor;
+
+    struct Ranges {
+        facts: Vec<FhirRangeFacts>,
+    }
+
+    impl radix_hir::visit::HirVisitor for Ranges {
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            if let radix_hir::HirExpressionKind::Intervallum { start, end, step, kind, implied_start } = &expr.kind {
+                self.facts.push(FhirRangeFacts {
+                    kind: *kind,
+                    implied_start: *implied_start,
+                    start: fhir_range_endpoint(start),
+                    end: fhir_range_endpoint(end),
+                    step: step.as_deref().map(fhir_range_endpoint),
+                });
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+
+    let mut ranges = Ranges { facts: Vec::new() };
+    ranges.visit_program(&unit.hir);
+    ranges.facts
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-faber"))]
+fn assert_fhir_range_provenance(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts> {
+    let facts = fhir_range_facts(unit);
+    assert_eq!(facts.len(), 13, "fixture covers simple, comma-nested loops and reductions");
+    assert_eq!(facts.iter().filter(|fact| fact.implied_start).count(), 12);
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|fact| fact.kind == radix_hir::HirRangeKind::Exclusive)
+            .count(),
+        7
+    );
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|fact| fact.kind == radix_hir::HirRangeKind::Inclusive)
+            .count(),
+        6
+    );
+    assert_eq!(facts.iter().filter(|fact| fact.step.is_some()).count(), 2);
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|fact| fact.step.as_deref() == Some("literal:Int(2)"))
+            .count(),
+        2,
+        "both authored steps retain their value"
+    );
+    assert!(facts.iter().all(|fact| fact.start == "literal:Int(0)"));
+    assert!(
+        facts.iter().any(|fact| {
+            fact.implied_start
+                && fact.kind == radix_hir::HirRangeKind::Exclusive
+                && fact.end.starts_with("unary:")
+                && fact.end.contains("Int(3)")
+        }),
+        "negative exclusive bound survives as a negative endpoint expression"
+    );
+    assert!(
+        facts.iter().any(|fact| {
+            fact.implied_start
+                && fact.kind == radix_hir::HirRangeKind::Inclusive
+                && fact.end.starts_with("unary:")
+                && fact.end.contains("Int(2)")
+        }),
+        "negative inclusive bound survives as a negative endpoint expression"
+    );
+    assert!(
+        facts.windows(2).any(|pair| {
+            pair[0].implied_start
+                && pair[0].kind == radix_hir::HirRangeKind::Exclusive
+                && pair[0].end == "literal:Int(2)"
+                && pair[1].implied_start
+                && pair[1].kind == radix_hir::HirRangeKind::Inclusive
+                && pair[1].end == "literal:Int(1)"
+        }),
+        "the comma-nested clause lowers to two implied ranges in source order"
+    );
+    assert!(
+        facts.iter().any(|fact| {
+            !fact.implied_start
+                && fact.kind == radix_hir::HirRangeKind::Exclusive
+                && fact.end == "literal:Int(3)"
+                && fact.step.is_none()
+        }),
+        "the authored explicit-zero range remains distinct from implied zero"
+    );
+    facts
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "hir-faber"))]
+#[test]
+fn implied_range_source_survives_fhir_load_and_faber_reanalysis() {
+    use crate::codegen::{Target, generate_from_analyzed};
+    use crate::driver::{Config, Session, analyze_source};
+
+    for (locale, fixture) in [
+        ("en", include_str!("../../tests/fixtures/hir_artifact/implied-ranges-en.fab")),
+        ("la", include_str!("../../tests/fixtures/hir_artifact/implied-ranges-la.fab")),
+    ] {
+        let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
+            .expect("locale pack loads");
+        let peeled = crate::driver::peel_raw_source("implied-ranges.fab", fixture).expect("fixture frontmatter peels");
+        let session = Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_locale_pack(pack.clone())
+                .with_target(Target::HirFhir)
+                .with_dev_locale_root(),
+        );
+        let original = analyze_source(&session, "implied-ranges.fab", peeled.body, AnalyzeRequest::default())
+            .expect("implied-range fixture analyzes");
+        let original_ranges = assert_fhir_range_provenance(&original);
+        let artifact = crate::hir::serialize::from_analyzed(&original, "range-fixture", "implied-ranges.fab");
+        let bytes = postcard::to_allocvec(&artifact).expect("FHIR artifact serializes");
+        let loaded = crate::hir::artifact::load_fhir(&bytes).expect("FHIR artifact loads");
+        let loaded_ranges = assert_fhir_range_provenance(&loaded);
+        assert_eq!(original_ranges, loaded_ranges, "FHIR load retains ordered range semantics");
+
+        let surface = crate::locale::KeywordSurface::new(&pack);
+        let emit = |unit: &crate::driver::AnalyzedModule| {
+            let crate::Output::Faber(output) =
+                generate_from_analyzed(Target::HirFaber, unit, &surface).expect("Faber re-emission succeeds")
+            else {
+                panic!("expected Faber output");
+            };
+            output.code
+        };
+        let original_code = emit(&original);
+        let loaded_code = emit(&loaded);
+        assert_eq!(original_code, loaded_code, "loaded HIR emits byte-identical Faber");
+
+        // The direct Faber emitter requires a presentation carrier, but the
+        // implied-range source decision must not depend on presentation facts:
+        // an empty sidecar (no trivia, no authored-form witnesses) restores
+        // the range words from the HIR semantic flags alone.
+        let no_presentation_code = crate::codegen::faber::FaberCodegen::new(&original.types, &original.interner)
+            .generate(
+                &original.hir,
+                &crate::codegen::faber::empty_presentation(),
+                &crate::codegen::faber::LocaleKeywordBridge(surface),
+            )
+            .expect("HIR semantic flags suffice without presentation facts")
+            .code;
+        let reanalyzed_without_presentation = analyze_source(
+            &session,
+            "no-presentation-implied-ranges.fab",
+            &no_presentation_code,
+            AnalyzeRequest::default(),
+        )
+        .expect("presentation-free emission reanalyzes");
+        assert_eq!(
+            original_ranges,
+            assert_fhir_range_provenance(&reanalyzed_without_presentation),
+            "range semantics survive emission without presentation facts"
+        );
+
+        let reanalyzed = analyze_source(
+            &session,
+            "reemitted-implied-ranges.fab",
+            &original_code,
+            AnalyzeRequest::default(),
+        )
+        .expect("emitted Faber source reanalyzes");
+        let reanalyzed_ranges = assert_fhir_range_provenance(&reanalyzed);
+        assert_eq!(
+            original_ranges, reanalyzed_ranges,
+            "Faber reanalysis retains ordered range semantics"
+        );
+        assert_eq!(original_code, emit(&reanalyzed), "reanalyzed Faber emits byte-identical source");
+    }
+}
+
 fn check_locale002_spellings(result: &crate::services::CheckDiagnosticsResult) -> Vec<String> {
     result
         .diagnostics
