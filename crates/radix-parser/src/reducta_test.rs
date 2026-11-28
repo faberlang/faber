@@ -485,6 +485,37 @@ fn a_for_head_still_owns_the_and_between_its_sources() {
 }
 
 #[test]
+fn a_for_head_owns_the_join_after_a_range_reduction_source() {
+    for source in [
+        "itera ex reducta via summa ante 4 et ys sit x et y { tacet }",
+        "itera ex reducta via summa ex 0 ‥ 4 et ys sit x et y { tacet }",
+    ] {
+        let result = parse_program_la(source);
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Itera(stmt) = &program.statements[0].kind else {
+            panic!("expected itera: {source}");
+        };
+        assert_eq!(stmt.clauses[0].sources.len(), 2, "{source}");
+        let ExprKind::Reducta(reduction) = &stmt.clauses[0].sources[0].kind else {
+            panic!("expected reduction: {source}");
+        };
+        assert!(
+            matches!(reduction.source.kind, ExprKind::Intervallum(_)),
+            "{source}"
+        );
+        assert!(reduction.lockstep.is_empty(), "{source}");
+        assert!(
+            result.errors.iter().any(|error| error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "itera_source_sort_reduce_unbound")),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
 fn a_call_argument_after_a_reduction_source_is_not_a_comma_clause() {
     let result = parse_ok_en("f(reduce via sum from xs, y)");
     let ExprKind::Call(call) = &expression_statement(&result).kind else {

@@ -178,6 +178,32 @@ fn joined_range_after_tensor_is_refused_by_compiling_targets() {
     }
 }
 
+const COMPILING_TARGETS: [Target; 23] = [
+    Target::HirOdin,
+    Target::HirRust,
+    Target::HirTypeScript,
+    Target::HirGo,
+    Target::HirSwift,
+    Target::HirPython,
+    Target::HirHaskell,
+    Target::HirPascal,
+    Target::HirCobol,
+    Target::HirFortran,
+    Target::HirC,
+    Target::MirClif,
+    Target::MirLlvm,
+    Target::MirWasm,
+    Target::MirSexp,
+    Target::MirBasic,
+    Target::MirStepper,
+    Target::MirMetal,
+    Target::MirWgsl,
+    Target::MirEvm,
+    Target::MirScena,
+    Target::MirFmir,
+    Target::MirFmirBinary,
+];
+
 #[test]
 fn authored_range_lockstep_reaches_qualification() {
     for (latin, source) in [
@@ -198,7 +224,7 @@ fn authored_range_lockstep_reaches_qualification() {
             "main { print reduce via sum from 0 ‥ 4 and exclusive 4 let x and y { return x + y } }",
         ),
     ] {
-        for target in [Target::HirOdin, Target::HirRust, Target::MirClif] {
+        for target in COMPILING_TARGETS {
             let cfg = Config::default().with_dev_locale_root().with_target(target);
             let cfg = if latin { cfg.with_latin_locale() } else { cfg };
             let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
@@ -236,7 +262,7 @@ fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
             "fn t(tensor<int, [4]> a) → int { return reduce via sum from a and exclusive 4 let x and y { return x + y } } main { }",
         ),
     ] {
-        for target in [Target::HirOdin, Target::HirRust, Target::MirClif] {
+        for target in COMPILING_TARGETS {
             let cfg = Config::default().with_dev_locale_root().with_target(target);
             let cfg = if latin { cfg.with_latin_locale() } else { cfg };
             let analysis_cfg = cfg.clone().with_target(Target::HirFaber);
