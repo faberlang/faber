@@ -3068,6 +3068,10 @@ pub fn ranged_float_range_display(lo: u64, hi: u64, hi_inclusive: bool) -> Strin
         let value = f64::from_bits(bits);
         if value == 0.0 {
             "0".to_owned()
+        } else if value == f64::INFINITY {
+            "∞".to_owned()
+        } else if value == f64::NEG_INFINITY {
+            "-∞".to_owned()
         } else {
             value.to_string()
         }

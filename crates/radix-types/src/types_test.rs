@@ -2265,6 +2265,18 @@ fn ranged_float_rounds_and_normalizes_bounds_and_exposes_its_base() {
         ),
         "trapping<f32, 0‥1>"
     );
+    assert_eq!(
+        crate::ranged_float_range_display(0.0_f64.to_bits(), f64::INFINITY.to_bits(), true,),
+        "0 … ∞"
+    );
+    assert_eq!(
+        crate::ranged_float_range_display(
+            f64::NEG_INFINITY.to_bits(),
+            f64::INFINITY.to_bits(),
+            false,
+        ),
+        "-∞ ‥ ∞"
+    );
 }
 
 #[test]
