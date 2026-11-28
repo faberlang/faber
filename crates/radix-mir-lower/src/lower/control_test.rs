@@ -2077,6 +2077,18 @@ fn implied_walk_captures_distinct_dynamic_end_and_step_once() {
         assert_ne!(bound, stride);
         assert_parameter_capture(&walk, DefId(71), bound, head);
         assert_parameter_capture(&walk, DefId(73), stride, head);
+        let entry = &walk.blocks[0].statements;
+        let capture = |destination| {
+            entry
+                .iter()
+                .position(|statement| {
+                    matches!(&statement.kind,
+            MirStatementKind::Assign { place: MirPlace { base: MirPlaceBase::Local(local), projections }, .. }
+                if *local == destination && projections.is_empty())
+                })
+                .expect("capture in entry")
+        };
+        assert!(capture(bound) < capture(stride), "end is evaluated before step");
         assert_step_checked_before_head(&walk, head, stride);
     }
 }
@@ -2633,6 +2645,43 @@ fn mixed_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
     assert!(result.is_none());
     assert_eq!(builder.errors.len(), 1);
     assert!(builder.blocks[entry.0 as usize].statements.is_empty());
+    assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+}
+
+#[test]
+fn later_lockstep_range_refuses_before_any_collection_is_lowered() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(numerus);
+    let list = types.array(numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let collection = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Array(vec![radix_hir::HirArrayElement::Expr(int_literal(1, numerus, HirId(6)))]),
+        ty: Some(list),
+        span: Span::default(),
+    };
+    let range = implied_lockstep_source(-3, HirRangeKind::Inclusive, HirId(2), numerus, interval);
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let result = builder.lower_itera_lockstep_expr(
+        &[collection.clone(), collection, range],
+        &[],
+        &[(BINDER, ITEM), (DefId(32), Symbol(8)), (DefId(33), Symbol(9))],
+        &body,
+        &expr,
+    );
+    assert!(result.is_none());
+    assert_eq!(builder.errors.len(), 1);
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .all(|block| block.statements.is_empty())
+    );
     assert!(builder.blocks[entry.0 as usize].terminator.is_none());
 }
 
