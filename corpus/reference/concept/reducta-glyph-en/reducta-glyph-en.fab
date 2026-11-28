@@ -35,6 +35,10 @@ main {
     print all_pos(a)
     print any_huge(a)
     print range_squares(4)
+    print range_squares(0)
+    print range_squares(-3)
+    print ∑ exclusive 0
+    print ∏ exclusive -3
 }
 
 +++ text stdout
@@ -43,3 +47,7 @@ main {
 true
 true
 14
+0
+0
+0
+1

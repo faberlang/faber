@@ -35,6 +35,10 @@ incipit {
     nota omnes_positivi(a)
     nota aliquis_magnus(a)
     nota quadrata_ante(4)
+    nota quadrata_ante(0)
+    nota quadrata_ante(-3)
+    nota ∑ ante 0
+    nota ∏ ante -3
 }
 
 +++ text stdout
@@ -43,3 +47,7 @@ incipit {
 verum
 verum
 14
+0
+0
+0
+1
