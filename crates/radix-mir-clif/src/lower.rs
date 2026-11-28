@@ -292,6 +292,21 @@ fn resolve(table: &TypeTable, mut id: TypeId) -> &Type {
     }
 }
 
+/// Select the physical CLIF type for a valid non-native integer scalar.
+///
+/// Validation must precede `native_carrier_bits`: that helper also rounds invalid
+/// bit counts and does not enforce the signed minimum or maximum.
+fn non_native_scalar_carrier(width: NumericWidth) -> Option<ClType> {
+    radix_mir::non_native_int_width(width)?;
+    match width.native_carrier_bits()? {
+        8 => Some(types::I8),
+        16 => Some(types::I16),
+        32 => Some(types::I32),
+        64 => Some(types::I64),
+        _ => None,
+    }
+}
+
 /// Choose a carrier, refusing unsupported nested types; IDs must belong to `table`.
 pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
     match resolve(table, ty.semantic_id()) {
@@ -420,7 +435,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             // carrier (`non_native_int_carrier`): the exact K-bit store
             // policy lives at the store sites, never in the carrier.
             NumericWidth::SignedBits(_) | NumericWidth::UnsignedBits(_)
-                if radix_mir::non_native_int_width(*width).is_some() =>
+                if non_native_scalar_carrier(*width).is_some() =>
             {
                 Ok(Rep::Int)
             }

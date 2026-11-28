@@ -8,6 +8,31 @@ use radix_lexer::{Interner, Span};
 use radix_mir::*;
 use radix_types::{BitsWidth, IndexExpr, IntPolicy, NumericWidth, Primitive, Type, TypeTable};
 
+#[test]
+fn non_native_scalar_carrier_validates_and_selects_each_band() {
+    use cranelift_codegen::ir::types;
+
+    for bits in 0..=u8::MAX {
+        let expected = match bits {
+            1..=8 => Some(types::I8),
+            9..=16 => Some(types::I16),
+            17..=32 => Some(types::I32),
+            33..=63 => Some(types::I64),
+            _ => None,
+        };
+        assert_eq!(
+            super::non_native_scalar_carrier(NumericWidth::UnsignedBits(bits)),
+            expected
+        );
+        assert_eq!(
+            super::non_native_scalar_carrier(NumericWidth::SignedBits(bits)),
+            if bits == 1 { None } else { expected },
+        );
+    }
+    assert_eq!(super::non_native_scalar_carrier(NumericWidth::I8), None);
+    assert_eq!(super::non_native_scalar_carrier(NumericWidth::F32), None);
+}
+
 fn sample_span() -> Span {
     Span::default()
 }

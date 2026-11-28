@@ -2617,6 +2617,18 @@ fn non_native_cells_store_their_exact_boundary_values() {
     let structs = crate::StructMeta::default();
     let bands = [
         (NumericWidth::UnsignedBits(1), 1_i64),
+        (NumericWidth::UnsignedBits(7), 127),
+        (NumericWidth::UnsignedBits(9), 511),
+        (NumericWidth::UnsignedBits(15), 32_767),
+        (NumericWidth::UnsignedBits(17), 131_071),
+        (NumericWidth::UnsignedBits(31), 2_147_483_647),
+        (NumericWidth::UnsignedBits(33), 8_589_934_591),
+        (NumericWidth::SignedBits(7), -64),
+        (NumericWidth::SignedBits(9), -256),
+        (NumericWidth::SignedBits(15), -16_384),
+        (NumericWidth::SignedBits(17), -65_536),
+        (NumericWidth::SignedBits(31), -(1_i64 << 30)),
+        (NumericWidth::SignedBits(33), -(1_i64 << 32)),
         (NumericWidth::UnsignedBits(24), 16_777_215),
         (NumericWidth::UnsignedBits(63), i64::MAX),
         (NumericWidth::SignedBits(2), -2),
