@@ -5005,3 +5005,89 @@ functio nomen_tag(textus nomen) → bivalens {
         output.code
     );
 }
+
+/// PKG-ADM through the provider route: an exported size-generic kernel
+/// template with no same-unit caller is demand-admitted at provider
+/// carriage, mirroring the package-analysis route. Without this, every
+/// consumer import edge of such a provider carries a failure marker and the
+/// product Go route refuses with `go_route_provider_failed`.
+#[test]
+fn provider_carriage_admits_exported_generic_kernel_template() {
+    let (_temp, root) = temp_dir("provider-generic-template-admitted");
+    fs::write(
+        root.join("faber.toml"),
+        "[package]\nname = \"kernel-imported-generic\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write manifest");
+    let provider = root.join("lib.fab");
+    let source = "+++\nlocale = \"en\"\n+++\n\n@ kernel\n@ public\nfn kadd<size M, size N>(tensor<f32, [M, N]> a, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {\n    return a + b\n}\n";
+    fs::write(&provider, source).expect("write provider source");
+
+    let session = crate::driver::Session::new(english_config());
+    let carried = super::provider_unit_for_target(&session, &provider, source);
+    assert!(
+        matches!(carried, crate::driver::CarriedProviderUnit::Unit(_)),
+        "an exported size-generic kernel template is demand-admissible at provider carriage"
+    );
+
+    // The consumer's import edge carries the analyzed unit, not a failure
+    // marker — the fact every backend emitter reads.
+    let consumer_path = root.join("main.fab");
+    let consumer_source = "+++\nlocale = \"en\"\n+++\nimport from \"./lib\"\n\nmain {\n    print 1\n}\n";
+    fs::write(&consumer_path, consumer_source).expect("write consumer source");
+    let consumer = super::analyze_prepared_program_path(&session, &consumer_path, consumer_source)
+        .expect("consumer analysis stays green");
+    assert!(
+        matches!(
+            consumer.provider_units.get("./lib"),
+            Some(crate::driver::CarriedProviderUnit::Unit(_))
+        ),
+        "the import edge carries an analyzed provider unit"
+    );
+}
+
+/// The provider admission widens only the exported template shape: an
+/// unexported size-generic kernel keeps the orphan boundary fail-closed at
+/// provider carriage, and the underlying refusal is the named ADM001 issue.
+#[test]
+fn provider_carriage_keeps_unexported_generic_kernel_fail_closed() {
+    let (_temp, root) = temp_dir("provider-generic-template-private");
+    fs::write(
+        root.join("faber.toml"),
+        "[package]\nname = \"kernel-imported-generic\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write manifest");
+    let provider = root.join("lib.fab");
+    let source = "+++\nlocale = \"en\"\n+++\n\n@ kernel\nfn kadd<size M, size N>(tensor<f32, [M, N]> a, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {\n    return a + b\n}\n";
+    fs::write(&provider, source).expect("write provider source");
+
+    // Identity anchor: the standalone refusal for this source is the named
+    // orphan issue, so the carried failure below is that boundary, not an
+    // unrelated analysis defect.
+    let standalone = crate::driver::analyze_source(
+        &crate::driver::Session::new(english_config()),
+        &provider.display().to_string(),
+        source,
+        crate::driver::AnalyzeRequest::default(),
+    );
+    let Err(diagnostics) = standalone else {
+        panic!("an unexported size-generic kernel stays fail-closed at analysis");
+    };
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == Some("ADM001")
+                && diagnostic.issue() == Some("nucleum_orphaned_annotation")),
+        "expected the named orphan issue: {diagnostics:?}"
+    );
+
+    let session = crate::driver::Session::new(english_config());
+    let carried = super::provider_unit_for_target(&session, &provider, source);
+    let crate::driver::CarriedProviderUnit::Failed { message } = carried else {
+        panic!("an unexported generic kernel template must keep the provider edge failed");
+    };
+    assert!(
+        message.contains("kadd"),
+        "the carried provider error still identifies its orphaned template: {message}"
+    );
+}

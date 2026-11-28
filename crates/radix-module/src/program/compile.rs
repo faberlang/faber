@@ -1632,11 +1632,13 @@ fn provider_unit_for_target_inner(
         provider_units,
         package_identities: _,
     } = prepared;
-    let mut unit = match crate::driver::analyze_source(
+    let kernel_template_admissions = provider_kernel_template_admissions(&analysis_session, target_path, target_source);
+    let mut unit = match crate::driver::analyze_source_with_kernel_template_admissions(
         &analysis_session,
         &name,
         target_source,
         crate::driver::AnalyzeRequest { cli_program: None, contract },
+        &kernel_template_admissions,
     ) {
         Ok(unit) => unit,
         Err(diagnostics) => {
@@ -1679,6 +1681,37 @@ fn provider_unit_for_target_inner(
         diagnostics,
         nested,
     })))
+}
+
+/// Derive a provider's kernel-template admissions from its own export surface.
+///
+/// Mirrors the package-analysis route (`analyze.rs`) and the linked-library
+/// route: a unit's own export surface is its kernel-template admission fact,
+/// because an exported `@ publica` size-generic `@ kernel` template is
+/// demand-instantiated by consumers from their own units. Without this, an
+/// exported generic kernel API with no same-unit caller orphans (ADM001) at
+/// provider carriage and every consumer import of it fails. A path outside a
+/// manifest-backed package, or source that cannot yield a peeled and parsed
+/// program, keeps the empty fail-closed admission; the authoritative analysis
+/// follows this probe and discards no error of its own.
+fn provider_kernel_template_admissions(
+    session: &crate::driver::Session,
+    target_path: &Path,
+    target_source: &str,
+) -> crate::driver::PackageKernelTemplateAdmissions {
+    if crate::import_resolve::find_package_root_with_session(session, target_path).is_none() {
+        return crate::driver::PackageKernelTemplateAdmissions::default();
+    }
+    let name = target_path.display().to_string();
+    let code_pack = package_effective_reader_pack(target_path, target_source, &session.config);
+    let Some((program, interner)) =
+        parse_program_for_namespace_exports_with_config(&name, target_source, code_pack.as_ref(), &session.config)
+    else {
+        return crate::driver::PackageKernelTemplateAdmissions::default();
+    };
+    crate::driver::PackageKernelTemplateAdmissions::from_export_surface(&crate::program::program_export_surface(
+        &program, &interner,
+    ))
 }
 
 /// Test convenience entry using a fresh development-default session for one discovery walk.
