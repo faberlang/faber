@@ -28,6 +28,28 @@ fn compile(target: Target, source: &str) -> crate::Output {
     result.output.expect("output")
 }
 
+/// The `issue` diagnostic args a compile reports, for compile-reject pins.
+fn issues(source: &str, target: Target) -> Vec<String> {
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(target)
+            .with_dev_locale_root(),
+    );
+    let result = crate::driver::compile(&session, "<test>", source, ModuleCompileRequest::default());
+    result
+        .diagnostics
+        .iter()
+        .flat_map(|diagnostic| {
+            diagnostic
+                .args
+                .iter()
+                .filter(|arg| arg.name == "issue")
+                .map(|arg| arg.value.clone())
+        })
+        .collect()
+}
+
 #[cfg(feature = "hir-swift")]
 #[test]
 fn swift_float_power_is_foundation_pow() {
@@ -73,6 +95,61 @@ incipit {
     sit numerus base ← 2
     nota base.power(minus())
 }";
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_integer_power_keeps_the_exact_trapping_helper() {
+    let crate::Output::Rust(out) = compile(Target::HirRust, INTEGER_POW) else {
+        panic!("expected Rust output");
+    };
+    // The integer policy: exact `i128` power through the runtime helper,
+    // whose negative exponent traps (`integer power failed: negative
+    // exponent`, runtime/rust/src/exact.rs) and whose result refits `i64`.
+    assert!(
+        out.code
+            .contains("faber::exact::fit::<i64>(faber::exact::pow(l_base as i128, minus() as i128))"),
+        "{}",
+        out.code
+    );
+    assert!(!out.code.contains(".power("), "{}", out.code);
+}
+
+/// The float-power exemption (ruling 28) is float-receiver-only: integer,
+/// ranged, saturating and modular receivers keep the failable-scalar-arith
+/// refusal. Swift pins all four receiver policies at one emitter.
+#[cfg(feature = "hir-swift")]
+#[test]
+fn swift_power_still_refuses_non_float_receivers() {
+    for decl in [
+        "sit numerus base ← 2",
+        "sit u8 base ← 2",
+        "sit saturatus<u8> base ← 2",
+        "sit modulus<u8> base ← 2",
+    ] {
+        let source = format!("incipit {{\n    {decl}\n    sit numerus k ← 3\n    nota base.power(k)\n}}");
+        let found = issues(&source, Target::HirSwift);
+        assert!(
+            found
+                .iter()
+                .any(|issue| issue == "swift_failable_scalar_arith_unsupported_not_yet"),
+            "{decl}: {found:?}"
+        );
+    }
+}
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_float_power_is_the_ieee_powf_helper() {
+    let crate::Output::Rust(out) = compile(Target::HirRust, FLOAT_POW) else {
+        panic!("expected Rust output");
+    };
+    // The float policy (ruling 28): IEEE `powf`, infallible, so no trap
+    // channel wraps the call — only the plain `Ok` carrier of a fallible
+    // expression position.
+    assert!(out.code.contains("Ok::<_, String>(t0.powf(t1))"), "{}", out.code);
+    assert!(out.code.contains("Ok::<_, String>(t2.powf(t3))"), "{}", out.code);
+    assert!(!out.code.contains(".power("), "{}", out.code);
+}
 
 #[cfg(feature = "mir-sexp")]
 #[test]
