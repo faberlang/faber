@@ -231,3 +231,53 @@ main {}
         "composed entry must not survive"
     );
 }
+
+#[test]
+fn nested_entries_inherit_the_default_calling_tier() {
+    let source = r#"+++
+locale = "en"
++++
+@ kernel unsafe
+fn inner(f32 x) → f32 { return x + 1.0 }
+@ kernel relaxed
+fn middle(f32 x) → f32 { return inner(x) * 2.0 }
+@ kernel
+@ public
+fn launch(f32 x) → f32 { return middle(x) }
+main {}
+"#;
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let unit = analyze_prepared_program_name(&session, "tier-nested-entry.fab", source)
+        .unwrap_or_else(|errors| panic!("entry source must analyze: {errors:?}"));
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("nested entry composition must lower: {errors:?}"));
+    let functions = &lowered.validated.program().functions;
+    let launch = functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|name| lowered.interner.resolve(name) == "launch")
+        })
+        .expect("launch body");
+    assert_eq!(
+        lowered
+            .device_function_metadata
+            .get(&launch.id)
+            .expect("launch metadata")
+            .tier,
+        KernelTier::Default
+    );
+    for op in [MirBinOp::Add, MirBinOp::Mul] {
+        assert!(launch.blocks.iter().flat_map(|block| &block.statements).any(|statement| matches!(
+            &statement.kind,
+            MirStatementKind::Assign { value: radix_mir::MirValue { kind: MirValueKind::Binary { op: actual, .. }, .. }, .. } if *actual == op
+        )), "nested callee operation {op:?} must be composed into the caller");
+    }
+    assert!(
+        !functions.iter().any(|function| function
+            .name
+            .is_some_and(|name| matches!(lowered.interner.resolve(name), "inner" | "middle"))),
+        "composed entries must not survive"
+    );
+}
