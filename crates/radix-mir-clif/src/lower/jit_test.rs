@@ -2645,6 +2645,67 @@ fn non_native_cells_store_their_exact_boundary_values() {
     }
 }
 
+#[test]
+fn non_native_wrapping_stores_and_arithmetic_reduce_exact_width() {
+    let structs = crate::StructMeta::default();
+    for (width, value, expected) in [
+        (NumericWidth::UnsignedBits(63), -1, i64::MAX),
+        (NumericWidth::UnsignedBits(7), 128, 0),
+        (NumericWidth::SignedBits(7), 64, -64),
+        (NumericWidth::SignedBits(7), -65, 63),
+    ] {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let slot = interner.intern("cell");
+        let cell = MirType::semantic(types.intern(radix_types::Type::ModularWord(width)));
+        let number = MirType::semantic(types.primitive(Primitive::Numerus));
+        let program = non_native_store_program(
+            cell,
+            number,
+            value,
+            slot,
+            radix_hir::HirStoreKind::Declaration,
+        );
+        let [tag, bits] = run_non_native_store_image(&types, &interner, &structs, &program);
+        assert_eq!((tag, bits), (crate::abi::TAG_INT, expected), "{width:?}");
+    }
+    for (width, lhs, rhs, expected) in [
+        (NumericWidth::UnsignedBits(63), i64::MAX, 1, 0),
+        (NumericWidth::SignedBits(7), 63, 1, -64),
+    ] {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let slot = interner.intern("cell");
+        let cell = MirType::semantic(types.intern(radix_types::Type::ModularWord(width)));
+        let mut program =
+            non_native_store_program(cell, cell, 0, slot, radix_hir::HirStoreKind::Declaration);
+        program.functions[0].blocks[0].statements = vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::temp(MirTempId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Constant(MirConstant::Int(lhs)),
+                        rhs: MirOperand::Constant(MirConstant::Int(rhs)),
+                    },
+                    ty: cell,
+                    span: Span::default(),
+                },
+            },
+            span: Span::default(),
+        }];
+        program.functions[0].blocks[0].terminator.kind =
+            MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0))));
+        let [tag, bits] = run_non_native_store_image(&types, &interner, &structs, &program);
+        assert_eq!(
+            (tag, bits),
+            (crate::abi::TAG_INT, expected),
+            "{width:?} add"
+        );
+    }
+}
+
 /// Status the store-trap probe exits the child with: the trap runtime
 /// contract never returns, and neither libtest nor a panic produces it.
 const TRAP_STORE_EXIT: i32 = 86;

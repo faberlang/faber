@@ -1529,10 +1529,20 @@ impl FunctionLower<'_, '_> {
                     NumericWidth::I16 => Ok(self.reduce_word(value, Reduction::Sign(16))),
                     NumericWidth::I32 => Ok(self.reduce_word(value, Reduction::Sign(32))),
                     NumericWidth::I64 | NumericWidth::U64 => Ok(value),
-                    _ => Err(crate::lower::decline_not_yet!(
-                        "wrapping_store_at_this_width",
-                        "wrapping store at this width"
-                    )),
+                    width => {
+                        let Some((bits, signed)) = radix_mir::non_native_int_width(width) else {
+                            return Err(crate::lower::decline_not_yet!(
+                                "wrapping_store_at_this_width",
+                                "wrapping store at this width"
+                            ));
+                        };
+                        let reduction = if signed {
+                            Reduction::Sign(u32::from(bits))
+                        } else {
+                            Reduction::Mask(((1_u64 << bits) - 1) as i64)
+                        };
+                        Ok(self.reduce_word(value, reduction))
+                    }
                 }
             }
         }
