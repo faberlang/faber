@@ -41,8 +41,7 @@ fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
         path,
         library: crate::cli::LibraryHomeArgs::default(),
         target: None,
-        locale: None,
-        diagnostics_locale: None,
+        source: crate::cli::SourcePolicyArgs::default(),
         device,
         threads: None,
         partitions: None,
@@ -680,8 +679,8 @@ main {
         .expect("streaming configured");
     let (config, _) = script_package_config(
         package_path,
-        args.locale.as_deref(),
-        args.diagnostics_locale.as_deref(),
+        args.source.locale.as_deref(),
+        args.source.diagnostics_locale.as_deref(),
         args.device_mode.to_compiler(),
         KernelSwitches {
             safe: args.safe,

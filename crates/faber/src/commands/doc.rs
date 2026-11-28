@@ -44,6 +44,10 @@ pub struct DocCommand {
     pub input: PathBuf,
     /// Emit the versioned compact JSON document instead of the text API listing.
     pub json: bool,
+    /// Explicit reader locale; `None` preserves frontmatter, manifest, and product defaults.
+    pub locale: Option<String>,
+    /// Explicit message locale, independent of reader locale.
+    pub diagnostics_locale: Option<String>,
 }
 
 /// Syntax-derived API of one source file, including files with no exported items.
@@ -137,10 +141,43 @@ struct DocJson<'a> {
 /// success, JSON includes one trailing newline and text preserves the extractor's file order.
 /// Does not write source files or perform semantic analysis.
 pub fn cmd_doc(command: &DocCommand) {
-    let files = match document_input(&command.input) {
+    let mut config = faber_cli::package::product_locale_base();
+    let mut default_diagnostics_locale_pack = None;
+    if let Some(locale) = command.locale.as_deref() {
+        match faber_cli::package::load_locale_pack_for_input(&command.input, Some(locale)) {
+            Ok(Some(pack)) => {
+                default_diagnostics_locale_pack = Some(pack.clone());
+                config = config.with_resolved_locale_pack(pack);
+            }
+            Ok(None) => {}
+            Err(diagnostic) => {
+                let diagnostic = *diagnostic;
+                super::eprint_compile_diagnostics(std::slice::from_ref(&diagnostic));
+                faber_cli::exit_status::exit_for_diagnostic(&diagnostic);
+            }
+        }
+    }
+    let diagnostics_locale_pack = match command.diagnostics_locale.as_deref() {
+        Some(locale) => {
+            match faber_cli::package::load_locale_pack_for_input(&command.input, Some(locale)) {
+                Ok(pack) => pack,
+                Err(diagnostic) => {
+                    let diagnostic = *diagnostic;
+                    super::eprint_compile_diagnostics(std::slice::from_ref(&diagnostic));
+                    faber_cli::exit_status::exit_for_diagnostic(&diagnostic);
+                }
+            }
+        }
+        None => default_diagnostics_locale_pack,
+    };
+    let files = match document_input_with_config(&command.input, &config) {
         Ok(files) => files,
         Err(diagnostics) => {
-            super::eprint_compile_diagnostics(&diagnostics);
+            faber_cli::postprocess::print_diagnostics(
+                &diagnostics,
+                radix::services::DiagnosticMode::Diagnostics,
+                diagnostics_locale_pack.as_ref(),
+            );
             faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
         }
     };
@@ -174,6 +211,13 @@ pub fn cmd_doc(command: &DocCommand) {
 /// locale resolution, lexing, or parsing. Files are loaded before the accumulated error check;
 /// any error discards the entire report. Warnings alone are not returned on success.
 pub(crate) fn document_input(input: &Path) -> Result<Vec<DocFile>, Vec<Diagnostic>> {
+    document_input_with_config(input, &faber_cli::package::product_locale_base())
+}
+
+fn document_input_with_config(
+    input: &Path,
+    config: &radix::module::driver::Config,
+) -> Result<Vec<DocFile>, Vec<Diagnostic>> {
     let input = faber_cli::package::absolutize_path(input);
     if !input.exists() {
         return Err(vec![Diagnostic::io_error(
@@ -207,7 +251,6 @@ pub(crate) fn document_input(input: &Path) -> Result<Vec<DocFile>, Vec<Diagnosti
         None
     };
 
-    let config = faber_cli::package::product_locale_base();
     let mut diagnostics = Vec::new();
     let mut files = Vec::new();
     // Keep one diagnostic collection across files so a later parse error cannot publish a
@@ -216,7 +259,7 @@ pub(crate) fn document_input(input: &Path) -> Result<Vec<DocFile>, Vec<Diagnosti
         let Some(loaded) = radix::program::source_files::load_package_source(
             path,
             manifest.as_ref(),
-            &config,
+            config,
             faber_cli::package::load_locale_pack_for_input,
             &mut diagnostics,
         ) else {

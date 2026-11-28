@@ -174,6 +174,21 @@ ValidatedMir and stops before emit. Default output includes C0 sites.
 visible. `--json` emits the same records as a versioned machine contract.
 ";
 
+/// Shared reader-locale and diagnostic-locale overrides for source-consuming commands.
+///
+/// `None` preserves each command's existing source/package defaults; the reader locale and
+/// diagnostic message locale remain independent policies.
+#[derive(clap::Args, Debug, Default, Clone)]
+pub struct SourcePolicyArgs {
+    /// Code locale used to read source and select a package-local locale pack.
+    #[arg(long = "locale", value_name = "LOCALE")]
+    pub locale: Option<String>,
+
+    /// Message language for diagnostics (independent of code locale).
+    #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
+    pub diagnostics_locale: Option<String>,
+}
+
 /// Library home selection shared by commands that resolve provider checkouts.
 #[derive(clap::Args, Debug, Default, Clone)]
 pub struct LibraryHomeArgs {
@@ -370,7 +385,7 @@ impl Command {
                 args.library.library_home.clone(),
                 Some(PathBuf::from(&args.input)),
             ),
-            Self::Perf(args) => (None, args.directory.clone()),
+            Self::Perf(args) => (args.library.library_home.clone(), args.directory.clone()),
             Self::Check(args) => (
                 args.library.library_home.clone(),
                 args.input.first().map(PathBuf::from),
@@ -385,7 +400,16 @@ impl Command {
                 args.library.library_home.clone(),
                 args.paths.first().cloned(),
             ),
-            Self::Convert(args) => (None, args.paths.first().cloned()),
+            Self::Doc(args) => (args.library.library_home.clone(), Some(args.input.clone())),
+            Self::Cost(args) => (
+                args.library.library_home.clone(),
+                args.input.first().map(PathBuf::from),
+            ),
+            Self::Corpus(args) => (args.library.library_home.clone(), Some(args.input.clone())),
+            Self::Convert(args) => (
+                args.library.library_home.clone(),
+                args.paths.first().cloned(),
+            ),
             Self::CheckLibrary(args) => (args.library.library_home.clone(), None),
             Self::Doctor(args) => (args.library.library_home.clone(), None),
             _ => (None, None),
@@ -529,6 +553,14 @@ pub struct DocArgs {
     /// Emit one JSON document (`schema_version` 1) instead of plain text
     #[arg(long)]
     pub json: bool,
+
+    /// Reader and diagnostic locale policy; `None` retains source defaults.
+    #[command(flatten)]
+    pub source: SourcePolicyArgs,
+
+    /// Library-home override for import resolution (`LibraryHomeArgs`).
+    #[command(flatten)]
+    pub library: LibraryHomeArgs,
 }
 
 /// Same-locale complete-unit formatting and output-mode selection.
@@ -604,6 +636,10 @@ pub struct ConvertArgs {
     /// Files or directories to convert (default: current directory)
     #[arg(value_name = "PATH")]
     pub paths: Vec<PathBuf>,
+
+    /// Library-home override for import resolution; `None` defers to each input's manifest.
+    #[command(flatten)]
+    pub library: LibraryHomeArgs,
 
     /// Target reader locale (required; e.g. en, la, zh-Hans). One target pack
     /// is used for every selected complete source file.
@@ -778,13 +814,9 @@ pub struct BuildArgs {
     #[arg(long = "deny", value_name = "CODE")]
     pub deny: Vec<String>,
 
-    /// Code locale used to read source and select a package-local locale pack.
-    #[arg(long = "locale", value_name = "LOCALE")]
-    pub locale: Option<String>,
-
-    /// Message language for diagnostics (independent of code locale).
-    #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
-    pub diagnostics_locale: Option<String>,
+    /// Reader and diagnostic locale policy; `None` retains manifest and product defaults.
+    #[command(flatten)]
+    pub source: SourcePolicyArgs,
 
     /// Input file or package path
     #[arg(value_name = "INPUT")]
@@ -804,6 +836,10 @@ pub struct PerfArgs {
     /// Scenario directory, corpus suite directory, or single `.fab` file (required unless `--compare` or `--report` is used)
     #[arg(value_name = "DIR", required_unless_present_any = ["compare", "report"])]
     pub directory: Option<PathBuf>,
+
+    /// Library-home override for package compilation; `None` defers to each package manifest.
+    #[command(flatten)]
+    pub library: LibraryHomeArgs,
 
     /// Named size from each selected scenario's manifest
     #[arg(long, default_value = "medium")]
@@ -900,6 +936,10 @@ pub struct CorpusArgs {
     /// expected output is read from the input's own sections (`+++ text stdout`, ...)
     pub input: PathBuf,
 
+    /// Library-home override forwarded to source-running case commands; `None` uses each case manifest.
+    #[command(flatten)]
+    pub library: LibraryHomeArgs,
+
     /// Target to verify (clif-jit, interpreter, rust, or a target named in corpus.toml)
     #[arg(long, default_value = "clif-jit")]
     pub target: String,
@@ -980,13 +1020,9 @@ pub struct CostArgs {
     #[arg(long = "min-class", value_name = "CLASS", default_value = "C0")]
     pub min_class: String,
 
-    /// Code locale used to select a package-local locale pack.
-    #[arg(long = "locale", value_name = "LOCALE")]
-    pub locale: Option<String>,
-
-    /// Message language for diagnostics (independent of code locale).
-    #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
-    pub diagnostics_locale: Option<String>,
+    /// Reader and diagnostic locale policy; `None` retains manifest and product defaults.
+    #[command(flatten)]
+    pub source: SourcePolicyArgs,
 
     /// Compatibility package-mode request; the cost handler already uses package discovery
     /// for every path and does not consult this flag.
@@ -995,6 +1031,10 @@ pub struct CostArgs {
 
     /// Input file or package path
     pub input: Vec<String>,
+
+    /// Library-home override for import resolution (`LibraryHomeArgs`).
+    #[command(flatten)]
+    pub library: LibraryHomeArgs,
 }
 
 /// Semantic check request with optional target, MIR-lowering, or advisory reporting work.
@@ -1014,13 +1054,9 @@ pub struct CheckArgs {
     #[arg(long)]
     pub no_diagnostics: bool,
 
-    /// Code locale used to select a package-local locale pack.
-    #[arg(long = "locale", value_name = "LOCALE")]
-    pub locale: Option<String>,
-
-    /// Message language for diagnostics (independent of code locale).
-    #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
-    pub diagnostics_locale: Option<String>,
+    /// Reader and diagnostic locale policy; `None` retains manifest and product defaults.
+    #[command(flatten)]
+    pub source: SourcePolicyArgs,
 
     /// Downgrade unresolved/import-driven semantic errors to warnings
     #[arg(long)]
@@ -1266,13 +1302,9 @@ pub struct RunArgs {
     #[arg(long = "target", short = 't', value_enum, value_name = "TARGET")]
     pub target: Option<RunTarget>,
 
-    /// Code locale used to select a package-local locale pack.
-    #[arg(long = "locale", value_name = "LOCALE")]
-    pub locale: Option<String>,
-
-    /// Message language for diagnostics (independent of code locale).
-    #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
-    pub diagnostics_locale: Option<String>,
+    /// Reader and diagnostic locale policy; `None` retains manifest and product defaults.
+    #[command(flatten)]
+    pub source: SourcePolicyArgs,
 
     /// Device selection for programs with kernels: `auto`, `interpreter`,
     /// `cpu`, `metal`, `cuda`, or `amd`. When omitted, the manifest `[device] device`
@@ -1450,13 +1482,9 @@ pub struct TestArgs {
     #[command(flatten)]
     pub library: LibraryHomeArgs,
 
-    /// Code locale used to select a package-local locale pack.
-    #[arg(long = "locale", value_name = "LOCALE")]
-    pub locale: Option<String>,
-
-    /// Message language for diagnostics (independent of code locale).
-    #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
-    pub diagnostics_locale: Option<String>,
+    /// Reader and diagnostic locale policy; `None` retains manifest and product defaults.
+    #[command(flatten)]
+    pub source: SourcePolicyArgs,
 
     /// Device selection. Every case runs on the Cranelift JIT, in its own
     /// process. `cpu` dispatches its kernels through a CPU device session, as
@@ -1619,6 +1647,10 @@ pub struct ModelInspectArgs {
     /// Path to a .safetensors model file
     pub path: PathBuf,
 }
+
+#[cfg(test)]
+#[path = "source_policy_test.rs"]
+mod source_policy_tests;
 
 #[cfg(test)]
 #[path = "policy_test.rs"]

@@ -128,6 +128,7 @@ pub(super) fn execute(
     target: &str,
     recipe: &SuiteTarget,
     faber: &Path,
+    library_home: Option<&Path>,
     discover_ms: f64,
     started: Instant,
 ) {
@@ -138,6 +139,9 @@ pub(super) fn execute(
         super::fail_usage("target name must contain only letters, digits, '-' or '_'");
     }
     let mode = recipe.mode.as_deref().unwrap_or("external");
+    if mode == "mir" && library_home.is_some() {
+        super::fail_usage("--library-home is not supported by corpus MIR inspection");
+    }
     if !matches!(
         mode,
         "external" | "build" | "emit" | "roundtrip" | "mir" | "none"
@@ -166,7 +170,7 @@ pub(super) fn execute(
         });
     }
     if mode == "roundtrip" {
-        execute_roundtrip(cases, target, discover_ms, started);
+        execute_roundtrip(cases, target, library_home, discover_ms, started);
         return;
     }
     let preparation = Instant::now();
@@ -224,7 +228,16 @@ pub(super) fn execute(
                             break;
                         };
                         let (row, case_build_ms) = run_case_row(
-                            case, index, target, mode, recipe, faber, suite, workspace, prepare,
+                            case,
+                            index,
+                            target,
+                            mode,
+                            recipe,
+                            faber,
+                            suite,
+                            workspace,
+                            prepare,
+                            library_home,
                         );
                         rows.push((index, row, case_build_ms));
                     }
@@ -290,7 +303,13 @@ pub(super) fn execute(
 /// run at all, which is an availability exit rather than a case failure —
 /// no case is judged, so none may pass or fail.
 #[cfg(not(feature = "hir-faber"))]
-fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started: Instant) {
+fn execute_roundtrip(
+    _cases: &[Case],
+    target: &str,
+    _library_home: Option<&Path>,
+    _discover_ms: f64,
+    _started: Instant,
+) {
     super::fail_unavailable(&format!(
         "[targets.{target}] roundtrip requires a faber build with feature `hir-faber`"
     ));
@@ -300,14 +319,21 @@ fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started:
 /// Diagnostic oracles and named capability refusals use the shared judge; no target outcome
 /// or phase is inherited. Every completed run prints a summary and returns normally.
 #[cfg(feature = "hir-faber")]
-fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: Instant) {
+fn execute_roundtrip(
+    cases: &[Case],
+    target: &str,
+    library_home: Option<&Path>,
+    discover_ms: f64,
+    started: Instant,
+) {
     use radix::module::driver::{AnalyzeRequest, Session, analyze_source, reemit_faber};
     use radix::module::locale::latin_locale_pack;
 
-    let first_session = Session::new(corpus_locale_base());
+    let first_session = Session::new(corpus_locale_base_with_home(library_home));
     let emit_pack = latin_locale_pack();
-    let second_session =
-        Session::new(corpus_locale_base().with_resolved_locale_pack(emit_pack.clone()));
+    let second_session = Session::new(
+        corpus_locale_base_with_home(library_home).with_resolved_locale_pack(emit_pack.clone()),
+    );
     let mut passed = 0;
     let mut refusals = super::RefusalTally::default();
     let mut not_applicable = 0;
@@ -470,6 +496,7 @@ fn run_case_row(
     suite: &Path,
     workspace: &Path,
     prepare: Option<&Result<(Vec<String>, Output), String>>,
+    library_home: Option<&Path>,
 ) -> (Value, f64) {
     let case_started = Instant::now();
     let mut build_ms = 0.0;
@@ -517,6 +544,7 @@ fn run_case_row(
             workspace,
             case_started,
             &mut build_ms,
+            library_home,
         )
     };
     row["timing_ms"]["total"] = json!(ms(case_started));
@@ -569,6 +597,7 @@ fn run_case(
     workspace: &Path,
     started: Instant,
     build_total_ms: &mut f64,
+    library_home: Option<&Path>,
 ) -> Value {
     if mode == "none" {
         return result(
@@ -614,15 +643,15 @@ fn run_case(
         // refusal. Judge header oracles through that shared front-end path before
         // entering any external target route; a clean check still proceeds to the
         // selected backend, whose target-specific diagnostics remain observable.
-        let check_args = vec![
+        let mut check_args = vec![
             faber.display().to_string(),
             "check".to_owned(),
             case.input.display().to_string(),
         ];
+        super::append_library_home_args(&mut check_args, library_home);
         let checked = run_bounded(
             Command::new(faber)
-                .arg("check")
-                .arg(&case.input)
+                .args(&check_args[1..])
                 .current_dir(&case.dir),
             Stdio::null(),
             case.setup_timeout(),
@@ -695,6 +724,7 @@ fn run_case(
             "--out-dir".to_owned(),
             case_dir.display().to_string(),
         ];
+        super::append_library_home_args(&mut build_args, library_home);
         if recipe.release {
             build_args.push("--release".to_owned());
         }
@@ -721,7 +751,7 @@ fn run_case(
                     started,
                 );
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_detour(case, faber, &mut row, true);
+                lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
                 return row;
             }
         };
@@ -740,7 +770,7 @@ fn run_case(
             );
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
-            lower_library_detour(case, faber, &mut row, true);
+            lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
             return row;
         }
         let mut package_code = String::new();
@@ -771,7 +801,7 @@ fn run_case(
                 );
                 row["exit"] = json!(output.status.code());
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_detour(case, faber, &mut row, true);
+                lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
                 return row;
             }
         }
@@ -781,7 +811,11 @@ fn run_case(
             json!({"argv":build_args,"cwd":case_dir}),
         )
     } else if let Some(api_target) = api_target {
-        let compilation = compile_api_emit(case, api_target, &corpus_locale_base());
+        let compilation = compile_api_emit(
+            case,
+            api_target,
+            &corpus_locale_base_with_home(library_home),
+        );
         let emit_ms = ms(emitting);
         let diagnostics = emit_diagnostic_summaries(&compilation.diagnostics);
         let emitted_code = match compilation.output {
@@ -797,7 +831,7 @@ fn run_case(
                 let mut row = judged_result(case, target, verdict, "emit", None, started);
                 row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_detour(case, faber, &mut row, true);
+                lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
                 return row;
             }
         };
@@ -814,7 +848,7 @@ fn run_case(
             json!({"api_target":api_target.as_str(),"input":case.input}),
         )
     } else {
-        let emit_args = match mode {
+        let mut emit_args = match mode {
             "mir" => vec![
                 faber.display().to_string(),
                 "mir".to_owned(),
@@ -828,6 +862,9 @@ fn run_case(
                 case.input.display().to_string(),
             ],
         };
+        if mode != "mir" {
+            super::append_library_home_args(&mut emit_args, library_home);
+        }
         let emitted = run_bounded(
             Command::new(faber)
                 .args(&emit_args[1..])
@@ -848,7 +885,7 @@ fn run_case(
                     Some(&emit_args),
                     started,
                 );
-                lower_library_detour(case, faber, &mut row, true);
+                lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
                 return row;
             }
         };
@@ -857,7 +894,7 @@ fn run_case(
             let mut row = judged_result(case, target, verdict, "emit", Some(&emit_args), started);
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
-            lower_library_detour(case, faber, &mut row, true);
+            lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
             return row;
         }
         let code = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -905,7 +942,7 @@ fn run_case(
             // so the recipe build still produces something to run.
             format!("{emitted_code}\nfunc main() {{}}\n")
         } else if target == "c" {
-            c_check_only_library_entry(case, faber, &emitted_code)
+            c_check_only_library_entry(case, faber, &emitted_code, library_home)
         } else {
             emitted_code
         };
@@ -925,7 +962,14 @@ fn run_case(
                 Ok(item) => item,
                 Err(reason) => {
                     row["reason"] = json!(reason);
-                    lower_library_detour(case, faber, &mut row, true);
+                    lower_library_detour_with_probe(
+                        case,
+                        faber,
+                        &mut row,
+                        true,
+                        None,
+                        library_home,
+                    );
                     return row;
                 }
             };
@@ -936,7 +980,7 @@ fn run_case(
                 row["reason"] = json!(reason);
                 super::stamp_refusal(&mut row, refusal);
                 row["exit"] = json!(output.status.code());
-                lower_library_detour(case, faber, &mut row, true);
+                lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
                 return row;
             }
         }
@@ -975,11 +1019,25 @@ fn run_case(
                 };
                 if package_build {
                     package_build_for_thread_count(
-                        case, target, recipe, faber, &paths, threads, started,
+                        case,
+                        target,
+                        recipe,
+                        faber,
+                        &paths,
+                        threads,
+                        started,
+                        library_home,
                     )
                 } else {
                     emit_build_for_thread_count(
-                        case, target, recipe, faber, &paths, threads, started,
+                        case,
+                        target,
+                        recipe,
+                        faber,
+                        &paths,
+                        threads,
+                        started,
+                        library_home,
                     )
                     .map(|(emit_ms, build_ms, emit_record)| SweptArtifact {
                         emit_ms,
@@ -1077,8 +1135,9 @@ fn run_case(
                     return row;
                 }
             };
-            let runner_args =
+            let mut runner_args =
                 super::runner_run_args_for_threads(case, runner_files.dir(), Some(threads));
+            super::append_library_home_args(&mut runner_args, library_home);
             let mut runner = Command::new(faber);
             runner.args(&runner_args).current_dir(&case.dir);
             let runner_stdin = match stdin_stream(case.stdin.as_ref()) {
@@ -1174,7 +1233,7 @@ fn run_case(
         row["thread_count"] = json!(failure_threads);
         row["thread_counts"] = json!(case.target.threads);
     }
-    lower_library_detour(case, faber, &mut row, true);
+    lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
     row["timing_ms"]["compare"] = json!(ms(comparing));
     row
 }
@@ -1189,6 +1248,14 @@ fn run_case(
 /// base the emit command uses for those cases.
 pub(super) fn corpus_locale_base() -> radix::module::driver::Config {
     crate::commands::emit::emit_locale_base()
+}
+
+fn corpus_locale_base_with_home(home: Option<&Path>) -> radix::module::driver::Config {
+    let config = corpus_locale_base();
+    match home {
+        Some(home) => config.with_library_home(home.to_path_buf()),
+        None => config,
+    }
 }
 
 /// Compile one case through the in-process compiler API at `api_target`.
@@ -1266,6 +1333,7 @@ fn package_build_for_thread_count(
     paths: &Paths<'_>,
     threads: u32,
     started: Instant,
+    library_home: Option<&Path>,
 ) -> Result<SweptArtifact, Value> {
     let case_dir = paths.case_dir;
     let mut build_args = vec![
@@ -1279,6 +1347,7 @@ fn package_build_for_thread_count(
         "--threads".to_owned(),
         threads.to_string(),
     ];
+    super::append_library_home_args(&mut build_args, library_home);
     if recipe.release {
         build_args.push("--release".to_owned());
     }
@@ -1304,7 +1373,7 @@ fn package_build_for_thread_count(
                 started,
             );
             row["timing_ms"]["emit"] = json!(emit_ms);
-            lower_library_detour(case, faber, &mut row, true);
+            lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
             return Err(row);
         }
     };
@@ -1315,7 +1384,7 @@ fn package_build_for_thread_count(
         let mut row = judged_result(case, target, verdict, "build", Some(&build_args), started);
         row["exit"] = json!(output.status.code());
         row["timing_ms"]["emit"] = json!(emit_ms);
-        lower_library_detour(case, faber, &mut row, true);
+        lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
         return Err(row);
     }
     let mut package_code = String::new();
@@ -1363,7 +1432,7 @@ fn package_build_for_thread_count(
             );
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
-            lower_library_detour(case, faber, &mut row, true);
+            lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
             return Err(row);
         }
     }
@@ -1372,7 +1441,7 @@ fn package_build_for_thread_count(
         let emitted_code = if target == "go" && !package_code.contains("func main()") {
             format!("{package_code}\nfunc main() {{}}\n")
         } else if target == "c" {
-            c_check_only_library_entry(case, faber, &package_code)
+            c_check_only_library_entry(case, faber, &package_code, library_home)
         } else {
             package_code
         };
@@ -1399,7 +1468,14 @@ fn package_build_for_thread_count(
                     row["emit_command"] = emit_record;
                     row["timing_ms"]["emit"] = json!(emit_ms);
                     row["timing_ms"]["build"] = json!(build_ms);
-                    lower_library_detour(case, faber, &mut row, true);
+                    lower_library_detour_with_probe(
+                        case,
+                        faber,
+                        &mut row,
+                        true,
+                        None,
+                        library_home,
+                    );
                     return Err(row);
                 }
             };
@@ -1411,7 +1487,7 @@ fn package_build_for_thread_count(
                 row["exit"] = json!(output.status.code());
                 row["timing_ms"]["emit"] = json!(emit_ms);
                 row["timing_ms"]["build"] = json!(build_ms);
-                lower_library_detour(case, faber, &mut row, true);
+                lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
                 return Err(row);
             }
         }
@@ -1441,6 +1517,7 @@ fn emit_build_for_thread_count(
     paths: &Paths<'_>,
     threads: u32,
     started: Instant,
+    library_home: Option<&Path>,
 ) -> Result<(f64, f64, Value), Value> {
     let case_dir = paths.case_dir;
     let workers = std::num::NonZeroU32::new(threads)
@@ -1452,7 +1529,7 @@ fn emit_build_for_thread_count(
             let compilation = compile_api_emit_with_host_workers(
                 case,
                 api_target,
-                &corpus_locale_base(),
+                &corpus_locale_base_with_home(library_home),
                 workers,
             );
             let emit_ms = ms(emitting);
@@ -1462,7 +1539,7 @@ fn emit_build_for_thread_count(
                 let mut row = judged_result(case, target, verdict, "emit", None, started);
                 row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_detour(case, faber, &mut row, true);
+                lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
                 return Err(row);
             };
             let code = radix::services::output_code(output);
@@ -1473,7 +1550,7 @@ fn emit_build_for_thread_count(
             )
         }
         None => {
-            let emit_args = vec![
+            let mut emit_args = vec![
                 faber.display().to_string(),
                 "emit".to_owned(),
                 "-t".to_owned(),
@@ -1482,6 +1559,7 @@ fn emit_build_for_thread_count(
                 threads.to_string(),
                 case.input.display().to_string(),
             ];
+            super::append_library_home_args(&mut emit_args, library_home);
             let emitting = Instant::now();
             let emitted = run_bounded(
                 Command::new(faber)
@@ -1503,7 +1581,14 @@ fn emit_build_for_thread_count(
                         Some(&emit_args),
                         started,
                     );
-                    lower_library_detour(case, faber, &mut row, true);
+                    lower_library_detour_with_probe(
+                        case,
+                        faber,
+                        &mut row,
+                        true,
+                        None,
+                        library_home,
+                    );
                     return Err(row);
                 }
             };
@@ -1513,7 +1598,7 @@ fn emit_build_for_thread_count(
                     judged_result(case, target, verdict, "emit", Some(&emit_args), started);
                 row["exit"] = json!(output.status.code());
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_detour(case, faber, &mut row, true);
+                lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
                 return Err(row);
             }
             let code = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -1525,7 +1610,7 @@ fn emit_build_for_thread_count(
         // artifact from a package without `main`.
         format!("{emitted_code}\nfunc main() {{}}\n")
     } else if target == "c" {
-        c_check_only_library_entry(case, faber, &emitted_code)
+        c_check_only_library_entry(case, faber, &emitted_code, library_home)
     } else {
         emitted_code
     };
@@ -1553,7 +1638,7 @@ fn emit_build_for_thread_count(
             row["emit_command"] = emit_record;
             row["timing_ms"]["emit"] = json!(emit_ms);
             row["timing_ms"]["build"] = json!(build_ms);
-            lower_library_detour(case, faber, &mut row, true);
+            lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
             return Err(row);
         }
     };
@@ -1565,7 +1650,7 @@ fn emit_build_for_thread_count(
         row["exit"] = json!(output.status.code());
         row["timing_ms"]["emit"] = json!(emit_ms);
         row["timing_ms"]["build"] = json!(build_ms);
-        lower_library_detour(case, faber, &mut row, true);
+        lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
         return Err(row);
     }
     Ok((emit_ms, build_ms, emit_record))
@@ -1586,14 +1671,20 @@ fn record_run_error(case: &Case, error: RecipeCommandError, row: &mut Value) {
 /// programs; only check-only corpus cases whose runner route independently confirms the absence
 /// of an entry are changed here, because their contract is to build and lower rather than execute
 /// a source entry.
-fn c_check_only_library_entry(case: &Case, faber: &Path, code: &str) -> String {
+fn c_check_only_library_entry(
+    case: &Case,
+    faber: &Path,
+    code: &str,
+    library_home: Option<&Path>,
+) -> String {
     if !is_check_only_library_candidate(case) {
         return code.to_owned();
     }
     let Some(adjusted) = replace_c_no_entry_main_with_empty(code) else {
         return code.to_owned();
     };
-    let args = runner_run_args(case);
+    let mut args = runner_run_args(case);
+    super::append_library_home_args(&mut args, library_home);
     let mut probe = Command::new(faber);
     probe.args(&args).current_dir(&case.dir);
     let Ok(output) = run_bounded(&mut probe, Stdio::null(), case.timeout) else {
@@ -1628,10 +1719,6 @@ fn replace_c_no_entry_main_with_empty(code: &str) -> Option<String> {
 /// pin also opts a successful external run into the detour; case-wide `check_only` keeps the
 /// failure-only fallback so unrelated compile-only cases are not probed after every successful
 /// execution.
-pub(super) fn lower_library_detour(case: &Case, faber: &Path, row: &mut Value, allowed: bool) {
-    lower_library_detour_with_probe(case, faber, row, allowed, None);
-}
-
 /// Apply the library detour with a compiler probe already captured by the caller.
 ///
 /// A lane that ran the input itself can pass that child's output as `probe`; the no-entry
@@ -1643,6 +1730,7 @@ pub(super) fn lower_library_detour_with_probe(
     row: &mut Value,
     allowed: bool,
     probe: Option<&Output>,
+    library_home: Option<&Path>,
 ) {
     let should_probe = matches!(row["status"].as_str(), Some("fail" | "pass"));
     if !allowed || !should_probe || !is_check_only_library_candidate(case) {
@@ -1652,7 +1740,8 @@ pub(super) fn lower_library_detour_with_probe(
     let probe_output = match probe {
         Some(output) => output,
         None => {
-            let probe_args = runner_run_args(case);
+            let mut probe_args = runner_run_args(case);
+            super::append_library_home_args(&mut probe_args, library_home);
             let mut command = Command::new(faber);
             command.args(&probe_args).current_dir(&case.dir);
             let Ok(output) = run_bounded(&mut command, Stdio::null(), case.timeout) else {
@@ -1666,7 +1755,8 @@ pub(super) fn lower_library_detour_with_probe(
         return;
     }
 
-    let lower_args = runner_lower_args(case);
+    let mut lower_args = runner_lower_args(case);
+    super::append_library_home_args(&mut lower_args, library_home);
     let mut lower = Command::new(faber);
     lower.args(&lower_args).current_dir(&case.dir);
     let mut lower_argv = vec![faber.display().to_string()];

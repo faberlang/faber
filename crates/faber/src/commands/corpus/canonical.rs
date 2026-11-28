@@ -84,6 +84,7 @@ pub(super) fn execute(
     suite: &Path,
     runtime: &Path,
     faber: &Path,
+    library_home: Option<&Path>,
     discover_ms: f64,
     started: Instant,
 ) {
@@ -102,7 +103,7 @@ pub(super) fn execute(
                 "timing_ms":{"total":ms(case_started)}}));
             continue;
         };
-        let argv = vec![
+        let mut argv = vec![
             faber.display().to_string(),
             "emit".to_owned(),
             "-t".to_owned(),
@@ -110,6 +111,7 @@ pub(super) fn execute(
             "--format".to_owned(),
             case.input.display().to_string(),
         ];
+        super::append_library_home_args(&mut argv, library_home);
         let emitting = Instant::now();
         let emitted = run_bounded(
             Command::new(faber).args(&argv[1..]).current_dir(&case.dir),
@@ -223,6 +225,7 @@ pub(super) fn execute(
                 }
             };
             match super::sibling::stage_rust_modules(
+                library_home,
                 faber,
                 &case.input,
                 &raw_source,

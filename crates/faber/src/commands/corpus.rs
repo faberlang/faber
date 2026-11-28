@@ -683,6 +683,11 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
     }
     let faber = std::env::current_exe()
         .unwrap_or_else(|error| fail(&format!("cannot locate faber executable: {error}")));
+    let library_home = args
+        .library
+        .library_home
+        .as_deref()
+        .map(package::absolutize_path);
     // Each executor owns its reporting and failure exits. Return after a successful dispatch
     // so those same cases cannot accidentally run again on the default runner lane.
     if args.target == "rust" {
@@ -700,6 +705,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
                     .unwrap_or_else(|| fail_config("rust target requires [targets.rust] runtime")),
                 suite.recipe.as_ref().is_some_and(|item| item.release),
                 &faber,
+                library_home.as_deref(),
                 discover_ms,
                 started,
             );
@@ -722,6 +728,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
                         fail_config("canonical target requires [targets.canonical] runtime")
                     }),
                 &faber,
+                library_home.as_deref(),
                 discover_ms,
                 started,
             );
@@ -733,7 +740,13 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         package::target_gate::exit_target_not_in_this_build(Target::MirLlvm);
         #[cfg(feature = "mir-llvm")]
         {
-            gpu::execute(&suite.cases, &input, discover_ms, started);
+            gpu::execute(
+                &suite.cases,
+                &input,
+                library_home.as_deref(),
+                discover_ms,
+                started,
+            );
             return;
         }
     }
@@ -742,7 +755,14 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         fail_unavailable("clif-jit corpus target requires a faber build with feature `mir-clif`");
         #[cfg(feature = "mir-clif")]
         {
-            clif_jit::execute(&suite.cases, &faber, &args.device, discover_ms, started);
+            clif_jit::execute(
+                &suite.cases,
+                &faber,
+                &args.device,
+                library_home.as_deref(),
+                discover_ms,
+                started,
+            );
             return;
         }
     }
@@ -756,6 +776,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
                 .as_ref()
                 .unwrap_or_else(|| fail_config("external target requires a suite target recipe")),
             &faber,
+            library_home.as_deref(),
             discover_ms,
             started,
         );
@@ -784,6 +805,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
             let next = &next;
             let cases = &suite.cases;
             let faber = &faber;
+            let library_home = &library_home;
             handles.push(scope.spawn(move || {
                 let mut out = Vec::new();
                 loop {
@@ -791,7 +813,10 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
                     let Some(case) = cases.get(index) else {
                         break;
                     };
-                    out.push((index, run_case(case, faber)));
+                    out.push((
+                        index,
+                        run_case_with_library_home(case, faber, library_home.as_deref()),
+                    ));
                 }
                 out
             }));
@@ -1977,6 +2002,21 @@ pub(super) fn thread_outputs_disagree(left: &Output, right: &Output) -> bool {
         || without_engine_route_lines(&left.stderr) != without_engine_route_lines(&right.stderr)
 }
 
+/// Insert the CLI override before any program arguments, preserving each child's manifest fallback
+/// when no explicit home was supplied.
+pub(super) fn append_library_home_args(args: &mut Vec<String>, library_home: Option<&Path>) {
+    if let Some(home) = library_home {
+        let index = args
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(args.len());
+        args.splice(
+            index..index,
+            ["--library-home".to_owned(), home.display().to_string()],
+        );
+    }
+}
+
 /// Arguments after the `faber` executable for one runner-target case.
 ///
 /// The runner forwards a case's optional `[targets.interpreter].device_mode` to compiler invocations.
@@ -2123,6 +2163,10 @@ fn append_device_mode_args(args: &mut Vec<String>, case: &Case) {
 /// and its time is included in `compare`, not `run`. This returns a JSON value without printing
 /// or exiting; rejected pins are relabelled after known-failure judging.
 fn run_case(case: &Case, faber: &Path) -> Value {
+    run_case_with_library_home(case, faber, None)
+}
+
+fn run_case_with_library_home(case: &Case, faber: &Path, library_home: Option<&Path>) -> Value {
     let started = Instant::now();
     let Some(outcome) = case.target.outcome.judged() else {
         return json!({
@@ -2140,7 +2184,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
             "status": "pass", "reason": null, "phase": "test",
         });
-        test_section::fold(&mut row, test_section::run(case, faber));
+        test_section::fold(&mut row, test_section::run(case, faber, library_home));
         row["timing_ms"] = json!({"total": ms(started)});
         return row;
     }
@@ -2177,7 +2221,8 @@ fn run_case(case: &Case, faber: &Path) -> Value {
                 );
             }
         };
-        let run_args = runner_run_args_for_threads(case, file_output.dir(), threads);
+        let mut run_args = runner_run_args_for_threads(case, file_output.dir(), threads);
+        append_library_home_args(&mut run_args, library_home);
         let mut argv = vec![faber.display().to_string()];
         argv.extend(run_args.iter().cloned());
         let mut command = Command::new(faber);
@@ -2214,7 +2259,8 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     // start from. Its standard is the runner's equivalent of "it builds": the
     // program checks and lowers to valid MIR, judged from `check --lower`.
     let library = if is_library_shaped(case, &output) {
-        let lower_args = runner_lower_args(case);
+        let mut lower_args = runner_lower_args(case);
+        append_library_home_args(&mut lower_args, library_home);
         let mut lower = Command::new(faber);
         lower.args(&lower_args).current_dir(&case.dir);
         Some(match run_bounded(&mut lower, Stdio::null(), case.timeout) {
@@ -2322,7 +2368,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         row["lower_exit"] = json!(lowered.status.code());
     }
     if run_tests {
-        test_section::fold(&mut row, test_section::run(case, faber));
+        test_section::fold(&mut row, test_section::run(case, faber, library_home));
         row["timing_ms"]["total"] = json!(ms(started));
     }
     row

@@ -456,9 +456,17 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
         .as_ref()
         .ok_or_else(|| "a scenario directory, corpus suite, or .fab file is required".to_owned())?;
     if let Some(provider) = args.on {
+        if args.library.library_home.is_some() {
+            return Err("--library-home is not supported with remote perf (--on)".to_owned());
+        }
         return run_remote_perf(args, directory, provider);
     }
     let root = std::env::current_dir().map_err(|error| error.to_string())?;
+    let library_home = args
+        .library
+        .library_home
+        .as_deref()
+        .map(faber_cli::package::absolutize_path);
     let resolved = if directory.is_absolute() {
         directory.clone()
     } else {
@@ -507,6 +515,7 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
             &host,
             &load_average,
             &root,
+            library_home.as_deref(),
         )?;
         for result in scenario_results {
             let variant = selected
@@ -883,6 +892,7 @@ fn run_scenario(
     host: &str,
     load_average: &[f64],
     repo_root: &Path,
+    library_home: Option<&Path>,
 ) -> Result<Vec<ScenarioResult>, String> {
     let tmp = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -945,6 +955,9 @@ fn run_scenario(
                 .arg("rust")
                 .arg("--release");
             command.args(&variant.build_flags);
+            if let Some(home) = library_home {
+                command.arg("--library-home").arg(home);
+            }
             command.current_dir(repo_root);
             command.env("CARGO_TARGET_DIR", scratch.path().join("cargo-target"));
             let output = run_bounded(&mut command, Stdio::null(), Duration::from_secs(600))
@@ -1099,6 +1112,7 @@ fn run_scenario(
                     &output_path,
                     scenario_root,
                     scratch.path(),
+                    library_home,
                 )?)
             };
             let passed = check_one(
@@ -1358,6 +1372,7 @@ fn run_variant(
     output: &Path,
     scenario: &Path,
     scratch: &Path,
+    library_home: Option<&Path>,
 ) -> Result<ProcessSample, String> {
     let raw_args = fs::read_to_string(input).map_err(|error| error.to_string())?;
     let sanitized_args: Vec<String> = raw_args
@@ -1384,9 +1399,11 @@ fn run_variant(
         cmd.arg("run")
             .arg("--device")
             .arg(device)
-            .args(&variant.build_flags)
-            .arg(artifact_or_package)
-            .arg("--");
+            .args(&variant.build_flags);
+        if let Some(home) = library_home {
+            cmd.arg("--library-home").arg(home);
+        }
+        cmd.arg(artifact_or_package).arg("--");
         cmd
     } else {
         Command::new(artifact_or_package)
@@ -2094,6 +2111,10 @@ fn query_corpus_rows(
         .arg("--target")
         .arg(target)
         .current_dir(root);
+    if let Some(home) = args.library.library_home.as_deref() {
+        cmd.arg("--library-home")
+            .arg(faber_cli::package::absolutize_path(home));
+    }
     for d in &args.domain {
         cmd.arg("--domain").arg(d);
     }

@@ -31,15 +31,9 @@ pub struct EmitArgs {
     #[arg(long)]
     pub no_diagnostics: bool,
 
-    /// Reader/code locale override; `None` leaves selection to source/package/product policy.
-    /// The handler resolves the pack, not clap.
-    #[arg(long = "locale", value_name = "LOCALE")]
-    pub locale: Option<String>,
-
-    /// Message language for diagnostics, independent of code locale. `None` uses the handler's
-    /// selected code pack when one is available.
-    #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
-    pub diagnostics_locale: Option<String>,
+    /// Reader and diagnostic locale policy; `None` preserves source/package/product defaults.
+    #[command(flatten)]
+    pub source: super::SourcePolicyArgs,
 
     /// Compiler output target, defaulting to `rust`; acceptance here does not prove availability.
     #[arg(short = 't', long = "target", value_enum, default_value_t = FaberCliTarget::HirRust)]

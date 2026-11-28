@@ -35,6 +35,7 @@ pub(super) struct StagedModule {
 /// Returns a description when source parsing, import resolution, a sibling emission, or module
 /// naming fails. Missing/unreferenced imports are left to the main emitter's existing diagnostics.
 pub(super) fn stage_rust_modules(
+    library_home: Option<&Path>,
     faber: &Path,
     entry_path: &Path,
     entry_source: &str,
@@ -54,7 +55,18 @@ pub(super) fn stage_rust_modules(
     while let Some((source_path, raw_source, rust_code)) = queue.pop_front() {
         let imports = source_imports(&source_path, &raw_source)?;
         for import in imports {
-            let Some((name, imported_path)) = resolve_module(&source_path, &import)? else {
+            // Ignore Norma imports already inlined (or unused) before probing an explicit home.
+            if let Some(module) = import.strip_prefix("norma:")
+                && let Some(stem) = Path::new(module).file_stem().and_then(|stem| stem.to_str())
+            {
+                let name = stem.replace('-', "_");
+                if !references_module(&rust_code, &name) || defines_module_inline(&rust_code, &name)
+                {
+                    continue;
+                }
+            }
+            let Some((name, imported_path)) = resolve_module(&source_path, &import, library_home)?
+            else {
                 continue;
             };
             if !references_module(&rust_code, &name) {
@@ -94,6 +106,9 @@ pub(super) fn stage_rust_modules(
                 command.arg("--format");
             }
             command.arg(&imported_path).current_dir(working_dir);
+            if let Some(home) = library_home {
+                command.arg("--library-home").arg(home);
+            }
             let output = run_bounded(&mut command, Stdio::null(), timeout)
                 .map_err(|error| error.describe("Rust sibling emit"))?;
             if !output.status.success() {
@@ -169,6 +184,7 @@ fn source_imports(source_path: &Path, raw_source: &str) -> Result<Vec<String>, S
 fn resolve_module(
     importing_path: &Path,
     specifier: &str,
+    library_home: Option<&Path>,
 ) -> Result<Option<(String, PathBuf)>, String> {
     let (path, base) = if let Some(relative) = specifier.strip_prefix("./") {
         (
@@ -179,10 +195,18 @@ fn resolve_module(
                 .to_path_buf(),
         )
     } else if let Some(module) = specifier.strip_prefix("norma:") {
-        (
-            PathBuf::from(module),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src"),
-        )
+        if let Some(home) = library_home.filter(|home| home.join("norma").is_dir()) {
+            let resolved = radix::program::library::LibraryResolver::new(home)
+                .resolve(specifier)
+                .map_err(|error| format!("cannot resolve {specifier}: {error:?}"))?
+                .ok_or_else(|| format!("cannot resolve {specifier}"))?;
+            (resolved.interface_path, PathBuf::new())
+        } else {
+            (
+                PathBuf::from(module),
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src"),
+            )
+        }
     } else {
         return Ok(None);
     };

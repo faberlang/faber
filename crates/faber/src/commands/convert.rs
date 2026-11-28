@@ -42,6 +42,8 @@ pub struct ConvertCommand {
     /// `node_modules` directories, and sorts/deduplicates path spellings, not filesystem identity.
     /// Invalid explicit roots fail discovery; unreadable recursive entries are skipped.
     pub paths: Vec<PathBuf>,
+    /// Explicit library-home override, reapplied for every selected input.
+    pub library_home: Option<PathBuf>,
     /// Target reader locale for every selected document; must exactly match an embedded pack ID.
     pub to: String,
     /// Source reader override for every input, including stdin. `None` selects frontmatter, then
@@ -144,7 +146,11 @@ pub fn cmd_convert(command: &ConvertCommand) {
         };
         // Re-select per-file manifest policy only after the file has passed discovery and read
         // admission; otherwise the embedded table would be extracted for an unreadable input.
-        faber_cli::library::reconfigure_library_home_for_input(path, true);
+        faber_cli::library::reconfigure_library_home_for_input_with_override(
+            command.library_home.as_deref(),
+            path,
+            true,
+        );
 
         let converted = match super::format::convert_single_doc(
             path,

@@ -49,8 +49,13 @@ fn test_args(case: &Case) -> Vec<String> {
 ///
 /// Returns the reason the tests did not run at all: the child failed to start or timed out, or
 /// it printed no JSON report (a test section that does not compile, for one).
-pub(super) fn run(case: &Case, faber: &Path) -> Result<TestRun, String> {
-    let args = test_args(case);
+pub(super) fn run(
+    case: &Case,
+    faber: &Path,
+    library_home: Option<&Path>,
+) -> Result<TestRun, String> {
+    let mut args = test_args(case);
+    super::append_library_home_args(&mut args, library_home);
     let mut argv = vec![faber.display().to_string()];
     argv.extend(args.iter().cloned());
     let mut command = Command::new(faber);

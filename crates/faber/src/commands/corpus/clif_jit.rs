@@ -47,6 +47,7 @@ pub(super) fn execute(
     cases: &[Case],
     faber: &Path,
     device: &str,
+    library_home: Option<&Path>,
     discover_ms: f64,
     started: Instant,
 ) {
@@ -66,6 +67,7 @@ pub(super) fn execute(
         let mut handles = Vec::with_capacity(workers);
         for _ in 0..workers {
             let next = &next;
+            let library_home = library_home;
             handles.push(scope.spawn(move || {
                 let mut out = Vec::new();
                 loop {
@@ -75,7 +77,7 @@ pub(super) fn execute(
                     let Some(case) = cases.get(index) else {
                         break;
                     };
-                    out.push((index, run_case_on(case, faber, device)));
+                    out.push((index, run_case_on(case, faber, device, library_home)));
                 }
                 out
             }));
@@ -220,11 +222,11 @@ fn refusal_diagnostics(output: &Output) -> String {
 /// from that probe never supplies the verdict, and a program with an entry keeps its JIT failure.
 #[cfg(test)]
 fn run_case(case: &Case, faber: &Path) -> Value {
-    run_case_on(case, faber, "cpu")
+    run_case_on(case, faber, "cpu", None)
 }
 
-/// `run_case` with the kernels on `device` (`faber corpus --device`; cpu by default).
-fn run_case_on(case: &Case, faber: &Path, device: &str) -> Value {
+/// `run_case` with the kernels on `device` and optional explicit library home.
+fn run_case_on(case: &Case, faber: &Path, device: &str, library_home: Option<&Path>) -> Value {
     let started = Instant::now();
     let Some(outcome) = case.target.outcome.judged() else {
         return json!({
@@ -242,7 +244,10 @@ fn run_case_on(case: &Case, faber: &Path, device: &str) -> Value {
             "schema": 1, "type": "case", "case": case.id, "target": "clif-jit",
             "status": "pass", "reason": null, "phase": "test",
         });
-        super::test_section::fold(&mut row, super::test_section::run(case, faber));
+        super::test_section::fold(
+            &mut row,
+            super::test_section::run(case, faber, library_home),
+        );
         row["timing_ms"] = json!({"total": ms(started)});
         return row;
     }
@@ -272,7 +277,8 @@ fn run_case_on(case: &Case, faber: &Path, device: &str) -> Value {
         Err(reason) => return case_error(case, &reason, started),
     };
     let read_ms = ms(reading);
-    let run_args = clif_jit_run_args_on(case, file_output.dir(), device);
+    let mut run_args = clif_jit_run_args_on(case, file_output.dir(), device);
+    super::append_library_home_args(&mut run_args, library_home);
     let mut argv = vec![faber.display().to_string()];
     argv.extend(run_args.iter().cloned());
     let mut command = Command::new(faber);
@@ -331,9 +337,13 @@ fn run_case_on(case: &Case, faber: &Path, device: &str) -> Value {
         &mut row,
         matches!(outcome, Judged::Pass),
         Some(&output),
+        library_home,
     );
     if run_tests {
-        super::test_section::fold(&mut row, super::test_section::run(case, faber));
+        super::test_section::fold(
+            &mut row,
+            super::test_section::run(case, faber, library_home),
+        );
     }
     row["timing_ms"]["total"] = json!(ms(started));
     row

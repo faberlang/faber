@@ -1,0 +1,266 @@
+use crate::cli::{Cli, Command};
+use clap::Parser;
+use std::path::{Path, PathBuf};
+
+fn parsed_command(argv: &[&str]) -> Command {
+    Cli::try_parse_from(argv)
+        .unwrap_or_else(|error| panic!("parse {}: {error}", argv.join(" ")))
+        .command
+        .expect("subcommand")
+}
+
+#[test]
+fn source_policy_flags_are_shared_and_default_to_manifest_policy() {
+    let commands = [
+        vec!["faber", "check", "main.fab"],
+        vec!["faber", "build", "main.fab"],
+        vec!["faber", "run", "main.fab"],
+        vec!["faber", "test", "main.fab"],
+        vec!["faber", "emit", "main.fab"],
+        vec!["faber", "doc", "main.fab"],
+        vec!["faber", "cost", "main.fab"],
+    ];
+    for argv in commands {
+        let parsed = Cli::try_parse_from(argv.clone())
+            .unwrap_or_else(|error| panic!("parse {}: {error}", argv.join(" ")));
+        let source = match parsed.command.expect("subcommand") {
+            Command::Check(args) => args.source,
+            Command::Build(args) => args.source,
+            Command::Run(args) => args.source,
+            Command::Test(args) => args.source,
+            Command::Emit(args) => args.source,
+            Command::Doc(args) => args.source,
+            Command::Cost(args) => args.source,
+            other => panic!("unexpected command {other:?}"),
+        };
+        assert_eq!(source.locale, None, "{} preserves reader defaults", argv[1]);
+        assert_eq!(
+            source.diagnostics_locale, None,
+            "{} preserves diagnostic defaults",
+            argv[1]
+        );
+
+        let parsed = Cli::try_parse_from([
+            argv[0],
+            argv[1],
+            "--locale",
+            "la",
+            "--diagnostics-locale",
+            "th-TH",
+            argv[2],
+        ])
+        .unwrap_or_else(|error| panic!("parse shared policy for {}: {error}", argv[1]));
+        let source = match parsed.command.expect("subcommand") {
+            Command::Check(args) => args.source,
+            Command::Build(args) => args.source,
+            Command::Run(args) => args.source,
+            Command::Test(args) => args.source,
+            Command::Emit(args) => args.source,
+            Command::Doc(args) => args.source,
+            Command::Cost(args) => args.source,
+            other => panic!("unexpected command {other:?}"),
+        };
+        assert_eq!(source.locale.as_deref(), Some("la"));
+        assert_eq!(source.diagnostics_locale.as_deref(), Some("th-TH"));
+    }
+}
+
+#[test]
+fn source_policy_library_home_routes_cover_explicit_manifest_and_multiple_inputs() {
+    let explicit_routes: Vec<(Vec<&str>, PathBuf)> = vec![
+        (
+            vec![
+                "faber",
+                "doc",
+                "--library-home",
+                "/explicit",
+                "pkg/main.fab",
+            ],
+            PathBuf::from("pkg/main.fab"),
+        ),
+        (
+            vec![
+                "faber",
+                "cost",
+                "--library-home",
+                "/explicit",
+                "pkg/main.fab",
+                "pkg/other.fab",
+            ],
+            PathBuf::from("pkg/main.fab"),
+        ),
+        (
+            vec![
+                "faber",
+                "corpus",
+                "pkg/main.fab",
+                "--library-home",
+                "/explicit",
+            ],
+            PathBuf::from("pkg/main.fab"),
+        ),
+        (
+            vec![
+                "faber",
+                "perf",
+                "pkg/main.fab",
+                "--library-home",
+                "/explicit",
+            ],
+            PathBuf::from("pkg/main.fab"),
+        ),
+        (
+            vec![
+                "faber",
+                "convert",
+                "--to",
+                "en",
+                "--library-home",
+                "/explicit",
+                "a.fab",
+                "b.fab",
+            ],
+            PathBuf::from("a.fab"),
+        ),
+    ];
+    for (argv, expected_probe) in explicit_routes {
+        let command = parsed_command(&argv);
+        let (flag, probe) = command.library_home_inputs();
+        assert_eq!(flag.as_deref(), Some(Path::new("/explicit")), "{command:?}");
+        assert_eq!(
+            probe.as_deref(),
+            Some(expected_probe.as_path()),
+            "{command:?}"
+        );
+    }
+
+    let manifest = tempfile::tempdir().expect("manifest package");
+    let home = manifest.path().join("providers");
+    std::fs::create_dir_all(manifest.path().join("src")).expect("source root");
+    std::fs::write(
+        manifest.path().join("faber.toml"),
+        format!("[paths]\nlibrary_home = {:?}\n", home),
+    )
+    .expect("write manifest");
+    let input = manifest.path().join("src/main.fab");
+    let other = manifest.path().join("src/other.fab");
+    let directory = manifest.path().to_str().expect("manifest path utf8");
+    let input_text = input.to_str().expect("input path utf8");
+    let other_text = other.to_str().expect("second path utf8");
+    let manifest_routes = [
+        vec!["faber".to_owned(), "doc".to_owned(), input_text.to_owned()],
+        vec![
+            "faber".to_owned(),
+            "cost".to_owned(),
+            input_text.to_owned(),
+            other_text.to_owned(),
+        ],
+        vec![
+            "faber".to_owned(),
+            "corpus".to_owned(),
+            input_text.to_owned(),
+        ],
+        vec!["faber".to_owned(), "perf".to_owned(), directory.to_owned()],
+        vec![
+            "faber".to_owned(),
+            "convert".to_owned(),
+            "--to".to_owned(),
+            "en".to_owned(),
+            input_text.to_owned(),
+            other_text.to_owned(),
+        ],
+    ];
+    for argv in manifest_routes {
+        let command = Cli::try_parse_from(argv.clone())
+            .unwrap_or_else(|error| panic!("parse {}: {error}", argv.join(" ")))
+            .command
+            .expect("subcommand");
+        let (flag, probe) = command.library_home_inputs();
+        assert_eq!(flag, None, "manifest fallback remains active: {command:?}");
+        let expected_probe = if argv.get(1).is_some_and(|name| name == "perf") {
+            manifest.path()
+        } else {
+            input.as_path()
+        };
+        assert_eq!(probe.as_deref(), Some(expected_probe), "{command:?}");
+    }
+
+    // Convert is a multi-input command: every path remains available to its per-input resolver,
+    // while the initial ambient probe is the first one.
+    let Command::Convert(args) = parsed_command(&[
+        "faber",
+        "convert",
+        "--to",
+        "en",
+        "--library-home",
+        "/explicit",
+        "a.fab",
+        "b.fab",
+    ]) else {
+        panic!("expected convert")
+    };
+    assert_eq!(args.paths, [PathBuf::from("a.fab"), PathBuf::from("b.fab")]);
+    assert_eq!(
+        args.library.library_home.as_deref(),
+        Some(Path::new("/explicit"))
+    );
+}
+
+struct LibraryHomeReset;
+
+impl Drop for LibraryHomeReset {
+    fn drop(&mut self) {
+        radix::program::set_configured_library_home(None);
+        radix::program::set_norma_fallback_library_home(None);
+    }
+}
+
+#[test]
+fn source_policy_explicit_and_manifest_home_precedence_is_applied_per_input() {
+    let _reset = LibraryHomeReset;
+    let manifest = tempfile::tempdir().expect("manifest package");
+    let manifest_home = manifest.path().join("manifest-home");
+    std::fs::write(
+        manifest.path().join("faber.toml"),
+        format!("[paths]\nlibrary_home = {:?}\n", manifest_home),
+    )
+    .expect("write manifest");
+    let first = manifest.path().join("first.fab");
+    let second = manifest.path().join("second.fab");
+    let explicit = manifest.path().join("explicit-home");
+    for input in [&first, &second] {
+        faber_cli::library::reconfigure_library_home_for_input_with_override(
+            Some(&explicit),
+            input,
+            false,
+        );
+        assert_eq!(
+            radix::program::configured_library_home_setting(),
+            Some(explicit.clone()),
+            "the explicit override wins for every input"
+        );
+    }
+    faber_cli::library::reconfigure_library_home_for_input_with_override(None, &first, false);
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(manifest_home),
+        "the nearest manifest home applies when the explicit override is absent"
+    );
+}
+
+#[test]
+fn source_policy_convert_preserves_from_locale() {
+    let command = parsed_command(&[
+        "faber",
+        "convert",
+        "--to",
+        "en",
+        "--from",
+        "la",
+        "source.fab",
+    ]);
+    let Command::Convert(args) = command else {
+        panic!("expected convert")
+    };
+    assert_eq!(args.from.as_deref(), Some("la"));
+}

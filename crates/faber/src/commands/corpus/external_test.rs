@@ -762,6 +762,7 @@ esac
             &workspace,
             std::time::Instant::now(),
             &mut build_ms,
+            None,
         );
         let log = std::fs::read_to_string(dir.path().join("probe.log"))
             .expect("read fake compiler command log")
@@ -846,13 +847,13 @@ fn c_check_only_library_cases_get_an_empty_corpus_entry() {
 }
 "#;
     assert_eq!(
-        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        super::c_check_only_library_entry(&test_case, &fake_faber, c, None),
         "int main(void) {\n    return 0;\n}\n"
     );
 
     test_case.expect.as_mut().expect("expectation").check_only = false;
     assert_eq!(
-        super::c_check_only_library_entry(&test_case, &fake_faber, c),
+        super::c_check_only_library_entry(&test_case, &fake_faber, c, None),
         c
     );
 }
@@ -1074,6 +1075,7 @@ fn ordinary_oracles_control_child_and_product_recipe_phases() {
                 &dir.path().join("workspace"),
                 std::time::Instant::now(),
                 &mut build_ms,
+                None,
             );
             if emit_ok && (mode == "emit" || rejects) {
                 assert_eq!(
@@ -1182,6 +1184,7 @@ fn successful_api_emission_proceeds_to_the_runtime_oracle() {
         &dir.path().join("workspace"),
         std::time::Instant::now(),
         &mut build_ms,
+        None,
     );
     assert_eq!(row["phase"], "run", "{row}");
     assert_eq!(row["status"], "pass", "{row}");
@@ -1265,6 +1268,7 @@ fn external_cpu_thread_sweep_emits_and_builds_each_count_without_run_argv_thread
         &suite.join("workspace"),
         std::time::Instant::now(),
         &mut build_ms,
+        None,
     );
     assert_eq!(row["status"], "fail", "{row}");
     assert_eq!(row["thread_counts"], serde_json::json!([1, 2]));
@@ -1318,6 +1322,7 @@ fn external_cpu_thread_sweep_emits_and_builds_each_count_without_run_argv_thread
         &suite.join("workspace"),
         std::time::Instant::now(),
         &mut build_ms,
+        None,
     );
     assert_eq!(
         runner_disagreement["status"], "fail",
@@ -1413,6 +1418,7 @@ fn external_package_thread_sweep_builds_once_per_count_without_run_argv_threads(
     ];
     let suite = dir.path();
     let mut build_ms = 0.0;
+    let home = dir.path().join("home");
     let row = super::run_case(
         &test_case,
         0,
@@ -1424,6 +1430,7 @@ fn external_package_thread_sweep_builds_once_per_count_without_run_argv_threads(
         &suite.join("workspace"),
         std::time::Instant::now(),
         &mut build_ms,
+        Some(&home),
     );
     // The run prints the count its own build baked, so only count 1 meets the
     // `stdout_contains` oracle; the sweep stops naming count 2 as the failure.
@@ -1434,6 +1441,14 @@ fn external_package_thread_sweep_builds_once_per_count_without_run_argv_threads(
         "{row}"
     );
     let probe_lines = probe_invocations(&probe);
+    for line in probe_lines.iter().filter(|line| {
+        line.starts_with("run ") || (line.starts_with("build ") && line.contains("--out-dir"))
+    }) {
+        assert!(
+            line.contains(&format!("--library-home {}", home.display())),
+            "{line}"
+        );
+    }
     let builds: Vec<_> = probe_lines
         .iter()
         .filter(|line| line.starts_with("build ") && line.contains("--out-dir"))
@@ -1498,6 +1513,7 @@ fn external_cpu_thread_sweep_build_failure_keeps_the_failing_count_on_the_row() 
         &suite.join("workspace"),
         std::time::Instant::now(),
         &mut build_ms,
+        None,
     );
     assert_eq!(row["status"], "fail", "{row}");
     assert_eq!(row["phase"], "build", "{row}");
@@ -1559,6 +1575,7 @@ fn external_case_runs_emitted_source_and_applies_stdout_normalization() {
         &workspace,
         std::time::Instant::now(),
         &mut build_ms,
+        None,
     );
     assert_eq!(row["status"], "pass");
     assert_eq!(
@@ -1612,6 +1629,7 @@ fn release_recipe_passes_release_to_the_product_build() {
             &dir.path().join("workspace"),
             std::time::Instant::now(),
             &mut build_ms,
+            None,
         );
         assert_eq!(row["status"], "pass", "{row}");
         let args = std::fs::read_to_string(&recorded).expect("read recorded build args");
@@ -1708,4 +1726,83 @@ fn in_process_emit_resolves_frontmatter_locale_without_a_dev_root() {
             result.diagnostics
         );
     }
+}
+
+#[test]
+fn source_policy_external_child_and_library_detour_forward_home() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let compiler = dir.path().join("compiler");
+    let log = dir.path().join("log");
+    fs::write(&compiler, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1\" in\n emit) exit 1;;\n run) echo '{}' >&2; exit 1;;\n check) exit 0;;\nesac\n", log.display(), radix_mir::names::NO_ENTRY_FUNCTION)).expect("script");
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let mut pinned = case(Outcome::Pass, None);
+    pinned.dir = dir.path().to_path_buf();
+    pinned.input = dir.path().join("input.fab");
+    fs::write(&pinned.input, "main {}\n").expect("input");
+    pinned.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: true,
+    });
+    let mut recipe = external_recipe();
+    recipe.run = vec!["true".to_owned()];
+    let home = dir.path().join("chosen-home");
+    for selected in [Some(home.as_path()), None] {
+        let _ = fs::remove_file(&log);
+        let mut build_ms = 0.0;
+        let row = super::run_case(
+            &pinned,
+            0,
+            "custom",
+            "external",
+            &recipe,
+            &compiler,
+            dir.path(),
+            &dir.path().join("workspace"),
+            std::time::Instant::now(),
+            &mut build_ms,
+            selected,
+        );
+        assert_eq!(row["phase"], "lower", "{row}");
+        let log = fs::read_to_string(&log).expect("child log");
+        let lines: Vec<_> = log.lines().collect();
+        assert_eq!(lines.len(), 3, "{log}");
+        for line in lines {
+            assert_eq!(
+                line.contains(&format!("--library-home {}", home.display())),
+                selected.is_some(),
+                "{line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn source_policy_child_override_precedes_program_arguments() {
+    let home = std::path::Path::new("/chosen");
+    let mut args = vec!["run", "main.fab", "--", "--library-home", "program-value"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    super::super::append_library_home_args(&mut args, Some(home));
+    assert_eq!(
+        args,
+        [
+            "run",
+            "main.fab",
+            "--library-home",
+            "/chosen",
+            "--",
+            "--library-home",
+            "program-value"
+        ]
+    );
+    let mut without_home = vec!["run".to_owned(), "--".to_owned(), "argument".to_owned()];
+    super::super::append_library_home_args(&mut without_home, None);
+    assert_eq!(without_home, ["run", "--", "argument"]);
 }

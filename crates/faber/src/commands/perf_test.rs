@@ -389,6 +389,7 @@ fn window_protocol_keeps_all_fake_process_windows_and_first_rep() {
         &output,
         temp.path(),
         temp.path(),
+        None,
     )
     .expect("variant windows");
     assert_eq!(sample.windows_s.len(), 10);
@@ -413,6 +414,7 @@ fn window_protocol_rejects_fake_variant_without_windows() {
         &output,
         temp.path(),
         temp.path(),
+        None,
     );
     assert!(result.is_err());
     assert!(
@@ -1271,4 +1273,27 @@ fn resolve_commit_falls_back_to_embedded_commit_outside_git_checkout() {
     );
     assert_eq!(super::resolve_commit_with(temp.path(), Some("")), "unknown");
     assert_eq!(super::resolve_commit_with(temp.path(), None), "unknown");
+}
+
+#[test]
+fn source_policy_remote_perf_rejects_explicit_home_before_launch() {
+    for provider in ["runpod", "droplet"] {
+        let cli = crate::cli::Cli::try_parse_from([
+            "faber",
+            "perf",
+            "suite",
+            "--on",
+            provider,
+            "--library-home",
+            "custom-home",
+        ])
+        .expect("parse perf");
+        let Some(crate::cli::Command::Perf(args)) = cli.command else {
+            panic!("expected perf");
+        };
+        assert_eq!(
+            super::run_perf(&args).expect_err("remote override must be refused"),
+            "--library-home is not supported with remote perf (--on)"
+        );
+    }
 }

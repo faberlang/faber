@@ -106,7 +106,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         exit_status::exit_usage();
     }
     if let Some(message) = locale_without_package_error(
-        args.locale.as_deref(),
+        args.source.locale.as_deref(),
         &[args.path.display().to_string()],
         false,
     ) {
@@ -150,8 +150,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
     faber_cli::engine_route::configure(
         analysis_config(
             &input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
+            args.source.locale.as_deref(),
+            args.source.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
         )
         .ok()
@@ -198,8 +198,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
         Some(crate::cli::RunTarget::Interpreter) => None,
         Some(crate::cli::RunTarget::Python) => package::cmd_run_python(
             &input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
+            args.source.locale.as_deref(),
+            args.source.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             emitted_workers,
             &args.args,
@@ -207,8 +207,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
         ),
         Some(crate::cli::RunTarget::C) => package::cmd_run_c(
             &input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
+            args.source.locale.as_deref(),
+            args.source.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             emitted_workers,
             &args.args,
@@ -216,8 +216,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
         ),
         Some(crate::cli::RunTarget::Swift) => package::cmd_run_swift(
             &input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
+            args.source.locale.as_deref(),
+            args.source.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             emitted_workers,
             &args.args,
@@ -226,8 +226,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
         #[cfg(feature = "hir-ts")]
         Some(crate::cli::RunTarget::Ts) => package::cmd_run_ts(
             &input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
+            args.source.locale.as_deref(),
+            args.source.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             emitted_workers,
             &args.args,
@@ -243,8 +243,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
         #[cfg(feature = "hir-go")]
         Some(crate::cli::RunTarget::Go) => package::cmd_run_go(
             &input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
+            args.source.locale.as_deref(),
+            args.source.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             emitted_workers,
             &args.args,
@@ -274,19 +274,19 @@ pub(super) fn cmd_run(args: &RunArgs) {
             };
             package::cmd_run_clif_jit(
                 &input_path,
-                args.locale.as_deref(),
-                args.diagnostics_locale.as_deref(),
+                args.source.locale.as_deref(),
+                args.source.diagnostics_locale.as_deref(),
                 args.device_mode.to_compiler(),
                 analysis_config(
                     &input_path,
-                    args.locale.as_deref(),
-                    args.diagnostics_locale.as_deref(),
+                    args.source.locale.as_deref(),
+                    args.source.diagnostics_locale.as_deref(),
                     args.device_mode.to_compiler(),
                 )
                 .ok(),
                 selection,
                 cpu_device_shape(&args, workers),
-                package_prep_reason(&input_path, args.locale.as_deref()).is_some(),
+                package_prep_reason(&input_path, args.source.locale.as_deref()).is_some(),
                 &args.args,
                 diagnostic_mode,
             );
@@ -344,8 +344,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
         interpret_path(
             &input_path,
             &args.args,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
+            args.source.locale.as_deref(),
+            args.source.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             KernelSwitches {
                 safe: args.safe,
@@ -426,8 +426,8 @@ fn default_engine_route(
         }
         let (config, diagnostics_locale_pack) = match script_package_config(
             input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
+            args.source.locale.as_deref(),
+            args.source.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             KernelSwitches {
                 safe: args.safe,
@@ -566,7 +566,7 @@ fn default_engine_route(
             config: &config,
             selection,
             shape: cpu_device_shape(args, workers),
-            package_prep: package_prep_reason(input_path, args.locale.as_deref()),
+            package_prep: package_prep_reason(input_path, args.source.locale.as_deref()),
             rendering: &rendering,
             stats: stats_requested,
             #[cfg(feature = "device-runtime")]
@@ -574,8 +574,8 @@ fn default_engine_route(
         };
         match package::run_default_engine_or_decline(
             input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
+            args.source.locale.as_deref(),
+            args.source.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
             &args.args,
             args.debug,

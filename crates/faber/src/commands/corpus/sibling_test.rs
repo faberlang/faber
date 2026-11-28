@@ -42,14 +42,14 @@ fn detects_modules_the_emitter_already_defined_inline() {
 fn resolves_relative_siblings_and_norma_sources() -> Result<(), Box<dyn std::error::Error>> {
     let entry = Path::new("corpus/reference/keyword/importa/example.fab");
     let (name, path) =
-        resolve_module(entry, "./constantia")?.ok_or("a relative sibling resolves")?;
+        resolve_module(entry, "./constantia", None)?.ok_or("a relative sibling resolves")?;
     assert_eq!(name, "constantia");
     assert_eq!(
         path,
         Path::new("corpus/reference/keyword/importa/constantia.fab")
     );
     let (name, path) =
-        resolve_module(entry, "norma:console")?.ok_or("a built-in module resolves")?;
+        resolve_module(entry, "norma:console", None)?.ok_or("a built-in module resolves")?;
     assert_eq!(name, "console");
     assert!(path.ends_with("lib/norma/src/console.fab"));
     Ok(())
@@ -61,4 +61,91 @@ fn rejects_non_identifier_module_names() {
     assert!(valid_module_name("module_2"));
     assert!(!valid_module_name("2module"));
     assert!(!valid_module_name("module-name"));
+}
+
+#[test]
+fn source_policy_sibling_norma_prefers_explicit_home_and_retains_fallback() {
+    let home = tempfile::tempdir().expect("home");
+    let src = home.path().join("norma/src");
+    std::fs::create_dir_all(&src).expect("source directory");
+    std::fs::write(src.join("console.fab"), "").expect("module");
+    let entry = Path::new("case/main.fab");
+    let (_, selected) = resolve_module(entry, "norma:console", Some(home.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected, src.join("console.fab"));
+    assert!(resolve_module(entry, "norma:missing", Some(home.path())).is_err());
+    let custom = home.path().join("norma");
+    std::fs::create_dir_all(&custom).unwrap();
+    std::fs::write(custom.join("console.fab"), "").unwrap();
+    std::fs::write(home.path().join("norma/faber.toml"), "[package]\nname = \"norma\"\nversion = \"0.1.0\"\nedition = \"2026\"\n[library]\nprovider = \"norma\"\n[paths]\nsource = \".\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n").unwrap();
+    let (_, selected) = resolve_module(entry, "norma:console", Some(home.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected, custom.join("console.fab"));
+    let empty = tempfile::tempdir().expect("empty home");
+    let (_, fallback) = resolve_module(entry, "norma:console", Some(empty.path()))
+        .unwrap()
+        .unwrap();
+    assert!(fallback.ends_with("lib/norma/src/console.fab"));
+    let (_, local) = resolve_module(entry, "./local", Some(home.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(local, Path::new("case/local.fab"));
+}
+
+#[test]
+fn source_policy_sibling_emit_forwards_home_for_formatted_and_plain_routes() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("directory");
+    let entry = dir.path().join("main.fab");
+    let module = dir.path().join("local.fab");
+    std::fs::write(&entry, r#"import from "./local""#).expect("entry");
+    std::fs::write(&module, "").expect("module");
+    let compiler = dir.path().join("compiler");
+    let log = dir.path().join("log");
+    std::fs::write(
+        &compiler,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho 'fn value() {{}}'\n",
+            log.display()
+        ),
+    )
+    .expect("script");
+    std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let home = dir.path().join("providers");
+    for (format, selected) in [(false, Some(home.as_path())), (true, None)] {
+        let staged = super::stage_rust_modules(
+            selected,
+            &compiler,
+            &entry,
+            "import from \"./local\"\n",
+            "crate::local::value();",
+            dir.path(),
+            std::time::Duration::from_secs(5),
+            format,
+        )
+        .expect("stage");
+        assert_eq!(staged.len(), 1);
+    }
+    let missing_home = dir.path().join("missing-home");
+    std::fs::create_dir_all(missing_home.join("norma/src")).unwrap();
+    let unused = super::stage_rust_modules(
+        Some(&missing_home),
+        &compiler,
+        &entry,
+        "import from \"norma:missing\"\n",
+        "fn main() {}",
+        dir.path(),
+        std::time::Duration::from_secs(5),
+        false,
+    )
+    .expect("unused imports do not require staging");
+    assert!(unused.is_empty());
+    let log = std::fs::read_to_string(log).expect("read log");
+    let lines: Vec<_> = log.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains(&format!("--library-home {}", home.display())));
+    assert!(!lines[1].contains("--library-home"));
+    assert!(lines[1].contains("--format"));
 }

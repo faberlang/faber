@@ -464,7 +464,7 @@ fn dispatch(command: Command) {
         Command::Build(args) => {
             reject_in_memory_engine(args.target);
             reject_reader_locale_without_package(
-                args.locale.as_deref(),
+                args.source.locale.as_deref(),
                 std::slice::from_ref(&args.input),
                 args.package,
             );
@@ -490,8 +490,8 @@ fn dispatch(command: Command) {
                     target_explicit,
                     deny_warnings: args.deny_warnings,
                     deny_codes: args.deny,
-                    locale: args.locale,
-                    diagnostics_locale: args.diagnostics_locale,
+                    locale: args.source.locale,
+                    diagnostics_locale: args.source.diagnostics_locale,
                     diagnostic_mode: diagnostic_mode(args.no_diagnostics),
                 },
                 args.format,
@@ -507,9 +507,15 @@ fn dispatch(command: Command) {
         Command::Doc(args) => cmd_doc(&doc::DocCommand {
             input: args.input,
             json: args.json,
+            locale: args.source.locale,
+            diagnostics_locale: args.source.diagnostics_locale,
         }),
         Command::Cost(args) => {
-            reject_reader_locale_without_package(args.locale.as_deref(), &args.input, args.package);
+            reject_reader_locale_without_package(
+                args.source.locale.as_deref(),
+                &args.input,
+                args.package,
+            );
             cmd_cost(&args);
         }
         Command::Check(args) => cmd_check(args),
@@ -562,8 +568,8 @@ fn dispatch(command: Command) {
                 output: args.output,
                 diagnostic_mode: diagnostic_mode(args.no_diagnostics),
                 diagnostics_locale_pack: None,
-                locale: args.locale,
-                diagnostics_locale: args.diagnostics_locale,
+                locale: args.source.locale,
+                diagnostics_locale: args.source.diagnostics_locale,
                 output_mode: radix::module::codegen::OutputMode::Application,
                 module_name: None,
             };
@@ -619,6 +625,7 @@ fn dispatch(command: Command) {
         Command::Convert(args) => cmd_convert(&convert::ConvertCommand {
             diagnostic_mode: diagnostic_mode(args.no_diagnostics),
             paths: args.paths,
+            library_home: args.library.library_home,
             to: args.to,
             from: args.from,
             check: args.check,
@@ -679,7 +686,7 @@ fn dispatch(command: Command) {
 /// the package route. Package compilation and optional target refusals remain in
 /// `faber_cli::package`; this function neither lowers nor executes a program itself.
 fn cmd_check(args: crate::cli::CheckArgs) {
-    reject_reader_locale_without_package(args.locale.as_deref(), &args.input, args.package);
+    reject_reader_locale_without_package(args.source.locale.as_deref(), &args.input, args.package);
     validate_deny_codes(&args.deny);
     let check_target = args.target.map(crate::cli::FaberCliTarget::to_radix);
     if check_target.is_some() {
@@ -727,8 +734,8 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 deny_codes: args.deny,
                 diagnostic_mode: diagnostic_mode(args.no_diagnostics),
                 diagnostics_locale_pack: None,
-                locale: args.locale.clone(),
-                diagnostics_locale: args.diagnostics_locale.clone(),
+                locale: args.source.locale.clone(),
+                diagnostics_locale: args.source.diagnostics_locale.clone(),
             },
             true,
             args.json,
@@ -744,8 +751,8 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 deny_codes: args.deny,
                 diagnostic_mode: diagnostic_mode(args.no_diagnostics),
                 diagnostics_locale_pack: None,
-                locale: args.locale,
-                diagnostics_locale: args.diagnostics_locale,
+                locale: args.source.locale,
+                diagnostics_locale: args.source.diagnostics_locale,
             },
             args.complexity_budget,
             args.kernel_complexity_budget,
@@ -769,8 +776,8 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 deny_codes: args.deny,
                 diagnostic_mode: diagnostic_mode(args.no_diagnostics),
                 diagnostics_locale_pack: None,
-                locale: args.locale,
-                diagnostics_locale: args.diagnostics_locale,
+                locale: args.source.locale,
+                diagnostics_locale: args.source.diagnostics_locale,
             },
             false,
             false,

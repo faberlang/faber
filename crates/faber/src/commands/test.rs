@@ -126,7 +126,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
     // paths resolving to one package root.
     let input_path = faber_cli::package::absolutize_path(&args.path);
     if let Some(message) = locale_without_package_error(
-        args.locale.as_deref(),
+        args.source.locale.as_deref(),
         &[args.path.display().to_string()],
         false,
     ) {
@@ -136,6 +136,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
     // Keep an explicit reader-locale missing path on the stable package
     // diagnostic identity instead of leaking the raw discovery I/O error.
     if args
+        .source
         .locale
         .as_deref()
         .is_some_and(|locale| !locale.trim().is_empty())
@@ -246,8 +247,8 @@ pub(super) fn cmd_test(args: &TestArgs) {
     let (config, diagnostics_locale_pack) = match package::config_with_locale(
         analysis_target,
         &input_path,
-        args.locale.as_deref(),
-        args.diagnostics_locale.as_deref(),
+        args.source.locale.as_deref(),
+        args.source.diagnostics_locale.as_deref(),
     ) {
         Ok((config, locale_pack)) => (config.with_warn_policy(warn_policy), locale_pack),
         Err(diag) => {

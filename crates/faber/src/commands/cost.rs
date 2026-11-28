@@ -194,8 +194,8 @@ pub(super) fn cmd_cost(args: &CostArgs) {
     let input = package::absolutize_path(Path::new(&args.input[0]));
     match cost_report_for_input(
         &input,
-        args.locale.as_deref(),
-        args.diagnostics_locale.as_deref(),
+        args.source.locale.as_deref(),
+        args.source.diagnostics_locale.as_deref(),
         min_class,
     ) {
         Ok(report) => {
