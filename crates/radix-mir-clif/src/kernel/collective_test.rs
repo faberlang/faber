@@ -16,6 +16,7 @@ enum Probe {
     TypedExp,
     Product,
     Lift,
+    LiftScalar { op: MirLiftOp },
     LiftPair { op: MirLiftOp },
     DeclaredSum,
     CollectionSum,
@@ -80,6 +81,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
         ))),
         Probe::Product => Some(MirIntrinsic::Collection(MirCollectionOp::TensorMul)),
         Probe::Lift => Some(MirIntrinsic::TensorLift(MirLiftOp::Mul)),
+        Probe::LiftScalar { op } => Some(MirIntrinsic::TensorLift(op)),
         Probe::LiftPair { op } => Some(MirIntrinsic::TensorLift(op)),
         Probe::CollectionSum => Some(MirIntrinsic::Collection(MirCollectionOp::Sum)),
         Probe::DeclaredSum => Some(MirIntrinsic::FilumReduce(MirFilumReduceOp {
@@ -141,7 +143,10 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     };
     if let Some(intrinsic) = intrinsic {
         let mut args = vec![local(0)];
-        if matches!(probe, Probe::Product | Probe::Lift) {
+        if matches!(
+            probe,
+            Probe::Product | Probe::Lift | Probe::LiftScalar { .. }
+        ) {
             args.push(MirOperand::Constant(MirConstant::Float(
                 1.0 + 2_f64.powi(-24),
             )));
@@ -453,6 +458,54 @@ fn tensor_lift_arithmetic_computes_natively_in_binary32() {
                 assert_eq!(output[0].to_bits(), oracle.to_bits(), "{op:?} {name}");
             }
         }
+    }
+}
+
+#[test]
+fn tensor_lift_arithmetic_rounds_wide_scalar_operands_to_binary32() {
+    let right = 1.0 + 2_f64.powi(-24);
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the scalar constant is rounded to its binary32 operand before arithmetic"
+    )]
+    let rounded_right = right as f32;
+    let cases = [
+        (MirLiftOp::Add, -1.0_f32),
+        (MirLiftOp::Sub, 1.0_f32),
+        (MirLiftOp::Mul, 1.5_f32),
+        (MirLiftOp::Div, 1.0_f32),
+    ];
+    for (op, input) in cases {
+        let (status, output) = run(Probe::LiftScalar { op }, &[input], 1);
+        assert_eq!(status[0], abi::STATUS_OK, "{op:?}");
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "the oracle rounds the binary64 result to its binary32 tensor cell"
+        )]
+        let oracle = match op {
+            MirLiftOp::Add => (f64::from(input) + f64::from(rounded_right)) as f32,
+            MirLiftOp::Sub => (f64::from(input) - f64::from(rounded_right)) as f32,
+            MirLiftOp::Mul => (f64::from(input) * f64::from(rounded_right)) as f32,
+            MirLiftOp::Div => (f64::from(input) / f64::from(rounded_right)) as f32,
+            _ => unreachable!("the scalar probe covers only + - * /"),
+        };
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "the comparison models using the wide scalar without operand rounding"
+        )]
+        let unrounded_oracle = match op {
+            MirLiftOp::Add => (f64::from(input) + right) as f32,
+            MirLiftOp::Sub => (f64::from(input) - right) as f32,
+            MirLiftOp::Mul => (f64::from(input) * right) as f32,
+            MirLiftOp::Div => (f64::from(input) / right) as f32,
+            _ => unreachable!("the scalar probe covers only + - * /"),
+        };
+        assert_ne!(
+            oracle.to_bits(),
+            unrounded_oracle.to_bits(),
+            "{op:?} probe must detect missing operand rounding"
+        );
+        assert_eq!(output[0].to_bits(), oracle.to_bits(), "{op:?}");
     }
 }
 
