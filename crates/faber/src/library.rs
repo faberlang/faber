@@ -179,14 +179,32 @@ pub fn configure_embedded_library_home_if_unset() {
 /// manifest selects no home resets the setting (or installs the embedded home when
 /// `embedded_fallback` holds, matching a single-input run of the same gated command).
 ///
-/// Does not retain an earlier CLI flag selection: callers should use this only when no explicit
-/// home is meant to override per-file discovery. Reads manifests and may materialize cache files;
-/// failures act as no selection. As with [`configure_library_home`], setting and compilation must
-/// be coordinated across threads.
+/// Does not retain an earlier CLI flag selection: callers that accept `--library-home` should use
+/// [`reconfigure_library_home_for_input_with_override`] so an explicit flag wins over per-file
+/// discovery. Reads manifests and may materialize cache files; failures act as no selection. As
+/// with [`configure_library_home`], setting and compilation must be coordinated across threads.
 pub fn reconfigure_library_home_for_input(probe: &Path, embedded_fallback: bool) {
+    reconfigure_library_home_for_input_with_override(None, probe, embedded_fallback);
+}
+
+/// Re-resolve the process-wide library home for one input path, honoring an explicit CLI override.
+///
+/// Precedence matches [`configure_library_home`]: `flag` (made absolute against the current
+/// directory), else the nearest manifest's `[paths] library_home` walked up from `probe`, else the
+/// embedded Norma home when `embedded_fallback` holds. The Norma-only secondary home is always
+/// updated from `embedded_fallback` so `norma:*` imports keep working even when `flag` or the
+/// manifest points to a directory without `norma/`.
+pub fn reconfigure_library_home_for_input_with_override(
+    flag: Option<&Path>,
+    probe: &Path,
+    embedded_fallback: bool,
+) {
     let embedded = embedded_fallback.then(embedded_library_home).flatten();
     radix::program::set_norma_fallback_library_home(embedded.clone());
-    let chosen = manifest_library_home(Some(probe)).or(embedded);
+    let chosen = flag
+        .map(|flag| std::path::absolute(flag).unwrap_or_else(|_| flag.to_path_buf()))
+        .or_else(|| manifest_library_home(Some(probe)))
+        .or(embedded);
     radix::program::set_configured_library_home(chosen);
 }
 

@@ -111,6 +111,11 @@ never breaks where a newline changes meaning (annotation sugar, schema
 columns, the `if` of a guarded `throw`/`panic`, the `from` of copy-with-changes, a
 `return` value, `write` and extraction lists). An unbreakable span wider than N
 overflows. `--stdin` has no package, so only the flag applies.
+
+Library resolution: a library package's own `<provider>:*` imports resolve from
+its source root directly. External provider imports search `--library-home`
+first, else each file's nearest manifest `[paths] library_home`, with embedded
+Norma as fallback for `norma:*`.
 ";
 
 /// Long help distinguishing reader-locale conversion from same-locale formatting.
@@ -376,7 +381,10 @@ impl Command {
             ),
             Self::Run(args) => (args.library.library_home.clone(), Some(args.path.clone())),
             Self::Test(args) => (args.library.library_home.clone(), Some(args.path.clone())),
-            Self::Format(args) => (None, args.paths.first().cloned()),
+            Self::Format(args) => (
+                args.library.library_home.clone(),
+                args.paths.first().cloned(),
+            ),
             Self::Convert(args) => (None, args.paths.first().cloned()),
             Self::CheckLibrary(args) => (args.library.library_home.clone(), None),
             Self::Doctor(args) => (args.library.library_home.clone(), None),
@@ -540,6 +548,12 @@ pub struct FormatArgs {
     /// walking up).
     #[arg(value_name = "PATH")]
     pub paths: Vec<PathBuf>,
+
+    /// Library-home override for import resolution (`LibraryHomeArgs`);
+    /// `None` defers to each file's nearest manifest `[paths] library_home`
+    /// and then the embedded home
+    #[command(flatten)]
+    pub library: LibraryHomeArgs,
 
     /// Report files that would change without writing (the default; explicit
     /// spelling); exit 1 if any file would change

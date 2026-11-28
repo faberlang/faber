@@ -71,6 +71,9 @@ pub struct FormatCommand {
     pub diagnostic_mode: radix::services::DiagnosticMode,
     /// Files/directories to format; empty uses the current directory unless `stdin` is selected.
     pub paths: Vec<PathBuf>,
+    /// Explicit `--library-home` override; `Some` wins over per-file manifest
+    /// `[paths] library_home`, while `None` lets each file resolve its own manifest.
+    pub library_home: Option<PathBuf>,
     /// Explicit report-only mode; does not write successfully formatted output.
     pub check: bool,
     /// Print one resolved file with no report summary; multiple files are refused.
@@ -129,6 +132,9 @@ pub fn cmd_format(command: &FormatCommand) {
         if let Err(err) = std::io::stdin().read_to_string(&mut source) {
             eprintln!("error: failed to read <stdin>: {err}");
             exit_status::exit_no_input();
+        }
+        if let Some(flag) = command.library_home.as_deref() {
+            faber_cli::library::configure_library_home(Some(flag), None);
         }
         super::configure_embedded_library_fallback_if_needed(true);
         let path = Path::new("<stdin>");
@@ -189,9 +195,14 @@ pub fn cmd_format(command: &FormatCommand) {
                 continue;
             }
         };
-        // Each admitted file resolves its own library home. This happens only after discovery and
-        // source I/O succeeded, so invalid roots and unreadable files do not extract the fallback.
-        faber_cli::library::reconfigure_library_home_for_input(path, true);
+        // Each admitted file resolves its own library home (unless `--library-home` overrides).
+        // This happens only after discovery and source I/O succeeded, so invalid roots and
+        // unreadable files do not extract the fallback.
+        faber_cli::library::reconfigure_library_home_for_input_with_override(
+            command.library_home.as_deref(),
+            path,
+            true,
+        );
 
         let width = match effective_width(command, path) {
             Ok(width) => width,

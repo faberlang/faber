@@ -589,3 +589,217 @@ main {
         "the command needing Norma must find the embedded library"
     );
 }
+
+/// Issue #2986: `faber format` inside a library package resolves the package's
+/// own `<provider>:*` imports (sibling modules, package-internal helpers, files
+/// with `+++ faber test` self-imports, and sibling test files) without needing
+/// `--library-home` or `[paths] library_home`, even when the checkout directory
+/// name does not match the declared provider name.
+#[cfg(feature = "hir-faber")]
+#[test]
+fn format_library_resolves_own_provider_sibling_and_test_section_imports() {
+    let work = TempDir::new("faber-libhome-format-self-provider", "issue-2986");
+    let checkout = work.join("triga-worktree");
+    write(
+        &checkout.join("faber.toml"),
+        "[package]\nname = \"triga\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[locale]\nlocale = \"en\"\n",
+    );
+    write(
+        &checkout.join("src/base.fab"),
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n",
+            "+++ faber\n",
+            "@ public\n",
+            "fn offset() → int {\n",
+            "    return 2\n",
+            "}\n\n",
+            "@ internal\n",
+            "fn scale() → int {\n",
+            "    return 3\n",
+            "}\n",
+        ),
+    );
+    // Intentionally unformatted program body importing sibling `triga:base`,
+    // plus a `+++ faber test` section importing its own module path `triga:derived`.
+    let derived_path = checkout.join("src/derived.fab");
+    write(
+        &derived_path,
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n",
+            "+++ faber\n",
+            "import from \"triga:base\" let base\n\n",
+            "@ public\n",
+            "fn compute(int x) → int { return x * base.scale() + base.offset() }\n\n",
+            "+++ faber test\n",
+            "import from \"triga:derived\" let derived\n\n",
+            "test \"compute scales and offsets\" {\n",
+            "    assert derived.compute(4) ≡ 14\n",
+            "}\n",
+        ),
+    );
+    let extra_test_path = checkout.join("tests/derived_test.fab");
+    write(
+        &extra_test_path,
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n",
+            "+++ faber\n",
+            "import from \"triga:derived\" let derived\n\n",
+            "main { print derived.compute(4) }\n",
+        ),
+    );
+
+    // Report mode: detects drift on the unformatted files without refusing them.
+    let check_before = faber()
+        .args(["format", "--check", "."])
+        .current_dir(&checkout)
+        .output()
+        .expect("run faber format --check in library checkout");
+    assert_eq!(
+        check_before.status.code(),
+        Some(1),
+        "format --check should report drift (exit 1), not refusal:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check_before.stdout),
+        String::from_utf8_lossy(&check_before.stderr)
+    );
+    let check_stdout = String::from_utf8_lossy(&check_before.stdout);
+    assert!(
+        !check_stdout.contains("program refused"),
+        "library self-imports must not be refused:\nstdout: {check_stdout}\nstderr: {}",
+        String::from_utf8_lossy(&check_before.stderr)
+    );
+
+    // Write mode: formats sibling-importing modules and preserves the test section.
+    let write_out = faber()
+        .args(["format", "--write", "."])
+        .current_dir(&checkout)
+        .output()
+        .expect("run faber format --write in library checkout");
+    assert!(
+        write_out.status.success(),
+        "format --write must succeed inside a library package:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&write_out.stdout),
+        String::from_utf8_lossy(&write_out.stderr)
+    );
+    let formatted_derived = fs::read_to_string(&derived_path).expect("read formatted derived.fab");
+    assert!(
+        formatted_derived
+            .contains("fn compute(int x) → int {\n    return x * base.scale() + base.offset()\n}"),
+        "program body should be canonically formatted:\n{formatted_derived}"
+    );
+    assert!(
+        formatted_derived.contains("+++ faber test\nimport from \"triga:derived\" let derived"),
+        "+++ faber test section must be preserved:\n{formatted_derived}"
+    );
+
+    // Second check pass must be clean (idempotent).
+    let check_after = faber()
+        .args(["format", "--check", "."])
+        .current_dir(&checkout)
+        .output()
+        .expect("re-run faber format --check after write");
+    assert!(
+        check_after.status.success(),
+        "formatted library must be clean on re-check:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check_after.stdout),
+        String::from_utf8_lossy(&check_after.stderr)
+    );
+}
+
+/// Issue #2986: `faber format --library-home <DIR>` resolves external library
+/// imports (including nested exempla with no `[paths] library_home`, transitive
+/// sibling imports inside the library, and embedded `norma:*` fallback), and
+/// wins over a manifest's `[paths] library_home`.
+#[cfg(feature = "hir-faber")]
+#[test]
+fn format_resolves_external_library_through_flag_and_overrides_manifest() {
+    let work = TempDir::new("faber-libhome-format-flag", "issue-2986");
+    let home = work.join("vendor");
+    let provider = home.join("triga");
+    write(
+        &provider.join("faber.toml"),
+        "[package]\nname = \"triga\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[locale]\nlocale = \"en\"\n",
+    );
+    write(
+        &provider.join("src/base.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → int {\n    return 7\n}\n",
+    );
+    write(
+        &provider.join("src/derived.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"triga:base\" let base\n\n@ public\nfn doubled() → int {\n    return base.value() * 2\n}\n",
+    );
+
+    // Exemplum nested under the provider with its own package manifest and a
+    // bogus `[paths] library_home` so we also prove `--library-home` overrides
+    // the manifest key while embedded Norma stays available.
+    let consumer = provider.join("exempla/demo");
+    write(
+        &consumer.join("faber.toml"),
+        "[package]\nname = \"demo\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\nlibrary_home = \"missing-home\"\n\n[locale]\nlocale = \"en\"\n",
+    );
+    let entry = consumer.join("src/main.fab");
+    write(
+        &entry,
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n",
+            "+++ faber\n",
+            "import from \"triga:derived\" let derived\n",
+            "import from \"norma:console\" let console\n\n",
+            "fn answer() → int { return derived.doubled() }\n\n",
+            "main { console.print(\"ok\") }\n",
+        ),
+    );
+
+    // Without `--library-home`, the bogus manifest home cannot resolve `triga:derived`.
+    let without_flag = faber()
+        .args(["format", "--stdout"])
+        .arg(&entry)
+        .current_dir(&provider)
+        .output()
+        .expect("run faber format without --library-home");
+    assert!(
+        !without_flag.status.success(),
+        "format without --library-home should fail against the bogus manifest home"
+    );
+
+    // With `--library-home`, the flag wins over the manifest key and resolves
+    // both `triga:derived` (and its sibling `triga:base`) and embedded `norma:console`.
+    let stdout_out = faber()
+        .args(["format", "--library-home"])
+        .arg(&home)
+        .arg("--stdout")
+        .arg(&entry)
+        .current_dir(&provider)
+        .output()
+        .expect("run faber format --library-home --stdout");
+    assert!(
+        stdout_out.status.success(),
+        "format --library-home --stdout must succeed:\nstderr: {}",
+        String::from_utf8_lossy(&stdout_out.stderr)
+    );
+    let formatted = String::from_utf8_lossy(&stdout_out.stdout);
+    assert!(
+        formatted.contains("fn answer() → int {\n    return derived.doubled()\n}")
+            && formatted.contains("main {\n    console.print(\"ok\")\n}"),
+        "expected formatted body on stdout:\n{formatted}"
+    );
+
+    // Directory write mode with a relative `--library-home` resolved against cwd.
+    let write_out = faber()
+        .args(["format", "--library-home", "vendor", "--write"])
+        .arg(&consumer)
+        .current_dir(&*work)
+        .output()
+        .expect("run faber format --library-home --write");
+    assert!(
+        write_out.status.success(),
+        "format --library-home --write must succeed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&write_out.stdout),
+        String::from_utf8_lossy(&write_out.stderr)
+    );
+    let written = fs::read_to_string(&entry).expect("read formatted entry");
+    assert!(
+        written.contains("fn answer() → int {\n    return derived.doubled()\n}")
+            && written.contains("main {\n    console.print(\"ok\")\n}"),
+        "expected formatted body on disk:\n{written}"
+    );
+}

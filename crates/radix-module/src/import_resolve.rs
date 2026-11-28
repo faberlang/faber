@@ -143,13 +143,15 @@ impl fmt::Display for ImportResolveError {
 
 /// Locate an existing source file for a namespace import without reading its source.
 ///
-/// `from_file` anchors relative paths and package-root discovery; it need not itself be read.
-/// `templates == None` disables `§name/rest` resolution. Template values are joined to the
-/// nearest ancestor containing `faber.toml`; provider roots come from the configured home
-/// then the in-tree fallback; `norma:*` also searches its dedicated fallback between those
-/// homes. The first located provider shadows later homes even if its requested module is missing.
-/// Relative forms must start with `.`; bare source-root forms
-/// are handled separately by the program layer.
+/// `from_file` anchors relative paths, package-root discovery, and owning-library self-imports;
+/// it need not itself be read. `templates == None` disables `§name/rest` resolution. Template
+/// values are joined to the nearest ancestor containing `faber.toml`. For provider imports
+/// (`<provider>:<module>`), if `from_file` lives inside a package whose manifest declares
+/// `[library] provider = "<provider>"`, that package's own source root is authoritative and does
+/// not fall back to another home. Otherwise provider roots come from the configured home then
+/// the in-tree fallback; `norma:*` also searches its dedicated fallback between those homes. The
+/// first located provider shadows later homes even if its requested module is missing. Relative
+/// forms must start with `.`; bare source-root forms are handled separately by the program layer.
 ///
 /// File probing tries an explicit `.fab` file, replacement extension `.fab`, then `mod.fab`.
 /// Returned paths are not canonicalized. Only the relative branch applies canonical package
@@ -181,6 +183,16 @@ pub fn resolve_namespace_import(
     }
 
     if let Some(module_path) = import_path.strip_prefix("norma:") {
+        match resolve_self_provider_import(session, from_file, "norma", module_path) {
+            SelfProviderLookup::Resolved(path) => return Ok(path),
+            SelfProviderLookup::MissingModule => {
+                return Err(ImportResolveError {
+                    message: format!("norma import 'norma:{module_path}' not found in owning library package"),
+                    issue: "import_resolve_norma_not_found",
+                });
+            }
+            SelfProviderLookup::NotOwner => {}
+        }
         if let Some(path) = resolve_library_provider_import("norma", module_path) {
             return Ok(path);
         }
@@ -196,6 +208,18 @@ pub fn resolve_namespace_import(
         && !module_path.contains(':')
         && is_valid_provider_segment(provider)
     {
+        match resolve_self_provider_import(session, from_file, provider, module_path) {
+            SelfProviderLookup::Resolved(path) => return Ok(path),
+            SelfProviderLookup::MissingModule => {
+                return Err(ImportResolveError {
+                    message: format!(
+                        "provider import '{import_path}' not found in owning library package '{provider}'"
+                    ),
+                    issue: "import_resolve_provider_not_found",
+                });
+            }
+            SelfProviderLookup::NotOwner => {}
+        }
         if let Some(path) = resolve_library_provider_import(provider, module_path) {
             return Ok(path);
         }
@@ -480,8 +504,98 @@ fn resolve_library_provider_import(provider: &str, module_path: &str) -> Option<
     resolve_provider_module(&provider_repo, module_path)
 }
 
+/// Outcome of probing whether `from_file`'s own containing package owns a provider segment.
+enum SelfProviderLookup {
+    /// `from_file` belongs to a package declaring `[library] provider = "<provider>"`, and
+    /// `<module_path>` resolved inside that package's source root.
+    Resolved(PathBuf),
+    /// `from_file` belongs to the package owning `provider`, but `<module_path>` does not exist
+    /// inside its source root; callers must not fall back to another checkout in a library home.
+    MissingModule,
+    /// `from_file` is not inside a package declaring `[library] provider = "<provider>"`.
+    NotOwner,
+}
+
+/// Whether `path` is a synthetic/in-memory diagnostic label (such as `<stdin>`) or an
+/// unanchored nonexistent relative name that must not inherit the current working directory's
+/// package context.
+fn is_synthetic_input_path(path: &Path) -> bool {
+    let has_synthetic_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with('<') && name.ends_with('>'));
+    if has_synthetic_name {
+        return true;
+    }
+    !path.is_absolute() && !path.is_file()
+}
+
+/// Resolve `<provider>:<module_path>` directly against the importing file's own library package
+/// when that package's `faber.toml` declares `[library] provider = "<provider>"`.
+///
+/// Mirrors the package loader's self-provider lock entry so single-file routes (`faber format`,
+/// `faber check --air`, etc.) resolve a library's sibling `<provider>:*` imports without needing
+/// `--library-home` or a checkout directory name matching the provider segment. Reads exclusively
+/// from `[library] provider` (never `[package] provider`) to match `ManifestLibrary` and
+/// `ManifestPackage`'s `#[serde(deny_unknown_fields)]`, which `faber check` and `faber test`
+/// enforce. Synthetic input paths (such as `<stdin>`) are excluded so stdin never infers an
+/// owning package from the current working directory.
+fn resolve_self_provider_import(
+    session: &Session,
+    from_file: &Path,
+    provider: &str,
+    module_path: &str,
+) -> SelfProviderLookup {
+    if is_synthetic_input_path(from_file) {
+        return SelfProviderLookup::NotOwner;
+    }
+    let from = absolute_path(from_file);
+    let Some(package_root) = find_package_root_with_session(session, &from) else {
+        return SelfProviderLookup::NotOwner;
+    };
+    let Ok(manifest) = std::fs::read_to_string(package_root.join("faber.toml")) else {
+        return SelfProviderLookup::NotOwner;
+    };
+    if provider_name_from_manifest(&manifest).as_deref() != Some(provider) {
+        return SelfProviderLookup::NotOwner;
+    }
+    match resolve_provider_module(&package_root, module_path) {
+        Some(path) => SelfProviderLookup::Resolved(path),
+        None => SelfProviderLookup::MissingModule,
+    }
+}
+
+/// Validate a provider module path before joining it onto a source root.
+///
+/// Rejects empty strings, backslashes (Windows path separators and traversal), colons (drive
+/// prefixes or extra separators), leading/trailing/empty `/` segments, `.` or `..` segments, and
+/// any platform path component other than `Component::Normal`.
+fn is_safe_provider_module_path(module_path: &str) -> bool {
+    if module_path.is_empty()
+        || module_path.contains('\\')
+        || module_path.contains(':')
+        || contains_path_traversal(module_path)
+    {
+        return false;
+    }
+    if !module_path
+        .split('/')
+        .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+    {
+        return false;
+    }
+    let mut components = Path::new(module_path).components();
+    components.next().is_some()
+        && Path::new(module_path)
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+}
+
 /// Probe a selected provider checkout; a missing module does not search a later checkout.
 fn resolve_provider_module(provider_repo: &Path, module_path: &str) -> Option<PathBuf> {
+    if !is_safe_provider_module_path(module_path) {
+        return None;
+    }
     let source_root = installed_provider_source_root(provider_repo)?;
     resolve_fab_file(&source_root.join(module_path))
 }

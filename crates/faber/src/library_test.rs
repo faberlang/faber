@@ -333,6 +333,36 @@ fn reconfigure_library_home_for_input_resolves_each_input_independently() {
 }
 
 #[test]
+fn reconfigure_library_home_for_input_with_override_prefers_flag_over_manifest() {
+    let _guard = env_guard();
+    let _configured = ConfiguredHomeReset::clear();
+
+    let root = tempfile::tempdir().expect("temp");
+    let package = root.path().join("pkg");
+    std::fs::create_dir_all(package.join("src")).expect("package src");
+    std::fs::write(
+        package.join("faber.toml"),
+        "[paths]\nlibrary_home = \"manifest-home\"\n",
+    )
+    .expect("manifest");
+    let source = package.join("src/main.fab");
+    std::fs::write(&source, "main {\n}\n").expect("source");
+    let flag_home = root.path().join("flag-home");
+
+    reconfigure_library_home_for_input_with_override(Some(&flag_home), &source, true);
+    assert_eq!(
+        radix::program::configured_library_home_setting(),
+        Some(flag_home),
+        "explicit --library-home must win over per-file manifest [paths] library_home"
+    );
+    assert_eq!(
+        radix::program::norma_fallback_library_home_setting(),
+        embedded_library_home(),
+        "embedded Norma fallback stays installed alongside the flag override"
+    );
+}
+
+#[test]
 fn specifier_identity_is_not_manifest_derived() {
     assert_eq!(specifier_identity("norma"), SpecifierIdentity::Builtin);
     assert_eq!(specifier_identity("triga"), SpecifierIdentity::Package);

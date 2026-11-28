@@ -1309,6 +1309,22 @@ fn check_accepts_library_home_flag() {
 }
 
 #[test]
+fn format_accepts_library_home_flag() {
+    let cli = Cli::try_parse_from(["faber", "format", "--library-home", "/x", "src/main.fab"])
+        .expect("parse format --library-home");
+    let Some(crate::cli::Command::Format(args)) = cli.command else {
+        panic!("expected format subcommand");
+    };
+    assert_eq!(
+        args.library.library_home.as_deref(),
+        Some(std::path::Path::new("/x"))
+    );
+    let (flag, probe) = crate::cli::Command::Format(args).library_home_inputs();
+    assert_eq!(flag.as_deref(), Some(std::path::Path::new("/x")));
+    assert_eq!(probe.as_deref(), Some(std::path::Path::new("src/main.fab")));
+}
+
+#[test]
 fn cli_parses_check_library_subcommand() {
     let cli =
         Cli::try_parse_from(["faber", "check-library", "norma"]).expect("parse check-library");

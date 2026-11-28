@@ -817,3 +817,204 @@ fn installed_provider_source_root_falls_back_to_src_when_source_is_dir() {
     let root = installed_provider_source_root(&provider);
     assert_eq!(root, Some(provider.clone()));
 }
+
+// ── Self-provider resolution inside a library package ────────────────────────
+
+#[test]
+fn resolve_namespace_import_resolves_owning_library_provider_without_library_home() {
+    let dir = crate::test_support::test_temp_dir("self-provider-resolve");
+    // Checkout directory name deliberately differs from `[library] provider`.
+    let pkg = dir.path().join("triga-worktree");
+    std::fs::create_dir_all(pkg.join("src")).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"triga\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    )
+    .unwrap();
+    let sibling = pkg.join("src/base.fab");
+    let consumer = pkg.join("src/derived.fab");
+    std::fs::write(&sibling, "@ public\nfn value() → int {\n    return 1\n}\n").unwrap();
+    std::fs::write(&consumer, "import from \"triga:base\" let base\n").unwrap();
+
+    // Point the thread library home at an unrelated empty directory so resolution
+    // can succeed only through the owning package's manifest.
+    let empty_home = dir.path().join("empty-home");
+    std::fs::create_dir_all(&empty_home).unwrap();
+    let previous = library_home_test_support::set_thread_library_home(Some(empty_home));
+
+    let resolved = resolve_namespace_import(&fresh_session(), &consumer, "triga:base", None);
+    let missing = resolve_namespace_import(&fresh_session(), &consumer, "triga:nonexistent", None);
+    let traversal = resolve_namespace_import(&fresh_session(), &consumer, "triga:../faber", None);
+
+    library_home_test_support::set_thread_library_home(previous);
+
+    assert_eq!(resolved, Ok(sibling));
+    assert_eq!(
+        missing
+            .expect_err("missing module in owning package must fail")
+            .issue,
+        "import_resolve_provider_not_found"
+    );
+    assert_eq!(
+        traversal
+            .expect_err("traversal in provider module path must fail")
+            .issue,
+        "import_resolve_provider_not_found"
+    );
+}
+
+#[test]
+fn resolve_namespace_import_owning_library_shadows_stale_library_home_copy() {
+    let dir = crate::test_support::test_temp_dir("self-provider-shadows-home");
+    let stale_home = dir.path().join("stale-home");
+    std::fs::create_dir_all(stale_home.join("triga/src")).unwrap();
+    std::fs::write(stale_home.join("triga/src/only_in_stale.fab"), "").unwrap();
+
+    let pkg = dir.path().join("triga-local");
+    std::fs::create_dir_all(pkg.join("src")).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"triga\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    )
+    .unwrap();
+    let consumer = pkg.join("src/derived.fab");
+    std::fs::write(&consumer, "").unwrap();
+
+    let previous = library_home_test_support::set_thread_library_home(Some(stale_home));
+    let missing = resolve_namespace_import(&fresh_session(), &consumer, "triga:only_in_stale", None);
+    library_home_test_support::set_thread_library_home(previous);
+
+    assert_eq!(
+        missing
+            .expect_err("missing module in owning package must not fall back to stale library home")
+            .issue,
+        "import_resolve_provider_not_found"
+    );
+}
+
+#[test]
+fn resolve_namespace_import_ignores_invalid_package_table_provider_key() {
+    // `ManifestPackage` denies unknown fields (`provider` lives exclusively under
+    // `[library]`), so `[package] provider = ...` must not be treated as a valid
+    // owning library declaration.
+    let dir = crate::test_support::test_temp_dir("self-provider-rejects-package-key");
+    let pkg = dir.path().join("triga-invalid");
+    std::fs::create_dir_all(pkg.join("src")).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"triga\"\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    )
+    .unwrap();
+    std::fs::write(pkg.join("src/base.fab"), "@ public\nfn value() → int {\n    return 1\n}\n").unwrap();
+    let consumer = pkg.join("src/derived.fab");
+    std::fs::write(&consumer, "import from \"triga:base\" let base\n").unwrap();
+
+    let empty_home = dir.path().join("empty-home");
+    std::fs::create_dir_all(&empty_home).unwrap();
+    let previous = library_home_test_support::set_thread_library_home(Some(empty_home));
+    let resolved = resolve_namespace_import(&fresh_session(), &consumer, "triga:base", None);
+    library_home_test_support::set_thread_library_home(previous);
+
+    assert_eq!(
+        resolved
+            .expect_err("[package] provider is invalid and must not resolve as an owning library")
+            .issue,
+        "import_resolve_provider_not_found"
+    );
+}
+
+#[test]
+fn resolve_provider_module_rejects_windows_and_non_normal_paths() {
+    assert!(is_safe_provider_module_path("base"));
+    assert!(is_safe_provider_module_path("sub/helper"));
+    assert!(is_safe_provider_module_path("sub/helper.fab"));
+
+    for bad in [
+        "",
+        "..",
+        ".",
+        "../secret",
+        "a/../b",
+        "/etc/passwd",
+        r"..\secret",
+        r"a\..\b",
+        r"a\b",
+        r"C:\secret",
+        "C:/secret",
+        "./base",
+        "sub//base",
+        "sub/",
+    ] {
+        assert!(
+            !is_safe_provider_module_path(bad),
+            "provider module path `{bad}` must be rejected"
+        );
+    }
+
+    let dir = crate::test_support::test_temp_dir("provider-windows-traversal");
+    let pkg = dir.path().join("triga-win");
+    std::fs::create_dir_all(pkg.join("src")).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"triga\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    )
+    .unwrap();
+    let consumer = pkg.join("src/derived.fab");
+    std::fs::write(&consumer, "").unwrap();
+    std::fs::write(pkg.join("secret.fab"), "").unwrap();
+
+    for specifier in [
+        r"triga:..\secret",
+        r"triga:a\..\b",
+        r"triga:C:\secret",
+        "triga:C:/secret",
+        r"norma:..\secret",
+        r"norma:C:\secret",
+    ] {
+        assert!(
+            resolve_namespace_import(&fresh_session(), &consumer, specifier, None).is_err(),
+            "provider import `{specifier}` must be rejected"
+        );
+    }
+}
+
+#[test]
+fn resolve_namespace_import_excludes_synthetic_input_paths_from_owning_package() {
+    let dir = crate::test_support::test_temp_dir("self-provider-synthetic-path");
+    let pkg = dir.path().join("triga-synthetic");
+    std::fs::create_dir_all(pkg.join("src")).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"triga\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    )
+    .unwrap();
+    std::fs::write(pkg.join("src/base.fab"), "@ public\nfn value() → int {\n    return 1\n}\n").unwrap();
+
+    assert!(is_synthetic_input_path(Path::new("<stdin>")));
+    assert!(is_synthetic_input_path(Path::new("<memory>")));
+    assert!(is_synthetic_input_path(&pkg.join("<stdin>")));
+    assert!(is_synthetic_input_path(Path::new("nonexistent_relative.fab")));
+    assert!(!is_synthetic_input_path(&pkg.join("src/base.fab")));
+
+    // Even when `<stdin>` is anchored inside a library checkout directory, owning-package
+    // discovery must skip it and fall through to library-home lookup (which is empty here).
+    let empty_home = dir.path().join("empty-home");
+    std::fs::create_dir_all(&empty_home).unwrap();
+    let previous = library_home_test_support::set_thread_library_home(Some(empty_home));
+    let stdin_anchored = resolve_namespace_import(&fresh_session(), &pkg.join("<stdin>"), "triga:base", None);
+    let stdin_bare = resolve_namespace_import(&fresh_session(), Path::new("<stdin>"), "triga:base", None);
+    library_home_test_support::set_thread_library_home(previous);
+
+    assert_eq!(
+        stdin_anchored
+            .expect_err("synthetic <stdin> path must not resolve against an owning package")
+            .issue,
+        "import_resolve_provider_not_found"
+    );
+    assert_eq!(
+        stdin_bare
+            .expect_err("bare <stdin> path must not resolve against an owning package")
+            .issue,
+        "import_resolve_provider_not_found"
+    );
+}

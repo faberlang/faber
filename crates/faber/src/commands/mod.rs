@@ -627,6 +627,7 @@ fn dispatch(command: Command) {
         Command::Format(args) => cmd_format(&format::FormatCommand {
             diagnostic_mode: diagnostic_mode(args.no_diagnostics),
             paths: args.paths,
+            library_home: args.library.library_home,
             check: args.check,
             stdout: args.stdout,
             write: args.write,
