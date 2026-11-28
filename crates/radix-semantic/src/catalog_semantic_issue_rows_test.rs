@@ -467,7 +467,11 @@ fn explicit_value_marker_and_capture_have_distinct_catalog_help() {
         let args = [DiagnosticArg::new("issue", issue)];
         let help = super::semantic_help(SemanticErrorKind::BoundedBufferCapture, &args).unwrap();
         for marker in ["copy", "own", "ref"] {
-            assert!(help.contains(marker), "{issue}: {help}");
+            assert_eq!(
+                help.contains(marker),
+                issue != "bounded_buffer_capture",
+                "{issue}: {help}"
+            );
         }
         assert_eq!(
             help.contains("closure parameter"),

@@ -495,7 +495,7 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
             if matches!(arg_value(args, "issue"), Some("bounded_buffer_named_place" | "explicit_value_needs_marker")) {
                 "bounded buffers are explicit values: bind with `copy`, `own`, or `ref`"
             } else {
-                "bounded buffers are explicit values: bind with `copy`, `own`, or `ref`, or pass the buffer as a closure parameter instead"
+                "bounded buffers cannot be captured from a named place; pass the buffer as a closure parameter instead"
             }.to_owned(),
         ),
         SemanticErrorKind::Warning(WarningKind::MonomorphicHoleSolvedToUnion) => {

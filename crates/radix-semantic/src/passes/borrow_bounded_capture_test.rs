@@ -31,8 +31,12 @@ fn assert_sem067(errors: &[crate::SemanticError]) {
         assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
         let help = crate::catalog_semantic::semantic_help(error.kind, &error.args)
             .expect("SEM067 has parameter-passing help");
-        for choice in ["`copy`", "`own`", "`ref`", "closure parameter"] {
-            assert!(help.contains(choice), "missing {choice:?} in help: {help}");
+        assert!(help.contains("closure parameter"), "{help}");
+        for choice in ["`copy`", "`own`", "`ref`"] {
+            assert!(
+                !help.contains(choice),
+                "misleading {choice:?} in help: {help}"
+            );
         }
     }
 }

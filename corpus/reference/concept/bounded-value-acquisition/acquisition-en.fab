@@ -1,0 +1,27 @@
++++ toml
+term = "bounded-value-acquisition"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "array_literal", "expression"]
+category = "binding"
+summary = "A named bounded buffer can be copied, moved, or borrowed read-only."
+syntax = "let list<int, size 4> b ← copy a"
+related = ["copy", "own", "ref"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int, size 4> a ← [1]
+    let list<int, size 4> b ← copy a
+    ref list<int, size 4> view ← a
+    print view[0]
+    let list<int, size 4> c ← own a
+    let (list<int, size 4>) → int read ← (list<int, size 4> values) → int ∴ values[0]
+    print b[0] + read(c)
+}
+
++++ text stdout
+1
+2

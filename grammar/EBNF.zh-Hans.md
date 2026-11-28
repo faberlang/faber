@@ -1402,6 +1402,28 @@ and `const ?` are refused by name. A `let` marker may be omitted from any
 element are retired: omit a discarded loop binder, write `let int ? ← e`, and
 write `[?, medius, ?]` for discarded array elements.
 
+### Values and acquisitions
+
+Types have three relevant categories: scalars copy as values; bounded buffers are
+explicit inline values that deep-copy and never share; unbounded reference
+containers (such as `lista<T>`, maps and sets) may share. Bounded buffers include
+fixed and ranged `lista<T, 维度 N>` / `lista<T, 维度 lo ‥ hi>`,
+`textus<维度 N>`, `ascii<维度 N>`, and bounded queues and stacks.
+
+An acquisition of a bounded buffer from a named place into a binding, field store, construction
+field or container-read binding, or a field return, requires an explicit choice:
+An explicit copy (la `exemplum`, en `copy`) makes an independent deep copy;
+an explicit move (la `penes`, en `own`) makes the source dead; or
+`借自` binds a read-only borrowed view. There is no writable alias in
+bindings. Fresh literals, call results and explicit copy expressions need no marker;
+function arguments follow their parameter modes (unmarked and `借自` borrow
+read-only, `传入` is exclusive in-out, and move and copy modes echo at the call).
+Returning a local at its last use is a move and needs no marker.
+
+A closure cannot capture a bounded buffer from a named place at all: pass it
+as a closure parameter instead. Acquisition markers do not repair a capture;
+closures otherwise share enclosing scope by reference.
+
 ### Variables
 
 

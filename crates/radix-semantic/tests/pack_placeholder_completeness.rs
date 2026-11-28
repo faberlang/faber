@@ -470,7 +470,11 @@ fn bounded_named_place_and_capture_render_localized_guidance() {
             } else {
                 ["exemplum", "penes", "de"]
             } {
-                assert!(help.contains(keyword), "{locale} {issue}: {help}");
+                assert_eq!(
+                    help.contains(keyword),
+                    issue != "bounded_buffer_capture",
+                    "{locale} {issue}: {help}"
+                );
             }
             if issue == "bounded_buffer_capture" {
                 assert!(help.contains(if locale == "en" {
