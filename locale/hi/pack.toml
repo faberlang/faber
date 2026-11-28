@@ -785,10 +785,6 @@ help = "खंड उस कर्नेल का स्तर अपनात�
 message = "कर्नेल स्तर के लिए कर्नेल फ़ंक्शन चाहिए"
 help = "स्तर को `@ {nucleum}` फ़ंक्शन घोषणा पर लिखें, या हटा दें"
 
-[diagnostics.PARSE018.issues.nucleum_fragment_conflicts_with_fragment]
-message = "`@ nucleum` fragment ग्राफ़िक्स fragment annotation से टकराता है"
-help = "fragment annotation में से एक हटाएं"
-
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
 message = "`@ {nucleum}` {keyword} mode समाप्त कर दिया गया है"
 help = "`@ {nucleum}` {keyword} annotation हटाएं"

@@ -829,10 +829,6 @@ help = "fragment 沿用組合它的 kernel 的層級；請把層級寫在那個 
 message = "kernel 層級需要 kernel 函式"
 help = "把層級寫在 `@ {nucleum}` 函式宣告上，或刪除它"
 
-[diagnostics.PARSE018.issues.nucleum_fragment_conflicts_with_fragment]
-message = "`@ nucleum` fragment 與圖形 fragment annotation 衝突"
-help = "移除其中一個 fragment annotation"
-
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
 message = "`@ {nucleum}` {keyword} 模式已廢棄"
 help = "請移除 `@ {nucleum}` {keyword} annotation"

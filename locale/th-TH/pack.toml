@@ -785,10 +785,6 @@ help = "ส่วนย่อยใช้ระดับของเคอร์
 message = "ระดับเคอร์เนลต้องใช้กับฟังก์ชันเคอร์เนล"
 help = "เขียนระดับที่การประกาศฟังก์ชัน `@ {nucleum}` หรือลบออก"
 
-[diagnostics.PARSE018.issues.nucleum_fragment_conflicts_with_fragment]
-message = "fragment `@ nucleum` ขัดแย้งกับ graphics fragment annotation"
-help = "ลบ fragment annotation รายการใดรายการหนึ่ง"
-
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
 message = "โหมด {keyword} ของ `@ {nucleum}` เลิกใช้แล้ว"
 help = "ลบ annotation `@ {nucleum}` {keyword}"

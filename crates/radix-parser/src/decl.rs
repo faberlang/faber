@@ -3513,8 +3513,8 @@ impl Parser {
     /// remain parsed field records for later consumers. An empty vector means no annotation was
     /// present.
     /// Bare forms needing line termination are checked against raw newlines, not trivia-skipping
-    /// peeks. Duplicate kernel markers and kernel-fragment conflicts return errors after the stack
-    /// is read; other annotation-family compatibility checks are left to consumers.
+    /// peeks. Duplicate kernel markers return errors after the stack is read; other annotation-
+    /// family compatibility checks are left to consumers.
     fn parse_annotations(&mut self) -> Result<Vec<Annotation>, ParseError> {
         let mut annotations = Vec::new();
 

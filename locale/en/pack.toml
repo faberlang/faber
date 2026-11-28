@@ -1340,10 +1340,6 @@ help = "a fragment uses the tier of the kernel that composes it; put the tier on
 message = "a kernel tier needs a kernel function"
 help = "write the tier on an `@ {nucleum}` function declaration, or remove it"
 
-[diagnostics.PARSE018.issues.nucleum_fragment_conflicts_with_fragment]
-message = "a `@ {nucleum}` fragment conflicts with a graphics fragment annotation"
-help = "remove one of the fragment annotations"
-
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
 message = "the `@ {nucleum}` {keyword} mode is retired"
 help = "remove the `@ {nucleum}` {keyword} annotation"

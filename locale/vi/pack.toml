@@ -817,10 +817,6 @@ help = "mảnh dùng mức của kernel ghép nó; hãy đặt mức trên kerne
 message = "mức kernel cần một hàm kernel"
 help = "viết mức trên khai báo hàm `@ {nucleum}`, hoặc xóa nó"
 
-[diagnostics.PARSE018.issues.nucleum_fragment_conflicts_with_fragment]
-message = "fragment `@ nucleum` xung đột với graphics fragment annotation"
-help = "xóa một trong các fragment annotation"
-
 [diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
 message = "chế độ {keyword} của `@ {nucleum}` đã ngừng sử dụng"
 help = "hãy xóa annotation `@ {nucleum}` {keyword}"
