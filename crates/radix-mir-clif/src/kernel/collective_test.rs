@@ -12,7 +12,15 @@ use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
 enum Probe {
     Copy,
     Fill,
-    FillTensor,
+    FillTensor {
+        /// A rank-one receiver filled by a rank-zero fill tensor (otherwise a
+        /// rank-two receiver filled by rank-one rows).
+        scalar_rows: bool,
+        /// The fill's extent reads the column scalar, so its shape mismatches
+        /// the receiver's prefix at run time (with `scalar_rows`, the fill
+        /// carries a whole extra axis instead and declines at compile).
+        mismatched: bool,
+    },
     Transpose,
     UnaryExp,
     TypedExp,
@@ -53,7 +61,14 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     let element = types.sized_numeric(Primitive::Fractus, width);
     let float = MirType::semantic(element);
     let integer = MirType::semantic(types.primitive(Primitive::Numerus));
-    let dims: &[u64] = if matches!(probe, Probe::Transpose) {
+    let dims: &[u64] = if matches!(
+        probe,
+        Probe::Transpose
+            | Probe::FillTensor {
+                scalar_rows: false,
+                ..
+            }
+    ) {
         &[2, 3]
     } else {
         &[4]
@@ -77,6 +92,19 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     };
     let bool_element = types.primitive(Primitive::Bivalens);
     let bool_tensor = MirType::semantic(types.tensor_with_shape(bool_element, shape));
+    // The row fill operand: rank-one rows of the receiver's last axis, or one
+    // rank-zero cell expanding across a rank-one receiver.
+    let fill_tensor = if let Probe::FillTensor { scalar_rows, .. } = probe {
+        let axes = if scalar_rows {
+            Vec::new()
+        } else {
+            vec![types.intern_index(IndexExpr::Literal(2))]
+        };
+        let shape = types.intern_index(IndexExpr::Tuple(axes));
+        MirType::semantic(types.tensor_with_shape(element, shape))
+    } else {
+        tensor
+    };
     let local = |id| MirOperand::Place(MirPlace::local(MirLocalId(id)));
     let param = |id, ty| MirParam {
         local: MirLocalId(id),
@@ -88,7 +116,10 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     let scalar_result = matches!(probe, Probe::DeclaredSum | Probe::CollectionSum);
     let two_tensor = matches!(
         probe,
-        Probe::LiftPair { .. } | Probe::MaskSelect { .. } | Probe::MaskInput | Probe::FillTensor
+        Probe::LiftPair { .. }
+            | Probe::MaskSelect { .. }
+            | Probe::MaskInput
+            | Probe::FillTensor { .. }
     );
     let input_ty = if matches!(probe, Probe::MaskInput) {
         bool_tensor
@@ -100,7 +131,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     let mut functions = Vec::new();
     let intrinsic = match probe {
         Probe::Copy | Probe::UnaryExp | Probe::MaskSelect { .. } | Probe::MaskInput => None,
-        Probe::Fill | Probe::FillTensor => {
+        Probe::Fill | Probe::FillTensor { .. } => {
             Some(MirIntrinsic::Collection(MirCollectionOp::TensorFill))
         }
         Probe::Transpose => Some(MirIntrinsic::Collection(MirCollectionOp::TensorTranspose)),
@@ -179,7 +210,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                 1.0 + 2_f64.powi(-24),
             )));
         }
-        if matches!(probe, Probe::LiftPair { .. } | Probe::FillTensor) {
+        if matches!(probe, Probe::LiftPair { .. } | Probe::FillTensor { .. }) {
             args.push(local(1));
         }
         if matches!(probe, Probe::Scan { .. }) {
@@ -300,7 +331,17 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
             source: None,
             name: None,
             params: if two_tensor {
-                vec![param(0, input_ty), param(1, tensor)]
+                vec![
+                    param(0, input_ty),
+                    param(
+                        1,
+                        if matches!(probe, Probe::FillTensor { .. }) {
+                            fill_tensor
+                        } else {
+                            tensor
+                        },
+                    ),
+                ]
             } else {
                 vec![param(0, tensor)]
             },
@@ -315,7 +356,13 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                 MirLocal {
                     id: MirLocalId(1),
                     name: None,
-                    ty: if two_tensor { tensor } else { float },
+                    ty: if matches!(probe, Probe::FillTensor { .. }) {
+                        fill_tensor
+                    } else if two_tensor {
+                        tensor
+                    } else {
+                        float
+                    },
                     mutable: !two_tensor,
                     span,
                 },
@@ -389,18 +436,30 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                 },
                 extent_args: match probe {
                     Probe::Transpose => vec![2, 3],
-                    Probe::LiftPair { .. }
-                    | Probe::MaskSelect { .. }
-                    | Probe::MaskInput
-                    | Probe::FillTensor => vec![3],
+                    Probe::FillTensor {
+                        scalar_rows: false, ..
+                    } => vec![3, 4],
+                    Probe::FillTensor { .. } => vec![3],
+                    Probe::LiftPair { .. } | Probe::MaskSelect { .. } | Probe::MaskInput => vec![3],
                     _ => vec![2],
                 },
             }];
             if two_tensor {
-                bindings.push(BindingFact::Tensor {
-                    codec,
-                    extent_args: vec![4],
-                });
+                let extent_args = match probe {
+                    Probe::FillTensor {
+                        scalar_rows: true,
+                        mismatched: true,
+                    } => vec![3, 4],
+                    Probe::FillTensor {
+                        mismatched: true, ..
+                    } => vec![4],
+                    Probe::FillTensor {
+                        scalar_rows: true, ..
+                    } => Vec::new(),
+                    Probe::FillTensor { .. } => vec![3],
+                    _ => vec![4],
+                };
+                bindings.push(BindingFact::Tensor { codec, extent_args });
             }
             bindings.push(BindingFact::Output { codec });
             bindings.push(BindingFact::Scalar {
@@ -412,7 +471,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                     | Probe::LiftPair { .. }
                     | Probe::MaskSelect { .. }
                     | Probe::MaskInput
-                    | Probe::FillTensor
+                    | Probe::FillTensor { .. }
             ) {
                 bindings.push(BindingFact::Scalar {
                     codec: CellCodec::U32,
@@ -805,9 +864,79 @@ fn tensor_fill_scalar_uses_receiver_shape() {
 }
 
 #[test]
-#[should_panic(expected = "kernel tensor fill requires a float scalar")]
-fn tensor_fill_tensor_operand_still_declines() {
-    compile(Probe::FillTensor);
+fn tensor_fill_row_broadcast_fills_rank_two_rows() {
+    let kernel = compile(Probe::FillTensor {
+        scalar_rows: false,
+        mismatched: false,
+    });
+    let receiver = [0.0_f32; 6];
+    let fill = [1.5_f32, -2.5];
+    let mut output = [-99.0_f32; 6];
+    let status = run_cells(&kernel, &[&receiver, &fill], &mut output, &[2, 3]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [1.5, 1.5, 1.5, -2.5, -2.5, -2.5]);
+    // The broadcast copies fill cells without arithmetic, so special values
+    // reach the output with their bits intact, one row per fill cell.
+    let nan = f32::from_bits(0x7fc0_a5a5);
+    let fill = [-0.0_f32, nan];
+    let mut output = [9.0_f32; 6];
+    let status = run_cells(&kernel, &[&receiver, &fill], &mut output, &[2, 3]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    for cell in &output[..3] {
+        assert_eq!(cell.to_bits(), (-0.0_f32).to_bits());
+    }
+    for cell in &output[3..] {
+        assert_eq!(cell.to_bits(), nan.to_bits());
+    }
+    // A zero-sized last axis, or no rows at all, leaves no cells to write and
+    // never divides by the empty axis.
+    let status = run_cells::<f32>(&kernel, &[&[], &[]], &mut [], &[2, 0]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    let status = run_cells::<f32>(&kernel, &[&[], &[]], &mut [], &[0, 3]);
+    assert_eq!(status[0], abi::STATUS_OK);
+}
+
+#[test]
+fn tensor_fill_row_broadcast_expands_a_rank_zero_fill() {
+    let kernel = compile(Probe::FillTensor {
+        scalar_rows: true,
+        mismatched: false,
+    });
+    let receiver = [0.0_f32; 4];
+    let fill = [2.5_f32];
+    let mut output = [-99.0_f32; 4];
+    let status = run_cells(&kernel, &[&receiver, &fill], &mut output, &[4]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [2.5; 4]);
+    // No rows: the rank-zero cell is never indexed.
+    let status = run_cells::<f32>(&kernel, &[&[], &fill], &mut [], &[0]);
+    assert_eq!(status[0], abi::STATUS_OK);
+}
+
+#[test]
+fn tensor_fill_row_broadcast_is_fatal_on_a_prefix_mismatch() {
+    let kernel = compile(Probe::FillTensor {
+        scalar_rows: false,
+        mismatched: true,
+    });
+    let receiver = [0.0_f32; 6];
+    // The fill's extent reads the column scalar: three rows against a
+    // receiver whose prefix holds two.
+    let fill = [9.0_f32; 3];
+    let mut output = [-99.0_f32; 6];
+    let status = run_cells(&kernel, &[&receiver, &fill], &mut output, &[2, 3]);
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(output, [-99.0; 6]);
+}
+
+#[test]
+#[should_panic(expected = "kernel tensor operand rank mismatch")]
+fn tensor_fill_row_broadcast_declines_a_wrong_rank_fill() {
+    // A rank-two fill against a rank-one receiver has no row shape.
+    compile(Probe::FillTensor {
+        scalar_rows: true,
+        mismatched: true,
+    });
 }
 
 #[test]

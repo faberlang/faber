@@ -21,7 +21,7 @@ pub(super) enum TensorExpression {
     Scalar(Scalar),
     Fill {
         shape: TensorBinding,
-        value: Scalar,
+        value: FillValue,
         element: MirType,
     },
     /// MIR unary exp maps logical f64 values without a typed element store.
@@ -42,6 +42,15 @@ pub(super) enum TensorExpression {
         args: Vec<Rc<TensorExpression>>,
         element: MirType,
     },
+}
+
+/// The value a `tensor fill` writes into every receiver cell: one scalar
+/// broadcast, or a dense tensor whose cell `r` fills the receiver's row `r`
+/// (the AIR row broadcast, whose shape is the receiver's shape without the
+/// last axis).
+pub(super) enum FillValue {
+    Scalar(Scalar),
+    Row(TensorBinding),
 }
 
 impl TensorExpression {
@@ -201,19 +210,40 @@ impl KernelLowerer<'_, '_> {
                 .filter(|_| receiver.projections.is_empty())
                 .map(owned_binding)
                 .ok_or("kernel tensor fill requires a dense receiver")?;
-            if self.tensor_operand(fill).is_some()
-                || !matches!(
-                    self.types.get(element.semantic_id()),
-                    SemanticType::Primitive(Primitive::Fractus)
-                        | SemanticType::SizedNumeric(
-                            Primitive::Fractus,
-                            NumericWidth::F32 | NumericWidth::F64
-                        )
-                )
-            {
-                return Err("kernel tensor fill requires a float scalar".to_owned());
+            // A tensor fill operand is the row broadcast: one fill cell spreads
+            // across the receiver's last axis, so the fill's dense source holds
+            // one cell per receiver row. A deeper tensor operand has no row
+            // form here and declines, like the gather's non-binding operands.
+            let fill_operand = self.tensor_operand(fill);
+            let row_fill = match fill_operand.as_deref() {
+                Some(TensorExpression::Source(binding)) => {
+                    let fill = owned_binding(binding);
+                    // The broadcast reads the fill's cells, so like every bulk
+                    // source it must not observe a stale launch snapshot.
+                    self.require_unchanged_snapshot(&fill)?;
+                    Some(fill)
+                }
+                Some(_) => return Err("kernel tensor fill requires a dense fill source".to_owned()),
+                None => None,
+            };
+            if !matches!(
+                self.types.get(element.semantic_id()),
+                SemanticType::Primitive(Primitive::Fractus)
+                    | SemanticType::SizedNumeric(
+                        Primitive::Fractus,
+                        NumericWidth::F32 | NumericWidth::F64
+                    )
+            ) {
+                return Err(if row_fill.is_some() {
+                    "kernel tensor fill requires float elements".to_owned()
+                } else {
+                    "kernel tensor fill requires a float scalar".to_owned()
+                });
             }
-            let value = self.eval_operand(fill)?;
+            let value = match row_fill {
+                Some(fill) => FillValue::Row(fill),
+                None => FillValue::Scalar(self.eval_operand(fill)?),
+            };
             self.tensor_values.insert(
                 Self::slot_key(destination),
                 Rc::new(TensorExpression::Fill {
@@ -354,7 +384,7 @@ impl KernelLowerer<'_, '_> {
     ) -> Result<(), String> {
         match expression {
             TensorExpression::Scalar(_) => Ok(()),
-            TensorExpression::Fill { shape, .. } => {
+            TensorExpression::Fill { shape, value, .. } => {
                 if shape.extent_args.len() != domain.len() {
                     return Err("kernel tensor operand rank mismatch".to_owned());
                 }
@@ -363,6 +393,20 @@ impl KernelLowerer<'_, '_> {
                     let b = self.load_u32_binding(*b);
                     let mismatch = self.builder.ins().icmp(IntCC::NotEqual, a, b);
                     self.branch_if(mismatch, self.fatal_bounds);
+                }
+                if let FillValue::Row(fill) = value {
+                    // The fill spreads one cell across the domain's last axis,
+                    // so its shape must match the domain's prefix; the runtime
+                    // broadcast refuses the same mismatch as a shape error.
+                    if fill.extent_args.len() + 1 != domain.len() {
+                        return Err("kernel tensor operand rank mismatch".to_owned());
+                    }
+                    for (a, b) in fill.extent_args.iter().zip(&domain[..domain.len() - 1]) {
+                        let a = self.load_u32_binding(*a);
+                        let b = self.load_u32_binding(*b);
+                        let mismatch = self.builder.ins().icmp(IntCC::NotEqual, a, b);
+                        self.branch_if(mismatch, self.fatal_bounds);
+                    }
                 }
                 Ok(())
             }
@@ -547,12 +591,31 @@ impl KernelLowerer<'_, '_> {
             }
             TensorExpression::Scalar(scalar) => Ok(*scalar),
             TensorExpression::Fill {
-                value: (value, carrier),
+                shape,
+                value,
                 element,
-                ..
             } => {
                 let target = carrier_of(self.types, *element)?;
-                Ok((self.coerce(*value, *carrier, target)?, target))
+                match value {
+                    FillValue::Scalar((value, carrier)) => {
+                        Ok((self.coerce(*value, *carrier, target)?, target))
+                    }
+                    FillValue::Row(fill) => {
+                        // One fill cell per receiver row: the output's last
+                        // axis divides the linear index into rows, the way the
+                        // runtime broadcast divides. The enclosing loop
+                        // excludes empty tensors, so the divisor is nonzero.
+                        let last = shape
+                            .extent_args
+                            .last()
+                            .ok_or("kernel tensor fill without a last axis")?;
+                        let last = self.load_u32_binding(*last);
+                        let last = self.builder.ins().uextend(types::I64, last);
+                        let row = self.builder.ins().udiv(index, last);
+                        let (value, carrier) = self.load_tensor_cell(fill, row);
+                        Ok((self.coerce(value, carrier, target)?, target))
+                    }
+                }
             }
             TensorExpression::Operation {
                 intrinsic,
