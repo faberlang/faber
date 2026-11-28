@@ -273,7 +273,8 @@ fn row_writes_two_constant_fields_accepted() {
         "scratch[[i, 0]] ← 1.0
         scratch[[i, 1]] ← 2.0",
     ));
-    // Reads are compared with the whole write set, not just the last store.
+    // Reads are compared with the whole write set, not just the last store:
+    // a same-row cell rides the row certificate, a cross-row cell is refused.
     accepted(&kernel(
         "scratch[[i, 0]] ← 1.0
         scratch[[i, 1]] ← 2.0
@@ -283,7 +284,7 @@ fn row_writes_two_constant_fields_accepted() {
         &kernel(
             "scratch[[i, 0]] ← 1.0
             scratch[[i, 1]] ← 2.0
-            out[[i]] ← scratch[[i, 2]]",
+            out[[i]] ← scratch[[i + 1, 2]]",
         ),
         "written_storage_neighbor_read",
     );

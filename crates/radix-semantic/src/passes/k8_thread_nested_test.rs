@@ -177,3 +177,134 @@ fn k3_reduction_exempt_from_loop_carried_mutation() {
         "outer_local_mutation",
     );
 }
+
+/// A one-dimensional lane over rows with a scratch tensor whose rows the
+/// lane may own privately.
+fn row_body(inner: &str) -> String {
+    format!(
+        r"incipit {{
+    varia tensor<numerus, [3]> rows ← vacua
+    varia tensor<numerus, [3, 4]> scratch ← vacua
+    itera ex rows apud [i] filum lane sit row {{
+        {inner}
+    }}
+}}"
+    )
+}
+
+/// The same lane shape with the private row flattened into one scratch
+/// dimension: lane `i` owns the index run `[i * 5, i * 5 + 5)`, wider than
+/// the counted loop's `0 ‥ 4` so a shifted write keeps its residual inside.
+fn flattened_body(inner: &str) -> String {
+    format!(
+        r"incipit {{
+    varia tensor<numerus, [3]> rows ← vacua
+    varia tensor<numerus, [15]> scratch ← vacua
+    itera ex rows apud [i] filum lane sit row {{
+        {inner}
+    }}
+}}"
+    )
+}
+
+#[test]
+fn serial_same_row_shift_accepted() {
+    // A serial loop may shift cells across the lane's own row: every write
+    // proves the same lane-to-row mapping, and the read's differing
+    // coordinate stays inside that row.
+    accepted(&row_body(
+        "itera ab 0 ‥ 3 sit j {\n            scratch[[i, j + 1]] ← scratch[[i, j]]\n        }",
+    ));
+    // Reading an own-row cell the lane never wrote is the same single-lane
+    // dependence.
+    accepted(&row_body(
+        "scratch[[i, 0]] ← row\n        sit numerus twin ← scratch[[i, 2]]\n        rows[i] ← twin",
+    ));
+}
+
+#[test]
+fn flattened_serial_same_row_shift_accepted() {
+    // The row may be flattened into one dimension: with the run wider than
+    // the shift, the write and read residuals stay inside the index run the
+    // writes proved (`lane * pitch + residual`, residual max < pitch).
+    accepted(&flattened_body(
+        "itera ab 0 ‥ 4 sit j {\n            scratch[[i * 5 + j + 1]] ← scratch[[i * 5 + j]]\n        }",
+    ));
+    accepted(&flattened_body(
+        "itera ab 0 ‥ 4 sit j {\n            scratch[[i * 5 + j]] ← scratch[[i * 5 + j + 1]]\n        }",
+    ));
+}
+
+#[test]
+fn flattened_shift_out_of_run_rejected() {
+    // A write proves a three-wide run, and a read shifted by two leaves it:
+    // its residual max reaches the next lane's run, so the certificate
+    // declines the read.
+    rejected(
+        &r#"incipit {
+    varia tensor<numerus, [3]> rows ← vacua
+    varia tensor<numerus, [9]> scratch ← vacua
+    itera ex rows apud [i] filum lane sit row {
+        itera ab 0 ‥ 3 sit j {
+            scratch[[i * 3 + j]] ← row
+            nota scratch[[i * 3 + j + 2]]
+        }
+    }
+}"#,
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn cross_row_serial_read_rejected() {
+    // The certificate maps the lane to one row: a leading coordinate one row
+    // away reads a neighbor lane's row.
+    rejected(
+        &row_body(
+            "itera ab 0 ‥ 3 sit j {\n            scratch[[i, j + 1]] ← scratch[[i + 1, j]]\n        }",
+        ),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn written_cell_in_a_counted_bound_rejected() {
+    // A bound is evaluated once per lane and selects lane control flow, so it
+    // must read nothing the lanes wrote — the row certificate does not relax it.
+    rejected(
+        &row_body(
+            "scratch[[i, 0]] ← row\n        itera ab 0 ‥ scratch[[i, 0]] sit j {\n            rows[i] ← j\n        }",
+        ),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn conflicting_row_certificates_keep_same_row_reads_refused() {
+    // Two writes to one root proving different row certificates lose the
+    // common certificate, and a same-row read stays refused.
+    let source = r"incipit {
+    varia tensor<numerus, [3]> rows ← vacua
+    varia tensor<numerus, [9]> scratch ← vacua
+    itera ex rows apud [i] filum lane sit row {
+        scratch[[i]] ← row
+        itera ab 0 ‥ 3 sit j {
+            scratch[[i * 3 + j]] ← row
+        }
+        nota scratch[[i * 3]]
+    }
+}";
+    rejected(source, "inconsistent_written_coordinate");
+    rejected(source, "written_storage_neighbor_read");
+}
+
+#[test]
+fn parallel_nested_same_row_shift_rejected() {
+    // An inner parallel lane iteration has no row certificate: its writes
+    // repeat outer coordinates, and a same-row shift read stays a neighbor
+    // read.
+    rejected(
+        &nest("grid[[i, j + 1]] ← grid[[i, j]]"),
+        "written_storage_neighbor_read",
+    );
+}

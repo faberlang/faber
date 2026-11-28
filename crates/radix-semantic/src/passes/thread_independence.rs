@@ -3,7 +3,8 @@
 //! This module tracks possible storage roots through aliases and views, records lane reads and
 //! writes, and compares their physical affine coordinates. Each outer lane nest is proved
 //! separately: shared writes need lane ownership, and reads of written storage must name a
-//! recorded write coordinate. Counted-loop bounds cannot read that written storage at all.
+//! recorded write coordinate or stay inside the lane-owned row that every write to the root
+//! proved. Counted-loop bounds cannot read that written storage at all.
 //! Sequential loops alone need no independence proof, but loops inside a lane affect its accesses.
 //! This is a conservative admission check, not a general dependence solver: absent provenance,
 //! unsupported effects, or exhausted budgets cannot provide evidence a shared access requires.
@@ -2314,6 +2315,57 @@ fn flattened_row_pitch(
         .then_some((pitch, offset))
 }
 
+/// Whether a read's physical address stays inside the lane-owned row that a write group's
+/// certificate proves. Every write to the root names the certificate's lane exactly —
+/// `offset + lane`, or the flattened `offset + lane * pitch` with a bounded residual — so the
+/// row is the lane's alone, and a read that names it the same way only depends on the lane's
+/// own serial execution. A Leading read must name the lane exactly as the writes did; a
+/// Flattened read keeps the same lane-invariant part, no other coordinate may name the lane,
+/// and its residual must stay inside `[0, pitch)` over the counted-loop ranges in scope at
+/// the read. A differing offset, a reused lane term, or an unbounded residual keeps the
+/// decline.
+fn read_in_certified_row(
+    loops: &[LoopCtx],
+    certificate: &RowOwnership,
+    physical: &[Coordinate],
+    ranges: &[(DefId, (i128, i128))],
+) -> bool {
+    let Some((leading, rest)) = physical.split_first() else {
+        return false;
+    };
+    let (lane, offset, pitch) = match certificate {
+        RowOwnership::Leading { lane, offset } => (*lane, offset, None),
+        RowOwnership::Flattened {
+            lane,
+            pitch,
+            offset,
+        } => (*lane, offset, Some(*pitch)),
+    };
+    if rest.iter().any(|coord| coord.names(lane)) {
+        return false;
+    }
+    let invariant = if pitch.is_some() {
+        split_lane_parts(loops, leading).0
+    } else {
+        lane_invariant_part(loops, leading)
+    };
+    if invariant != *offset {
+        return false;
+    }
+    let Some(pitch) = pitch else {
+        // A Leading certificate owns one cell per lane: the read must name
+        // the lane itself, exactly as the writes did.
+        return lane_terms_only(loops, leading) == Coordinate::variable(lane);
+    };
+    let row_base = Coordinate::variable(lane)
+        .scaled(pitch)
+        .and_then(|scaled| offset.clone().plus(&scaled));
+    row_base
+        .and_then(|row_base| leading.clone().minus(&row_base))
+        .and_then(|residual| residual.interval(ranges))
+        .is_some_and(|(lo, hi)| lo >= 0 && hi < pitch)
+}
+
 /// Common ownership evidence that lets distinct physical writes share one lane-owned row.
 /// Exact-coordinate writes need no such certificate; differing addresses do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2619,10 +2671,26 @@ fn prove(
                     .coords
                     .clone()
                     .and_then(|coords| mapped(storage, coords));
-                if !physical
+                let recorded = physical
                     .as_ref()
-                    .is_some_and(|physical| written.coordinates.contains(physical))
-                {
+                    .is_some_and(|physical| written.coordinates.contains(physical));
+                // A read may also stay inside the lane-owned row the write group proved: every
+                // write to the root names the certificate's lane the same way, so the row is
+                // this lane's alone and the read depends only on the lane's own execution.
+                // Each possibly written root must prove it; an uncertified or differently
+                // certified root keeps the exact-coordinate requirement.
+                let certified = !recorded
+                    && physical.as_ref().is_some_and(|physical| {
+                        written.ownership.as_ref().is_some_and(|certificate| {
+                            read_in_certified_row(
+                                &proof.loops,
+                                certificate,
+                                physical,
+                                &access.ranges,
+                            )
+                        })
+                    });
+                if !recorded && !certified {
                     proof
                         .errors
                         .push(issue(ISSUE, access.span, "written_storage_neighbor_read"));
