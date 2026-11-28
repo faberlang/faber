@@ -193,9 +193,7 @@ incipit {
 }
 
 #[test]
-fn bodyless_range_reductions_fold_numeric_values_only() {
-    use crate::test_support::assert_rejects_with_issue_la;
-
+fn bodyless_range_reductions_fold_numeric_values_and_count_or_select_members() {
     assert_accepts_la(
         r"
 incipit {
@@ -205,25 +203,43 @@ incipit {
     nota reducta via maxima ex 0 … 4
     nota reducta via minima ex 0 … 4
     nota reducta via maxima ex 0 ‥ 0
+    nota reducta via numeratio ante -2
+    nota reducta via numeratio usque 0
+    nota reducta via prima ante -2
+    nota reducta via prima usque 0
+    nota reducta via prima ex 0 … 4
 }
 ",
-    );
-    assert_rejects_with_issue_la(
-        "incipit { nota reducta via numeratio ex 0 ‥ 4 }",
-        "reducta_range_source_requires_body",
     );
 }
 
 #[test]
-fn range_reduction_bodyless_predicate_operators_require_body() {
+fn bodyless_boolean_range_reductions_without_element_values_still_require_bodies() {
     use crate::test_support::assert_rejects_with_issue_la;
 
-    for op in ["numeratio", "omnia", "quilibet"] {
+    for op in ["omnia", "quilibet"] {
         for source in ["ante 4", "ex 0 ‥ 4"] {
             let program = format!("incipit {{ nota reducta via {op} {source} }}");
             assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
         }
     }
+}
+
+#[test]
+fn range_first_selects_integer_members_and_requires_boolean_predicates() {
+    use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+
+    let _ = analyze_ok_la(
+        "incipit { sit numerus ∪ nihil a ← reducta via prima ante -2\n sit numerus ∪ nihil b ← reducta via prima usque 0\n sit numerus ∪ nihil c ← reducta via prima usque 4 sit i { redde i ≻ 1 } }",
+    );
+    assert_rejects_with_issue_la(
+        "incipit { nota reducta via prima usque 4 sit i { redde i } }",
+        "reducta_term_type_not_bool",
+    );
+    assert_rejects_with_issue_la(
+        "incipit { sit numerus x ← reducta via prima ante 1 }",
+        "reducta_nullable_result_requires_coalesce",
+    );
 }
 
 #[test]

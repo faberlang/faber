@@ -795,6 +795,15 @@ fn implied_bodyless_count_and_first_fold_the_walked_members() {
 }
 
 #[test]
+fn source_level_bodyless_count_and_first_reductions_cover_empty_and_inclusive_zero() {
+    let source = "fn bound() → int { print 11\n return -2 }\nmain {\n print reduce via count exclusive bound()\n print reduce via first exclusive bound()\n print reduce via count inclusive 0\n print reduce via first exclusive -1\n print reduce via first inclusive 0\n print reduce via first inclusive 4 let i { return i ≻ 1 }\n print reduce via first inclusive 4 let i { return false }\n print reduce via first from 3 … 1\n}";
+    assert_eq!(
+        crate::test_support::run_c(source),
+        "11\n0\n11\nnone\n1\nnone\n0\n2\nnone\n3\n"
+    );
+}
+
+#[test]
 fn implied_first_range_selects_members_and_evaluates_all_predicates() {
     use radix_codegen_shared::Codegen;
     use radix_hir::{

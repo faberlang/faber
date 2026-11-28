@@ -1229,10 +1229,9 @@ pub(super) fn check_reduction_expr(
 /// receives the range value as its binder and yields the term.
 ///
 /// A range has no coordinates, no buckets and no lanes, so `at`, `per` and `thread` are
-/// refused by name. The positional operators (`argmax`, `argmin`, `first`) are refused too:
-/// over a range they would name a position in the walk, which is the binder's own value.
-/// Extrema are optional unless an identity is written or the range's constant bounds prove
-/// it nonempty.
+/// refused by name. Positional arg-extrema are refused; `first` selects the first matching
+/// range value (or the first value without a body). Extrema are optional unless an identity is
+/// written or the range's constant bounds prove it nonempty.
 #[allow(clippy::too_many_arguments)]
 fn check_range_reduction_expr(
     checker: &mut TypeChecker<'_>,
@@ -1263,13 +1262,11 @@ fn check_range_reduction_expr(
     if thread {
         refuse(checker, "reducta_range_source_filum");
     }
-    if matches!(
-        op,
-        HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First
-    ) {
+    if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) {
         refuse(checker, "reducta_range_source_positional");
     }
     let boolean = checker.types.primitive(Primitive::Bivalens);
+    let bodyless_value = binding.is_none() && body.is_none();
     let term_ty = match (binding, body) {
         (None, None)
             if matches!(
@@ -1278,6 +1275,8 @@ fn check_range_reduction_expr(
                     | HirReductionOp::Product
                     | HirReductionOp::Max
                     | HirReductionOp::Min
+                    | HirReductionOp::Count
+                    | HirReductionOp::First
             ) =>
         {
             checker.constant_range_loop_type(source, bound)
@@ -1313,9 +1312,11 @@ fn check_range_reduction_expr(
     };
     if matches!(
         op,
-        HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count
+        HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count | HirReductionOp::First
     ) {
-        if term_ty != boolean {
+        let bodyless_fold =
+            bodyless_value && matches!(op, HirReductionOp::Count | HirReductionOp::First);
+        if !bodyless_fold && term_ty != boolean {
             refuse(checker, "reducta_term_type_not_bool");
         }
     } else if !is_numeric_scalar(checker.types, term_ty) {
@@ -1329,6 +1330,8 @@ fn check_range_reduction_expr(
         }
         HirReductionOp::Count => checker.number_type(),
         HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
+        // First selects an integer range member, not its boolean predicate term.
+        HirReductionOp::First => bound,
         _ => term_ty,
     };
     let extremum = matches!(op, HirReductionOp::Max | HirReductionOp::Min);
@@ -1347,7 +1350,9 @@ fn check_range_reduction_expr(
             identity.span,
             "reducta_identity_type_mismatch",
         );
-    } else if extremum && (has_filter || !range_proven_nonempty(source)) {
+    } else if op == HirReductionOp::First
+        || (extremum && (has_filter || !range_proven_nonempty(source)))
+    {
         let nullable = checker.types.option(result);
         if let Some(expected) = expected {
             let expected = checker.resolve_inferred_type(expected);
