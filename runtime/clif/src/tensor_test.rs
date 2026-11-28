@@ -8,9 +8,10 @@ use super::{
     __faber_clif_v1_packed_tensor_set_index, __faber_clif_v1_packed_tensor_to_bytes,
     __faber_clif_v1_packed_tensor_to_words, __faber_clif_v1_tensor_copy_into,
     __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_extent,
-    __faber_clif_v1_tensor_fill, __faber_clif_v1_tensor_from_bytes, __faber_clif_v1_tensor_get,
-    __faber_clif_v1_tensor_length, __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul,
-    __faber_clif_v1_tensor_mean, __faber_clif_v1_tensor_pin, __faber_clif_v1_tensor_set,
+    __faber_clif_v1_tensor_fill, __faber_clif_v1_tensor_fill_row,
+    __faber_clif_v1_tensor_from_bytes, __faber_clif_v1_tensor_get, __faber_clif_v1_tensor_length,
+    __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_mean,
+    __faber_clif_v1_tensor_pin, __faber_clif_v1_tensor_rows, __faber_clif_v1_tensor_set,
     __faber_clif_v1_tensor_shape, __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT,
     TAG_LIST, Tensor, TensorHost, TensorSlot, host,
 };
@@ -489,6 +490,57 @@ fn typed_cells_decode_independent_bytes_in_both_orders_and_keep_cross_kind_bits(
     };
     unsafe { __faber_clif_v1_tensor_copy_into(arena, restored, narrow) };
     assert_eq!(unsafe { host(arena) }.get(restored).cells.raw(0), u64::MAX);
+
+    let duplicate = unsafe { __faber_clif_v1_tensor_duplicate(arena, narrow) };
+    assert_eq!(unsafe { host(arena) }.get(duplicate).cells.raw(0), u64::MAX);
+    unsafe { __faber_clif_v1_tensor_fill(arena, narrow, TAG_INT, 9, 0) };
+    assert_eq!(unsafe { host(arena) }.get(narrow).cells.raw(0), 9);
+    assert_eq!(unsafe { host(arena) }.get(duplicate).cells.raw(0), u64::MAX);
+    unsafe { __faber_clif_v1_tensor_copy_into(arena, restored, narrow) };
+    assert_eq!(unsafe { host(arena) }.get(restored).cells.raw(0), 9);
+}
+
+#[test]
+fn tensor_empty_bool_row_norm_remains_zero() {
+    let arena = arena();
+    let empty = unsafe {
+        super::__faber_clif_v1_tensor_create(arena, super::TAG_BOOL, 0, shape_list(arena, &[0]), 7)
+    };
+    assert_eq!(
+        unsafe { __faber_clif_v1_tensor_rows(arena, empty, 5, 0, 0.0, 0, 0) },
+        0.0_f64.to_bits() as i64
+    );
+}
+
+#[test]
+fn tensor_row_fill_preserves_cross_kind_cells_in_typed_storage() {
+    let arena = arena();
+    let wide = unsafe {
+        __faber_clif_v1_tensor_create(arena, super::TAG_U64, 0, shape_list(arena, &[2]), 6)
+    };
+    let raw = [0x8000_0000_0000_0001_u64, u64::MAX];
+    for (index, bits) in raw.into_iter().enumerate() {
+        unsafe {
+            __faber_clif_v1_tensor_set(
+                arena,
+                wide,
+                shape_list(arena, &[index as i64]),
+                super::TAG_U64,
+                bits as i64,
+            );
+        }
+    }
+    let fill =
+        unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, &[2]), 4) };
+    unsafe { __faber_clif_v1_tensor_copy_into(arena, fill, wide) };
+    let receiver =
+        unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, &[2, 3]), 4) };
+    let filled = unsafe { __faber_clif_v1_tensor_fill_row(arena, receiver, fill, 1) };
+    let cells = &unsafe { host(arena) }.get(filled).cells;
+    assert_eq!(
+        (0..6).map(|index| cells.raw(index)).collect::<Vec<_>>(),
+        [raw[0], raw[0], raw[0], raw[1], raw[1], raw[1]]
+    );
 }
 
 #[test]

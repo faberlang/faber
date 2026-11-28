@@ -489,12 +489,205 @@ impl Cells {
         }
         out
     }
+    fn copy_sidecar(destination: &mut HashMap<usize, u64>, source: &HashMap<usize, u64>) {
+        destination.clear();
+        destination.extend(source.iter().map(|(&index, &bits)| (index, bits)));
+    }
+    fn fill_sidecar(sidecar: &mut HashMap<usize, u64>, len: usize, extra: u64) {
+        sidecar.clear();
+        if extra != 0 {
+            sidecar.extend((0..len).map(|index| (index, extra)));
+        }
+    }
+    fn filled(kind: DenseKind, alloc: RegionAllocator, len: usize, raw: u64) -> Self {
+        let mut cells = Self::new(kind, alloc, len);
+        match &mut cells {
+            Self::F32(values, sidecar) => {
+                values.resize(len, f32::from_bits(raw as u32));
+                Self::fill_sidecar(sidecar, len, raw & !u64::from(u32::MAX));
+            }
+            Self::F64(values, sidecar) => {
+                values.resize(len, f64::from_bits(raw));
+                Self::fill_sidecar(sidecar, len, 0);
+            }
+            Self::I32(values, sidecar) => {
+                values.resize(len, raw as u32 as i32);
+                Self::fill_sidecar(sidecar, len, raw & !u64::from(u32::MAX));
+            }
+            Self::I64(values, sidecar) => {
+                values.resize(len, raw as i64);
+                Self::fill_sidecar(sidecar, len, 0);
+            }
+            Self::U8(values, sidecar) => {
+                values.resize(len, raw as u8);
+                Self::fill_sidecar(sidecar, len, raw & !0xff);
+            }
+            Self::U32(values, sidecar) => {
+                values.resize(len, raw as u32);
+                Self::fill_sidecar(sidecar, len, raw & !u64::from(u32::MAX));
+            }
+            Self::U64(values) => values.resize(len, raw),
+            Self::Bool(values, sidecar) => {
+                values.resize(len, raw as u8);
+                Self::fill_sidecar(sidecar, len, raw & !0xff);
+            }
+        }
+        cells
+    }
+    fn copy_from(&mut self, source: &Self) {
+        debug_assert_eq!(self.len(), source.len());
+        match (self, source) {
+            (Self::F32(dst, ds), Self::F32(src, ss)) => {
+                dst.copy_from_slice(src);
+                Self::copy_sidecar(ds, ss);
+            }
+            (Self::F64(dst, ds), Self::F64(src, ss)) => {
+                dst.copy_from_slice(src);
+                Self::copy_sidecar(ds, ss);
+            }
+            (Self::I32(dst, ds), Self::I32(src, ss)) => {
+                dst.copy_from_slice(src);
+                Self::copy_sidecar(ds, ss);
+            }
+            (Self::I64(dst, ds), Self::I64(src, ss)) => {
+                dst.copy_from_slice(src);
+                Self::copy_sidecar(ds, ss);
+            }
+            (Self::U8(dst, ds), Self::U8(src, ss)) => {
+                dst.copy_from_slice(src);
+                Self::copy_sidecar(ds, ss);
+            }
+            (Self::U32(dst, ds), Self::U32(src, ss)) => {
+                dst.copy_from_slice(src);
+                Self::copy_sidecar(ds, ss);
+            }
+            (Self::U64(dst), Self::U64(src)) => dst.copy_from_slice(src),
+            (Self::Bool(dst, ds), Self::Bool(src, ss)) => {
+                dst.copy_from_slice(src);
+                Self::copy_sidecar(ds, ss);
+            }
+            (destination, source) => {
+                for index in 0..source.len() {
+                    destination.set_raw(index, source.raw(index));
+                }
+            }
+        }
+    }
+    fn repeat_sidecar(sidecar: &HashMap<usize, u64>, repeats: usize) -> HashMap<usize, u64> {
+        let mut repeated = HashMap::with_capacity(sidecar.len().saturating_mul(repeats));
+        for (&index, &bits) in sidecar {
+            for repeat in 0..repeats {
+                repeated.insert(index * repeats + repeat, bits);
+            }
+        }
+        repeated
+    }
+    fn repeat_each(&self, repeats: usize, alloc: RegionAllocator) -> Self {
+        macro_rules! repeat_values {
+            ($values:expr) => {{
+                let mut output =
+                    RegionVec::with_capacity_in($values.len().saturating_mul(repeats), alloc);
+                for &value in $values.iter() {
+                    output.resize(output.len() + repeats, value);
+                }
+                output
+            }};
+        }
+        match self {
+            Self::F32(values, sidecar) => Self::F32(
+                repeat_values!(values),
+                Self::repeat_sidecar(sidecar, repeats),
+            ),
+            Self::F64(values, sidecar) => Self::F64(
+                repeat_values!(values),
+                Self::repeat_sidecar(sidecar, repeats),
+            ),
+            Self::I32(values, sidecar) => Self::I32(
+                repeat_values!(values),
+                Self::repeat_sidecar(sidecar, repeats),
+            ),
+            Self::I64(values, sidecar) => Self::I64(
+                repeat_values!(values),
+                Self::repeat_sidecar(sidecar, repeats),
+            ),
+            Self::U8(values, sidecar) => Self::U8(
+                repeat_values!(values),
+                Self::repeat_sidecar(sidecar, repeats),
+            ),
+            Self::U32(values, sidecar) => Self::U32(
+                repeat_values!(values),
+                Self::repeat_sidecar(sidecar, repeats),
+            ),
+            Self::U64(values) => Self::U64(repeat_values!(values)),
+            Self::Bool(values, sidecar) => Self::Bool(
+                repeat_values!(values),
+                Self::repeat_sidecar(sidecar, repeats),
+            ),
+        }
+    }
     fn clone_in(&self, alloc: RegionAllocator) -> Self {
-        Self::from_raw(self.kind(), alloc, self.raw_vec())
+        macro_rules! clone_cells {
+            ($values:expr) => {{
+                let mut copy = RegionVec::with_capacity_in($values.len(), alloc);
+                append_copy(&mut copy, $values);
+                copy
+            }};
+        }
+        match self {
+            Self::F32(values, sidecar) => Self::F32(clone_cells!(values), sidecar.clone()),
+            Self::F64(values, sidecar) => Self::F64(clone_cells!(values), sidecar.clone()),
+            Self::I32(values, sidecar) => Self::I32(clone_cells!(values), sidecar.clone()),
+            Self::I64(values, sidecar) => Self::I64(clone_cells!(values), sidecar.clone()),
+            Self::U8(values, sidecar) => Self::U8(clone_cells!(values), sidecar.clone()),
+            Self::U32(values, sidecar) => Self::U32(clone_cells!(values), sidecar.clone()),
+            Self::U64(values) => Self::U64(clone_cells!(values)),
+            Self::Bool(values, sidecar) => Self::Bool(clone_cells!(values), sidecar.clone()),
+        }
     }
     fn fill(&mut self, raw: u64) {
-        for i in 0..self.len() {
-            self.set_raw(i, raw)
+        match self {
+            Self::F32(values, sidecar) => {
+                values.fill(f32::from_bits(raw as u32));
+                Self::fill_sidecar(sidecar, values.len(), raw & !u64::from(u32::MAX));
+            }
+            Self::F64(values, sidecar) => {
+                values.fill(f64::from_bits(raw));
+                Self::fill_sidecar(sidecar, values.len(), 0);
+            }
+            Self::I32(values, sidecar) => {
+                values.fill(raw as u32 as i32);
+                Self::fill_sidecar(sidecar, values.len(), raw & !u64::from(u32::MAX));
+            }
+            Self::I64(values, sidecar) => {
+                values.fill(raw as i64);
+                Self::fill_sidecar(sidecar, values.len(), 0);
+            }
+            Self::U8(values, sidecar) => {
+                values.fill(raw as u8);
+                Self::fill_sidecar(sidecar, values.len(), raw & !0xff);
+            }
+            Self::U32(values, sidecar) => {
+                values.fill(raw as u32);
+                Self::fill_sidecar(sidecar, values.len(), raw & !u64::from(u32::MAX));
+            }
+            Self::U64(values) => values.fill(raw),
+            Self::Bool(values, sidecar) => {
+                values.fill(raw as u8);
+                Self::fill_sidecar(sidecar, values.len(), raw & !0xff);
+            }
+        }
+    }
+    #[allow(clippy::cast_precision_loss)]
+    fn row_numbers(&self) -> Vec<f64> {
+        match self {
+            Self::F32(values, _) => values.iter().map(|&value| f64::from(value)).collect(),
+            Self::F64(values, _) => values.to_vec(),
+            Self::I32(values, _) => values.iter().map(|&value| f64::from(value)).collect(),
+            Self::I64(values, _) => values.iter().map(|&value| value as f64).collect(),
+            Self::U8(values, _) => values.iter().map(|&value| f64::from(value)).collect(),
+            Self::U32(values, _) => values.iter().map(|&value| f64::from(value)).collect(),
+            Self::U64(values) => values.iter().map(|&value| value as f64).collect(),
+            Self::Bool(..) => exit_trap("tensor row element type mismatch", TrapKind::ProgramLogic),
         }
     }
 }
@@ -522,13 +715,7 @@ impl Tensor {
         let cell = Self::store_cell(kind, fill)?;
         Ok(Self {
             shape,
-            cells: {
-                let mut cells = Cells::new(kind, alloc, count);
-                for _ in 0..count {
-                    cells.push(cell);
-                }
-                cells
-            },
+            cells: Cells::filled(kind, alloc, count, cell),
             lanes: None,
         })
     }
@@ -1716,7 +1903,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
         let source = host.get(source);
         (
             clone_copy(&source.shape),
-            source.cells.raw_vec(),
+            source.cells.clone_in(*source.cells.allocator()),
             source
                 .lanes
                 .as_ref()
@@ -1742,11 +1929,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
                 slot.copy_from_slice(lane);
             }
         }
-        (None, None) => {
-            for (i, raw) in source_cells.into_iter().enumerate() {
-                destination.cells.set_raw(i, raw)
-            }
-        }
+        (None, None) => destination.cells.copy_from(&source_cells),
         _ => exit_trap(
             trap_text::TENSOR_COPY_INTO_ELEMENT_KIND,
             TrapKind::ProgramLogic,
@@ -3139,13 +3322,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill(
                 arena,
                 Tensor {
                     shape,
-                    cells: {
-                        let mut c = Cells::new(kind, allocator(arena), length);
-                        for _ in 0..length {
-                            c.push(cell);
-                        }
-                        c
-                    },
+                    cells: Cells::filled(kind, allocator(arena), length, cell),
                     lanes: None,
                 },
                 &[handle],
@@ -3190,7 +3367,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill_row(
         (
             source.cells.kind(),
             clone_copy(&source.shape),
-            source.cells.raw_vec(),
+            source.cells.clone_in(*source.cells.allocator()),
         )
     };
     let rows = tensor_shape_element_count(&fill_shape)
@@ -3209,9 +3386,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill_row(
     }
     // Row-major dense layout: one row of `last` cells per fill cell. A zero
     // last axis leaves no cells to write, and the closure never divides.
-    let broadcast = from_fn(unsafe { allocator(arena) }, cells_len, |index| {
-        fill_cells[index / last.max(1)]
-    });
+    let broadcast = fill_cells.repeat_each(last, unsafe { allocator(arena) });
     if copy != 0 {
         // SAFETY: live arena for the call; both source handles stay rooted.
         unsafe {
@@ -3219,7 +3394,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill_row(
                 arena,
                 Tensor {
                     shape,
-                    cells: Cells::from_raw(kind, allocator(arena), broadcast),
+                    cells: broadcast,
                     lanes: None,
                 },
                 &[handle, fill],
@@ -3228,7 +3403,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill_row(
     } else {
         // SAFETY: live arena; the handle names the same registry tensor.
         let tensor = unsafe { host(arena) }.get_mut(handle);
-        tensor.cells = Cells::from_raw(kind, unsafe { allocator(arena) }, broadcast);
+        tensor.cells = broadcast;
         handle
     }
 }
@@ -3521,6 +3696,27 @@ fn row_number(kind: DenseKind, raw: u64) -> f64 {
     }
 }
 
+#[allow(clippy::cast_precision_loss)]
+fn row_numbers_from_raw(kind: DenseKind, cells: &[u64]) -> Vec<f64> {
+    match kind {
+        DenseKind::F32 => cells
+            .iter()
+            .map(|&raw| f64::from(f32::from_bits(raw as u32)))
+            .collect(),
+        DenseKind::F64 => cells.iter().map(|&raw| f64::from_bits(raw)).collect(),
+        DenseKind::I32 => cells
+            .iter()
+            .map(|&raw| f64::from(raw as u32 as i32))
+            .collect(),
+        DenseKind::I64 => cells.iter().map(|&raw| raw as i64 as f64).collect(),
+        DenseKind::U8 => cells.iter().map(|&raw| f64::from(raw as u8)).collect(),
+        DenseKind::U32 => cells.iter().map(|&raw| f64::from(raw as u32)).collect(),
+        DenseKind::U64 => cells.iter().map(|&raw| raw as f64).collect(),
+        DenseKind::Bool if cells.is_empty() => Vec::new(),
+        DenseKind::Bool => exit_trap("tensor row element type mismatch", TrapKind::ProgramLogic),
+    }
+}
+
 /// Store one binary64 row result under the tensor's own float kind, exactly as
 /// the bridge's typed storage does. An integer tensor has no float store: the
 /// bridge keeps boxed float cells there, and this host ends the run with the
@@ -3629,10 +3825,9 @@ fn row_softmax(row: &mut [f64]) {
 }
 
 /// The Euclidean norm of every logical cell in binary64, as its bits.
-fn row_norm(kind: DenseKind, cells: &[u64]) -> i64 {
+fn row_norm(cells: &[f64]) -> i64 {
     let mut sum = 0.0;
-    for cell in cells {
-        let value = row_number(kind, *cell);
+    for value in cells {
         sum += value * value;
     }
     i64::from_ne_bytes(sum.sqrt().to_bits().to_ne_bytes())
@@ -3748,20 +3943,22 @@ fn row_rope(
             TrapKind::ProgramLogic,
         );
     }
+    let peer_numbers = row_numbers_from_raw(peer.kind, &peer.cells);
+    let numbers = unsafe { host(arena) }.get(handle).cells.row_numbers();
     let mut output: Vec<u64> = cells.to_vec();
     for row in 0..batch {
         let base = row * last;
         for k in 0..half {
             let entry = (row * half + k) * 3;
-            let cosine = row_number(peer.kind, peer.cells[entry + 1]);
-            let sine = row_number(peer.kind, peer.cells[entry + 2]);
+            let cosine = peer_numbers[entry + 1];
+            let sine = peer_numbers[entry + 2];
             let (first, second) = if half_split {
                 (base + k, base + k + half)
             } else {
                 (base + 2 * k, base + 2 * k + 1)
             };
-            let x0 = row_number(kind, output[first]);
-            let x1 = row_number(kind, output[second]);
+            let x0 = numbers[first];
+            let x1 = numbers[second];
             output[first] = row_store_float(kind, x0 * cosine - x1 * sine);
             output[second] = row_store_float(kind, x0 * sine + x1 * cosine);
         }
@@ -3781,7 +3978,7 @@ fn row_sum_axis(
     alloc: RegionAllocator,
     kind: DenseKind,
     shape: &[i64],
-    cells: &[u64],
+    cell_len: usize,
     axis: i64,
     result_code: i64,
     handle: i64,
@@ -3810,10 +4007,14 @@ fn row_sum_axis(
         .unwrap_or_else(|_| exit_trap("tensor sum_axis shape", TrapKind::ProgramLogic));
     let columns = usize::try_from(*columns_extent)
         .unwrap_or_else(|_| exit_trap("tensor sum_axis shape", TrapKind::ProgramLogic));
-    if rows.checked_mul(columns) != Some(cells.len()) {
+    if rows.checked_mul(columns) != Some(cell_len) {
         exit_trap("tensor sum_axis layout is invalid", TrapKind::ProgramLogic);
     }
-    let number_at = |offset: usize| row_number(kind, cells[offset]);
+    if !matches!(axis, 0 | 1) {
+        exit_trap("tensor sum_axis axis out of range", TrapKind::ProgramLogic);
+    }
+    let numbers = unsafe { host(arena) }.get(handle).cells.row_numbers();
+    let number_at = |offset: usize| numbers[offset];
     let (result, output_shape) = match axis {
         0 => {
             let mut result = Vec::with_capacity(columns);
@@ -3831,8 +4032,8 @@ fn row_sum_axis(
             for row in 0..rows {
                 let start = row * columns;
                 let mut sum = 0.0;
-                for cell in &cells[start..start + columns] {
-                    sum += row_number(kind, *cell);
+                for cell in &numbers[start..start + columns] {
+                    sum += *cell;
                 }
                 result.push(sum);
             }
@@ -3871,7 +4072,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
     gamma: i64,
     beta: i64,
 ) -> i64 {
-    let (kind, shape, cells, alloc) = {
+    let (kind, shape, cells, logical_len, alloc) = {
         let source = unsafe { host(arena) }.get(handle);
         if source.lanes.is_some() {
             exit_trap("tensor row layout is invalid", TrapKind::ProgramLogic);
@@ -3879,7 +4080,12 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
         (
             source.cells.kind(),
             source.shape.iter().copied().collect::<Vec<_>>(),
-            source.cells.raw_vec(),
+            if matches!(operation, 6..=8) {
+                source.cells.raw_vec()
+            } else {
+                Vec::new()
+            },
+            source.cells.len(),
             *source.cells.allocator(),
         )
     };
@@ -3887,7 +4093,13 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
         // A norm over an empty tensor is zero and a gather may select no rows,
         // so they take their own shapes before the positive-extent requirement
         // of the row operations.
-        5 => return row_norm(kind, &cells),
+        5 => {
+            if logical_len == 0 {
+                return 0.0_f64.to_bits() as i64;
+            }
+            let numbers = unsafe { host(arena) }.get(handle).cells.row_numbers();
+            return row_norm(&numbers);
+        }
         6 => return row_gather(arena, alloc, kind, &shape, &cells, gamma, handle),
         7 | 8 => {
             return row_rope(
@@ -3902,7 +4114,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
                 handle,
             );
         }
-        9 => return row_sum_axis(arena, alloc, kind, &shape, &cells, axis, beta, handle),
+        9 => return row_sum_axis(arena, alloc, kind, &shape, logical_len, axis, beta, handle),
         0..=4 => {}
         _ => exit_trap("tensor row operation code", TrapKind::ProgramLogic),
     }
@@ -3914,8 +4126,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
     }
     let columns = usize::try_from(shape[shape.len() - 1])
         .unwrap_or_else(|_| exit_trap("tensor row extent is invalid", TrapKind::ProgramLogic));
-    let rows = cells.len() / columns;
-    let mut numbers: Vec<f64> = cells.iter().map(|cell| row_number(kind, *cell)).collect();
+    let mut numbers = unsafe { host(arena) }.get(handle).cells.row_numbers();
+    let rows = numbers.len() / columns;
     match operation {
         0 | 1 => {
             if operation == 1 && !(2..=4).contains(&shape.len()) {
@@ -3956,12 +4168,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_rows(
                         TrapKind::ProgramLogic,
                     );
                 }
-                Some(
-                    peer.cells
-                        .iter()
-                        .map(|cell| row_number(peer.kind, *cell))
-                        .collect(),
-                )
+                Some(row_numbers_from_raw(peer.kind, &peer.cells))
             };
             let gamma_cell =
                 (gamma != 0).then(|| row_peer(arena, gamma, "tensor row peer layout is invalid"));
