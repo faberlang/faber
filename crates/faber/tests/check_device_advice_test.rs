@@ -56,13 +56,11 @@ fn library_recipes_are_advised_as_not_splitting_across_metal_partitions() {
     let rows = advice(&stderr);
     // `gemv` and `softmax_rows` have no advice row: a spanned Metal image
     // launches through KIR and takes each kernel's span from its class
-    // programs (4a160b2d86), so those row programs split. `rope_lane` was a
-    // lane grid Metal's KIR declined because the old lane lowering kept its
-    // neighbour read on a wide integer carrier; the lane simplifier now
-    // rebuilds that offset index, so KIR admits and splits it. The pinned
-    // `rope_lane` row is stale and left unchanged for an operator ruling.
-    assert_eq!(rows.len(), 2, "{stderr}");
-    for (kernel, entry) in [("residual_add", "k0"), ("rope_lane", "k5")] {
+    // programs (4a160b2d86), so those row programs split. `rope_lane` is f32;
+    // the lane simplifier rebuilds its neighbour-read offset index, so KIR
+    // admits it and it splits by its lanes. Only `residual_add` is not split.
+    assert_eq!(rows.len(), 1, "{stderr}");
+    for (kernel, entry) in [("residual_add", "k0")] {
         assert!(
             rows.iter()
                 .any(|row| row.starts_with("info[INFO001:not_split]")
