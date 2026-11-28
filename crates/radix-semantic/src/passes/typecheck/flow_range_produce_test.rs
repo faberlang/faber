@@ -261,6 +261,10 @@ fn an_implied_loop_keeps_the_literal_endpoints_inclusion() {
         vec![Some(within(0, 9))]
     );
     assert_eq!(
+        reads(&implied_loop("usque 0"), "i"),
+        vec![Some(within(0, 0))]
+    );
+    assert_eq!(
         reads(&implied_loop("usque 4"), "i"),
         vec![Some(within(0, 4))]
     );

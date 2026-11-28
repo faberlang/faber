@@ -1698,6 +1698,7 @@ fn lower_implied_range_walk(
     let mut builder = FunctionBuilder::new(types);
     // A signed parameter stands in for an authored dynamic stride or bound.
     builder.add_param(DefId(71), Symbol(72), numerus, HirParamMode::Owned, Span::default());
+    builder.add_param(DefId(73), Symbol(74), numerus, HirParamMode::Owned, Span::default());
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     let body = HirBlock::simple(Vec::new(), None, Span::default());
@@ -1949,6 +1950,85 @@ fn implied_dynamic_bound_is_captured_once_before_ascending_admission() {
     }
 }
 
+/// Pin the explicit-step validation branch, its operands and both CFG edges.
+fn assert_step_checked_before_head(builder: &FunctionBuilder<'_>, head: usize, stride: MirLocalId) {
+    let checks: Vec<_> =
+        builder
+            .blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(index, block)| {
+                let MirTerminatorKind::Branch { condition: MirOperand::Temp(test), then_block, else_block } =
+                    &block.terminator.as_ref()?.kind
+                else {
+                    return None;
+                };
+                block.statements.iter().any(|statement| matches!(&statement.kind,
+            MirStatementKind::Assign {
+                place: MirPlace { base: MirPlaceBase::Temp(temp), projections },
+                value: MirValue { kind: MirValueKind::Binary {
+                    op: MirBinOp::Gt,
+                    lhs: MirOperand::Place(MirPlace { base: MirPlaceBase::Local(local), projections: lp }),
+                    rhs: MirOperand::Constant(MirConstant::Int(0)),
+                }, .. },
+            } if temp == test && *local == stride && projections.is_empty() && lp.is_empty()
+        )).then_some((index, *then_block, *else_block))
+            })
+            .collect();
+    let [(check, positive, invalid)] = checks.as_slice() else {
+        panic!("expected step positivity check: {checks:?}")
+    };
+    assert!(reaches(builder, 0, *check));
+    let mut pending = vec![0];
+    let mut seen = vec![false; builder.blocks.len()];
+    while let Some(block) = pending.pop() {
+        if block == *check || seen[block] {
+            continue;
+        }
+        seen[block] = true;
+        assert_ne!(block, head, "admission cannot bypass step validation");
+        assert!(
+            !block_successors(&builder.blocks[block]).is_empty(),
+            "entry cannot exit before validation"
+        );
+        pending.extend(
+            block_successors(&builder.blocks[block])
+                .iter()
+                .map(|id| id.0 as usize),
+        );
+    }
+    assert!(reaches(builder, positive.0 as usize, head), "positive stride reaches admission");
+    let trap = &builder.blocks[invalid.0 as usize];
+    assert!(trap.statements.iter().any(|statement| matches!(&statement.kind,
+        MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Panic)
+        && matches!(call.args.as_slice(), [MirOperand::Constant(MirConstant::String(message))] if *message == builder.context.diagnostic_range_step_not_positive)
+    )), "nonpositive stride raises the range-step diagnostic");
+    assert!(matches!(
+        trap.terminator.as_ref().map(|t| &t.kind),
+        Some(MirTerminatorKind::Unreachable)
+    ));
+    assert!(!reaches(builder, invalid.0 as usize, head));
+    assert!(!reaches(builder, head, *check), "a back edge cannot re-evaluate the step");
+}
+
+/// Find the sole capture of a parameter into a local, and ensure the walk
+/// cannot return to that evaluation block.
+fn assert_parameter_capture(builder: &FunctionBuilder<'_>, parameter: DefId, destination: MirLocalId, head: usize) {
+    let source = builder.bindings[&parameter].local;
+    let stores: Vec<_> = builder.blocks.iter().enumerate().flat_map(|(index, block)| block.statements.iter().filter_map(move |statement| {
+        matches!(&statement.kind, MirStatementKind::Assign {
+            place: MirPlace { base: MirPlaceBase::Local(local), projections },
+            value: MirValue { kind: MirValueKind::Operand(MirOperand::Place(MirPlace { base: MirPlaceBase::Local(from), projections: fp })), .. },
+        } if *local == destination && *from == source && projections.is_empty() && fp.is_empty()).then_some(index)
+    })).collect();
+    let [capture] = stores.as_slice() else {
+        panic!("expected one parameter capture: {stores:?}")
+    };
+    assert_eq!(*capture, 0, "the parameter is captured in entry");
+    assert!(reaches(builder, *capture, head));
+    assert!(!reaches(builder, head, *capture));
+}
+
 /// An authored stride on an implied walk keeps its unconditional run-time
 /// positivity check and trap, even when the bound is zero or negative and
 /// the walk can run zero times (`for exclusive 0 step -2` traps).
@@ -1957,21 +2037,46 @@ fn an_implied_walk_traps_a_nonpositive_authored_stride_before_admission() {
     let types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     for end in [int_literal(0, numerus, HirId(2)), neg_int_literal(3, numerus, HirId(2))] {
-        for step in [
-            neg_int_literal(2, numerus, HirId(5)),
-            HirExpression {
-                id: HirId(5),
-                kind: HirExpressionKind::Path(DefId(71)),
-                ty: Some(numerus),
-                span: Span::default(),
-            },
-        ] {
-            let walk = lower_implied_range_walk(&types, end.clone(), Some(step), HirRangeKind::Exclusive);
-            assert!(has_panic(&walk), "the positivity trap survives an implied range head");
-            let (_, _, stride) = advance_block(&walk);
-            assert!(!negates_stride(&walk, stride), "an implied walk never negates its stride");
-            assert!(!stores_negative_unit_stride(&walk));
+        for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
+            for step in [
+                neg_int_literal(2, numerus, HirId(5)),
+                HirExpression {
+                    id: HirId(5),
+                    kind: HirExpressionKind::Path(DefId(71)),
+                    ty: Some(numerus),
+                    span: Span::default(),
+                },
+            ] {
+                let walk = lower_implied_range_walk(&types, end.clone(), Some(step), kind);
+                assert!(has_panic(&walk), "the positivity trap survives an implied range head");
+                let (advance, counter, stride) = advance_block(&walk);
+                let (head, _) = assert_ascending_admission(&walk, counter, kind, advance);
+                assert_step_checked_before_head(&walk, head, stride);
+                assert!(!negates_stride(&walk, stride), "an implied walk never negates its stride");
+                assert!(!stores_negative_unit_stride(&walk));
+            }
         }
+    }
+}
+
+#[test]
+fn implied_walk_captures_distinct_dynamic_end_and_step_once() {
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let path = |id, def| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Path(DefId(def)),
+        ty: Some(integer),
+        span: Span::default(),
+    };
+    for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
+        let walk = lower_implied_range_walk(&types, path(2, 71), Some(path(5, 73)), kind);
+        let (advance, counter, stride) = advance_block(&walk);
+        let (head, bound) = assert_ascending_admission(&walk, counter, kind, advance);
+        assert_ne!(bound, stride);
+        assert_parameter_capture(&walk, DefId(71), bound, head);
+        assert_parameter_capture(&walk, DefId(73), stride, head);
+        assert_step_checked_before_head(&walk, head, stride);
     }
 }
 
@@ -1990,6 +2095,149 @@ fn an_implied_stepped_walk_guards_only_its_top_edge() {
     assert_ascending_guard_at(&walk, i64::MAX);
     let (_, _, stride) = advance_block(&walk);
     assert!(!tests_stride_sign(&walk, stride));
+}
+
+/// Exercise the same entry contract through product and bodyless reduction lowering.
+#[test]
+fn implied_product_and_reduction_validate_step_before_admission() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let interval = types.intervallum(integer);
+    let path = |id, def| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Path(DefId(def)),
+        ty: Some(integer),
+        span: Span::default(),
+    };
+    for product in [false, true] {
+        for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
+            // Dynamic captures plus zero and negative endpoints with dynamic and invalid steps.
+            for case in 0..5 {
+                let end = match case {
+                    0 => path(2, 71),
+                    1 | 3 => int_literal(0, integer, HirId(2)),
+                    _ => neg_int_literal(3, integer, HirId(2)),
+                };
+                let step = if case >= 3 {
+                    neg_int_literal(2, integer, HirId(5))
+                } else {
+                    path(5, 73)
+                };
+                let source = HirExpression {
+                    id: HirId(3),
+                    kind: HirExpressionKind::Intervallum {
+                        start: Box::new(int_literal(0, integer, HirId(1))),
+                        end: Box::new(end),
+                        step: Some(Box::new(step)),
+                        kind,
+                        implied_start: true,
+                    },
+                    ty: Some(interval),
+                    span: Span::default(),
+                };
+                let mut builder = FunctionBuilder::new(&types);
+                builder.add_param(DefId(71), Symbol(72), integer, HirParamMode::Owned, Span::default());
+                builder.add_param(DefId(73), Symbol(74), integer, HirParamMode::Owned, Span::default());
+                let entry = builder.fresh_block(Span::default());
+                builder.switch_to(entry);
+                if product {
+                    let other = HirExpression {
+                        id: HirId(10),
+                        kind: HirExpressionKind::Intervallum {
+                            start: Box::new(int_literal(0, integer, HirId(11))),
+                            end: Box::new(int_literal(2, integer, HirId(12))),
+                            step: None,
+                            kind: HirRangeKind::Exclusive,
+                            implied_start: true,
+                        },
+                        ty: Some(interval),
+                        span: Span::default(),
+                    };
+                    let ranges = vec![source, other];
+                    let bindings = vec![(BINDER, ITEM), (DefId(32), Symbol(8))];
+                    let body = HirBlock::simple(Vec::new(), None, Span::default());
+                    let expression = HirExpression {
+                        id: HirId(20),
+                        kind: HirExpressionKind::IteraRange {
+                            ranges: ranges.clone(),
+                            bindings: bindings.clone(),
+                            body: body.clone(),
+                            mutable: false,
+                        },
+                        ty: Some(vacuum),
+                        span: Span::default(),
+                    };
+                    builder
+                        .lower_itera_range_expr(&ranges, &bindings, false, &body, &expression)
+                        .expect("product lowers");
+                } else {
+                    let expression = HirExpression {
+                        id: HirId(20),
+                        kind: HirExpressionKind::Reduction {
+                            op: radix_hir::HirReductionOp::Sum,
+                            source: Box::new(source.clone()),
+                            lockstep: Vec::new(),
+                            coordinates: Vec::new(),
+                            walk_coordinates: Vec::new(),
+                            group: None,
+                            filum: false,
+                            binding: None,
+                            filter: None,
+                            body: None,
+                            identity: None,
+                            mutable: false,
+                        },
+                        ty: Some(integer),
+                        span: Span::default(),
+                    };
+                    builder
+                        .lower_reduction_expr(
+                            radix_hir::HirReductionOp::Sum,
+                            &source,
+                            &[],
+                            &[],
+                            None,
+                            false,
+                            None,
+                            None,
+                            None,
+                            None,
+                            &expression,
+                        )
+                        .expect("reduction lowers");
+                }
+                assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+                let advances: Vec<_> = (0..builder.blocks.len())
+                    .filter_map(|index| {
+                        advance_block_at(&builder, index).map(|(counter, stride)| (index, counter, stride))
+                    })
+                    .collect();
+                // The first axis is the only one with an authored step.
+                let (advance, counter, stride) = advances
+                    .iter()
+                    .copied()
+                    .find(|(_, _, stride)| {
+                        builder.blocks.iter().any(|block| {
+                            block.statements.iter().any(|statement| {
+                                matches!(&statement.kind,
+                        MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Gt,
+                            lhs: MirOperand::Place(MirPlace { base: MirPlaceBase::Local(local), .. }),
+                            rhs: MirOperand::Constant(MirConstant::Int(0)), }, .. }, .. } if local == stride)
+                            })
+                        })
+                    })
+                    .expect("authored step has a positivity check");
+                let (head, bound) = assert_ascending_admission(&builder, counter, kind, advance);
+                assert_step_checked_before_head(&builder, head, stride);
+                if case == 0 {
+                    assert_ne!(bound, stride);
+                    assert_parameter_capture(&builder, DefId(71), bound, head);
+                    assert_parameter_capture(&builder, DefId(73), stride, head);
+                }
+            }
+        }
+    }
 }
 
 /// A bodyless implied reduction over a negative bound lowers the same
