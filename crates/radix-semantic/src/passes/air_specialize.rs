@@ -173,6 +173,7 @@ pub fn specialize(
         interner,
         &[],
         SpecializationSelector::AirLane,
+        false,
     )
 }
 
@@ -194,6 +195,7 @@ pub fn specialize_numeric_hosts(
         interner,
         &[],
         SpecializationSelector::NumericHost,
+        true,
     )
 }
 
@@ -214,7 +216,38 @@ pub fn specialize_numeric_all(
         interner,
         &[],
         SpecializationSelector::NumericAll,
+        true,
     )
+}
+
+/// Build the deduplication key for one template/binding pair under `selector`.
+///
+/// Mirrors the key normalization used internally by [`specialize_requested_with_selector`] so
+/// package planners and the semantic pass agree on instance identity, including runtime-sized
+/// `magnitudo` parameters on numeric-generic templates.
+#[must_use]
+pub fn instance_key(
+    template: DefId,
+    bindings: &[ResolvedGenericBinding],
+    types: &TypeTable,
+    selector: SpecializationSelector,
+) -> AirInstanceKey {
+    let require_concrete_sizes = selector == SpecializationSelector::AirLane;
+    AirInstanceKey {
+        template,
+        witnesses: bindings
+            .iter()
+            .map(|binding| match binding.witness {
+                GenericWitness::Magnitudo(index)
+                    if !require_concrete_sizes
+                        && !concrete_index(index, types, &mut FxHashSet::default()) =>
+                {
+                    GenericWitness::Magnitudo(IndexId(u32::MAX))
+                }
+                other => other,
+            })
+            .collect(),
+    }
 }
 
 fn is_numeric_selector(selector: SpecializationSelector) -> bool {
@@ -255,7 +288,52 @@ pub fn specialize_requested(
         interner,
         requests,
         SpecializationSelector::AirLane,
+        false,
     )
+}
+
+/// Materialize local direct-call instances plus package-requested instances for `selector`.
+///
+/// When `selector` is a numeric-generic selector and `remove_unused_templates` is `false`,
+/// unreferenced templates remain in `hir` so later cross-module rounds can still instantiate them.
+/// Existing concrete clones matching a numeric instance name are reused instead of duplicated.
+pub fn specialize_requested_with_selector(
+    hir: &mut HirModule,
+    lanes: &mut RadixLaneMetadata,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    requests: &[AirSpecializationRequest],
+    selector: SpecializationSelector,
+    remove_unused_templates: bool,
+) -> AirSpecializationReport {
+    specialize_with_requests(
+        hir,
+        lanes,
+        types,
+        interner,
+        requests,
+        selector,
+        remove_unused_templates,
+    )
+}
+
+/// Remove unreferenced numeric-generic templates matching `selector` from `hir`.
+///
+/// Called by package routes after all cross-module specialization rounds have finished so
+/// uninstantiated templates are not emitted to source targets. Templates still referenced by
+/// a non-template item (such as a generic kernel) or transitively by a kept template remain.
+pub fn remove_unused_numeric_templates_in_module(
+    hir: &mut HirModule,
+    lanes: &RadixLaneMetadata,
+    selector: SpecializationSelector,
+) {
+    if !is_numeric_selector(selector) {
+        return;
+    }
+    let templates = collect_templates(hir, lanes, selector);
+    if !templates.is_empty() {
+        remove_unused_numeric_templates(hir, &templates);
+    }
 }
 
 /// Shared worklist engine; `planned` lives for this invocation only.
@@ -269,6 +347,7 @@ fn specialize_with_requests(
     interner: &mut Interner,
     requests: &[AirSpecializationRequest],
     selector: SpecializationSelector,
+    remove_unused_templates: bool,
 ) -> AirSpecializationReport {
     let templates = collect_templates(hir, lanes, selector);
     if templates.is_empty() {
@@ -343,23 +422,17 @@ fn specialize_with_requests(
                 (template, request.template, request.bindings, None)
             }
         };
-        let key = AirInstanceKey {
-            template: template_id,
-            witnesses: bindings
-                .iter()
-                .map(|binding| match binding.witness {
-                    GenericWitness::Magnitudo(index)
-                        if !require_concrete_sizes
-                            && !concrete_index(index, types, &mut FxHashSet::default()) =>
-                    {
-                        GenericWitness::Magnitudo(IndexId(u32::MAX))
-                    }
-                    other => other,
-                })
-                .collect(),
-        };
+        let key = instance_key(template_id, &bindings, types, selector);
         let instance = if let Some(instance) = planned.get(&key).copied() {
             instance
+        } else if is_numeric_selector(selector)
+            && let Some(existing) = lanes.numeric_instance(key.template, &key.witnesses)
+            && hir.items.iter().any(|item| item.def_id == existing)
+        {
+            planned.insert(key.clone(), existing);
+            report.instances.push(key.clone());
+            report.instance_defs.push((key, existing));
+            existing
         } else {
             let instance = ids.next_def();
             let (type_map, index_map) = binding_maps(&bindings, types, require_concrete_sizes);
@@ -390,8 +463,13 @@ fn specialize_with_requests(
                 &mut ids,
             );
             if is_numeric_selector(selector) {
-                function.name =
-                    numeric_instance_name(template.function.name, &bindings, types, interner);
+                function.name = unique_numeric_instance_name(
+                    template.function.name,
+                    &bindings,
+                    hir,
+                    types,
+                    interner,
+                );
             }
             let item = HirItem {
                 annotations: template.annotations.clone(),
@@ -401,6 +479,9 @@ fn specialize_with_requests(
                 kind: HirItemKind::Function(Box::new(function.clone())),
             };
             hir.items.push(item);
+            if is_numeric_selector(selector) {
+                lanes.insert_numeric_instance(key.template, key.witnesses.clone(), instance);
+            }
             if selector == SpecializationSelector::AirLane {
                 lanes.insert(instance, RadixLane::Air);
                 if let Some(backward) = lanes.backward_for(template_id).cloned() {
@@ -451,7 +532,7 @@ fn specialize_with_requests(
         }
     }
 
-    if is_numeric_selector(selector) {
+    if is_numeric_selector(selector) && remove_unused_templates {
         remove_unused_numeric_templates(hir, &templates);
     }
 
@@ -546,6 +627,41 @@ fn numeric_instance_name(
         .collect::<Vec<_>>()
         .join("__");
     interner.intern(&format!("{base}__{suffixes}"))
+}
+
+/// Choose a collision-free symbol for a newly cloned numeric-generic instance.
+///
+/// Prefers the canonical `<name>__<width>` spelling; if an authored top-level function already
+/// occupies that name, disambiguates with `<name>__<width>__1`, `__2`, ... so generated clones
+/// never collide with or alias unrelated authored declarations.
+fn unique_numeric_instance_name(
+    template_name: Symbol,
+    bindings: &[ResolvedGenericBinding],
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &mut Interner,
+) -> Symbol {
+    let base_sym = numeric_instance_name(template_name, bindings, types, interner);
+    let existing_names: FxHashSet<Symbol> = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            HirItemKind::Function(func) => Some(func.name),
+            _ => None,
+        })
+        .collect();
+    if !existing_names.contains(&base_sym) {
+        return base_sym;
+    }
+    let base = interner.resolve(base_sym).to_owned();
+    let mut disambiguator: u32 = 1;
+    loop {
+        let candidate = interner.intern(&format!("{base}__{disambiguator}"));
+        if !existing_names.contains(&candidate) {
+            return candidate;
+        }
+        disambiguator = disambiguator.saturating_add(1);
+    }
 }
 
 /// Remove numeric-generic templates that have no remaining non-retargeted call site

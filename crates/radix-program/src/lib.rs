@@ -105,6 +105,8 @@ pub mod route_table;
 pub mod rust_target;
 /// Bounded source discovery, frontmatter peeling, reader selection, and parsing.
 pub mod source_files;
+/// Shared cross-module specialization helpers (inference, witness rehoming, numeric concrete gates).
+pub(crate) mod specialize_support;
 /// Include/exclude path matching for selecting package test-source roots.
 pub mod test_sections;
 pub mod test_source_filter;

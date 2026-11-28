@@ -65,6 +65,8 @@ fn cloned_closure_links_and_runs_imported_call() {
         diagnostics: Vec::new(),
         library_resolver: package.library_resolver.clone(),
         routes: Default::default(),
+        device_mode: package.device_mode,
+        keep_authored_constants: package.keep_authored_constants,
     };
     let scope = TestPackageScope {
         remap_anchor: entry_path.clone(),

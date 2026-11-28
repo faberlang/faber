@@ -179,6 +179,8 @@ pub(crate) fn run_deferred_site(
         diagnostics: Vec::new(),
         library_resolver: library_resolver.clone(),
         routes: crate::route_table::RouteTable::default(),
+        device_mode: config.device_mode,
+        keep_authored_constants: config.keep_authored_constants,
     };
     // Keep the original scratch identity as the lookup key: the linker's synthetic DefId and
     // final MirFunctionId are package-local and need not equal the evaluation function's DefId.

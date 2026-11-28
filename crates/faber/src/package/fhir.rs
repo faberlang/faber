@@ -227,6 +227,8 @@ pub(crate) fn loaded_package_to_analyzed(
         diagnostics: Vec::new(),
         library_resolver: LibraryResolver::with_optional_home(None),
         routes,
+        device_mode: Default::default(),
+        keep_authored_constants: false,
     })
 }
 

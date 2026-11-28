@@ -100,6 +100,10 @@ pub struct RadixLaneMetadata {
     lanes: FxHashMap<DefId, RadixLane>,
     /// Keyed by the primal, not by the generated companion.
     backward: FxHashMap<DefId, RadixBackward>,
+    /// Materialized numeric-generic instances keyed by `(template DefId, ordered witnesses)`.
+    /// Tracks generated-instance provenance across specialization rounds so reuse never
+    /// depends on matching arbitrary authored functions by name string.
+    numeric_instances: FxHashMap<(DefId, Vec<crate::GenericWitness>), DefId>,
     /// Next low-bit companion index; explicit IDs do not advance this wrapping counter.
     /// This is allocator state, not a count of backward rows, and snapshots omit it.
     next_companion_id: u32,
@@ -248,6 +252,31 @@ impl RadixLaneMetadata {
     #[must_use]
     pub fn has_backward(&self) -> bool {
         !self.backward.is_empty()
+    }
+
+    /// Return the previously materialized numeric-generic instance for `(template, witnesses)`,
+    /// if this analysis has already created one.
+    #[must_use]
+    pub fn numeric_instance(
+        &self,
+        template: DefId,
+        witnesses: &[crate::GenericWitness],
+    ) -> Option<DefId> {
+        self.numeric_instances
+            .get(&(template, witnesses.to_vec()))
+            .copied()
+    }
+
+    /// Record provenance for a materialized numeric-generic instance so later specialization
+    /// rounds reuse it by originating template and witnesses rather than by name spelling.
+    pub fn insert_numeric_instance(
+        &mut self,
+        template: DefId,
+        witnesses: Vec<crate::GenericWitness>,
+        instance: DefId,
+    ) {
+        self.numeric_instances
+            .insert((template, witnesses), instance);
     }
 }
 

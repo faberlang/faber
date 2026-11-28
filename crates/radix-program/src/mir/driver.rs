@@ -380,6 +380,7 @@ fn link_package_lowered_functions<R>(
     air_specialize::plan_package_instances(
         &mut package,
         &mut links,
+        config,
         &library_resolver,
         library_cache,
     )?;
@@ -396,6 +397,7 @@ fn link_package_lowered_functions<R>(
         )?;
     }
     air_specialize::rewrite_package_instance_calls(&mut package, &links.air_calls);
+    air_specialize::prune_unused_numeric_host_templates(&mut package, &links);
 
     let cli_plan = CliPackagePlan::default();
     let mut lowered = lower_package_units(
@@ -598,6 +600,7 @@ fn prepare_package_mir<R>(
     air_specialize::plan_package_instances(
         &mut package,
         &mut links,
+        &qualify_config,
         &library_resolver,
         &mut library_cache,
     )?;
@@ -628,6 +631,7 @@ fn prepare_package_mir<R>(
         )?;
     }
     air_specialize::rewrite_package_instance_calls(&mut package, &links.air_calls);
+    air_specialize::prune_unused_numeric_host_templates(&mut package, &links);
 
     let mut lowered = lower_package_units(
         &mut package,

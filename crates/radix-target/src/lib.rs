@@ -247,6 +247,21 @@ impl Target {
         })
     }
 
+    /// Whether this target has a package-level cross-module numeric-generic
+    /// specialization route (the package Rust route or package MIR planner).
+    #[must_use]
+    pub const fn supports_cross_module_numeric_specialize(self) -> bool {
+        matches!(
+            self,
+            Self::HirRust
+                | Self::MirClif
+                | Self::MirStepper
+                | Self::MirFmir
+                | Self::MirFmirBinary
+                | Self::MirScena
+        )
+    }
+
     /// Whether this target belongs to the source-language set allowed in native imports.
     ///
     /// This is an import-policy classification, not a general test for textual source output.

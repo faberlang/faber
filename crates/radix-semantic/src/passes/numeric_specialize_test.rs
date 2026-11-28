@@ -659,3 +659,110 @@ functio caller(de p2 a) → lista<w32, magnitudo 32> {
         "expected bits_conversion_width_mismatch, got: {errors:?}"
     );
 }
+
+#[test]
+fn authored_function_matching_mangled_name_is_not_reused_as_numeric_instance() {
+    let mut fixture = analyze_source_for_target_la(
+        r#"
+functio scale<fractus F>(F x, F factor) → F {
+    redde x * factor
+}
+
+functio scale__f32(f32 x, f32 factor) → f32 {
+    redde 999.0
+}
+
+incipit {
+    sit f32 a ← 1.5
+    sit f32 fa ← 2.0
+    nota scale(a, fa)
+    nota scale__f32(a, fa)
+}
+"#,
+        Target::HirRust,
+    );
+    assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
+    let mut hir = fixture.hir.take().expect("typed HIR");
+    let mut lanes = fixture.radix_lanes.clone();
+    let mut types = fixture.types.clone();
+    let mut interner = fixture.interner.clone();
+
+    let template_def = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(func) if interner.resolve(func.name) == "scale" => {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .expect("scale template");
+    let authored_def = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(func) if interner.resolve(func.name) == "scale__f32" => {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .expect("authored scale__f32");
+
+    // Keep the template across rounds so a second specialization request can verify
+    // provenance-based reuse by `(template, witnesses)`.
+    let report = super::specialize_with_options(
+        &mut hir,
+        &fixture.resolver,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+        true,
+        false,
+        false,
+    )
+    .expect("numeric_specialize succeeds");
+
+    assert_eq!(report.instance_defs.len(), 1);
+    let (key, instance_def) = &report.instance_defs[0];
+    assert_ne!(
+        *instance_def, authored_def,
+        "generated scale<f32> clone must not reuse unrelated authored scale__f32"
+    );
+    let names = function_names(&hir, &interner);
+    assert!(names.contains(&"scale__f32".to_owned()), "names: {names:?}");
+    assert!(
+        names.contains(&"scale__f32__1".to_owned()),
+        "generated clone must disambiguate around authored scale__f32: {names:?}"
+    );
+    let callees = collect_direct_callees(&hir, &interner);
+    assert_eq!(
+        callees,
+        vec!["scale__f32__1".to_owned(), "scale__f32".to_owned()]
+    );
+
+    // Re-requesting the same `(template, f32)` witness must reuse `instance_def` via provenance
+    // rather than creating a second clone or aliasing `authored_def`.
+    let f32_witness = key.witnesses[0];
+    let param_name = interner.intern("F");
+    let second = crate::passes::air_specialize::specialize_requested_with_selector(
+        &mut hir,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+        &[crate::passes::air_specialize::AirSpecializationRequest {
+            template: template_def,
+            bindings: vec![radix_types::ResolvedGenericBinding {
+                name: param_name,
+                witness: f32_witness,
+                source: radix_types::GenericBindingSource::Explicit,
+            }],
+        }],
+        crate::passes::air_specialize::SpecializationSelector::NumericAll,
+        false,
+    );
+    assert_eq!(second.instance_defs.len(), 1);
+    assert_eq!(
+        second.instance_defs[0].1, *instance_def,
+        "second request for same template+witness must reuse recorded instance by provenance"
+    );
+}

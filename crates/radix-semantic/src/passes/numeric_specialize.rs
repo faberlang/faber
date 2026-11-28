@@ -11,7 +11,7 @@
 //! 3. Applies the concrete compile-time store rule to every new instance.
 
 use super::air_specialize::{
-    AirSpecializationReport, specialize_numeric_all, specialize_numeric_hosts,
+    AirSpecializationReport, SpecializationSelector, specialize_requested_with_selector,
 };
 use crate::{
     RadixLaneMetadata, Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type,
@@ -22,7 +22,8 @@ use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{DefId, HirExpression, HirExpressionKind, HirModule};
 use radix_lexer::{Interner, Span};
 
-const ISSUE_CROSS_MODULE_UNSPECIALIZED: &str = "numeric_param_cross_module_unspecialized";
+/// Issue name for cross-module numeric-generic calls that have no package specialization route.
+pub const ISSUE_CROSS_MODULE_UNSPECIALIZED: &str = "numeric_param_cross_module_unspecialized";
 /// Same issue the concrete store rule reports for a constant outside its slot.
 const ISSUE_STORE_CONSTANT_OUT_OF_RANGE: &str = "store_constant_out_of_range";
 /// Concrete bits refusals re-applied to `bits B` instances (same identities as `typecheck::bits`).
@@ -81,15 +82,61 @@ pub fn specialize_with_kernels(
     interner: &mut Interner,
     include_kernels: bool,
 ) -> Result<AirSpecializationReport, Vec<SemanticError>> {
-    let errors = collect_cross_module_calls(hir, resolver, types, interner);
-    if !errors.is_empty() {
-        return Err(errors);
+    specialize_with_options(
+        hir,
+        resolver,
+        lanes,
+        types,
+        interner,
+        include_kernels,
+        true,
+        true,
+    )
+}
+
+/// Specializes same-module numeric-generic functions (and kernels when `include_kernels` is true)
+/// into concrete `<name>__<width>` HIR instances.
+///
+/// When `refuse_cross_module` is `true`, cross-module calls to numeric-generic functions are
+/// refused with `SEM011 numeric_param_cross_module_unspecialized`. When `remove_unused_templates`
+/// is `false`, unreferenced numeric-generic templates are retained so package analysis can
+/// extract exported file interfaces or materialize cross-module instances before pruning.
+///
+/// # Errors
+///
+/// Returns `SEM011 numeric_param_cross_module_unspecialized` diagnostics for cross-module calls
+/// when `refuse_cross_module` is `true`, or instance store/bits range diagnostics on clones.
+#[allow(clippy::too_many_arguments)]
+pub fn specialize_with_options(
+    hir: &mut HirModule,
+    resolver: &Resolver,
+    lanes: &mut RadixLaneMetadata,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    include_kernels: bool,
+    refuse_cross_module: bool,
+    remove_unused_templates: bool,
+) -> Result<AirSpecializationReport, Vec<SemanticError>> {
+    if refuse_cross_module {
+        let errors = collect_cross_module_calls(hir, resolver, types, interner);
+        if !errors.is_empty() {
+            return Err(errors);
+        }
     }
-    let report = if include_kernels {
-        specialize_numeric_all(hir, lanes, types, interner)
+    let selector = if include_kernels {
+        SpecializationSelector::NumericAll
     } else {
-        specialize_numeric_hosts(hir, lanes, types, interner)
+        SpecializationSelector::NumericHost
     };
+    let report = specialize_requested_with_selector(
+        hir,
+        lanes,
+        types,
+        interner,
+        &[],
+        selector,
+        remove_unused_templates,
+    );
     let errors = check_instance_constant_stores(hir, &report, types);
     if !errors.is_empty() {
         return Err(errors);
@@ -104,7 +151,7 @@ pub fn specialize_with_kernels(
 /// accepts it). Each instance's store nodes now name the concrete width, so a constant
 /// source outside that width is the same `SEM010 store_constant_out_of_range` a concrete
 /// body reports. Arithmetic and comparison constants are not stores and are not checked.
-fn check_instance_constant_stores(
+pub fn check_instance_constant_stores(
     hir: &HirModule,
     report: &AirSpecializationReport,
     types: &TypeTable,

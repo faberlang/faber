@@ -243,6 +243,10 @@ pub struct Config {
     /// package layer so that the module is evaluated in a single dependency-ordered pass.
     pub defer_imported_praefixum: bool,
 
+    /// Policy for cross-module numeric-generic calls and exported numeric-generic templates
+    /// during single-unit target qualification.
+    pub cross_module_numeric_specialize: CrossModuleNumericSpecializePolicy,
+
     /// Opaque route-to-spelling maps for manifest-bound WGSL stages.
     /// Function maps bind provider calls, type maps admit imported stage parameter types,
     /// and annotation maps select contract-bound stages and field IO. Empty by default;
@@ -258,6 +262,23 @@ pub struct Config {
     /// (the default) or an in-memory image for `faber run --target clif-jit`.
     #[cfg(feature = "mir-clif")]
     pub clif_engine: crate::ClifEngine,
+}
+
+/// Policy for cross-module numeric-generic calls and exported numeric-generic templates
+/// during per-unit target qualification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CrossModuleNumericSpecializePolicy {
+    /// Single-unit default: refuse cross-module numeric-generic calls with
+    /// `SEM011 numeric_param_cross_module_unspecialized` and prune unreferenced templates.
+    #[default]
+    RefuseAndPrune,
+    /// Package analysis for targets without a cross-module specialization route:
+    /// refuse cross-module calls, and retain templates until the package extracts the
+    /// provider's file interface (then prune).
+    RefuseAndKeepTemplates,
+    /// Package analysis for targets with a cross-module specialization route (Rust and
+    /// package MIR): defer cross-module calls and retain templates for the package planner.
+    DeferToPackage,
 }
 
 impl Default for Config {
@@ -290,6 +311,7 @@ impl Default for Config {
             keep_authored_constants: false,
             preserve_imported_param_access_markers: true,
             defer_imported_praefixum: false,
+            cross_module_numeric_specialize: CrossModuleNumericSpecializePolicy::RefuseAndPrune,
             target_bindings: TargetBindings::default(),
             host_worker_count: None,
             #[cfg(feature = "mir-clif")]
@@ -319,6 +341,13 @@ impl Config {
     #[must_use]
     pub fn with_defer_imported_praefixum(mut self) -> Self {
         self.defer_imported_praefixum = true;
+        self
+    }
+
+    /// Set how per-unit qualification handles cross-module numeric-generic calls and templates.
+    #[must_use]
+    pub fn with_cross_module_numeric_specialize_policy(mut self, policy: CrossModuleNumericSpecializePolicy) -> Self {
+        self.cross_module_numeric_specialize = policy;
         self
     }
 

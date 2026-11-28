@@ -230,6 +230,12 @@ pub struct AnalyzedProgram {
     /// imports. An empty table means no handlers were retained. Test scoping
     /// clones the whole table rather than recomputing it for the closure.
     pub routes: crate::route_table::RouteTable,
+    /// Effective device compilation mode used during package analysis, forwarded to
+    /// post-specialization concrete numeric gates in package target emitters.
+    pub device_mode: radix_types::DeviceMode,
+    /// Whether authored constants are preserved across folding/store gates, forwarded
+    /// from package analysis config to post-specialization concrete numeric gates.
+    pub keep_authored_constants: bool,
 }
 
 impl AnalyzedProgram {
@@ -251,6 +257,8 @@ impl AnalyzedProgram {
             diagnostics: Vec::new(),
             library_resolver: LibraryResolver::with_optional_home(None),
             routes: crate::route_table::RouteTable::default(),
+            device_mode: radix_types::DeviceMode::default(),
+            keep_authored_constants: false,
         }
     }
 
@@ -284,6 +292,8 @@ impl AnalyzedProgram {
             diagnostics: self.diagnostics.clone(),
             library_resolver: self.library_resolver.clone(),
             routes: self.routes.clone(),
+            device_mode: self.device_mode,
+            keep_authored_constants: self.keep_authored_constants,
         }
     }
 
@@ -878,6 +888,8 @@ fn analyze_package_spec_with_deadline(
         // Without the Cranelift JIT (`mir-clif`), this package-level evaluation hook is unavailable.
         #[cfg(feature = "mir-clif")]
         let file_config = file_config.with_defer_imported_praefixum();
+        let numeric_policy = crate::qualify::package_numeric_specialize_policy(file_config.target);
+        let file_config = file_config.with_cross_module_numeric_specialize_policy(numeric_policy);
         let file_session = session.re_wrap(file_config);
         // A public kernel template can be demanded by a later importer even
         // without a same-unit caller. Supply the package export fact before
@@ -1026,6 +1038,27 @@ fn analyze_package_spec_with_deadline(
             }
         };
         analyzed_interfaces_by_path.insert(file.path.clone(), file_interface.clone());
+        // Targets without a cross-module specialization route keep templates only long enough
+        // for `extract_file_interface_with_identity` to publish exported generic signatures to
+        // importers (so cross-module calls fire `numeric_param_cross_module_unspecialized`), then
+        // prune unreferenced templates from the provider's HIR.
+        if !radix_module::driver::keeps_authored_form(file_session.config.target)
+            && !file_session
+                .config
+                .target
+                .supports_cross_module_numeric_specialize()
+        {
+            let selector = if file_session.config.target.is_source_language() {
+                radix_module::semantic::passes::air_specialize::SpecializationSelector::NumericAll
+            } else {
+                radix_module::semantic::passes::air_specialize::SpecializationSelector::NumericHost
+            };
+            radix_module::semantic::passes::air_specialize::remove_unused_numeric_templates_in_module(
+                &mut analysis.hir,
+                &analysis.radix_lanes,
+                selector,
+            );
+        }
 
         diagnostics.extend(std::mem::take(&mut analysis.diagnostics));
         // The deferred-site hook lowers MIR and needs these package identities
@@ -1212,6 +1245,8 @@ fn analyze_package_spec_with_deadline(
         diagnostics,
         library_resolver: library_resolver.clone(),
         routes,
+        device_mode: session.config.device_mode,
+        keep_authored_constants: session.config.keep_authored_constants,
     };
 
     #[cfg(feature = "hir-rust")]

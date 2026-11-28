@@ -125,13 +125,20 @@ pub fn qualify_for_target(
             .collect());
     }
     let float_instances = if !keeps_authored_form(target) {
-        crate::semantic::passes::numeric_specialize::specialize_with_kernels(
+        let (refuse_cross_module, remove_unused_templates) = match config.cross_module_numeric_specialize {
+            crate::driver::CrossModuleNumericSpecializePolicy::RefuseAndPrune => (true, true),
+            crate::driver::CrossModuleNumericSpecializePolicy::RefuseAndKeepTemplates => (true, false),
+            crate::driver::CrossModuleNumericSpecializePolicy::DeferToPackage => (false, false),
+        };
+        crate::semantic::passes::numeric_specialize::specialize_with_options(
             &mut unit.hir,
             &unit.resolver,
             &mut unit.radix_lanes,
             &mut unit.types,
             &mut unit.interner,
             target.is_source_language(),
+            refuse_cross_module,
+            remove_unused_templates,
         )
         .map_err(|errors| {
             errors

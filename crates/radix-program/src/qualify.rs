@@ -109,12 +109,31 @@ pub(crate) fn forbid_contract_environments(
 /// are not rolled back, so callers must discard or otherwise withhold the package from codegen on
 /// `Err`. A package with no nodes succeeds. Success does not assert target feature availability or
 /// backend construct support. Existing diagnostics must be checked independently by the caller.
+/// Choose the per-unit cross-module numeric-generic policy for a package analysis or
+/// qualification run targeting `target`.
+#[must_use]
+pub(crate) fn package_numeric_specialize_policy(
+    target: radix_module::codegen::Target,
+) -> radix_module::driver::CrossModuleNumericSpecializePolicy {
+    if target.supports_cross_module_numeric_specialize() {
+        radix_module::driver::CrossModuleNumericSpecializePolicy::DeferToPackage
+    } else {
+        radix_module::driver::CrossModuleNumericSpecializePolicy::RefuseAndKeepTemplates
+    }
+}
+
 pub fn qualify_program(
     program: &mut AnalyzedProgram,
     config: &Config,
 ) -> Result<(), Vec<Diagnostic>> {
+    let mut config = config.clone().with_cross_module_numeric_specialize_policy(
+        package_numeric_specialize_policy(config.target),
+    );
     #[cfg(feature = "mir-clif")]
-    let config = &config.clone().with_defer_imported_praefixum();
+    {
+        config = config.with_defer_imported_praefixum();
+    }
+    let config = &config;
     let mut diagnostics = Vec::new();
     for node in program.nodes.values_mut() {
         let name = node.path.display().to_string();

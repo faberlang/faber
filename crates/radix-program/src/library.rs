@@ -825,6 +825,7 @@ impl LibraryInterfaceCache {
             .with_target(config.target)
             .with_device_mode(config.device_mode)
             .with_bodyless_functions();
+        analysis_config.keep_authored_constants = config.keep_authored_constants;
         analysis_config.locale_root.clone_from(&config.locale_root);
         analysis_config
             .locale_pack_loader
@@ -1894,6 +1895,8 @@ fn library_analysis_session(
     // consuming-package locale: a Latin consumer must analyze an en library
     // under the en pack, and vice versa.
     let mut analysis_config = library_cache.analysis_config.clone();
+    let numeric_policy = crate::qualify::package_numeric_specialize_policy(analysis_config.target);
+    analysis_config = analysis_config.with_cross_module_numeric_specialize_policy(numeric_policy);
     if let Some(pack) = load_cached_library_interface(&import.module, library_cache)?
         .locale_pack
         .as_ref()
