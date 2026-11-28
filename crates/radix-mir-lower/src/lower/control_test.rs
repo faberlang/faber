@@ -2040,6 +2040,7 @@ fn an_implied_walk_traps_a_nonpositive_authored_stride_before_admission() {
         for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
             for step in [
                 neg_int_literal(2, numerus, HirId(5)),
+                int_literal(0, numerus, HirId(5)),
                 HirExpression {
                     id: HirId(5),
                     kind: HirExpressionKind::Path(DefId(71)),
@@ -2113,16 +2114,16 @@ fn implied_product_and_reduction_validate_step_before_admission() {
     for product in [false, true] {
         for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
             // Dynamic captures plus zero and negative endpoints with dynamic and invalid steps.
-            for case in 0..5 {
+            for case in 0..7 {
                 let end = match case {
                     0 => path(2, 71),
-                    1 | 3 => int_literal(0, integer, HirId(2)),
+                    1 | 3 | 5 => int_literal(0, integer, HirId(2)),
                     _ => neg_int_literal(3, integer, HirId(2)),
                 };
-                let step = if case >= 3 {
-                    neg_int_literal(2, integer, HirId(5))
-                } else {
-                    path(5, 73)
+                let step = match case {
+                    3 | 4 => neg_int_literal(2, integer, HirId(5)),
+                    5 | 6 => int_literal(0, integer, HirId(5)),
+                    _ => path(5, 73),
                 };
                 let source = HirExpression {
                     id: HirId(3),
