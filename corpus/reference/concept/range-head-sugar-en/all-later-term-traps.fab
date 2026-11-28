@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "Every logical reduction term is evaluated even after the result is known."
+syntax = "reduce via all exclusive <end> let <item> { return <term> }"
+related = ["reduce", "exclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "integer division failed"
+
++++ faber
+main {
+    print reduce via all exclusive 2 let k {
+        return 0 / (1 - k) ≻ 0
+    }
+}
+
++++ text stdout

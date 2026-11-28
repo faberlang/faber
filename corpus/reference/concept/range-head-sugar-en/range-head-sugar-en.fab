@@ -107,7 +107,7 @@ main {
 
     print "nested negative implied range"
 
-    for exclusive 2 let i, inclusive -1 let j {
+    for exclusive 2, inclusive -1 let i, j {
         print i, j
     }
 
@@ -137,7 +137,7 @@ main {
 
     print "nested negative"
 
-    for exclusive -3 let i, inclusive 1 let j {
+    for exclusive -3, inclusive 1 let i, j {
         print i, j
     }
 
@@ -149,7 +149,7 @@ main {
 
     print "nested and lockstep negative implied ranges"
 
-    for exclusive 2 let i, inclusive negative_bound let j {
+    for exclusive 2, inclusive negative_bound let i, j {
         print i, j
     }
 
@@ -202,6 +202,17 @@ main {
     print reduce via sum inclusive 0 let k {
         return k * 2
     }
+    print reduce via all inclusive negative_bound let k {
+        return k ≻ 0
+    }
+    print reduce via any exclusive negative_bound let k {
+        return k ≻ 0
+    }
+    print reduce via first inclusive negative_bound let k {
+        return true
+    }
+    print reduce via sum from 0 ‥ -3
+    print reduce via sum inclusive 4 step 2
 
     let u64 wide_bound ← 3
     print "u64 bound"
@@ -272,6 +283,11 @@ none
 none
 0
 0
+true
+false
+none
+-3
+6
 u64 bound
 0
 1

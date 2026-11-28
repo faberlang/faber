@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "An empty implied range validates a dynamic step after evaluating its bound."
+syntax = "for exclusive <end> step <step> let <item> { ... }"
+related = ["for", "exclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return -3
+}
+
+fn stride() → int {
+    print "step"
+    return 0
+}
+
+main {
+    for exclusive bound() step stride() let i {
+        print i
+    }
+}
+
++++ text stdout
+bound
+step

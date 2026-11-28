@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "An empty implied reduction validates a dynamic step after evaluating its bound."
+syntax = "reduce via sum inclusive <end> step <step>"
+related = ["reduce", "inclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return -3
+}
+
+fn stride() → int {
+    print "step"
+    return -2
+}
+
+main {
+    print reduce via sum inclusive bound() step stride()
+}
+
++++ text stdout
+bound
+step
