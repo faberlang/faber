@@ -1253,7 +1253,7 @@ pub(super) fn check_reduction_expr(
 /// Type a reduction whose source is a written range: `reduce via sum from a ‥ b let k { … }`.
 ///
 /// The binder walks the range as a `for range` binder does, with the same type and the same
-/// interval facts, so a body indexing a tensor by `k` is proved by the range's bounds. The
+/// interval facts, so a body indexing a tensor by `k` is proved by the range's bounds.
 /// Numeric ranges can be folded directly when no term body is written, except that a bodyless
 /// `count` folds only an implied zero-start range and a written two-bound count needs its
 /// predicate body; an authored body instead receives the range value as its binder and yields
@@ -1261,8 +1261,8 @@ pub(super) fn check_reduction_expr(
 ///
 /// A range has no coordinates, no buckets and no lanes, so `at`, `per` and `thread` are
 /// refused by name. Positional arg-extrema are refused; `first` selects the first range value
-/// matching its predicate, or the first value when bodyless. Extrema are optional unless an identity is
-/// written or the range's constant bounds prove it nonempty.
+/// matching its required predicate body and is always optional. Extrema are optional unless an
+/// identity is written or the range's constant bounds prove it nonempty.
 #[allow(clippy::too_many_arguments)]
 fn check_range_reduction_expr(
     checker: &mut TypeChecker<'_>,
