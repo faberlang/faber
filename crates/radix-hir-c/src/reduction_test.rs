@@ -742,3 +742,88 @@ fn boolean_range_reductions_do_not_skip_terms_and_refuse_filters() {
         "filtered reduction"
     );
 }
+
+#[test]
+fn implied_first_range_selects_members_and_evaluates_all_predicates() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{
+        HirExpressionKind as E, HirReductionLockstep, HirReductionOp, HirStatementKind as S,
+    };
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    // The frontend currently refuses first over ranges; exercise the emitter with
+    // analyzed range/count HIR and the optional integer type of a range maximum.
+    let source = crate::test_support::inline(
+        "fn bound() → int { print 11\n return -1 }\nmain {\n print reduce via max inclusive -1\n print reduce via count inclusive bound() let i { return true }\n print reduce via count exclusive 0 let i { return true }\n print reduce via count inclusive 0 let i { return i ≡ 0 }\n print reduce via count from 3 … 0 let i { return i ≺ 3 }\n print reduce via count inclusive 2 let i { return i ≻ 4 }\n print reduce via count inclusive 2 let i { return 1 / (1 - i) ≻ 0 }\n}",
+    );
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let mut analyzed =
+        analyze_source(&session, "first.fab", &source, AnalyzeRequest::default()).unwrap();
+    let statements = &mut analyzed.hir.entry.as_mut().unwrap().statements;
+    let S::Expr(print) = &statements[0].kind else {
+        panic!("print")
+    };
+    let E::Scribe(_, args) = &print.kind else {
+        panic!("scribe")
+    };
+    let optional = args[0].ty;
+    for statement in &mut statements[1..] {
+        let S::Expr(print) = &mut statement.kind else {
+            panic!("print")
+        };
+        let E::Scribe(_, args) = &mut print.kind else {
+            panic!("scribe")
+        };
+        args[0].ty = optional;
+        let E::Reduction { op, .. } = &mut args[0].kind else {
+            panic!("reduction")
+        };
+        *op = HirReductionOp::First;
+    }
+    statements.remove(0);
+    let mut trapping = analyzed.hir.clone();
+    trapping.entry.as_mut().unwrap().statements.drain(..5);
+    analyzed.hir.entry.as_mut().unwrap().statements.pop();
+    let code = crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    assert_eq!(
+        crate::test_support::run_c_code(&code),
+        "11\nnihil\nnihil\n0\n2\nnihil\n"
+    );
+    let code = crate::CCodegen::new(&trapping, &analyzed.interner)
+        .generate(&trapping, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code;
+    let output = crate::test_support::run_c_output(&code);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("integer division failed"));
+
+    let S::Expr(print) = &mut trapping.entry.as_mut().unwrap().statements[0].kind else {
+        panic!("print")
+    };
+    let E::Scribe(_, args) = &mut print.kind else {
+        panic!("scribe")
+    };
+    let E::Reduction {
+        source,
+        binding,
+        lockstep,
+        ..
+    } = &mut args[0].kind
+    else {
+        panic!("reduction")
+    };
+    lockstep.push(HirReductionLockstep {
+        source: (**source).clone(),
+        binding: binding.unwrap(),
+    });
+    let err = crate::CCodegen::new(&trapping, &analyzed.interner)
+        .generate(&trapping, &analyzed.types, &analyzed.interner)
+        .expect_err("first lockstep remains refused");
+    assert!(
+        err.args.iter().any(|arg| arg.name == "construct"
+            && arg.value == "reduction outside the C range-sum subset")
+    );
+}

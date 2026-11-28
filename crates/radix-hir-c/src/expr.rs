@@ -4580,6 +4580,7 @@ impl Emitter<'_> {
                 | radix_hir::HirReductionOp::Count
                 | radix_hir::HirReductionOp::All
                 | radix_hir::HirReductionOp::Any
+                | radix_hir::HirReductionOp::First
         ) || !lockstep.is_empty()
             || !coordinates.is_empty()
             || !walk_coordinates.is_empty()
@@ -4602,6 +4603,57 @@ impl Emitter<'_> {
         };
 
         use radix_hir::HirReductionOp;
+        if *op == HirReductionOp::First {
+            let Some(term) = term else {
+                return Err(not_yet("first range reduction without a body"));
+            };
+            let Some(binding) = *binding else {
+                return Err(not_yet("range reduction without an element binding"));
+            };
+            if !matches!(
+                expression
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?,
+                Some(Ty::Opt(Inner::Int))
+            ) {
+                return Err(not_yet("range first outside optional integer result"));
+            }
+            let n = self.temps;
+            self.temps += 1;
+            let seen = format!("faber_seen{n}");
+            let first = format!("faber_first{n}");
+            let candidate = format!("faber_candidate{n}");
+            let predicate = format!("faber_predicate{n}");
+            let mut text = format!("(__extension__ ({{ bool {seen} = false; int64_t {first} = 0; ");
+            self.range_loop_with_body(&mut text, binding, source, *mutable, |emitter, out| {
+                let local = emitter
+                    .locals
+                    .get(&binding.0)
+                    .ok_or_else(|| not_yet("range reduction without an element binding"))?;
+                if local.ty != Ty::Int {
+                    return Err(not_yet("range first outside integer elements"));
+                }
+                emitter.line(out, &format!("int64_t {candidate} = {};", local.name));
+                let value = emitter.expr(term)?;
+                if value.value != Value::Truth {
+                    return Err(unsupported(
+                        "first range reduction term that is not boolean",
+                    ));
+                }
+                emitter.line(out, &format!("bool {predicate} = {};", value.text));
+                emitter.line(
+                    out,
+                    &format!(
+                        "if (!{seen} && {predicate}) {{ {first} = {candidate}; {seen} = true; }}"
+                    ),
+                );
+                Ok(())
+            })?;
+            self.need_class(Ty::Opt(Inner::Int));
+            text.push_str(&format!("((faber_opt_i64){{{seen}, {first}}}); }}))"));
+            return Ok(Operand::new(text, Value::Opt(Inner::Int)).with_effect(true));
+        }
         if matches!(op, HirReductionOp::Max | HirReductionOp::Min) {
             let result = expression
                 .ty
