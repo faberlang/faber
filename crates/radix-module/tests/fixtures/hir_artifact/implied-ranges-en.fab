@@ -29,6 +29,10 @@ main {
         print i, j
     }
 
+    for from [1, 2] and [3, 4] let x and y {
+        print x, y
+    }
+
     print reduce via sum exclusive 4
     print reduce via sum inclusive 3
     print reduce via sum inclusive -2

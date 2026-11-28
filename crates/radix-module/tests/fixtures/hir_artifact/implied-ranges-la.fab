@@ -29,6 +29,10 @@ incipit {
         nota i, j
     }
 
+    itera ex [1, 2] et [3, 4] sit x et y {
+        nota x, y
+    }
+
     nota reducta via summa ante 4
     nota reducta via summa usque 3
     nota reducta via summa usque -2

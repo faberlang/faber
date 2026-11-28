@@ -1878,10 +1878,14 @@ fn fhir_range_facts(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts>
 
     struct Ranges {
         facts: Vec<FhirRangeFacts>,
+        locksteps: usize,
     }
 
     impl radix_hir::visit::HirVisitor for Ranges {
         fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            if matches!(&expr.kind, radix_hir::HirExpressionKind::IteraLockstep { .. }) {
+                self.locksteps += 1;
+            }
             if let radix_hir::HirExpressionKind::Intervallum { start, end, step, kind, implied_start } = &expr.kind {
                 self.facts.push(FhirRangeFacts {
                     kind: *kind,
@@ -1895,8 +1899,9 @@ fn fhir_range_facts(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts>
         }
     }
 
-    let mut ranges = Ranges { facts: Vec::new() };
+    let mut ranges = Ranges { facts: Vec::new(), locksteps: 0 };
     ranges.visit_program(&unit.hir);
+    assert_eq!(ranges.locksteps, 1, "list lockstep survives alongside implied ranges");
     ranges.facts
 }
 
