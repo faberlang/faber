@@ -342,6 +342,28 @@ fn thread_range_zero_origin_refusal_has_issue_specific_catalog_help() {
     );
 }
 
+#[test]
+fn range_coord_refusals_have_issue_specific_catalog_help() {
+    let zero_origin = [DiagnosticArg::new(
+        "issue",
+        "itera_apud_range_requires_zero_origin",
+    )];
+    assert_eq!(
+        super::semantic_help(SemanticErrorKind::TypeMismatch, &zero_origin).as_deref(),
+        Some("start the range at literal 0 and omit its step, or drop `at`")
+    );
+    let head_arity = [DiagnosticArg::new(
+        "issue",
+        "itera_apud_head_arity_mismatch",
+    )];
+    assert_eq!(
+        super::semantic_help(SemanticErrorKind::TypeMismatch, &head_arity).as_deref(),
+        Some(
+            "give `at` one name for each axis of every clause in the loop head, outer clause first"
+        )
+    );
+}
+
 /// The range-reduction refusal issues need issue-specific catalog help as well as
 /// locale rows; otherwise checker emissions have no catalog-recognized identity.
 #[test]

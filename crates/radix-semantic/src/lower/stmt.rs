@@ -1521,10 +1521,42 @@ impl Lowerer<'_> {
         if iter_stmt.clauses.len() > 1 {
             // A head with commas is a nest, not a product: recursively lower its
             // clauses from outermost to innermost while keeping each outer
-            // binder scope open for inner sources and the final body.
+            // binder scope open for inner sources and the final body. Any `apud`
+            // list belongs to the whole head and is split across clauses in
+            // typecheck once every iterable's rank is known. Record any outer
+            // bindings shadowed by the head coordinates so typecheck can restore
+            // them if an inner source names a coordinate owned by itself or a
+            // later clause.
             let lane = iter_stmt.filum.map(|_| self.next_lane_domain());
             let span = self.current_span;
-            let expr = self.lower_nested_itera_clause(iter_stmt, 0, span, lane);
+            let mut shadowed_outer = super::FxHashMap::default();
+            let flat_coords: Vec<(radix_hir::DefId, radix_lexer::Symbol)> = iter_stmt
+                .apud
+                .iter()
+                .flatten()
+                .map(|ident| {
+                    let def_id = self.next_def_id();
+                    if let Some(outer_def) = self.lookup_name(ident.name) {
+                        shadowed_outer.insert(def_id, outer_def);
+                    }
+                    (def_id, ident.name)
+                })
+                .collect();
+            let expr = self.lower_nested_itera_clause(iter_stmt, 0, span, lane, &flat_coords);
+            if !flat_coords.is_empty()
+                && matches!(
+                    expr.kind,
+                    HirExpressionKind::Itera { .. } | HirExpressionKind::IteraLockstep { .. }
+                )
+            {
+                self.comma_head_coords.insert(
+                    expr.id,
+                    super::CommaHeadCoordMeta {
+                        clause_count: iter_stmt.clauses.len(),
+                        shadowed_outer,
+                    },
+                );
+            }
             return self.with_optional_catch(iter_stmt.catch, expr);
         }
         let clause = &iter_stmt.clauses[0];
@@ -1669,6 +1701,7 @@ impl Lowerer<'_> {
         index: usize,
         span: Span,
         lane: Option<u32>,
+        head_coords: &[(radix_hir::DefId, radix_lexer::Symbol)],
     ) -> HirExpression {
         let clause = &iter_stmt.clauses[index];
         let Some(bindings) = iter_stmt.bindings.get(index) else {
@@ -1717,29 +1750,28 @@ impl Lowerer<'_> {
             );
             return error_expr(self, self.current_span);
         }
-        if matches!(clause.mode, radix_syntax::IteraMode::Ab)
-            && iter_stmt
-                .apud
-                .get(index)
-                .is_some_and(|coordinates| !coordinates.is_empty())
-        {
-            let coordinate = &iter_stmt.apud[index][0];
-            self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_apud_requires_ex",
-                )],
-                coordinate.span,
-            );
-            return error_expr(self, coordinate.span);
-        }
 
-        let coordinates = iter_stmt.apud.get(index).cloned().unwrap_or_default();
+        // The full flat `apud` list is carried on clause 0 until typecheck splits
+        // it across every clause once iterable ranks are known. Binding the head
+        // coordinates in clause 0's scope (before clause element binders) keeps
+        // outer coordinates visible to inner clause sources while typecheck
+        // rewrites or rejects any forward reference to unclaimed coordinates.
+        let coordinate_bindings = if index == 0 {
+            head_coords.to_vec()
+        } else {
+            Vec::new()
+        };
         let next_body = |lowerer: &mut Lowerer<'_>| {
             if index + 1 == iter_stmt.clauses.len() {
                 lowerer.lower_itera_body_with_filters(iter_stmt)
             } else {
-                let nested = lowerer.lower_nested_itera_clause(iter_stmt, index + 1, span, lane);
+                let nested = lowerer.lower_nested_itera_clause(
+                    iter_stmt,
+                    index + 1,
+                    span,
+                    lane,
+                    head_coords,
+                );
                 HirBlock::simple(
                     vec![HirStatement {
                         id: lowerer.next_hir_id(),
@@ -1801,14 +1833,11 @@ impl Lowerer<'_> {
                 span: binding_span,
             };
             self.push_scope();
-            let coordinate_bindings = coordinates
-                .iter()
-                .map(|ident| {
-                    let def_id = self.next_def_id();
-                    self.bind_local(ident.name, def_id);
-                    (def_id, ident.name)
-                })
-                .collect();
+            if index == 0 {
+                for &(def_id, name) in head_coords {
+                    self.bind_local(name, def_id);
+                }
+            }
             if !matches!(first_binding, radix_syntax::BindingPattern::NameHole(_)) {
                 self.bind_local(binding_name, binding);
             }
@@ -1899,7 +1928,7 @@ impl Lowerer<'_> {
                 );
                 return error_expr(self, self.current_span);
             }
-            let Some(bindings) =
+            let Some(lowered_bindings) =
                 self.lower_itera_name_bindings(bindings, "itera_binder_pattern_unsupported")
             else {
                 return error_expr(self, self.current_span);
@@ -1910,8 +1939,15 @@ impl Lowerer<'_> {
                 .map(|source| self.lower_expr(source))
                 .collect();
             self.push_scope();
-            for (def_id, name) in &bindings {
-                self.bind_local(*name, *def_id);
+            if index == 0 {
+                for &(def_id, name) in head_coords {
+                    self.bind_local(name, def_id);
+                }
+            }
+            for (authored, (def_id, name)) in bindings.iter().zip(&lowered_bindings) {
+                if matches!(authored, radix_syntax::BindingPattern::Ident(_)) {
+                    self.bind_local(*name, *def_id);
+                }
             }
             let body = next_body(self);
             self.pop_scope();
@@ -1919,7 +1955,7 @@ impl Lowerer<'_> {
                 id: self.next_hir_id(),
                 kind: HirExpressionKind::IteraRange {
                     ranges,
-                    bindings,
+                    bindings: lowered_bindings,
                     body,
                     mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
                 },
@@ -1938,7 +1974,7 @@ impl Lowerer<'_> {
             );
             return error_expr(self, self.current_span);
         }
-        let Some(bindings) =
+        let Some(lowered_bindings) =
             self.lower_itera_name_bindings(bindings, "itera_lockstep_binder_pattern_unsupported")
         else {
             return error_expr(self, self.current_span);
@@ -1949,16 +1985,15 @@ impl Lowerer<'_> {
             .map(|source| self.lower_expr(source))
             .collect();
         self.push_scope();
-        let coordinate_bindings = coordinates
-            .iter()
-            .map(|ident| {
-                let def_id = self.next_def_id();
-                self.bind_local(ident.name, def_id);
-                (def_id, ident.name)
-            })
-            .collect();
-        for (def_id, name) in &bindings {
-            self.bind_local(*name, *def_id);
+        if index == 0 {
+            for &(def_id, name) in head_coords {
+                self.bind_local(name, def_id);
+            }
+        }
+        for (authored, (def_id, name)) in bindings.iter().zip(&lowered_bindings) {
+            if matches!(authored, radix_syntax::BindingPattern::Ident(_)) {
+                self.bind_local(*name, *def_id);
+            }
         }
         let body = next_body(self);
         self.pop_scope();
@@ -1967,7 +2002,7 @@ impl Lowerer<'_> {
             kind: HirExpressionKind::IteraLockstep {
                 sources,
                 coordinates: coordinate_bindings,
-                bindings,
+                bindings: lowered_bindings,
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
             },

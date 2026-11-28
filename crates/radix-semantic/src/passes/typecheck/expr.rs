@@ -62,11 +62,15 @@ const ISSUE_ITERA_AB_SOURCE_REQUIRES_RANGE: &str = "itera_ab_source_requires_ran
 /// Iterating a cursor requires `ex` iteration (used by the iterable dispatch
 /// in `itera_element`).
 pub(super) const ISSUE_CURSOR_ITERATION_REQUIRES_EX: &str = "cursor_iteration_requires_ex";
-/// `apud` coordinates require `ex` iteration.
+/// `apud` coordinates require `ex` (or zero-origin unstepped `ab`) iteration.
 const ISSUE_ITERA_APUD_REQUIRES_EX: &str = "itera_apud_requires_ex";
 /// Coordinate count versus iterable rank; shared with the `reducta via`
 /// admission in `reduction`.
 pub(super) const ISSUE_ITERA_APUD_ARITY_MISMATCH: &str = "itera_apud_arity_mismatch";
+/// Comma-head `apud` coordinate count versus total axes across all clauses.
+const ISSUE_HEAD_COORD_ARITY_MISMATCH: &str = "itera_apud_head_arity_mismatch";
+/// Non-`thread` range clause with `apud` requires literal zero origin and no step.
+const ISSUE_RANGE_COORD_REQUIRES_ZERO_ORIGIN: &str = "itera_apud_range_requires_zero_origin";
 /// `apud` coordinates over an iterable that carries no shape.
 pub(super) const ISSUE_ITERA_APUD_REQUIRES_SHAPED_ITERABLE: &str =
     "itera_apud_requires_shaped_iterable";
@@ -170,6 +174,120 @@ pub(super) fn apud_arity(
         None if has_coordinates => ApudArity::RequiresShaped,
         None => ApudArity::Admitted,
     }
+}
+
+/// Active splitting state for one comma-separated `itera` head's flat `apud` list.
+///
+/// Lowering attaches all head coordinates to clause 0 and records the clause count
+/// and any shadowed outer bindings on `comma_head_coords`. As typecheck walks the
+/// nested clauses outermost to innermost, each clause rewrites/rejects references
+/// to still-unclaimed coordinates in its source, resolves its source type, claims
+/// its exact axis count, and the final clause verifies that the whole head's axes
+/// match the supplied list.
+pub(super) struct CommaHeadCoordState {
+    clause_ids: Vec<HirId>,
+    clause_index: usize,
+    all_coordinates: Vec<(DefId, Symbol)>,
+    shadowed_outer: FxHashMap<DefId, DefId>,
+    cursor: usize,
+    expected_total: usize,
+    head_span: radix_lexer::Span,
+    suppress_head_arity: bool,
+}
+
+/// Rewrites or rejects references to unclaimed comma-head coordinates in inner
+/// clause sources (and outer clause binder tails) once earlier clauses have
+/// claimed their coordinate slices.
+struct UnclaimedCoordRewriter<'a> {
+    unclaimed: &'a [(DefId, Symbol)],
+    shadowed_outer: &'a FxHashMap<DefId, DefId>,
+    errors: &'a mut Vec<SemanticError>,
+    errored_exprs: &'a mut FxHashSet<HirId>,
+}
+
+impl radix_hir::visit::HirVisitorMut for UnclaimedCoordRewriter<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        if let HirExpressionKind::Path(def_id) = &mut expr.kind
+            && self
+                .unclaimed
+                .iter()
+                .any(|(unclaimed_def, _)| unclaimed_def == def_id)
+        {
+            if let Some(&outer_def) = self.shadowed_outer.get(def_id) {
+                *def_id = outer_def;
+            } else {
+                self.errors.push(
+                    SemanticError::structured(SemanticErrorKind::VariableUndefined, expr.span)
+                        .with_arg("issue", "unknown_identifier"),
+                );
+                expr.kind = HirExpressionKind::Error;
+                self.errored_exprs.insert(expr.id);
+            }
+            return;
+        }
+        radix_hir::visit::walk_expr_mut(self, expr);
+    }
+}
+
+/// Static axis count of a single-source `ex` clause inside a comma head with `apud`.
+enum SourceCoordRank {
+    Rank(usize),
+    RecordOrStruct,
+    UnresolvedParam,
+    Error,
+    Unindexed,
+}
+
+fn comma_head_source_rank(types: &TypeTable, dispatch_ty: TypeId) -> SourceCoordRank {
+    match types.get(dispatch_ty) {
+        Type::Error | Type::Infer(_) => SourceCoordRank::Error,
+        Type::Param(_) => SourceCoordRank::UnresolvedParam,
+        Type::Record(_) | Type::Struct(_) => SourceCoordRank::RecordOrStruct,
+        Type::Array(_) => SourceCoordRank::Rank(1),
+        Type::Map(key, _) | Type::Ledger(key, _) => {
+            let mut peeled = *key;
+            while let Type::Alias(_, inner) = types.get(peeled) {
+                peeled = *inner;
+            }
+            match types.get(peeled) {
+                Type::Tuple(parts) => SourceCoordRank::Rank(parts.len()),
+                _ => SourceCoordRank::Rank(1),
+            }
+        }
+        Type::Tensor(_, shape) => match tensor_shape_rank(types, *shape) {
+            Some(rank) => SourceCoordRank::Rank(rank as usize),
+            None => SourceCoordRank::Unindexed,
+        },
+        Type::Matrix(_, _) => SourceCoordRank::Rank(2),
+        _ => SourceCoordRank::Unindexed,
+    }
+}
+
+/// Collect the ordered `HirId`s of `depth` nested clauses starting at `expr`.
+fn collect_comma_head_clause_ids(expr: &HirExpression, depth: usize) -> Vec<HirId> {
+    let mut ids = Vec::with_capacity(depth);
+    let mut current = expr;
+    for step in 0..depth {
+        ids.push(current.id);
+        if step + 1 == depth {
+            break;
+        }
+        let body = match &current.kind {
+            HirExpressionKind::Itera { body, .. }
+            | HirExpressionKind::IteraLockstep { body, .. }
+            | HirExpressionKind::IteraRange { body, .. } => body,
+            _ => break,
+        };
+        let Some(HirStatement {
+            kind: HirStatementKind::Expr(next),
+            ..
+        }) = body.statements.last()
+        else {
+            break;
+        };
+        current = next;
+    }
+    ids
 }
 
 /// `itera ex … apud` admission: the coordinate types when the names match the
@@ -1030,6 +1148,7 @@ impl TypeChecker<'_> {
         // A concrete field walk is unrolled at typecheck; the checked pieces
         // replace the authored `Itera` node after dispatch releases the borrow.
         let mut field_walk: Option<super::itera_campi::FieldWalk> = None;
+        let pushed_comma_head = self.enter_comma_head_coords(expr);
         let ty = match &mut expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path(*def_id, expr.span),
             // A math atom is an exact real: a decimal slot rounds its digits
@@ -1192,6 +1311,7 @@ impl TypeChecker<'_> {
                 filum,
                 ..
             } => self.check_itera_expr(
+                expr.id,
                 *mode,
                 coordinate_bindings,
                 (*binding, *binding_name),
@@ -1208,23 +1328,89 @@ impl TypeChecker<'_> {
                 bindings,
                 body,
                 mutable,
-            } => super::lockstep::check_lockstep_expr(
-                self,
-                sources,
-                coordinates,
-                bindings,
-                *mutable,
-                body,
-                expr.span,
-            ),
+            } => {
+                let in_comma_head = self.is_active_comma_head_clause(expr.id);
+                if in_comma_head {
+                    for source in sources.iter_mut() {
+                        self.rewrite_unclaimed_comma_head_coords(source);
+                    }
+                }
+                let unclaimed = if in_comma_head {
+                    let (claimed, unclaimed) = self.claim_comma_head_coordinates(1, false);
+                    *coordinates = claimed;
+                    unclaimed
+                } else {
+                    Vec::new()
+                };
+                if in_comma_head && self.has_more_comma_head_clauses() {
+                    let prefix_len = body.statements.len().saturating_sub(1);
+                    for stmt in &mut body.statements[..prefix_len] {
+                        self.rewrite_unclaimed_comma_head_coords_in_stmt(stmt);
+                    }
+                }
+                if unclaimed.is_empty() {
+                    super::lockstep::check_lockstep_expr(
+                        self,
+                        sources,
+                        coordinates,
+                        bindings,
+                        *mutable,
+                        body,
+                        expr.span,
+                    )
+                } else {
+                    let number = self.number_type();
+                    self.push_scope();
+                    for (def_id, _) in &unclaimed {
+                        self.insert_binding(*def_id, number);
+                    }
+                    let ty = super::lockstep::check_lockstep_expr(
+                        self,
+                        sources,
+                        coordinates,
+                        bindings,
+                        *mutable,
+                        body,
+                        expr.span,
+                    );
+                    self.pop_scope();
+                    ty
+                }
+            }
             HirExpressionKind::IteraRange {
                 ranges,
                 bindings,
                 body,
                 mutable,
-            } => super::range::check_range_product_expr(
-                self, ranges, bindings, *mutable, body, expr.span,
-            ),
+            } => {
+                let in_comma_head = self.is_active_comma_head_clause(expr.id);
+                if in_comma_head {
+                    for range in ranges.iter_mut() {
+                        self.rewrite_unclaimed_comma_head_coords(range);
+                    }
+                }
+                let unclaimed = if in_comma_head {
+                    self.claim_comma_head_coordinates(0, true).1
+                } else {
+                    Vec::new()
+                };
+                if unclaimed.is_empty() {
+                    super::range::check_range_product_expr(
+                        self, ranges, bindings, *mutable, body, expr.span,
+                    )
+                } else {
+                    let number = self.number_type();
+                    self.push_scope();
+                    for (def_id, _) in &unclaimed {
+                        self.insert_binding(*def_id, number);
+                    }
+                    let ty = super::range::check_range_product_expr(
+                        self, ranges, bindings, *mutable, body, expr.span,
+                    );
+                    self.pop_scope();
+                    ty
+                }
+            }
             HirExpressionKind::IteraCampi {
                 source,
                 authored_body,
@@ -1620,6 +1806,9 @@ impl TypeChecker<'_> {
                 self.error_type
             }
         };
+        if pushed_comma_head {
+            self.comma_head_coord_stack.pop();
+        }
 
         if let Some(field_walk) = field_walk {
             expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Vacua) {
@@ -1823,12 +2012,141 @@ impl TypeChecker<'_> {
     /// binders are released afterwards. Diagnostics do not suppress the body
     /// walk; an invalid range source uses `numerus` for recovery. Always
     /// returns `vacuum`, not an error sentinel for a diagnosed loop.
+    /// Begin comma-head `apud` splitting if `expr` is the outermost loop of a
+    /// comma head carrying coordinates from lowering.
+    fn enter_comma_head_coords(&mut self, expr: &mut HirExpression) -> bool {
+        let Some(meta) = self.comma_head_coords.get(&expr.id).cloned() else {
+            return false;
+        };
+        let clause_ids = collect_comma_head_clause_ids(expr, meta.clause_count);
+        if clause_ids.len() < 2 {
+            return false;
+        }
+        let all_coordinates = match &mut expr.kind {
+            HirExpressionKind::Itera { coordinates, .. }
+            | HirExpressionKind::IteraLockstep { coordinates, .. } => std::mem::take(coordinates),
+            _ => return false,
+        };
+        if all_coordinates.is_empty() {
+            return false;
+        }
+        self.comma_head_coord_stack.push(CommaHeadCoordState {
+            clause_ids,
+            clause_index: 0,
+            all_coordinates,
+            shadowed_outer: meta.shadowed_outer,
+            cursor: 0,
+            expected_total: 0,
+            head_span: expr.span,
+            suppress_head_arity: false,
+        });
+        true
+    }
+
+    /// Whether `expr_id` is the next expected clause of the active comma head.
+    fn is_active_comma_head_clause(&self, expr_id: HirId) -> bool {
+        self.comma_head_coord_stack
+            .last()
+            .and_then(|state| state.clause_ids.get(state.clause_index))
+            .is_some_and(|&expected_id| expected_id == expr_id)
+    }
+
+    /// Whether the active comma head still has inner clauses to check after the current one.
+    fn has_more_comma_head_clauses(&self) -> bool {
+        self.comma_head_coord_stack
+            .last()
+            .is_some_and(|state| state.clause_index < state.clause_ids.len())
+    }
+
+    /// Rewrite or reject references to unclaimed comma-head coordinates in an
+    /// inner clause's source expression.
+    fn rewrite_unclaimed_comma_head_coords(&mut self, expr: &mut HirExpression) {
+        let Some(state) = self.comma_head_coord_stack.last() else {
+            return;
+        };
+        if state.clause_index == 0 || state.cursor >= state.all_coordinates.len() {
+            return;
+        }
+        let mut rewriter = UnclaimedCoordRewriter {
+            unclaimed: &state.all_coordinates[state.cursor..],
+            shadowed_outer: &state.shadowed_outer,
+            errors: &mut self.errors,
+            errored_exprs: &mut self.errored_exprs,
+        };
+        radix_hir::visit::HirVisitorMut::visit_expr_mut(&mut rewriter, expr);
+    }
+
+    /// Rewrite or reject references to unclaimed comma-head coordinates in a
+    /// binder-tail or destructuring statement belonging to an outer clause.
+    fn rewrite_unclaimed_comma_head_coords_in_stmt(&mut self, stmt: &mut HirStatement) {
+        let Some(state) = self.comma_head_coord_stack.last() else {
+            return;
+        };
+        if state.clause_index == 0 || state.cursor >= state.all_coordinates.len() {
+            return;
+        }
+        let mut rewriter = UnclaimedCoordRewriter {
+            unclaimed: &state.all_coordinates[state.cursor..],
+            shadowed_outer: &state.shadowed_outer,
+            errors: &mut self.errors,
+            errored_exprs: &mut self.errored_exprs,
+        };
+        radix_hir::visit::HirVisitorMut::visit_stmt_mut(&mut rewriter, stmt);
+    }
+
+    /// Claim `wanted` coordinates for the current comma-head clause, emitting
+    /// `itera_apud_head_arity_mismatch` on the final clause if the head total
+    /// disagrees with the authored list. Returns `(claimed, unclaimed_recovery)`.
+    fn claim_comma_head_coordinates(
+        &mut self,
+        wanted: usize,
+        suppress: bool,
+    ) -> (Vec<(DefId, Symbol)>, Vec<(DefId, Symbol)>) {
+        let Some(state) = self.comma_head_coord_stack.last_mut() else {
+            return (Vec::new(), Vec::new());
+        };
+        state.clause_index += 1;
+        if suppress {
+            state.suppress_head_arity = true;
+        } else {
+            state.expected_total += wanted;
+        }
+        let available = state.all_coordinates.len().saturating_sub(state.cursor);
+        let take = wanted.min(available);
+        let claimed = state.all_coordinates[state.cursor..state.cursor + take].to_vec();
+        state.cursor += take;
+        let is_last = state.clause_index == state.clause_ids.len();
+        let mut unclaimed = Vec::new();
+        let mismatch = if is_last {
+            unclaimed = state.all_coordinates[state.cursor..].to_vec();
+            state.cursor = state.all_coordinates.len();
+            (!state.suppress_head_arity && state.expected_total != state.all_coordinates.len())
+                .then_some((
+                    state.expected_total,
+                    state.all_coordinates.len(),
+                    state.head_span,
+                ))
+        } else {
+            None
+        };
+        if let Some((expected, actual, span)) = mismatch {
+            self.errors.push(
+                SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
+                    .with_arg("issue", ISSUE_HEAD_COORD_ARITY_MISMATCH)
+                    .with_arg("expected", expected.to_string())
+                    .with_arg("actual", actual.to_string()),
+            );
+        }
+        (claimed, unclaimed)
+    }
+
     // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
     #[allow(clippy::too_many_arguments)]
     fn check_itera_expr(
         &mut self,
+        expr_id: HirId,
         mode: radix_hir::HirIteraMode,
-        coordinate_bindings: &[(DefId, Symbol)],
+        coordinate_bindings: &mut Vec<(DefId, Symbol)>,
         (binding, binding_name): (DefId, Symbol),
         mutable: bool,
         lane_domain: bool,
@@ -1837,6 +2155,10 @@ impl TypeChecker<'_> {
         block: &mut HirBlock,
         field_walk: &mut Option<super::itera_campi::FieldWalk>,
     ) -> TypeId {
+        let in_comma_head = self.is_active_comma_head_clause(expr_id);
+        if in_comma_head {
+            self.rewrite_unclaimed_comma_head_coords(iter);
+        }
         // An `ordo` name in `itera ex` source position names the enum's own
         // member series, which the ordinary expression checker rejects as a
         // type-kind name. Use the enum type as the source type; every other
@@ -1854,21 +2176,6 @@ impl TypeChecker<'_> {
         } else {
             self.check_expr(iter)
         };
-        if matches!(mode, radix_hir::HirIteraMode::Ab) {
-            super::range::check_range_extent_binder_shadowing(self, iter, binding_name);
-            if lane_domain
-                && let HirExpressionKind::Intervallum { start, step, .. } = &iter.kind
-                && (!matches!(
-                    &start.kind,
-                    HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0))
-                ) || step.is_some())
-            {
-                self.errors.push(
-                    SemanticError::structured(SemanticErrorKind::LoweringError, iter.span)
-                        .with_arg("issue", "itera_filum_range_requires_zero_origin"),
-                );
-            }
-        }
         // A collection field read through an immutable `ref` root
         // is a read-only view of the carrier collection. Use that
         // carrier for iterable-shape dispatch; field projections
@@ -1880,12 +2187,112 @@ impl TypeChecker<'_> {
                 .peel_access_marker(self.resolve_inferred_type(iter_ty))
                 .1
         };
+
+        let mut comma_head_unclaimed: Vec<(DefId, Symbol)> = Vec::new();
+        let mut ex_head_rank: Option<usize> = None;
+        if in_comma_head {
+            match mode {
+                radix_hir::HirIteraMode::Ab => {
+                    let (claimed, unclaimed) = self.claim_comma_head_coordinates(1, false);
+                    *coordinate_bindings = claimed;
+                    comma_head_unclaimed = unclaimed;
+                }
+                radix_hir::HirIteraMode::Ex => {
+                    match comma_head_source_rank(self.types, dispatch_ty) {
+                        SourceCoordRank::Rank(rank) => {
+                            let (claimed, unclaimed) =
+                                self.claim_comma_head_coordinates(rank, false);
+                            *coordinate_bindings = claimed;
+                            comma_head_unclaimed = unclaimed;
+                            ex_head_rank = Some(rank);
+                        }
+                        SourceCoordRank::RecordOrStruct => {
+                            self.error_issue(
+                                SemanticErrorKind::TypeMismatch,
+                                super::itera_campi::ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED,
+                                iter.span,
+                            );
+                            comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
+                        }
+                        SourceCoordRank::UnresolvedParam => {
+                            let ty_name = self.format_type_for_diagnostic(dispatch_ty);
+                            self.error_issue_with_args(
+                                SemanticErrorKind::TypeMismatch,
+                                super::itera_campi::ISSUE_ITERA_CAMPI_STRUCTURE_UNRESOLVED,
+                                iter.span,
+                                &[("type", ty_name)],
+                            );
+                            comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
+                        }
+                        SourceCoordRank::Error => {
+                            comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
+                        }
+                        SourceCoordRank::Unindexed => {
+                            self.error_issue(
+                                SemanticErrorKind::TypeMismatch,
+                                ISSUE_ITERA_APUD_REQUIRES_INDEXED_ITERABLE,
+                                iter.span,
+                            );
+                            comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
+                        }
+                    }
+                }
+                radix_hir::HirIteraMode::De => {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_ITERA_APUD_REQUIRES_EX,
+                        iter.span,
+                    );
+                    comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
+                }
+            }
+            if self.has_more_comma_head_clauses() {
+                let prefix_len = block.statements.len().saturating_sub(1);
+                for stmt in &mut block.statements[..prefix_len] {
+                    self.rewrite_unclaimed_comma_head_coords_in_stmt(stmt);
+                }
+            }
+        }
+
+        let is_zero_origin_unstepped = matches!(
+            &iter.kind,
+            HirExpressionKind::Intervallum { start, step, .. }
+                if matches!(
+                    &start.kind,
+                    HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0))
+                ) && step.is_none()
+        );
+        let has_range_coord = matches!(mode, radix_hir::HirIteraMode::Ab)
+            && (!coordinate_bindings.is_empty() || in_comma_head);
+        if matches!(mode, radix_hir::HirIteraMode::Ab) {
+            super::range::check_range_extent_binder_shadowing(self, iter, binding_name);
+            if lane_domain
+                && matches!(&iter.kind, HirExpressionKind::Intervallum { .. })
+                && !is_zero_origin_unstepped
+            {
+                self.errors.push(
+                    SemanticError::structured(SemanticErrorKind::LoweringError, iter.span)
+                        .with_arg("issue", "itera_filum_range_requires_zero_origin"),
+                );
+            } else if !lane_domain
+                && has_range_coord
+                && self.intervallum_bound_type(iter_ty).is_some()
+                && !is_zero_origin_unstepped
+            {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_RANGE_COORD_REQUIRES_ZERO_ORIGIN,
+                    iter.span,
+                );
+            }
+        }
         let has_coordinates = !coordinate_bindings.is_empty();
 
         // A single `apud` name over a record or genus walks that value's
         // immediate instance fields. Typecheck unrolls the walk into one checked
         // step per field, so no per-field union or erased carrier is introduced.
-        if matches!(mode, radix_hir::HirIteraMode::Ex)
+        if !in_comma_head
+            && matches!(mode, radix_hir::HirIteraMode::Ex)
             && has_coordinates
             && matches!(
                 self.types.get(dispatch_ty),
@@ -1906,7 +2313,8 @@ impl TypeChecker<'_> {
             return self.vacuum_type();
         }
 
-        if matches!(mode, radix_hir::HirIteraMode::Ex)
+        if !in_comma_head
+            && matches!(mode, radix_hir::HirIteraMode::Ex)
             && has_coordinates
             && matches!(self.types.get(dispatch_ty), Type::Param(_))
         {
@@ -1922,11 +2330,24 @@ impl TypeChecker<'_> {
 
         // Mode checking is independent of source/arity checking so a bad
         // coordinate clause does not prevent binding and checking the body.
-        if has_coordinates && !matches!(mode, radix_hir::HirIteraMode::Ex) {
+        if has_coordinates && matches!(mode, radix_hir::HirIteraMode::De) {
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 ISSUE_ITERA_APUD_REQUIRES_EX,
                 iter.span,
+            );
+        }
+
+        if !in_comma_head
+            && matches!(mode, radix_hir::HirIteraMode::Ab)
+            && has_coordinates
+            && coordinate_bindings.len() != 1
+        {
+            self.errors.push(
+                SemanticError::structured(SemanticErrorKind::TypeMismatch, iter.span)
+                    .with_arg("issue", ISSUE_ITERA_APUD_ARITY_MISMATCH)
+                    .with_arg("expected", "1")
+                    .with_arg("actual", coordinate_bindings.len().to_string()),
             );
         }
 
@@ -1939,7 +2360,10 @@ impl TypeChecker<'_> {
         // reject `apud` fail-closed.
         let number = self.number_type();
         let mut coordinate_types = vec![number; coordinate_bindings.len()];
-        if matches!(mode, radix_hir::HirIteraMode::Ex) {
+        let check_ex_coordinates = matches!(mode, radix_hir::HirIteraMode::Ex)
+            && (!in_comma_head
+                || ex_head_rank.is_some_and(|rank| rank == coordinate_bindings.len()));
+        if check_ex_coordinates {
             match itera_apud_coordinates(
                 self.types,
                 dispatch_ty,
@@ -1962,9 +2386,9 @@ impl TypeChecker<'_> {
             }
         }
 
-        if self.current_air_function || self.current_nucleum_entry {
+        if check_ex_coordinates && (self.current_air_function || self.current_nucleum_entry) {
             self.kernel_apud_coordinates(dispatch_ty, &mut coordinate_types);
-        } else if matches!(mode, radix_hir::HirIteraMode::Ex)
+        } else if check_ex_coordinates
             && has_coordinates
             && let Some(types) = super::tensor_index::host_coordinate_types(
                 self,
@@ -1994,10 +2418,62 @@ impl TypeChecker<'_> {
         } else {
             self.itera_element_type(dispatch_ty, mode, iter.span)
         };
+
+        // A valid zero-origin unstepped range coordinate lowers as an immutable
+        // local at the top of the loop body initialized from the range binder,
+        // keeping `coordinates` empty on the range HIR node so every backend
+        // executes an ordinary counted range.
+        let mut materialized_range_coord: Option<DefId> = None;
+        if matches!(mode, radix_hir::HirIteraMode::Ab)
+            && coordinate_bindings.len() == 1
+            && is_zero_origin_unstepped
+            && self.intervallum_bound_type(iter_ty).is_some()
+        {
+            let (coord_def, coord_name) = coordinate_bindings[0];
+            let init_id = HirId(self.next_hir_id);
+            self.next_hir_id += 1;
+            let stmt_id = HirId(self.next_hir_id);
+            self.next_hir_id += 1;
+            let coord_stmt = HirStatement {
+                id: stmt_id,
+                kind: HirStatementKind::Local(radix_hir::HirLocal {
+                    def_id: coord_def,
+                    name: coord_name,
+                    ty: None,
+                    init: Some(HirExpression {
+                        id: init_id,
+                        kind: HirExpressionKind::Path(binding),
+                        ty: None,
+                        span: iter.span,
+                    }),
+                    mutable: false,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: radix_hir::HirLocalSize::None,
+                }),
+                span: iter.span,
+            };
+            block.statements.insert(0, coord_stmt);
+            coordinate_bindings.clear();
+            coordinate_types.clear();
+            self.dimension_binders.insert(coord_def);
+            self.range_coordinates.push(radix_hir::HirRangeCoordinate {
+                expr: expr_id,
+                stmt_id,
+                local: coord_def,
+                name: coord_name,
+            });
+            materialized_range_coord = Some(coord_def);
+        }
+
         self.push_scope();
         for ((def_id, _name), ty) in coordinate_bindings.iter().zip(coordinate_types) {
             self.insert_binding(*def_id, ty);
             self.dimension_binders.insert(*def_id);
+        }
+        for (def_id, _) in &comma_head_unclaimed {
+            self.insert_binding(*def_id, number);
         }
         if matches!(mode, radix_hir::HirIteraMode::Ex) && self.current_nucleum_entry {
             super::tensor_index::record_coordinate_binder_extents(
@@ -2013,7 +2489,7 @@ impl TypeChecker<'_> {
             radix_hir::HirIteraMode::Ab => {
                 self.seed_range_loop_binder(binding, binding_name, iter);
             }
-            radix_hir::HirIteraMode::Ex if has_coordinates => {
+            radix_hir::HirIteraMode::Ex if !coordinate_bindings.is_empty() => {
                 self.seed_coordinates(dispatch_ty, Some(iter), coordinate_bindings);
             }
             _ => {}
@@ -2042,7 +2518,9 @@ impl TypeChecker<'_> {
         self.lane_positive_size_params = previous_positive_size_params;
         *binding_ty = Some(self.resolve_inferred_type(elem_ty));
         self.release_range_binders(
-            std::iter::once(binding).chain(coordinate_bindings.iter().map(|(def_id, _)| *def_id)),
+            std::iter::once(binding)
+                .chain(materialized_range_coord)
+                .chain(coordinate_bindings.iter().map(|(def_id, _)| *def_id)),
         );
         self.pop_scope();
         self.vacuum_type()

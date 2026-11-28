@@ -919,6 +919,7 @@ pub fn analyze_with_cli(
         config,
         Some(&companion_signatures),
         Some(&mut lowered.presentation),
+        Some(&lowered.comma_head_coords),
         Some(&radix_lanes),
         &mut shape_obligations,
         &mut tensor_edge_policies,
@@ -1190,14 +1191,21 @@ pub fn analyze_with_cli(
         // a reliable witness for a leading underscore authored by the user.
         diagnostics.extend(passes::leading_underscore::check(program, interner));
 
+        let synthesized_range_coord_locals: handroll::FxHashSet<radix_hir::DefId> = lowered
+            .presentation
+            .range_coordinates
+            .iter()
+            .map(|witness| witness.local)
+            .collect();
         // lint findings include non-fatal warnings (Warning-kind entries);
         // fatality is decided downstream via SemanticError::is_error.
-        diagnostics.extend(passes::lint::lint(
+        diagnostics.extend(passes::lint::lint_with_synthesized_locals(
             &hir,
             &resolver,
             &types,
             interner,
             config.locale_pack.as_ref(),
+            &synthesized_range_coord_locals,
         ));
 
         // Complexity is a structural per-function budget analysis with its own
@@ -1346,6 +1354,7 @@ pub(crate) fn empty_presentation() -> HirPresentation {
         insere_exprs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         scan_binder_conversions: Vec::new(),
+        range_coordinates: Vec::new(),
         kernel_head_defs: Vec::new(),
         test_hooks: Vec::new(),
         region: None,

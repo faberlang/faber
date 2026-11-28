@@ -3181,6 +3181,14 @@ help = "Use {itera} {ab} start ‥ end for a range; use {itera} {ex} source to i
 message = "{apud} coordinate count must equal the iterable rank"
 help = "Give {apud} one name for each index component of the source, such as one per tensor axis or two for a matrix"
 
+[diagnostics.SEM010.issues.itera_apud_head_arity_mismatch]
+message = "{apud} coordinate count ({actual}) does not match loop head axes ({expected})"
+help = "Give {apud} one name for each axis of every clause in the loop head, outer clause first"
+
+[diagnostics.SEM010.issues.itera_apud_range_requires_zero_origin]
+message = "an {apud} range requires literal zero as its origin and no step"
+help = "Start the range at literal 0 and omit its step, or drop {apud}"
+
 [diagnostics.SEM010.issues.itera_apud_requires_ex]
 message = "{apud} coordinates require {ex} iteration"
 help = "Use {itera} {ex} source {apud} [index] to bind coordinates while iterating values"

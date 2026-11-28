@@ -39,6 +39,19 @@
 //! Presentation consumers, including the Faber re-emitter, use the sidecar to
 //! retain comments, structural boundaries, and authored forms erased by lowering.
 
+/// Transient lowering-to-typecheck metadata for a comma-separated `itera` head
+/// that carries an `apud` clause.
+#[derive(Debug, Clone)]
+pub(crate) struct CommaHeadCoordMeta {
+    /// Number of comma-separated clauses in this head (`>= 2`).
+    pub clause_count: usize,
+    /// For each provisionally bound head coordinate, the outer binding it
+    /// shadowed before the loop (if any). Typecheck restores that outer binding
+    /// if an inner clause source references a coordinate assigned to itself or
+    /// a later clause, or reports `SEM001:unknown_identifier` when none existed.
+    pub shadowed_outer: FxHashMap<radix_hir::DefId, radix_hir::DefId>,
+}
+
 /// HIR and presentation produced together for one source module, before typecheck.
 ///
 /// Keep this pair with the resolver and arenas used to lower it: the fields
@@ -57,6 +70,12 @@ pub struct LoweredProgram {
     /// its arenas. An empty witness list means no records of that form were
     /// captured; the tree alone cannot reconstruct all authored distinctions.
     pub presentation: HirPresentation,
+
+    /// Outermost loop expression IDs for comma-separated `itera` heads that
+    /// carry an `apud` clause, mapped to their clause count and shadowed-outer
+    /// bindings. Typecheck uses this transient table to split the flat head
+    /// coordinate list across every clause once iterable ranks are known.
+    pub(crate) comma_head_coords: FxHashMap<radix_hir::HirId, CommaHeadCoordMeta>,
 }
 
 /// Annotation lowering: parsed `@` metadata into `HirAnnotation` records.
@@ -208,6 +227,10 @@ pub struct Lowerer<'a> {
     /// attachments, structural block ends, the program end, and the explicit
     /// entry-start anchor. Drained into `LoweredProgram` at the end of the run.
     presentation: HirPresentation,
+
+    /// Outermost loop IDs of comma-separated `itera` heads that carry `apud`
+    /// coordinates, paired with their splitting metadata for typecheck.
+    comma_head_coords: FxHashMap<radix_hir::HirId, CommaHeadCoordMeta>,
 
     /// Indices into `presentation.variant_paths` of local parent-qualified
     /// spellings (`Color.rubrum`). Pruned per variant at the end of lowering
@@ -422,10 +445,12 @@ impl<'a> Lowerer<'a> {
                 insere_exprs: Vec::new(),
                 function_modifier_bindings: Vec::new(),
                 scan_binder_conversions: Vec::new(),
+                range_coordinates: Vec::new(),
                 kernel_head_defs: Vec::new(),
                 test_hooks: Vec::new(),
                 region: None,
             },
+            comma_head_coords: FxHashMap::default(),
             local_variant_path_indices: Vec::new(),
             form_frames: Vec::new(),
             annotation_capture: None,
@@ -1526,13 +1551,21 @@ pub fn lower(request: LowerRequest<'_>) -> (LoweredProgram, Vec<LowerError>) {
     let hir = lowerer.lower_program(program);
     let errors = lowerer.take_errors();
     let mut presentation = lowerer.presentation;
+    let comma_head_coords = lowerer.comma_head_coords;
     prune_mixed_local_variant_paths(
         &hir,
         &mut presentation,
         &lowerer.local_variant_path_indices,
         lowerer.types,
     );
-    (LoweredProgram { hir, presentation }, errors)
+    (
+        LoweredProgram {
+            hir,
+            presentation,
+            comma_head_coords,
+        },
+        errors,
+    )
 }
 
 /// Keep a local parent-qualified variant spelling only when every HIR

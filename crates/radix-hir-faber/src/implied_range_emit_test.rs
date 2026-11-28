@@ -434,3 +434,205 @@ fn explicit_zero_range_reduction_keeps_its_bounds() {
         assert!(!emitted.contains("inclusive n"), "{emitted:?}");
     }
 }
+
+#[test]
+fn range_coord_witness_emits_at_clause_and_omits_synthesized_local() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("n");
+    let x = interner.intern("x");
+    let i = interner.intern("i");
+    let source = range(10, false, DefId(1), false);
+    let synth_local = HirStatement {
+        id: HirId(40),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: DefId(3),
+            name: i,
+            ty: None,
+            init: Some(HirExpression {
+                id: HirId(41),
+                kind: HirExpressionKind::Path(DefId(2)),
+                ty: None,
+                span: Span::default(),
+            }),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    };
+    let expr = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::Itera {
+            mode: HirIteraMode::Ab,
+            coordinates: Vec::new(),
+            filum: None,
+            binding: DefId(2),
+            binding_name: x,
+            binding_ty: None,
+            iter: Box::new(source),
+            body: HirBlock::simple(vec![synth_local], None, Span::default()),
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let names = FxHashMap::from_iter([(DefId(1), n), (DefId(2), x), (DefId(3), i)]);
+    let mut codegen = FaberCodegen::new(&types, &interner);
+    codegen.range_coordinates.insert(
+        HirId(20),
+        radix_hir::HirRangeCoordinate {
+            expr: HirId(20),
+            stmt_id: HirId(40),
+            local: DefId(3),
+            name: i,
+        },
+    );
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(&expr, &names, &EnglishSurface, &mut writer);
+    let emitted = writer.finish();
+    assert!(
+        emitted.starts_with("for range 0 ‥ n at [i] let x {"),
+        "{emitted:?}"
+    );
+    assert!(
+        !emitted.contains("←"),
+        "synthesized coordinate local must not be emitted: {emitted:?}"
+    );
+}
+
+#[test]
+fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("n");
+    let m = interner.intern("m");
+    let r = interner.intern("r");
+    let c = interner.intern("c");
+    let i = interner.intern("i");
+    let j = interner.intern("j");
+    let inner_local = HirStatement {
+        id: HirId(50),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: DefId(5),
+            name: j,
+            ty: None,
+            init: Some(HirExpression {
+                id: HirId(51),
+                kind: HirExpressionKind::Path(DefId(4)),
+                ty: None,
+                span: Span::default(),
+            }),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    };
+    let inner = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::Itera {
+            mode: HirIteraMode::Ab,
+            coordinates: Vec::new(),
+            filum: Some(7),
+            binding: DefId(4),
+            binding_name: c,
+            binding_ty: None,
+            iter: Box::new(range(10, false, DefId(2), false)),
+            body: HirBlock::simple(vec![inner_local], None, Span::default()),
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let outer_local = HirStatement {
+        id: HirId(60),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: DefId(6),
+            name: i,
+            ty: None,
+            init: Some(HirExpression {
+                id: HirId(61),
+                kind: HirExpressionKind::Path(DefId(3)),
+                ty: None,
+                span: Span::default(),
+            }),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    };
+    let outer = HirExpression {
+        id: HirId(30),
+        kind: HirExpressionKind::Itera {
+            mode: HirIteraMode::Ab,
+            coordinates: Vec::new(),
+            filum: Some(7),
+            binding: DefId(3),
+            binding_name: r,
+            binding_ty: None,
+            iter: Box::new(range(70, false, DefId(1), false)),
+            body: HirBlock::simple(
+                vec![
+                    outer_local,
+                    HirStatement {
+                        id: HirId(31),
+                        kind: HirStatementKind::Expr(inner),
+                        span: Span::default(),
+                    },
+                ],
+                None,
+                Span::default(),
+            ),
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let names = FxHashMap::from_iter([
+        (DefId(1), n),
+        (DefId(2), m),
+        (DefId(3), r),
+        (DefId(4), c),
+        (DefId(5), j),
+        (DefId(6), i),
+    ]);
+    let mut codegen = FaberCodegen::new(&types, &interner);
+    codegen.range_coordinates.insert(
+        HirId(30),
+        radix_hir::HirRangeCoordinate {
+            expr: HirId(30),
+            stmt_id: HirId(60),
+            local: DefId(6),
+            name: i,
+        },
+    );
+    codegen.range_coordinates.insert(
+        HirId(20),
+        radix_hir::HirRangeCoordinate {
+            expr: HirId(20),
+            stmt_id: HirId(50),
+            local: DefId(5),
+            name: j,
+        },
+    );
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(&outer, &names, &EnglishSurface, &mut writer);
+    let emitted = writer.finish();
+    assert!(
+        emitted.starts_with("for range 0 ‥ n, range 0 ‥ m at [i, j] thread lane let r, c {"),
+        "{emitted:?}"
+    );
+    assert_eq!(emitted.matches("for ").count(), 1, "{emitted:?}");
+    assert!(
+        !emitted.contains("←"),
+        "synthesized coordinate locals must not be emitted: {emitted:?}"
+    );
+}

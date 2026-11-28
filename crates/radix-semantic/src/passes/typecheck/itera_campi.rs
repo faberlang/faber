@@ -27,7 +27,7 @@ use radix_hir::visit::{
 
 const ISSUE_ITERA_CAMPI_BINDER_REQUIRES_LET: &str = "itera_campi_binder_requires_let";
 const ISSUE_ITERA_CAMPI_REQUIRES_SINGLE_APUD: &str = "itera_campi_requires_single_apud";
-const ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED: &str = "itera_campi_lockstep_unsupported";
+pub(super) const ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED: &str = "itera_campi_lockstep_unsupported";
 const ISSUE_ITERA_CAMPI_FIELD_UNMATCHED: &str = "itera_campi_field_unmatched";
 pub(super) const ISSUE_ITERA_CAMPI_REQUIRES_RECORD_OR_GENUS: &str =
     "itera_campi_requires_record_or_genus";

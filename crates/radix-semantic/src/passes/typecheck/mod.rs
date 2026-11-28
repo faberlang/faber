@@ -919,6 +919,15 @@ pub(crate) struct TypeChecker<'a> {
     /// reads these are widthless dimensions: beside a typed integer peer they adopt it.
     pub(crate) dimension_binders: FxHashSet<DefId>,
 
+    /// Outermost loop expression IDs for comma-separated `itera` heads with an
+    /// `apud` clause, mapped to clause count and shadowed-outer bindings (from lowering).
+    comma_head_coords: FxHashMap<HirId, crate::lower::CommaHeadCoordMeta>,
+    /// Active comma-head `apud` splitting contexts while checking nested clauses.
+    comma_head_coord_stack: Vec<expr::CommaHeadCoordState>,
+    /// Presentation witnesses for range-clause `apud` coordinates materialized as
+    /// leading immutable locals during typecheck.
+    range_coordinates: Vec<radix_hir::HirRangeCoordinate>,
+
     /// Lowering-produced error expressions already reported during checking.
     pub errored_exprs: FxHashSet<HirId>,
 
@@ -1021,6 +1030,7 @@ pub(crate) fn typecheck_with_interner(
         None,
         None,
         None,
+        None,
         &mut shape_obligations,
         &mut tensor_edge_policies,
         &mut dead_call_defaults,
@@ -1066,6 +1076,7 @@ pub(crate) fn typecheck_with_config(
     config: &crate::PassConfig,
     companion_signatures: Option<&crate::passes::companion_signature::CompanionSignatures>,
     presentation: Option<&mut HirPresentation>,
+    comma_head_coords: Option<&FxHashMap<HirId, crate::lower::CommaHeadCoordMeta>>,
     lanes: Option<&crate::RadixLaneMetadata>,
     shape_obligations: &mut crate::ShapeObligationTable,
     tensor_edge_policies: &mut crate::TensorEdgePolicyTable,
@@ -1076,6 +1087,9 @@ pub(crate) fn typecheck_with_config(
     checker.erase_coordinate_ranges = config.erase_coordinate_ranges;
     checker.locale_pack = config.locale_pack.as_ref();
     checker.source_text.clone_from(&config.source_text);
+    if let Some(coords) = comma_head_coords {
+        checker.comma_head_coords = coords.clone();
+    }
     if let Some(lanes) = lanes {
         checker.air_lane_defs = lanes
             .iter()
@@ -1138,6 +1152,9 @@ pub(crate) fn typecheck_with_config(
             .inferred_constructor_ids
             .append(&mut checker.inferred_constructor_ids);
         presentation.axis_sugar.append(&mut checker.axis_sugar);
+        presentation
+            .range_coordinates
+            .append(&mut checker.range_coordinates);
     }
     // Preserve partial facts alongside partial HIR for diagnostics; the result below, not the
     // mere presence of output tables, determines whether this run was diagnostic-free.
@@ -1305,6 +1322,9 @@ impl<'a> TypeChecker<'a> {
             lockstep_alias_unknown: FxHashSet::default(),
             coordinate_binder_extents: FxHashMap::default(),
             dimension_binders: FxHashSet::default(),
+            comma_head_coords: FxHashMap::default(),
+            comma_head_coord_stack: Vec::new(),
+            range_coordinates: Vec::new(),
             errored_exprs: FxHashSet::default(),
             error_type,
             mark_chorda_scalar_closure_param: false,

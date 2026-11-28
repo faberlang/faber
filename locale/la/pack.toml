@@ -2731,6 +2731,14 @@ help = "make the expression type match the expected type"
 message = "{apud} coordinate count must equal the iterable rank"
 help = "make the expression type match the expected type"
 
+[diagnostics.SEM010.issues.itera_apud_head_arity_mismatch]
+message = "Numerus coordinatarum {apud} ({actual}) cum axibus capitis ({expected}) non congruit"
+help = "Unum nomen {apud} pro quolibet axe cuiusque clausulae capitis, a clausula exteriore, praebe"
+
+[diagnostics.SEM010.issues.itera_apud_range_requires_zero_origin]
+message = "Intervallum cum {apud} zerum litterale initium requirit nec gradum admittit"
+help = "Intervallum a zerum litterali incipe et gradum omitte, aut {apud} omitte"
+
 [diagnostics.SEM010.issues.itera_apud_requires_ex]
 message = "{apud} coordinates require {ex} iteration"
 help = "make the expression type match the expected type"

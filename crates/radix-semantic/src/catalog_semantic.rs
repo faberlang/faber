@@ -450,6 +450,19 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         return Some("start the range at literal 0 and omit its step".to_owned());
     }
     if kind == SemanticErrorKind::TypeMismatch
+        && arg_value(args, "issue") == Some("itera_apud_range_requires_zero_origin")
+    {
+        return Some("start the range at literal 0 and omit its step, or drop `at`".to_owned());
+    }
+    if kind == SemanticErrorKind::TypeMismatch
+        && arg_value(args, "issue") == Some("itera_apud_head_arity_mismatch")
+    {
+        return Some(
+            "give `at` one name for each axis of every clause in the loop head, outer clause first"
+                .to_owned(),
+        );
+    }
+    if kind == SemanticErrorKind::TypeMismatch
         && arg_value(args, "issue") == Some("nominal_ascription_not_provable")
     {
         return Some(

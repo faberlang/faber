@@ -139,6 +139,8 @@ pub struct FaberCodegen<'a> {
     pub(crate) destructure_bindings: FxHashMap<radix_hir::HirId, radix_hir::HirDestructureBinding>,
     /// Scan expression ids mapped to the exact body local carrying a head conversion.
     pub(crate) scan_binder_conversions: FxHashMap<radix_hir::HirId, DefId>,
+    /// Range `Itera` expression ids mapped to their synthesized leading `apud` coordinate local.
+    pub(crate) range_coordinates: FxHashMap<radix_hir::HirId, radix_hir::HirRangeCoordinate>,
     /// Definitions whose awaited initializer used the `↢` spelling.
     pub(crate) await_assignment_bindings: FxHashSet<DefId>,
     /// Locals authored as compile-time bindings (`fixum T x = e`), printed with `=`.
@@ -226,6 +228,7 @@ impl<'a> FaberCodegen<'a> {
             discard_bindings: FxHashMap::default(),
             destructure_bindings: FxHashMap::default(),
             scan_binder_conversions: FxHashMap::default(),
+            range_coordinates: FxHashMap::default(),
             await_assignment_bindings: FxHashSet::default(),
             compile_time_locals: FxHashSet::default(),
             ordo_enums: FxHashMap::default(),
@@ -323,6 +326,7 @@ pub fn empty_presentation() -> HirPresentation {
         insere_exprs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         scan_binder_conversions: Vec::new(),
+        range_coordinates: Vec::new(),
         kernel_head_defs: Vec::new(),
         test_hooks: Vec::new(),
         region: None,
@@ -475,6 +479,11 @@ impl FaberCodegen<'_> {
             .scan_binder_conversions
             .iter()
             .map(|binding| (binding.expr, binding.local))
+            .collect();
+        self.range_coordinates = presentation
+            .range_coordinates
+            .iter()
+            .map(|witness| (witness.expr, *witness))
             .collect();
         self.await_assignment_bindings = presentation
             .await_assignment_bindings

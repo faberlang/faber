@@ -3530,6 +3530,12 @@ pub struct HirPresentation {
     #[serde(default)]
     pub scan_binder_conversions: Vec<HirScanBinderConversion>,
 
+    /// Range-clause `apud` coordinates that typecheck materialized as an
+    /// immutable local initialized from the range binder at the top of the
+    /// loop body. Re-emission prints `at [name]` and omits the local.
+    #[serde(default)]
+    pub range_coordinates: Vec<HirRangeCoordinate>,
+
     /// Locals declared as compile-time constants (`fixum T x = e`). They are
     /// ordinary immutable locals in the HIR; this list marks
     /// the ones whose initializer is a compile-time fact so typecheck applies
@@ -3606,6 +3612,24 @@ pub struct HirScanBinderConversion {
     pub expr: HirId,
     /// Converted `HirLocal` at the start of that scan's body.
     pub local: DefId,
+}
+
+/// One range-clause `apud` coordinate materialized as a leading immutable local.
+///
+/// The range loop's `coordinates` vector stays empty in HIR so every backend
+/// lowers an ordinary counted range plus one `let coord ← binder` local;
+/// Faber re-emission restores `at [name]` and omits the synthesized local
+/// statement for exactly these witnesses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirRangeCoordinate {
+    /// Range `Itera` expression whose head authored this `apud` name.
+    pub expr: HirId,
+    /// Statement id of the leading immutable `HirLocal` inside the loop body.
+    pub stmt_id: HirId,
+    /// Definition id of the synthesized coordinate local.
+    pub local: DefId,
+    /// Authored coordinate name.
+    pub name: Symbol,
 }
 
 /// Which function modifier introduced a runtime-provided binding local.

@@ -94,6 +94,7 @@ fn sample_presentation() -> HirPresentation {
         template_holes: Vec::new(),
         insere_exprs: Vec::new(),
         scan_binder_conversions: Vec::new(),
+        range_coordinates: Vec::new(),
         kernel_head_defs: Vec::new(),
         function_modifier_bindings: Vec::new(),
         test_hooks: Vec::new(),

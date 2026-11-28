@@ -1200,6 +1200,40 @@ functio zip() → vacuum {
 }
 
 #[test]
+fn comma_head_with_range_coords_records_witnesses_and_preserves_nested_signature() {
+    let unit = test_support::analyze_ok_la(
+        r"
+functio grid(numerus m, numerus n) → vacuum {
+    itera ab 0‥m, ab 0‥n apud [r, c] sit i, j {
+        nota r, c, i, j
+    }
+}
+",
+    );
+    assert_eq!(
+        unit.presentation.range_coordinates.len(),
+        2,
+        "each range clause in the comma head must record a range_coordinates witness"
+    );
+    let written = test_support::analyze_ok_la(
+        r"
+functio grid(numerus m, numerus n) → vacuum {
+    itera ab 0‥m apud [r] sit i {
+        itera ab 0‥n apud [c] sit j {
+            nota r, c, i, j
+        }
+    }
+}
+",
+    );
+    assert_eq!(
+        nested_loop_signature(&unit),
+        nested_loop_signature(&written),
+        "comma-head range apud must match hand-written nested range apud"
+    );
+}
+
+#[test]
 fn accepts_filum_lane_binder_on_single_source_itera() {
     // BUG-4D4D0AE9 (K2): the lane binder lowers as declared metadata on the
     // single-source `Itera` node; the runner keeps plain-loop semantics.

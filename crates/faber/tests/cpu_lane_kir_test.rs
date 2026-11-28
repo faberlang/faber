@@ -643,3 +643,118 @@ locale = "en"
         "unexpected KIR fallback: {kir}"
     );
 }
+
+#[test]
+fn range_coord_and_multi_ex_comma_heads_match_plain_nested_loops_on_cpu_kir() {
+    let directory = tempfile::tempdir().expect("create range-apud comma-head package");
+    let source = directory.path().join("src");
+    fs::create_dir_all(&source).expect("create source directory");
+    fs::write(
+        source.join("main.fab"),
+        r#"@ public
+kernel fill_mixed(ti32[2] rows, mut ti32[2, 3] out) → void {
+    for from rows, range 0 ‥ 3 at [i, j] thread lane let row, col {
+        out[[i, j]] ← row * 10 + col + j
+    }
+}
+
+@ public
+kernel fill_nested(ti32[2] rows, mut ti32[2, 3] out) → void {
+    for from rows at [i] let row {
+        for range 0 ‥ 3 at [j] let col {
+            out[[i, j]] ← row * 10 + col + j
+        }
+    }
+}
+
+@ public
+kernel fill_two_ex(ti32[2, 2] a, ti32[2, 2] b, mut ti32[2, 2, 2, 2] out) → void {
+    for from a, from b at [r1, c1, r2, c2] thread lane let va, vb {
+        out[[r1, c1, r2, c2]] ← va * 10 + vb + r1 + c2
+    }
+}
+
+fn host_ranges() → list<int> {
+    mut list<int> out ← []
+    for range 0 ‥ 2, range 0 ‥ 3 at [i, j] let r, c {
+        out.append((r + 1) * 100 + c + j + (i - r))
+    }
+    return out
+}
+
+main {
+    let ti32[2] rows ← [10, 20] ↦ tensor<i32, [2]>
+    mut ti32[2, 3] mixed ← ti32[2, 3] {}
+    mut ti32[2, 3] nested ← ti32[2, 3] {}
+    fill_mixed(rows, mut mixed)
+    fill_nested(rows, mut nested)
+    let ti32[2, 2] a ← [[1, 2], [3, 4]] ↦ tensor<i32, [2, 2]>
+    let ti32[2, 2] b ← [[5, 6], [7, 8]] ↦ tensor<i32, [2, 2]>
+    mut ti32[2, 2, 2, 2] product ← ti32[2, 2, 2, 2] {}
+    fill_two_ex(a, b, mut product)
+    print mixed
+    print nested
+    print host_ranges()
+    print product[[1, 0, 1, 1]]
+}
+"#,
+    )
+    .expect("write source");
+    fs::write(
+        directory.path().join("faber.toml"),
+        r#"[package]
+name = "range-apud-comma-head"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write manifest");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(directory.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert!(
+        stdout.ends_with(
+            "[100, 102, 104, 200, 202, 204]\n[100, 102, 104, 200, 202, 204]\n[100, 102, 104, 200, 202, 204]\n40\n"
+        ),
+        "stdout={stdout:?}"
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(
+        launches.len(),
+        3,
+        "all three kernels must launch through KIR: {kir}"
+    );
+    assert!(
+        launches
+            .iter()
+            .all(|launch| launch["target"] == "cranelift"),
+        "{kir}"
+    );
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+    assert!(
+        kir.get("old_path")
+            .is_none_or(|rows| rows.as_array().is_some_and(Vec::is_empty)),
+        "unexpected KIR fallback: {kir}"
+    );
+}

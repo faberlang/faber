@@ -843,18 +843,16 @@ impl super::FaberCodegen<'_> {
                     let Some(first) = chain.first() else {
                         return;
                     };
-                    let coordinates: Vec<_> = chain
-                        .iter()
-                        .filter_map(|nested| match &nested.kind {
-                            HirExpressionKind::Itera { coordinates, .. } => {
-                                Some(coordinates.as_slice())
-                            }
-                            _ => None,
-                        })
-                        .flatten()
-                        .copied()
-                        .collect();
-                    self.write_apud_coordinates(&coordinates, surface, writer);
+                    let mut chain_coords = Vec::new();
+                    for nested in &chain {
+                        if let HirExpressionKind::Itera { coordinates, .. } = &nested.kind {
+                            chain_coords.extend(coordinates.iter().copied());
+                        }
+                        if let Some(witness) = self.range_coord_for(nested) {
+                            chain_coords.push((witness.local, witness.name));
+                        }
+                    }
+                    self.write_apud_coordinates(&chain_coords, surface, writer);
                     let (thread_clause, mutable) = match &first.kind {
                         HirExpressionKind::Itera {
                             filum: thread_clause,
@@ -876,8 +874,14 @@ impl super::FaberCodegen<'_> {
                         }
                     }
                     writer.writeln(" {");
-                    let pattern = self.destructure_run(&final_body.statements);
-                    let start = pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
+                    let range_skip = usize::from(
+                        chain
+                            .last()
+                            .is_some_and(|last| self.range_coord_for(last).is_some()),
+                    );
+                    let pattern = self.destructure_run(&final_body.statements[range_skip..]);
+                    let start =
+                        range_skip + pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
                     writer.indented(|writer| {
                         self.write_block_from(final_body, start, names, surface, writer);
                         self.write_block_end_trivia(final_body, writer);
@@ -887,12 +891,21 @@ impl super::FaberCodegen<'_> {
                     writer.write(surface.keyword(TokenKind::Itera));
                     writer.write(" ");
                     self.write_itera_clause_source(*mode, iter, names, surface, writer);
-                    self.write_apud_coordinates(coordinates, surface, writer);
+                    let range_witness = self.range_coord_for(expr);
+                    let range_skip = usize::from(range_witness.is_some());
+                    if let Some(witness) = range_witness {
+                        let mut combined = coordinates.clone();
+                        combined.push((witness.local, witness.name));
+                        self.write_apud_coordinates(&combined, surface, writer);
+                    } else {
+                        self.write_apud_coordinates(coordinates, surface, writer);
+                    }
                     self.write_thread_clause(thread_clause.is_some(), surface, writer);
                     // A destructuring binder lowers to a synthetic element local
                     // plus a leading run of pattern locals; re-sugar that run.
-                    let pattern = self.destructure_run(&block.statements);
-                    let start = pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
+                    let pattern = self.destructure_run(&block.statements[range_skip..]);
+                    let start =
+                        range_skip + pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
                     // The header separator is written only when a binder follows:
                     // a synthetic binder prints nothing and the `{` closes the head
                     // with its own leading space (`for range 0 ‥ 3 {`).
@@ -1871,8 +1884,20 @@ impl super::FaberCodegen<'_> {
         })
     }
 
+    /// Return the materialized range `apud` witness for `expr` when its leading
+    /// body statement still matches the recorded statement id.
+    fn range_coord_for(&self, expr: &HirExpression) -> Option<radix_hir::HirRangeCoordinate> {
+        let witness = *self.range_coordinates.get(&expr.id)?;
+        let HirExpressionKind::Itera { body, .. } = &expr.kind else {
+            return None;
+        };
+        let first = body.statements.first()?;
+        (first.id == witness.stmt_id).then_some(witness)
+    }
+
     /// Collect a comma-head chain only when every nested node represents the
-    /// same lane domain and its containing block consists solely of that next loop.
+    /// same lane domain and its containing block consists solely of that next loop
+    /// (after any synthesized range `apud` coordinate local).
     fn filum_comma_chain<'a>(
         &self,
         expression: &'a HirExpression,
@@ -1916,7 +1941,8 @@ impl super::FaberCodegen<'_> {
             if body.expr.is_some() || body.breakable.is_some() {
                 break;
             }
-            let [statement] = body.statements.as_slice() else {
+            let skip = usize::from(self.range_coord_for(current).is_some());
+            let [statement] = body.statements.get(skip..).unwrap_or(&[]) else {
                 break;
             };
             let HirStatementKind::Expr(nested) = &statement.kind else {
@@ -2136,21 +2162,29 @@ impl super::FaberCodegen<'_> {
                     mutable,
                     ..
                 } => {
+                    let range_witness = self.range_coord_for(current);
+                    let range_skip = usize::from(range_witness.is_some());
                     let destructure = if self.is_synthetic_itera_binder(*binding_name) {
-                        self.destructure_run(&body.statements).filter(|(_, subject)| {
-                            matches!(subject.kind, HirExpressionKind::Path(def_id) if def_id == *binding)
-                        })
+                        self.destructure_run(&body.statements[range_skip..])
+                            .filter(|(_, subject)| {
+                                matches!(subject.kind, HirExpressionKind::Path(def_id) if def_id == *binding)
+                            })
                     } else {
                         None
                     };
-                    let start = destructure.map_or(0, |(binding, _)| binding.stmt_ids.len());
+                    let start =
+                        range_skip + destructure.map_or(0, |(binding, _)| binding.stmt_ids.len());
                     let binder = match destructure {
                         Some((binding, _)) => CarriedLevelBinder::Destructure(&binding.pattern),
                         None => CarriedLevelBinder::Single(*binding_name),
                     };
+                    let mut level_coordinates = coordinates.clone();
+                    if let Some(witness) = range_witness {
+                        level_coordinates.push((witness.local, witness.name));
+                    }
                     collected.push(CarriedReduceLevel {
                         source: CarriedLevelSource::Single { mode: *mode, iter },
-                        coordinates: coordinates.clone(),
+                        coordinates: level_coordinates,
                         binder,
                         mutable: *mutable,
                     });

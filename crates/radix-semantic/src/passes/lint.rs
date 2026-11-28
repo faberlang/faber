@@ -86,7 +86,28 @@ pub fn lint(
     interner: &Interner,
     locale_pack: Option<&LocalePack>,
 ) -> Vec<SemanticError> {
+    lint_with_synthesized_locals(
+        hir,
+        resolver,
+        types,
+        interner,
+        locale_pack,
+        &FxHashSet::default(),
+    )
+}
+
+/// Run the HIR lint suite while exempting compiler-synthesized locals (such as
+/// range `apud` coordinate locals) from binding-declaration lints.
+pub(crate) fn lint_with_synthesized_locals(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+    locale_pack: Option<&LocalePack>,
+    synthesized_locals: &FxHashSet<radix_hir::DefId>,
+) -> Vec<SemanticError> {
     let mut ctx = LintContext::new(resolver, types, interner, locale_pack);
+    ctx.synthesized_locals.clone_from(synthesized_locals);
     // A program bound to a target by a target-native import holds foreign
     // values as inferred `ignotum`: that is the design, not an annotation.
     ctx.target_bound = hir.items.iter().any(|item| {
@@ -211,6 +232,9 @@ struct LintContext<'a> {
     /// recorded — immediate source and family root alike — because SEM065
     /// reads the initializer's immediate place root.
     shared_into_var: FxHashSet<radix_hir::DefId>,
+    /// Compiler-synthesized locals (such as range `apud` coordinates) that do
+    /// not emit unused-variable or shadowed-variable findings.
+    synthesized_locals: FxHashSet<radix_hir::DefId>,
 }
 
 impl<'a> LintContext<'a> {
@@ -254,6 +278,7 @@ impl<'a> LintContext<'a> {
             alias_of: handroll::FxHashMap::default(),
             page_params: FxHashSet::default(),
             shared_into_var: FxHashSet::default(),
+            synthesized_locals: FxHashSet::default(),
         }
     }
 
@@ -535,7 +560,7 @@ impl<'a> LintContext<'a> {
     /// Register the declared name before its initializer and record mutation/alias
     /// candidates. Ref slots can be repointed, but are excluded from `varia` advice.
     fn check_local(&mut self, local: &HirLocal, span: Span) {
-        if !self.is_name_hole(local.name) {
+        if !self.is_name_hole(local.name) && !self.synthesized_locals.contains(&local.def_id) {
             self.declare_binding(local.name, local.def_id, span, true);
         }
         if let Some(ty) = local.ty {
