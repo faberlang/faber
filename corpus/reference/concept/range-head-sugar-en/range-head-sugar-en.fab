@@ -211,6 +211,18 @@ main {
     print reduce via first inclusive negative_bound let k {
         return true
     }
+    print reduce via first exclusive 0 let k {
+        return true
+    }
+    print reduce via first inclusive 0 let k {
+        return k ≡ 0
+    }
+    print reduce via first inclusive 4 let k {
+        return k ≻ 1
+    }
+    print reduce via first from 3 … 1 let k {
+        return k ≺ 3
+    }
     print reduce via sum from 0 ‥ -3
     print reduce via sum inclusive 4 step 2
 
@@ -286,6 +298,10 @@ none
 true
 false
 none
+none
+0
+2
+2
 -3
 6
 u64 bound

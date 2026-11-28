@@ -804,6 +804,24 @@ fn source_level_bodyless_count_and_predicated_first_reductions_cover_empty_and_i
 }
 
 #[test]
+fn source_first_range_evaluates_predicates_after_a_match() {
+    let stderr = crate::test_support::run_c_failure(
+        "main { print reduce via first inclusive 2 let i { return 1 / (1 - i) ≻ 0 } }",
+    );
+    assert!(stderr.contains("integer division failed"), "{stderr}");
+}
+
+#[test]
+fn source_first_empty_range_checks_step_at_entry() {
+    let source = "fn bound() → int { print 10\n return -1 }\nfn stride() → int { print 20\n return 2 }\nmain { print reduce via first inclusive bound() step stride() let i { return true } }";
+    assert_eq!(crate::test_support::run_c(source), "10\n20\nnone\n");
+    let stderr = crate::test_support::run_c_failure(
+        "fn stride() → int { return -2 }\nmain { print reduce via first exclusive 0 step stride() let i { return true } }",
+    );
+    assert!(stderr.contains("range step must be positive"), "{stderr}");
+}
+
+#[test]
 fn implied_first_range_selects_members_and_evaluates_all_predicates() {
     use radix_codegen_shared::Codegen;
     use radix_hir::{
@@ -811,8 +829,8 @@ fn implied_first_range_selects_members_and_evaluates_all_predicates() {
     };
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
-    // The frontend currently refuses first over ranges; exercise the emitter with
-    // analyzed range/count HIR and the optional integer type of a range maximum.
+    // Exercise presentation-independent emission with analyzed range/count HIR
+    // and the optional integer type of a range maximum.
     let source = crate::test_support::inline(
         "fn bound() → int { print 11\n return -1 }\nmain {\n print reduce via max inclusive -1\n print reduce via count inclusive bound() let i { return true }\n print reduce via count exclusive 0 let i { return true }\n print reduce via count inclusive 0 let i { return i ≡ 0 }\n print reduce via count from 3 … 0 let i { return i ≺ 3 }\n print reduce via count inclusive 2 let i { return i ≻ 4 }\n print reduce via count inclusive 2 let i { return 1 / (1 - i) ≻ 0 }\n}",
     );
