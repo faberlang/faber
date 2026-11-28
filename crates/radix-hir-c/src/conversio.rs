@@ -185,6 +185,18 @@ fn list_width_refusal(from: &str, to: &str) -> CodegenError {
     ))
 }
 
+/// Find a bounded array's element ID after peeling aliases and access markers.
+fn bounded_array_element_type(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<TypeId> {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::BoundedArray { element, .. } => return Some(*element),
+            _ => return None,
+        }
+    }
+}
+
 /// Find an unbounded array's element ID after peeling aliases and access markers.
 ///
 /// Bounded arrays and non-arrays return `None`. All IDs must be valid in `types`; alias chains
@@ -422,6 +434,26 @@ impl Emitter<'_> {
         {
             let value = self.expr(source)?;
             return Ok(self.bounded_bytes_to_unbounded(&value));
+        }
+        // A bounded list widens to an unbounded list of the same element class by copying
+        // into growable storage; the source keeps its own length. An element-class change
+        // falls through to the dispatch's named refusals and representation-view routes.
+        if let Some(source_ty) = source.ty
+            && let Some(source_elem) = bounded_array_element_type(self.types, source_ty)
+            && let Some(target_elem) = list_element_type(self.types, target)
+            && classify(self.type_view(), source_elem).ok()
+                == classify(self.type_view(), target_elem).ok()
+        {
+            let value = self.expr(source)?;
+            let Value::List(elem) = value.value else {
+                return Err(not_yet("bounded list widening from a non-list carrier"));
+            };
+            if elem.ty() != classify(self.type_view(), target_elem)? {
+                return Err(unsupported(
+                    "bounded list widening of another element class",
+                ));
+            }
+            return self.bounded_list_to_unbounded(&value, elem);
         }
         if let Some((element, capacity)) = self.bounded_list_target(target) {
             let value = self.expr(source)?;
@@ -1758,6 +1790,26 @@ impl Emitter<'_> {
         let mut operand = Operand::new(text, Value::List(elem)).with_effect(effect);
         operand.stored = Some(Ty::List(elem));
         Ok(operand)
+    }
+
+    /// Widen a bounded list to an unbounded list of the same element class by copying
+    /// into growable storage. The caller has proven the element classes equal; the copy
+    /// keeps the source's live length.
+    fn bounded_list_to_unbounded(
+        &mut self,
+        value: &Operand,
+        elem: Elem,
+    ) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::List(elem, ListOp::Of));
+        Ok(Operand::new(
+            format!(
+                "faber_list_{}_copy(faber_a, {})",
+                self.elem_suffix(elem)?,
+                value.text
+            ),
+            Value::List(elem),
+        )
+        .with_effect(true))
     }
 
     /// Widen bounded octeti to an unbounded byte list by copying into growable storage.

@@ -642,13 +642,14 @@ impl Emitter<'_> {
 
     /// Build a 1-d tensor from an already-lowered list value of matching element class.
     ///
-    /// The tensor header's shape comes from the target's literal dimensions and its
-    /// element count from the list, so a shape the analysis proved equal to the list's
-    /// length is the caller's contract. This is the shared tail of list-to-tensor
-    /// conversion and range materialization.
+    /// Each shape extent renders through [`Self::extent_text`], so a `size n` extent is
+    /// evaluated at run time, and the element count comes from the list, so a shape the
+    /// analysis proved equal to the list's length is the caller's contract; the tensor
+    /// constructor re-checks the count against the shape and traps on a mismatch. This is
+    /// the shared tail of list-to-tensor conversion and range materialization.
     ///
     /// # Errors
-    /// Rejects a target without a literal shape; binding failures propagate.
+    /// Rejects a target without a tensor shape; extent and binding failures propagate.
     pub(crate) fn tensor_from_list_operand(
         &mut self,
         mut flat: Operand,
@@ -664,18 +665,7 @@ impl Emitter<'_> {
         let rank = axes.len();
         let mut dimensions = Vec::with_capacity(rank);
         for axis in axes {
-            let IndexExpr::Literal(dimension) = self.types.get_index(*axis) else {
-                return Err(not_yet(
-                    "list-to-tensor conversion with a non-literal shape",
-                ));
-            };
-            let Ok(dimension) = i64::try_from(*dimension) else {
-                // target: C tensor extents are i64
-                return Err(impossible(
-                    "list-to-tensor dimension outside the C shape range",
-                ));
-            };
-            dimensions.push(dimension);
+            dimensions.push(self.extent_text(*axis)?);
         }
         let effect = flat.effect;
         let prelude = self.bind(&mut flat)?;
@@ -684,12 +674,7 @@ impl Emitter<'_> {
         let dimensions = if dimensions.is_empty() {
             "NULL".to_owned()
         } else {
-            let values = dimensions
-                .iter()
-                .map(|dimension| format!("INT64_C({dimension})"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("(int64_t[]){{{values}}}")
+            format!("(int64_t[]){{{}}}", dimensions.join(", "))
         };
         let text = format!(
             "faber_tensor_{}_from({}->len, {}->items, {}, {})",

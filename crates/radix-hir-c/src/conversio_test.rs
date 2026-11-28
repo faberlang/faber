@@ -3,6 +3,21 @@
 use crate::test_support::emitted;
 
 #[test]
+fn a_bounded_bits_list_keeps_its_float_view_instead_of_the_widening_copy() {
+    let code = emitted(
+        "main {\n    let list<b32, size 1> single_bits ← [0x3f800000]\n    let list<f32> singles ← single_bits ↦ list<f32>\n    print singles\n}",
+    );
+    assert!(
+        code.contains("faber_f32_of_bits"),
+        "an element-class change keeps the representation-view route:\n{code}"
+    );
+    assert!(
+        !code.contains("faber_list_f32_copy"),
+        "the view must not collapse into a same-class widening copy:\n{code}"
+    );
+}
+
+#[test]
 fn bounded_list_recovery_effects_sequence_sibling_conversions() {
     let code = emitted(
         "fn recover_left() → list<int, size 2> {\n    print \"left recovery\"\n    return [7, 8]\n}\nfn recover_right() → list<int, size 2> {\n    print \"right recovery\"\n    return [6, 5]\n}\nfn combine(list<int, size 2> left, list<int, size 2> right) → int {\n    return left.length() + right.length()\n}\nmain {\n    let list<int> left ← [1]\n    let list<int> right ← [2]\n    print combine(left ↦ list<int, size 2> ⊥ recover_left(), right ↦ list<int, size 2> ⊥ recover_right())\n}",

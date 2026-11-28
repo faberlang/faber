@@ -163,6 +163,57 @@ fn tensor_shape_returns_the_live_extent_list() {
 }
 
 #[test]
+fn a_list_builds_a_runtime_extent_tensor_whose_shape_reads_live() {
+    let code = crate::test_support::program(
+        "tensor_runtime_shape_from_list.fab",
+        &crate::test_support::inline(
+            "fn runtime_extent(int value) → int {\n    return value\n}\nmain {\n    let list<f32> plana ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n    let tf32[2, 3] fixed ← plana ↦ tensor<f32, [2, 3]>\n    let int n ← runtime_extent(3)\n    let tf32[2, size n] dynamic ← plana ↦ tensor<f32, [2, size n]>\n    print fixed.shape()[1]\n    print dynamic.shape()[1]\n    let list<int, size 2> dims ← fixed.shape()\n    print dims\n    print fixed.shape().length()\n    mut list<int> wide ← dynamic.shape() ↦ list<int>\n    wide.append(7)\n    print wide\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_tensor_f32_from"),
+        "the list must feed the tensor constructor with the rendered shape:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "3\n3\n[2, 3]\n2\n[2, 3, 7]\n");
+}
+
+#[test]
+fn a_runtime_extent_tensor_from_a_list_traps_on_a_length_mismatch() {
+    let stderr = run_c_failure(
+        "fn rows(int value) → int {\n    return value\n}\nfn five() → list<f32> {\n    return [1.0, 2.0, 3.0, 4.0, 5.0]\n}\nmain {\n    let list<f32> flat ← five()\n    let int n ← rows(3)\n    let tf32[2, size n] dynamic ← flat ↦ tensor<f32, [2, size n]>\n    print dynamic\n}",
+    );
+    assert!(
+        stderr.contains("tensor structa element count does not match shape"),
+        "the constructor's count check must trap:\n{stderr}"
+    );
+}
+
+#[test]
+fn a_bounded_shape_list_widens_explicitly_and_grows_by_append() {
+    let code = crate::test_support::program(
+        "tensor_shape_widening.fab",
+        &crate::test_support::inline(
+            "fn rows(int value) → int {\n    return value\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n    let int n ← rows(3)\n    let tf32[2, size n] dynamic ← flat ↦ tensor<f32, [2, size n]>\n    mut list<int> wide ← dynamic.shape() ↦ list<int>\n    wide.append(7)\n    print wide\n}",
+        ),
+    );
+    assert!(
+        code.contains("faber_list_i64_copy(faber_a"),
+        "the bounded shape list must widen through a fresh copy:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "[2, 3, 7]\n");
+}
+
+#[test]
+fn the_latin_explicit_shape_widening_emits_through_the_c_route() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tf32[2, 3] grid ← vacua\n    sit lista<numerus> dims ← grid.shape() ↦ lista<numerus>\n    nota dims.longitudo()\n}\n";
+    let code = crate::test_support::program("latine_shape_widening.fab", source);
+    assert!(
+        code.contains("faber_list_i64_copy(faber_a"),
+        "the explicit widening must copy into growable storage:\n{code}"
+    );
+}
+
+#[test]
 fn a_size_generic_call_runs_when_its_argument_extents_agree() {
     let code = crate::test_support::program(
         "size_generic_agree.fab",
