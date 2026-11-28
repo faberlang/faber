@@ -416,6 +416,14 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             | NumericWidth::U16
             | NumericWidth::U32
             | NumericWidth::U64 => Ok(Rep::Int),
+            // A non-native width occupies the same whole-word `i64` scalar
+            // carrier (`non_native_int_carrier`): the exact K-bit store
+            // policy lives at the store sites, never in the carrier.
+            NumericWidth::SignedBits(_) | NumericWidth::UnsignedBits(_)
+                if radix_mir::non_native_int_width(*width).is_some() =>
+            {
+                Ok(Rep::Int)
+            }
             NumericWidth::D64 => Ok(Rep::Dec),
             NumericWidth::Inf => Ok(Rep::Inf),
             _ => Err(crate::lower::decline_not_yet!(

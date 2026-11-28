@@ -12,13 +12,14 @@ use radix_lexer::{Interner, Span};
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateKind, MirBinOp, MirBlock, MirBlockId, MirCallee,
     MirCaptureMode, MirClosureCapture, MirClosureEnvironment, MirClosureEnvironmentId,
-    MirClosureValue, MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirIntrinsic,
-    MirLocal, MirLocalId, MirNamedOperand, MirOperand, MirParam, MirParamMode, MirPlace,
-    MirPlaceBase, MirProgram, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind,
-    MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId,
-    MirValueKind,
+    MirClosureValue, MirCollectionOp, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
+    MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirNamedOperand, MirOperand, MirParam,
+    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirRuntimeCall, MirStatement,
+    MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirUnOp,
+    MirValue, MirValueId, MirValueKind,
 };
-use radix_types::{MirMathFunction, Primitive, TypeTable};
+use radix_types::{MirMathFunction, NumericWidth, Primitive, TypeTable};
+use std::process::Command;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Ten integer returns overflow every host's integer return-register budget
@@ -607,6 +608,17 @@ fn value_image_stores_the_entry_result_as_a_tagged_cell() {
 }
 
 unsafe extern "C" fn trap_value(_arena: *mut std::ffi::c_void, _text: *const u8, _len: i64) {}
+
+/// Never called by the in-range boundary images; present so the emitted store
+/// trap references resolve.
+unsafe extern "C" fn trap_store_value(
+    _arena: *mut std::ffi::c_void,
+    _value: i64,
+    _suffix: *const u8,
+    _length: i64,
+    _unsigned: i8,
+) {
+}
 unsafe extern "C" fn list_new_value(_arena: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
     Box::into_raw(Box::new(Vec::<i64>::new())).cast()
 }
@@ -2480,5 +2492,321 @@ fn scalar_math_and_exp_log_call_libm_directly_and_match_the_runtime_bit_for_bit(
                 "{name}({value})"
             );
         }
+    }
+}
+
+/// A non-native integer cell program: a whole-word constant lands in the cell
+/// through a checked store site of `kind` and the cell is the entry result.
+fn non_native_store_program(
+    cell: MirType,
+    number: MirType,
+    value: i64,
+    slot: radix_lexer::Symbol,
+    kind: radix_hir::HirStoreKind,
+) -> MirProgram {
+    let store = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(0))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: Some(radix_hir::HirStoreSite {
+                        kind,
+                        slot: Some(slot),
+                        inferred_from: None,
+                        inferred_text: None,
+                    }),
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: number.clone(),
+                    target_ty: cell.clone(),
+                    params: Vec::new(),
+                    recovery: None,
+                    recovery_block: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Constant(MirConstant::Int(value))],
+                return_ty: cell.clone(),
+            },
+        },
+        span: Span::default(),
+    };
+    MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![integer_local(0, cell.clone())],
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: number,
+                span: Span::default(),
+            }],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![store],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: cell,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    }
+}
+
+/// Lower and run one non-native store image, returning the tagged result cell.
+fn run_non_native_store_image(
+    types: &TypeTable,
+    interner: &Interner,
+    structs: &crate::StructMeta,
+    program: &MirProgram,
+) -> [i64; 2] {
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            probe_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_STORE.name, trap_store_value as *const u8),
+    ];
+    let input = ProgramInput {
+        structs,
+        program,
+        types,
+        interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit =
+        lower_program_jit_value(&input, &symbols).expect("a non-native scalar store image emits");
+    let mut probe = EmptyEntryProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: the token callback uses the hidden arena only as this live probe, and `cell` has
+    // room for the two words the shim stores.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    cell
+}
+
+/// A non-native scalar occupies the whole-word `i64` carrier, and a checked
+/// store keeps the exact K-bit boundary on the values it admits: every carrier
+/// band (1..8, 9..16, 17..32, 33..63 bits) stores and hands back its extreme
+/// in-range value unchanged, in the same range contract the MIR runner
+/// enforces. The out-of-range trap itself is only reachable at runtime; the
+/// emission test pins its emitted boundary.
+#[test]
+fn non_native_cells_store_their_exact_boundary_values() {
+    let structs = crate::StructMeta::default();
+    let bands = [
+        (NumericWidth::UnsignedBits(1), 1_i64),
+        (NumericWidth::UnsignedBits(24), 16_777_215),
+        (NumericWidth::UnsignedBits(63), i64::MAX),
+        (NumericWidth::SignedBits(2), -2),
+        (NumericWidth::SignedBits(2), 1),
+        (NumericWidth::SignedBits(20), -524_288),
+        (NumericWidth::SignedBits(20), 524_287),
+        (NumericWidth::SignedBits(40), -(1_i64 << 39)),
+        (NumericWidth::SignedBits(40), (1_i64 << 39) - 1),
+    ];
+    for (width, value) in bands {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let slot = interner.intern("cell");
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Numerus, width));
+        let number = MirType::semantic(types.primitive(Primitive::Numerus));
+        let program = non_native_store_program(
+            cell,
+            number,
+            value,
+            slot,
+            radix_hir::HirStoreKind::Declaration,
+        );
+        let [tag, bits] = run_non_native_store_image(&types, &interner, &structs, &program);
+        assert_eq!(tag, crate::abi::TAG_INT, "{width:?} store tag");
+        assert_eq!(bits, value, "{width:?} exact store boundary");
+    }
+}
+
+/// Status the store-trap probe exits the child with: the trap runtime
+/// contract never returns, and neither libtest nor a panic produces it.
+const TRAP_STORE_EXIT: i32 = 86;
+
+/// Record one store-trap call and honor its never-returns contract: write
+/// `trap_store value=<v> unsigned=<flag> suffix=<suffix>` and exit the child
+/// before the emitted backstop trap ends the process with a signal.
+unsafe extern "C" fn trap_store_probe(
+    _arena: *mut std::ffi::c_void,
+    value: i64,
+    suffix: *const u8,
+    length: i64,
+    unsigned: i8,
+) {
+    use std::io::Write;
+    let suffix = usize::try_from(length)
+        .ok()
+        .map(|length| unsafe { std::slice::from_raw_parts(suffix, length) })
+        .map_or_else(String::new, |bytes| {
+            String::from_utf8_lossy(bytes).into_owned()
+        });
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(
+        stdout,
+        "trap_store value={value} unsigned={unsigned} suffix={suffix}"
+    );
+    let _ = stdout.flush();
+    std::process::exit(TRAP_STORE_EXIT);
+}
+
+/// One out-of-range non-native store: the width, the value one past an edge,
+/// the checked store site and the trap record the run must produce.
+struct OutOfRangeCase {
+    width: NumericWidth,
+    value: i64,
+    kind: radix_hir::HirStoreKind,
+    slot: &'static str,
+    suffix: &'static str,
+    unsigned: i8,
+}
+
+/// Out-of-range non-native stores reach the runtime store trap when executed:
+/// one past each edge of `u24` (declaration of `cell`) and `i40` (assignment
+/// to `moved`), and a negative `u24` store, is lowered and run in a spawned
+/// child of this test binary, and the probe records the exact value, the
+/// exact-width suffix and the unsigned-slot flag. The child is required
+/// because the store-trap contract never returns: the probe records the call
+/// and exits before the backstop trap. The in-range extremes store unchanged
+/// in `non_native_cells_store_their_exact_boundary_values`, so a trap at one
+/// past the edge and unchanged storage at the edge itself pin the exact-width
+/// bound at runtime; the emitted comparison constants and branch are
+/// inspected in `non_native_trapping_stores_emit_the_exact_width_boundary`.
+#[test]
+fn non_native_out_of_range_stores_reach_the_store_trap() {
+    const CHILD_CASE: &str = "FABER_CLIF_TRAP_STORE_CASE";
+    let cases = [
+        OutOfRangeCase {
+            width: NumericWidth::UnsignedBits(24),
+            value: 16_777_216,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `u24` (declaration of `cell`)",
+            unsigned: 1,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::UnsignedBits(24),
+            value: -1,
+            kind: radix_hir::HirStoreKind::Declaration,
+            slot: "cell",
+            suffix: " does not fit in `u24` (declaration of `cell`)",
+            unsigned: 1,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::SignedBits(40),
+            value: -(1_i64 << 39) - 1,
+            kind: radix_hir::HirStoreKind::Assignment,
+            slot: "moved",
+            suffix: " does not fit in `i40` (assignment to `moved`)",
+            unsigned: 0,
+        },
+        OutOfRangeCase {
+            width: NumericWidth::SignedBits(40),
+            value: 1_i64 << 39,
+            kind: radix_hir::HirStoreKind::Assignment,
+            slot: "moved",
+            suffix: " does not fit in `i40` (assignment to `moved`)",
+            unsigned: 0,
+        },
+    ];
+    if let Ok(child) = std::env::var(CHILD_CASE) {
+        // Child: run the selected case; the trap probe exits the process from
+        // inside the runtime call.
+        let case = &cases[child.parse::<usize>().expect("a child case index")];
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let slot = interner.intern(case.slot);
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Numerus, case.width));
+        let number = MirType::semantic(types.primitive(Primitive::Numerus));
+        let program = non_native_store_program(cell, number, case.value, slot, case.kind);
+        let structs = crate::StructMeta::default();
+        let symbols = [
+            (
+                crate::abi::SET_DISPLAY_TOKENS.name,
+                probe_tokens as *const u8,
+            ),
+            (
+                crate::abi::CALL_ENTER.name,
+                call_boundary_value as *const u8,
+            ),
+            (
+                crate::abi::CALL_LEAVE.name,
+                call_boundary_value as *const u8,
+            ),
+            (crate::abi::TRAP.name, trap_value as *const u8),
+            (crate::abi::TRAP_STORE.name, trap_store_probe as *const u8),
+        ];
+        let input = ProgramInput {
+            structs: &structs,
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: None,
+        };
+        let jit =
+            lower_program_jit_value(&input, &symbols).expect("a non-native store image emits");
+        let mut probe = EmptyEntryProbe::default();
+        let mut result = [0_i64; 2];
+        // SAFETY: the token callback uses the hidden arena only as this live probe, and `result`
+        // has room for the two words the shim stores.
+        let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), result.as_mut_ptr()) };
+        panic!("the out-of-range store must reach the trap, not return {status}");
+    }
+    let name = format!(
+        "{}::non_native_out_of_range_stores_reach_the_store_trap",
+        module_path!()
+            .split_once("::")
+            .map_or(module_path!(), |(_, path)| path)
+    );
+    for (index, case) in cases.iter().enumerate() {
+        let child = Command::new(std::env::current_exe().expect("the test binary path"))
+            .arg("--exact")
+            .arg(&name)
+            .arg("--nocapture")
+            .env(CHILD_CASE, index.to_string())
+            .output()
+            .expect("spawn the trap-store child");
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert_eq!(
+            child.status.code(),
+            Some(TRAP_STORE_EXIT),
+            "case {index} must end inside the store trap, stdout: {stdout}"
+        );
+        let expected = format!(
+            "trap_store value={} unsigned={} suffix={}",
+            case.value, case.unsigned, case.suffix
+        );
+        assert!(
+            stdout.lines().any(|line| line == expected),
+            "case {index} recorded {stdout:?}"
+        );
     }
 }

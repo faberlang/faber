@@ -5568,3 +5568,361 @@ fn text_to_ranged_float_conversion_imports_both_conversion_and_float_store_traps
         "valid parsed out-of-range values must take the exit-70 float-store trap"
     );
 }
+
+/// Build a store-conversion statement that lands `value` in `cell` through a
+/// checked store site (`kind` naming `slot`), the shape mir-lower emits for a
+/// value stored into a typed integer cell. A `Some` symbol must be interned in
+/// the interner the program is emitted with.
+fn non_native_store_statement(
+    types: &mut TypeTable,
+    cell_ty: MirType,
+    destination: MirLocalId,
+    kind: radix_hir::HirStoreKind,
+    slot: Option<radix_lexer::Symbol>,
+    value: i64,
+) -> MirStatement {
+    let number = ty(types, Primitive::Numerus);
+    let site = radix_hir::HirStoreSite {
+        kind,
+        slot,
+        inferred_from: None,
+        inferred_text: None,
+    };
+    runtime_call(
+        MirIntrinsic::Convert(MirConversion {
+            store: Some(site),
+            flavor: MirConversionFlavor::Runtime,
+            source_ty: number,
+            target_ty: cell_ty,
+            params: Vec::new(),
+            recovery: None,
+            recovery_block: None,
+            struct_defaults: Vec::new(),
+        }),
+        vec![MirOperand::Constant(MirConstant::Int(value))],
+        Some(MirPlace::local(destination)),
+        cell_ty,
+    )
+}
+
+/// The instruction code of one CLIF line, comment stripped and trimmed.
+fn clif_code(line: &str) -> &str {
+    line.split(';').next().unwrap_or(line).trim()
+}
+
+/// The `vN` result a value instruction line defines.
+fn clif_result(line: &str) -> &str {
+    clif_code(line)
+        .split_once(" = ")
+        .map(|(result, _)| result)
+        .unwrap_or_else(|| panic!("no result value in {line}"))
+}
+
+/// The defining line of `vN` in a captured body, if present.
+fn clif_def<'b>(body: &'b str, value: &str) -> Option<&'b str> {
+    body.lines()
+        .find(|line| clif_code(line).starts_with(&format!("{value} = ")))
+}
+
+/// Parse one CLIF integer constant: hexadecimal with underscore separators, or decimal.
+fn clif_int(literal: &str) -> i64 {
+    let literal = literal.trim();
+    if let Some(hex) = literal.strip_prefix("0x") {
+        i64::from_str_radix(&hex.replace('_', ""), 16)
+            .unwrap_or_else(|_| panic!("malformed CLIF hex constant {literal}"))
+    } else {
+        literal
+            .replace('_', "")
+            .parse()
+            .unwrap_or_else(|_| panic!("malformed CLIF constant {literal}"))
+    }
+}
+
+/// The integer constant the defining `iconst` of `vN` carries.
+fn clif_const(body: &str, value: &str) -> i64 {
+    let definition =
+        clif_def(body, value).unwrap_or_else(|| panic!("no definition of {value} in {body}"));
+    let after = definition
+        .split_once(" = ")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("no constant in {definition}"));
+    let constant = after
+        .strip_prefix("iconst.i64 ")
+        .or_else(|| after.strip_prefix("iconst.i8 "))
+        .unwrap_or_else(|| panic!("{value} is not an iconst: {definition}"));
+    clif_int(constant)
+}
+
+/// The operand pair of an `icmp` line, as (first, second).
+fn icmp_operands(line: &str) -> Option<(&str, &str)> {
+    let code = clif_code(line);
+    let rest = code.split_once(" = ")?.1.strip_prefix("icmp ")?;
+    let (_, operands) = rest.split_once(' ')?;
+    let (first, second) = operands.split_once(", ")?;
+    Some((first.trim(), second.trim()))
+}
+
+/// The `icmp <cond>` line in `body` whose operands are defined by `iconst`s
+/// equal to `value` and `bound`, in that order: the exact comparison of
+/// `value` against `bound`.
+fn exact_icmp<'b>(body: &'b str, cond: &str, value: i64, bound: i64) -> &'b str {
+    body.lines()
+        .find(|line| {
+            let Some((value_operand, bound_operand)) = icmp_operands(line) else {
+                return false;
+            };
+            clif_code(line).contains(&format!("icmp {cond} "))
+                && clif_const(body, value_operand) == value
+                && clif_const(body, bound_operand) == bound
+        })
+        .unwrap_or_else(|| panic!("missing icmp {cond} of {value} against {bound}\n{body}"))
+}
+
+/// The operand pair of a `bor` line.
+fn bor_operands(line: &str) -> Option<(&str, &str)> {
+    let code = clif_code(line);
+    let operands = code.split_once(" = ")?.1.strip_prefix("bor ")?;
+    let (first, second) = operands.split_once(", ")?;
+    Some((first, second))
+}
+
+/// The (condition, taken, fallthrough) blocks of a `brif` line.
+fn brif_parts(line: &str) -> Option<(&str, &str, &str)> {
+    let rest = clif_code(line).strip_prefix("brif ")?;
+    let mut parts = rest.split(',').map(str::trim);
+    let condition = parts.next()?;
+    let taken = parts.next()?;
+    let fallthrough = parts.next()?;
+    Some((condition, taken, fallthrough))
+}
+
+/// The argument list of a `call` line.
+fn call_args(line: &str) -> Vec<&str> {
+    let code = clif_code(line);
+    let inside = code
+        .split_once('(')
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .map(|(arguments, _)| arguments)
+        .unwrap_or_else(|| panic!("malformed call line {line}"));
+    inside.split(',').map(str::trim).collect()
+}
+
+/// The `(header, lines)` blocks of a captured body, preamble skipped.
+fn clif_blocks(body: &str) -> Vec<(&str, Vec<&str>)> {
+    let mut blocks = Vec::new();
+    for line in body.lines() {
+        if line.starts_with("block") && line.ends_with(':') {
+            blocks.push((line.trim_end_matches(':'), Vec::new()));
+        } else if let Some((_, lines)) = blocks.last_mut() {
+            lines.push(line);
+        }
+    }
+    blocks
+}
+
+/// The two comparisons combine and branch into the cold block whose store-trap
+/// call carries `value`, the byte length of `suffix` and `unsigned`, with the
+/// backstop `trap` after the call.
+fn assert_reaches_trap_block(
+    body: &str,
+    below: &str,
+    above: &str,
+    value: i64,
+    suffix: &str,
+    unsigned: i64,
+) {
+    let below_result = clif_result(below);
+    let above_result = clif_result(above);
+    let combined = body
+        .lines()
+        .find(|line| {
+            bor_operands(line).is_some_and(|(left, right)| {
+                (left, right) == (below_result, above_result)
+                    || (left, right) == (above_result, below_result)
+            })
+        })
+        .unwrap_or_else(|| {
+            panic!("no combined comparison of {below_result} and {above_result}\n{body}")
+        });
+    let combined_result = clif_result(combined);
+    let branch = body
+        .lines()
+        .find(|line| brif_parts(line).is_some_and(|(condition, _, _)| condition == combined_result))
+        .unwrap_or_else(|| panic!("the combined comparison must branch\n{body}"));
+    let (_, taken, _) = brif_parts(branch).expect("the branch parses");
+    let (header, lines) = clif_blocks(body)
+        .into_iter()
+        .find(|(header, _)| header.split(['(', ' ']).next().unwrap_or(header) == taken)
+        .unwrap_or_else(|| panic!("the taken block {taken} must exist\n{body}"));
+    assert!(
+        header.contains("cold"),
+        "the trap block must be cold: {header}"
+    );
+    let call = lines
+        .iter()
+        .find(|line| clif_code(line).starts_with("call "))
+        .unwrap_or_else(|| panic!("the trap block must call the store trap\n{body}"));
+    let arguments = call_args(call);
+    assert_eq!(
+        arguments.len(),
+        5,
+        "the store trap takes (arena, value, suffix, length, unsigned): {call}"
+    );
+    assert_eq!(
+        clif_const(body, arguments[1]),
+        value,
+        "the out-of-range value reaches the trap call"
+    );
+    assert_eq!(
+        clif_const(body, arguments[3]),
+        suffix.len() as i64,
+        "the trap call carries the byte length of {suffix:?}"
+    );
+    assert_eq!(
+        clif_const(body, arguments[4]),
+        unsigned,
+        "the trap call carries the unsigned-slot flag"
+    );
+    assert!(
+        lines.iter().any(|line| clif_code(line) == "trap user1"),
+        "the backstop trap follows the store-trap call"
+    );
+}
+
+/// A trapping non-native store keeps the exact K-bit boundary: one past each
+/// edge of `u24` and `i40` is compared against that width's exact bounds,
+/// and the out-of-range value flows through the combined comparison into the
+/// cold block that hands it to the store trap with the exact-width suffix.
+/// The emitted object pins the suffix bytes; the captured CLIF pins the
+/// comparison constants and the control flow. The in-range extremes store
+/// unchanged in `non_native_cells_store_their_exact_boundary_values`, and the
+/// executable confirmation that these out-of-range values reach the trap is
+/// `non_native_out_of_range_stores_reach_the_store_trap` in `jit_test`.
+#[test]
+fn non_native_trapping_stores_emit_the_exact_width_boundary() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let cell_slot = interner.intern("cell");
+    let moved_slot = interner.intern("moved");
+    let u24 =
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::UnsignedBits(24)));
+    let i40 =
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::SignedBits(40)));
+    let number = ty(&types, Primitive::Numerus);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, u24.clone()), local(1, i40.clone())],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: number.clone(),
+            span: sample_span(),
+        }],
+        statements: vec![
+            // One past the `u24` upper edge, through a declaration site.
+            non_native_store_statement(
+                &mut types,
+                u24.clone(),
+                MirLocalId(0),
+                radix_hir::HirStoreKind::Declaration,
+                Some(cell_slot),
+                16_777_216,
+            ),
+            // One past the `i40` lower edge, through an assignment site.
+            non_native_store_statement(
+                &mut types,
+                i40.clone(),
+                MirLocalId(1),
+                radix_hir::HirStoreKind::Assignment,
+                Some(moved_slot),
+                -(1_i64 << 39) - 1,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    CAPTURED_IR.with_borrow_mut(|captured| *captured = Some(Vec::new()));
+    let object = emit_program(
+        &program,
+        &types,
+        &mut interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("non-native scalar stores lower to their i64 carrier");
+    let functions = CAPTURED_IR.with_borrow_mut(|captured| captured.take().unwrap());
+    assert_eq!(
+        functions.len(),
+        1,
+        "one MIR function carries both boundary stores"
+    );
+    let body = &functions[0];
+
+    let u24_suffix = " does not fit in `u24` (declaration of `cell`)";
+    let i40_suffix = " does not fit in `i40` (assignment to `moved`)";
+    assert!(
+        names(&object.bytes, u24_suffix),
+        "the u24 upper-edge store must carry its exact-width trap"
+    );
+    assert!(
+        names(&object.bytes, i40_suffix),
+        "the i40 lower-edge store must carry its exact-width trap"
+    );
+
+    // The `u24` upper-edge store: one past the edge is compared against the
+    // exact 24-bit bounds, 16_777_215 above and 0 below.
+    let u24_value = 16_777_216_i64;
+    let u24_above = exact_icmp(body, "sgt", u24_value, 16_777_215);
+    let u24_below = exact_icmp(body, "slt", u24_value, 0);
+    assert_reaches_trap_block(body, u24_below, u24_above, u24_value, u24_suffix, 1);
+
+    // The `i40` lower-edge store: one past the edge is compared against the
+    // exact 40-bit bounds, -2^39 below and 2^39 - 1 above.
+    let i40_value = -(1_i64 << 39) - 1;
+    let i40_below = exact_icmp(body, "slt", i40_value, -(1_i64 << 39));
+    let i40_above = exact_icmp(body, "sgt", i40_value, (1_i64 << 39) - 1);
+    assert_reaches_trap_block(body, i40_below, i40_above, i40_value, i40_suffix, 0);
+}
+
+/// A malformed signed width the frontend never interns (`i1`) stays refused by
+/// name: the non-native admission never widens to widths without a carrier.
+#[test]
+fn a_malformed_one_bit_width_stays_refused_by_name() {
+    let mut types = TypeTable::new();
+    let i1 =
+        MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::SignedBits(1)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, i1.clone())],
+        temps: Vec::new(),
+        statements: vec![non_native_store_statement(
+            &mut types,
+            i1,
+            MirLocalId(0),
+            radix_hir::HirStoreKind::Declaration,
+            None,
+            1,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let error = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect_err("i1 has no admitted carrier");
+    assert_eq!(error.shape, "sized integer value");
+    assert_eq!(error.category, "clif_sized_integer_value_not_yet");
+}
