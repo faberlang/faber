@@ -304,7 +304,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     } else {
         if command.threads.is_some() {
             eprintln!(
-                "error: `build --threads` is valid only for emitted host targets `python`, `c`, `swift`, `go` or `ts`"
+                "error: `build --threads` is valid only for emitted host targets `python`, `c`, `swift`, `go`, `ts` or `rust`"
             );
             crate::exit_status::exit_usage();
         }
@@ -774,7 +774,11 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
             );
         }
         // Emit native-binding library crates before the application crate links them.
-        match super::library_link::emit_linked_library_crates(&layout.package_root, &layout) {
+        match super::library_link::emit_linked_library_crates(
+            &layout.package_root,
+            &layout,
+            host_worker_count,
+        ) {
             Ok(linked) => {
                 runtime_plan.library_path_deps = linked
                     .into_iter()
@@ -1020,10 +1024,10 @@ fn single_file_rust_runtime_plan(
 /// The registry supplies compiler identity and user-facing names; product feature names and
 /// private target enum variants are deliberately not repeated here.
 /// Whether the target is one of the emitters that bake a host worker count
-/// into the generated program (`python`, `c`, `swift`, `go`, `ts`). The build
+/// into the generated program (`python`, `c`, `swift`, `go`, `ts`, `rust`). The build
 /// and emit commands use this to gate their `--threads` flag.
 pub fn emitted_host_target(target: Target) -> bool {
-    ["python", "c", "swift", "go", "ts"]
+    ["python", "c", "swift", "go", "ts", "rust"]
         .into_iter()
         .any(|name| super::target_gate::target_for_cli_spelling(name) == Some(target))
 }

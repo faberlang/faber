@@ -511,6 +511,7 @@ fn template_import_rust_output_is_independent_of_package_location() {
             &resolver,
             None,
             seams.locale_loader,
+            None,
         );
         assert!(
             !result

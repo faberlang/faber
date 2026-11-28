@@ -636,6 +636,7 @@ fn local_library_locale_surface_resolves_through_package_loader() {
         RustFieldNamePolicy::Preserve,
         None,
         crate::package::locale::load_locale_pack_for_input,
+        None,
     );
     assert!(
         generated.diagnostics.iter().all(|diag| !diag.is_error()),
@@ -865,6 +866,7 @@ fn loaded_package_rust_parity_matches_direct() {
         RustFieldNamePolicy::Preserve,
         None,
         crate::package::locale::load_locale_pack_for_input,
+        None,
     );
     assert!(
         generated.diagnostics.iter().all(|diag| !diag.is_error()),
@@ -888,6 +890,7 @@ fn loaded_package_rust_parity_matches_direct() {
         RustFieldNamePolicy::Preserve,
         Some(&links),
         crate::package::locale::load_locale_pack_for_input,
+        None,
     );
     assert!(
         generated_loaded
@@ -924,6 +927,7 @@ fn loaded_package_rust_parity_generics_patterns() {
         RustFieldNamePolicy::Preserve,
         None,
         crate::package::locale::load_locale_pack_for_input,
+        None,
     );
     assert!(
         generated.diagnostics.iter().all(|diag| !diag.is_error()),
@@ -947,6 +951,7 @@ fn loaded_package_rust_parity_generics_patterns() {
         RustFieldNamePolicy::Preserve,
         Some(&links),
         crate::package::locale::load_locale_pack_for_input,
+        None,
     );
     assert!(
         generated_loaded

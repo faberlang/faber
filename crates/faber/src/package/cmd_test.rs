@@ -232,3 +232,12 @@ fn build_without_a_declared_target_keeps_the_default_target() {
         "a library keeps its package image"
     );
 }
+
+#[test]
+fn rust_is_an_emitted_host_target_for_thread_selection() {
+    // `faber build -t rust --threads 1` bakes a fixed lane width into the
+    // generated host, so Rust must be selected by the emitted-host gate.
+    assert!(super::emitted_host_target(Target::HirRust));
+    assert!(super::emitted_host_target(Target::HirGo));
+    assert!(!super::emitted_host_target(Target::HirFaber));
+}

@@ -586,7 +586,7 @@ fn dispatch(command: Command) {
             // target has no worker policy to select, so the flag has nowhere to land.
             if args.threads.is_some() && !package::emitted_host_target(emit_command.target) {
                 eprintln!(
-                    "error: `emit --threads` is valid only for emitted host targets `python`, `c`, `swift`, `go` or `ts`"
+                    "error: `emit --threads` is valid only for emitted host targets `python`, `c`, `swift`, `go`, `ts` or `rust`"
                 );
                 exit_status::exit_usage();
             }

@@ -528,6 +528,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 &analysis.interner,
                 cli_program,
                 &analysis.display_tokens,
+                config.host_worker_count,
             ) {
                 Ok(output) => {
                     CompileResult { output: Some(crate::Output::Rust(output)), diagnostics: analysis.diagnostics }

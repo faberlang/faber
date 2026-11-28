@@ -221,8 +221,9 @@ fn linked_library_emit_skips_entry_file_layouts_without_manifest() {
     assert!(deps.is_empty());
 
     let layout = discover_build_layout(&entry).expect("layout");
-    let linked = super::library_link::emit_linked_library_crates(&layout.package_root, &layout)
-        .expect("entry-file layouts without manifest should not require native deps");
+    let linked =
+        super::library_link::emit_linked_library_crates(&layout.package_root, &layout, None)
+            .expect("entry-file layouts without manifest should not require native deps");
 
     assert_eq!(linked, [] as [super::library_link::LinkedLibraryCrate; 0]);
 }

@@ -515,7 +515,7 @@ pub fn generate_from_analyzed_with_host(
         .without_unavailable_declarations(analysis.interner());
     let hir = &*emit_hir;
     match target {
-        Target::HirRust => generate_rust_from_analyzed(analysis, hir),
+        Target::HirRust => generate_rust_from_analyzed(analysis, hir, host_worker_count),
         Target::HirTypeScript => {
             #[cfg(feature = "hir-ts")]
             {
@@ -614,7 +614,11 @@ pub fn generate_from_analyzed_with_host(
 /// Policy implementations are deduplicated across consumer/providers before emission;
 /// provider-emitted failable signatures then widen the consumer's import effects.
 #[cfg(feature = "hir-rust")]
-fn generate_rust_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) -> Result<crate::Output, CodegenError> {
+fn generate_rust_from_analyzed(
+    analysis: &dyn CodegenAnalysis,
+    hir: &HirModule,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
+) -> Result<crate::Output, CodegenError> {
     reject_rust_unsupported_types(analysis.types())?;
 
     let mut namespace_info =
@@ -630,7 +634,7 @@ fn generate_rust_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) 
             emitted_tensor_policy_providers.insert(key);
         }
     }
-    let provider_modules = emit_provider_modules(analysis, &mut emitted_tensor_policy_providers)?;
+    let provider_modules = emit_provider_modules(analysis, &mut emitted_tensor_policy_providers, host_worker_count)?;
     let gpu_builtins = rust::rust_gpu_builtins(analysis.gpu_builtins());
     let function_facts = rust::rust_function_facts(analysis.function_facts());
     let used_imports = rust::used_import_defs(analysis.resolved_uses());
@@ -666,6 +670,9 @@ fn generate_rust_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) 
     r#gen.set_function_facts(&function_facts);
     r#gen.set_used_import_defs(&used_imports);
     r#gen.set_imported_namespace_info(namespace_info);
+    if let Some(count) = host_worker_count {
+        r#gen.set_host_worker_count(count);
+    }
     let mut output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
 
     if !provider_modules.is_empty() {
@@ -691,6 +698,7 @@ fn generate_rust_from_analyzed(analysis: &dyn CodegenAnalysis, hir: &HirModule) 
 fn generate_rust_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
     _hir: &HirModule,
+    _host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirRust))
 }
@@ -1949,11 +1957,12 @@ fn generate_c_from_analyzed(
 fn emit_provider_modules(
     analysis: &dyn CodegenAnalysis,
     emitted_tensor_policy_providers: &mut handroll::FxHashSet<String>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<Vec<(String, String, std::collections::BTreeSet<String>)>, CodegenError> {
     use std::collections::BTreeMap;
 
     let mut modules = BTreeMap::new();
-    map_provider_modules(analysis, emitted_tensor_policy_providers, &mut modules)?;
+    map_provider_modules(analysis, emitted_tensor_policy_providers, host_worker_count, &mut modules)?;
     Ok(modules
         .into_iter()
         .map(|(name, (code, failable))| (name, code, failable))
@@ -1971,6 +1980,7 @@ fn emit_provider_modules(
 fn map_provider_modules(
     analysis: &dyn CodegenAnalysis,
     emitted_tensor_policy_providers: &mut handroll::FxHashSet<String>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
     modules: &mut std::collections::BTreeMap<String, (String, std::collections::BTreeSet<String>)>,
 ) -> Result<(), CodegenError> {
     use crate::hir::HirItemKind;
@@ -2029,8 +2039,14 @@ fn map_provider_modules(
             // Nested imports become sibling Rust modules, because provider calls use
             // crate-qualified paths. Only completed keys are memoized; termination
             // depends on finite, acyclic carriage rather than a cycle check in this walk.
-            map_provider_modules(&*provider, emitted_tensor_policy_providers, modules)?;
-            emit_provider_module_code(&*provider, &module_name, emitted_tensor_policy_providers, modules)?;
+            map_provider_modules(&*provider, emitted_tensor_policy_providers, host_worker_count, modules)?;
+            emit_provider_module_code(
+                &*provider,
+                &module_name,
+                emitted_tensor_policy_providers,
+                host_worker_count,
+                modules,
+            )?;
         }
     }
 
@@ -2047,6 +2063,7 @@ fn emit_provider_module_code(
     provider: &dyn crate::codegen::input::CodegenAnalysis,
     module_name: &str,
     emitted_tensor_policy_providers: &mut handroll::FxHashSet<String>,
+    host_worker_count: Option<crate::driver::HostWorkerCount>,
     modules: &mut std::collections::BTreeMap<String, (String, std::collections::BTreeSet<String>)>,
 ) -> Result<(), CodegenError> {
     let namespace_info = rust::build_file_import_namespaces(
@@ -2084,7 +2101,7 @@ fn emit_provider_module_code(
             interner: provider.interner(),
             libraries: &radix_hir::LibraryRegistry::default(),
             test_selection: None,
-            host_worker_count: None,
+            host_worker_count,
             function_facts: None,
             shape_obligations: Some(&shape_obligations),
             tensor_edge_policies: Some(provider.tensor_edge_policies()),
@@ -2131,6 +2148,7 @@ pub fn generate_rust_cli(
     #[cfg_attr(not(feature = "hir-rust"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
     #[cfg_attr(not(feature = "hir-rust"), allow(unused_variables))]
     display_tokens: &radix_codegen_shared::names::DisplayTokens,
+    #[allow(unused_variables)] host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::RustOutput, CodegenError> {
     #[cfg(not(feature = "hir-rust"))]
     {
@@ -2152,6 +2170,9 @@ pub fn generate_rust_cli(
         let ir = cli_ir::to_cli_ir(cli_program);
         let mut codegen = rust::RustCodegen::new_with_types(hir, interner, types);
         codegen.set_display_tokens(display_tokens.clone());
+        if let Some(count) = host_worker_count {
+            codegen.set_host_worker_count(count);
+        }
         let output = codegen.generate_cli(hir, types, &ir)?;
         Ok(crate::RustOutput { code: output.code })
     }

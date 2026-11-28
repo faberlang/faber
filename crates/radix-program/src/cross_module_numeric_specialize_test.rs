@@ -30,7 +30,7 @@ fn compile_rust_package_source(dir: &Path) -> String {
     let config = Config::default().with_target(rust_target());
     let package = analyze_package(&config, dir, &seams).expect("rust package analysis succeeds");
     let resolver = package.library_resolver.clone();
-    let result = compile_package_rust(package, &resolver, None, seams.locale_loader);
+    let result = compile_package_rust(package, &resolver, None, seams.locale_loader, None);
     assert!(
         result.compile_result.success(),
         "Rust package compile failed: {:?}",
@@ -818,7 +818,7 @@ main {
     let package =
         analyze_package(&rust_config, &app_root, &seams).expect("inlined library analysis");
     let resolver = package.library_resolver.clone();
-    let result = compile_package_rust(package, &resolver, None, seams.locale_loader);
+    let result = compile_package_rust(package, &resolver, None, seams.locale_loader, None);
     assert!(
         result.compile_result.success(),
         "inlined library Rust compile failed: {:?}",
@@ -899,7 +899,7 @@ main {
     let package =
         analyze_package(&rust_config, &app_root, &seams).expect("crate-linked package analysis");
     let resolver = package.library_resolver.clone();
-    let result = compile_package_rust(package, &resolver, None, seams.locale_loader);
+    let result = compile_package_rust(package, &resolver, None, seams.locale_loader, None);
     assert!(
         !result.compile_result.success(),
         "Rust compile must refuse cross-module float-generic calls into crate-linked library"

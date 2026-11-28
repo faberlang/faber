@@ -509,7 +509,7 @@ main {
     );
 
     let layout = discover_build_layout(&app).expect("layout");
-    let linked = super::library_link::emit_linked_library_crates(&app, &layout)
+    let linked = super::library_link::emit_linked_library_crates(&app, &layout, None)
         .expect("emit library crates");
     assert_eq!(linked.len(), 1);
     assert!(linked[0].crate_root.join("src/lib.rs").is_file());
@@ -662,7 +662,8 @@ main {
         "emit path should be absolute after resolve"
     );
     let layout = discover_build_layout(&app).expect("layout");
-    let linked = super::library_link::emit_linked_library_crates(&app, &layout).expect("emit");
+    let linked =
+        super::library_link::emit_linked_library_crates(&app, &layout, None).expect("emit");
     assert_eq!(linked.len(), 1);
     std::env::set_current_dir(old).expect("restore cwd");
 }

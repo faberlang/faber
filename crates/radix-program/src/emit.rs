@@ -579,6 +579,7 @@ fn compile_package_internal(
             &library_resolver,
             test_selection,
             seams.analysis.locale_loader,
+            config.host_worker_count,
         )
     }
 }
