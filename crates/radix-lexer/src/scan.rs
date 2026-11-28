@@ -709,6 +709,19 @@ impl<'a> Lexer<'a> {
             // U+1D40 is XID-compatible after NFKC, so claim it before the
             // identifier arm can normalize it to plain `T`.
             'ᵀ' => return self.emit_token(TokenKind::Transpose, start),
+            'ᵗ' => {
+                self.emit_error(
+                    LexErrorKind::CharacterUnexpected,
+                    start,
+                    vec![
+                        DiagnosticArg::new("issue", HOMOGLYPH_ISSUE),
+                        DiagnosticArg::new("char", "ᵗ"),
+                        DiagnosticArg::new("suggestion", "ᵀ"),
+                    ],
+                );
+                TokenKind::Error
+            }
+
             // The math constants are atoms, never names; `ℯ` would otherwise
             // normalize to the identifier `e`.
             'π' => return self.emit_token(TokenKind::MathAtom(crate::MathAtom::Pi), start),
@@ -1213,22 +1226,11 @@ impl<'a> Lexer<'a> {
         // U+1D40 is XID-compatible under NFKC, but it is a postfix operator
         // rather than identifier text. Make it a lexical boundary so `xᵀ`
         // produces `Ident("x")`, `Transpose` instead of one normalized name.
-        self.cursor.eat_while(|c| c != 'ᵀ' && is_ident_continue(c));
+        // The lowercase lookalike must also split before NFKC erases it.
+        self.cursor
+            .eat_while(|c| !matches!(c, 'ᵀ' | 'ᵗ') && is_ident_continue(c));
 
         let text = self.cursor.slice(start, self.cursor.pos());
-        if let Some(suggestion) = homoglyph_identifier_suggestion(text) {
-            self.emit_error(
-                LexErrorKind::CharacterUnexpected,
-                start,
-                vec![
-                    DiagnosticArg::new("issue", HOMOGLYPH_ISSUE),
-                    DiagnosticArg::new("char", text),
-                    DiagnosticArg::new("suggestion", suggestion),
-                ],
-            );
-            self.emit_token(TokenKind::Error, start);
-            return;
-        }
         let normalized: String = text.nfkc().collect();
         let span = Span::new(start, self.cursor.pos());
         // Report suspicious script mixing without changing identifier acceptance.
@@ -1304,16 +1306,6 @@ impl<'a> Lexer<'a> {
 
         TokenKind::Ident(self.interner.intern_normalized(text))
     }
-}
-
-/// Check raw identifier spelling before NFKC can erase a rejected glyph distinction.
-/// `None` leaves the name to ordinary identifier handling; this is not a general
-/// Unicode confusable detector.
-fn homoglyph_identifier_suggestion(text: &str) -> Option<&'static str> {
-    // U+1D57 normalizes to plain `t`, but is not the admitted modifier-capital
-    // T operator. Reject the source token with the same locale-invariant
-    // did-you-mean fact as other rejected glyphs.
-    (text == "ᵗ").then_some("ᵀ")
 }
 
 /// Classify the distinct visible Unicode scripts of `text` (already

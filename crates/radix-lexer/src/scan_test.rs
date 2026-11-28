@@ -790,6 +790,14 @@ fn transpose_lookalikes_get_the_canonical_suffix_advice() {
     );
 
     assert_homoglyph_did_you_mean("ᵗ", "ᵗ", "ᵀ");
+    assert_homoglyph_did_you_mean("xᵗ", "ᵗ", "ᵀ");
+    assert_homoglyph_did_you_mean("x ᵗ", "ᵗ", "ᵀ");
+    let attached = lex("xᵗy");
+    assert_eq!(attached.errors.len(), 1);
+    assert_eq!(attached.errors[0].span, crate::Span::new(1, 4));
+    assert_eq!(attached.tokens[1].kind, TokenKind::Error);
+    assert!(matches!(attached.tokens[0].kind, TokenKind::Ident(_)));
+    assert!(matches!(attached.tokens[2].kind, TokenKind::Ident(_)));
 
     // Plain `T` remains a legal identifier: the language cannot reject it at
     // lex time without breaking generic type parameters and ordinary names.
