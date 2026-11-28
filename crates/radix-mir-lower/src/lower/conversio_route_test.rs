@@ -603,3 +603,73 @@ fn enum_to_int_with_a_missing_discriminant_stops_lowering_without_a_diagnostic()
         "the trust in the analyzed table is silent by contract"
     );
 }
+
+#[test]
+fn union_handler_rejects_text_failure_before_writing_member() {
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let union = types.intern(Type::Union(vec![text, number]));
+    let mut builder = route_builder(&types, &[]);
+    let span = Span::default();
+    let place = MirPlace::temp(builder.push_temp(MirType::semantic(union), span));
+    let error_block = builder.fresh_block(span);
+    builder.handlers.push(HandlerContext {
+        error_place: place.clone(),
+        error_ty: MirType::semantic(union),
+        error_block,
+        resource_locals: Vec::new(),
+        resource_temps: Vec::new(),
+        depth: 1,
+    });
+    builder.fail_with_textus(MirOperand::Constant(MirConstant::String(Symbol(77))), span);
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_throw_into_a_union_handler_requires_error_payload_injection"
+    );
+    assert!(assigned_operands(&builder, &place).is_empty());
+    assert!(!has_terminator(
+        &builder,
+        |kind| matches!(kind, MirTerminatorKind::Goto(target) if *target == error_block)
+    ));
+}
+
+#[test]
+fn union_handler_call_refuses_member_but_preserves_union_payload() {
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let unit = types.primitive(Primitive::Vacuum);
+    let union = types.intern(Type::Union(vec![text, number]));
+    for (error_ty, accepted) in [(text, false), (union, true)] {
+        let mut builder = route_builder(&types, &[]);
+        let span = Span::default();
+        let place = MirPlace::temp(builder.push_temp(MirType::semantic(union), span));
+        let error_block = builder.fresh_block(span);
+        builder.handlers.push(HandlerContext {
+            error_place: place,
+            error_ty: MirType::semantic(union),
+            error_block,
+            resource_locals: Vec::new(),
+            resource_temps: Vec::new(),
+            depth: 1,
+        });
+        builder.lower_failable_call(
+            MirCallee::Function(radix_mir::MirFunctionId(1)),
+            vec![],
+            MirType::semantic(unit),
+            MirType::semantic(error_ty),
+            None,
+            span,
+        );
+        assert_eq!(builder.errors.is_empty(), accepted);
+        assert_eq!(
+            has_terminator(
+                &builder,
+                |kind| matches!(kind, MirTerminatorKind::TryCall { error_block: target, .. } if *target == error_block)
+            ),
+            accepted
+        );
+    }
+}

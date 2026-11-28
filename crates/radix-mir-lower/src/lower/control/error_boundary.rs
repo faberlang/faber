@@ -10,7 +10,12 @@ use super::{
 impl FunctionBuilder<'_> {
     /// Refuse a member write into a union slot until the payload is injected.
     /// An already-union payload can be copied without changing its representation.
-    fn handler_accepts_error(&mut self, handler: &HandlerContext, error_ty: MirType, span: Span) -> bool {
+    pub(in crate::lower) fn handler_accepts_error(
+        &mut self,
+        handler: &HandlerContext,
+        error_ty: MirType,
+        span: Span,
+    ) -> bool {
         if matches!(self.normalized_type(handler.error_ty.semantic_id()), Type::Union(_))
             && !self
                 .types

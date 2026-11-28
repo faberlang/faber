@@ -244,9 +244,9 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     ///
-    /// This helper has no fallible return or type check of its own. An absent/sealed insertion
-    /// block records builder construction errors; invalid operands remain for MIR validation.
-    /// The supplied message is not localized or rendered during this operation.
+    /// A member payload is refused for a union handler until injection is available.
+    /// An absent/sealed insertion block records builder construction errors; invalid operands
+    /// remain for MIR validation. The supplied message is not localized or rendered here.
     pub(super) fn fail_with_textus(&mut self, message: MirOperand, span: Span) {
         let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
         if let Some(trap) = self.take_innermost_trap() {
@@ -255,6 +255,9 @@ impl FunctionBuilder<'_> {
             return;
         }
         if let Some(handler) = self.handlers.last().cloned() {
+            if !self.handler_accepts_error(&handler, textus, span) {
+                return;
+            }
             self.assign(handler.error_place, message, textus, span);
             self.terminate_current(MirTerminatorKind::Goto(handler.error_block), span);
             return;

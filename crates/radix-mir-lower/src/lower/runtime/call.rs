@@ -679,10 +679,9 @@ impl FunctionBuilder<'_> {
     ///
     /// The deepest active trap/handler captures first. Otherwise the declared error channel
     /// receives the error (using `conversion` if supplied or recoverable from the registry), or
-    /// failure panics. The caller supplies compatible success/error types and arguments; this does
-    /// not validate them. Selects the new success block and returns its temp, or unit for `vacuum`.
-    /// The current paths always return `Some`; builder construction errors remain in the shared
-    /// error accumulator.
+    /// failure panics. A member error cannot be written directly into a union handler; until
+    /// injection is available, this records an unsupported error and returns a placeholder.
+    /// Otherwise selects the new success block and returns its temp, or unit for `vacuum`.
     pub(in crate::lower) fn lower_failable_call(
         &mut self,
         callee: MirCallee,
@@ -737,6 +736,9 @@ impl FunctionBuilder<'_> {
         }
 
         if let Some(handler) = self.handlers.last().cloned() {
+            if !self.handler_accepts_error(&handler, err_ty, span) {
+                return MirOperand::Constant(MirConstant::Unit);
+            }
             let ok_block = self.fresh_block(span);
             if self.is_vacuum(ty) {
                 self.terminate_current(
