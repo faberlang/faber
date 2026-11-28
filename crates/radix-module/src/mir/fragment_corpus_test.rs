@@ -353,7 +353,7 @@ functio host_add(f32 x) → f32 {
     redde x
 }
 
-@ nucleum fragment
+@ nucleum
 functio helper(f32 x) → f32 {
     redde x
 }
@@ -453,12 +453,12 @@ functio twice(f32 x) → f32 {
 #[test]
 fn cycle_rejection_reports_caller_callee_chain() {
     let source = r"
-@ nucleum fragment
+@ nucleum
 functio ping(f32 x) → f32 {
     redde pong(x)
 }
 
-@ nucleum fragment
+@ nucleum
 functio pong(f32 x) → f32 {
     redde ping(x)
 }
