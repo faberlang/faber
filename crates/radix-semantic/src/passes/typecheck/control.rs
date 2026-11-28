@@ -254,8 +254,8 @@ impl TypeChecker<'_> {
     ///
     /// Call after restoring the boundary's outer error sink: this boundary
     /// must no longer receive members while its result is constructed. Outer
-    /// aliases and substitutions are resolved, error sentinels are removed, and equal
-    /// members are deduplicated in accumulation order. A singleton is returned
+    /// aliases and substitutions are resolved, unions are flattened, error sentinels
+    /// are removed, and equal members are deduplicated in accumulation order. A singleton is returned
     /// directly; multiple members intern a union.
     ///
     /// No members after filtering returns the original open hole so finalize
@@ -268,8 +268,15 @@ impl TypeChecker<'_> {
             borrowed.get(&var).cloned().unwrap_or_default()
         };
         let mut distinct: Vec<TypeId> = Vec::new();
-        for member in members {
+        let mut pending: Vec<TypeId> = members.into_iter().rev().collect();
+        while let Some(member) = pending.pop() {
             let member = self.resolve_inferred_type(member);
+            // A pending inference variable can have solved to a union since it was
+            // accumulated. Flatten it just like a union supplied at the original edge.
+            if let Type::Union(nested) = self.types.get(member) {
+                pending.extend(nested.iter().rev().copied());
+                continue;
+            }
             if member != self.error_type
                 && !distinct.iter().any(|seen| self.types.equals(*seen, member))
             {
@@ -2063,3 +2070,7 @@ impl AssignmentTargetCollector<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "control_error_slot_test.rs"]
+mod error_slot_tests;
