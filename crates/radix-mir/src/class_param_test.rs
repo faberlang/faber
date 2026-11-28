@@ -4,7 +4,7 @@ use crate::{
     MirRuntimeCall, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirValue, MirValueId,
 };
 use radix_lexer::{Interner, Span};
-use radix_types::{Primitive, TypeTable};
+use radix_types::{AppliedArg, IndexExpr, Primitive, TypeTable};
 
 #[test]
 fn class_param_use_strips_dead_fields_and_separates_tensors_from_uniforms() {
@@ -138,6 +138,444 @@ fn class_param_use_strips_dead_fields_and_separates_tensors_from_uniforms() {
     assert_eq!(info.tensor_fields[1].field, writable_t);
     assert!(info.tensor_fields[1].writable);
     assert!(info.tensor_fields[1].written_in_body);
+}
+
+#[test]
+fn applied_class_field_lookup_resolves_each_size_application_without_touching_declaration_metadata()
+{
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+
+    let mut interner = Interner::new();
+    let t_param = interner.intern("T");
+    let n_param = interner.intern("N");
+    let data = interner.intern("data");
+    let meta = interner.intern("meta");
+    let shape_param = types.intern_index(IndexExpr::Param(n_param));
+    let element_param = types.intern(Type::Param(t_param));
+    let declared_data = MirType::semantic(types.tensor_with_shape(element_param, shape_param));
+    let meta_declared = MirType::semantic(element_param);
+
+    let def_id = DefId(7);
+    let struct_ty = types.intern(Type::Struct(def_id));
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let shape_2_3 = types.intern_index(IndexExpr::Tuple(vec![two, three]));
+    let shape_4 = types.intern_index(IndexExpr::Literal(4));
+    let f32_app = types.intern(Type::Applied(
+        struct_ty,
+        vec![AppliedArg::Type(f32_ty), AppliedArg::Size(shape_2_3)],
+    ));
+    let i32_app = types.intern(Type::Applied(
+        struct_ty,
+        vec![AppliedArg::Type(i32_ty), AppliedArg::Size(shape_4)],
+    ));
+    let alias_over_f32_app = types.intern(Type::Alias(DefId(8), f32_app));
+    // Neither concrete tensor has been interned by creating the applications.
+    assert!(types.find_equal(&Type::Tensor(f32_ty, shape_2_3)).is_none());
+    assert!(types.find_equal(&Type::Tensor(i32_ty, shape_4)).is_none());
+    let params = FxHashMap::from_iter([(def_id, vec![t_param, n_param])]);
+    let fields = FxHashMap::from_iter([(
+        def_id,
+        FxHashMap::from_iter([(data, declared_data), (meta, meta_declared)]),
+    )]);
+    materialize_applied_class_fields(&mut types, &params, &fields);
+    let f32_data = MirType::semantic(types.find_equal(&Type::Tensor(f32_ty, shape_2_3)).unwrap());
+    let i32_data = MirType::semantic(types.find_equal(&Type::Tensor(i32_ty, shape_4)).unwrap());
+
+    let mut validation = MirValidationContext::new(&types);
+    validation.struct_type_params = params;
+    validation
+        .struct_field_order
+        .insert(def_id, vec![data, meta]);
+    validation.struct_fields = fields;
+
+    // Resolution peels aliases and the applied base; a plain struct carries no arguments.
+    let f32_class = applied_class_of_type(MirType::semantic(f32_app), &validation)
+        .expect("application resolves");
+    assert_eq!(f32_class.def_id, def_id);
+    assert_eq!(
+        f32_class.args,
+        Some(&[AppliedArg::Type(f32_ty), AppliedArg::Size(shape_2_3)][..])
+    );
+    let alias_class = applied_class_of_type(MirType::semantic(alias_over_f32_app), &validation)
+        .expect("alias resolves");
+    assert_eq!(alias_class.def_id, def_id);
+    assert_eq!(alias_class.args, f32_class.args);
+    let plain = applied_class_of_type(MirType::semantic(struct_ty), &validation)
+        .expect("plain struct resolves");
+    assert_eq!(plain.def_id, def_id);
+    assert_eq!(plain.args, None);
+    assert!(applied_class_of_type(MirType::semantic(f32_ty), &validation).is_none());
+    // An argument-free class returns declared types unchanged.
+    assert_eq!(
+        applied_class_field_type(plain, data, &validation),
+        Some(declared_data)
+    );
+    assert_eq!(
+        applied_class_field_types(plain, &validation),
+        Some(vec![(data, declared_data), (meta, meta_declared)])
+    );
+
+    // Two different size applications resolve their own concrete field types, in declaration order.
+    let expected_f32 = vec![(data, f32_data), (meta, MirType::semantic(f32_ty))];
+    let expected_i32 = vec![(data, i32_data), (meta, MirType::semantic(i32_ty))];
+    assert_eq!(
+        applied_class_field_types(f32_class, &validation),
+        Some(expected_f32.clone())
+    );
+    let i32_class = applied_class_of_type(MirType::semantic(i32_app), &validation)
+        .expect("second application resolves");
+    assert_eq!(
+        applied_class_field_types(i32_class, &validation),
+        Some(expected_i32.clone())
+    );
+    // Re-querying the first application after the second still yields the first application's
+    // types: the declaration-wide metadata was never overwritten.
+    assert_eq!(
+        applied_class_field_type(f32_class, data, &validation),
+        Some(f32_data)
+    );
+    assert_eq!(
+        applied_class_field_types(f32_class, &validation),
+        Some(expected_f32)
+    );
+    assert_eq!(
+        validation
+            .struct_fields
+            .get(&def_id)
+            .and_then(|f| f.get(&data))
+            .copied(),
+        Some(declared_data)
+    );
+    assert_eq!(
+        validation.struct_field_order.get(&def_id),
+        Some(&vec![data, meta])
+    );
+}
+
+#[test]
+fn applied_class_field_lookup_fails_closed_on_unusable_application_metadata() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let mut interner = Interner::new();
+    let data = interner.intern("data");
+
+    // A missing struct_type_params row for an applied base fails closed.
+    let bare_def = DefId(9);
+    let bare_struct = types.intern(Type::Struct(bare_def));
+    let bare_app = types.intern(Type::Applied(bare_struct, vec![AppliedArg::Type(f32_ty)]));
+    // An argument count that disagrees with the declaration fails closed.
+    let mismatch_def = DefId(10);
+    let mismatch_struct = types.intern(Type::Struct(mismatch_def));
+    let t_param = interner.intern("T");
+    let extra_param = interner.intern("U");
+    let mismatch_app = types.intern(Type::Applied(
+        mismatch_struct,
+        vec![AppliedArg::Type(f32_ty)],
+    ));
+
+    let params = FxHashMap::from_iter([(mismatch_def, vec![t_param, extra_param])]);
+    let fields = FxHashMap::from_iter([
+        (
+            bare_def,
+            FxHashMap::from_iter([(data, MirType::semantic(f32_ty))]),
+        ),
+        (
+            mismatch_def,
+            FxHashMap::from_iter([(data, MirType::semantic(f32_ty))]),
+        ),
+    ]);
+    let count = types.type_count();
+    materialize_applied_class_fields(&mut types, &params, &fields);
+    assert_eq!(types.type_count(), count);
+    let mut validation = MirValidationContext::new(&types);
+    validation.struct_type_params = params;
+    validation.struct_fields = fields;
+    for def_id in [bare_def, mismatch_def] {
+        validation.struct_field_order.insert(def_id, vec![data]);
+    }
+
+    let bare_class =
+        applied_class_of_type(MirType::semantic(bare_app), &validation).expect("resolves");
+    assert!(applied_class_field_type(bare_class, data, &validation).is_none());
+    assert!(applied_class_field_types(bare_class, &validation).is_none());
+    let mismatch_class =
+        applied_class_of_type(MirType::semantic(mismatch_app), &validation).expect("resolves");
+    assert!(applied_class_field_type(mismatch_class, data, &validation).is_none());
+}
+
+#[test]
+fn materialize_applied_class_fields_processes_nested_generic_field_applications() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+
+    let mut interner = Interner::new();
+    let t_param = interner.intern("T");
+    let n_param = interner.intern("N");
+    let data = interner.intern("data");
+    let tag = interner.intern("tag");
+    let leaf = interner.intern("leaf");
+    let mid = interner.intern("mid");
+    let twin = interner.intern("twin");
+    let scale = interner.intern("scale");
+
+    // leaf<T, N> { data: tensor<T, N>, tag: T }
+    let leaf_def = DefId(21);
+    let mid_def = DefId(22);
+    let outer_def = DefId(23);
+    let leaf_struct = types.intern(Type::Struct(leaf_def));
+    let mid_struct = types.intern(Type::Struct(mid_def));
+    let outer_struct = types.intern(Type::Struct(outer_def));
+    let element_param = types.intern(Type::Param(t_param));
+    let shape_param = types.intern_index(IndexExpr::Param(n_param));
+    let declared_data = MirType::semantic(types.tensor_with_shape(element_param, shape_param));
+    let declared_tag = MirType::semantic(element_param);
+
+    // mid<T> { leaf: Leaf<T, 3> }
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let declared_leaf = MirType::semantic(types.intern(Type::Applied(
+        leaf_struct,
+        vec![AppliedArg::Type(element_param), AppliedArg::Size(three)],
+    )));
+
+    // outer<T> { mid: Mid<T>, twin: Mid<T>, scale: T }; two fields share the nested type.
+    let declared_mid = MirType::semantic(types.intern(Type::Applied(
+        mid_struct,
+        vec![AppliedArg::Type(element_param)],
+    )));
+    let declared_scale = MirType::semantic(element_param);
+
+    let outer_f32_app = types.intern(Type::Applied(outer_struct, vec![AppliedArg::Type(f32_ty)]));
+    let outer_i32_app = types.intern(Type::Applied(outer_struct, vec![AppliedArg::Type(i32_ty)]));
+
+    // Only the outer applications exist before materialization.
+    let mid_f32 = Type::Applied(mid_struct, vec![AppliedArg::Type(f32_ty)]);
+    let mid_i32 = Type::Applied(mid_struct, vec![AppliedArg::Type(i32_ty)]);
+    let leaf_f32 = Type::Applied(
+        leaf_struct,
+        vec![AppliedArg::Type(f32_ty), AppliedArg::Size(three)],
+    );
+    assert!(types.find_equal(&mid_f32).is_none());
+    assert!(types.find_equal(&leaf_f32).is_none());
+    assert!(types.find_equal(&Type::Tensor(f32_ty, three)).is_none());
+
+    let params = FxHashMap::from_iter([
+        (leaf_def, vec![t_param, n_param]),
+        (mid_def, vec![t_param]),
+        (outer_def, vec![t_param]),
+    ]);
+    let fields = FxHashMap::from_iter([
+        (
+            leaf_def,
+            FxHashMap::from_iter([(data, declared_data), (tag, declared_tag)]),
+        ),
+        (mid_def, FxHashMap::from_iter([(leaf, declared_leaf)])),
+        (
+            outer_def,
+            FxHashMap::from_iter([
+                (mid, declared_mid),
+                (twin, declared_mid),
+                (scale, declared_scale),
+            ]),
+        ),
+    ]);
+    materialize_applied_class_fields(&mut types, &params, &fields);
+
+    let mid_f32_ty = types
+        .find_equal(&mid_f32)
+        .expect("nested mid application interned");
+    let mid_i32_ty = types
+        .find_equal(&mid_i32)
+        .expect("nested i32 mid application interned");
+    let leaf_f32_ty = types
+        .find_equal(&leaf_f32)
+        .expect("nested leaf application interned");
+    let leaf_i32 = Type::Applied(
+        leaf_struct,
+        vec![AppliedArg::Type(i32_ty), AppliedArg::Size(three)],
+    );
+    let leaf_i32_ty = types
+        .find_equal(&leaf_i32)
+        .expect("nested i32 leaf application interned");
+    let tensor_f32_3 = MirType::semantic(
+        types
+            .find_equal(&Type::Tensor(f32_ty, three))
+            .expect("leaf tensor interned"),
+    );
+    let tensor_i32_3 = MirType::semantic(
+        types
+            .find_equal(&Type::Tensor(i32_ty, three))
+            .expect("i32 leaf tensor interned"),
+    );
+
+    let mut validation = MirValidationContext::new(&types);
+    validation.struct_type_params = params;
+    validation
+        .struct_field_order
+        .insert(leaf_def, vec![data, tag]);
+    validation.struct_field_order.insert(mid_def, vec![leaf]);
+    validation
+        .struct_field_order
+        .insert(outer_def, vec![mid, twin, scale]);
+    validation.struct_fields = fields;
+
+    // The outer application resolves its fields to the interned nested applications.
+    let outer_class =
+        applied_class_of_type(MirType::semantic(outer_f32_app), &validation).expect("resolves");
+    assert_eq!(
+        applied_class_field_types(outer_class, &validation),
+        Some(vec![
+            (mid, MirType::semantic(mid_f32_ty)),
+            (twin, MirType::semantic(mid_f32_ty)),
+            (scale, MirType::semantic(f32_ty)),
+        ])
+    );
+
+    // The mid application created by the outer substitution resolves its own leaf field.
+    let mid_class =
+        applied_class_of_type(MirType::semantic(mid_f32_ty), &validation).expect("resolves");
+    assert_eq!(
+        applied_class_field_type(mid_class, leaf, &validation),
+        Some(MirType::semantic(leaf_f32_ty))
+    );
+
+    // The leaf application created one level deeper resolves its own concrete field types:
+    // materialization reaches the applications its own substitutions created.
+    let leaf_class =
+        applied_class_of_type(MirType::semantic(leaf_f32_ty), &validation).expect("resolves");
+    assert_eq!(
+        applied_class_field_types(leaf_class, &validation),
+        Some(vec![(data, tensor_f32_3), (tag, MirType::semantic(f32_ty))])
+    );
+
+    // The i32 chain materializes independently and leaves the declarations generic.
+    let mid_i32_class =
+        applied_class_of_type(MirType::semantic(mid_i32_ty), &validation).expect("resolves");
+    assert_eq!(
+        applied_class_field_type(mid_i32_class, leaf, &validation),
+        Some(MirType::semantic(leaf_i32_ty))
+    );
+    let leaf_i32_class =
+        applied_class_of_type(MirType::semantic(leaf_i32_ty), &validation).expect("resolves");
+    assert_eq!(
+        applied_class_field_type(leaf_i32_class, data, &validation),
+        Some(tensor_i32_3)
+    );
+    assert_eq!(
+        validation
+            .struct_fields
+            .get(&leaf_def)
+            .and_then(|f| f.get(&data))
+            .copied(),
+        Some(declared_data)
+    );
+    assert_eq!(
+        validation
+            .struct_fields
+            .get(&mid_def)
+            .and_then(|f| f.get(&leaf))
+            .copied(),
+        Some(declared_leaf)
+    );
+    assert_eq!(
+        validation
+            .struct_fields
+            .get(&outer_def)
+            .and_then(|f| f.get(&mid))
+            .copied(),
+        Some(declared_mid)
+    );
+}
+
+#[test]
+fn resource_tensor_type_returns_instantiated_field_types_for_applied_class_params() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+
+    let mut interner = Interner::new();
+    let t_param = interner.intern("T");
+    let n_param = interner.intern("N");
+    let data = interner.intern("data");
+    let shape_param = types.intern_index(IndexExpr::Param(n_param));
+    let element_param = types.intern(Type::Param(t_param));
+    let declared_data = MirType::semantic(types.tensor_with_shape(element_param, shape_param));
+
+    let def_id = DefId(11);
+    let struct_ty = types.intern(Type::Struct(def_id));
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let shape_2_3 = types.intern_index(IndexExpr::Tuple(vec![two, three]));
+    let shape_4 = types.intern_index(IndexExpr::Literal(4));
+    let f32_app = types.intern(Type::Applied(
+        struct_ty,
+        vec![AppliedArg::Type(f32_ty), AppliedArg::Size(shape_2_3)],
+    ));
+    let i32_app = types.intern(Type::Applied(
+        struct_ty,
+        vec![AppliedArg::Type(i32_ty), AppliedArg::Size(shape_4)],
+    ));
+    let f32_data = MirType::semantic(types.tensor_with_shape(f32_ty, shape_2_3));
+    let i32_data = MirType::semantic(types.tensor_with_shape(i32_ty, shape_4));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+
+    let mut validation = MirValidationContext::new(&types);
+    validation
+        .struct_type_params
+        .insert(def_id, vec![t_param, n_param]);
+    validation.struct_field_order.insert(def_id, vec![data]);
+    let mut fields = FxHashMap::default();
+    fields.insert(data, declared_data);
+    validation.struct_fields.insert(def_id, fields);
+
+    let span = Span::default();
+    let param = MirParam {
+        local: MirLocalId(0),
+        name: None,
+        ty: MirType::semantic(f32_app),
+        mode: MirParamMode::MutRef,
+        span,
+    };
+    let second_param = MirParam {
+        local: MirLocalId(1),
+        name: None,
+        ty: MirType::semantic(i32_app),
+        mode: MirParamMode::MutRef,
+        span,
+    };
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param, second_param],
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: Vec::new(),
+        return_ty: vacuum_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    // Each application resolves its own concrete field tensor type.
+    assert_eq!(
+        resource_tensor_type(Some(MirLocalId(0)), Some(data), &function, &validation),
+        Some(f32_data)
+    );
+    assert_eq!(
+        resource_tensor_type(Some(MirLocalId(1)), Some(data), &function, &validation),
+        Some(i32_data)
+    );
+    // A whole-parameter query still returns the parameter's own type unchanged.
+    assert_eq!(
+        resource_tensor_type(Some(MirLocalId(0)), None, &function, &validation),
+        Some(MirType::semantic(f32_app))
+    );
 }
 
 fn class_function(

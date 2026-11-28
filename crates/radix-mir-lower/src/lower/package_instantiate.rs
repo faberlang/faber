@@ -467,6 +467,7 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
     existing_monomorphizations: &[MirMonomorphization],
 ) -> Result<(Vec<MirMonomorphization>, Vec<ImportedDeviceRegistration>), Vec<MirError>> {
     if templates.is_empty() {
+        materialize_package_class_fields(types, struct_metadata);
         return Ok((Vec::new(), Vec::new()));
     }
     // Templates are not program functions, but they keep ids in the same id
@@ -699,7 +700,24 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
                 .collect());
         }
     }
+    materialize_package_class_fields(state.types, struct_metadata);
     Ok((state.monomorphizations, state.device_registrations))
+}
+
+fn materialize_package_class_fields(types: &mut TypeTable, metadata: Option<&PackageStructMetadata<'_>>) {
+    if let Some(metadata) = metadata {
+        let params = metadata
+            .struct_type_params
+            .iter()
+            .map(|(k, v)| (*k, v.clone()))
+            .collect();
+        let fields = metadata
+            .struct_fields
+            .iter()
+            .map(|(k, v)| (*k, v.iter().map(|(name, ty)| (*name, *ty)).collect()))
+            .collect();
+        radix_mir::class_param::materialize_applied_class_fields(types, &params, &fields);
+    }
 }
 
 /// Map the interface's sole device role onto MIR.

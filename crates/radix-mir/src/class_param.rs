@@ -6,6 +6,10 @@
 //! stripping omits unused buffers and uniform bytes consistently across gate, ABI, KIR lowering, and
 //! host dispatch.
 
+use crate::generic::{
+    ExistingTypeIndex, MirGenericBindings, MirShapeBindings,
+    instantiate_existing_generic_type_with_index, instantiate_generic_type_with_shapes_with_index,
+};
 use crate::struct_layout::is_tensor_field_type;
 use crate::visit::MirVisitor;
 use crate::{
@@ -16,7 +20,80 @@ use crate::{
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
 use radix_lexer::Symbol;
-use radix_types::{MirCollectionOp, Type};
+use radix_types::{AppliedArg, MirCollectionOp, Type, TypeTable};
+
+/// Materialize field types for class applications already present in the type table.
+///
+/// Run after specialization and shape finalization, before constructing immutable validation
+/// contexts or layouts. Declaration metadata remains unchanged. Unbound templates are ignored;
+/// their concrete applications are handled when they are specialized. Substituting an
+/// application's fields can intern further applications (an `Outer<f32>` field of type
+/// `Inner<T>` materializes `Inner<f32>`), so the table is rescanned after each pass until no
+/// unprocessed application remains: every application reachable from the table has its fields
+/// interned, and each distinct application is substituted at most once.
+pub fn materialize_applied_class_fields(
+    types: &mut TypeTable,
+    params: &FxHashMap<DefId, Vec<Symbol>>,
+    fields: &FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
+) {
+    let index = ExistingTypeIndex::build(types);
+    let mut materialized: FxHashSet<(DefId, Vec<AppliedArg>)> = FxHashSet::default();
+    loop {
+        let pending: Vec<(DefId, Vec<AppliedArg>)> = types
+            .types()
+            .iter()
+            .filter_map(|ty| {
+                let Type::Applied(base, args) = ty else {
+                    return None;
+                };
+                let mut base = *base;
+                while let Type::Alias(_, target) = types.get(base) {
+                    base = *target;
+                }
+                let Type::Struct(def) = types.get(base) else {
+                    return None;
+                };
+                Some((*def, args.clone()))
+            })
+            .filter(|application| !materialized.contains(application))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        for (def, args) in pending {
+            materialized.insert((def, args.clone()));
+            let (Some(params), Some(fields)) = (params.get(&def), fields.get(&def)) else {
+                continue;
+            };
+            if params.len() != args.len() {
+                continue;
+            }
+            let mut type_bindings = MirGenericBindings::default();
+            let mut shape_bindings = MirShapeBindings::default();
+            for (param, arg) in params.iter().zip(args) {
+                match arg {
+                    AppliedArg::Type(ty) => {
+                        type_bindings.insert(*param, MirType::semantic(ty));
+                    }
+                    AppliedArg::Size(size) => {
+                        shape_bindings.insert(*param, size);
+                    }
+                }
+            }
+            for field in fields.values() {
+                // Unbound template fields cannot yet be materialized; lookup remains fail-closed.
+                drop(instantiate_generic_type_with_shapes_with_index(
+                    types,
+                    *field,
+                    &type_bindings,
+                    &shape_bindings,
+                    radix_lexer::Span::default(),
+                    &index,
+                ));
+            }
+        }
+    }
+}
 
 /// One live `tensor` field of a flattened class kernel parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +154,191 @@ pub fn struct_def_of_type(ty: MirType, validation: &MirValidationContext<'_>) ->
     }
 }
 
+/// A class type resolved to its nominal definition plus the application's own arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedClass<'a> {
+    /// Nominal struct definition ID after peeling aliases (and an applied base).
+    pub def_id: DefId,
+    /// The application's finalized arguments in declaration order; `None` for a plain
+    /// `Type::Struct` carrying no arguments.
+    pub args: Option<&'a [AppliedArg]>,
+}
+
+/// Resolve `ty` to a nominal class and its applied arguments.
+///
+/// Alias chains are followed, and one generic application is peeled: a `Type::Applied` over a
+/// nominal struct yields the definition together with its argument row, while a plain
+/// `Type::Struct` yields the definition with `args: None`. Specialized kernel parameters carry
+/// their concrete arguments in exactly this shape (`Type::Applied(Struct(def), [..])` survives
+/// monomorphization), so this is the entry point for reading per-application field types.
+#[must_use]
+pub fn applied_class_of_type<'a>(
+    ty: MirType,
+    validation: &'a MirValidationContext<'_>,
+) -> Option<AppliedClass<'a>> {
+    let types = validation.types.as_table();
+    let mut id = ty.semantic_id();
+    while let Type::Alias(_, target) = types.get(id) {
+        id = *target;
+    }
+    if let Type::Applied(base, args) = types.get(id) {
+        let mut base_id = *base;
+        while let Type::Alias(_, target) = types.get(base_id) {
+            base_id = *target;
+        }
+        return match types.get(base_id) {
+            Type::Struct(def_id) => Some(AppliedClass {
+                def_id: *def_id,
+                args: Some(args),
+            }),
+            _ => None,
+        };
+    }
+    match types.get(id) {
+        Type::Struct(def_id) => Some(AppliedClass {
+            def_id: *def_id,
+            args: None,
+        }),
+        _ => None,
+    }
+}
+
+/// Bind an application's arguments to the class's declared generic parameters.
+///
+/// `None` means the application cannot be trusted for substitution: missing parameter metadata or
+/// an argument count that disagrees with the declaration. An argument-free class binds nothing.
+fn applied_class_bindings(
+    applied: AppliedClass<'_>,
+    validation: &MirValidationContext<'_>,
+) -> Option<(MirGenericBindings, MirShapeBindings)> {
+    let args = applied.args?;
+    let params = validation.struct_type_params.get(&applied.def_id)?;
+    if params.len() != args.len() {
+        return None;
+    }
+    let mut type_bindings = MirGenericBindings::default();
+    let mut shape_bindings = MirShapeBindings::default();
+    for (param, arg) in params.iter().zip(args) {
+        match arg {
+            AppliedArg::Type(ty) => {
+                type_bindings.insert(*param, MirType::semantic(*ty));
+            }
+            AppliedArg::Size(index) => {
+                shape_bindings.insert(*param, *index);
+            }
+        }
+    }
+    Some((type_bindings, shape_bindings))
+}
+
+/// Substitute one declared field type under an application's own arguments.
+///
+/// Argument-free classes return the declared type unchanged. Applications substitute through the
+/// read-only instantiation helper, so no arena node is added and the declaration-wide
+/// `struct_fields` metadata stays exactly as declared: two applications of one class never
+/// overwrite each other's field types. `index` must have been built from the same type table.
+fn instantiated_field_type(
+    applied: AppliedClass<'_>,
+    declared: MirType,
+    type_bindings: &MirGenericBindings,
+    shape_bindings: &MirShapeBindings,
+    validation: &MirValidationContext<'_>,
+    index: &ExistingTypeIndex,
+) -> Option<MirType> {
+    if applied.args.is_none() {
+        return Some(declared);
+    }
+    let types = validation.types.as_table();
+    instantiate_existing_generic_type_with_index(
+        types,
+        declared,
+        type_bindings,
+        shape_bindings,
+        radix_lexer::Span::default(),
+        index,
+    )
+    .ok()
+}
+
+/// Field type of `field` on the class `applied`, instantiated under the application's own
+/// arguments. The declaration-wide `struct_fields` metadata is read, never rewritten.
+#[must_use]
+pub fn applied_class_field_type(
+    applied: AppliedClass<'_>,
+    field: Symbol,
+    validation: &MirValidationContext<'_>,
+) -> Option<MirType> {
+    let declared = validation
+        .struct_fields
+        .get(&applied.def_id)?
+        .get(&field)
+        .copied()?;
+    let (type_bindings, shape_bindings) = match applied_class_bindings(applied, validation) {
+        Some(bindings) => bindings,
+        // An argument-free class needs no substitution; a failing application fails closed.
+        None if applied.args.is_none() => {
+            (MirGenericBindings::default(), MirShapeBindings::default())
+        }
+        None => return None,
+    };
+    let index = ExistingTypeIndex::build(validation.types.as_table());
+    instantiated_field_type(
+        applied,
+        declared,
+        &type_bindings,
+        &shape_bindings,
+        validation,
+        &index,
+    )
+}
+
+/// Declaration-ordered `(field, instantiated type)` pairs for `applied`'s instance fields.
+///
+/// Field symbols and their order come from `struct_field_order`; each type comes from
+/// `struct_fields` instantiated under the application's own arguments. `None` when the class has
+/// no recorded order or schema metadata. The declaration-wide tables are never rewritten, so
+/// every application of one class sees the same declaration metadata with its own types.
+#[must_use]
+pub fn applied_class_field_types(
+    applied: AppliedClass<'_>,
+    validation: &MirValidationContext<'_>,
+) -> Option<Vec<(Symbol, MirType)>> {
+    let order = validation.struct_field_order.get(&applied.def_id)?;
+    let (type_bindings, shape_bindings) = match applied_class_bindings(applied, validation) {
+        Some(bindings) => bindings,
+        // An argument-free class needs no substitution; a failing application fails closed.
+        None if applied.args.is_none() => {
+            (MirGenericBindings::default(), MirShapeBindings::default())
+        }
+        None => return None,
+    };
+    let index = ExistingTypeIndex::build(validation.types.as_table());
+    order
+        .iter()
+        .map(|&field| {
+            let declared = validation
+                .struct_fields
+                .get(&applied.def_id)?
+                .get(&field)
+                .copied()?;
+            let ty = instantiated_field_type(
+                applied,
+                declared,
+                &type_bindings,
+                &shape_bindings,
+                validation,
+                &index,
+            )?;
+            Some((field, ty))
+        })
+        .collect()
+}
+
 /// Resolve the semantic `MirType` of a tensor parameter or class tensor field.
+///
+/// The field type resolves through [`applied_class_field_type`], so a specialized application of
+/// a size-generic class yields the field's instantiated tensor type rather than the declaration's
+/// generic placeholder.
 #[must_use]
 pub fn resource_tensor_type(
     source_local: Option<MirLocalId>,
@@ -90,8 +351,8 @@ pub fn resource_tensor_type(
     match source_field {
         None => Some(param.ty),
         Some(field) => {
-            let def_id = struct_def_of_type(param.ty, validation)?;
-            validation.struct_fields.get(&def_id)?.get(&field).copied()
+            let applied = applied_class_of_type(param.ty, validation)?;
+            applied_class_field_type(applied, field, validation)
         }
     }
 }

@@ -991,12 +991,19 @@ type LoweringValidation<'a> = (
 fn build_lowering_validation<'a>(
     unit: AnalyzedModuleApplicationView<'a>,
     program: MirProgram,
-    types: TypeTable,
+    mut types: TypeTable,
     interner: &Interner,
     display_tokens: &radix_runtime_contract::display_tokens::DisplayTokens,
     closure_environments: &[MirClosureEnvironment],
 ) -> Result<LoweringValidation<'a>, Vec<MirError>> {
     let mut maps = LoweringContextMaps::collect(unit);
+    // Specialized applied parameters retain their arguments, while field declarations remain
+    // generic. Materialize their field types before layouts and immutable MIR consumers see them.
+    radix_mir::class_param::materialize_applied_class_fields(
+        &mut types,
+        &maps.validation.struct_type_params,
+        &maps.validation.struct_fields,
+    );
     // Transfer the module-owned route map exactly once rather than dropping it with the rest of the
     // walk.
     let imported_device_routes = maps.take_imported_device_routes();
