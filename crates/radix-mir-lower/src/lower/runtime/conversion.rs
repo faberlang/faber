@@ -1111,7 +1111,7 @@ impl FunctionBuilder<'_> {
         })
     }
 
-    /// Call a conversion helper using the selected handler's error place and continuation.
+    /// Call a conversion helper and transfer its typed error temporary to the selected handler.
     ///
     /// Source, optional shape, and defaults are already evaluated. Unlike `lower_failable_call`,
     /// this route does not select an innermost trap or declared error conversion. Success selects
@@ -1146,36 +1146,27 @@ impl FunctionBuilder<'_> {
         )?;
         let args: Vec<MirOperand> = args.into_iter().chain(default_args).collect();
         let ok_block = self.fresh_block(span);
-        if self.is_vacuum(return_ty) {
-            self.terminate_current(
-                MirTerminatorKind::TryCall {
-                    destination: None,
-                    callee: MirCallee::Function(callee),
-                    args,
-                    ok_block,
-                    error_place: handler.error_place,
-                    error_block: handler.error_block,
-                },
-                span,
-            );
-            self.switch_to(ok_block);
-            return Some(MirOperand::Constant(MirConstant::Unit));
-        }
-
-        let destination = self.push_temp(return_ty, span);
+        let error_block = self.fresh_block(span);
+        let error_temp = self.push_temp(handler.error_ty, span);
+        let destination = (!self.is_vacuum(return_ty)).then(|| self.push_temp(return_ty, span));
         self.terminate_current(
             MirTerminatorKind::TryCall {
-                destination: Some(MirPlace::temp(destination)),
+                destination: destination.map(MirPlace::temp),
                 callee: MirCallee::Function(callee),
                 args,
                 ok_block,
-                error_place: handler.error_place,
-                error_block: handler.error_block,
+                error_place: MirPlace::temp(error_temp),
+                error_block,
             },
             span,
         );
+        // Keep the helper's error result separate from the handler slot. This edge is
+        // where a member payload can later be injected into a mixed handler union.
+        self.switch_to(error_block);
+        self.assign(handler.error_place, MirOperand::Temp(error_temp), handler.error_ty, span);
+        self.terminate_current(MirTerminatorKind::Goto(handler.error_block), span);
         self.switch_to(ok_block);
-        Some(MirOperand::Temp(destination))
+        Some(destination.map_or(MirOperand::Constant(MirConstant::Unit), MirOperand::Temp))
     }
 
     /// Cache a failable function containing one `Convert`, returning its ID and default arguments.

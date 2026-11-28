@@ -1,6 +1,14 @@
 use super::*;
 
 fn lower_with_handler(types: &TypeTable, error_ty: TypeId) -> (FunctionBuilder<'_>, Option<MirOperand>) {
+    lower_with_handler_result(types, error_ty, types.primitive(Primitive::Numerus))
+}
+
+fn lower_with_handler_result(
+    types: &TypeTable,
+    error_ty: TypeId,
+    result_ty: TypeId,
+) -> (FunctionBuilder<'_>, Option<MirOperand>) {
     let mut builder = FunctionBuilder::new(types);
     let span = Span::default();
     let entry = builder.fresh_block(span);
@@ -17,7 +25,7 @@ fn lower_with_handler(types: &TypeTable, error_ty: TypeId) -> (FunctionBuilder<'
         source_ty: MirType::semantic(text),
         target: number,
         params: &[],
-        return_ty: MirType::semantic(number),
+        return_ty: MirType::semantic(result_ty),
         struct_defaults: Vec::new(),
         handler: HandlerContext {
             error_place,
@@ -69,4 +77,40 @@ fn handled_conversion_keeps_text_helper_channel() {
     assert!(result.is_some());
     assert!(builder.errors.is_empty(), "{:?}", builder.errors);
     assert_eq!(builder.synthetic_functions.len(), 1);
+}
+
+#[test]
+fn handled_conversion_routes_error_through_typed_temporary() {
+    let types = TypeTable::new();
+    let text = types.primitive(Primitive::Textus);
+    for result_ty in [types.primitive(Primitive::Numerus), types.primitive(Primitive::Vacuum)] {
+        let (builder, result) = lower_with_handler_result(&types, text, result_ty);
+        assert!(result.is_some());
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let entry = &builder.blocks[0];
+        let Some(MirTerminatorKind::TryCall { destination, error_place, error_block, .. }) =
+            entry.terminator.as_ref().map(|t| &t.kind)
+        else {
+            panic!("expected conversion TryCall")
+        };
+        assert_eq!(destination.is_none(), result_ty == types.primitive(Primitive::Vacuum));
+        let block = builder.block(*error_block);
+        let [statement] = block.statements.as_slice() else {
+            panic!("expected one transfer")
+        };
+        let MirStatementKind::Assign { place, value } = &statement.kind else {
+            panic!("expected assignment")
+        };
+        assert_ne!(place, error_place);
+        assert_eq!(*place, MirPlace::temp(radix_mir::MirTempId(0)));
+        assert_eq!(value.ty, MirType::semantic(text));
+        let MirPlaceBase::Temp(error_temp) = error_place.base else {
+            panic!("expected temporary")
+        };
+        assert_eq!(value.kind, MirValueKind::Operand(MirOperand::Temp(error_temp)));
+        assert!(matches!(
+            block.terminator.as_ref().map(|t| &t.kind),
+            Some(MirTerminatorKind::Goto(MirBlockId(1)))
+        ));
+    }
 }
