@@ -564,6 +564,17 @@ fn integer_tensor_scalar_extrema_lift_per_element() {
 }
 
 #[test]
+fn integer_tensor_extrema_narrowing_traps_on_store() {
+    for (method, scalar) in [("maximum", "300"), ("minimum", "-1")] {
+        let body = format!(
+            "main {{\n    let tensor<u8, [2]> a ← [1, 2] ↦ tensor<u8, [2]>\n    let tensor<u8, [2]> r ← a.{method}({scalar})\n    print r.flatten()\n}}"
+        );
+        let stderr = run_c_failure(&body);
+        assert!(stderr.contains("integer overflow"), "{method}: {stderr}");
+    }
+}
+
+#[test]
 fn float_tensor_extrema_lift_tensor_and_scalar_peers() {
     let body = "main {\n    let tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>\n    let tensor<f32, [2, 2]> b ← [[4.0, 3.0], [2.0, 1.0]] ↦ tensor<f32, [2, 2]>\n    let tensor<f32, [2, 2]> r1 ← a.maximum(b)\n    print r1.flatten()\n    let tensor<f32, [2, 2]> r2 ← a.minimum(b)\n    print r2.flatten()\n    let tensor<f32, [2, 2]> r3 ← a.maximum(2.5)\n    print r3.flatten()\n}";
     assert_eq!(
