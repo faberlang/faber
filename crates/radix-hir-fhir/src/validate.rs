@@ -339,6 +339,13 @@ fn validate_implied_range_starts(
     #[derive(Default)]
     struct Collector(Vec<(radix_hir::HirId, bool)>);
     impl radix_hir::visit::HirVisitor for Collector {
+        fn visit_method(&mut self, method: &radix_hir::HirMethod) {
+            for annotation in &method.annotations {
+                self.visit_annotation(annotation);
+            }
+            radix_hir::visit::walk_method(self, method);
+        }
+
         fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
             if let radix_hir::HirExpressionKind::Intervallum {
                 start,

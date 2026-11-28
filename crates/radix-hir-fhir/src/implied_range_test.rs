@@ -141,6 +141,59 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
 }
 
 #[test]
+fn implied_negative_end_and_invalid_step_survive_validation() {
+    for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
+        for negative_step in [false, true] {
+            let mut artifact = range_artifact(HirLiteral::Int(0), true);
+            let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+                panic!("expected function");
+            };
+            let range = function.body.as_mut().unwrap().expr.as_mut().unwrap();
+            let HirExpressionKind::Intervallum {
+                end,
+                step,
+                kind: range_kind,
+                ..
+            } = &mut range.kind
+            else {
+                panic!("expected interval");
+            };
+            end.kind = HirExpressionKind::Unary(
+                radix_hir::HirUnOp::Neg,
+                Box::new(HirExpression {
+                    id: HirId(81),
+                    kind: HirExpressionKind::Literal(HirLiteral::Int(3)),
+                    ty: None,
+                    span: Span::default(),
+                }),
+            );
+            *range_kind = kind;
+            *step = Some(Box::new(HirExpression {
+                id: HirId(80),
+                kind: if negative_step {
+                    HirExpressionKind::Unary(
+                        radix_hir::HirUnOp::Neg,
+                        Box::new(HirExpression {
+                            id: HirId(82),
+                            kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
+                            ty: None,
+                            span: Span::default(),
+                        }),
+                    )
+                } else {
+                    HirExpressionKind::Literal(HirLiteral::Int(0))
+                },
+                ty: None,
+                span: Span::default(),
+            }));
+            decode(&encode(&artifact).unwrap()).expect("postcard accepts runtime step validation");
+            crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap())
+                .expect("msgpack accepts runtime step validation");
+        }
+    }
+}
+
+#[test]
 fn msgpack_rejects_invalid_implied_start_but_accepts_explicit_start() {
     let explicit = range_artifact(HirLiteral::Int(1), false);
     let bytes = crate::msgpack::encode_msgpack(&explicit).expect("encode explicit range");
@@ -158,6 +211,82 @@ fn msgpack_rejects_invalid_implied_start_but_accepts_explicit_start() {
                 }
             ))
         ));
+    }
+}
+
+#[test]
+fn method_annotation_ranges_validate_the_implied_start() {
+    for (implied, start) in [(false, 1), (true, 0), (true, 1)] {
+        let mut artifact = range_artifact(HirLiteral::Int(start), implied);
+        let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+            panic!("expected function");
+        };
+        let range = function.body.take().unwrap().expr.unwrap();
+        let method = radix_hir::HirMethod {
+            def_id: radix_hir::DefId(101),
+            func: (**function).clone(),
+            annotations: vec![radix_hir::HirAnnotation {
+                family: radix_lexer::Symbol(0),
+                fields: vec![radix_hir::HirAnnotationField {
+                    name: radix_lexer::Symbol(1),
+                    value: radix_hir::HirAnnotationValue::Expr(range),
+                    span: Span::default(),
+                }],
+                raw_args: Vec::new(),
+                brace_authored: true,
+                contract_id: None,
+                span: Span::default(),
+            }],
+            receiver: radix_hir::HirReceiver::None,
+            span: Span::default(),
+        };
+        artifact.hir.items.push(radix_hir::HirItem {
+            annotations: Vec::new(),
+            id: HirId(100),
+            def_id: radix_hir::DefId(100),
+            kind: HirItemKind::Struct(radix_hir::HirStruct {
+                name: radix_lexer::Symbol(0),
+                type_params: Vec::new(),
+                fields: Vec::new(),
+                methods: vec![method],
+                implements: Vec::new(),
+            }),
+            span: Span::default(),
+        });
+        artifact.kernel_eligibility.functions.push((
+            radix_hir::DefId(101),
+            artifact.kernel_eligibility.functions[0].1.clone(),
+        ));
+        let result = decode(&encode(&artifact).unwrap());
+        let msgpack =
+            crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap());
+        if implied && start != 0 {
+            assert!(
+                matches!(
+                    result,
+                    Err(HirArtifactError::InvalidPresentation {
+                        issue: "implied_range_start_not_zero",
+                        anchor: 77
+                    })
+                ),
+                "{result:?}"
+            );
+            assert!(
+                matches!(
+                    msgpack,
+                    Err(crate::msgpack::MsgpackError::Invalid(
+                        HirArtifactError::InvalidPresentation {
+                            issue: "implied_range_start_not_zero",
+                            anchor: 77
+                        }
+                    ))
+                ),
+                "{msgpack:?}"
+            );
+        } else {
+            result.expect("valid start accepted by postcard");
+            msgpack.expect("valid start accepted by msgpack");
+        }
     }
 }
 
