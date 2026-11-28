@@ -7,8 +7,8 @@
 //! view) and accepted after the view's last use, and a whole-value transfer
 //! of the source — an `own` bind or an `own` call argument — is refused while
 //! the view is live and accepted after its last use. Register-class
-//! `vector`/`matrix` keep refusing the marker outright. Assertions are issue
-//! slugs only.
+//! `vector`/`matrix` keep refusing the marker outright. Assertions use
+//! diagnostic codes and issue slugs.
 
 use crate::test_support::{analyze_source_with_config, issue};
 
@@ -29,7 +29,13 @@ fn issues(source: &str) -> Vec<String> {
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| issue(d).unwrap_or("<no issue slug>").to_owned())
+        .map(|d| {
+            format!(
+                "{}:{}",
+                crate::catalog_semantic::semantic_spec(d.kind).code,
+                issue(d).unwrap_or("<no issue slug>")
+            )
+        })
         .collect()
 }
 
@@ -55,7 +61,7 @@ const KINDS: [Kind; 4] = [
         read_b: "print b[0]",
         write_a: "a[0] ← 9",
         write_b: "b[0] ← 9",
-        write_b_issue: "assign_through_ref",
+        write_b_issue: "SEM056:assign_through_ref",
     },
     Kind {
         label: "bounded string",
@@ -64,7 +70,7 @@ const KINDS: [Kind; 4] = [
         read_b: "print b.length()",
         write_a: "a[0] ← 'x'",
         write_b: "b[0] ← 'x'",
-        write_b_issue: "assign_through_ref",
+        write_b_issue: "SEM056:assign_through_ref",
     },
     Kind {
         label: "bounded ascii",
@@ -73,7 +79,7 @@ const KINDS: [Kind; 4] = [
         read_b: "print b.length()",
         write_a: "a[0] ← 'x'",
         write_b: "b[0] ← 'x'",
-        write_b_issue: "assign_through_ref",
+        write_b_issue: "SEM056:assign_through_ref",
     },
     Kind {
         label: "bounded queue",
@@ -82,7 +88,7 @@ const KINDS: [Kind; 4] = [
         read_b: "print b.length()",
         write_a: "a.append(1)",
         write_b: "b.append(1)",
-        write_b_issue: "mutating_receiver_through_ref",
+        write_b_issue: "SEM056:mutating_receiver_through_ref",
     },
 ];
 
@@ -132,7 +138,7 @@ fn writes_through_the_ref_view_are_refused() {
     // view is refused like on the other kinds.
     let list = &KINDS[0];
     let src = scenario(list, &[view_bind(list), "b.append(4)".to_owned()]);
-    assert_eq!(issues(&src), ["mutating_receiver_through_ref"]);
+    assert_eq!(issues(&src), ["SEM056:mutating_receiver_through_ref"]);
 }
 
 #[test]
@@ -148,7 +154,12 @@ fn a_source_write_while_the_view_is_live_is_refused() {
                 kind.read_b.to_owned(),
             ],
         );
-        assert_eq!(issues(&src), ["write_while_borrowed"], "{}", kind.label);
+        assert_eq!(
+            issues(&src),
+            ["SEM052:write_while_borrowed"],
+            "{}",
+            kind.label
+        );
     }
 }
 
@@ -162,7 +173,12 @@ fn a_source_write_inside_a_loop_over_the_view_is_refused() {
                 format!("for from b let x {{ {} }}", kind.write_a),
             ],
         );
-        assert_eq!(issues(&src), ["write_while_borrowed"], "{}", kind.label);
+        assert_eq!(
+            issues(&src),
+            ["SEM052:write_while_borrowed"],
+            "{}",
+            kind.label
+        );
     }
 }
 
@@ -213,7 +229,7 @@ fn an_own_bind_of_the_source_while_the_view_is_live_is_refused() {
         );
         assert_eq!(
             issues(&src),
-            ["cannot_move_while_borrowed"],
+            ["SEM053:cannot_move_while_borrowed"],
             "{}",
             kind.label
         );
@@ -233,7 +249,7 @@ fn an_own_argument_of_the_source_while_the_view_is_live_is_refused() {
         );
         assert_eq!(
             issues(&src),
-            ["cannot_move_while_borrowed"],
+            ["SEM053:cannot_move_while_borrowed"],
             "{}",
             kind.label
         );
@@ -274,9 +290,11 @@ fn an_own_argument_after_the_view_last_use_is_accepted() {
 }
 
 #[test]
-fn ref_over_a_vector_or_matrix_is_still_refused() {
+fn ref_over_a_scalar_vector_or_matrix_is_still_refused() {
+    let scalar = "main {\n    let int a ← 1\n    ref int b ← a\n    print b\n}\n";
+    assert_eq!(issues(scalar), ["SEM008:scalar_access_marker"]);
     let vector = "main {\n    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n    ref vf32[3] v ← a\n    print v[0]\n}\n";
-    assert_eq!(issues(vector), ["scalar_access_marker"]);
+    assert_eq!(issues(vector), ["SEM008:scalar_access_marker"]);
     let matrix = "main {\n    let mf32[2, 2] a ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n    ref mf32[2, 2] m ← a\n    print m[[0, 0]]\n}\n";
-    assert_eq!(issues(matrix), ["scalar_access_marker"]);
+    assert_eq!(issues(matrix), ["SEM008:scalar_access_marker"]);
 }
