@@ -262,6 +262,45 @@ fn folded_authored_range_origin_survives_both_wire_formats() {
 }
 
 #[test]
+fn msgpack_checks_implied_start_in_folded_authored_body() {
+    let mut artifact = constant_authored_artifact();
+    let HirItemKind::Constant(constant) = &mut artifact.hir.items[1].kind else {
+        panic!("expected constant");
+    };
+    let authored = constant
+        .statica
+        .as_mut()
+        .unwrap()
+        .authored
+        .as_mut()
+        .unwrap();
+    let HirExpressionKind::Intervallum {
+        start, kind, step, ..
+    } = &mut authored.kind
+    else {
+        panic!("expected interval");
+    };
+    *kind = HirRangeKind::Inclusive;
+    *step = Some(Box::new(HirExpression {
+        id: HirId(95),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
+        ty: None,
+        span: Span::default(),
+    }));
+    start.kind = HirExpressionKind::Literal(HirLiteral::Int(1));
+    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
+    assert!(matches!(
+        crate::msgpack::decode_msgpack(&bytes),
+        Err(crate::msgpack::MsgpackError::Invalid(
+            HirArtifactError::InvalidPresentation {
+                issue: "implied_range_start_not_zero",
+                anchor: 90
+            }
+        ))
+    ));
+}
+
+#[test]
 fn folded_module_constant_body_validates_implied_start() {
     let mut artifact = constant_authored_artifact();
     decode(&encode(&artifact).expect("encode artifact")).expect("valid authored body");

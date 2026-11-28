@@ -112,6 +112,39 @@ fn folded_ranges_preserve_implied_and_explicit_zero_origins() {
 }
 
 #[test]
+fn folded_implied_reductions_keep_authored_origins() {
+    let unit = analyze_english_ok(
+        "const int TOTAL = comptime {\n    let int absent ← reduce via sum inclusive -3\n    let int zero ← reduce via sum inclusive 0 let i {\n        return i + 1\n    }\n    return absent + zero\n}\nmain {\n    print TOTAL\n}\n",
+    );
+    assert_eq!(int_of(&unit, "TOTAL"), 1);
+    let authored = unit
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Constant(constant) if unit.interner.resolve(constant.name) == "TOTAL" => {
+                constant.statica.as_ref()?.authored.as_deref()
+            }
+            _ => None,
+        })
+        .expect("retained authored body");
+    #[derive(Default)]
+    struct Ranges(Vec<bool>);
+    impl HirVisitor for Ranges {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Intervallum { implied_start, .. } = &expr.kind {
+                self.0.push(*implied_start);
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut ranges = Ranges::default();
+    ranges.visit_expr(authored);
+    assert_eq!(ranges.0, [true, true]);
+    assert_fhir_loads(&unit);
+}
+
+#[test]
 fn const_comptime_evaluates_at_build_time() {
     let unit = analyze_ok(&format!(
         "{HELPER}fixum numerus Z = praefixum {{\n    redde septem() + 1\n}}\nincipit {{\n    nota Z\n}}\n"
