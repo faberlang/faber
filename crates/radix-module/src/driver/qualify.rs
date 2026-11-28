@@ -21,6 +21,9 @@
 //! defer import-reaching bodies to linked package evaluation. Loaded units may lack source
 //! text; the caller still supplies a name and spans for diagnostics.
 
+#[path = "qualify_lockstep.rs"]
+mod qualify_lockstep;
+
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticConvert};
 use crate::driver::{AnalyzedModule, Config, praefixum};
@@ -190,6 +193,9 @@ pub fn qualify_for_target(
         return Ok(());
     }
     crate::semantic::passes::reduction_lockstep_desugar::desugar(&mut unit.hir, &mut unit.types, &mut unit.interner);
+    if let Some(error) = qualify_lockstep::find(&unit.hir) {
+        return Err(vec![Diagnostic::from_semantic_error(name, body, &error)]);
+    }
     // Float folding precedes execution so the scratch evaluation view sees the same folded
     // expressions as the eventual backend, unless the caller explicitly preserves them.
     if !config.keep_authored_constants {
@@ -215,7 +221,3 @@ pub fn qualify_for_target(
 #[cfg(test)]
 #[path = "qualify_test.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "qualify_lockstep_test.rs"]
-mod lockstep_tests;

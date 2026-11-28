@@ -1,9 +1,9 @@
 //! Qualification refusal for lockstep reductions that no lowering implements.
 //!
 //! Authored `et` clauses can join sources onto a reduction head, and the analyzed HIR keeps
-//! them as `lockstep` entries. No target below the authored forms lowers them yet: Faber
-//! re-emission and the FHIR artifact return before this check, while every compiling or
-//! lowering target is refused by name. The visitor reads the module without mutation,
+//! them as `lockstep` entries. Supported tensor heads are desugared before this scan;
+//! remaining heads are refused by name. Faber re-emission and the FHIR artifact return
+//! before this check. The visitor reads the module without mutation,
 //! loading, or I/O and reports the first offending reduction in walk order.
 
 use crate::hir::visit::{HirVisitor, walk_expr};
@@ -43,7 +43,6 @@ pub fn find(hir: &HirModule) -> Option<SemanticError> {
     scan.visit_program(hir);
     scan.found
 }
-
 #[cfg(test)]
 #[path = "qualify_lockstep_test.rs"]
 mod tests;

@@ -1253,7 +1253,9 @@ impl TypeChecker<'_> {
                 identity,
                 ..
             } => {
-                if !lockstep.is_empty() {
+                if !lockstep.is_empty()
+                    && !matches!(source.kind, HirExpressionKind::Intervallum { .. })
+                {
                     self.error_issue(
                         SemanticErrorKind::LoweringError,
                         "reducta_lockstep_unsupported",
@@ -1268,6 +1270,7 @@ impl TypeChecker<'_> {
                     self,
                     *op,
                     source,
+                    lockstep,
                     coordinates,
                     group.as_mut(),
                     *thread,

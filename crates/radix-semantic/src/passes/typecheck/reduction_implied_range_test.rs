@@ -85,3 +85,86 @@ fn implied_range_direct_step_validation_is_deferred() {
         "range_step_not_positive",
     );
 }
+
+#[test]
+fn range_lockstep_checks_sources_and_binder_scope() {
+    use radix_hir::{HirBlock, HirReductionLockstep, HirStatement, HirStatementKind};
+    use radix_lexer::{Span, Symbol};
+    use radix_target::Target;
+
+    let binder = DefId(500);
+    let extra = DefId(501);
+    let make = |extra_source: HirExpression| {
+        expr(HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(range(4, HirRangeKind::Exclusive, true)),
+            lockstep: vec![HirReductionLockstep {
+                source: extra_source,
+                binding: (extra, Symbol(1)),
+            }],
+            coordinates: vec![],
+            walk_coordinates: vec![],
+            group: None,
+            filum: false,
+            binding: Some((binder, Symbol(2))),
+            filter: None,
+            body: Some(HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(20),
+                    span: Span::default(),
+                    kind: HirStatementKind::Redde(Some(expr(HirExpressionKind::Path(extra)))),
+                }],
+                None,
+                Span::default(),
+            )),
+            identity: None,
+            mutable: false,
+        })
+    };
+    let resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    checker.check_expr(&mut make(range(3, HirRangeKind::Inclusive, false)));
+    assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+    checker.check_expr(&mut make(expr(HirExpressionKind::Literal(
+        HirLiteral::Bool(true),
+    ))));
+    assert!(
+        checker
+            .errors
+            .iter()
+            .any(|e| e.issue() == Some(ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE)),
+        "{:?}",
+        checker.errors
+    );
+    checker.errors.clear();
+    let mut broken = make(expr(HirExpressionKind::Literal(HirLiteral::Bool(true))));
+    let HirExpressionKind::Reduction { source, .. } = &mut broken.kind else {
+        panic!()
+    };
+    let HirExpressionKind::Intervallum { end, .. } = &mut source.kind else {
+        panic!()
+    };
+    **end = expr(HirExpressionKind::Literal(HirLiteral::Bool(true)));
+    checker.check_expr(&mut broken);
+    assert!(
+        checker
+            .errors
+            .iter()
+            .any(|e| e.issue() == Some(ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE)),
+        "the extra source must be checked after an invalid primary: {:?}",
+        checker.errors
+    );
+    assert!(
+        checker.errors.len() >= 2,
+        "both sources must report errors: {:?}",
+        checker.errors
+    );
+    checker.errors.clear();
+    let outside = expr(HirExpressionKind::Path(extra));
+    checker.check_expr(&mut make(outside));
+    assert!(
+        !checker.errors.is_empty(),
+        "the extra binder must not be visible in its source"
+    );
+}

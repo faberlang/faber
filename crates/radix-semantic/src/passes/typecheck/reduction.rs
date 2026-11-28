@@ -878,6 +878,7 @@ pub(super) fn check_reduction_expr(
     checker: &mut TypeChecker<'_>,
     op: HirReductionOp,
     source: &mut HirExpression,
+    lockstep: &mut [radix_hir::HirReductionLockstep],
     coordinates: &[(DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
     thread: bool,
@@ -896,13 +897,32 @@ pub(super) fn check_reduction_expr(
         checker.check_expr(source)
     };
     if matches!(source.kind, HirExpressionKind::Intervallum { .. })
-        && let Some(bound) = checker.intervallum_bound_type(source_ty)
+        && (checker.intervallum_bound_type(source_ty).is_some() || !lockstep.is_empty())
     {
+        let bound = checker
+            .intervallum_bound_type(source_ty)
+            .unwrap_or_else(|| checker.number_type());
+        let mut extra_bindings = Vec::with_capacity(lockstep.len());
+        for extra in lockstep {
+            let ty = checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
+            let element = if let Some(bound) = checker.intervallum_bound_type(ty) {
+                checker.constant_range_loop_type(&extra.source, bound)
+            } else {
+                checker.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE,
+                    extra.source.span,
+                );
+                checker.number_type()
+            };
+            extra_bindings.push((extra.binding, element));
+        }
         return check_range_reduction_expr(
             checker,
             op,
             source,
             bound,
+            &extra_bindings,
             coordinates,
             group,
             thread,
@@ -1238,6 +1258,7 @@ fn check_range_reduction_expr(
     op: HirReductionOp,
     source: &HirExpression,
     bound: TypeId,
+    extra_bindings: &[((DefId, Symbol), TypeId)],
     coordinates: &[(DefId, Symbol)],
     group: Option<&mut Box<HirExpression>>,
     thread: bool,
@@ -1285,6 +1306,9 @@ fn check_range_reduction_expr(
             let element = checker.constant_range_loop_type(source, bound);
             checker.push_scope();
             checker.insert_binding_with_scalar(binding.0, element, false, false);
+            for ((id, _), ty) in extra_bindings {
+                checker.insert_binding_with_scalar(*id, *ty, false, false);
+            }
             checker.seed_range_loop_binder(binding.0, binding.1, source);
             if let Some(filter) = filter {
                 checker.check_condition(filter);
