@@ -437,3 +437,85 @@ fn lockstep_range_continue_and_break_target_the_walk() {
         "0 4\n2 2\n9\n"
     );
 }
+
+#[test]
+fn nested_implied_range_entries_follow_outer_iterations() {
+    let source = "fn outer() → int { print 10\n return 2 }\nfn inner(int i) → int { print i\n return i }\nmain {\n for exclusive outer(), inclusive inner(i) let i, j { print j }\n}";
+    assert_eq!(run_c(source), "10\n0\n0\n1\n0\n1\n");
+}
+
+// Products are constructed directly because surface comma clauses lower to nested loops.
+fn product_from_nested(source: &str) -> String {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
+    use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
+
+    let source = crate::test_support::inline(source);
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let mut analyzed =
+        analyze_source(&session, "product.fab", &source, AnalyzeRequest::default()).unwrap();
+    let S::Expr(outer) = &mut analyzed.hir.entry.as_mut().unwrap().statements[0].kind else {
+        panic!("outer statement")
+    };
+    let E::Itera {
+        binding,
+        binding_name,
+        iter,
+        body,
+        ..
+    } = &outer.kind
+    else {
+        panic!("outer loop")
+    };
+    let S::Expr(inner) = &body.statements[0].kind else {
+        panic!("inner statement")
+    };
+    let E::Itera {
+        binding: b,
+        binding_name: n,
+        iter: inner_iter,
+        body: inner_body,
+        ..
+    } = &inner.kind
+    else {
+        panic!("inner loop")
+    };
+    outer.kind = E::IteraRange {
+        ranges: vec![(**iter).clone(), (**inner_iter).clone()],
+        bindings: vec![(*binding, *binding_name), (*b, *n)],
+        body: inner_body.clone(),
+        mutable: false,
+    };
+    crate::CCodegen::new(&analyzed.hir, &analyzed.interner)
+        .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
+        .unwrap()
+        .code
+}
+
+#[test]
+fn implied_product_prepares_empty_axes_and_checks_later_stride() {
+    let source = "fn first() → int { print 10\n return -1 }\nfn second() → int { print 20\n return 2 }\nfn stride() → int { print 30\n return 1 }\nmain {\n for exclusive first(), inclusive second() step stride() let i, j { print i, j }\n print 40\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&product_from_nested(source)),
+        "10\n20\n30\n40\n"
+    );
+    let invalid = "fn stride() → int { return 0 }\nmain {\n for exclusive -1, inclusive 2 step stride() let i, j { print i, j }\n}";
+    let run = crate::test_support::run_c_output(&product_from_nested(invalid));
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("range step must be positive"));
+}
+
+#[test]
+fn lockstep_mixed_sources_evaluate_once_in_order() {
+    let source = "fn values() → list<int> { print 10\n return [7, 8] }\nfn bound() → int { print 20\n return 2 }\nfn stride() → int { print 30\n return 1 }\nmain {\n for from values(), exclusive bound() step stride() let x, i { print x, i }\n}";
+    assert_eq!(
+        crate::test_support::run_c_code(&lockstep_from_nested(source)),
+        "10\n20\n30\n7 0\n8 1\n"
+    );
+}
+
+#[test]
+fn nested_empty_implied_range_does_not_enter_inner_source() {
+    let source = "fn inner() → int { print 10\n return 2 }\nfn invalid() → int { return 0 }\nmain {\n for inclusive -1, exclusive inner() step invalid() let i, j { print i, j }\n print 20\n}";
+    assert_eq!(run_c(source), "20\n");
+}
