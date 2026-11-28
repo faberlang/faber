@@ -5,9 +5,10 @@
 //! so a legal kernel is proven legal rather than merely un-flagged.
 
 use super::kernel_legality::check;
-use crate::test_support::{analyze_source_la, assert_accepts_la};
-use crate::{SemanticError, SemanticErrorKind};
+use crate::test_support::{analyze_source_la, analyze_source_with_config_la, assert_accepts_la};
+use crate::{PassConfig, SemanticError, SemanticErrorKind};
 use radix_hir::HirItemKind;
+use radix_target::Target;
 
 const HOST_TYPE: &str = "nucleum_host_type";
 
@@ -291,7 +292,91 @@ functio k(atomic<i32> cell) → vacuum {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_call_to_an_ordinary_function_is_rejected() {
+fn an_ordinary_device_legal_helper_is_admitted_when_helper_inference_is_enabled() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.infer_kernel_helpers = true;
+    let fixture = analyze_source_with_config_la(
+        r"
+functio twice(f32 x) → f32 { redde x * 2.0 }
+
+@ nucleum
+@ publica
+functio k(f32 x) → f32 { redde twice(x) }
+",
+        config,
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    assert!(
+        fixture
+            .kernel_eligibility
+            .eligible_helpers()
+            .iter()
+            .any(|id| fixture.hir.as_ref().unwrap().items.iter().any(|item| {
+                item.def_id == *id
+                    && matches!(&item.kind, HirItemKind::Function(function)
+                        if fixture.interner.resolve(function.name) == "twice")
+            })),
+        "ordinary helper must be proven eligible for the kernel call"
+    );
+}
+
+#[test]
+fn an_ordinary_helper_with_a_host_effect_is_not_admitted_as_device_code() {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.infer_kernel_helpers = true;
+    let fixture = analyze_source_with_config_la(
+        r"
+functio noisy(f32 x) → f32 {
+    nota x
+    redde x
+}
+
+@ nucleum
+@ publica
+functio k(f32 x) → f32 { redde noisy(x) }
+",
+        config,
+    );
+    let errors = kernel_errors_from(&fixture.diagnostics);
+    assert!(
+        errors.iter().any(|error| {
+            error.issue() == Some("nucleum_host_call")
+                && arg(error, "callee") == Some("noisy")
+                && arg(error, "reason") == Some("not_a_kernel")
+        }),
+        "host-effect helper must remain outside the device-call set: {errors:?}"
+    );
+    assert!(
+        !fixture
+            .kernel_eligibility
+            .eligible_helpers()
+            .iter()
+            .any(|id| {
+                fixture.hir.as_ref().unwrap().items.iter().any(|item| {
+                    item.def_id == *id
+                        && matches!(&item.kind, HirItemKind::Function(function)
+                        if fixture.interner.resolve(function.name) == "noisy")
+                })
+            }),
+        "host-effect helper must not be inferred as device-legal"
+    );
+}
+
+fn kernel_errors_from(diagnostics: &[SemanticError]) -> Vec<SemanticError> {
+    diagnostics
+        .iter()
+        .filter(|error| {
+            error.is_error()
+                && error
+                    .issue()
+                    .is_some_and(|issue| issue.starts_with("nucleum_"))
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_call_to_an_ordinary_function_is_rejected_without_helper_proof() {
     expect_kernel_error(
         r"
 functio host(f32 x) → f32 {

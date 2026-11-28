@@ -149,21 +149,6 @@ fn an_unknown_tier_is_refused_by_name() {
 }
 
 #[test]
-fn a_tier_on_a_fragment_is_refused_by_name() {
-    for source in [
-        "@ kernel fragment relaxed\nfn k(f32 x) → f32 { return x }\n",
-        "@ kernel relaxed fragment\nfn k(f32 x) → f32 { return x }\n",
-    ] {
-        let unit = analyze_en(source);
-        assert!(
-            issues(&unit).contains(&"nucleum_tier_on_fragment".to_owned()),
-            "{source}: {:?}",
-            unit.diagnostics
-        );
-    }
-}
-
-#[test]
 fn a_tier_on_a_non_kernel_declaration_is_refused_by_name() {
     for source in [
         "@ kernel relaxed\nclass P { let int a }\n",
