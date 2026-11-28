@@ -30,7 +30,7 @@ Faber puts the fold into the expression itself:
 `for exclusive m, exclusive n let i, j` nests two loops in one definition:
 the comma opens the next loop inward, so `i` is outer and `j` inner. For a
 zero-start single loop, prefer `for exclusive n` or `for inclusive n` over
-writing the explicit zero endpoint. Aligned
+writing the explicit zero endpoint. Implied `exclusive`/`inclusive` ranges ascend from 0 and run zero times on negative bounds; explicit two-bound ranges remain bidirectional. Aligned
 lists use lockstep `for from a and b let x and y`. It folds through closure
 intrinsics, whose parameters are typed: `nums.reduce((int acc, int x) ∴ acc + x, 0)`.
 Prefer the construct that states the operation's shape instead of reproducing

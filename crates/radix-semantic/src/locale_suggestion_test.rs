@@ -190,6 +190,34 @@ exemplars = ["salve-munde.en.fab"]
 }
 
 #[test]
+fn formatted_load_error_names_its_validation_issues() {
+    let err = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "en"
+
+[keywords]
+ante = "exclusive"
+scan_exclusive = { canonical = "other", aliases = ["exclusive"] }
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect_err("an unequal canonical does not sanction the duplicate");
+    let formatted = format_locale_pack_load_error(&err);
+    assert!(
+        formatted.starts_with("reader pack validation failed ("),
+        "summary line first: {formatted}"
+    );
+    assert!(
+        formatted.contains("DuplicateSpelling"),
+        "issue names follow the summary: {formatted}"
+    );
+}
+
+#[test]
 fn pack_load_error_reports_validation_details() {
     let err = LocalePackLoadError::Validation(vec![LocalePackIssue::MissingLlmExemplar {
         path: "missing.fab".to_string(),

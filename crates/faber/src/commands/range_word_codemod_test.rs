@@ -6,24 +6,24 @@ use std::fs;
 use std::path::Path;
 
 const DRIFTING: &str =
-    "+++\nlocale = \"en\"\n+++\nmain {\n    for range 0 ‥ n let i {\n        print i\n    }\n}\n";
+    "+++\nlocale = \"en\"\n+++\nmain {\n    for range 0 ‥ 3 let i {\n        print i\n    }\n}\n";
 const REWRITTEN: &str =
-    "+++\nlocale = \"en\"\n+++\nmain {\n    for exclusive n let i {\n        print i\n    }\n}\n";
+    "+++\nlocale = \"en\"\n+++\nmain {\n    for exclusive 3 let i {\n        print i\n    }\n}\n";
 const CLEAN: &str =
-    "+++\nlocale = \"en\"\n+++\nmain {\n    for exclusive n let i {\n        print i\n    }\n}\n";
+    "+++\nlocale = \"en\"\n+++\nmain {\n    for exclusive 3 let i {\n        print i\n    }\n}\n";
 
 #[test]
 fn reader_locale_controls_the_rewrite() {
     for (locale, source, expected) in [
         (
             "en",
-            "+++\nlocale = \"en\"\n+++\nfor range 0 ‥ n let i {\n    print i\n}\n",
-            "+++\nlocale = \"en\"\n+++\nfor exclusive n let i {\n    print i\n}\n",
+            "+++\nlocale = \"en\"\n+++\nfor range 0 ‥ 3 let i {\n    print i\n}\n",
+            "+++\nlocale = \"en\"\n+++\nfor exclusive 3 let i {\n    print i\n}\n",
         ),
         (
             "la",
-            "+++\nlocale = \"la\"\n+++\nitera ab 0 ‥ n sit i {\n    nota i\n}\n",
-            "+++\nlocale = \"la\"\n+++\nitera ante n sit i {\n    nota i\n}\n",
+            "+++\nlocale = \"la\"\n+++\nitera ab 0 ‥ 4 sit i {\n    nota i\n}\n",
+            "+++\nlocale = \"la\"\n+++\nitera ante 4 sit i {\n    nota i\n}\n",
         ),
     ] {
         let result = codemod_range_word(Path::new("main.fab"), source).expect("codemod accepted");

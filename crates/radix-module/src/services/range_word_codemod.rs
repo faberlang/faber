@@ -7,10 +7,11 @@
 //! the upper bound, step, binders, coordinates, comments, and frontmatter—is copied untouched.
 //!
 //! Selection is structural. A clause qualifies only when its first source is a written
-//! `0 ‥|… <end>` interval whose `0` is a plain integer token, and neither `ante`/`usque` words,
-//! retired operators, nor comment trivia sit inside the head. A later `et` source in the same
-//! clause qualifies under the same test. If a clause's first source does not qualify, the whole
-//! clause is left alone so the lockstep `and` group keeps its authored shape.
+//! `0 ‥|… <end>` interval whose `0` is a plain integer token and whose end is a plain
+//! non-negative integer literal, and neither `ante`/`usque` words, retired operators, nor comment
+//! trivia sit inside the head. A later `et` source in the same clause qualifies under the same test.
+//! If a clause's first source does not qualify, the whole clause is left alone so the lockstep
+//! `and` group keeps its authored shape.
 //!
 //! The rewritten body is reparsed. The service refuses the document when a qualifying head
 //! remains, when the sequence of iteration sources' range kind and bound texts changed, or when
@@ -240,6 +241,16 @@ impl<'a> RangeVisitor<'a> {
             .iter()
             .position(|token| !token.kind.is_trivia() && token.span.start == range.start.span.start)?;
         if self.text(self.tokens[start_token].span.start, self.tokens[start_token].span.end) != "0" {
+            return None;
+        }
+        // Implied range words are ascending-only, so only migrate an end whose direction is
+        // known from a plain, non-negative decimal integer literal.
+        if !matches!(&range.end.kind, ExprKind::Literal(Literal::Int(_)))
+            || !self
+                .text(range.end.span.start, range.end.span.end)
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+        {
             return None;
         }
         let separator = self.tokens[start_token + 1..]

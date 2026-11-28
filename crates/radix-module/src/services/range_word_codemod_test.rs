@@ -19,50 +19,50 @@ fn assert_rewrite(locale: &str, source: &str, expected: &str, heads: usize) {
 
 #[test]
 fn english_exclusive_and_inclusive_heads_use_the_range_words() {
-    let source = "+++\nlocale = \"en\"\n+++\nmain {\n    for range 0 ‥ n let i {\n        print i\n    }\n    for range 0 … n let i {\n        print i\n    }\n}\n";
-    let expected = "+++\nlocale = \"en\"\n+++\nmain {\n    for exclusive n let i {\n        print i\n    }\n    for inclusive n let i {\n        print i\n    }\n}\n";
+    let source = "+++\nlocale = \"en\"\n+++\nmain {\n    for range 0 ‥ 3 let i {\n        print i\n    }\n    for range 0 … 5 let i {\n        print i\n    }\n}\n";
+    let expected = "+++\nlocale = \"en\"\n+++\nmain {\n    for exclusive 3 let i {\n        print i\n    }\n    for inclusive 5 let i {\n        print i\n    }\n}\n";
     assert_rewrite("en", source, expected, 2);
 }
 
 #[test]
 fn latin_head_rewrites_to_the_ante_word() {
-    let source = "+++\nlocale = \"la\"\n+++\nitera ab 0 ‥ n sit i {\n    nota i\n}\n";
-    let expected = "+++\nlocale = \"la\"\n+++\nitera ante n sit i {\n    nota i\n}\n";
+    let source = "+++\nlocale = \"la\"\n+++\nitera ab 0 ‥ 4 sit i {\n    nota i\n}\n";
+    let expected = "+++\nlocale = \"la\"\n+++\nitera ante 4 sit i {\n    nota i\n}\n";
     assert_rewrite("la", source, expected, 1);
 }
 
 #[test]
 fn binders_are_kept_for_let_let_mut_and_none() {
-    let source = "for range 0 ‥ n let i {\n    print i\n}\nfor range 0 ‥ n let mut i {\n    print i\n}\nfor range 0 ‥ n {\n    print 1\n}\n";
-    let expected = "for exclusive n let i {\n    print i\n}\nfor exclusive n let mut i {\n    print i\n}\nfor exclusive n {\n    print 1\n}\n";
+    let source = "for range 0 ‥ 4 let i {\n    print i\n}\nfor range 0 ‥ 5 let mut i {\n    print i\n}\nfor range 0 ‥ 6 {\n    print 1\n}\n";
+    let expected = "for exclusive 4 let i {\n    print i\n}\nfor exclusive 5 let mut i {\n    print i\n}\nfor exclusive 6 {\n    print 1\n}\n";
     assert_rewrite("en", source, expected, 3);
 }
 
 #[test]
 fn step_thread_and_apud_clauses_are_kept() {
-    let source = "itera ab 0 ‥ n per 2 sit i {\n    nota i\n}\nitera ab 0 ‥ n filum lane sit i {\n    nota i\n}\nitera ab 0 ‥ n apud [i] sit x {\n    nota x\n}\n";
-    let expected = "itera ante n per 2 sit i {\n    nota i\n}\nitera ante n filum lane sit i {\n    nota i\n}\nitera ante n apud [i] sit x {\n    nota x\n}\n";
+    let source = "itera ab 0 ‥ 6 per 2 sit i {\n    nota i\n}\nitera ab 0 ‥ 7 filum lane sit i {\n    nota i\n}\nitera ab 0 ‥ 8 apud [i] sit x {\n    nota x\n}\n";
+    let expected = "itera ante 6 per 2 sit i {\n    nota i\n}\nitera ante 7 filum lane sit i {\n    nota i\n}\nitera ante 8 apud [i] sit x {\n    nota x\n}\n";
     assert_rewrite("la", source, expected, 3);
 }
 
 #[test]
 fn nested_clauses_commas_and_lockstep_sources_are_rewritten_in_place() {
-    let source = "itera ab 0 ‥ m, ab 0 ‥ n sit i, j {\n    itera ab 0 ‥ k sit q {\n        nota i, j, q\n    }\n}\nitera ab 0 ‥ n et 0 ‥ m sit i, j {\n    nota i, j\n}\n";
-    let expected = "itera ante m, ante n sit i, j {\n    itera ante k sit q {\n        nota i, j, q\n    }\n}\nitera ante n et ante m sit i, j {\n    nota i, j\n}\n";
+    let source = "itera ab 0 ‥ 3, ab 0 ‥ 4 sit i, j {\n    itera ab 0 ‥ 5 sit q {\n        nota i, j, q\n    }\n}\nitera ab 0 ‥ 6 et 0 ‥ 7 sit i, j {\n    nota i, j\n}\n";
+    let expected = "itera ante 3, ante 4 sit i, j {\n    itera ante 5 sit q {\n        nota i, j, q\n    }\n}\nitera ante 6 et ante 7 sit i, j {\n    nota i, j\n}\n";
     assert_rewrite("la", source, expected, 5);
 }
 
 #[test]
 fn one_qualifying_comma_clause_leaves_the_other_alone() {
-    let source = "itera ab 1 ‥ m, ab 0 ‥ n sit i, j {\n    nota i, j\n}\n";
-    let expected = "itera ab 1 ‥ m, ante n sit i, j {\n    nota i, j\n}\n";
+    let source = "itera ab 1 ‥ 3, ab 0 ‥ 4 sit i, j {\n    nota i, j\n}\n";
+    let expected = "itera ab 1 ‥ 3, ante 4 sit i, j {\n    nota i, j\n}\n";
     assert_rewrite("la", source, expected, 1);
 }
 
 #[test]
 fn lockstep_first_only_rewrites_the_first_source() {
-    let source = "itera ab 0 ‥ n et xs sit i, x {\n    nota i, x\n}\n";
-    let expected = "itera ante n et xs sit i, x {\n    nota i, x\n}\n";
+    let source = "itera ab 0 ‥ 4 et xs sit i, x {\n    nota i, x\n}\n";
+    let expected = "itera ante 4 et xs sit i, x {\n    nota i, x\n}\n";
     assert_rewrite("la", source, expected, 1);
 }
 
@@ -76,16 +76,16 @@ fn lockstep_second_only_leaves_the_whole_clause_alone() {
 fn a_head_without_spaces_is_rewritten() {
     assert_rewrite(
         "la",
-        "itera ab 0‥n sit i {\n    nota i\n}\n",
-        "itera ante n sit i {\n    nota i\n}\n",
+        "itera ab 0‥7 sit i {\n    nota i\n}\n",
+        "itera ante 7 sit i {\n    nota i\n}\n",
         1,
     );
 }
 
 #[test]
 fn loops_inside_a_closure_and_a_kernel_are_rewritten() {
-    let source = "functio proba(numerus n) → nihil {\n    sit _ f ← () → nihil ∴ fac {\n        itera ab 0 ‥ n sit i {\n            nota i\n        }\n    }\n    f()\n}\n\nnucleum cella(varia tensor<numerus, [4]> xs) → vacuum {\n    itera ab 0 ‥ 4 sit i {\n        xs[i] ← i\n    }\n}\n";
-    let expected = "functio proba(numerus n) → nihil {\n    sit _ f ← () → nihil ∴ fac {\n        itera ante n sit i {\n            nota i\n        }\n    }\n    f()\n}\n\nnucleum cella(varia tensor<numerus, [4]> xs) → vacuum {\n    itera ante 4 sit i {\n        xs[i] ← i\n    }\n}\n";
+    let source = "functio proba(numerus n) → nihil {\n    sit _ f ← () → nihil ∴ fac {\n        itera ab 0 ‥ 3 sit i {\n            nota i\n        }\n    }\n    f()\n}\n\nnucleum cella(varia tensor<numerus, [4]> xs) → vacuum {\n    itera ab 0 ‥ 4 sit i {\n        xs[i] ← i\n    }\n}\n";
+    let expected = "functio proba(numerus n) → nihil {\n    sit _ f ← () → nihil ∴ fac {\n        itera ante 3 sit i {\n            nota i\n        }\n    }\n    f()\n}\n\nnucleum cella(varia tensor<numerus, [4]> xs) → vacuum {\n    itera ante 4 sit i {\n        xs[i] ← i\n    }\n}\n";
     assert_rewrite("la", source, expected, 2);
 }
 
@@ -104,6 +104,16 @@ fn non_zero_and_derived_starts_are_left_alone() {
 }
 
 #[test]
+fn negative_literal_and_dynamic_ends_are_left_alone() {
+    for source in [
+        "itera ab 0 ‥ -3 sit i {\n    nota i\n}\n",
+        "itera ab 0 … n sit i {\n    nota i\n}\n",
+    ] {
+        assert_rewrite("la", source, source, 0);
+    }
+}
+
+#[test]
 fn ranges_outside_a_loop_head_are_left_alone() {
     let source = "itera ab xs sit x {\n    si x ∈ 0 ‥ n {\n        nota 1\n    }\n}\nitera ab (0 ‥ n) sit i {\n    nota i\n}\nnota \"range 0 ‥ n\"\nnota 0‥n ↦ tensor<numerus, [2]>\n";
     assert_rewrite("la", source, source, 0);
@@ -111,15 +121,15 @@ fn ranges_outside_a_loop_head_are_left_alone() {
 
 #[test]
 fn a_parenthesized_later_source_is_left_alone() {
-    let source = "itera ab 0 ‥ n et (0 ‥ m) sit i, j {\n    nota i, j\n}\n";
-    let expected = "itera ante n et (0 ‥ m) sit i, j {\n    nota i, j\n}\n";
+    let source = "itera ab 0 ‥ 4 et (0 ‥ m) sit i, j {\n    nota i, j\n}\n";
+    let expected = "itera ante 4 et (0 ‥ m) sit i, j {\n    nota i, j\n}\n";
     assert_rewrite("la", source, expected, 1);
 }
 
 #[test]
 fn a_comment_outside_the_head_does_not_stop_the_rewrite() {
-    let source = "# above the loop\nitera ab 0 ‥ n sit i {\n    # inside the body\n    nota i\n}\n";
-    let expected = "# above the loop\nitera ante n sit i {\n    # inside the body\n    nota i\n}\n";
+    let source = "# above the loop\nitera ab 0 ‥ 4 sit i {\n    # inside the body\n    nota i\n}\n";
+    let expected = "# above the loop\nitera ante 4 sit i {\n    # inside the body\n    nota i\n}\n";
     assert_rewrite("la", source, expected, 1);
 }
 
@@ -133,14 +143,14 @@ fn a_comment_inside_the_head_is_not_representable() {
 
 #[test]
 fn the_frontmatter_offset_is_preserved() {
-    let source = "+++ toml\nlocale = \"la\"\nterm = \"probe\"\n\n+++ faber\nitera ab 0 ‥ n sit i {\n    nota i\n}\n";
-    let expected = "+++ toml\nlocale = \"la\"\nterm = \"probe\"\n\n+++ faber\nitera ante n sit i {\n    nota i\n}\n";
+    let source = "+++ toml\nlocale = \"la\"\nterm = \"probe\"\n\n+++ faber\nitera ab 0 ‥ 4 sit i {\n    nota i\n}\n";
+    let expected = "+++ toml\nlocale = \"la\"\nterm = \"probe\"\n\n+++ faber\nitera ante 4 sit i {\n    nota i\n}\n";
     assert_rewrite("la", source, expected, 1);
 }
 
 #[test]
 fn codemod_is_idempotent_and_refuses_parse_errors() {
-    let input = "itera ab 0 ‥ n sit i {\n    nota i\n}\n";
+    let input = "itera ab 0 ‥ 4 sit i {\n    nota i\n}\n";
     let once = rewrite_zero_start_range_heads(&pack("la"), input).expect("first rewrite");
     let twice = rewrite_zero_start_range_heads(&pack("la"), &once.source).expect("second rewrite");
     assert_eq!(once.rewritten, 1);
