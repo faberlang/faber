@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+term = "reducta-carry-fields-en"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Carried-state reduction supports unchanged fields, constant replacements, and field swaps reading incoming state."
+syntax = "reduce from <source> with State { ... } as ctx let <item> { return State { ... } }"
+related = ["reduce", "class"]
+
++++ faber
+class State {
+    let int kept
+    let int tag
+    let int sum
+}
+
+class Pair {
+    let int left
+    let int right
+}
+
+main {
+    let State init_state ← State { kept = 7, tag = 0, sum = 0 }
+    let State final_state ← reduce from [3, 4, 5] with init_state as ctx let x {
+        return State {
+            kept = ctx.kept,
+            tag = 99,
+            sum = ctx.sum + x
+        }
+    }
+    print final_state.kept
+    print final_state.tag
+    print final_state.sum
+
+    # Swap reads both fields from incoming state across three steps:
+    # (1, 2) -> (2, 1) -> (1, 2) -> (2, 1)
+    let Pair swapped ← reduce from [1, 2, 3] with Pair { left = 1, right = 2 } as p let ? {
+        return Pair { left = p.right, right = p.left }
+    }
+    print swapped.left
+    print swapped.right
+}
+
++++ text stdout
+7
+99
+12
+2
+1

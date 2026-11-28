@@ -1,0 +1,220 @@
+//! MIR structure proofs for carried-state reduction lowering (#2125).
+//!
+//! Pins the lowered CFG and storage invariants directly: one mutable state slot initialized once,
+//! `ReduceNext` assigning and continuing the innermost nest loop (even past an inner ordinary
+//! loop), `ReduceStop` releasing inner resource scopes down to entry depth and jumping to the
+//! reduction exit, and zero synthetic closure environments allocated.
+
+use super::super::*;
+
+fn int_lit(id: u32, value: u64, ty: TypeId) -> HirExpression {
+    HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(value)),
+        ty: Some(ty),
+        span: Span::default(),
+    }
+}
+
+#[test]
+fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let bivalens = types.primitive(Primitive::Bivalens);
+    let resource_def = DefId(700);
+    let resource_ty = types.intern(Type::Struct(resource_def));
+
+    let carry_def = DefId(701);
+    let item_def = DefId(702);
+    let local_res_def = DefId(703);
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context = FunctionBuilderContext { sermo_def: Some(resource_def), ..FunctionBuilderContext::empty() };
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    builder.begin_resource_scope();
+    let outer_temp = builder.push_temp(MirType::semantic(resource_ty), Span::default());
+
+    let range = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(int_lit(11, 0, numerus)),
+            end: Box::new(int_lit(12, 5, numerus)),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+
+    // Body:
+    //   let Resource r
+    //   if item == 3 { stop }
+    //   return carry + item
+    let body = HirBlock::simple(
+        vec![
+            HirStatement {
+                id: HirId(13),
+                kind: HirStatementKind::Local(HirLocal {
+                    def_id: local_res_def,
+                    name: Symbol(13),
+                    ty: Some(resource_ty),
+                    init: None,
+                    mutable: false,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: radix_hir::HirLocalSize::None,
+                }),
+                span: Span::default(),
+            },
+            HirStatement {
+                id: HirId(14),
+                kind: HirStatementKind::Expr(HirExpression {
+                    id: HirId(15),
+                    kind: HirExpressionKind::Si {
+                        cond: Box::new(HirExpression {
+                            id: HirId(16),
+                            kind: HirExpressionKind::Binary(
+                                HirBinOp::Eq,
+                                Box::new(HirExpression {
+                                    id: HirId(17),
+                                    kind: HirExpressionKind::Path(item_def),
+                                    ty: Some(numerus),
+                                    span: Span::default(),
+                                }),
+                                Box::new(int_lit(18, 3, numerus)),
+                            ),
+                            ty: Some(bivalens),
+                            span: Span::default(),
+                        }),
+                        then_block: HirBlock::simple(
+                            vec![HirStatement {
+                                id: HirId(19),
+                                kind: HirStatementKind::ReduceStop,
+                                span: Span::default(),
+                            }],
+                            None,
+                            Span::default(),
+                        ),
+                        then_catch: None,
+                        else_block: None,
+                    },
+                    ty: Some(vacuum),
+                    span: Span::default(),
+                }),
+                span: Span::default(),
+            },
+            HirStatement {
+                id: HirId(20),
+                kind: HirStatementKind::ReduceNext(HirExpression {
+                    id: HirId(21),
+                    kind: HirExpressionKind::Binary(
+                        HirBinOp::Add,
+                        Box::new(HirExpression {
+                            id: HirId(22),
+                            kind: HirExpressionKind::Path(carry_def),
+                            ty: Some(numerus),
+                            span: Span::default(),
+                        }),
+                        Box::new(HirExpression {
+                            id: HirId(23),
+                            kind: HirExpressionKind::Path(item_def),
+                            ty: Some(numerus),
+                            span: Span::default(),
+                        }),
+                    ),
+                    ty: Some(numerus),
+                    span: Span::default(),
+                }),
+                span: Span::default(),
+            },
+        ],
+        None,
+        Span::default(),
+    );
+
+    let nest = HirExpression {
+        id: HirId(30),
+        kind: HirExpressionKind::Itera {
+            mode: HirIteraMode::Ab,
+            coordinates: Vec::new(),
+            filum: None,
+            binding: item_def,
+            binding_name: Symbol(30),
+            binding_ty: Some(numerus),
+            mutable: false,
+            iter: Box::new(range),
+            body,
+        },
+        ty: Some(vacuum),
+        span: Span::default(),
+    };
+
+    let carried = HirExpression {
+        id: HirId(40),
+        kind: HirExpressionKind::CarriedReduce {
+            init: Box::new(int_lit(41, 0, numerus)),
+            carry: (carry_def, Symbol(40)),
+            state_ty: Some(numerus),
+            levels: 1,
+            nest: Box::new(nest),
+        },
+        ty: Some(numerus),
+        span: Span::default(),
+    };
+
+    let result = builder
+        .lower_carried_reduce_expr(&carried)
+        .expect("carried reduce lowers");
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+    assert!(
+        builder.closure_environments.is_empty(),
+        "carried reduce must not allocate a closure environment"
+    );
+    assert!(
+        builder.synthetic_functions.is_empty(),
+        "carried reduce must not synthesize a closure function"
+    );
+
+    // Result reads the carried state slot directly.
+    let state_local = builder.bindings.get(&carry_def).expect("carry bound").local;
+    assert_eq!(result, MirOperand::Place(MirPlace::local(state_local)));
+
+    // Enclosing resource scope stays intact after the carried reduce finishes.
+    assert_eq!(builder.resource_scopes.len(), 1);
+    assert_eq!(builder.resource_scopes[0].temps, vec![outer_temp]);
+
+    // At least one stop/next edge releases the body-local resource, and never releases `outer_temp`.
+    let body_res_local = builder
+        .bindings
+        .get(&local_res_def)
+        .expect("body local bound")
+        .local;
+    let released_operands: Vec<&MirOperand> =
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| block.statements.iter())
+            .filter_map(|stmt| match &stmt.kind {
+                MirStatementKind::RuntimeCall {
+                    call:
+                        MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::ReleaseStorage), args, ..
+                        },
+                    ..
+                } => args.first(),
+                _ => None,
+            })
+            .collect();
+    assert!(
+        released_operands.contains(&&MirOperand::Place(MirPlace::local(body_res_local))),
+        "expected body-local resource release on ReduceNext/ReduceStop edges: {released_operands:?}"
+    );
+    assert!(
+        !released_operands.contains(&&MirOperand::Temp(outer_temp)),
+        "carried reduce edges must not release outer resource scopes: {released_operands:?}"
+    );
+}

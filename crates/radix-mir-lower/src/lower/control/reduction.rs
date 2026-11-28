@@ -709,6 +709,7 @@ impl FunctionBuilder<'_> {
             filter,
             body,
             fold_counter: body.is_none(),
+            hir_id: None,
             span: expr.span,
         });
         self.reduction_fold = previous;
@@ -1042,6 +1043,7 @@ impl FunctionBuilder<'_> {
                 rumpe_target: after,
                 rumpe_used: false,
                 resource_depth: self.resource_scopes.len(),
+                hir_id: None,
             });
             if let Some(body) = body {
                 self.visit_block(body);

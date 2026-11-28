@@ -38,6 +38,7 @@ use radix_hir::visit::HirVisitor;
 use radix_mir::abi::kernel_vocabulary::GRID_REDUCE_WORKGROUP;
 use radix_types::i64s_from_literal_index;
 
+mod carried_reduce;
 mod checked_access;
 mod collection_loop;
 mod conditional;
@@ -299,6 +300,8 @@ struct RangeIteraLowering<'a> {
     body: Option<&'a HirBlock>,
     /// Fold each counter value directly when the reduction has no authored term body.
     fold_counter: bool,
+    /// Enclosing `Itera` HIR id when this range walk came from a loop expression.
+    hir_id: Option<HirId>,
     span: Span,
 }
 
@@ -435,6 +438,8 @@ struct ArrayIteraLowering<'a> {
     /// Optional list operand and element type supplied by interval-value lowering.
     /// Use this operand instead of evaluating `iter` again.
     materialized: Option<(MirOperand, TypeId)>,
+    /// Enclosing `Itera` HIR id for carried-reduction `ReduceNext` targeting.
+    hir_id: Option<HirId>,
 }
 
 impl FunctionBuilder<'_> {
@@ -678,6 +683,7 @@ impl FunctionBuilder<'_> {
                         filter: None,
                         body: Some(body),
                         fold_counter: false,
+                        hir_id: Some(expr.id),
                         span: expr.span,
                     })?;
                 } else {
@@ -713,6 +719,7 @@ impl FunctionBuilder<'_> {
                         body,
                         span: expr.span,
                         materialized: Some((materialized, element)),
+                        hir_id: Some(expr.id),
                     })?;
                 }
             }
@@ -726,6 +733,7 @@ impl FunctionBuilder<'_> {
                     body,
                     span: expr.span,
                     materialized: None,
+                    hir_id: Some(expr.id),
                 })?;
             }
         }
@@ -838,6 +846,7 @@ impl FunctionBuilder<'_> {
                 rumpe_target: after_id,
                 rumpe_used: false,
                 resource_depth: self.resource_scopes.len(),
+                hir_id: None,
             });
             self.visit_block(block);
             self.breakables.pop();
@@ -852,6 +861,7 @@ impl FunctionBuilder<'_> {
             rumpe_target: after_id,
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
+            hir_id: None,
         });
         let eligibility = self.open_eligibility_scope(block, expr.span);
         for stmt in body {
@@ -914,6 +924,7 @@ impl FunctionBuilder<'_> {
             rumpe_target: after_id,
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
+            hir_id: None,
         });
         self.switch_to(body_id);
         self.visit_block(body);
@@ -1024,7 +1035,8 @@ impl FunctionBuilder<'_> {
         // continue passes through to an enclosing loop, if any.
         let perge_target = self.breakables.last().and_then(|outer| outer.perge_target);
         let resource_depth = self.resource_scopes.len();
-        let context = BreakableContext { perge_target, rumpe_target: exit_id, rumpe_used: false, resource_depth };
+        let context =
+            BreakableContext { perge_target, rumpe_target: exit_id, rumpe_used: false, resource_depth, hir_id: None };
         self.breakables.push(context);
         let eligibility = self.open_eligibility_scope(block, span);
         self.begin_resource_scope();

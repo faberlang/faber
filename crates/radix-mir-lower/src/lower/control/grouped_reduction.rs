@@ -699,6 +699,7 @@ impl FunctionBuilder<'_> {
             rumpe_target: capture_exit,
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
+            hir_id: None,
         });
         let previous_capture = self
             .filum_capture

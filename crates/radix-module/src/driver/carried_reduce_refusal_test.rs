@@ -94,8 +94,19 @@ fn hir_rust_refuses_carried_reduce_by_name() {
 
 #[cfg(feature = "mir-clif")]
 #[test]
-fn mir_lowering_refuses_carried_reduce_until_part_4() {
-    assert_compile_refuses_issue(Target::MirClif, "reducta_carry_not_lowered");
+fn mir_clif_lowers_and_compiles_carried_reduce() {
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale(),
+    );
+    let result = compile(&session, "carried.fab", CARRIED_REDUCE_SOURCE, ModuleCompileRequest::default());
+    assert!(
+        result.diagnostics.iter().all(|diag| !diag.is_error()),
+        "expected MirClif compilation to succeed, got diagnostics: {:?}",
+        result.diagnostics
+    );
+    assert!(result.output.is_some(), "expected MirClif output for carried reduce");
 }
 
 #[test]

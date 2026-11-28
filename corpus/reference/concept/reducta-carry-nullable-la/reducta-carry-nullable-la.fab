@@ -1,0 +1,57 @@
++++ toml
+locale = "la"
+term = "reducta-carry-nullable-la"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "`redde nulla` statum optionalem ad `nihil` promovet et iterationem pergit, distincte a `siste`."
+syntax = "sit numerus ∪ nihil res ← reducta ex xs cum 1 ut acc sit x { redde nulla }"
+related = ["reducta", "nihil"]
+
++++ faber
+incipit {
+    sit numerus ∪ nihil resumptum ← reducta ex [1, 0, 5] cum 10 ut acc sit x {
+        si x ≡ 0 {
+            redde nulla
+        }
+
+        si acc ≡ nulla {
+            redde x * 100
+        }
+
+        redde (acc vel 0) + x
+    }
+    nota resumptum
+
+    sit numerus ∪ nihil finis_nulla ← reducta ex [1, 0] cum 10 ut acc sit x {
+        si x ≡ 0 {
+            redde nulla
+        }
+
+        redde (acc vel 0) + x
+    }
+    nota finis_nulla
+
+    sit numerus ∪ nihil siste_post_nulla ← reducta ex [1, 0, -1, 9] cum 10 ut acc sit x {
+        si x ≺ 0 {
+            siste
+        }
+
+        si x ≡ 0 {
+            redde nulla
+        }
+
+        si acc ≡ nulla {
+            redde x
+        }
+
+        redde (acc vel 0) + x
+    }
+    nota siste_post_nulla
+}
+
++++ text stdout
+500
+nihil
+nihil

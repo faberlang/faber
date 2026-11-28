@@ -1,0 +1,55 @@
++++ toml
+locale = "la"
+term = "reducta-carry-nesting-la"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Clausura nidificata suum `redde` possidet, `siste` intra `itera` ordinarium reductionem finit, et `siste` intra reductionem nidificatam solam interiorem finit."
+syntax = "reducta ex ordines cum 0 ut total sit ordo { sit numerus pars ← reducta ex ordo cum 0 ut acc sit x { si x < 0 { siste } redde acc + x } redde total + pars }"
+related = ["reducta", "itera"]
+
++++ faber
+incipit {
+    sit numerus cum_clausura ← reducta ex [1, 2, 3] cum 0 ut acc sit x {
+        sit (numerus) → numerus scala ← clausura numerus v → numerus {
+            redde v * 10
+        }
+        redde acc + scala(x)
+    }
+    nota cum_clausura
+
+    sit numerus siste_in_itera ← reducta ex [1, 2, 3] cum 0 ut acc sit x {
+        itera ex [1, 2, 3] sit k {
+            si x + k ≡ 5 {
+                siste
+            }
+        }
+
+        redde acc + x
+    }
+    nota siste_in_itera
+
+    sit lista<lista<numerus>> ordines ← [[2, 3, -1, 9], [4, -1, 8], [-1, 7], [100]]
+    sit numerus nidificata ← reducta ex ordines cum 0 ut total sit ordo {
+        sit numerus summa_ordinis ← reducta ex ordo cum 0 ut acc sit x {
+            si x ≺ 0 {
+                siste
+            }
+
+            redde acc + x
+        }
+
+        si summa_ordinis ≡ 0 {
+            siste
+        }
+
+        redde total + summa_ordinis
+    }
+    nota nidificata
+}
+
++++ text stdout
+60
+1
+9

@@ -1,0 +1,40 @@
++++ toml
+locale = "la"
+term = "reducta-carry-fault-la"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Error intra corpus reductionis cum statu ad `fac`/`cape` externum propagatur sine ullo statu finali."
+syntax = "fac { res ← reducta ex xs cum 0 ut acc sit x { iace \"malum\" } } cape err { ... }"
+related = ["reducta", "iace", "cape"]
+
++++ faber
+functio accipe_positivum(numerus x) → numerus ⇥ textus {
+    si x ≺ 0 {
+        iace "elementum negativum"
+    }
+
+    redde x
+}
+
+incipit {
+    varia numerus fructus ← 99
+    varia textus captum ← "nullum"
+
+    fac {
+        fructus ← reducta ex [3, 4, -1, 8] cum 0 ut acc sit x {
+            sit numerus v ← accipe_positivum(x)
+            redde acc + v
+        }
+    } cape err {
+        captum ← err
+    }
+
+    nota fructus
+    nota captum
+}
+
++++ text stdout
+99
+elementum negativum

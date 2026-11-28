@@ -330,7 +330,12 @@ silence.
 - A target that cannot express a feature rejects it by name; the language is not
   narrowed to fit a target. Grouped arg-extrema are host reductions with one
   reduced source axis; axis syntax lowers to the same grouped statement. Kernel/AIR,
-  TypeScript and Go remain closed by name.
+  TypeScript and Go remain closed by name. Carried-state reductions
+  (`CarriedReduce`, `ReduceNext`, `ReduceStop`) lower to inline MIR folds in
+  `radix-mir-lower` (no closure allocation) and run on `clif`; HIR source
+  emitters refuse them by name (`reducta_carry_target_unsupported`) through
+  `radix-codegen-shared::reject_carried_reduce` until each emitter implements
+  them.
 - The repository is self-contained: nothing in the tree reads or writes outside
   it. No test, script, generator, manifest or CI step climbs above the
   repository root (`../`), names a sibling checkout, hard-codes a home-directory

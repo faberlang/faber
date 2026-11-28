@@ -448,6 +448,19 @@ Before writing any loop, check whether a dedicated construct states the intent:
   body (`∑ from xs let x ∴ 2 * x`), and repeatable `if` guards after the binders
   let a false element contribute the operator identity
   (`corpus/reference/concept/reducta-glyph-en/`).
+- Sequential state fold with early stop → carried-state `reduce <head> with <init> as <carry> [let <bindings>] { … }`
+  (la `reducta <head> cum <init> ut <carry> [sit <bindings>] { … }`). Prefer it
+  over a `mut` accumulator plus `for` loop whenever a pure fold carries state
+  across elements, lockstep sources, or comma-nested heads and may stop early:
+  `return next` accepts the next state, `return carry` keeps the incoming state
+  unchanged, `return null` advances a nullable state to `none`, and `stop`
+  (la `siste`) exits immediately with the last accepted state (discarding any
+  unreturned candidate). Every path must end in `return <value>` or `stop`;
+  empty sources yield `<init>`; faults (`throw` / failable calls) propagate to
+  the enclosing handler with no final state; host effects and writes outside
+  the body's own locals are refused. For per-step host logging, wrap a step or
+  `reduce` inside a `for` loop instead of putting effects in the carried body.
+  Exempla: `corpus/reference/concept/reducta-carry-*-{en,la}/`.
 - Minimum/maximum over a shaped tensor → `reduce via min from` / `reduce via
   max from` (la `reducta via minima` / `reducta via maxima`). The
   canonical form is bodiless — `reduce via max from values` on a statically

@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+term = "reducta-carry-nesting-en"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "A nested closure owns its own `return`, `stop` inside an inner ordinary `for` ends the reduction, and `stop` inside a nested carried reduction ends only the inner reduction."
+syntax = "reduce from rows with 0 as total let row { let int sub ← reduce from row with 0 as acc let x { if x < 0 { stop } return acc + x } return total + sub }"
+related = ["reduce", "for"]
+
++++ faber
+main {
+    # Nested closure owns its own `return` without advancing or stopping the reduction
+    let int with_closure ← reduce from [1, 2, 3] with 0 as acc let x {
+        let (int) → int scale ← lambda int v → int {
+            return v * 10
+        }
+        return acc + scale(x)
+    }
+    print with_closure
+
+    # `stop` inside an inner ordinary `for` ends the reduction directly (not just the inner loop):
+    # x=1: k=1,2,3 -> no hit -> acc=1
+    # x=2: k=1,2 -> 2+2=4 no; k=3 -> 2+3=5 -> stop! yields 1
+    let int stop_in_for ← reduce from [1, 2, 3] with 0 as acc let x {
+        for from [1, 2, 3] let k {
+            if x + k ≡ 5 {
+                stop
+            }
+        }
+
+        return acc + x
+    }
+    print stop_in_for
+
+    # Nested carried-reduction `stop`: inner `stop` ends only the inner reduction,
+    # allowing the outer reduction to accumulate each row's pre-sentinel sum and stop independently.
+    # row 1: [2, 3, -1, 9] -> inner stops at -1 -> sub = 5 -> total = 5
+    # row 2: [4, -1, 8]    -> inner stops at -1 -> sub = 4 -> total = 9
+    # row 3: [-1, 7]       -> inner stops at -1 -> sub = 0 -> outer stops -> yields 9
+    # row 4: [100]         -> never visited
+    let list<list<int>> rows ← [[2, 3, -1, 9], [4, -1, 8], [-1, 7], [100]]
+    let int nested ← reduce from rows with 0 as total let row {
+        let int row_sum ← reduce from row with 0 as acc let x {
+            if x ≺ 0 {
+                stop
+            }
+
+            return acc + x
+        }
+
+        if row_sum ≡ 0 {
+            stop
+        }
+
+        return total + row_sum
+    }
+    print nested
+}
+
++++ text stdout
+60
+1
+9

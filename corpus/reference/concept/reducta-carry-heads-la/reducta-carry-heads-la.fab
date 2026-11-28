@@ -1,0 +1,41 @@
++++ toml
+locale = "la"
+term = "reducta-carry-heads-la"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Reducta cum statu capita parallela `et`, capita commate nidificata, et `siste` ex omnibus stratis exire sustinet."
+syntax = "reducta ex xs et ys, ex zs cum 0 ut acc sit x et y, z { redde acc + x * y + z }"
+related = ["reducta", "itera"]
+
++++ faber
+incipit {
+    sit lista<numerus, magnitudo 3> xs ← [1, 2, 3]
+    sit lista<numerus, magnitudo 3> ys ← [10, 20, 30]
+    sit lista<numerus> zs ← [1, 2]
+
+    sit numerus productum ← reducta ex xs et ys cum 0 ut acc sit x et y {
+        redde acc + x * y
+    }
+    nota productum
+
+    sit numerus craticula ← reducta ex [1, 2, 3], ex zs cum 0 ut acc sit a, b {
+        redde acc + a + b
+    }
+    nota craticula
+
+    sit numerus mixtum ← reducta ex xs et ys, ex zs apud [i, j] cum 0 ut acc sit x et y, z {
+        si i ≡ 1 et j ≡ 1 {
+            siste
+        }
+
+        redde acc + x * y + z
+    }
+    nota mixtum
+}
+
++++ text stdout
+140
+21
+64

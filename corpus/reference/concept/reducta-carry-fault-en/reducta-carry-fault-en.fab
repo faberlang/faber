@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+term = "reducta-carry-fault-en"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "A fault inside a carried-state reduction body propagates to an enclosing `do`/`catch` handler with no final state produced."
+syntax = "do { out ← reduce from xs with 0 as acc let x { throw \"bad\" } } catch err { ... }"
+related = ["reduce", "throw", "catch"]
+
++++ faber
+fn accept_positive(int x) → int ⇥ string {
+    if x ≺ 0 {
+        throw "negative element"
+    }
+
+    return x
+}
+
+main {
+    mut int result ← 99
+    mut string caught ← "none"
+
+    do {
+        result ← reduce from [3, 4, -1, 8] with 0 as acc let x {
+            let int v ← accept_positive(x)
+            return acc + v
+        }
+    } catch err {
+        caught ← err
+    }
+
+    print result
+    print caught
+}
+
++++ text stdout
+99
+negative element

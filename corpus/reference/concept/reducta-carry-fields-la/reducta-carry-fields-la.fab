@@ -1,0 +1,49 @@
++++ toml
+locale = "la"
+term = "reducta-carry-fields-la"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Reducta cum statu campos immutatos, substitutiones constantes et permutationes ex statu intranti sustinet."
+syntax = "reducta ex <fons> cum Status { ... } ut ctx sit <elementum> { redde Status { ... } }"
+related = ["reducta", "genus"]
+
++++ faber
+genus Status {
+    sit numerus servatum
+    sit numerus nota_id
+    sit numerus summa
+}
+
+genus Par {
+    sit numerus sinister
+    sit numerus dexter
+}
+
+incipit {
+    sit Status init_status ← Status { servatum = 7, nota_id = 0, summa = 0 }
+    sit Status finis ← reducta ex [3, 4, 5] cum init_status ut ctx sit x {
+        redde Status {
+            servatum = ctx.servatum,
+            nota_id = 99,
+            summa = ctx.summa + x
+        }
+    }
+    nota finis.servatum
+    nota finis.nota_id
+    nota finis.summa
+
+    sit Par permutatum ← reducta ex [1, 2, 3] cum Par { sinister = 1, dexter = 2 } ut p sit ? {
+        redde Par { sinister = p.dexter, dexter = p.sinister }
+    }
+    nota permutatum.sinister
+    nota permutatum.dexter
+}
+
++++ text stdout
+7
+99
+12
+2
+1

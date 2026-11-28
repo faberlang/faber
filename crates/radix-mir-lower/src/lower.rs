@@ -2848,6 +2848,29 @@ struct BreakableContext {
     /// leaves every lexical resource scope opened above this depth, so those scopes' locals release
     /// on the exiting edge.
     resource_depth: usize,
+    /// Source HIR id of the loop expression that pushed this context, when it came from an
+    /// `Itera*` expression. Carried reductions match this to continue their innermost nest loop.
+    hir_id: Option<HirId>,
+}
+
+/// Active carried-state reduction fold (`reduce <head> with <init> as <carry> { ... }`).
+///
+/// `ReduceNext` stores into `state_local`, releases scopes down to the innermost nest loop's
+/// depth, and jumps to its `perge_target`. `ReduceStop` releases scopes down to entry depth and
+/// exits directly to `exit_block`.
+#[derive(Debug, Clone)]
+struct CarriedReduceContext {
+    state_local: MirLocalId,
+    state_ty: MirType,
+    exit_block: MirBlockId,
+    /// `breakables.len()` before lowering the carried nest.
+    entry_breakables_len: usize,
+    /// `resource_scopes.len()` before lowering the carried nest.
+    entry_resource_depth: usize,
+    /// HIR id(s) of the innermost loop expression(s) in the carried nest.
+    innermost_loop_ids: Vec<HirId>,
+    /// Whether any `ReduceStop` actually jumped to `exit_block`.
+    stop_used: bool,
 }
 
 /// Exact temporaries for one reduction bucket; no per-operation store policy applies. A valued
@@ -3321,6 +3344,7 @@ pub struct FunctionBuilder<'a> {
     /// as the diverging block even when the block was created before the body began.
     last_terminated: Option<MirBlockId>,
     breakables: Vec<BreakableContext>,
+    carried_reduces: Vec<CarriedReduceContext>,
     reduction_fold: Option<ReductionFoldContext>,
     /// Active `reducta via summa … filum` term capture: a valued `redde` inside the captured term
     /// body stores the term value into `term_result` and exits the body — the statements land in
@@ -3457,6 +3481,7 @@ impl<'a> FunctionBuilder<'a> {
             current: None,
             last_terminated: None,
             breakables: Vec::new(),
+            carried_reduces: Vec::new(),
             reduction_fold: None,
             filum_capture: None,
             handlers: Vec::new(),

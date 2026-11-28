@@ -3,10 +3,10 @@
 
 use super::{
     BreakableContext, DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
-    HirExpressionLoweringVisitor, HirRangeKind, HirVisitor, LocalBinding, MirBinOp, MirBlockId, MirConstant, MirError,
-    MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirRuntimeCall, MirStatement, MirStatementKind,
-    MirTerminatorKind, MirType, MirUnOp, MirValueKind, Primitive, RangeGuardParts, RangeIteraLowering,
-    RangeIteraOutcome, RangeProductAxis, Span, Symbol, Type, coordinate_type,
+    HirExpressionLoweringVisitor, HirId, HirRangeKind, HirVisitor, LocalBinding, MirBinOp, MirBlockId, MirConstant,
+    MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirRuntimeCall, MirStatement,
+    MirStatementKind, MirTerminatorKind, MirType, MirUnOp, MirValueKind, Primitive, RangeGuardParts,
+    RangeIteraLowering, RangeIteraOutcome, RangeProductAxis, Span, Symbol, Type, coordinate_type,
 };
 
 impl FunctionBuilder<'_> {
@@ -154,6 +154,7 @@ impl FunctionBuilder<'_> {
             rumpe_target: after_id,
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
+            hir_id: range.hir_id,
         });
         self.switch_to(body_id);
         match (binder, range.body) {
@@ -356,7 +357,7 @@ impl FunctionBuilder<'_> {
         }
 
         let after_id = self.fresh_block(span);
-        self.lower_range_product_level(&axes, body, 0, nest_entry, after_id, span)?;
+        self.lower_range_product_level(&axes, body, 0, nest_entry, after_id, expr.id, span)?;
         self.switch_to(after_id);
         Some(MirOperand::Constant(MirConstant::Unit))
     }
@@ -364,6 +365,10 @@ impl FunctionBuilder<'_> {
     /// Build axis `level`, resetting its counter from its saved start on each entry.
     /// Requires `level < axes.len()`. Sign-split comparisons preserve range inclusion;
     /// exhaustion jumps to `continuation` (the outer increment or overall exit).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "range product recursion carries level state and parent loop id"
+    )]
     pub(super) fn lower_range_product_level(
         &mut self,
         axes: &[RangeProductAxis],
@@ -371,6 +376,7 @@ impl FunctionBuilder<'_> {
         level: usize,
         entry: MirBlockId,
         continuation: MirBlockId,
+        hir_id: HirId,
         span: Span,
     ) -> Option<()> {
         let range_axis = &axes[level];
@@ -419,6 +425,7 @@ impl FunctionBuilder<'_> {
                 rumpe_target: loop_after_id,
                 rumpe_used: false,
                 resource_depth: self.resource_scopes.len(),
+                hir_id: Some(hir_id),
             });
             self.visit_block(body);
             self.breakables.pop();
@@ -426,7 +433,7 @@ impl FunctionBuilder<'_> {
         } else {
             let next_entry = self.fresh_block(span);
             self.terminate_current(MirTerminatorKind::Goto(next_entry), span);
-            self.lower_range_product_level(axes, body, level + 1, next_entry, increment_id, span)?;
+            self.lower_range_product_level(axes, body, level + 1, next_entry, increment_id, hir_id, span)?;
         }
 
         self.switch_to(increment_id);

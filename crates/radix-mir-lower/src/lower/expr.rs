@@ -753,7 +753,7 @@ pub trait HirExpressionLoweringVisitor {
     /// `None`, and never substitutes a placeholder operand.
     fn visit_unsupported_expr(&mut self, kind: &HirExpressionKind, expr: &HirExpression) -> Option<MirOperand>;
 
-    /// Refuse carried-state reduction lowering by name until Part 4 (#2125) lands.
+    /// Lower a carried-state reduction expression (`CarriedReduce`) as an inline CFG fold.
     fn visit_carried_reduce_expr(&mut self, expr: &HirExpression) -> Option<MirOperand>;
 }
 
@@ -1290,12 +1290,6 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
     }
 
     fn visit_carried_reduce_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
-        self.errors.push(MirError {
-            message: "carried-state reduction lowering is not implemented".to_owned(),
-            issue: "reducta_carry_not_lowered".to_owned(),
-            span: expr.span,
-            definition_span: None,
-        });
-        None
+        self.lower_carried_reduce_expr(expr)
     }
 }

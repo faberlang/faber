@@ -338,6 +338,7 @@ impl FunctionBuilder<'_> {
             rumpe_target: after,
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
+            hir_id: None,
         });
         self.visit_block(body);
         self.breakables.pop();

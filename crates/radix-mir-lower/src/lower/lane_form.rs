@@ -583,6 +583,7 @@ impl FunctionBuilder<'_> {
             rumpe_target: done_id,
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
+            hir_id: None,
         });
         self.visit_block(body);
         self.lane_positive_size_params = previous_positive_params;

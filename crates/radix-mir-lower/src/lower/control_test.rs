@@ -1079,6 +1079,7 @@ fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once(
             rumpe_target: target,
             rumpe_used: false,
             resource_depth: builder.resource_scopes.len(),
+            hir_id: None,
         });
         let local = HirLocal {
             def_id: local_def,
@@ -1325,6 +1326,7 @@ fn loop_control_edges_reuse_body_resource_records_on_later_iterations() {
         rumpe_target: second_iteration,
         rumpe_used: false,
         resource_depth: loop_depth,
+        hir_id: None,
     });
 
     builder.lower_perge(Span::default());

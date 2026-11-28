@@ -181,6 +181,7 @@ impl FunctionBuilder<'_> {
             rumpe_target: after_id,
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
+            hir_id: iter.hir_id,
         });
         self.visit_block(iter.body);
         self.breakables.pop();
@@ -785,6 +786,7 @@ impl FunctionBuilder<'_> {
             rumpe_target: after_id,
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
+            hir_id: iter.hir_id,
         });
         self.visit_block(iter.body);
         self.breakables.pop();
@@ -1007,6 +1009,7 @@ impl FunctionBuilder<'_> {
             rumpe_target: after_id,
             rumpe_used: false,
             resource_depth: self.resource_scopes.len(),
+            hir_id: Some(expr.id),
         });
         self.visit_block(body);
         self.breakables.pop();
@@ -1131,6 +1134,7 @@ impl FunctionBuilder<'_> {
                 rumpe_target: after,
                 rumpe_used: false,
                 resource_depth: self.resource_scopes.len(),
+                hir_id: Some(expr.id),
             });
             self.visit_block(&step.body);
             self.breakables.pop();
@@ -1319,6 +1323,7 @@ impl FunctionBuilder<'_> {
                     rumpe_target: after_id,
                     rumpe_used: false,
                     resource_depth: self.resource_scopes.len(),
+                    hir_id: iter.hir_id,
                 });
                 self.visit_block(iter.body);
                 let Some(ctx) = self.breakables.pop() else {
