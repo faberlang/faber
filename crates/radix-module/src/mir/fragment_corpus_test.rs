@@ -1,23 +1,17 @@
-//! Device-call composition and authored-fragment behavioral fixtures.
+//! Device-call composition and ordinary-helper behavioral fixtures.
 //!
-//! Each fixture includes a `@ nucleum` entry; internal fragments have no
+//! Each fixture includes a `@ nucleum` entry; inferred ordinary helpers have no
 //! standalone runtime identity.
 
-use super::{
-    ExpansionBudget, ISSUE_CYCLE, ISSUE_EXPANSION, surviving_fragment_calls_with_metadata, with_budget_override,
-};
+use super::{ExpansionBudget, ISSUE_CYCLE, ISSUE_EXPANSION, with_budget_override};
 use crate::diagnostics::Diagnostic;
-use crate::driver::{self, AnalyzeRequest, Config, Session};
+use crate::driver::{self, AnalyzeRequest, Config, DeviceMode, Session};
 use crate::lexer::Span;
 use crate::mir::MirLoweringOptions;
 use crate::mir::{
-    MirBinOp, MirDeviceRole, MirFunction, MirOperand, MirPlaceBase, MirProgram, MirStatementKind, MirValue,
-    MirValueKind, device_roles_from_hir,
+    MirBinOp, MirCallee, MirDeviceRole, MirFunction, MirOperand, MirPlaceBase, MirProgram, MirStatementKind,
+    MirTerminatorKind, MirValue, MirValueKind, device_roles_from_hir,
 };
-
-// 5c7541f86 (DIE D-02-04): issue values are lowercase.
-const ISSUE_CONTEXT: &str = "nucleum_fragment_context";
-const ISSUE_EFFECT: &str = "nucleum_fragment_effect";
 
 fn assert_wrapper_route(source: &str) {
     let has_entry = source.lines().any(|line| {
@@ -28,7 +22,11 @@ fn assert_wrapper_route(source: &str) {
 }
 
 fn session() -> Session {
-    Session::new(Config::default().with_latin_locale())
+    Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_device_mode(DeviceMode::Eligible),
+    )
 }
 
 fn analyze(source: &str) -> Result<crate::driver::AnalyzedModule, Vec<Diagnostic>> {
@@ -38,7 +36,10 @@ fn analyze(source: &str) -> Result<crate::driver::AnalyzedModule, Vec<Diagnostic
 
 fn lower(source: &str) -> Result<(crate::driver::AnalyzedModule, MirProgram), Vec<crate::mir::MirError>> {
     let analysis = analyze(source).unwrap_or_else(|errors| panic!("analyze must succeed: {errors:?}"));
-    let lowered = crate::mir::lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())?;
+    let lowered = crate::mir::lower_analyzed_unit(
+        analysis.application_view(),
+        MirLoweringOptions { infer_kernel_helpers: true, ..Default::default() },
+    )?;
     let program = lowered.validated.program().clone();
     drop(lowered);
     Ok((analysis, program))
@@ -57,14 +58,6 @@ fn arg<'a>(args: &'a [crate::diagnostics::DiagnosticArg], name: &str) -> Option<
         .map(|arg| arg.value.as_str())
 }
 
-fn spanned(source: &str, span: Span) -> &str {
-    let start = span.start as usize;
-    let end = span.end as usize;
-    source
-        .get(start..end)
-        .unwrap_or_else(|| panic!("span {span:?} out of range for:\n{source}"))
-}
-
 fn find_range(source: &str, needle: &str) -> (u32, u32) {
     let start = source
         .find(needle)
@@ -77,21 +70,6 @@ fn span_in(span: Span, source: &str, needle: &str) -> bool {
     span.start < end && span.end > start
 }
 
-fn expect_analyze_issue<'a>(errors: &'a [Diagnostic], issue: &str, reason: &str) -> &'a Diagnostic {
-    errors
-        .iter()
-        .find(|err| err.issue() == Some(issue) && arg(&err.args, "reason") == Some(reason))
-        .unwrap_or_else(|| panic!("expected {issue} reason={reason}, got {errors:?}"))
-}
-
-/// Check-time kernel legality: a kernel's call to a non-kernel callee.
-fn expect_analyze_call_issue<'a>(errors: &'a [Diagnostic], callee: &str) -> &'a Diagnostic {
-    errors
-        .iter()
-        .find(|err| err.issue() == Some("nucleum_host_call") && arg(&err.args, "callee") == Some(callee))
-        .unwrap_or_else(|| panic!("expected nucleum_host_call callee={callee}, got {errors:?}"))
-}
-
 fn expect_lower_issue<'a>(errors: &'a [crate::mir::MirError], issue: &str) -> &'a crate::mir::MirError {
     errors
         .iter()
@@ -99,44 +77,100 @@ fn expect_lower_issue<'a>(errors: &'a [crate::mir::MirError], issue: &str) -> &'
         .unwrap_or_else(|| panic!("expected {issue}, got {errors:?}"))
 }
 
-fn kernel_function<'a>(functions: &'a [MirFunction], analysis: &crate::driver::AnalyzedModule) -> &'a MirFunction {
-    let roles = device_roles_from_hir(&analysis.hir);
-    functions
+fn source_id(analysis: &crate::driver::AnalyzedModule, name: &str) -> radix_hir::DefId {
+    analysis
+        .hir
+        .items
         .iter()
-        .find(|function| {
-            function
-                .source
-                .is_some_and(|source| roles.get(&source) == Some(&MirDeviceRole::Kernel))
+        .find_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(function) if analysis.interner.resolve(function.name) == name => {
+                Some(item.def_id)
+            }
+            _ => None,
         })
-        .unwrap_or_else(|| panic!("wrapper @ nucleum entry missing from {functions:#?}"))
+        .unwrap_or_else(|| panic!("source function {name} missing from HIR"))
 }
 
-fn assert_composed(source: &str) {
+fn named_kernel<'a>(
+    functions: &'a [MirFunction],
+    analysis: &crate::driver::AnalyzedModule,
+    name: &str,
+) -> &'a MirFunction {
+    let source = source_id(analysis, name);
+    functions
+        .iter()
+        .find(|function| function.source == Some(source) && function.shader_stage.is_some())
+        .unwrap_or_else(|| panic!("kernel {name} missing from {functions:#?}"))
+}
+
+fn assert_entry_composes(source: &str, entry_name: &str, helpers: &[&str], operations: &[MirBinOp]) {
     let (analysis, lowered) = lower(source).unwrap_or_else(|errors| panic!("legal wrapper must compose: {errors:?}"));
-    let roles = device_roles_from_hir(&analysis.hir);
+    let helper_ids = helpers
+        .iter()
+        .map(|name| source_id(&analysis, name))
+        .collect::<Vec<_>>();
+    let entry = named_kernel(&lowered.functions, &analysis, entry_name);
+    let found_operations = entry
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { op, .. }, .. }, .. } => Some(*op),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for operation in operations {
+        assert!(
+            found_operations.contains(operation),
+            "{entry_name} MIR lacks {operation:?}: {entry:#?}"
+        );
+    }
+    let helper_function_ids = lowered
+        .functions
+        .iter()
+        .filter_map(|function| {
+            function
+                .source
+                .filter(|source| helper_ids.contains(source))
+                .map(|_| function.id)
+        })
+        .collect::<Vec<_>>();
+    let calls_helper = |callee: &MirCallee| match callee {
+        MirCallee::Definition { source, .. } => helper_ids.contains(source),
+        MirCallee::Function(id) => helper_function_ids.contains(id),
+        MirCallee::Closure(_) | MirCallee::Value(_) => false,
+    };
     assert!(
-        surviving_fragment_calls_with_metadata(
-            &lowered.functions,
-            &[],
-            &roles,
-            &crate::mir::MirDeviceFunctionMetadataMap::default(),
-        )
-        .is_empty(),
-        "no fragment call may survive the wrapper route: {:#?}",
-        lowered.functions
+        entry.blocks.iter().all(|block| {
+            block.statements.iter().all(
+                |statement| !matches!(&statement.kind, MirStatementKind::Call { callee, .. } if calls_helper(callee)),
+            ) && !matches!(&block.terminator.kind, MirTerminatorKind::TryCall { callee, .. } if calls_helper(callee))
+        }),
+        "calls to composed helpers survive in {entry_name}: {entry:#?}"
     );
 }
 
-#[test]
-fn definition_host_callable_emphasizes_fragment_body() {
-    let source = r"
-functio host_add(f32 x) → f32 {
-    redde x
+fn named_function<'a>(
+    functions: &'a [MirFunction],
+    analysis: &crate::driver::AnalyzedModule,
+    name: &str,
+) -> &'a MirFunction {
+    let source = source_id(analysis, name);
+    functions
+        .iter()
+        .find(|function| function.source == Some(source) && function.shader_stage.is_none())
+        .unwrap_or_else(|| panic!("host function {name} missing from {functions:#?}"))
 }
 
-@ nucleum fragment
+#[test]
+fn transitive_ordinary_helpers_compose_into_the_kernel_body() {
+    let source = r"
+functio leaf(f32 x) → f32 {
+    redde x * 2.0
+}
+
 functio helper(f32 x) → f32 {
-    redde host_add(x)
+    redde leaf(x) + 1.0
 }
 
 @ nucleum
@@ -144,85 +178,82 @@ functio k(f32 x) → f32 {
     redde helper(x)
 }
 ";
-    let errors = analyze_err(source);
-    let err = expect_analyze_issue(&errors, ISSUE_CONTEXT, "host_callable");
-    assert_eq!(arg(&err.args, "site"), Some("definition"));
-    assert!(
-        crate::test_support::args_have_no_legacy_message(&err.args),
-        "definition diagnostic must keep catalog identity: {:?}",
-        err.args
-    );
-    let span = err.span.expect("definition diagnostic needs a span");
-    assert!(
-        span_in(span, source, "host_add(x)"),
-        "definition-site CONTEXT must emphasize the fragment body, span={span:?}"
-    );
-    assert!(
-        !span_in(span, source, "redde helper(x)"),
-        "definition-site CONTEXT must not point at the wrapper call, span={span:?}"
-    );
+    assert_entry_composes(source, "k", &["leaf", "helper"], &[MirBinOp::Mul, MirBinOp::Add]);
 }
 
 #[test]
-fn instantiation_host_callable_emphasizes_call_site() {
+fn one_ordinary_helper_remains_host_callable_and_composes_for_a_kernel() {
     let source = r"
-@ nucleum fragment
 functio helper(f32 x) → f32 {
-    redde x
-}
-
-@ nucleum
-functio k(f32 x) → f32 {
-    redde helper(x)
+    redde x + 1.0
 }
 
 functio host(f32 x) → f32 {
     redde helper(x)
 }
+
+@ nucleum
+functio k(f32 x) → f32 {
+    redde helper(x)
+}
 ";
-    let analysis = analyze(source).unwrap_or_else(|errors| panic!("host→fragment analyzes: {errors:?}"));
-    let errors = crate::mir::lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
-        .expect_err("host→fragment must fail at instantiation");
-    let err = expect_lower_issue(&errors, ISSUE_CONTEXT);
-    assert_eq!(
-        spanned(source, err.span),
-        "helper(x)",
-        "instantiation CONTEXT must emphasize the host call, span={:?}",
-        err.span
-    );
+    let (analysis, lowered) = lower(source).unwrap_or_else(|errors| panic!("shared helper must compose: {errors:?}"));
+    let helper = source_id(&analysis, "helper");
+    let host = named_function(&lowered.functions, &analysis, "host");
+    assert!(host.blocks.iter().any(|block| block.statements.iter().any(|statement| {
+        matches!(&statement.kind, MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } if *source == helper)
+    })), "host MIR must retain its ordinary helper call: {host:#?}");
+    let kernel = named_kernel(&lowered.functions, &analysis, "k");
     assert!(
-        !span_in(err.span, source, "redde x"),
-        "instantiation CONTEXT must not emphasize the fragment definition body, span={:?}",
-        err.span
+        kernel
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Assign {
+                        value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Add, .. }, .. },
+                        ..
+                    }
+                )
+            }),
+        "kernel MIR must contain helper arithmetic: {kernel:#?}"
     );
-    let host_fn = source.find("functio host(").expect("host function");
-    assert!(
-        err.span.start as usize >= host_fn,
-        "call-site primary span must sit in the host function, span={:?}",
-        err.span
-    );
+    assert_entry_composes(source, "k", &["helper"], &[MirBinOp::Add]);
 }
 
 #[test]
-fn definition_effect_through_wrapper_keeps_identifier() {
+fn a_host_effect_helper_is_rejected_with_kernel_call_diagnostic_identity_and_span() {
     let source = r"
-@ nucleum fragment
-functio helper(f32 x) → f32 {
+functio noisy(f32 x) → f32 {
     scribe x
     redde x
 }
 
 @ nucleum
 functio k(f32 x) → f32 {
-    redde helper(x)
+    redde noisy(x)
 }
 ";
     let errors = analyze_err(source);
-    let err = expect_analyze_issue(&errors, ISSUE_EFFECT, "host_io");
-    let span = err.span.expect("effect diagnostic needs a span");
+    let err = errors
+        .iter()
+        .find(|err| {
+            err.code == Some("SEM008")
+                && err.issue() == Some("nucleum_host_call")
+                && arg(&err.args, "callee") == Some("noisy")
+                && arg(&err.args, "reason") == Some("not_a_kernel")
+        })
+        .unwrap_or_else(|| panic!("expected SEM008:nucleum_host_call for noisy, got {errors:?}"));
     assert!(
-        span_in(span, source, "scribe x"),
-        "effect span must sit on the forbidden form: {span:?}"
+        span_in(
+            err.span
+                .expect("host-call diagnostic needs an offending span"),
+            source,
+            "noisy(x)"
+        ),
+        "diagnostic span must identify the kernel's illegal helper call: {err:?}"
     );
 }
 
@@ -244,12 +275,11 @@ functio k(textus x) → textus {
 }
 
 #[test]
-fn matrix_entry_to_fragment_composes_through_wrapper() {
-    assert_composed(
+fn matrix_entry_to_ordinary_helper_composes_through_wrapper() {
+    assert_entry_composes(
         r"
-@ nucleum fragment
 functio helper(f32 x) → f32 {
-    redde x
+    redde x + 1.0
 }
 
 @ nucleum
@@ -257,21 +287,22 @@ functio k(f32 x) → f32 {
     redde helper(x)
 }
 ",
+        "k",
+        &["helper"],
+        &[MirBinOp::Add],
     );
 }
 
 #[test]
-fn matrix_fragment_to_fragment_to_entry_composes() {
-    assert_composed(
+fn matrix_transitive_ordinary_helpers_compose() {
+    assert_entry_composes(
         r"
-@ nucleum fragment
 functio inner(f32 x) → f32 {
-    redde x
+    redde x * 2.0
 }
 
-@ nucleum fragment
 functio outer(f32 x) → f32 {
-    redde inner(x)
+    redde inner(x) + 1.0
 }
 
 @ nucleum
@@ -279,18 +310,18 @@ functio k(f32 x) → f32 {
     redde outer(x)
 }
 ",
+        "k",
+        &["inner", "outer"],
+        &[MirBinOp::Mul, MirBinOp::Add],
     );
 }
 
 #[test]
 fn matrix_entry_to_kernel_helper_composes() {
-    // DFV2-4: device code may call device code — entry or helper. The v1
-    // nested-dispatch reject is gone; the kernel-helper call composes before
-    // validation, transitively through the fragment it wraps.
+    // The authored helper is ordinary, and both kernel entries remain present.
     let source = r"
-@ nucleum fragment
 functio helper(f32 x) → f32 {
-    redde x
+    redde x + 1.0
 }
 
 @ nucleum
@@ -303,59 +334,30 @@ functio outer(f32 x) → f32 {
     redde inner(x)
 }
 ";
-    let (analysis, lowered) = lower(source).unwrap_or_else(|errors| panic!("entry→helper must compose: {errors:?}"));
+    let analysis = analyze(source).unwrap_or_else(|errors| panic!("both kernel entries must analyze: {errors:?}"));
     let roles = device_roles_from_hir(&analysis.hir);
-    assert!(
-        surviving_fragment_calls_with_metadata(
-            &lowered.functions,
-            &[],
-            &roles,
-            &crate::mir::MirDeviceFunctionMetadataMap::default(),
-        )
-        .is_empty(),
-        "no device call may survive kernel-helper composition: {:#?}",
-        lowered.functions
-    );
+    for name in ["inner", "outer"] {
+        let source = source_id(&analysis, name);
+        assert_eq!(
+            roles.get(&source),
+            Some(&MirDeviceRole::Kernel),
+            "{name} must remain a kernel entry"
+        );
+    }
+    // Lowering inlines private `inner` into `outer`; its arithmetic is proved in the outer MIR.
+    assert_entry_composes(source, "outer", &["helper", "inner"], &[MirBinOp::Add]);
 }
 
 #[test]
-fn matrix_fragment_to_entry_is_rejected() {
+fn matrix_entry_to_ordinary_nested_helpers_compose() {
     let source = r"
 @ nucleum
-functio k(f32 x) → f32 {
-    redde x
-}
-
-@ nucleum fragment
 functio helper(f32 x) → f32 {
-    redde k(x)
+    redde x * 2.0
 }
 
-@ nucleum
-functio wrap(f32 x) → f32 {
-    redde helper(x)
-}
-";
-    let errors = analyze_err(source);
-    let err = expect_analyze_issue(&errors, ISSUE_CONTEXT, "entry_callee");
-    assert_eq!(arg(&err.args, "site"), Some("definition"));
-    let span = err.span.expect("entry_callee needs a span");
-    assert!(
-        span_in(span, source, "k(x)"),
-        "Fragment→Entry must point at the fragment call: {span:?}"
-    );
-}
-
-#[test]
-fn matrix_entry_to_ordinary_is_rejected() {
-    let source = r"
 functio host_add(f32 x) → f32 {
-    redde x
-}
-
-@ nucleum
-functio helper(f32 x) → f32 {
-    redde x
+    redde x + 1.0
 }
 
 @ nucleum
@@ -363,30 +365,15 @@ functio k(f32 x) → f32 {
     redde host_add(helper(x))
 }
 ";
-    let errors = analyze_err(source);
-    let err = expect_analyze_call_issue(&errors, "host_add");
-    assert_eq!(
-        spanned(source, err.span.expect("call diagnostic needs a span")),
-        "host_add(helper(x))",
-        "nucleus→ordinary span must be the host call"
-    );
+    assert_entry_composes(source, "k", &["helper", "host_add"], &[MirBinOp::Mul, MirBinOp::Add]);
 }
 
 /// Compose `k(x)` → `twice(arg)` and return the entry plus the operands of its one add.
 fn composed_twice_add(source: &str) -> (MirFunction, MirOperand, MirOperand) {
     let (analysis, lowered) =
         lower(source).unwrap_or_else(|errors| panic!("eval-once fixture must compose: {errors:?}"));
-    let roles = device_roles_from_hir(&analysis.hir);
-    assert!(
-        surviving_fragment_calls_with_metadata(
-            &lowered.functions,
-            &[],
-            &roles,
-            &crate::mir::MirDeviceFunctionMetadataMap::default(),
-        )
-        .is_empty()
-    );
-    let entry = kernel_function(&lowered.functions, &analysis).clone();
+    assert_entry_composes(source, "k", &["twice"], &[MirBinOp::Add]);
+    let entry = named_kernel(&lowered.functions, &analysis, "k").clone();
     let add_uses = entry
         .blocks
         .iter()
@@ -469,8 +456,11 @@ functio k(f32 x) → f32 {
 }
 ";
     let analysis = analyze(source).unwrap_or_else(|errors| panic!("cycle analyzes: {errors:?}"));
-    let errors = crate::mir::lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
-        .expect_err("cycle must fail closed");
+    let errors = crate::mir::lower_analyzed_unit(
+        analysis.application_view(),
+        MirLoweringOptions { infer_kernel_helpers: true, ..Default::default() },
+    )
+    .expect_err("cycle must fail closed");
     let err = expect_lower_issue(&errors, ISSUE_CYCLE);
     assert!(span_in(err.span, source, "pong(x)") || span_in(err.span, source, "ping(x)"));
 }
@@ -491,8 +481,11 @@ functio k(f32 x) → f32 {
     let budget = ExpansionBudget { max_concrete_instances: 0, ..ExpansionBudget::DOCUMENTED_DEFAULTS };
     with_budget_override(budget, || {
         let analysis = analyze(source).unwrap_or_else(|errors| panic!("budget fixture analyzes: {errors:?}"));
-        let errors = crate::mir::lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
-            .expect_err("budget override must fail closed");
+        let errors = crate::mir::lower_analyzed_unit(
+            analysis.application_view(),
+            MirLoweringOptions { infer_kernel_helpers: true, ..Default::default() },
+        )
+        .expect_err("budget override must fail closed");
         let err = expect_lower_issue(&errors, ISSUE_EXPANSION);
         assert!(
             span_in(err.span, source, "helper(x)"),
