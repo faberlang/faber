@@ -539,6 +539,16 @@ fn kernel_package_round_trip_preserves_visibility_roles() {
     );
     assert_eq!(kernel_item(&loaded.nucleum, "k").visibility, NucleumVisibility::Public);
     assert_eq!(kernel_item(&loaded.nucleum, "secret").visibility, NucleumVisibility::Private);
+    for name in ["k", "secret"] {
+        let body = kernel_item(&loaded.nucleum, name)
+            .body
+            .as_ref()
+            .expect("body survives package round trip");
+        assert!(
+            body.effect_summary.is_empty(),
+            "{name} must not acquire device effects on the wire"
+        );
+    }
 }
 
 #[test]
