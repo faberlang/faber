@@ -2635,6 +2635,46 @@ fn mixed_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
     assert!(builder.blocks[entry.0 as usize].terminator.is_none());
 }
 
+#[test]
+fn mixed_lockstep_authored_step_is_refused_before_collection_evaluation() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(numerus);
+    let list = types.array(numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let collection = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Array(vec![radix_hir::HirArrayElement::Expr(int_literal(1, numerus, HirId(6)))]),
+        ty: Some(list),
+        span: Span::default(),
+    };
+    let mut range = implied_lockstep_source(-3, HirRangeKind::Inclusive, HirId(2), numerus, interval);
+    if let HirExpressionKind::Intervallum { step, .. } = &mut range.kind {
+        *step = Some(Box::new(neg_int_literal(2, numerus, HirId(7))));
+    }
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let result = builder.lower_itera_lockstep_expr(
+        &[collection, range],
+        &[],
+        &[(BINDER, ITEM), (DefId(32), Symbol(8))],
+        &body,
+        &expr,
+    );
+    assert!(result.is_none());
+    assert_eq!(builder.errors.len(), 1);
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .all(|block| block.statements.is_empty())
+    );
+    assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+}
+
 /// Build an implied-zero range source with a literal bound.
 fn implied_lockstep_source(
     end: i64,
