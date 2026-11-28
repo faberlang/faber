@@ -10,7 +10,7 @@
 //! because the radix unit-test harness compiles bare source without the
 //! en-locale lex pack.
 
-use crate::builtins::faults::FaultFamilyKind;
+use crate::builtins::faults::{FaultFamilyKind, family_type};
 use crate::test_support::analyze_source_la;
 use radix_hir::{HirEnum, HirItem, HirItemKind, HirModule};
 use radix_runtime_contract::fault_codes::{FAULT_CODES, fault_code};
@@ -272,4 +272,53 @@ fn fault_enum(item: &HirItem) -> &HirEnum {
         panic!("the fault item must be an enum declaration");
     };
     genus
+}
+
+/// Sink sites read one interned union type per registered family.
+#[test]
+fn family_type_interns_the_registered_union() {
+    let mut types = crate::TypeTable::new();
+    let mut resolver = crate::Resolver::new();
+    let mut interner = radix_lexer::Interner::new();
+    crate::builtins::register(&mut resolver, &mut types, &mut interner);
+    for kind in FaultFamilyKind::ALL {
+        let ty = family_type(&resolver, &mut types, &mut interner, kind)
+            .unwrap_or_else(|| panic!("{} registers through the prelude", kind.latin()));
+        let crate::Type::Enum(def_id) = types.get(ty) else {
+            panic!("{} delivers an enum type to sinks", kind.latin());
+        };
+        assert!(
+            def_id.is_builtin(),
+            "{} keeps the builtin identity",
+            kind.latin()
+        );
+    }
+}
+
+/// A family whose name a user declaration owns delivers no sink type.
+#[test]
+fn family_type_stays_unavailable_for_a_user_owned_name() {
+    let mut types = crate::TypeTable::new();
+    let mut resolver = crate::Resolver::new();
+    let mut interner = radix_lexer::Interner::new();
+    let name = interner.intern("IndexFault");
+    let owner_def_id = resolver.fresh_def_id();
+    let enum_def_id = resolver.fresh_def_id();
+    let defined = resolver.define(crate::Symbol {
+        def_id: owner_def_id,
+        name,
+        kind: crate::SymbolKind::Enum,
+        ty: Some(types.intern(crate::Type::Enum(enum_def_id))),
+        mutable: false,
+        span: radix_lexer::Span::default(),
+    });
+    assert!(
+        defined.is_ok(),
+        "the user declaration precedes registration"
+    );
+    crate::builtins::register(&mut resolver, &mut types, &mut interner);
+    assert!(
+        family_type(&resolver, &mut types, &mut interner, FaultFamilyKind::Index).is_none(),
+        "a user-owned family name delivers no sink type"
+    );
 }

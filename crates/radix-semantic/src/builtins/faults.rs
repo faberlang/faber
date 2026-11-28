@@ -29,7 +29,7 @@ use radix_lexer::{Interner, Span};
 use radix_types::Primitive;
 use serde::{Deserialize, Serialize};
 
-use crate::{Resolver, TypeTable};
+use crate::{Resolver, TypeId, TypeTable};
 
 /// Embedded canonical source of the built-in fault families.
 const FAULTS_SOURCE: &str = include_str!("../../../../runtime/faults.fab");
@@ -273,6 +273,24 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
             );
         }
     }
+}
+
+/// The interned union type of one registered family.
+///
+/// Sink sites call this to deliver a family into an accumulating trap hole.
+/// `None` means registration skipped the family (a user declaration owns the
+/// name), so the caller keeps its ordinary channel type. Shares the
+/// builtin-range identity lookup with [`def_id`]; `interner` must be the
+/// resolver's analysis interner.
+#[must_use]
+pub(crate) fn family_type(
+    resolver: &Resolver,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    kind: FaultFamilyKind,
+) -> Option<TypeId> {
+    let def_id = def_id(resolver, interner, kind)?;
+    Some(types.intern(crate::Type::Enum(def_id)))
 }
 
 /// Lookup the builtin definition id of one family.
