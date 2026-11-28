@@ -128,6 +128,9 @@ fn implied_loop_with_negative_bound_and_step_keeps_its_range_witness() {
         else {
             panic!("expected interval");
         };
+        // The node flag carries the same fact as the witness list: the
+        // `usque` head implies the zero start, the written `ab 0` does not.
+        assert_eq!(*implied_start, index == 0);
         assert!(matches!(
             start.kind,
             HirExpressionKind::Literal(HirLiteral::Int(0))

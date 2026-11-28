@@ -144,6 +144,34 @@ fn semantic_implied_start_requires_zero_even_without_presentation_witness() {
 }
 
 #[test]
+fn witness_and_node_flag_must_agree_in_both_directions() {
+    // Witness without the node flag: the bridge is out of sync.
+    assert!(matches!(
+        range_start(HirLiteral::Int(0), false, &[HirId(77)]),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "implied_range_start_not_implied",
+            anchor: 77
+        })
+    ));
+    // Node flag without a witness: the presentation lost the range word.
+    assert!(matches!(
+        range_start(HirLiteral::Int(0), true, &[]),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "implied_range_start_unwitnessed",
+            anchor: 77
+        })
+    ));
+    // A flagged nonzero start is refused even when no witness names it.
+    assert!(matches!(
+        range_start(HirLiteral::Int(2), true, &[]),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "implied_range_start_not_zero",
+            anchor: 77
+        })
+    ));
+}
+
+#[test]
 fn implied_and_explicit_ranges_survive_both_wire_formats() {
     for implied in [true, false] {
         let witnesses = if implied { &[HirId(77)][..] } else { &[] };
@@ -152,11 +180,18 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
             panic!("expected function");
         };
         let range = function.body.as_mut().unwrap().expr.as_mut().unwrap();
-        let HirExpressionKind::Intervallum { step, kind, .. } = &mut range.kind else {
+        let HirExpressionKind::Intervallum {
+            step,
+            kind,
+            implied_start: node_flag,
+            ..
+        } = &mut range.kind
+        else {
             panic!("expected interval");
         };
         if implied {
             *kind = HirRangeKind::Inclusive;
+            *node_flag = true;
             *step = Some(Box::new(HirExpression {
                 id: HirId(80),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
@@ -207,6 +242,8 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
                 assert!(matches!(kind, HirRangeKind::Exclusive));
                 assert!(step.is_none());
             }
+            // The flag rides both codecs and stays synchronized with the witness.
+            assert_eq!(*implied_start, implied);
         }
     }
 }
@@ -230,4 +267,75 @@ fn msgpack_rejects_invalid_implied_start_but_accepts_explicit_start() {
             ))
         ));
     }
+}
+
+/// A folded module constant keeps its authored body for re-emission; its
+/// implied-range witnesses and node flags must agree there too.
+fn constant_authored_artifact(witnessed: bool) -> crate::artifact::HirArtifact {
+    let mut artifact = stub_artifact();
+    let authored = HirExpression {
+        id: HirId(90),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(HirExpression {
+                id: HirId(91),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+                ty: None,
+                span: Span::default(),
+            }),
+            end: Box::new(HirExpression {
+                id: HirId(92),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(4)),
+                ty: None,
+                span: Span::default(),
+            }),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: true,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    artifact.hir.items.push(radix_hir::HirItem {
+        annotations: Vec::new(),
+        id: HirId(93),
+        def_id: radix_types::DefId(1),
+        kind: HirItemKind::Constant(radix_hir::HirConst {
+            name: radix_lexer::Symbol(1),
+            ty: None,
+            value: HirExpression {
+                id: HirId(94),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(10)),
+                ty: None,
+                span: Span::default(),
+            },
+            mutable: false,
+            is_await: false,
+            statica: Some(radix_hir::HirStatic {
+                authored: Some(Box::new(authored)),
+                size_decl: false,
+            }),
+        }),
+        span: Span::default(),
+    });
+    if witnessed {
+        artifact.presentation.implied_range_starts.push(HirId(90));
+    }
+    artifact
+}
+
+#[test]
+fn folded_module_constant_body_keeps_witness_and_flag_in_agreement() {
+    let artifact = constant_authored_artifact(true);
+    let bytes = encode(&artifact).expect("encode artifact");
+    decode(&bytes).expect("agreed witness and flag in an authored constant body is valid");
+
+    let unwitnessed = constant_authored_artifact(false);
+    let bytes = encode(&unwitnessed).expect("encode artifact");
+    assert!(matches!(
+        decode(&bytes),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "implied_range_start_unwitnessed",
+            anchor: 90
+        })
+    ));
 }

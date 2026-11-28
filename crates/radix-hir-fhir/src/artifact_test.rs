@@ -322,3 +322,14 @@ fn the_wire_schema_version_covers_the_thread_lane_directive_shape() {
         );
     }
 }
+
+#[test]
+fn the_wire_schema_version_covers_the_implied_range_start_flag() {
+    const {
+        assert!(
+            SCHEMA_VERSION >= 92,
+            "the Intervallum `implied_start` flag rides the wire as data from schema 92; \
+             presentation witnesses and node flags must agree"
+        );
+    }
+}
