@@ -393,6 +393,42 @@ fn kernel_errors_from(diagnostics: &[SemanticError]) -> Vec<SemanticError> {
 }
 
 #[test]
+fn a_transitive_host_effect_is_rejected_only_at_the_device_call() {
+    let config = |infer_kernel_helpers| {
+        let mut config = PassConfig::for_target(Target::HirRust);
+        config.infer_kernel_helpers = infer_kernel_helpers;
+        config
+    };
+    let helpers = r"
+functio noisy(f32 x) → f32 { nota x redde x }
+functio wrapper(f32 x) → f32 { redde noisy(x) }
+";
+    for infer_kernel_helpers in [false, true] {
+        let host = analyze_source_with_config_la(
+            &format!("{helpers}\nfunctio host(f32 x) → f32 {{ redde wrapper(x) }}"),
+            config(infer_kernel_helpers),
+        );
+        assert!(host.success(), "{:?}", host.diagnostics);
+        let device = analyze_source_with_config_la(
+            &format!(
+                "{helpers}\n@ nucleum\n@ publica\nfunctio k(f32 x) → f32 {{ redde wrapper(x) }}"
+            ),
+            config(infer_kernel_helpers),
+        );
+        let errors = kernel_errors_from(&device.diagnostics);
+        assert!(
+            errors.iter().any(|error| {
+                crate::semantic_spec(error.kind).code == "SEM008"
+                    && error.issue() == Some("nucleum_host_call")
+                    && arg(error, "callee") == Some("wrapper")
+                    && arg(error, "reason") == Some("not_a_kernel")
+            }),
+            "transitive host effect must refuse the device call: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn a_call_to_an_ordinary_function_is_rejected_without_helper_proof() {
     expect_kernel_error(
         r"

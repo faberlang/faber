@@ -390,6 +390,18 @@ functio host_effect(f32 x) → f32 {
 }
 
 #[test]
+fn transitive_host_effect_in_a_lane_is_declined() {
+    let helpers = r"
+functio noisy(f32 x) → f32 { nota x redde x }
+functio wrapper(f32 x) → f32 { redde noisy(x) }
+";
+    rejected_with_inferred_helpers(
+        &kernel(helpers, "out[i] ← wrapper(value)"),
+        "unproved_call_effect",
+    );
+}
+
+#[test]
 fn ordinary_helper_writing_a_tensor_parameter_outside_the_lane_is_declined() {
     let helper = r"
 functio poke(varia tensor<f32, [4]> target, f32 value) → vacuum {

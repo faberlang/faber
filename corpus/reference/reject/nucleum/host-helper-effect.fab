@@ -1,0 +1,34 @@
++++ toml
+term = "kernel-host-helper-effect"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "redde_stmt", "nota_stmt", "call_expr", "expression"]
+category = "kernel"
+canonical = false
+summary = "A host-effect helper remains callable on the host but is not device-legal, even through a wrapper."
+syntax = "return wrapper(x)"
+related = ["nucleum", "nota"]
+locale = "en"
+diagnostics = ["SEM008:nucleum_host_call"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn noisy(f32 x) → f32 {
+    print x
+    return x
+}
+
+fn wrapper(f32 x) → f32 {
+    return noisy(x)
+}
+
+fn host(f32 x) → f32 {
+    return wrapper(x)
+}
+
+@ kernel
+@ public
+fn launch(f32 x) → f32 {
+    return wrapper(x)
+}
