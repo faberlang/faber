@@ -3686,6 +3686,19 @@ pub(super) struct NumericShape {
 }
 
 impl NumericShape {
+    /// Strip integer storage policy while retaining its primitive and width.
+    /// Other numeric and generic families keep their operator semantics.
+    #[allow(dead_code)]
+    pub(super) fn without_integer_policy(mut self) -> Self {
+        if self.prim == Primitive::Numerus
+            && !self.is_decimal()
+            && matches!(self.family, IntFamily::Modular | IntFamily::Saturating)
+        {
+            self.family = IntFamily::Plain;
+        }
+        self
+    }
+
     /// Whether this shape represents a decimal-scaled numeric carrier.
     pub(super) fn is_decimal(self) -> bool {
         self.width.is_some_and(NumericWidth::is_decimal)
@@ -3810,3 +3823,7 @@ pub(super) fn numeric_literal_family(expr: &HirExpression) -> Option<Primitive> 
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "ops_integer_policy_shape_test.rs"]
+mod integer_policy_shape_test;
