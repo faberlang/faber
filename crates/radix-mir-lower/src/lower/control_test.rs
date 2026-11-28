@@ -2663,6 +2663,47 @@ fn implied_lockstep_source(
 }
 
 #[test]
+fn bound_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(numerus);
+    let list = types.array(numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let referenced = types.reference(radix_types::SemanticMutability::Mutable, interval);
+    for range_ty in [interval, referenced] {
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        let collection = HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Array(vec![radix_hir::HirArrayElement::Expr(int_literal(1, numerus, HirId(2)))]),
+            ty: Some(list),
+            span: Span::default(),
+        };
+        let range = HirExpression {
+            id: HirId(3),
+            kind: HirExpressionKind::Path(DefId(71)),
+            ty: Some(range_ty),
+            span: Span::default(),
+        };
+        let body = HirBlock::simple(Vec::new(), None, Span::default());
+        let expr =
+            HirExpression { id: HirId(4), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+        let result = builder.lower_itera_lockstep_expr(
+            &[collection, range],
+            &[],
+            &[(BINDER, ITEM), (DefId(32), Symbol(8))],
+            &body,
+            &expr,
+        );
+        assert!(result.is_none());
+        assert_eq!(builder.errors.len(), 1);
+        assert!(builder.blocks[entry.0 as usize].statements.is_empty());
+        assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+    }
+}
+
+#[test]
 fn implied_lockstep_ranges_are_refused_before_evaluating_bounds() {
     for (first, second) in [
         ((0, HirRangeKind::Inclusive), (1, HirRangeKind::Exclusive)),

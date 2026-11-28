@@ -840,8 +840,8 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
         }
-        // Do not apply the collection mismatch law to ranges without a ruling.
-        // Inspect the entire head before evaluating any source.
+        // Inspect the entire head before evaluating any source, including
+        // ranges held in bindings rather than written as literals.
         for source in sources {
             match &source.kind {
                 HirExpressionKind::Intervallum { step: Some(step), implied_start: true, .. } => {
@@ -851,7 +851,15 @@ impl FunctionBuilder<'_> {
                     ));
                     return None;
                 }
-                HirExpressionKind::Intervallum { .. } => {
+                _ if matches!(source.kind, HirExpressionKind::Intervallum { .. })
+                    || source.ty.is_some_and(|ty| {
+                        let ty = match self.normalized_type(ty) {
+                            Type::Ref(_, inner) => *inner,
+                            _ => ty,
+                        };
+                        matches!(self.normalized_type(ty), Type::Intervallum(..))
+                    }) =>
+                {
                     self.errors.push(MirError::not_yet(
                         source.span,
                         "itera lockstep source before lista MIR lowering",
