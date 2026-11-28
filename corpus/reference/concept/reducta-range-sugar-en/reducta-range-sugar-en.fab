@@ -30,8 +30,34 @@ main {
         return k * 2
     }
 
+    let int negative_bound ← -3
+    print reduce via sum exclusive negative_bound
+    print reduce via product inclusive negative_bound
+
     print reduce via sum from 0 ‥ 0
     print reduce via sum exclusive 0
+    print reduce via sum exclusive -3
+    print reduce via product inclusive -1
+    print reduce via count exclusive -3
+    print reduce via all inclusive -1 let k {
+        return k > 0
+    }
+    print reduce via any exclusive -3 let k {
+        return k > 0
+    }
+    print reduce via max inclusive -1
+    print reduce via min exclusive -3
+    print reduce via first inclusive -1 let k {
+        return true
+    }
+
+    print reduce via sum exclusive -3 let k {
+        return k
+    }
+    print reduce via max inclusive -1 let k {
+        return k
+    }
+
     print reduce via max from 0 ‥ 0
     print reduce via max exclusive 0
 
@@ -51,7 +77,19 @@ main {
 20
 20
 0
+1
 0
+0
+0
+1
+0
+true
+false
+none
+none
+none
+0
+none
 none
 none
 0

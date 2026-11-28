@@ -43,14 +43,65 @@ main {
         print i
     }
 
+    print "inclusive zero"
+
+    for inclusive 0 let i {
+        print i
+    }
+
+    let int zero_bound ← 0
+    print "dynamic exclusive zero"
+
+    for exclusive zero_bound let i {
+        print i
+    }
+
+    print "dynamic inclusive zero"
+
+    for inclusive zero_bound let i {
+        print i
+    }
+
     let int negative_bound ← -3
-    print "negative bound"
+    print "negative exclusive"
 
     for exclusive negative_bound let i {
         print i
     }
 
-    for exclusive negative_bound let i {
+    print "negative inclusive"
+
+    for inclusive negative_bound let i {
+        print i
+    }
+
+    print "literal negative exclusive"
+
+    for exclusive -3 let i {
+        print i
+    }
+
+    print "literal negative inclusive"
+
+    for inclusive -3 let i {
+        print i
+    }
+
+    print "nested implied ranges"
+
+    for exclusive 2 let i, inclusive 1 let j {
+        print i, j
+    }
+
+    print "lockstep implied ranges"
+
+    for exclusive 2 and inclusive 1 let i and j {
+        print i, j
+    }
+
+    print "explicit descending"
+
+    for range 0 ‥ -3 let i {
         print i
     }
 
@@ -82,10 +133,24 @@ inclusive step 2
 2
 4
 exclusive zero
-negative bound
+inclusive zero
 0
--1
--2
+dynamic exclusive zero
+dynamic inclusive zero
+0
+negative exclusive
+negative inclusive
+literal negative exclusive
+literal negative inclusive
+nested implied ranges
+0 0
+0 1
+1 0
+1 1
+lockstep implied ranges
+0 0
+1 1
+explicit descending
 0
 -1
 -2
