@@ -39,7 +39,7 @@ use super::expr::{
 };
 
 const ISSUE_ITERA_LOCKSTEP_MAP_OR_SET_UNSUPPORTED: &str = "itera_lockstep_map_or_set_unsupported";
-const ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN: &str = "itera_lockstep_length_unproven";
+pub(super) const ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN: &str = "itera_lockstep_length_unproven";
 
 /// Check source/binder alignment, type loop-local names, and check the body.
 ///
@@ -249,8 +249,41 @@ pub(super) fn check_lockstep_expr(
     checker.vacuum_type()
 }
 
+/// Check exact length equality for a lockstep reduction whose sources are all written ranges.
+pub(super) fn check_range_lockstep_lengths(
+    checker: &mut TypeChecker<'_>,
+    sources: &[&HirExpression],
+    span: Span,
+) {
+    if sources.len() < 2
+        || sources
+            .iter()
+            .any(|source| !matches!(source.kind, HirExpressionKind::Intervallum { .. }))
+    {
+        return;
+    }
+    let lengths: Vec<_> = sources.iter().map(|source| range_length(source)).collect();
+    let expected = lengths.iter().flatten().copied().next();
+    if let Some(expected) = expected
+        && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
+    {
+        checker.errors.push(
+            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
+                .with_arg("issue", super::expr::ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH)
+                .with_arg("expected", expected.to_string())
+                .with_arg("actual", actual.to_string()),
+        );
+    } else if lengths.iter().any(Option::is_none) {
+        checker.error_issue(
+            SemanticErrorKind::TypeMismatch,
+            ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN,
+            span,
+        );
+    }
+}
+
 /// Exact count for a literal interval, without assuming dynamic steps are valid.
-fn range_length(source: &HirExpression) -> Option<u64> {
+pub(super) fn range_length(source: &HirExpression) -> Option<u64> {
     let HirExpressionKind::Intervallum {
         start,
         end,

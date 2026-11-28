@@ -1,5 +1,5 @@
 use super::*;
-use radix_hir::{HirId, HirLiteral, HirRangeKind, HirUnOp};
+use radix_hir::{HirBinOp, HirId, HirLiteral, HirRangeKind, HirUnOp};
 
 fn expr(kind: HirExpressionKind) -> HirExpression {
     HirExpression {
@@ -124,13 +124,23 @@ fn range_lockstep_checks_sources_and_binder_scope() {
     let resolver = crate::Resolver::new();
     let mut types = crate::TypeTable::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    checker.check_expr(&mut make(range(3, HirRangeKind::Inclusive, false)));
+    let mut accepted = make(range(3, HirRangeKind::Inclusive, false));
+    let HirExpressionKind::Reduction { filter, .. } = &mut accepted.kind else {
+        panic!()
+    };
+    *filter = Some(Box::new(expr(HirExpressionKind::Binary(
+        HirBinOp::Eq,
+        Box::new(expr(HirExpressionKind::Path(extra))),
+        Box::new(expr(HirExpressionKind::Path(binder))),
+    ))));
+    checker.check_expr(&mut accepted);
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
     for (end, optional) in [(0, true), (3, false)] {
         let mut reduction = make(range(end, HirRangeKind::Exclusive, true));
-        let HirExpressionKind::Reduction { op, .. } = &mut reduction.kind else {
+        let HirExpressionKind::Reduction { op, source, .. } = &mut reduction.kind else {
             panic!()
         };
+        **source = range(end, HirRangeKind::Exclusive, true);
         *op = HirReductionOp::Max;
         let ty = checker.check_expr(&mut reduction);
         assert!(checker.errors.is_empty(), "{:?}", checker.errors);
@@ -138,7 +148,7 @@ fn range_lockstep_checks_sources_and_binder_scope() {
     }
     // Every source contributes to the empty-range possibility, including a
     // later source in a head with more than two ranges.
-    for (primary_end, last_end, optional) in [(4, -1, true), (0, 3, true), (4, 3, false)] {
+    for (primary_end, last_end, optional) in [(0, -1, true), (4, 3, false)] {
         let mut reduction = make(range(2, HirRangeKind::Exclusive, true));
         let HirExpressionKind::Reduction {
             op,
@@ -151,6 +161,7 @@ fn range_lockstep_checks_sources_and_binder_scope() {
         };
         *op = HirReductionOp::Max;
         **source = range(primary_end, HirRangeKind::Exclusive, true);
+        lockstep[0].source = range(primary_end, HirRangeKind::Exclusive, true);
         lockstep.push(HirReductionLockstep {
             source: range(last_end, HirRangeKind::Inclusive, true),
             binding: (DefId(502), Symbol(3)),
@@ -199,6 +210,146 @@ fn range_lockstep_checks_sources_and_binder_scope() {
     assert!(
         !checker.errors.is_empty(),
         "the extra binder must not be visible in its source"
+    );
+}
+
+#[test]
+fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_arguments() {
+    use radix_hir::{HirBlock, HirReductionLockstep, HirStatement, HirStatementKind};
+    use radix_lexer::Symbol;
+    use radix_target::Target;
+
+    fn range_from(start: HirExpression, end: HirExpression, kind: HirRangeKind) -> HirExpression {
+        expr(HirExpressionKind::Intervallum {
+            start: Box::new(start),
+            end: Box::new(end),
+            step: None,
+            kind,
+            implied_start: false,
+        })
+    }
+    fn integer(n: i64) -> HirExpression {
+        let literal = expr(HirExpressionKind::Literal(HirLiteral::Int(
+            n.unsigned_abs(),
+        )));
+        if n < 0 {
+            expr(HirExpressionKind::Unary(HirUnOp::Neg, Box::new(literal)))
+        } else {
+            literal
+        }
+    }
+    fn reduction(primary: HirExpression, extra: HirExpression) -> HirExpression {
+        expr(HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(primary),
+            lockstep: vec![HirReductionLockstep {
+                source: extra,
+                binding: (DefId(911), Symbol(1)),
+            }],
+            coordinates: vec![],
+            walk_coordinates: vec![],
+            group: None,
+            filum: false,
+            binding: Some((DefId(910), Symbol(0))),
+            filter: None,
+            body: Some(HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(21),
+                    span: radix_lexer::Span::default(),
+                    kind: HirStatementKind::Redde(Some(expr(HirExpressionKind::Path(DefId(911))))),
+                }],
+                None,
+                radix_lexer::Span::default(),
+            )),
+            identity: None,
+            mutable: false,
+        })
+    }
+
+    let resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    checker.push_scope();
+    let number = checker.number_type();
+    checker.insert_binding(DefId(900), number);
+    checker.insert_binding(DefId(901), number);
+
+    let mut mismatch = reduction(
+        range_from(integer(0), integer(4), HirRangeKind::Exclusive),
+        range_from(integer(0), integer(2), HirRangeKind::Exclusive),
+    );
+    checker.check_expr(&mut mismatch);
+    let error = checker
+        .errors
+        .iter()
+        .find(|error| error.issue() == Some("itera_lockstep_length_mismatch"))
+        .expect("unequal range lengths need the shared mismatch identity");
+    assert_eq!(
+        error
+            .args
+            .iter()
+            .find(|arg| arg.name == "expected")
+            .unwrap()
+            .value,
+        "4"
+    );
+    assert_eq!(
+        error
+            .args
+            .iter()
+            .find(|arg| arg.name == "actual")
+            .unwrap()
+            .value,
+        "2"
+    );
+
+    checker.errors.clear();
+    let mut dynamic = reduction(
+        range_from(
+            integer(0),
+            expr(HirExpressionKind::Path(DefId(900))),
+            HirRangeKind::Exclusive,
+        ),
+        range_from(
+            integer(0),
+            expr(HirExpressionKind::Path(DefId(901))),
+            HirRangeKind::Exclusive,
+        ),
+    );
+    checker.check_expr(&mut dynamic);
+    assert_eq!(
+        checker
+            .errors
+            .iter()
+            .map(|error| error.issue())
+            .collect::<Vec<_>>(),
+        vec![Some("itera_lockstep_length_unproven")],
+        "independently dynamic ranges are not evidence of equal lengths: {:?}",
+        checker.errors
+    );
+
+    checker.errors.clear();
+    let huge = expr(HirExpressionKind::Literal(HirLiteral::Int(u64::MAX)));
+    let mut overflow = reduction(
+        range_from(integer(0), huge.clone(), HirRangeKind::Inclusive),
+        range_from(integer(1), huge, HirRangeKind::Inclusive),
+    );
+    checker.check_expr(&mut overflow);
+    assert_eq!(
+        checker
+            .errors
+            .iter()
+            .filter(|error| error.issue() == Some("itera_lockstep_length_unproven"))
+            .count(),
+        1,
+        "overflowed literal counts are not proof: {:?}",
+        checker.errors
+    );
+    assert!(
+        !checker
+            .errors
+            .iter()
+            .any(|error| { error.issue() == Some("itera_lockstep_length_mismatch") })
     );
 }
 
@@ -264,7 +415,11 @@ fn range_lockstep_extra_binder_proves_index_and_does_not_escape() {
     let HirExpressionKind::Reduction { lockstep, .. } = &mut reduction.kind else {
         panic!()
     };
-    lockstep[0].source = range(5, HirRangeKind::Inclusive, false);
+    lockstep[0].source = range(0, HirRangeKind::Exclusive, false);
+    let HirExpressionKind::Intervallum { start, .. } = &mut lockstep[0].source.kind else {
+        panic!()
+    };
+    **start = expr(HirExpressionKind::Literal(HirLiteral::Int(4)));
     checker.check_expr(&mut reduction);
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
     assert!(

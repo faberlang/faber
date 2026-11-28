@@ -904,7 +904,13 @@ pub(super) fn check_reduction_expr(
             .unwrap_or_else(|| checker.number_type());
         let mut extra_bindings = Vec::with_capacity(lockstep.len());
         let mut extras_proven_nonempty = true;
-        for extra in lockstep {
+        if !lockstep.is_empty() {
+            let sources: Vec<_> = std::iter::once(&*source)
+                .chain(lockstep.iter().map(|extra| &extra.source))
+                .collect();
+            super::lockstep::check_range_lockstep_lengths(checker, &sources, span);
+        }
+        for extra in lockstep.iter_mut() {
             let ty = checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
             extras_proven_nonempty &= range_proven_nonempty(&extra.source);
             let element = if let Some(bound) = checker.intervallum_bound_type(ty) {
