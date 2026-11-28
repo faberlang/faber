@@ -1908,30 +1908,30 @@ fn fhir_range_facts(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts>
 #[cfg(all(feature = "hir-fhir", feature = "hir-faber"))]
 fn assert_fhir_range_provenance(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts> {
     let facts = fhir_range_facts(unit);
-    assert_eq!(facts.len(), 13, "fixture covers simple, comma-nested loops and reductions");
-    assert_eq!(facts.iter().filter(|fact| fact.implied_start).count(), 12);
+    assert_eq!(facts.len(), 15, "fixture covers simple, comma-nested loops and reductions");
+    assert_eq!(facts.iter().filter(|fact| fact.implied_start).count(), 13);
     assert_eq!(
         facts
             .iter()
             .filter(|fact| fact.kind == radix_hir::HirRangeKind::Exclusive)
             .count(),
-        7
+        8
     );
     assert_eq!(
         facts
             .iter()
             .filter(|fact| fact.kind == radix_hir::HirRangeKind::Inclusive)
             .count(),
-        6
+        7
     );
-    assert_eq!(facts.iter().filter(|fact| fact.step.is_some()).count(), 2);
+    assert_eq!(facts.iter().filter(|fact| fact.step.is_some()).count(), 3);
     assert_eq!(
         facts
             .iter()
             .filter(|fact| fact.step.as_deref() == Some("literal:Int(2)"))
             .count(),
-        2,
-        "both authored steps retain their value"
+        3,
+        "authored steps retain their value"
     );
     assert!(facts.iter().all(|fact| fact.start == "literal:Int(0)"));
     assert!(
@@ -1962,6 +1962,18 @@ fn assert_fhir_range_provenance(unit: &crate::driver::AnalyzedModule) -> Vec<Fhi
                 && pair[1].end == "literal:Int(1)"
         }),
         "the comma-nested clause lowers to two implied ranges in source order"
+    );
+    assert!(
+        facts.windows(2).any(|pair| {
+            pair[0].implied_start
+                && pair[0].kind == radix_hir::HirRangeKind::Inclusive
+                && pair[0].end == "literal:Int(1)"
+                && !pair[1].implied_start
+                && pair[1].kind == radix_hir::HirRangeKind::Exclusive
+                && pair[1].end == "literal:Int(3)"
+                && pair[1].step.as_deref() == Some("literal:Int(2)")
+        }),
+        "nested implied and stepped explicit-zero ranges retain their distinct origins"
     );
     assert!(
         facts.iter().any(|fact| {

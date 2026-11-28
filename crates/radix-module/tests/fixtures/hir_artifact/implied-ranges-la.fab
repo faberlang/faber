@@ -29,6 +29,10 @@ incipit {
         nota i, j
     }
 
+    itera usque 1, ab 0 ‥ 3 per 2 sit outer, inner {
+        nota outer, inner
+    }
+
     itera ex [1, 2] et [3, 4] sit x et y {
         nota x, y
     }
