@@ -175,16 +175,17 @@ fn shrink(saturating<u32, 0‥20> large) → saturating<u32, 0‥10> {
 }
 
 #[test]
-fn a_ranged_cell_does_not_cross_into_another_policy_family_without_a_conversion() {
-    refused(
+fn a_ranged_cell_crosses_into_another_policy_family_as_a_destination_keyed_store() {
+    // Ruling 51 keys integer stores to the destination (see store_policy_test.rs);
+    // arithmetic mixing still refuses, as pinned by saturating_word_family_mismatch.
+    assert_accepts(&english(
         r"
 fn cross(saturating<u32, 0‥8> a) → wrapping<u32, 0‥8> {
     let wrapping<u32, 0‥8> w ← a
     return w
 }
 ",
-        "expression_type_mismatch",
-    );
+    ));
 }
 
 #[test]
