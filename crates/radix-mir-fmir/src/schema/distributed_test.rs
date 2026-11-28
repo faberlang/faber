@@ -40,11 +40,11 @@ use super::{
 };
 use crate::error::FmirImageError;
 use crate::{decode_binary_image, encode_binary_image};
-use radix_mir::MirProgram;
-use radix_mir::distributed::{
+use radix_kir_lower::distributed::{
     DeclaredPlacement, DistributedExecutionPlan, LOGICAL_PLAN_VERSION, LogicalPlacement,
     PartitionId, PlacementConstraint, PlacementObjective, PlanVersion,
 };
+use radix_mir::MirProgram;
 use radix_types::TypeTable;
 
 /// The single-device program fixture (the section-level A10 substrate): the
@@ -254,7 +254,7 @@ fn wire_facts_fixture() -> Vec<WirePlacementFact> {
 fn sample_plan() -> DistributedExecutionPlan {
     let facts = wire_facts_to_facts(&wire_facts_fixture());
     let program = wire_program_to_program(&wire_program_fixture()).expect("fixture reconstructs");
-    let (partitions, graph) = radix_mir::distributed::derive(&program, &facts);
+    let (partitions, graph) = radix_kir_lower::distributed::derive(&program, &facts);
     let mut placements: Vec<LogicalPlacement> =
         facts.iter().map(LogicalPlacement::from_fact).collect();
     placements.sort_by_key(|placement| placement.value.0);
@@ -389,7 +389,7 @@ fn equivalence_gate_passes_for_the_unmutated_fixture() {
     let delivered = wire_plan_to_plan(&section.logical_plan).expect("plan reconstructs");
     let facts = wire_facts_to_facts(&section.declared_placement);
     let program = wire_program_to_program(&wire_program_fixture()).expect("program reconstructs");
-    let (partitions, graph) = radix_mir::distributed::derive(&program, &facts);
+    let (partitions, graph) = radix_kir_lower::distributed::derive(&program, &facts);
     assert_eq!(partitions.len(), 2);
     assert_eq!(graph.operations.len(), 4);
     assert_eq!(graph.transfers().len(), 1);
@@ -718,8 +718,8 @@ fn wire_plan_mirror_round_trips_the_derived_plan() {
     let wire = plan_to_wire_plan(&plan);
     let reconstructed = wire_plan_to_plan(&wire).expect("plan round-trips");
     assert_eq!(
-        radix_mir::distributed::encode_logical_plan(&reconstructed),
-        radix_mir::distributed::encode_logical_plan(&plan),
+        radix_kir_lower::distributed::encode_logical_plan(&reconstructed),
+        radix_kir_lower::distributed::encode_logical_plan(&plan),
         "the wire mirror must round-trip the plan losslessly for the equivalence gate"
     );
 }

@@ -57,7 +57,6 @@ pub mod device_program;
 pub mod device_program_plans;
 pub mod device_semantics;
 pub mod display_tokens;
-pub mod distributed;
 pub mod dump;
 pub mod elementwise_plan;
 /// The exact float summation law shared by the interpreter and native backends.

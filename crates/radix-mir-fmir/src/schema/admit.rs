@@ -666,8 +666,8 @@ pub(crate) fn equivalence_gate(
 ) -> Result<(), crate::error::FmirImageError> {
     let delivered = wire_plan_to_plan(&section.logical_plan)?;
     let expected = expected_plan_for_section(section, wire_program)?;
-    let delivered_bytes = radix_mir::distributed::encode_logical_plan(&delivered);
-    let expected_bytes = radix_mir::distributed::encode_logical_plan(&expected);
+    let delivered_bytes = radix_kir_lower::distributed::encode_logical_plan(&delivered);
+    let expected_bytes = radix_kir_lower::distributed::encode_logical_plan(&expected);
     if delivered_bytes != expected_bytes {
         return Err(
             crate::error::FmirImageError::DistributedSectionEquivalenceMismatch {

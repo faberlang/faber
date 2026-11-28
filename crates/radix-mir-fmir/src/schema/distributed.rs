@@ -29,6 +29,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use radix_kir_lower::distributed::{
+    BarrierId, BarrierOperation, CollectiveId, CollectiveKind, CollectiveOperation,
+    DeclaredPlacement, DeviceProgramPartition, DistributedExecutionGraph, DistributedExecutionPlan,
+    ExecutionCommitBoundary, ExecutionOperation, LaunchOperation, LogicalPlacement, PartitionId,
+    PlacementConstraint, PlacementContract, PlacementFact, PlacementObjective, PlanVersion,
+    ResultRef, TransferDirection, TransferId, TransferOperation, TransportPath,
+};
 use radix_mir::abi::{
     MirKernelDispatchSize, MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize,
 };
@@ -39,13 +46,6 @@ use radix_mir::device_program::{
     ObservationCadence, ResultBuffer,
 };
 use radix_mir::device_semantics::SemanticValueId;
-use radix_mir::distributed::{
-    BarrierId, BarrierOperation, CollectiveId, CollectiveKind, CollectiveOperation,
-    DeclaredPlacement, DeviceProgramPartition, DistributedExecutionGraph, DistributedExecutionPlan,
-    ExecutionCommitBoundary, ExecutionOperation, LaunchOperation, LogicalPlacement, PartitionId,
-    PlacementConstraint, PlacementContract, PlacementFact, PlacementObjective, PlanVersion,
-    ResultRef, TransferDirection, TransferId, TransferOperation, TransportPath,
-};
 use radix_mir::kernel_plan::{
     AxisReductionPlan, BarrierPhase, BarrierPoint, BatchedAttentionKind, BatchedAttentionPlan,
     CausalMaskedSoftmaxPlan, CollectionKernelPlan, GatherPlan, GroupedMatMulPlan,
@@ -98,7 +98,7 @@ pub struct FmirDistributedExecutionSection {
     pub logical_distributed_plan_hash: String,
 }
 
-/// Wire mirror of [`radix_mir::distributed::DistributedExecutionPlan`], without machine bindings.
+/// Wire mirror of [`radix_kir_lower::distributed::DistributedExecutionPlan`], without machine bindings.
 ///
 /// All IDs are logical. The kernel indices refer to the companion program, never a backend
 /// artifact's symbol order. Conversions preserve vector order; section admission compares the
@@ -151,7 +151,7 @@ pub struct WireLogicalPlacement {
 
 /// Explicit owner or coherent-replica contract for a semantic value.
 ///
-/// Mirrors [`radix_mir::distributed::PlacementContract`]. The reconstructed plan validator
+/// Mirrors [`radix_kir_lower::distributed::PlacementContract`]. The reconstructed plan validator
 /// requires referenced partitions to exist and replicated lists to be nonempty, duplicate-free,
 /// and contain the primary. No machine affinity or implicit replication is inferred.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,7 +173,7 @@ pub enum WirePlacementContract {
 
 /// Hard placement metadata carried in plan identity, not an input to partition derivation.
 ///
-/// Mirrors [`radix_mir::distributed::PlacementConstraint`]. Referenced partitions must resolve;
+/// Mirrors [`radix_kir_lower::distributed::PlacementConstraint`]. Referenced partitions must resolve;
 /// this wire enum does not allocate memory or select a device to satisfy a budget.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -196,7 +196,7 @@ pub enum WirePlacementConstraint {
 
 /// Declared placement preference, serialized with kebab-case discriminants.
 ///
-/// Mirrors [`radix_mir::distributed::PlacementObjective`]. These objectives are retained in
+/// Mirrors [`radix_kir_lower::distributed::PlacementObjective`]. These objectives are retained in
 /// plan identity but are not optimized by the deterministic derivation in this module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -300,7 +300,7 @@ pub struct WireExecutionCommitBoundary {
 
 /// Closed wire operation set for the upper logical execution graph.
 ///
-/// Mirrors [`radix_mir::distributed::ExecutionOperation`]. IDs in each payload retain their
+/// Mirrors [`radix_kir_lower::distributed::ExecutionOperation`]. IDs in each payload retain their
 /// own namespace; vector positions are not substitutes for launch or communication IDs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -366,7 +366,7 @@ pub struct WireTransferOperation {
 
 /// Direction label of a declared move, serialized as `h2d`, `d2h`, or `bidi`.
 ///
-/// Mirrors [`radix_mir::distributed::TransferDirection`]. A label describes intent, not
+/// Mirrors [`radix_kir_lower::distributed::TransferDirection`]. A label describes intent, not
 /// completion or proof that two copies can actually proceed concurrently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -403,7 +403,7 @@ pub struct WireCollectiveOperation {
     pub byte_count: u64,
 }
 
-/// Closed collective vocabulary mirrored from [`radix_mir::distributed::CollectiveKind`].
+/// Closed collective vocabulary mirrored from [`radix_kir_lower::distributed::CollectiveKind`].
 ///
 /// Only owner-originated broadcast is representable. Unsupported serialized discriminants
 /// are rejected rather than mapped to a different collective.
@@ -427,7 +427,7 @@ pub struct WireBarrierOperation {
     pub partitions: Vec<u32>,
 }
 
-/// Explicit transport label mirrored from [`radix_mir::distributed::TransportPath`].
+/// Explicit transport label mirrored from [`radix_kir_lower::distributed::TransportPath`].
 ///
 /// Only `host-staged` is representable. There is no unlabeled path that a consumer may
 /// silently reinterpret as peer-to-peer transport.
@@ -1512,7 +1512,7 @@ pub(crate) fn expected_plan_for_section(
 ) -> Result<DistributedExecutionPlan, FmirImageError> {
     let facts = wire_facts_to_facts(&section.declared_placement);
     let program = wire_program_to_program(wire_program)?;
-    let (partitions, graph) = radix_mir::distributed::derive(&program, &facts);
+    let (partitions, graph) = radix_kir_lower::distributed::derive(&program, &facts);
     let mut placements: Vec<LogicalPlacement> =
         facts.iter().map(LogicalPlacement::from_fact).collect();
     // Canonical derivation order comes from the input facts, not the possibly tampered

@@ -22,7 +22,7 @@ use super::super::{
     WireWorkgroupSize, logical_distributed_plan_hash, plan_to_wire_plan, wire_facts_to_facts,
     wire_plan_to_plan, wire_program_to_program,
 };
-use radix_mir::distributed::{
+use radix_kir_lower::distributed::{
     DeclaredPlacement, DistributedExecutionPlan, LOGICAL_PLAN_VERSION, LogicalPlacement,
     PartitionId, PlacementConstraint, PlacementObjective, PlanVersion,
 };
@@ -141,7 +141,8 @@ fn assemble_section(
     let mir_facts = wire_facts_to_facts(&facts);
     let reconstructed_program =
         wire_program_to_program(program).expect("MD3H fixture program reconstructs");
-    let (partitions, graph) = radix_mir::distributed::derive(&reconstructed_program, &mir_facts);
+    let (partitions, graph) =
+        radix_kir_lower::distributed::derive(&reconstructed_program, &mir_facts);
     let mut placements: Vec<LogicalPlacement> =
         mir_facts.iter().map(LogicalPlacement::from_fact).collect();
     placements.sort_by_key(|placement| placement.value.0);
