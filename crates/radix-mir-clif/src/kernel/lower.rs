@@ -2726,7 +2726,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 | MirCollectionOp::TensorNeg
                 | MirCollectionOp::TensorMath(_)
                 | MirCollectionOp::TensorTranspose
-                | MirCollectionOp::TensorGather,
+                | MirCollectionOp::TensorGather
+                | MirCollectionOp::TensorFill,
             ) => self.lower_tensor_expression(destination, call),
             MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
                 self.lower_matmul(destination, &call.args)

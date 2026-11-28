@@ -19,6 +19,11 @@ use super::{
 pub(super) enum TensorExpression {
     Source(TensorBinding),
     Scalar(Scalar),
+    Fill {
+        shape: TensorBinding,
+        value: Scalar,
+        element: MirType,
+    },
     /// MIR unary exp maps logical f64 values without a typed element store.
     Exp(Rc<TensorExpression>),
     Transpose {
@@ -47,6 +52,7 @@ impl TensorExpression {
                 source: binding, ..
             }
             | Self::Gather { table: binding, .. } => Some(binding),
+            Self::Fill { shape, .. } => Some(shape),
             Self::Exp(input) => input.source(),
             Self::Scalar(_) => None,
             Self::Operation { args, .. } => args.iter().find_map(|arg| arg.source()),
@@ -63,6 +69,7 @@ impl TensorExpression {
                 Some(source.extent_args.iter().rev().copied().collect())
             }
             Self::Gather { table, ids } => Some(vec![ids.extent_args[0], table.extent_args[1]]),
+            Self::Fill { shape, .. } => Some(shape.extent_args.clone()),
             Self::Scalar(_) => None,
             Self::Exp(input) => input.extent_args(),
             Self::Operation { args, .. } => args.iter().find_map(|arg| arg.extent_args()),
@@ -185,6 +192,38 @@ impl KernelLowerer<'_, '_> {
             return Err("kernel tensor expression result type".to_owned());
         };
         let element = MirType::semantic(*element);
+        if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorFill) {
+            let [MirOperand::Place(receiver), fill] = call.args.as_slice() else {
+                return Err("kernel tensor fill requires a dense receiver and scalar".to_owned());
+            };
+            let shape = self
+                .tensor_binding_of(receiver)
+                .filter(|_| receiver.projections.is_empty())
+                .map(owned_binding)
+                .ok_or("kernel tensor fill requires a dense receiver")?;
+            if self.tensor_operand(fill).is_some()
+                || !matches!(
+                    self.types.get(element.semantic_id()),
+                    SemanticType::Primitive(Primitive::Fractus)
+                        | SemanticType::SizedNumeric(
+                            Primitive::Fractus,
+                            NumericWidth::F32 | NumericWidth::F64
+                        )
+                )
+            {
+                return Err("kernel tensor fill requires a float scalar".to_owned());
+            }
+            let value = self.eval_operand(fill)?;
+            self.tensor_values.insert(
+                Self::slot_key(destination),
+                Rc::new(TensorExpression::Fill {
+                    shape,
+                    value,
+                    element,
+                }),
+            );
+            return Ok(());
+        }
         if call.intrinsic == MirIntrinsic::TensorLift(MirLiftOp::Select)
             && !matches!(
                 self.types.get(element.semantic_id()),
@@ -315,6 +354,18 @@ impl KernelLowerer<'_, '_> {
     ) -> Result<(), String> {
         match expression {
             TensorExpression::Scalar(_) => Ok(()),
+            TensorExpression::Fill { shape, .. } => {
+                if shape.extent_args.len() != domain.len() {
+                    return Err("kernel tensor operand rank mismatch".to_owned());
+                }
+                for (a, b) in shape.extent_args.iter().zip(domain) {
+                    let a = self.load_u32_binding(*a);
+                    let b = self.load_u32_binding(*b);
+                    let mismatch = self.builder.ins().icmp(IntCC::NotEqual, a, b);
+                    self.branch_if(mismatch, self.fatal_bounds);
+                }
+                Ok(())
+            }
             TensorExpression::Exp(input) => self.check_expression_shapes(input, domain),
             TensorExpression::Source(source) | TensorExpression::Transpose { source, .. } => {
                 self.require_unchanged_snapshot(source)?;
@@ -495,6 +546,14 @@ impl KernelLowerer<'_, '_> {
                 Ok((value, super::Carrier::Float))
             }
             TensorExpression::Scalar(scalar) => Ok(*scalar),
+            TensorExpression::Fill {
+                value: (value, carrier),
+                element,
+                ..
+            } => {
+                let target = carrier_of(self.types, *element)?;
+                Ok((self.coerce(*value, *carrier, target)?, target))
+            }
             TensorExpression::Operation {
                 intrinsic,
                 args,

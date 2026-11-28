@@ -11,6 +11,8 @@ use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
 #[derive(Clone, Copy)]
 enum Probe {
     Copy,
+    Fill,
+    FillTensor,
     Transpose,
     UnaryExp,
     TypedExp,
@@ -86,7 +88,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     let scalar_result = matches!(probe, Probe::DeclaredSum | Probe::CollectionSum);
     let two_tensor = matches!(
         probe,
-        Probe::LiftPair { .. } | Probe::MaskSelect { .. } | Probe::MaskInput
+        Probe::LiftPair { .. } | Probe::MaskSelect { .. } | Probe::MaskInput | Probe::FillTensor
     );
     let input_ty = if matches!(probe, Probe::MaskInput) {
         bool_tensor
@@ -98,6 +100,9 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     let mut functions = Vec::new();
     let intrinsic = match probe {
         Probe::Copy | Probe::UnaryExp | Probe::MaskSelect { .. } | Probe::MaskInput => None,
+        Probe::Fill | Probe::FillTensor => {
+            Some(MirIntrinsic::Collection(MirCollectionOp::TensorFill))
+        }
         Probe::Transpose => Some(MirIntrinsic::Collection(MirCollectionOp::TensorTranspose)),
         Probe::TypedExp => Some(MirIntrinsic::Collection(MirCollectionOp::TensorMath(
             radix_types::MirMathFunction::Exp,
@@ -168,13 +173,13 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
         let mut args = vec![local(0)];
         if matches!(
             probe,
-            Probe::Product | Probe::Lift | Probe::LiftScalar { .. }
+            Probe::Product | Probe::Lift | Probe::LiftScalar { .. } | Probe::Fill
         ) {
             args.push(MirOperand::Constant(MirConstant::Float(
                 1.0 + 2_f64.powi(-24),
             )));
         }
-        if matches!(probe, Probe::LiftPair { .. }) {
+        if matches!(probe, Probe::LiftPair { .. } | Probe::FillTensor) {
             args.push(local(1));
         }
         if matches!(probe, Probe::Scan { .. }) {
@@ -384,7 +389,10 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                 },
                 extent_args: match probe {
                     Probe::Transpose => vec![2, 3],
-                    Probe::LiftPair { .. } | Probe::MaskSelect { .. } | Probe::MaskInput => vec![3],
+                    Probe::LiftPair { .. }
+                    | Probe::MaskSelect { .. }
+                    | Probe::MaskInput
+                    | Probe::FillTensor => vec![3],
                     _ => vec![2],
                 },
             }];
@@ -404,6 +412,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
                     | Probe::LiftPair { .. }
                     | Probe::MaskSelect { .. }
                     | Probe::MaskInput
+                    | Probe::FillTensor
             ) {
                 bindings.push(BindingFact::Scalar {
                     codec: CellCodec::U32,
@@ -783,6 +792,22 @@ fn unary_tensor_exp_input_guard_matches_libm_at_the_binary64_overflow_boundary()
     }
     let status = run_cells::<f64>(&kernel, &[], &mut [], &[0]);
     assert_eq!(status[0], abi::STATUS_OK);
+}
+
+#[test]
+fn tensor_fill_scalar_uses_receiver_shape() {
+    let (status, output) = run(Probe::Fill, &[f32::NAN, f32::INFINITY, -1.0, 0.0], 4);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [1.0; 4]);
+    let (status, output) = run(Probe::Fill, &[], 0);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert!(output.is_empty());
+}
+
+#[test]
+#[should_panic(expected = "kernel tensor fill requires a float scalar")]
+fn tensor_fill_tensor_operand_still_declines() {
+    compile(Probe::FillTensor);
 }
 
 #[test]
