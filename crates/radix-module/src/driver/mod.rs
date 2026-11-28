@@ -43,7 +43,6 @@ mod frontmatter;
 mod insere;
 mod praefixum;
 mod qualify;
-mod qualify_lockstep;
 mod session;
 #[cfg(feature = "mir-core")]
 mod shader_contract;

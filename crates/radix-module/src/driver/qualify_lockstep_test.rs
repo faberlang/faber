@@ -1,9 +1,4 @@
-//! Qualification refuses a lockstep reduction head for lowering targets.
-//!
-//! Typecheck refuses authored lockstep heads, so the fixture analyzes a valid module and
-//! then plants a hand-made reduction carrying one joined source into the entry. Faber
-//! re-emission and the FHIR artifact return before the check and keep the authored form;
-//! the Rust and MIR-backed targets are refused by name.
+//! Target qualification desugars lockstep heads only on compiling routes.
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source, qualify_for_target};
@@ -11,12 +6,13 @@ use crate::hir::visit::HirVisitor;
 use crate::hir::{HirBlock, HirExpression, HirExpressionKind, HirId, HirStatement, HirStatementKind};
 use radix_hir::HirReductionLockstep;
 use radix_lexer::{Span, Symbol};
-use radix_types::{DefId, Primitive};
+use radix_types::{DefId, IndexExpr, Primitive, Type};
 
 const FIRST: DefId = DefId(301);
 const SECOND: DefId = DefId(302);
+const EXTRA: DefId = DefId(303);
 
-fn config(target: Target) -> crate::driver::Config {
+fn config(target: Target) -> Config {
     Config::default()
         .with_latin_locale()
         .with_dev_locale_root()
@@ -31,27 +27,37 @@ fn analyzed(target: Target) -> AnalyzedModule {
         AnalyzeRequest::default(),
     )
     .expect("the plain module analyzes");
-    let types = &unit.types;
-    let integer = types.primitive(Primitive::Numerus);
-    let path = |def: DefId, id: HirId| HirExpression {
-        id,
+    let integer = unit.types.primitive(Primitive::Numerus);
+    let dim = unit.types.intern_index(IndexExpr::Literal(4));
+    let shape = unit.types.intern_index(IndexExpr::Tuple(vec![dim]));
+    let tensor = unit.types.intern(Type::Tensor(integer, shape));
+    let path = |def: DefId, id: u32, ty| HirExpression {
+        id: HirId(id),
         kind: HirExpressionKind::Path(def),
-        ty: Some(integer),
+        ty: Some(ty),
         span: Span::default(),
     };
     let reduction = HirExpression {
         id: HirId(20),
         kind: HirExpressionKind::Reduction {
             op: radix_hir::HirReductionOp::Sum,
-            source: Box::new(path(FIRST, HirId(21))),
-            lockstep: vec![HirReductionLockstep { source: path(SECOND, HirId(22)), binding: (DefId(303), Symbol(9)) }],
+            source: Box::new(path(FIRST, 21, tensor)),
+            lockstep: vec![HirReductionLockstep { source: path(SECOND, 22, tensor), binding: (EXTRA, Symbol(9)) }],
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
             filum: false,
-            binding: None,
+            binding: Some((DefId(304), Symbol(10))),
             filter: None,
-            body: None,
+            body: Some(HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(24),
+                    kind: HirStatementKind::Expr(path(EXTRA, 25, integer)),
+                    span: Span::default(),
+                }],
+                None,
+                Span::default(),
+            )),
             identity: None,
             mutable: false,
         },
@@ -66,15 +72,14 @@ fn analyzed(target: Target) -> AnalyzedModule {
     unit
 }
 
-fn refusal_issues(unit: &AnalyzedModule) -> usize {
+fn lockstep_count(unit: &AnalyzedModule) -> usize {
     struct Count(usize);
     impl HirVisitor for Count {
         fn visit_expr(&mut self, expr: &HirExpression) {
             if let HirExpressionKind::Reduction { lockstep, .. } = &expr.kind {
-                if !lockstep.is_empty() {
-                    self.0 += 1;
-                }
+                self.0 += usize::from(!lockstep.is_empty());
             }
+            radix_hir::visit::walk_expr(self, expr);
         }
     }
     let mut count = Count(0);
@@ -83,35 +88,22 @@ fn refusal_issues(unit: &AnalyzedModule) -> usize {
 }
 
 #[test]
-fn compiling_targets_refuse_lockstep_and_authored_forms_keep_it() {
+fn compiling_routes_desugar_and_authored_routes_preserve_lockstep() {
     for target in [Target::HirRust, Target::MirClif] {
         let mut unit = analyzed(target);
-        assert_eq!(refusal_issues(&unit), 1, "{target:?} plants one lockstep head");
-        let errors = qualify_for_target(&mut unit, &config(target), "qualify_lockstep.fab", "")
-            .expect_err("a lowering target refuses the joined head");
-        assert!(
-            errors.iter().any(|error| {
-                error.code == Some("SEM008")
-                    && error
-                        .args
-                        .iter()
-                        .any(|arg| arg.name == "issue" && arg.value == "reducta_lockstep_unsupported")
-            }),
-            "{target:?} refuses by name: {errors:?}"
-        );
+        assert_eq!(lockstep_count(&unit), 1);
+        qualify_for_target(&mut unit, &config(target), "qualify_lockstep.fab", "")
+            .unwrap_or_else(|errors| panic!("{target:?}: {errors:?}"));
+        assert_eq!(lockstep_count(&unit), 0, "{target:?} replaces the lockstep head");
+        assert!(matches!(
+            &unit.hir.entry.as_ref().unwrap().statements[0].kind,
+            HirStatementKind::Expr(expr) if matches!(expr.kind, HirExpressionKind::Block(_))
+        ));
     }
     for target in [Target::HirFaber, Target::HirFhir] {
         let mut unit = analyzed(target);
-        assert_eq!(refusal_issues(&unit), 1, "{target:?} plants one lockstep head");
-        assert!(unit.hir.entry.is_some(), "{target:?} keeps the authored form");
-        let result = qualify_for_target(&mut unit, &config(target), "qualify_lockstep.fab", "");
-        assert!(result.is_ok(), "{target:?} keeps the authored form: {result:?}");
-        assert!(
-            unit.hir.entry.as_ref().is_some_and(|entry| {
-                matches!(&entry.statements[0].kind, HirStatementKind::Expr(expr)
-                    if matches!(&expr.kind, HirExpressionKind::Reduction { lockstep, .. } if !lockstep.is_empty()))
-            }),
-            "{target:?} keeps the planted lockstep head unevaluated"
-        );
+        qualify_for_target(&mut unit, &config(target), "qualify_lockstep.fab", "")
+            .unwrap_or_else(|errors| panic!("{target:?}: {errors:?}"));
+        assert_eq!(lockstep_count(&unit), 1, "{target:?} retains authored lockstep");
     }
 }

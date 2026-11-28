@@ -189,12 +189,7 @@ pub fn qualify_for_target(
     if keeps_authored_form(target) {
         return Ok(());
     }
-    // Lockstep reduction heads parse and analyze but have no lowering yet: compiling
-    // and MIR-lowering targets are refused by name here, after the authored forms
-    // (Faber source, FHIR artifact) have already returned above.
-    if let Some(error) = super::qualify_lockstep::find(&unit.hir) {
-        return Err(vec![Diagnostic::from_semantic_error(name, body, &error)]);
-    }
+    crate::semantic::passes::reduction_lockstep_desugar::desugar(&mut unit.hir, &mut unit.types, &mut unit.interner);
     // Float folding precedes execution so the scratch evaluation view sees the same folded
     // expressions as the eventual backend, unless the caller explicitly preserves them.
     if !config.keep_authored_constants {
@@ -220,3 +215,7 @@ pub fn qualify_for_target(
 #[cfg(test)]
 #[path = "qualify_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "qualify_lockstep_test.rs"]
+mod lockstep_tests;

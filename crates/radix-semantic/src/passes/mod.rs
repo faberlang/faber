@@ -139,6 +139,8 @@ mod method_receiver_mutation;
 pub mod numeric_specialize;
 /// Check build-time-initializer eligibility and dependencies without executing bodies.
 pub mod praefixum;
+/// Materialize lockstep tensor reductions as indexed single-source reductions at qualification.
+pub mod reduction_lockstep_desugar;
 /// Resolve AST names, scopes, transfer placement, and declaration types before lowering.
 pub mod resolve;
 /// Reject fallthrough in value-returning HIR functions, methods, and typed closures.
@@ -195,6 +197,10 @@ mod air_unroll_test;
 #[cfg(test)]
 #[path = "borrow_test.rs"]
 mod borrow_test;
+
+#[cfg(test)]
+#[path = "reduction_lockstep_desugar_test.rs"]
+mod reduction_lockstep_desugar_test;
 
 #[cfg(test)]
 #[path = "borrow_alias_test.rs"]
