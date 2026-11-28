@@ -45,7 +45,7 @@ impl RegionAllocator {
     }
 }
 
-fn block_size(layout: Layout) -> Result<usize, AllocError> {
+pub(crate) fn block_size(layout: Layout) -> Result<usize, AllocError> {
     layout
         .size()
         .max(layout.align())

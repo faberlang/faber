@@ -108,6 +108,51 @@ impl DenseKind {
     }
 }
 
+/// Checked row-padded layout for a future packed tensor allocation.
+/// Kept separate from dense tensors until packed handles are wired into the ABI.
+#[allow(dead_code)]
+struct PackedLayout {
+    len: usize,
+    inner: usize,
+    row_words: usize,
+    words: usize,
+}
+
+#[allow(dead_code)]
+impl PackedLayout {
+    fn new(shape: &[i64], width: u8, signed: bool) -> Option<Self> {
+        if !(1..=64).contains(&width) || (signed && width == 1) {
+            return None;
+        }
+        let (&inner, outer) = shape.split_last()?;
+        let len = tensor_shape_element_count(shape)?;
+        let inner = usize::try_from(inner).ok()?;
+        // Use wide intermediates, as in the reference word-count calculation.
+        let row_words = (inner as u128)
+            .checked_mul(u128::from(width))?
+            .checked_add(31)?
+            / 32;
+        let words = outer.iter().try_fold(row_words, |acc, &dim| {
+            acc.checked_mul(u128::try_from(dim).ok()?)
+        })?;
+        let row_words = usize::try_from(row_words).ok()?;
+        let words = usize::try_from(words).ok()?;
+        let layout = std::alloc::Layout::array::<u32>(words).ok()?;
+        if words != 0 {
+            let size = crate::arena_region::block_size(layout).ok()?;
+            // A new region block needs both alignment slack and the chunk header.
+            let capacity = crate::arena::CHUNK_DATA.max(size.checked_add(size)?);
+            crate::arena::chunk_layout(capacity)?;
+        }
+        Some(Self {
+            len,
+            inner,
+            row_words,
+            words,
+        })
+    }
+}
+
 /// One dense host tensor: row-major raw cells under a shape, or a vector-lane
 /// tensor whose every logical cell is one boxed lane vector of tagged cells.
 pub(crate) struct Tensor {

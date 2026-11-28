@@ -761,3 +761,20 @@ fn lane_tensor_set_rejects_mismatched_stores() {
         assert_eq!(output.status.code(), Some(70), "mismatched store {case}");
     }
 }
+
+#[test]
+fn packed_layout_checks_row_padding_and_allocation_limits() {
+    use super::PackedLayout;
+    let layout = PackedLayout::new(&[2, 11], 3, false).unwrap();
+    assert_eq!(
+        (layout.len, layout.inner, layout.row_words, layout.words),
+        (22, 11, 2, 4)
+    );
+    let empty = PackedLayout::new(&[3, 0], 64, true).unwrap();
+    assert_eq!((empty.len, empty.words), (0, 0));
+    assert!(PackedLayout::new(&[], 1, false).is_none());
+    assert!(PackedLayout::new(&[1], 1, true).is_none());
+    assert!(PackedLayout::new(&[-1], 1, false).is_none());
+    assert!(PackedLayout::new(&[i64::MAX, 1], 1, false).is_none());
+    assert!(PackedLayout::new(&[i64::MAX, 3], 64, false).is_none());
+}
