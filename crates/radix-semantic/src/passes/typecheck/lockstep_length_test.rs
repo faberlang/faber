@@ -1,0 +1,24 @@
+use super::literal_range_length;
+
+#[test]
+fn lockstep_reduction_literal_range_lengths() {
+    for (start, end, step, inclusive, ascending, expected) in [
+        (0, -3, 1, false, true, Some(0)),
+        (0, -3, 1, true, true, Some(0)),
+        (0, 0, 1, false, true, Some(0)),
+        (0, 0, 1, true, true, Some(1)),
+        (0, 5, 2, false, true, Some(3)),
+        (0, 5, 2, true, true, Some(3)),
+        (10, 0, 5, true, false, Some(3)),
+        (0, -3, 1, false, false, Some(3)),
+        (0, 0, 0, false, true, None),
+        (0, -1, -2, false, true, None),
+        (i128::MIN, i128::MAX, 1, false, false, None),
+        (0, i128::from(u64::MAX), 1, true, true, None),
+    ] {
+        assert_eq!(
+            literal_range_length(start, end, step, inclusive, ascending),
+            expected
+        );
+    }
+}

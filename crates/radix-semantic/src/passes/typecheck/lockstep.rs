@@ -377,3 +377,38 @@ fn all_same_immutable_path(checker: &TypeChecker<'_>, sources: &[HirExpression])
             && !checker.path_binding_is_mutable(source)
     })
 }
+
+/// Exact literal range length; `ascending` distinguishes implied-zero heads
+/// from explicit, bidirectional ranges. Nonpositive steps and counts that do
+/// not fit the length witness are not proof of a length.
+#[allow(dead_code)]
+fn literal_range_length(
+    start: i128,
+    end: i128,
+    step: i128,
+    inclusive: bool,
+    ascending: bool,
+) -> Option<u64> {
+    if step <= 0 {
+        return None;
+    }
+    if ascending && end < start {
+        return Some(0);
+    }
+    let distance = if end >= start {
+        end.checked_sub(start)?
+    } else {
+        start.checked_sub(end)?
+    };
+    let count = if inclusive {
+        distance.checked_div(step)?.checked_add(1)?
+    } else {
+        let quotient = distance.checked_div(step)?;
+        quotient.checked_add(i128::from(distance.checked_rem(step)? != 0))?
+    };
+    u64::try_from(count).ok()
+}
+
+#[cfg(test)]
+#[path = "lockstep_length_test.rs"]
+mod literal_range_length_tests;
