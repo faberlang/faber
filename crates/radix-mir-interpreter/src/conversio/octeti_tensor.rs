@@ -18,14 +18,16 @@
 //! for the destination. There is no direct file or process I/O here. See `scalar_octeti.rs` for
 //! scalar encoding and `dense.rs` for typed storage and record layout resolution.
 
-use crate::dense::{DenseKind, DenseStorage, RecordLayout, dense_kind_of_type};
+use crate::dense::{DenseKind, DenseStorage, RecordLayout, dense_kind_of_type, packed_int_of_type};
 use crate::value::{TensorValue, Value};
 use crate::{Host, Runner, RunnerError};
 use radix_codegen_shared::hints::{self, EndianHint};
 use radix_lexer::{Span, Symbol};
 use radix_mir::MirOperand;
 use radix_mir::list_tensor_conversion::literal_tensor_dims;
+use radix_mir_values::DenseDecodeError;
 use radix_mir_values::decode_dense_tensor;
+use radix_mir_values::decode_packed_tensor;
 use radix_mir_values::decode_vec;
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{NumericWidth, Type, TypeId, effective_width};
@@ -134,6 +136,35 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         if let Type::Struct(_) = self.types.get(self.resolve_conversion_target(element_ty)) {
             return self
                 .convert_octeti_to_record_tensor(bytes, element_ty, shape, params, recovery, span);
+        }
+        // A bare non-native integer element (`tensor<uK|iK, …>`) decodes as the
+        // packed word image (#2561 Phase 2): whole four-byte words in the hinted
+        // byte order, `4 * packed_tensor_word_count` bytes exactly, trailing row
+        // padding normalized to zero. The word width always needs an explicit
+        // `le|be`; there is no one-byte exception.
+        if let Some((bits, signed)) = packed_int_of_type(self.types, element_ty) {
+            let endian = hints::endian_hint(params, |param| {
+                hints::classify(self.interner.resolve(*param))
+            })
+            .ok_or_else(|| {
+                RunnerError::internal(span, "list<b8> tensor conversio needs a Be or Le hint")
+            })?;
+            return match decode_packed_tensor(
+                bytes,
+                bits,
+                signed,
+                matches!(endian, EndianHint::Be),
+                shape,
+            ) {
+                Ok(tensor) => Ok(Value::Tensor(Rc::new(RefCell::new(tensor)))),
+                Err(DenseDecodeError::Length) => {
+                    self.recover_or_fail(recovery, span, trap_text::BYTES_TENSOR_LENGTH_MISMATCH)
+                }
+                Err(DenseDecodeError::Strides) => Err(RunnerError::internal(
+                    span,
+                    "tensor shape has unrepresentable strides",
+                )),
+            };
         }
         let Some(element) = self.octeti_tensor_element(element_ty) else {
             return Err(RunnerError::internal(
@@ -298,6 +329,27 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 "tensor list<b8> conversio source is not a tensor",
             ));
         };
+        // A bare non-native integer element encodes its packed word image: four
+        // bytes per `packed_tensor_word_count` word in the hinted byte order,
+        // trailing row padding zero. Words are always four bytes, so the hint is
+        // required. A view is materialized through its logical elements and
+        // re-packed at the view's shape before export.
+        if let Some((bits, signed)) = packed_int_of_type(self.types, *element_ty) {
+            let endian = hints::endian_hint(params, |param| {
+                hints::classify(self.interner.resolve(*param))
+            })
+            .ok_or_else(|| {
+                RunnerError::internal(span, "tensor list<b8> conversio needs a Be or Le hint")
+            })?;
+            let bytes = packed_tensor_byte_image(
+                tensor,
+                bits,
+                signed,
+                matches!(endian, EndianHint::Be),
+                span,
+            )?;
+            return Ok(Value::Octeti(bytes));
+        }
         let Some(element) = self.octeti_tensor_element(*element_ty) else {
             return Err(RunnerError::internal(
                 span,
@@ -383,4 +435,47 @@ fn decode_boxed(element: BoxedElement, bytes: &[u8], endian: EndianHint) -> Dens
             .collect(),
     };
     DenseStorage::Values(values)
+}
+
+/// The packed word image of `tensor` as bytes: four bytes per word, per-word
+/// byte order selected by `big_endian`, trailing row padding zero. A dense
+/// whole-tensor reads the backing words directly; any view is materialized
+/// through its logical elements and re-packed at the view's shape, so a slice
+/// or broadcast never leaks the base's padding rows.
+///
+/// # Errors
+///
+/// Returns an internal error for non-packed storage, an unreadable tensor
+/// (failed residency or custom edge), or an unrepresentable view shape.
+fn packed_tensor_byte_image(
+    tensor: &TensorValue,
+    bits: u8,
+    signed: bool,
+    big_endian: bool,
+    span: Span,
+) -> Result<Vec<u8>, RunnerError> {
+    let dense_whole = tensor.is_dense_row_major()
+        && tensor
+            .logical_len()
+            .is_some_and(|len| len == tensor.data.len());
+    if dense_whole && let Some(bytes) = tensor.data.to_bytes_le_be(big_endian) {
+        return Ok(bytes);
+    }
+    let values = tensor.logical_values().ok_or_else(|| {
+        RunnerError::internal(
+            span,
+            "tensor list<b8> conversio could not read the tensor elements",
+        )
+    })?;
+    let dims: Option<Vec<u64>> = tensor
+        .shape
+        .iter()
+        .map(|dim| u64::try_from(*dim).ok())
+        .collect();
+    let storage = dims
+        .and_then(|dims| DenseStorage::packed_from_values(bits, signed, &dims, values))
+        .ok_or_else(|| RunnerError::internal(span, "tensor packed export shape is invalid"))?;
+    storage
+        .to_bytes_le_be(big_endian)
+        .ok_or_else(|| RunnerError::internal(span, "tensor packed export met non-packed storage"))
 }

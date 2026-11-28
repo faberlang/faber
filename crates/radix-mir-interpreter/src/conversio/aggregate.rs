@@ -47,6 +47,8 @@
 )]
 
 use super::*;
+use crate::dense::{DenseStorage, packed_int_of_type};
+use crate::value::TensorValue;
 use radix_runtime_contract::trap::ConversionTrap;
 use radix_runtime_contract::trap::text as trap_text;
 
@@ -296,6 +298,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 ),
             };
         }
+        // `tensor<uK|iK, …> ↦ lista<b32>` is the whole-word image of the packed
+        // storage (#2561 Phase 2): one word per `packed_tensor_word_count` cell,
+        // trailing row padding zero by the storage invariant. It has no length
+        // failure mode, so it bypasses the generic recovery wrapper below.
+        if let Value::Tensor(cell) = &value
+            && self.source_is_packed_tensor(source_ty)
+            && matches!(
+                self.types.get(self.resolve_conversion_target(element)),
+                Type::Bits(BitsWidth::B32)
+            )
+        {
+            return self.convert_packed_tensor_to_b32_list(cell, span);
+        }
         match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
             Ok(value) => Ok(value),
             Err(_) => self.recover_or_fail(
@@ -304,6 +319,73 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 trap_text::conversion_failed("valor", "lista"),
             ),
         }
+    }
+
+    /// Whether `ty` resolves to a tensor whose element is a bare non-native
+    /// integer width (the packed-tensor source of the bulk word/byte codecs).
+    fn source_is_packed_tensor(&self, ty: TypeId) -> bool {
+        let Type::Tensor(element, _) = self.types.get(self.resolve_conversion_target(ty)) else {
+            return false;
+        };
+        packed_int_of_type(self.types, *element).is_some()
+    }
+
+    /// Export a packed tensor's 32-bit word image as a `lista<b32>`: a view is
+    /// materialized through its logical elements and re-packed at the view's
+    /// shape, so a sliced or broadcast view never leaks its base's padding
+    /// rows. Storage failures (unreadable residency, unrepresentable shape)
+    /// are internal errors; there is no recovery operand on this path.
+    fn convert_packed_tensor_to_b32_list(
+        &self,
+        cell: &Rc<RefCell<TensorValue>>,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let borrow = cell.borrow();
+        let Some(facts) = borrow.data.packed_facts() else {
+            return Err(RunnerError::internal(
+                span,
+                "packed tensor word export met non-packed storage",
+            ));
+        };
+        // The dense whole-tensor fast path shares the backing words directly.
+        let dense_whole = borrow.is_dense_row_major()
+            && borrow
+                .logical_len()
+                .is_some_and(|len| len == borrow.data.len());
+        let words: Vec<u32> = if dense_whole {
+            borrow
+                .data
+                .with_words_b32(|words| words.to_vec())
+                .ok_or_else(|| {
+                    RunnerError::internal(span, "packed tensor word export met non-packed storage")
+                })?
+        } else {
+            let values = borrow.logical_values().ok_or_else(|| {
+                RunnerError::internal(
+                    span,
+                    "packed tensor word export could not read the tensor elements",
+                )
+            })?;
+            let dims: Option<Vec<u64>> = borrow
+                .shape
+                .iter()
+                .map(|dim| u64::try_from(*dim).ok())
+                .collect();
+            let storage = dims
+                .and_then(|dims| {
+                    DenseStorage::packed_from_values(facts.bits, facts.signed, &dims, values)
+                })
+                .ok_or_else(|| {
+                    RunnerError::internal(span, "packed tensor word export shape is invalid")
+                })?;
+            storage.to_words_b32().unwrap_or(&[]).to_vec()
+        };
+        Ok(Value::Array(Rc::new(RefCell::new(
+            words
+                .into_iter()
+                .map(|word| Value::UInt(u64::from(word)))
+                .collect(),
+        ))))
     }
 
     /// Convert a supported collection and retain it only when its length fits a literal capacity.
@@ -744,7 +826,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Value::Tensor(cell) => Ok(Value::Tensor(cell)),
                 Value::Array(cell) => {
                     let element = *element;
-                    self.convert_lista_to_tensor(&cell, target_ty, element, recovery, span)
+                    self.convert_lista_to_tensor(
+                        &cell, source_ty, target_ty, element, recovery, span,
+                    )
                 }
                 // A register matrix converts like its flat cell list: the
                 // row-major data flattened, element-converted when the
@@ -818,15 +902,29 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// dimension. Element values are cloned without conversion; later construction errors
     /// propagate directly rather than taking recovery. A rank-zero literal shape has product
     /// one, while a zero extent has product zero; neither is inferred from an empty list.
+    ///
+    /// A bare non-native integer element (`tensor<uK|iK, …>`) packs sub-word, and a
+    /// `lista<b32>` source is its whole-word image (#2561 Phase 2): the length is checked
+    /// against `packed_tensor_word_count` instead of the element count, and the words pack
+    /// through `DenseStorage::packed_from_words`, which normalizes trailing row padding.
+    /// Any other source stays the element-list row, whose construction range-checks every
+    /// element at its K-bit width exactly as a store would.
     fn convert_lista_to_tensor(
         &mut self,
         items: &Rc<RefCell<Vec<Value>>>,
+        source_ty: TypeId,
         target_ty: TypeId,
         element: TypeId,
         recovery: Option<&MirOperand>,
         span: Span,
     ) -> Result<Value, RunnerError> {
         let data = items.borrow().clone();
+        if let Some((bits, signed)) = packed_int_of_type(self.types, element)
+            && self.source_is_b32_list(source_ty)
+        {
+            return self
+                .convert_b32_list_to_packed_tensor(data, target_ty, bits, signed, recovery, span);
+        }
         if let Some(ListToTensorShape::Literal(dims)) =
             resolve_list_to_tensor_shape(target_ty, self.types)
         {
@@ -845,6 +943,55 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         let shape = lista_to_tensor_shape(target_ty, self.types, data.len());
         crate::runtime::tensor_value_typed(self.types, data, Some(element), shape, span)
+    }
+
+    /// `lista<b32> ↦ tensor<uK|iK, …>`: pack the whole 32-bit word image. The length must
+    /// be exactly `packed_tensor_word_count` of the target shape at `bits`; anything else
+    /// takes the recoverable lista-to-tensor failure. An unrepresentable shape or a
+    /// non-pattern word cell is an internal error, and a zero-extent target requires an
+    /// empty word list.
+    #[allow(clippy::too_many_arguments)]
+    fn convert_b32_list_to_packed_tensor(
+        &mut self,
+        data: Vec<Value>,
+        target_ty: TypeId,
+        bits: u8,
+        signed: bool,
+        recovery: Option<&MirOperand>,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let shape = lista_to_tensor_shape(target_ty, self.types, data.len());
+        let dims: Option<Vec<u64>> = shape.iter().map(|dim| u64::try_from(*dim).ok()).collect();
+        let words: Option<Vec<u32>> = data
+            .iter()
+            .map(|cell| bits_pattern(cell).and_then(|pattern| u32::try_from(pattern).ok()))
+            .collect();
+        let storage = dims
+            .zip(words)
+            .and_then(|(dims, words)| DenseStorage::packed_from_words(bits, signed, &dims, words));
+        let Some(storage) = storage else {
+            return self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::conversion_failed("lista", "tensor"),
+            );
+        };
+        let tensor = TensorValue::try_contiguous_typed(storage, shape).ok_or_else(|| {
+            RunnerError::internal(span, "tensor shape has unrepresentable strides")
+        })?;
+        Ok(Value::Tensor(Rc::new(RefCell::new(tensor))))
+    }
+
+    /// Whether `ty` resolves to `lista<b32>` (aliases looked through): the whole-word
+    /// image of a packed tensor conversion.
+    fn source_is_b32_list(&self, ty: TypeId) -> bool {
+        let Type::Array(element) = self.types.get(self.resolve_conversion_target(ty)) else {
+            return false;
+        };
+        matches!(
+            self.types.get(self.resolve_conversion_target(*element)),
+            Type::Bits(BitsWidth::B32)
+        )
     }
 
     /// `matrix<E, [R, C]> ↦ tensor<E2, S>` and `vector<E, size N> ↦ tensor<E2, S>`:

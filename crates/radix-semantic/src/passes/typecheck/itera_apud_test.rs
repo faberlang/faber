@@ -236,3 +236,47 @@ functio sparse(sparsa<f32, [2, 3]> s) → vacuum {
 }",
     );
 }
+
+#[test]
+fn kernel_apud_loop_interns_plain_coordinate_list_carriers() {
+    // MIR lowering's shaped kernel walk addresses every coordinate as one
+    // plain carrier (`i32`, or `numerus` when no typed body use exists) and
+    // reads the lista row through `require_array` without interning, so the
+    // kernel pass must leave those plain rows in the arena beside the
+    // `trapping<i32, 0 ‥ E>` rows the per-dimension arms intern. The module
+    // deliberately interns no `lista<i32>` of its own.
+    let result = test_support::analyze_source_la(
+        "@ nucleum
+functio k(tensor<f32, [2, 8]> weights, varia tensor<f32, [2]> out) → vacuum {
+    itera ex out apud [row] filum lane sit v {
+        out[[row]] ← v + 1.0
+    }
+}
+",
+    );
+    assert!(
+        result.is_ok(),
+        "kernel apud loop must typecheck, got: {:?}",
+        result.diagnostics
+    );
+    let types = &result.result.types;
+    let i32 = types
+        .find_sized_numeric(
+            radix_types::Primitive::Numerus,
+            radix_types::NumericWidth::I32,
+        )
+        .expect("kernel coordinate carrier i32 is interned");
+    assert!(
+        types.find_array(i32).is_some(),
+        "the plain lista<i32> row must exist for MIR lowering's coordinate list"
+    );
+    let numerus = types
+        .find_equal(&radix_types::Type::Primitive(
+            radix_types::Primitive::Numerus,
+        ))
+        .expect("plain numerus is interned");
+    assert!(
+        types.find_array(numerus).is_some(),
+        "the plain lista<numerus> row must exist for an untyped coordinate body use"
+    );
+}

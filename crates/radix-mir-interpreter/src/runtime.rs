@@ -61,7 +61,7 @@ mod tensor_read;
 mod text;
 
 use super::cursor::GeneratorCursor;
-use super::dense::{DenseKind, dense_kind_of_type};
+use super::dense::{DenseKind, DenseStorage, dense_kind_of_type, packed_int_of_type};
 use super::sermo::SermoView;
 use super::tensor_edge::{
     BuiltinEdgePolicy, CustomEdgePolicyId, CustomEdgeValueError, TensorEdgeResolution,
@@ -1356,12 +1356,17 @@ fn tensor_value(data: Vec<Value>, shape: Vec<i64>, span: Span) -> Result<Value, 
 }
 
 /// Allocate contiguous backing, using the element's dense kind only when lossless. `None` or a
-/// nondense type keeps boxed cells. IDs belong to `types`; callers apply element store policies
-/// and ensure shape/backing count agreement. Neither obligation is checked here.
+/// nondense type keeps boxed cells. A bare non-native integer element (`tensor<uK|iK, …>`)
+/// instead packs sub-word: `DenseStorage::packed_from_values` proves the element count against
+/// the shape and K-bit ranges every element store would check, then construction proceeds like
+/// the typed path's. IDs belong to `types`; callers apply element store policies. Neither
+/// obligation is checked here beyond the packed pack's own range proof.
 ///
 /// # Errors
 ///
-/// Rejects negative dimensions or unrepresentable contiguous strides.
+/// Rejects negative dimensions, unrepresentable contiguous strides, and — for a packed element —
+/// an element outside its K-bit range or a count that cannot match the shape (fail closed: the
+/// value is never silently boxed past the store ruling).
 pub(crate) fn tensor_value_typed(
     types: &TypeTable,
     data: Vec<Value>,
@@ -1369,6 +1374,25 @@ pub(crate) fn tensor_value_typed(
     shape: Vec<i64>,
     span: Span,
 ) -> Result<Value, RunnerError> {
+    if let Some((bits, signed)) = element.and_then(|element| packed_int_of_type(types, element))
+        && let Some(dims) = shape
+            .iter()
+            .map(|dim| u64::try_from(*dim).ok())
+            .collect::<Option<Vec<_>>>()
+    {
+        let marker = format!("{}{bits}", if signed { 'i' } else { 'u' });
+        let storage =
+            DenseStorage::packed_from_values(bits, signed, &dims, data).ok_or_else(|| {
+                RunnerError::internal(
+                    span,
+                    format!("packed tensor element out of range for `{marker}`"),
+                )
+            })?;
+        let tensor = TensorValue::try_contiguous_typed(storage, shape).ok_or_else(|| {
+            RunnerError::internal(span, "tensor shape has unrepresentable strides")
+        })?;
+        return Ok(Value::Tensor(Rc::new(RefCell::new(tensor))));
+    }
     let kind = element.and_then(|element| dense_kind_of_type(types, element));
     tensor_value_kind(data, kind, shape, span)
 }

@@ -1,11 +1,14 @@
 //! Non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63` excluding `{8, 16, 32}`)
 //! target admission gate.
 //!
-//! Phase 2 admits `Target::HirFaber` (Faber re-emission / formatting),
-//! `Target::HirFhir` (analyzed HIR artifact) and the Rust emitter (native-register
-//! scalar carriers plus bit-packed `tensor<uK|iK>` storage in the Rust runtime);
-//! every other target refuses by name (`non_native_int_width_target_unsupported`)
-//! until its MIR/CLIF/KIR lowering lands.
+//! Phase 1 admitted `Target::HirFaber` (Faber re-emission / formatting) and
+//! `Target::HirFhir` (analyzed HIR artifact). Phase 2 adds `Target::HirRust`
+//! (native-register scalar carriers plus bit-packed `tensor<uK|iK>` storage in
+//! the Rust runtime) and the executable MIR surface (#2666): `Target::MirStepper`
+//! (the interpreter, whose scalar carriers, packed tensor storage, and
+//! conversions that wave lowered) and the FMIR package images, which serialize
+//! the same MIR. Every other target refuses by name
+//! (`non_native_int_width_target_unsupported`) until its own lowering lands.
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
@@ -15,8 +18,16 @@ use radix_types::TypeTable;
 const ISSUE: &str = "non_native_int_width_target_unsupported";
 
 /// Target identities exempt from the non-native integer width rejection, named
-/// once and shared: the two Phase 1 artifact targets and the Rust emitter.
-const NON_NATIVE_INT_ADMITS: &[Target] = &[Target::HirFaber, Target::HirFhir, Target::HirRust];
+/// once and shared: the two Phase 1 artifact targets, the Rust emitter, and the
+/// executable MIR / FMIR targets.
+const NON_NATIVE_INT_ADMITS: &[Target] = &[
+    Target::HirFaber,
+    Target::HirFhir,
+    Target::HirRust,
+    Target::MirStepper,
+    Target::MirFmir,
+    Target::MirFmirBinary,
+];
 
 /// Target identities exempt from the non-native integer width rejection.
 fn target_admits_non_native_int(target: Target) -> bool {

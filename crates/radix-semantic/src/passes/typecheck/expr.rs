@@ -290,6 +290,18 @@ impl TypeChecker<'_> {
             coordinate_types.fill(coordinate);
             return;
         }
+        // WHY: MIR lowering's shaped kernel walk addresses every coordinate as
+        // one plain carrier — the kernel role selects `i32` directly and the
+        // AIR path unwraps the `RangedInt`/`WitnessRangedInt` cells interned
+        // below — so the plain `lista<i32>` must exist beside those ranged
+        // rows, and the plain `lista<numerus>` covers a coordinate with no
+        // typed body use. Lowering reads the table through `require_array`
+        // and interns nothing itself, exactly like the host branch's
+        // `lista<numerus>` carrier below.
+        let coordinate = self.width_type(radix_types::NumericWidth::I32);
+        let number = self.number_type();
+        self.types.array(coordinate);
+        self.types.array(number);
         let peeled = self.types.peel_access_marker(dispatch_ty).1;
         let shape = match self.types.get(peeled) {
             Type::Tensor(_, shape) | Type::Matrix(_, shape) => *shape,

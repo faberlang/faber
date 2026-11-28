@@ -355,6 +355,16 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let start_wide = bound_value(&start_value)?;
         let end_wide = bound_value(&end_value)?;
         let borrow = tensor.borrow();
+        // A packed tensor's axis-0 cut keeps whole rows only at rank >= 2,
+        // where the inner row stays untouched; slicing the sole axis of a
+        // rank-1 packed tensor crosses row-padding boundaries and fails
+        // closed (#2561 Phase 2), matching `TensorValue::sliced_axis_zero`.
+        if borrow.data.packed_facts().is_some() && borrow.shape.len() < 2 {
+            return Err(RunnerError::internal(
+                span,
+                "tensor slice view crosses packed row padding",
+            ));
+        }
         let axis = borrow
             .shape
             .first()
@@ -504,6 +514,25 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 strides.push(axis_stride.checked_mul(step_stride).ok_or_else(|| {
                     RunnerError::internal(span, "tensor slice-nd stride overflow")
                 })?);
+            }
+        }
+        // Over packed storage (#2561 Phase 2) a slice keeps its zero-copy
+        // invariants only while whole inner rows survive: the last axis must
+        // stay kept, full-width and unstepped, since restricting it crosses
+        // row-padding boundaries and dropping it changes the innermost row.
+        // Outer axes may slice, step, or drop, matching the axis-zero form's
+        // `TensorValue::sliced_axis_zero` contract.
+        if borrow.data.packed_facts().is_some() {
+            let last = rank - 1;
+            let last_full = keeps[last]
+                && starts[last] == 0
+                && steps[last] == 1
+                && ends[last].checked_add(i64::from(inclusives[last])) == Some(borrow.shape[last]);
+            if !last_full {
+                return Err(RunnerError::internal(
+                    span,
+                    "tensor slice view crosses packed row padding",
+                ));
             }
         }
         let view = borrow.logical_view(shape, strides, offset).ok_or_else(|| {
