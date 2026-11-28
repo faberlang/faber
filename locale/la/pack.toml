@@ -2712,6 +2712,10 @@ help = "make the expression type match the expected type"
 message = "intervallum clamp operand type mismatch"
 help = "make the expression type match the expected type"
 
+[diagnostics.SEM010.issues.intervallum_value_step_unsupported]
+message = "value step is not supported for this range"
+help = "use a supported range step form"
+
 [diagnostics.SEM010.issues.incompatible_tensor_index]
 message = "index shapes are incompatible"
 help = "make the expression type match the expected type"
