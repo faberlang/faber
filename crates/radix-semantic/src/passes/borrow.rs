@@ -454,6 +454,8 @@ struct BorrowChecker<'a> {
     named_roots: FxHashSet<DefId>,
     /// Named bounded-buffer places visible before entering a closure.
     bounded_buffer_roots: FxHashSet<DefId>,
+    /// Parameter identities, including closure parameters, for return checks.
+    bounded_return_params: FxHashSet<DefId>,
     /// Bindings whose declared type acquires a duplicate-then-own `copy` value.
     copy_roots: FxHashSet<DefId>,
     /// Unmarked sources used as an own-bind RHS; a later use proves them live.
@@ -759,6 +761,7 @@ impl<'a> BorrowChecker<'a> {
             own_roots: FxHashSet::default(),
             named_roots: FxHashSet::default(),
             bounded_buffer_roots: FxHashSet::default(),
+            bounded_return_params: FxHashSet::default(),
             copy_roots: FxHashSet::default(),
             unmarked_own_binds: FxHashMap::default(),
             own: OwnArgState::default(),
@@ -942,6 +945,7 @@ impl<'a> BorrowChecker<'a> {
         for param in &func.params {
             self.names.insert(param.def_id, param.name);
             self.named_roots.insert(param.def_id);
+            self.bounded_return_params.insert(param.def_id);
             if self.types.is_explicit_value(param.ty) {
                 self.bounded_buffer_roots.insert(param.def_id);
             }
@@ -999,6 +1003,7 @@ impl<'a> BorrowChecker<'a> {
         self.own_roots.clear();
         self.named_roots.clear();
         self.bounded_buffer_roots.clear();
+        self.bounded_return_params.clear();
         self.copy_roots.clear();
         self.unmarked_own_binds.clear();
         self.own.reset();
@@ -1082,6 +1087,7 @@ impl<'a> BorrowChecker<'a> {
             }
             HirStatementKind::Redde(value) => {
                 if let Some(expr) = value {
+                    self.check_bounded_return(expr);
                     // Kernel return values are written to the caller's output
                     // buffer by device lowering, so a view-producing expression
                     // is materialized at this boundary rather than escaping as
@@ -1154,6 +1160,16 @@ impl<'a> BorrowChecker<'a> {
             if self.types.is_mut_view(ty) {
                 self.warn_mut_local(stmt_span);
             }
+        }
+    }
+
+    /// A projection or a parameter is not a movable local return.
+    fn check_bounded_return(&mut self, value: &HirExpression) {
+        if let Some(root) = Self::root_def_id(value)
+            && (!matches!(value.kind, HirExpressionKind::Path(_))
+                || self.bounded_return_params.contains(&root))
+        {
+            self.check_bounded_named_place(value);
         }
     }
 
@@ -4646,10 +4662,12 @@ impl HirVisitor for BorrowChecker<'_> {
                 // usage summaries; the new scope releases borrows, not moves.
                 let named_roots = self.named_roots.clone();
                 let bounded_buffer_roots = self.bounded_buffer_roots.clone();
+                let bounded_return_params = self.bounded_return_params.clone();
                 self.push_scope();
                 for param in params {
                     self.names.insert(param.def_id, param.name);
                     self.named_roots.insert(param.def_id);
+                    self.bounded_return_params.insert(param.def_id);
                     if self.types.is_explicit_value(param.ty) {
                         self.bounded_buffer_roots.insert(param.def_id);
                     }
@@ -4660,10 +4678,12 @@ impl HirVisitor for BorrowChecker<'_> {
                         self.own.note_unmarked_param(param.def_id);
                     }
                 }
+                self.check_bounded_return(body);
                 self.visit_expr(body);
                 self.pop_scope();
                 self.named_roots = named_roots;
                 self.bounded_buffer_roots = bounded_buffer_roots;
+                self.bounded_return_params = bounded_return_params;
             }
             HirExpressionKind::Ref(kind, inner) => match Self::root_def_id(inner) {
                 Some(def_id) if self.tracks_explicit_ref(def_id) => {

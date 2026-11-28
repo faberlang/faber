@@ -386,3 +386,42 @@ fn bounded_projected_source_store_is_refused() {
         "SEM067"
     );
 }
+
+#[test]
+fn bounded_returns_distinguish_parameters_projections_and_locals() {
+    let result = analyze(
+        "class Holder {\n    mut list<int, size 4> values\n}\nfn parameter(list<int, size 4> a) → list<int, size 4> { return a }\nfn field(Holder h) → list<int, size 4> { return h.values }\nfn local() → list<int, size 4> {\n    let list<int, size 4> a ← [1]\n    return a\n}\nmain { print local()[0] }\n",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
+    assert!(
+        errors
+            .iter()
+            .all(|d| issue(d) == Some("bounded_buffer_named_place"))
+    );
+}
+
+#[test]
+fn bounded_closure_parameter_return_is_refused() {
+    let result = analyze(
+        "main {\n    let (list<int, size 4>) → list<int, size 4> f ← (list<int, size 4> a) → list<int, size 4> ∴ a\n    print f([1])[0]\n}\n",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+}
+
+#[test]
+fn bounded_return_shadowed_parameter_is_a_local_move() {
+    let result = analyze(
+        "fn f(list<int, size 4> a) → list<int, size 4> {\n    let list<int, size 4> a ← [2]\n    return a\n}\nmain { print f([1])[0] }\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| issue(d) == Some("bounded_buffer_named_place")),
+        "{:?}",
+        result.diagnostics
+    );
+}
