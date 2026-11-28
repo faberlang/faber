@@ -40,6 +40,28 @@ incipit {
         redde k
     }
 
+    varia numerus negativus ← -3
+    nota "reductiones negativae"
+
+    nota reducta via summa ante negativus
+    nota reducta via summa usque negativus
+    nota reducta via maxima ante -3
+    nota reducta via maxima usque -3
+
+    nota reducta via summa ante negativus sit k {
+        redde k
+    }
+
+    nota reducta via maxima usque negativus sit k {
+        redde k
+    }
+
+    nota "inclusivum zero"
+
+    nota reducta via summa usque 0
+    nota reducta via numeratio usque 0 sit k {
+        redde verum
+    }
     sit numerus terminus_negativus ← -3
 
     nota reducta via summa ante terminus_negativus
@@ -86,6 +108,16 @@ nihil
 nihil
 0
 0
+reductiones negativae
+0
+0
+nihil
+nihil
+0
+nihil
+inclusivum zero
+0
+1
 0
 0
 0

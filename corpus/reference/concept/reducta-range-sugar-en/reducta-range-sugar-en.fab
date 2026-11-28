@@ -79,6 +79,11 @@ main {
     print reduce via sum exclusive 0 let k {
         return k
     }
+
+    print reduce via sum inclusive 0
+    print reduce via count inclusive 0 let k {
+        return true
+    }
 }
 
 +++ text stdout
@@ -113,3 +118,5 @@ none
 none
 0
 0
+0
+1

@@ -30,14 +30,41 @@ incipit {
     }
 
     sit numerus terminus_negativus ← -3
+    nota "ante zero"
 
     itera ante 0 sit i {
         nota i
     }
 
+    nota "usque zero"
+
     itera usque 0 sit i {
         nota i
     }
+
+    sit numerus zero ← 0
+    nota "dynamic zero"
+
+    itera ante zero sit i {
+        nota i
+    }
+
+    itera usque zero sit i {
+        nota i
+    }
+
+    varia numerus negativus ← -3
+    nota "dynamic negative"
+
+    itera ante negativus sit i {
+        nota i
+    }
+
+    itera usque negativus sit i {
+        nota i
+    }
+
+    nota "literal negative"
 
     itera ante terminus_negativus sit i {
         nota i
@@ -52,6 +79,24 @@ incipit {
     }
 
     itera usque -3 sit i {
+        nota i
+    }
+
+    nota "empty ranges with positive strides"
+
+    itera ante 0 per 2 sit i {
+        nota i
+    }
+
+    itera usque 0 per 2 sit i {
+        nota i
+    }
+
+    itera ante -3 per 2 sit i {
+        nota i
+    }
+
+    itera usque -3 per 2 sit i {
         nota i
     }
 
@@ -115,6 +160,14 @@ incipit {
 2
 3
 4
+ante zero
+usque zero
+0
+dynamic zero
+0
+dynamic negative
+literal negative
+empty ranges with positive strides
 0
 0
 2

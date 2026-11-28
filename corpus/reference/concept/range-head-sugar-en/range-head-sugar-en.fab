@@ -87,6 +87,36 @@ main {
         print i
     }
 
+    print "empty implied ranges with positive steps"
+
+    for exclusive 0 step 2 let i {
+        print i
+    }
+
+    for inclusive 0 step 2 let i {
+        print i
+    }
+
+    for exclusive -3 step 2 let i {
+        print i
+    }
+
+    for inclusive -3 step 2 let i {
+        print i
+    }
+
+    print "nested negative implied range"
+
+    for exclusive 2 let i, inclusive -1 let j {
+        print i, j
+    }
+
+    print "lockstep negative implied range"
+
+    for exclusive 2 and inclusive -1 let i and j {
+        print i, j
+    }
+
     print "nested implied ranges"
 
     for exclusive 2, inclusive 1 let i, j {
@@ -176,6 +206,10 @@ negative exclusive
 negative inclusive
 literal negative exclusive
 literal negative-one inclusive
+empty implied ranges with positive steps
+0
+nested negative implied range
+lockstep negative implied range
 nested implied ranges
 0 0
 0 1
