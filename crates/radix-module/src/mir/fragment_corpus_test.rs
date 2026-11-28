@@ -1,8 +1,7 @@
-//! NF-9 behavioral corpus for `@ nucleum fragment`.
+//! Device-call composition and authored-fragment behavioral fixtures.
 //!
-//! Every fixture routes the fragment through a wrapper `@ nucleum` entry.
-//! Fragments have no standalone runtime identity, so no fixture here emits a
-//! fragment alone.
+//! Each fixture includes a `@ nucleum` entry; internal fragments have no
+//! standalone runtime identity.
 
 use super::{
     ExpansionBudget, ISSUE_CYCLE, ISSUE_EXPANSION, surviving_fragment_calls_with_metadata, with_budget_override,
@@ -21,18 +20,11 @@ const ISSUE_CONTEXT: &str = "nucleum_fragment_context";
 const ISSUE_EFFECT: &str = "nucleum_fragment_effect";
 
 fn assert_wrapper_route(source: &str) {
-    assert!(
-        source.contains("@ nucleum fragment"),
-        "corpus fixture must declare a fragment:\n{source}"
-    );
     let has_entry = source.lines().any(|line| {
         let trimmed = line.trim();
         trimmed == "@ nucleum" || trimmed.starts_with("@ nucleum {")
     });
-    assert!(
-        has_entry,
-        "corpus fixture must wrap the fragment in an @ nucleum entry:\n{source}"
-    );
+    assert!(has_entry, "corpus fixture must include an @ nucleum entry:\n{source}");
 }
 
 fn session() -> Session {
@@ -235,18 +227,12 @@ functio k(f32 x) → f32 {
 }
 
 #[test]
-fn instantiation_type_is_rejected_at_check_time() {
-    // A host-only `textus` in a kernel signature is now a check-time
-    // diagnostic, before fragment composition could see it.
+fn kernel_signature_host_type_is_rejected_at_check_time() {
+    // A host-only `textus` in a kernel signature is a check-time diagnostic.
     let source = r"
-@ nucleum fragment
-functio helper(textus x) → textus {
-    redde x
-}
-
 @ nucleum
 functio k(textus x) → textus {
-    redde helper(x)
+    redde x
 }
 ";
     let errors = analyze_err(source);
@@ -423,14 +409,14 @@ fn eval_once_through_wrapper_reads_a_local_argument_once() {
     // A bare local argument aliases the parameter: both uses read the caller's `x` itself.
     let (entry, lhs, rhs) = composed_twice_add(
         r"
-@ nucleum fragment
-functio twice(f32 x) → f32 {
-    redde x + x
-}
-
 @ nucleum
 functio k(f32 x) → f32 {
     redde twice(x)
+}
+
+@ nucleum
+functio twice(f32 x) → f32 {
+    redde x + x
 }
 ",
     );
@@ -446,14 +432,14 @@ fn eval_once_through_wrapper_binds_an_expression_argument_once() {
     // An expression argument is evaluated once into a bind local that both uses read.
     let (entry, lhs, rhs) = composed_twice_add(
         r"
-@ nucleum fragment
-functio twice(f32 x) → f32 {
-    redde x + x
-}
-
 @ nucleum
 functio k(f32 x) → f32 {
     redde twice(x * 2.0)
+}
+
+@ nucleum
+functio twice(f32 x) → f32 {
+    redde x + x
 }
 ",
     );
@@ -492,7 +478,7 @@ functio k(f32 x) → f32 {
 #[test]
 fn budget_override_rejects_wrapper_expansion() {
     let source = r"
-@ nucleum fragment
+@ nucleum
 functio helper(f32 x) → f32 {
     redde x
 }
