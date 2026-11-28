@@ -1712,7 +1712,7 @@ pub(crate) fn first_source_is_bounded(source: &HirExpression, types: &TypeTable)
     }
 }
 
-/// Enumerate a literal signed range with a positive stride and direction selected by its bounds.
+/// Enumerate a literal signed range with a positive stride and semantic direction.
 ///
 /// `None` covers unsupported syntax, nonpositive strides, unrepresentable literals, and checked
 /// stepping overflow, including the step after an inclusive endpoint. An empty vector is a
@@ -1725,7 +1725,7 @@ fn concrete_range_values(source: &HirExpression) -> Option<Vec<i64>> {
         end,
         step,
         kind,
-        ..
+        implied_start,
     } = &source.kind
     else {
         return None;
@@ -1736,11 +1736,15 @@ fn concrete_range_values(source: &HirExpression) -> Option<Vec<i64>> {
         Some(step) => as_i64(step)?,
         None => 1,
     };
-    // The step is a positive stride; the bounds pick the direction.
+    // Implied ranges always ascend; explicit ranges select direction from bounds.
     if stride <= 0 {
         return None;
     }
-    let step = if start <= end { stride } else { -stride };
+    let step = if *implied_start || start <= end {
+        stride
+    } else {
+        -stride
+    };
     let mut values = Vec::new();
     let mut current = start;
     while range_holds(current, end, step, *kind) {
@@ -3131,3 +3135,7 @@ impl HirVisitor for IdCensus {
         walk_block(self, block);
     }
 }
+
+#[cfg(test)]
+#[path = "air_unroll_implied_range_test.rs"]
+mod implied_range_tests;

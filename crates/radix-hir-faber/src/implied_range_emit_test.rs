@@ -42,13 +42,7 @@ impl KeywordSurface for EnglishSurface {
     }
 }
 
-fn range(id: u32, inclusive: bool, name: DefId) -> HirExpression {
-    range_implied(id, inclusive, name, false)
-}
-
-/// A `0 .. n` interval whose zero start is either authored or implied by a
-/// range word; the distinction travels on the node's `implied_start`.
-fn range_implied(id: u32, inclusive: bool, name: DefId, implied_start: bool) -> HirExpression {
+fn range(id: u32, inclusive: bool, name: DefId, implied_start: bool) -> HirExpression {
     HirExpression {
         id: HirId(id),
         kind: HirExpressionKind::Intervallum {
@@ -101,7 +95,7 @@ fn emit(inclusive: bool, implied: bool) -> String {
     let mut interner = Interner::new();
     let n = interner.intern("n");
     let i = interner.intern("i");
-    let source = range_implied(10, inclusive, DefId(1), implied);
+    let source = range(10, inclusive, DefId(1), implied);
     let expr = loop_expr(20, source, i);
     let mut names = FxHashMap::default();
     names.insert(DefId(1), n);
@@ -146,7 +140,7 @@ fn nested_threaded_loops(
     let j = interner.intern("j");
     let inner = threaded_loop_expr(
         30,
-        range(40, false, DefId(1)),
+        range(40, false, DefId(1), false),
         if with_coordinates {
             vec![(DefId(5), j)]
         } else {
@@ -167,7 +161,7 @@ fn nested_threaded_loops(
     );
     let outer = threaded_loop_expr(
         20,
-        range(10, false, DefId(1)),
+        range(10, false, DefId(1), false),
         if with_coordinates {
             vec![(DefId(4), i)]
         } else {
@@ -313,7 +307,7 @@ fn implied_range_reduction_keeps_its_word() {
     let mut interner = Interner::new();
     let n = interner.intern("n");
     let k = interner.intern("k");
-    let source = range_implied(10, true, DefId(1), true);
+    let source = range(10, true, DefId(1), true);
     let expr = HirExpression {
         id: HirId(30),
         kind: HirExpressionKind::Reduction {
@@ -349,7 +343,7 @@ fn bodyless_implied_range_reduction_keeps_its_word() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
     let n = interner.intern("n");
-    let source = range_implied(10, false, DefId(1), true);
+    let source = range(10, false, DefId(1), true);
     let expr = HirExpression {
         id: HirId(30),
         kind: HirExpressionKind::Reduction {

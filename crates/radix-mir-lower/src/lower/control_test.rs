@@ -1607,3 +1607,16 @@ fn lockstep_reduction_refuses_by_name_without_lowering_the_source() {
         entry.statements
     );
 }
+
+#[test]
+fn implied_ranges_force_direction_without_proving_an_unknown_step_positive() {
+    use super::range_loop::{RangeFacts, StepFact};
+
+    let explicit =
+        RangeFacts { step: StepFact::Unknown, ascends: None, ascending_only: false, specialize_direction: false };
+    assert!(!explicit.ascending_walk());
+
+    let implied = explicit.with_ascending_only();
+    assert!(implied.ascending_walk());
+    assert!(!implied.positive_step());
+}

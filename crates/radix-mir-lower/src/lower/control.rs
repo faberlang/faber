@@ -297,6 +297,8 @@ struct RangeIteraLowering<'a> {
     body: Option<&'a HirBlock>,
     /// Fold each counter value directly when the reduction has no authored term body.
     fold_counter: bool,
+    /// The range's lower endpoint came from single-bound syntax and must ascend only.
+    implied_start: bool,
     span: Span,
 }
 
@@ -662,7 +664,7 @@ impl FunctionBuilder<'_> {
         }
         match mode {
             HirIteraMode::Ab => {
-                if let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &iter.kind {
+                if let HirExpressionKind::Intervallum { start, end, step, kind, implied_start, .. } = &iter.kind {
                     self.lower_range_itera(&RangeIteraLowering {
                         binding: Some(binding),
                         name: Some(name),
@@ -675,6 +677,7 @@ impl FunctionBuilder<'_> {
                         filter: None,
                         body: Some(body),
                         fold_counter: false,
+                        implied_start: *implied_start,
                         span: expr.span,
                     })?;
                 } else {

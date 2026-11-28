@@ -123,6 +123,27 @@ fn witness_validation_cases() {
 }
 
 #[test]
+fn semantic_implied_start_requires_zero_even_without_presentation_witness() {
+    let mut artifact = range_artifact(HirLiteral::Int(1), false, &[]);
+    let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("expected function");
+    };
+    let range = function.body.as_mut().unwrap().expr.as_mut().unwrap();
+    let HirExpressionKind::Intervallum { implied_start, .. } = &mut range.kind else {
+        panic!("expected interval");
+    };
+    *implied_start = true;
+    let bytes = encode(&artifact).expect("encode malformed semantic range");
+    assert!(matches!(
+        decode(&bytes),
+        Err(HirArtifactError::InvalidPresentation {
+            issue: "implied_range_start_not_zero",
+            anchor: 77
+        })
+    ));
+}
+
+#[test]
 fn implied_and_explicit_ranges_survive_both_wire_formats() {
     for implied in [true, false] {
         let witnesses = if implied { &[HirId(77)][..] } else { &[] };
@@ -162,6 +183,7 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
                 step,
                 kind,
                 implied_start,
+                ..
             } = &range.kind
             else {
                 panic!("expected interval");

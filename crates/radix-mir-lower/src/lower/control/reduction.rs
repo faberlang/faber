@@ -599,7 +599,8 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
-        let radix_hir::HirExpressionKind::Intervallum { start, end, step, kind, .. } = &source.kind else {
+        let radix_hir::HirExpressionKind::Intervallum { start, end, step, kind, implied_start, .. } = &source.kind
+        else {
             return None;
         };
         let (binding, name) = match (binding, body) {
@@ -707,6 +708,7 @@ impl FunctionBuilder<'_> {
             filter,
             body,
             fold_counter: body.is_none(),
+            implied_start: *implied_start,
             span: expr.span,
         });
         self.reduction_fold = previous;

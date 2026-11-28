@@ -73,6 +73,11 @@ impl FunctionBuilder<'_> {
             .map(|identity| (self.fresh_block(identity.span), identity));
         let setup_exit = identity_setup.map_or(cond_id, |(id, _)| id);
         let facts = self.range_facts(range.start, range.end, range.step, index_ty);
+        let facts = if range.implied_start {
+            facts.with_ascending_only()
+        } else {
+            facts
+        };
         // The increment guard's loop-invariant parts (the stride's sign and
         // the carrier brink) are computed once, before the walk, wherever the
         // guard applies: the stride settling falls into a guard setup block
@@ -234,14 +239,14 @@ impl FunctionBuilder<'_> {
 
         let mut members = Vec::with_capacity(ranges.len());
         for range in ranges {
-            let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &range.kind else {
+            let HirExpressionKind::Intervallum { start, end, step, kind, implied_start, .. } = &range.kind else {
                 self.errors.push(MirError::not_yet(
                     range.span,
                     "itera range product member before range MIR lowering",
                 ));
                 return None;
             };
-            members.push((start, end, step.as_deref(), *kind));
+            members.push((start, end, step.as_deref(), *kind, *implied_start));
         }
 
         // Allocate extent-chain exits before filling the nested walk.
@@ -253,7 +258,9 @@ impl FunctionBuilder<'_> {
         }
 
         let mut axes = Vec::with_capacity(axis_count);
-        for (position, ((start, end, step, kind), (binding, name))) in members.iter().zip(bindings).enumerate() {
+        for (position, ((start, end, step, kind, implied_start), (binding, name))) in
+            members.iter().zip(bindings).enumerate()
+        {
             let index_ty = coordinate_type(body, *binding)
                 .map_or_else(|| self.range_index_ty(&[Some(*start), Some(*end), *step]), MirType::semantic);
             let index = self.next_local_id();
@@ -296,6 +303,11 @@ impl FunctionBuilder<'_> {
             // wherever the guard applies; the guard on every back edge only
             // reads them.
             let facts = self.range_facts(start, end, *step, index_ty);
+            let facts = if *implied_start {
+                facts.with_ascending_only()
+            } else {
+                facts
+            };
             let carrier_edges = if facts.needs_no_guard(*kind) {
                 None
             } else {
@@ -643,7 +655,7 @@ impl FunctionBuilder<'_> {
                 .and_then(|floor| (start <= floor).then_some(true)),
             _ => None,
         };
-        RangeFacts { step, ascends, specialize_direction: self.device_role.is_some() }
+        RangeFacts { step, ascends, ascending_only: false, specialize_direction: self.device_role.is_some() }
     }
 
     /// Whether this expression names a size parameter, or an immutable alias
@@ -1145,17 +1157,20 @@ pub(super) enum StepFact {
 /// its stride, and its direction when the bounds prove it.
 #[derive(Clone, Copy)]
 pub(super) struct RangeFacts {
-    step: StepFact,
-    ascends: Option<bool>,
+    pub(super) step: StepFact,
+    pub(super) ascends: Option<bool>,
+    /// The syntax guarantees a positive, ascending walk, while an authored step
+    /// still requires its unconditional run-time positivity check.
+    pub(super) ascending_only: bool,
     /// Direction-only fast paths target device functions; applying them to ordinary
     /// scalar host loops changes their backend CFG shape.
-    specialize_direction: bool,
+    pub(super) specialize_direction: bool,
 }
 
 impl RangeFacts {
     /// A written stride is a positive literal or an extent proven positive in
     /// the active lane domain, so it needs no run-time check or panic path.
-    fn positive_step(self) -> bool {
+    pub(super) fn positive_step(self) -> bool {
         matches!(self.step, StepFact::Literal(step) if step > 0) || matches!(self.step, StepFact::ProvenPositive)
     }
 
@@ -1164,7 +1179,15 @@ impl RangeFacts {
     pub(super) fn ascending_walk(self) -> bool {
         self.specialize_direction
             && self.ascends == Some(true)
-            && (matches!(self.step, StepFact::Default) || self.positive_step())
+            && (self.ascending_only || matches!(self.step, StepFact::Default) || self.positive_step())
+    }
+
+    /// Mark an implied-zero range as ascending-only without suppressing step validation.
+    pub(super) fn with_ascending_only(mut self) -> Self {
+        self.ascends = Some(true);
+        self.ascending_only = true;
+        self.specialize_direction = true;
+        self
     }
 
     /// An exclusive ascending unit walk cannot overflow its carrier: the

@@ -1,0 +1,52 @@
+use super::*;
+
+fn expr(kind: HirExpressionKind) -> HirExpression {
+    HirExpression {
+        id: HirId(0),
+        kind,
+        ty: None,
+        span: Span::default(),
+    }
+}
+
+fn range(end: i64, kind: HirRangeKind, implied_start: bool, step: Option<i64>) -> HirExpression {
+    fn integer(n: i64) -> HirExpression {
+        let lit = expr(HirExpressionKind::Literal(HirLiteral::Int(
+            n.unsigned_abs(),
+        )));
+        if n < 0 {
+            expr(HirExpressionKind::Unary(HirUnOp::Neg, Box::new(lit)))
+        } else {
+            lit
+        }
+    }
+    expr(HirExpressionKind::Intervallum {
+        start: Box::new(integer(0)),
+        end: Box::new(integer(end)),
+        step: step.map(|n| Box::new(integer(n))),
+        kind,
+        implied_start,
+    })
+}
+
+#[test]
+fn implied_range_unroll_direction() {
+    for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
+        assert_eq!(
+            concrete_range_values(&range(-3, kind, true, None)),
+            Some(vec![])
+        );
+        assert_eq!(
+            concrete_range_values(&range(-3, kind, true, Some(-2))),
+            None
+        );
+    }
+    assert_eq!(
+        concrete_range_values(&range(0, HirRangeKind::Inclusive, true, None)),
+        Some(vec![0])
+    );
+    assert_eq!(
+        concrete_range_values(&range(-3, HirRangeKind::Exclusive, false, None)),
+        Some(vec![0, -1, -2])
+    );
+}

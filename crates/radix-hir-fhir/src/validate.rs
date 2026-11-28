@@ -385,6 +385,16 @@ fn validate_implied_range_starts(
             radix_hir::visit::HirVisitor::visit_expr(&mut collector, authored);
         }
     }
+    if let Some((id, _)) = collector
+        .ranges
+        .iter()
+        .find(|(_, (zero_start, implied))| *implied && !*zero_start)
+    {
+        return Err(HirArtifactError::InvalidPresentation {
+            issue: "implied_range_start_not_zero",
+            anchor: id.0,
+        });
+    }
     let mut seen = FxHashSet::default();
     for id in &presentation.implied_range_starts {
         checks.check_hir(*id)?;

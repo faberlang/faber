@@ -1367,7 +1367,7 @@ fn range_proven_nonempty(source: &HirExpression) -> bool {
         end,
         step: None,
         kind,
-        ..
+        implied_start,
     } = &source.kind
     else {
         return false;
@@ -1378,8 +1378,13 @@ fn range_proven_nonempty(source: &HirExpression) -> bool {
     ) else {
         return false;
     };
-    // A range walks down when its end is below its start, so only an exclusive range
-    // with equal bounds is empty.
+    if *implied_start {
+        return match kind {
+            radix_hir::HirRangeKind::Exclusive => a < b,
+            radix_hir::HirRangeKind::Inclusive => a <= b,
+        };
+    }
+    // Explicit ranges walk down when their end is below their start.
     match kind {
         radix_hir::HirRangeKind::Exclusive => a != b,
         radix_hir::HirRangeKind::Inclusive => true,
@@ -2127,3 +2132,7 @@ fn is_shaped_read(checker: &TypeChecker<'_>, object: &HirExpression) -> bool {
         .1;
     matches!(checker.types.get(ty), Type::Tensor(..) | Type::Matrix(..))
 }
+
+#[cfg(test)]
+#[path = "reduction_implied_range_test.rs"]
+mod implied_range_tests;

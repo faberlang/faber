@@ -1556,23 +1556,15 @@ impl super::FaberCodegen<'_> {
                     writer.write(surface.contextual_keyword(op.keyword_key()));
                 }
                 writer.write(" ");
-                // The authored range word (`ante`/`usque`) is carried on the node:
-                // only an implied zero start re-emits the word form.
-                let implied_range = if matches!(
-                    &source.kind,
+                let implied_range = match &source.kind {
                     HirExpressionKind::Intervallum {
                         implied_start: true,
+                        kind,
+                        end,
+                        step,
                         ..
-                    }
-                ) {
-                    match &source.kind {
-                        HirExpressionKind::Intervallum {
-                            kind, end, step, ..
-                        } => Some((*kind, end.as_ref(), step.as_deref())),
-                        _ => None,
-                    }
-                } else {
-                    None
+                    } => Some((*kind, end.as_ref(), step.as_deref())),
+                    _ => None,
                 };
                 if let Some((kind, end, step)) = implied_range {
                     writer.write(surface.contextual_keyword(match kind {
@@ -1873,19 +1865,14 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        // The authored range word (`ante`/`usque`) is carried on the node:
-        // only an implied zero start re-emits the word form.
-        let implied_range = if mode == radix_hir::HirIteraMode::Ab
-            && matches!(
-                &iter.kind,
-                HirExpressionKind::Intervallum {
-                    implied_start: true,
-                    ..
-                }
-            ) {
+        let implied_range = if mode == radix_hir::HirIteraMode::Ab {
             match &iter.kind {
                 HirExpressionKind::Intervallum {
-                    kind, end, step, ..
+                    implied_start: true,
+                    kind,
+                    end,
+                    step,
+                    ..
                 } => Some((*kind, end.as_ref(), step.as_deref())),
                 _ => None,
             }
