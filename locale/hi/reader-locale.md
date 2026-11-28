@@ -288,7 +288,6 @@ but not to the Latin key (`nonnumerus` at line 64 as `nan`, `fiet` at 81 as `asy
 - row: conversion - section: keywords - current: बदलें - proposed: बदलें - confidence: low - equals-latin-key: no - reason: this key exists only in the Hindi pack, with no en or la concept row to render against, so the reviewer cannot judge it
 - row: conversio - section: keywords - current: रूपांतरण - proposed: रूपांतरण - confidence: high - equals-latin-key: no - reason: no mismatch: रूपांतरण is the conversion noun
 - row: nucleum - section: keywords - current: कर्नेल - proposed: कर्नेल - confidence: high - equals-latin-key: no - reason: no mismatch: कर्नेल is the kernel noun
-- row: vertex - section: keywords - current: शीर्ष - proposed: शीर्ष - confidence: high - equals-latin-key: no - reason: no mismatch: शीर्ष is the vertex noun
 - row: fragment - section: keywords - current: खंड - proposed: खंड - confidence: high - equals-latin-key: no - reason: no mismatch: खंड is the fragment noun
 - row: nondum - section: keywords - current: अस्थिर - proposed: अस्थिर - confidence: high - equals-latin-key: no - reason: no mismatch: अस्थिर is the unstable marker
 - row: verte - section: keywords - current: नाम_बदलें - proposed: नाम_बदलें - confidence: high - equals-latin-key: no - reason: no mismatch: the imperative बदलें with नाम names rename in the underscore join

@@ -282,7 +282,6 @@ covers multi-word names only.
 - row: conversion - section: keywords - current: แปลง - proposed: แปลง - confidence: low - equals-latin-key: no - reason: no en or la pack carries a conversion row, so this key's concept is unverified here
 - row: conversio - section: keywords - current: การแปลง - proposed: การแปลง - confidence: high - equals-latin-key: no - reason: การแปลง is the noun form of conversion
 - row: nucleum - section: keywords - current: เคอร์เนล - proposed: เคอร์เนล - confidence: high - equals-latin-key: no - reason: เคอร์เนล is the fixed Thai loan for a kernel
-- row: vertex - section: keywords - current: จุดยอด - proposed: จุดยอด - confidence: high - equals-latin-key: no - reason: จุดยอด is the Thai vertex
 - row: fragment - section: keywords - current: ส่วนย่อย - proposed: ส่วนย่อย - confidence: medium - equals-latin-key: no - reason: ส่วนย่อย states the sub part a fragment is
 - row: nondum - section: keywords - current: ไม่เสถียร - proposed: ไม่เสถียร - confidence: high - equals-latin-key: no - reason: ไม่เสถียร is the Thai unstable
 - row: verte - section: keywords - current: เปลี่ยนชื่อ - proposed: เปลี่ยนชื่อ - confidence: high - equals-latin-key: no - reason: เปลี่ยนชื่อ is the imperative rename

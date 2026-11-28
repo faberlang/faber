@@ -238,7 +238,6 @@ are kept and marked medium.
 - row: conversion - section: keywords - current: حوّل - proposed: حوّل - confidence: low - equals-latin-key: no - reason: en has no keyword row named conversion, so there is no concept for this row to render and it duplicates conversio in the imperative; the reviewer cannot settle it
 - row: conversio - section: keywords - current: تحويل - proposed: تحويل - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `conversion` and the la row `conversio`
 - row: nucleum - section: keywords - current: نواة - proposed: نواة - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `kernel` and the la row `nucleum`
-- row: vertex - section: keywords - current: رأس - proposed: رأس - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `vertex` and the la row `vertex`
 - row: fragment - section: keywords - current: جزء - proposed: جزء - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `fragment` and the la row `fragment`
 - row: nondum - section: keywords - current: غير_مستقر - proposed: غير_مستقر - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `unstable` and the la row `nondum`
 - row: verte - section: keywords - current: إعادة_تسمية - proposed: إعادة_تسمية - confidence: medium - equals-latin-key: no - reason: the noun phrase names the rename operation, which is acceptable for a modifier row

@@ -141,7 +141,6 @@ Avoid collisions among related rows. A shared Latin key is evaluated in its keyw
 - row: conversion - section: keywords - current: chuyển - proposed: chuyển_đổi - confidence: medium - equals-latin-key: no - reason: chuyển is a verb and does not name the conversion operation
 - row: conversio - section: keywords - current: chuyển_đổi - proposed: chuyển_đổi - confidence: high - equals-latin-key: no - reason: chuyển_đổi names the conversion concept in this row
 - row: nucleum - section: keywords - current: hạt_nhân - proposed: hạt_nhân - confidence: high - equals-latin-key: no - reason: hạt_nhân names the kernel concept in this row
-- row: vertex - section: keywords - current: đỉnh - proposed: đỉnh - confidence: high - equals-latin-key: no - reason: đỉnh names the vertex concept in this row
 - row: fragment - section: keywords - current: mảnh - proposed: mảnh - confidence: high - equals-latin-key: no - reason: mảnh names the fragment concept in this row
 - row: nondum - section: keywords - current: không_ổn_định - proposed: không_ổn_định - confidence: high - equals-latin-key: no - reason: không_ổn_định names the unstable concept in this row
 - row: verte - section: keywords - current: đổi_tên - proposed: đổi_tên - confidence: high - equals-latin-key: no - reason: đổi_tên names the rename concept in this row

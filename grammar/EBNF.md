@@ -1723,19 +1723,20 @@ marks a top-level `genus` as a compile-time annotation contract. Ordinary genera
 are not annotation schemas. Applications use `@ ContractName { field = constant }`
 and resolve through local declarations or imported file-interface exports.
 Resolved applications lower to `HirAnnotation` with `contract_id: Some(DefId)`
-and constant field values. A contract may declare `target = fn` or opt in to
-`target = field`; only `target = field` permits attachment to class fields.
-Payload scalars are `textus`, `numerus`, `fractus`, and `bivalens` (optional via
-`sponte` or `T ∪ nihil`). Web, HTTP, controller, and framework route families
-are not compiler-owned; they are built as libraries, from annotation contracts
-or on top of `@ ad`. The one exception is `@ ad` itself: it is the
-compiler-owned serving half of `ad` (see Capability Calls).
+and constant field values. A contract defaults to `target = fn` and may opt in
+to `target = field`; attaching a `target = fn` contract to a class field is
+refused. Payload scalars are `textus`, `numerus`, `fractus`, and `bivalens`
+(optional via `sponte` or `T ∪ nihil`). Web, HTTP, controller, and framework
+route families are not compiler-owned; they are built as libraries, from
+annotation contracts or on top of `@ ad`. The one exception is `@ ad` itself:
+it is the compiler-owned serving half of `ad` (see Capability Calls).
 
 User annotations are metadata and never change what a program means. A contract
 bound in its declaring library's target manifest may select that target's
-emission form for the annotated declaration. Unbound contracts, and every other
-target, stay metadata only. Any other annotation that changes compilation is
-compiler-owned (`@ json`, `@ ad`, `@ radix`).
+emission form for the annotated declaration. Any other annotation that changes
+compilation is compiler-owned. Unbound contracts, and every other target, stay
+metadata only. Compiler-owned annotations that change compilation include
+`@ json`, `@ ad`, and `@ radix`.
 
 **JSON genera:** `@ json` on a `genus` is a compiler-owned data-model contract,
 not a generic annotation schema. Fields must be JSON-safe (`textus`, `ascii`,

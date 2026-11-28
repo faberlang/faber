@@ -91,7 +91,6 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "tag",
     "cli",
     "cursor",
-    "vertex",
     "fragment",
     "lane",
     "scan",

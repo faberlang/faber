@@ -233,7 +233,6 @@ than one it guessed.
 - row: conversion - section: keywords - current: 變換 - proposed: 變換 - confidence: low - equals-latin-key: no - reason: no en concept row exists for conversion, so the row distinction from conversio 轉換 is unverified and the spelling is kept as written
 - row: conversio - section: keywords - current: 轉換 - proposed: 轉換 - confidence: high - equals-latin-key: no - reason: no mismatch: 轉換 is the settled Traditional rendering of the conversion keyword
 - row: nucleum - section: keywords - current: 內核 - proposed: 核心 - confidence: medium - equals-latin-key: no - reason: 內核 is the mainland register for kernel, while Taiwan writes 核心
-- row: vertex - section: keywords - current: 頂點 - proposed: 頂點 - confidence: high - equals-latin-key: no - reason: no mismatch: 頂點 is the settled Traditional rendering of the vertex keyword
 - row: fragment - section: keywords - current: 片段 - proposed: 片段 - confidence: high - equals-latin-key: no - reason: no mismatch: 片段 is the settled Traditional rendering of the fragment keyword
 - row: nondum - section: keywords - current: 不穩定 - proposed: 不穩定 - confidence: high - equals-latin-key: no - reason: 不穩定 is the settled rendering of unstable, kept distinct from fragilis 脆弱
 - row: verte - section: keywords - current: 改名 - proposed: 改名 - confidence: high - equals-latin-key: no - reason: no mismatch: 改名 is the settled Traditional rendering of the rename keyword

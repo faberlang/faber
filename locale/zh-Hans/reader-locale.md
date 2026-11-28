@@ -254,7 +254,6 @@ included, so the pack's `apud` at line 3595 is deliberately unjudged here.
 - row: conversion - section: keywords - current: 变换 - proposed: 转换方向 - confidence: medium - equals-latin-key: no - reason: 变换 reads as a value transform and duplicates conversio (转换); this row marks a conversion direction, so 转换方向
 - row: conversio - section: keywords - current: 转换 - proposed: 转换 - confidence: high - equals-latin-key: no - reason: conversion annotation; 转换 is the standard conversion word and matches the en row
 - row: nucleum - section: keywords - current: 内核 - proposed: 内核 - confidence: high - equals-latin-key: no - reason: kernel annotation; 内核 is the kernel word and matches kernel
-- row: vertex - section: keywords - current: 顶点 - proposed: 顶点 - confidence: high - equals-latin-key: no - reason: vertex annotation; 顶点 is the standard vertex word and matches vertex
 - row: fragment - section: keywords - current: 片段 - proposed: 片段 - confidence: high - equals-latin-key: no - reason: fragment annotation; 片段 is the fragment word and matches fragment
 - row: nondum - section: keywords - current: 不稳定 - proposed: 不稳定 - confidence: high - equals-latin-key: no - reason: unstable annotation; 不稳定 is the unstable word and matches unstable
 - row: verte - section: keywords - current: 改名 - proposed: 改名 - confidence: high - equals-latin-key: no - reason: rename annotation; 改名 is the rename verb and matches rename

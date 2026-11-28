@@ -380,8 +380,6 @@ pub enum TokenKind {
     Radix,
     /// Annotation-modifier identity `ubique` for a global CLI option or operand.
     Ubique,
-    /// Annotation identity `vertex` for a vertex kernel stage.
-    Vertex,
     // === Keywords: Boolean/null ===
     /// Keyword identity `falsum` for the false literal.
     Falsum,

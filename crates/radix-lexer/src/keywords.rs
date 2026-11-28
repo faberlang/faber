@@ -1713,12 +1713,6 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         category: KeywordKind::Annotation,
     },
     KeywordSpec {
-        text: "vertex",
-        token_kind: Some(TokenKind::Vertex),
-        scope: KeywordScope::Annotation,
-        category: KeywordKind::Annotation,
-    },
-    KeywordSpec {
         text: "fragment",
         token_kind: Some(TokenKind::Fragment),
         scope: KeywordScope::Contextual(ANNOTATION_NAME_OR_KERNEL_MODE),

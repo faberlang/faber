@@ -729,22 +729,33 @@ reminders, not a second EBNF.
 - **What:** The kernel role is spelled `kernel helper(...) fragment { … }` in the English
   reader surface (la `nucleum helper(...) fragment { … }`). The mode follows
   the parameter list, before any return clause. It is a device-composition helper.
-  Graphics stages use a user-declared annotation contract bound through the target manifest;
-  a standalone `@ fragment` is `SEM018 annotatio_unknown_contract`.
+  Graphics stages are not compiler built-ins and inject no stage names: a library
+  declares annotation contracts (`@ annotation { target = fn } class Vertex { }`,
+  `@ annotation { target = fn } class Fragment { }`, and
+  `@ annotation { target = field } class Position { }`; la `@ annotatio`) and binds
+  them in its target manifest `[annotations]` table. Stage functions take typed
+  parameters and return their output (a vertex stage returns a record whose
+  `@ Position` field carries the clip position; fragment parameters match vertex
+  output fields by name). A standalone `@ vertex` or `@ fragment` without a contract
+  is `SEM018 annotatio_unknown_contract`, and applying a `target = fn` contract to
+  a class field is `SEM018 annotatio_invalid_attachment`.
 - **Why:** A kernel fragment is not a dispatch entry. It has no entry ABI,
   reflection identity, standalone symbol, or runtime address; it is composed
-  into a `kernel` entry.
-- **Exemplar:** the accepted legacy annotation spelling is checked by
-  `corpus/reference/annotation/nucleum/nucleum-fragment.fab` (la `@ nucleum { fragment = verum }`;
-  its prose still calls the role a "fragment-shader entry", which the tests below contradict).
-  The fragment role and its call matrix are covered
-  by the behavioral corpus in
+  into a `kernel` entry. Keeping graphics stages on library annotation contracts
+  keeps stage grammar in the target backend rather than the core language.
+- **Exemplar:** the accepted legacy kernel-fragment annotation spelling is checked by
+  `corpus/reference/annotation/nucleum/nucleum-fragment.fab` (la `@ nucleum { fragment = verum }`).
+  The fragment role and its call matrix are covered by
   `crates/radix-module/src/mir/fragment_corpus_test.rs` and
-  `fragment_instantiation_test.rs`. Legacy `@ kernel fragment` followed by `fn`
-  (la `@ nucleum fragment` followed by `functio`) stays accepted and ordinary
-  formatting preserves it; only explicit normalization (`--normalize-kernel-heads`) may rewrite its head.
-- **Wrong form:** Do not use unbound `@ fragment`, call an entry from a
-  fragment, make a fragment async/failable, create a cycle, or leave a
+  `fragment_instantiation_test.rs`. Manifest-bound graphics stage contracts are
+  proven end-to-end by `crates/faber/tests/emit_wgsl_stage_contracts_test.rs` and
+  `crates/radix-module/src/driver/wgsl_stage_annotation_test.rs`. Legacy
+  `@ kernel fragment` followed by `fn` (la `@ nucleum fragment` followed by `functio`)
+  stays accepted and ordinary formatting preserves it; only explicit normalization
+  (`--normalize-kernel-heads`) may rewrite its head.
+- **Wrong form:** Do not use unbound `@ vertex` or `@ fragment`, rely on injected
+  stage locals, attach a `target = fn` contract to a class field, call an entry
+  from a fragment, make a fragment async/failable, create a cycle, or leave a
   fragment call/symbol after composition. The existing tensor glyph and
   sum/thread guidance above still governs device arithmetic; this section does
   not replace it.
