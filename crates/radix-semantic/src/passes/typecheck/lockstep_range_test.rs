@@ -1,0 +1,131 @@
+use super::*;
+use radix_hir::{HirId, HirRangeKind, HirUnOp};
+use radix_target::Target;
+
+fn expr(kind: HirExpressionKind) -> HirExpression {
+    HirExpression {
+        id: HirId(0),
+        kind,
+        ty: None,
+        span: Span::default(),
+    }
+}
+fn integer(value: i64) -> HirExpression {
+    let lit = expr(HirExpressionKind::Literal(HirLiteral::Int(
+        value.unsigned_abs(),
+    )));
+    if value < 0 {
+        expr(HirExpressionKind::Unary(HirUnOp::Neg, Box::new(lit)))
+    } else {
+        lit
+    }
+}
+fn range(
+    end: HirExpression,
+    implied_start: bool,
+    kind: HirRangeKind,
+    step: Option<i64>,
+) -> HirExpression {
+    expr(HirExpressionKind::Intervallum {
+        start: Box::new(integer(0)),
+        end: Box::new(end),
+        step: step.map(|n| Box::new(integer(n))),
+        implied_start,
+        kind,
+    })
+}
+#[test]
+fn range_lockstep_length_evidence_and_binder_types() {
+    for (left, right, issue) in [
+        (
+            range(integer(4), true, HirRangeKind::Exclusive, None),
+            range(integer(3), false, HirRangeKind::Inclusive, None),
+            None,
+        ),
+        (
+            range(integer(-3), true, HirRangeKind::Exclusive, None),
+            range(integer(-3), false, HirRangeKind::Exclusive, None),
+            Some(ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH),
+        ),
+        (
+            range(integer(0), true, HirRangeKind::Inclusive, None),
+            range(integer(1), true, HirRangeKind::Exclusive, None),
+            None,
+        ),
+        (
+            range(integer(-2), true, HirRangeKind::Inclusive, None),
+            range(integer(0), true, HirRangeKind::Exclusive, None),
+            None,
+        ),
+        (
+            range(integer(5), true, HirRangeKind::Exclusive, Some(2)),
+            range(integer(3), true, HirRangeKind::Exclusive, None),
+            None,
+        ),
+        (
+            range(
+                expr(HirExpressionKind::Path(DefId(10))),
+                true,
+                HirRangeKind::Exclusive,
+                None,
+            ),
+            range(integer(3), true, HirRangeKind::Exclusive, None),
+            Some(ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN),
+        ),
+    ] {
+        let resolver = crate::Resolver::new();
+        let mut types = crate::TypeTable::new();
+        let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+        checker.push_scope();
+        let number = checker.number_type();
+        checker.insert_binding(DefId(10), number);
+        let mut sources = [left, right];
+        let mut body = HirBlock::simple(
+            Vec::new(),
+            Some(Box::new(expr(HirExpressionKind::Path(DefId(2))))),
+            Span::default(),
+        );
+        check_lockstep_expr(
+            &mut checker,
+            &mut sources,
+            &[],
+            &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
+            false,
+            &mut body,
+            Span::default(),
+        );
+        assert_eq!(
+            checker.errors.iter().map(|e| e.issue()).collect::<Vec<_>>(),
+            issue.into_iter().map(Some).collect::<Vec<_>>(),
+            "{:?}",
+            checker.errors
+        );
+        assert_eq!(body.expr.as_ref().unwrap().ty, Some(number));
+    }
+}
+
+#[test]
+fn interval_valued_collection_lockstep_remains_refused() {
+    crate::test_support::assert_rejects_with_issue_la(
+        "incipit { sit intervallum<numerus> r ← 0 ‥ 3
+ itera ex r et r sit a et b { } }",
+        "itera_source_not_iterable",
+    );
+}
+
+#[test]
+fn range_count_declines_invalid_steps_and_overlarge_counts() {
+    assert_eq!(
+        range_length(&range(integer(-3), true, HirRangeKind::Inclusive, Some(0))),
+        None
+    );
+    assert_eq!(
+        range_length(&range(integer(0), true, HirRangeKind::Exclusive, Some(-2))),
+        None
+    );
+    let huge = expr(HirExpressionKind::Literal(HirLiteral::Int(u64::MAX)));
+    assert_eq!(
+        range_length(&range(huge, true, HirRangeKind::Inclusive, None)),
+        None
+    );
+}

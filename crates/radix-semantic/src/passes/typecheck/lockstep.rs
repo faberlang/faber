@@ -16,6 +16,8 @@
 //! windows partition a common immutable list as `[0 ‥ n - 1]` and `[1 ‥ n]`.
 //! Exact evidence comes from expression-only array literals and immutable paths
 //! with a recorded initializer length; bounded capacity is only an upper bound.
+//! Direct interval HIR also prepares bound types and constant count evidence;
+//! lowering still refuses range-lockstep source heads before reaching this checker.
 //!
 //! Diagnostics accumulate while source and body checking continue, and the
 //! expression returns `vacuum` even on error. Scope and coordinate range facts
@@ -94,7 +96,21 @@ pub(super) fn check_lockstep_expr(
     // introduced by this head. Keep all element types, including error sentinels,
     // so a refused carrier does not prevent checking its corresponding binder.
     for source in sources.iter_mut() {
-        let source_ty = checker.check_expr(source);
+        let source_ty = if matches!(source.kind, HirExpressionKind::Intervallum { .. }) {
+            checker.check_expr_allowing_direct_intervallum_step(source)
+        } else {
+            checker.check_expr(source)
+        };
+        // Only direct interval heads are prepared here. An interval-valued
+        // collection expression retains the existing carrier refusal.
+        if matches!(source.kind, HirExpressionKind::Intervallum { .. })
+            && let Some(bound) = checker.intervallum_bound_type(source_ty)
+        {
+            all_tensor_sources = false;
+            element_tys.push(bound);
+            lengths.push(range_length(source));
+            continue;
+        }
         let dispatch_ty = checker
             .types
             .peel_access_marker(checker.resolve_inferred_type(source_ty))
@@ -231,6 +247,40 @@ pub(super) fn check_lockstep_expr(
     checker.release_range_binders(coordinates.iter().map(|(def_id, _)| *def_id));
     checker.pop_scope();
     checker.vacuum_type()
+}
+
+/// Exact count for a literal interval, without assuming dynamic steps are valid.
+fn range_length(source: &HirExpression) -> Option<u64> {
+    let HirExpressionKind::Intervallum {
+        start,
+        end,
+        step,
+        implied_start,
+        kind,
+    } = &source.kind
+    else {
+        return None;
+    };
+    let start = super::integer_range::const_int_value(start)?;
+    let end = super::integer_range::const_int_value(end)?;
+    let step = match step {
+        Some(step) => super::integer_range::const_int_value(step)?,
+        None => 1,
+    };
+    if step <= 0 {
+        return None;
+    }
+    if *implied_start && end < start {
+        return Some(0);
+    }
+    let distance = end.checked_sub(start)?.checked_abs()?;
+    let count = match kind {
+        radix_hir::HirRangeKind::Exclusive => distance
+            .checked_add(step.checked_sub(1)?)?
+            .checked_div(step)?,
+        radix_hir::HirRangeKind::Inclusive => distance.checked_div(step)?.checked_add(1)?,
+    };
+    u64::try_from(count).ok()
 }
 
 /// Exact length evidence for a list source, including immutable local snapshots.
@@ -378,6 +428,9 @@ fn all_same_immutable_path(checker: &TypeChecker<'_>, sources: &[HirExpression])
     })
 }
 
+#[cfg(test)]
+#[path = "lockstep_range_test.rs"]
+mod range_tests;
 /// Exact literal range length; `ascending` distinguishes implied-zero heads
 /// from explicit, bidirectional ranges. Nonpositive steps and counts that do
 /// not fit the length witness are not proof of a length.

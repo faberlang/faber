@@ -326,3 +326,74 @@ fn folded_module_constant_body_validates_implied_start() {
         })
     ));
 }
+
+#[test]
+fn ordered_lockstep_ranges_preserve_zero_provenance() {
+    use radix_lexer::Symbol;
+    use radix_types::DefId;
+    let mut artifact = range_artifact(HirLiteral::Int(0), true);
+    let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("function")
+    };
+    let first = *function.body.as_mut().unwrap().expr.take().unwrap();
+    let mut second = first.clone();
+    second.id = HirId(80);
+    let HirExpressionKind::Intervallum {
+        start,
+        end,
+        implied_start,
+        ..
+    } = &mut second.kind
+    else {
+        panic!("range")
+    };
+    start.id = HirId(81);
+    end.id = HirId(82);
+    *implied_start = false;
+    function.body.as_mut().unwrap().expr = Some(Box::new(HirExpression {
+        id: HirId(83),
+        ty: None,
+        span: Span::default(),
+        kind: HirExpressionKind::IteraLockstep {
+            sources: vec![first, second],
+            coordinates: vec![],
+            bindings: vec![(DefId(1), Symbol(0)), (DefId(2), Symbol(1))],
+            body: HirBlock::simple(vec![], None, Span::default()),
+            mutable: false,
+        },
+    }));
+    let postcard = decode(&encode(&artifact).unwrap()).unwrap();
+    let msgpack =
+        crate::msgpack::decode_msgpack(&crate::msgpack::encode_msgpack(&artifact).unwrap())
+            .unwrap();
+    for decoded in [postcard, msgpack] {
+        let HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
+            panic!("function")
+        };
+        let HirExpressionKind::IteraLockstep { sources, .. } =
+            &function.body.as_ref().unwrap().expr.as_ref().unwrap().kind
+        else {
+            panic!("lockstep")
+        };
+        assert_eq!(
+            sources
+                .iter()
+                .map(|source| match &source.kind {
+                    HirExpressionKind::Intervallum {
+                        implied_start,
+                        start,
+                        ..
+                    } => {
+                        assert!(matches!(
+                            start.kind,
+                            HirExpressionKind::Literal(HirLiteral::Int(0))
+                        ));
+                        *implied_start
+                    }
+                    _ => panic!("range"),
+                })
+                .collect::<Vec<_>>(),
+            vec![true, false]
+        );
+    }
+}
