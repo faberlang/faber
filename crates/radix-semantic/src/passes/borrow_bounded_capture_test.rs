@@ -1075,3 +1075,74 @@ fn bounded_marked_locals_in_return_branches_in_both_modes() {
         );
     }
 }
+
+#[test]
+fn bounded_value_reference_exemplars_have_expected_semantics() {
+    let cases = [
+        (
+            include_str!(
+                "../../../../corpus/reference/concept/bounded-value-acquisition/acquisition-en.fab"
+            ),
+            false,
+            None,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/concept/bounded-value-acquisition/acquisition-la.fab"
+            ),
+            true,
+            None,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-value-named-place/named-place-en.fab"
+            ),
+            false,
+            Some("explicit_value_needs_marker"),
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-value-named-place/named-place-la.fab"
+            ),
+            true,
+            Some("explicit_value_needs_marker"),
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-buffer-closure-capture/bounded-buffer-closure-capture.fab"
+            ),
+            false,
+            Some(CAPTURE),
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-buffer-closure-capture/bounded-buffer-closure-capture-la.fab"
+            ),
+            true,
+            Some(CAPTURE),
+        ),
+    ];
+    for (case, latin, expected) in cases {
+        let source = case
+            .split_once("+++ faber\n")
+            .expect("source section")
+            .1
+            .split("\n+++ ")
+            .next()
+            .expect("source");
+        let result = if latin {
+            crate::test_support::analyze_source_la(source)
+        } else {
+            analyze(source)
+        };
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        match expected {
+            None => assert!(errors.is_empty(), "{errors:?}"),
+            Some(expected) => {
+                assert_eq!(errors.len(), 1, "{errors:?}");
+                assert_eq!(issue(errors[0]), Some(expected));
+                assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+            }
+        }
+    }
+}
