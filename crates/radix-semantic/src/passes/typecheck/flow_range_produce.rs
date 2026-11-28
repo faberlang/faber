@@ -821,9 +821,12 @@ impl TypeChecker<'_> {
     // ── loops and coordinates ─────────────────────────────────────────────
 
     /// The interval a range loop's binder lies in, from the endpoints captured
-    /// at entry. `None` means unsupported range syntax or no retained endpoint, not an empty
-    /// loop. Implied-start ranges ascend; explicit ranges use proven ordering or a hull of
-    /// both directions. Inclusive ranges include the end in either direction.
+    /// at entry. `None` means unsupported range syntax, no retained endpoint, or bounds
+    /// that prove the walk empty, not an empty loop. A direction is selected only from proven
+    /// absolute ordering; otherwise both possible directions contribute to a hull. Inclusive
+    /// ranges include the end in either direction. An implied-zero range (`ante`/`usque`)
+    /// ascends unconditionally, so only its ascending interval survives and a
+    /// proven-empty bound leaves no fact behind.
     fn range_loop_interval(&self, iter: &HirExpression) -> Option<IntRange> {
         let HirExpressionKind::Intervallum {
             start,
@@ -841,8 +844,19 @@ impl TypeChecker<'_> {
             lo: lower_through(false, start.lo.as_ref()),
             hi: lower_through(!inclusive, end.hi.as_ref()),
         };
+        // An implied-zero range ascends by definition: its lowering validates an
+        // authored stride positive at entry, so no descending direction exists and
+        // bounds that prove the walk empty (`exclusive -3`, `exclusive 0`) run zero
+        // times and retain no binder fact.
         if *implied_start {
-            return Some(ascending.normalized()).filter(|range| !range.is_unbounded());
+            let interval = ascending.normalized();
+            let proven_empty = matches!(
+                (lo_const(&interval), hi_const(&interval)),
+                (Some(lo), Some(hi)) if hi < lo
+            );
+            return (!proven_empty)
+                .then_some(interval)
+                .filter(|range| !range.is_unbounded());
         }
         // Descending: i ≤ start, and end < i (end ≤ i when inclusive).
         let descending = IntRange {

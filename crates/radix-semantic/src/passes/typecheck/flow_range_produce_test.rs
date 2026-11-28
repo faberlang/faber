@@ -219,6 +219,82 @@ fn an_equal_endpoint_range_ascends() {
     assert_eq!(reads(&range_loop("4…4"), "i"), vec![Some(within(4, 4))]);
 }
 
+// ── implied-zero loops ─────────────────────────────────────────────────────
+
+fn implied_loop(clause: &str) -> String {
+    int_fn(
+        "numerus x",
+        &format!("    itera {clause} sit i {{ n ← i }}"),
+    )
+}
+
+#[test]
+fn an_implied_loop_ascends_from_zero_whatever_the_signed_endpoint_holds() {
+    // An authored `0‥x` hull proves nothing for a signed `x`; the implied
+    // word forms never descend, so the zero floor and the endpoint relation
+    // survive together.
+    let exclusive = reads(&implied_loop("ante x"), "i");
+    assert_eq!(
+        lower_const(&exclusive[0]),
+        Some(0),
+        "ante ascends from its implied zero"
+    );
+    assert!(
+        matches!(upper_key(&exclusive[0]), Some((BoundKey::Binding(_), true))),
+        "an exclusive end bounds the binder strictly from above"
+    );
+    let inclusive = reads(&implied_loop("usque x"), "i");
+    assert_eq!(lower_const(&inclusive[0]), Some(0));
+    assert!(
+        matches!(
+            upper_key(&inclusive[0]),
+            Some((BoundKey::Binding(_), false))
+        ),
+        "an inclusive end bounds the binder from above, included"
+    );
+}
+
+#[test]
+fn an_implied_loop_keeps_the_literal_endpoints_inclusion() {
+    assert_eq!(
+        reads(&implied_loop("ante 10"), "i"),
+        vec![Some(within(0, 9))]
+    );
+    assert_eq!(
+        reads(&implied_loop("usque 4"), "i"),
+        vec![Some(within(0, 4))]
+    );
+    assert_eq!(
+        reads(&implied_loop("ante 10 per 2"), "i"),
+        vec![Some(within(0, 9))],
+        "the stride changes the walk, not the binder's interval"
+    );
+}
+
+#[test]
+fn a_proven_empty_implied_loop_retains_no_fact() {
+    // Zero iterations leave the binder without a value, so the producer
+    // must not assume a contradictory or reversed interval either.
+    assert_eq!(reads(&implied_loop("ante -3"), "i"), vec![None]);
+    assert_eq!(reads(&implied_loop("usque -3"), "i"), vec![None]);
+    assert_eq!(reads(&implied_loop("ante 0"), "i"), vec![None]);
+    let dynamic = int_fn("numerus x", "    si x ≺ 0 { itera ante x sit i { n ← i } }");
+    assert_eq!(
+        reads(&dynamic, "i"),
+        vec![None],
+        "a guarded negative end proves the walk empty"
+    );
+}
+
+#[test]
+fn a_dynamic_negative_endpoint_still_floors_the_implied_binder_at_zero() {
+    let source = int_fn(
+        "numerus x",
+        "    varia numerus m ← x\n    itera ante m sit i { n ← i }",
+    );
+    assert_eq!(reads(&source, "i"), vec![Some(at_least(0))]);
+}
+
 #[test]
 fn a_loop_to_a_signed_endpoint_of_unknown_sign_proves_nothing() {
     // `0‥x` descends when `x` is negative, so neither side holds.

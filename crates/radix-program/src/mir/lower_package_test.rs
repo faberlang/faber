@@ -279,6 +279,38 @@ fn transplant_admits_only_linked_const_paths_and_closed_shapes() {
     assert!(transplant(&binary, &source, &mut entry, &rewrites).is_ok());
 }
 
+/// A range initializer never transplants: the shape fails closed instead of
+/// being rebuilt, so an implied-zero range origin (`implied_start`) cannot
+/// reach the entry defaulted to `false` — the word forms keep their origin
+/// on the semantic HIR, FHIR artifact, and Faber re-emission seams.
+#[test]
+fn transplant_refuses_range_initializers_whole() {
+    let source = Interner::new();
+    let mut entry = Interner::new();
+    let rewrites: HashMap<DefId, DefId> = HashMap::new();
+    let zero = hir_expr(11, HirExpressionKind::Literal(HirLiteral::Int(0)));
+    let end = hir_expr(12, HirExpressionKind::Literal(HirLiteral::Int(4)));
+    for implied_start in [true, false] {
+        let range = hir_expr(
+            13,
+            HirExpressionKind::Intervallum {
+                start: Box::new(zero.clone()),
+                end: Box::new(end.clone()),
+                step: None,
+                kind: radix_module::hir::HirRangeKind::Exclusive,
+                implied_start,
+            },
+        );
+        let error = transplant(&range, &source, &mut entry, &rewrites).expect_err(
+            "a range initializer must fail closed, not rebuild with a defaulted origin",
+        );
+        assert!(
+            error.contains("unsupported expression shape"),
+            "the refusal names the unsupported shape, got: {error}"
+        );
+    }
+}
+
 #[test]
 fn transplant_literal_remaps_every_text_carrying_literal() {
     let mut source = Interner::new();
