@@ -44,3 +44,31 @@ fn native_int_widths_pass_every_target() {
     assert!(reject_non_native_int_type(&types, Target::MirClif).is_ok());
     assert!(reject_non_native_int_type(&types, Target::HirTypeScript).is_ok());
 }
+
+#[test]
+fn clif_gate_rejects_packed_width_boundaries_with_type_and_target() {
+    for (width, marker) in [
+        (NumericWidth::UnsignedBits(1), "u1"),
+        (NumericWidth::UnsignedBits(63), "u63"),
+        (NumericWidth::SignedBits(2), "i2"),
+        (NumericWidth::SignedBits(63), "i63"),
+    ] {
+        let mut types = TypeTable::new();
+        let _ = types.sized_numeric(Primitive::Numerus, width);
+        let err = reject_non_native_int_type(&types, Target::MirClif)
+            .expect_err("CLIF must still reject authored packed widths");
+        for (name, value) in [
+            ("issue", "non_native_int_width_target_unsupported_not_yet"),
+            ("type", marker),
+            ("target", "MirClif"),
+        ] {
+            assert!(
+                err.args
+                    .iter()
+                    .any(|arg| arg.name == name && arg.value == value),
+                "missing {name}={value} for {marker}: {:?}",
+                err.args
+            );
+        }
+    }
+}
