@@ -1,9 +1,12 @@
 //! Behavior proofs for the host-tensor registry, collector and arithmetic.
 
 use super::{
-    __faber_clif_v1_packed_tensor_create, __faber_clif_v1_packed_tensor_get,
+    __faber_clif_v1_packed_tensor_create, __faber_clif_v1_packed_tensor_flatten,
+    __faber_clif_v1_packed_tensor_from_bytes, __faber_clif_v1_packed_tensor_from_flat,
+    __faber_clif_v1_packed_tensor_from_words, __faber_clif_v1_packed_tensor_get,
     __faber_clif_v1_packed_tensor_index, __faber_clif_v1_packed_tensor_set,
-    __faber_clif_v1_packed_tensor_set_index, __faber_clif_v1_tensor_copy_into,
+    __faber_clif_v1_packed_tensor_set_index, __faber_clif_v1_packed_tensor_to_bytes,
+    __faber_clif_v1_packed_tensor_to_words, __faber_clif_v1_tensor_copy_into,
     __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_extent,
     __faber_clif_v1_tensor_get, __faber_clif_v1_tensor_length, __faber_clif_v1_tensor_lift,
     __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_mean, __faber_clif_v1_tensor_pin,
@@ -1208,6 +1211,518 @@ fn packed_tensor_failures_end_the_run_by_name() {
             String::from_utf8_lossy(&output.stderr),
             expected,
             "packed failure {case}"
+        );
+    }
+}
+
+/// A list handle of arbitrary tagged cells (flat element lists, word images,
+/// byte streams).
+fn cell_list(arena: *const Arena, cells: &[(i32, i64)]) -> *mut List {
+    list_new_from(arena, cells)
+}
+
+/// One list's cells.
+fn cells_of(list: *mut List) -> Vec<(i32, i64)> {
+    // SAFETY: the handle is a live list this test allocated.
+    unsafe { crate::list_ref(list) }.items.as_slice().to_vec()
+}
+
+/// The [2, 11] width-3 signed row words: eleven three-bit elements per row spill
+/// one bit into a second word, whose remaining 31 bits are row padding.
+fn cross_word_row_words(values: &[i64]) -> Vec<u32> {
+    let raw = |value: i64| (value & 7) as u32;
+    let mut words = Vec::new();
+    for row in 0..2 {
+        let mut word = 0u32;
+        for column in 0..10 {
+            word |= raw(values[row * 11 + column]) << (3 * column);
+        }
+        // The last element spans the word boundary: two bits stay behind.
+        word |= (raw(values[row * 11 + 10]) & 0b011) << 30;
+        words.push(word);
+        words.push(raw(values[row * 11 + 10]) >> 2);
+    }
+    words
+}
+
+/// The flat-list import fills the shape exactly, rejects an element the packed
+/// store would reject, and flatten exports the logical elements row-major.
+#[test]
+fn packed_tensor_flat_import_and_flatten_round_trip() {
+    let arena = arena();
+    let values: Vec<i64> = (0..22).map(|index| (index % 8) as i64 - 4).collect();
+    let cells: Vec<(i32, i64)> = values.iter().map(|&value| (TAG_INT, value)).collect();
+    // SAFETY: live arena; the lists are live handles.
+    let imported = unsafe {
+        __faber_clif_v1_packed_tensor_from_flat(
+            arena,
+            cell_list(arena, &cells),
+            shape_list(arena, &[2, 11]),
+            3,
+            1,
+        )
+    };
+    // SAFETY: live arena; the handles name registry tensors.
+    unsafe {
+        for (index, &value) in values.iter().enumerate() {
+            assert_eq!(
+                __faber_clif_v1_packed_tensor_get(
+                    arena,
+                    imported,
+                    shape_list(arena, &[index as i64 / 11, index as i64 % 11])
+                ),
+                value,
+                "coordinate {index}"
+            );
+            assert_eq!(
+                __faber_clif_v1_packed_tensor_index(arena, imported, index as i64),
+                value,
+                "linear {index}"
+            );
+        }
+        let flat = cells_of(__faber_clif_v1_packed_tensor_flatten(
+            arena, imported, TAG_INT,
+        ));
+        assert_eq!(flat, cells, "flatten is row-major with the call's tag");
+    }
+    // A width-64 unsigned element crosses as a raw TAG_U64 pattern in and out.
+    // SAFETY: live arena; the lists are live handles.
+    let wide = unsafe {
+        __faber_clif_v1_packed_tensor_from_flat(
+            arena,
+            cell_list(arena, &[(super::TAG_U64, -1)]),
+            shape_list(arena, &[1]),
+            64,
+            0,
+        )
+    };
+    // SAFETY: live arena; the handle names a registry tensor.
+    unsafe {
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_get(arena, wide, shape_list(arena, &[0])),
+            -1
+        );
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_flatten(
+                arena,
+                wide,
+                super::TAG_U64
+            )),
+            vec![(super::TAG_U64, -1)]
+        );
+    }
+    // A zero-extent shape takes an empty list and exports nothing.
+    // SAFETY: live arena; the lists are live handles.
+    let empty = unsafe {
+        __faber_clif_v1_packed_tensor_from_flat(
+            arena,
+            cell_list(arena, &[]),
+            shape_list(arena, &[3, 0]),
+            3,
+            1,
+        )
+    };
+    // SAFETY: live arena; the handle names a registry tensor.
+    unsafe {
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_flatten(arena, empty, TAG_INT)),
+            Vec::<(i32, i64)>::new()
+        );
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_to_words(arena, empty)),
+            Vec::<(i32, i64)>::new()
+        );
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_to_bytes(arena, empty, 0)),
+            Vec::<(i32, i64)>::new()
+        );
+    }
+}
+
+/// The word import takes an exactly-sized row-padded image, zeroes dirty
+/// trailing row padding on the way in, and the word export reproduces it.
+#[test]
+fn packed_tensor_word_round_trip_zeroes_row_padding() {
+    let arena = arena();
+    let values: Vec<i64> = (0..22).map(|index| (index % 8) as i64 - 4).collect();
+    let cells: Vec<(i32, i64)> = values.iter().map(|&value| (TAG_INT, value)).collect();
+    let expected_words = cross_word_row_words(&values);
+    let expected_cells: Vec<(i32, i64)> = expected_words
+        .iter()
+        .map(|&word| (super::TAG_B32, i64::from(word)))
+        .collect();
+    // SAFETY: live arena; the lists are live handles.
+    let imported = unsafe {
+        __faber_clif_v1_packed_tensor_from_flat(
+            arena,
+            cell_list(arena, &cells),
+            shape_list(arena, &[2, 11]),
+            3,
+            1,
+        )
+    };
+    // SAFETY: live arena; the handles name registry tensors.
+    unsafe {
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_to_words(arena, imported)),
+            expected_cells,
+            "the export is row-padded with zero trailing padding"
+        );
+    }
+    // A word image with dirty padding bits imports to the same tensor: the
+    // padding is zeroed before any element is read, and the export is clean.
+    let mut dirty: Vec<(i32, i64)> = expected_words
+        .iter()
+        .map(|&word| (super::TAG_B32, i64::from(word)))
+        .collect();
+    dirty[1] = (super::TAG_B32, (dirty[1].1 as u64 | 0xFFFF_FFFE) as i64);
+    dirty[3] = (super::TAG_B32, (dirty[3].1 as u64 | 0xFFFF_FFFE) as i64);
+    // SAFETY: live arena; the list is a live handle.
+    let from_dirty = unsafe {
+        __faber_clif_v1_packed_tensor_from_words(
+            arena,
+            cell_list(arena, &dirty),
+            shape_list(arena, &[2, 11]),
+            3,
+            1,
+        )
+    };
+    // SAFETY: live arena; the handles name registry tensors.
+    unsafe {
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_to_words(arena, from_dirty)),
+            expected_cells,
+            "imported row padding is zeroed"
+        );
+        assert_eq!(
+            __faber_clif_v1_packed_tensor_get(arena, from_dirty, shape_list(arena, &[0, 10])),
+            values[10],
+            "the boundary element survives padding cleanup"
+        );
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_flatten(
+                arena, from_dirty, TAG_INT
+            )),
+            cells,
+            "the word import matches the flat import element for element"
+        );
+    }
+    // A zero-extent shape takes the empty word image.
+    // SAFETY: live arena; the list is a live handle.
+    let empty = unsafe {
+        __faber_clif_v1_packed_tensor_from_words(
+            arena,
+            cell_list(arena, &[]),
+            shape_list(arena, &[3, 0]),
+            1,
+            0,
+        )
+    };
+    // SAFETY: live arena; the handle names a registry tensor.
+    unsafe {
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_to_words(arena, empty)),
+            Vec::<(i32, i64)>::new()
+        );
+    }
+    // A zero outer extent must not overflow padding arithmetic for a huge row.
+    for bytes in [false, true] {
+        unsafe {
+            let shape = shape_list(arena, &[0, i64::MAX]);
+            let empty = if bytes {
+                __faber_clif_v1_packed_tensor_from_bytes(
+                    arena,
+                    cell_list(arena, &[]),
+                    shape,
+                    64,
+                    0,
+                    0,
+                )
+            } else {
+                __faber_clif_v1_packed_tensor_from_words(arena, cell_list(arena, &[]), shape, 64, 0)
+            };
+            assert!(cells_of(__faber_clif_v1_packed_tensor_to_words(arena, empty)).is_empty());
+        }
+    }
+}
+
+/// The byte import decodes each word in the hinted byte order at an exact
+/// `4 * word_count` length, and the byte export encodes the same order.
+#[test]
+fn packed_tensor_byte_round_trip_matches_per_word_order() {
+    let arena = arena();
+    let values: Vec<i64> = (0..22).map(|index| (index % 8) as i64 - 4).collect();
+    let cells: Vec<(i32, i64)> = values.iter().map(|&value| (TAG_INT, value)).collect();
+    let words = cross_word_row_words(&values);
+    let mut little = Vec::new();
+    let mut big = Vec::new();
+    for &word in &words {
+        for byte in word.to_le_bytes() {
+            little.push((super::TAG_B8, i64::from(byte)));
+        }
+        for byte in word.to_be_bytes() {
+            big.push((super::TAG_B8, i64::from(byte)));
+        }
+    }
+    // SAFETY: live arena; the lists are live handles.
+    let imported = unsafe {
+        __faber_clif_v1_packed_tensor_from_flat(
+            arena,
+            cell_list(arena, &cells),
+            shape_list(arena, &[2, 11]),
+            3,
+            1,
+        )
+    };
+    // SAFETY: live arena; the handles name registry tensors.
+    unsafe {
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_to_bytes(arena, imported, 0)),
+            little,
+            "little-endian export encodes each word low byte first"
+        );
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_to_bytes(arena, imported, 1)),
+            big,
+            "big-endian export encodes each word high byte first"
+        );
+    }
+    // Each hinted order imports back to the original tensor.
+    for (image, flag) in [(little.clone(), 0), (big.clone(), 1)] {
+        // SAFETY: live arena; the list is a live handle.
+        let decoded = unsafe {
+            __faber_clif_v1_packed_tensor_from_bytes(
+                arena,
+                cell_list(arena, &image),
+                shape_list(arena, &[2, 11]),
+                3,
+                1,
+                flag,
+            )
+        };
+        // SAFETY: live arena; the handles name registry tensors.
+        unsafe {
+            assert_eq!(
+                cells_of(__faber_clif_v1_packed_tensor_flatten(
+                    arena, decoded, TAG_INT
+                )),
+                cells,
+                "flag {flag} round trip"
+            );
+        }
+    }
+    // The wrong hint decodes a different tensor: the byte order is per word.
+    // SAFETY: live arena; the list is a live handle.
+    let swapped = unsafe {
+        __faber_clif_v1_packed_tensor_from_bytes(
+            arena,
+            cell_list(arena, &big),
+            shape_list(arena, &[2, 11]),
+            3,
+            1,
+            0,
+        )
+    };
+    // SAFETY: live arena; the handles name registry tensors.
+    unsafe {
+        assert_ne!(
+            cells_of(__faber_clif_v1_packed_tensor_flatten(
+                arena, swapped, TAG_INT
+            )),
+            cells,
+            "the swapped word order decodes different elements"
+        );
+    }
+    // A zero-extent shape takes the empty byte stream.
+    // SAFETY: live arena; the list is a live handle.
+    let empty = unsafe {
+        __faber_clif_v1_packed_tensor_from_bytes(
+            arena,
+            cell_list(arena, &[]),
+            shape_list(arena, &[0]),
+            7,
+            1,
+            0,
+        )
+    };
+    // SAFETY: live arena; the handle names a registry tensor.
+    unsafe {
+        assert_eq!(
+            cells_of(__faber_clif_v1_packed_tensor_flatten(arena, empty, TAG_INT)),
+            Vec::<(i32, i64)>::new()
+        );
+    }
+}
+
+/// Packed conversion failures end the run with the shared contract's text, in a
+/// child process (the traps exit).
+#[test]
+fn packed_tensor_conversion_failures_end_the_run_by_name() {
+    const CHILD: &str = "FABER_TEST_PACKED_TENSOR_CONVERSION_FAILURE";
+    if let Ok(case) = std::env::var(CHILD) {
+        let arena = arena();
+        // SAFETY: live arena; the lists are live handles.
+        unsafe {
+            match case.as_str() {
+                "flat-count" => {
+                    __faber_clif_v1_packed_tensor_from_flat(
+                        arena,
+                        cell_list(arena, &[(TAG_INT, 0); 5]),
+                        shape_list(arena, &[2, 3]),
+                        5,
+                        0,
+                    );
+                }
+                "flat-count-zero-extent" => {
+                    __faber_clif_v1_packed_tensor_from_flat(
+                        arena,
+                        cell_list(arena, &[(TAG_INT, 0)]),
+                        shape_list(arena, &[3, 0]),
+                        3,
+                        0,
+                    );
+                }
+                "flat-range" => {
+                    __faber_clif_v1_packed_tensor_from_flat(
+                        arena,
+                        cell_list(arena, &[(TAG_INT, 16)]),
+                        shape_list(arena, &[1]),
+                        5,
+                        1,
+                    );
+                }
+                "flat-tag" => {
+                    __faber_clif_v1_packed_tensor_from_flat(
+                        arena,
+                        cell_list(arena, &[(super::TAG_U64, 1)]),
+                        shape_list(arena, &[1]),
+                        5,
+                        1,
+                    );
+                }
+                "words-length" => {
+                    __faber_clif_v1_packed_tensor_from_words(
+                        arena,
+                        cell_list(arena, &[(super::TAG_B32, 0); 3]),
+                        shape_list(arena, &[2, 11]),
+                        3,
+                        1,
+                    );
+                }
+                "words-huge-short" => {
+                    __faber_clif_v1_packed_tensor_from_words(
+                        arena,
+                        cell_list(arena, &[]),
+                        shape_list(arena, &[1_000_000_000_000]),
+                        1,
+                        0,
+                    );
+                }
+                "words-zero-extent" => {
+                    __faber_clif_v1_packed_tensor_from_words(
+                        arena,
+                        cell_list(arena, &[(super::TAG_B32, 0)]),
+                        shape_list(arena, &[3, 0]),
+                        1,
+                        0,
+                    );
+                }
+                "words-range" => {
+                    __faber_clif_v1_packed_tensor_from_words(
+                        arena,
+                        cell_list(arena, &[(super::TAG_B32, -1)]),
+                        shape_list(arena, &[1]),
+                        3,
+                        0,
+                    );
+                }
+                "bytes-length" => {
+                    __faber_clif_v1_packed_tensor_from_bytes(
+                        arena,
+                        cell_list(arena, &[(super::TAG_B8, 0); 15]),
+                        shape_list(arena, &[2, 11]),
+                        3,
+                        1,
+                        0,
+                    );
+                }
+                "bytes-zero-extent" => {
+                    __faber_clif_v1_packed_tensor_from_bytes(
+                        arena,
+                        cell_list(arena, &[(super::TAG_B8, 0); 4]),
+                        shape_list(arena, &[3, 0]),
+                        1,
+                        0,
+                        0,
+                    );
+                }
+                "bytes-element" => {
+                    __faber_clif_v1_packed_tensor_from_bytes(
+                        arena,
+                        cell_list(
+                            arena,
+                            &[
+                                (super::TAG_B8, 256),
+                                (super::TAG_B8, 0),
+                                (super::TAG_B8, 0),
+                                (super::TAG_B8, 0),
+                            ],
+                        ),
+                        shape_list(arena, &[1]),
+                        3,
+                        0,
+                        0,
+                    );
+                }
+                _ => panic!("unknown case {case}"),
+            }
+        }
+        panic!("packed conversion failure {case} returned");
+    }
+    for (case, expected) in [
+        (
+            "flat-count",
+            "error: tensor element count does not match shape\n",
+        ),
+        (
+            "flat-count-zero-extent",
+            "error: tensor element count does not match shape\n",
+        ),
+        ("flat-range", "error: integer overflow\n"),
+        ("flat-tag", "error: tensor store element kind\n"),
+        (
+            "words-length",
+            "error: packed tensor word count does not match shape\n",
+        ),
+        (
+            "words-huge-short",
+            "error: packed tensor word count does not match shape\n",
+        ),
+        (
+            "words-zero-extent",
+            "error: packed tensor word count does not match shape\n",
+        ),
+        ("words-range", "error: tensor store element range\n"),
+        ("bytes-length", "error: list<b8> tensor length mismatch\n"),
+        (
+            "bytes-zero-extent",
+            "error: list<b8> tensor length mismatch\n",
+        ),
+        ("bytes-element", "error: list<b8> element is not a byte\n"),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tensor::tests::packed_tensor_conversion_failures_end_the_run_by_name",
+            ])
+            .env(CHILD, case)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(70), "packed conversion {case}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            expected,
+            "packed conversion {case}"
         );
     }
 }

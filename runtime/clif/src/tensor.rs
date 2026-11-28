@@ -44,7 +44,8 @@ use radix_runtime_contract::tensor::{
 };
 use radix_runtime_contract::trap::TrapKind;
 use radix_runtime_contract::trap::text::{
-    self as trap_text, NUMERUS_OVERFLOW, TENSOR_SHAPE_SCALAR_NEGATIVE, size_lift_negative,
+    self as trap_text, BYTES_TENSOR_LENGTH_MISMATCH, NUMERUS_OVERFLOW,
+    PACKED_WORDS_LENGTH_MISMATCH, TENSOR_SHAPE_SCALAR_NEGATIVE, size_lift_negative,
 };
 
 use crate::arena_region::{
@@ -68,6 +69,15 @@ const TAG_FLOAT: i32 = 1;
 const TAG_BOOL: i32 = 2;
 /// Cell tag of the `f32` float carrier (see `abi::TAG_FLOAT32`).
 const TAG_FLOAT32: i32 = 18;
+
+/// The flat-list count mismatch text of the packed import: the Rust carrier's
+/// `TensorPacked::from_flat` failure (`Tensor::structa`'s text).
+const ERR_TENSOR_COUNT_MISMATCH: &str = "tensor element count does not match shape";
+
+/// The cell tag of a `list<b8>` element (see `words.rs`).
+const TAG_B8: i32 = crate::TAG_BITS;
+/// The cell tag of a `list<b32>` element (see `words.rs`).
+const TAG_B32: i32 = crate::TAG_BITS + 2;
 
 /// Dense element kinds, mirroring the ABI kind codes (`abi::device::DENSE_KIND_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +187,29 @@ impl PackedStorage {
         })
     }
 
+    /// Row-padded cells over an exact word image: the packed import routes'
+    /// backing. The image length must equal the layout's word count; the unused
+    /// trailing padding bits of every inner row are zeroed so the pad-zero
+    /// invariant holds from construction on.
+    fn from_image(
+        alloc: RegionAllocator,
+        layout: PackedLayout,
+        width: u8,
+        signed: bool,
+        image: &[u32],
+    ) -> Self {
+        debug_assert_eq!(image.len(), layout.words);
+        let mut words = repeated(alloc, 0, layout.words);
+        words.copy_from_slice(image);
+        zero_row_padding(&mut words, &layout, width);
+        Self {
+            layout,
+            width,
+            signed,
+            words,
+        }
+    }
+
     /// Returns the word and bit offset for a checked row-major logical index.
     fn position(&self, index: usize) -> Option<(usize, u32)> {
         if index >= self.layout.len {
@@ -249,6 +282,26 @@ impl PackedStorage {
             bit = 0;
         }
         Ok(())
+    }
+}
+
+/// Zero the unused trailing padding bits at the end of every inner row, as the
+/// packed word and byte imports must when an image arrives from the program.
+/// `width` is the element width the layout counted bits with.
+fn zero_row_padding(words: &mut [u32], layout: &PackedLayout, width: u8) {
+    if words.is_empty() || layout.row_words == 0 {
+        return;
+    }
+    let inner_bits = layout.inner * usize::from(width);
+    let used_bits = inner_bits % 32;
+    if used_bits == 0 {
+        return;
+    }
+    let keep_mask = (1u32 << used_bits) - 1;
+    for row in words.chunks_exact_mut(layout.row_words) {
+        if let Some(last) = row.last_mut() {
+            *last &= keep_mask;
+        }
     }
 }
 
@@ -1083,6 +1136,45 @@ unsafe fn store_lane_vector(
     slot.copy_from_slice(&incoming);
 }
 
+/// Decode a packed creation shape: a live list of nonnegative integer extents,
+/// rank at least one (the last axis is the packed inner row). A non-integer or
+/// negative cell is a read failure, an empty list an invalid shape.
+///
+/// # Safety
+///
+/// `shape` is a live runtime list handle for the call.
+unsafe fn packed_shape(shape: *mut List) -> Vec<i64> {
+    // SAFETY: live shape list handle for the call.
+    let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
+    if shape.is_empty() {
+        exit_trap(ERR_CREA_INVALID_SHAPE, TrapKind::ProgramLogic);
+    }
+    shape
+}
+
+/// Decode a packed element width and signedness: unsigned widths 1..=64 and
+/// signed widths 2..=64, the packed creation contract.
+fn packed_width(signed: i32, width: i64) -> (bool, u8) {
+    let signed = match signed {
+        0 => false,
+        1 => true,
+        _ => exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic),
+    };
+    let width = u8::try_from(width)
+        .ok()
+        .filter(|width| (1..=64).contains(width))
+        .filter(|width| !signed || *width > 1)
+        .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic));
+    (signed, width)
+}
+
+/// The checked packed layout of a decoded shape: the run ends with the
+/// element-count overflow trap when no packed buffer can represent it.
+fn packed_layout(shape: &[i64], width: u8, signed: bool) -> PackedLayout {
+    PackedLayout::new(shape, width, signed)
+        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic))
+}
+
 /// Create one zero-initialized packed tensor: (shape list, element width, signed
 /// flag) -> handle. Rank must be at least one (the last axis is the packed inner
 /// row), extents nonnegative, unsigned widths 1..=64 and signed widths 2..=64. A
@@ -1100,20 +1192,8 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_create(
     signed: i32,
 ) -> i64 {
     // SAFETY: live shape list handle for the call.
-    let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
-    if shape.is_empty() || shape.iter().any(|&extent| extent < 0) {
-        exit_trap(ERR_CREA_INVALID_SHAPE, TrapKind::ProgramLogic);
-    }
-    let signed = match signed {
-        0 => false,
-        1 => true,
-        _ => exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic),
-    };
-    let width = u8::try_from(width)
-        .ok()
-        .filter(|width| (1..=64).contains(width))
-        .filter(|width| !signed || *width > 1)
-        .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic));
+    let shape = unsafe { packed_shape(shape) };
+    let (signed, width) = packed_width(signed, width);
     match PackedTensor::new(
         unsafe { allocator(arena) },
         collect(unsafe { allocator(arena) }, shape),
@@ -1227,6 +1307,238 @@ pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_set_index(
     if let Err(message) = packed.storage.set(offset, value_tag, value_bits) {
         exit_trap(message, TrapKind::ProgramLogic);
     }
+}
+
+/// Build a packed tensor from a flat list of element cells: (flat list, shape
+/// list, element width, signed flag) -> handle. The list must fill the shape
+/// exactly (a mismatch ends the run with the Rust carrier's count text) and
+/// every cell must carry an in-range element in the width's own carrier form
+/// (`TAG_INT` for signed widths, nonnegative `TAG_INT` or `TAG_U64` for
+/// unsigned ones), the packed store's contract.
+///
+/// # Safety
+///
+/// `flat` and `shape` are live runtime list handles for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_from_flat(
+    arena: *const Arena,
+    flat: *mut List,
+    shape: *mut List,
+    width: i64,
+    signed: i32,
+) -> i64 {
+    // SAFETY: live shape list handle for the call.
+    let shape = unsafe { packed_shape(shape) };
+    let (signed, width) = packed_width(signed, width);
+    // SAFETY: live flat list handle for the call.
+    let cells = unsafe { cells_of(flat) };
+    let count = tensor_shape_element_count(&shape)
+        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+    if cells.len() != count {
+        exit_trap(ERR_TENSOR_COUNT_MISMATCH, TrapKind::ProgramLogic);
+    }
+    let mut packed = match PackedTensor::new(
+        unsafe { allocator(arena) },
+        collect(unsafe { allocator(arena) }, shape),
+        width,
+        signed,
+    ) {
+        Some(packed) => packed,
+        None => exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic),
+    };
+    for (offset, &(tag, bits)) in cells.iter().enumerate() {
+        if let Err(message) = packed.storage.set(offset, tag, bits) {
+            exit_trap(message, TrapKind::ProgramLogic);
+        }
+    }
+    // SAFETY: live arena for the call.
+    unsafe { register_packed(arena, packed, &[]) }
+}
+
+/// Copy a packed tensor's logical elements into a fresh list tagged as the call
+/// names, row-major over every axis: the flat-list export.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` names a registered packed tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_flatten(
+    arena: *const Arena,
+    handle: i64,
+    tag: i32,
+) -> *mut List {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let packed = unsafe { host(arena) }.get_packed(handle);
+    let cells: Vec<(i32, i64)> = (0..packed.storage.layout.len)
+        .map(|offset| {
+            (
+                tag,
+                packed
+                    .storage
+                    .get(offset)
+                    .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic)),
+            )
+        })
+        .collect();
+    list_new_from(arena, &cells)
+}
+
+/// Build a packed tensor from a row-padded `list<b32>` word stream: (word list,
+/// shape list, element width, signed flag) -> handle. The word count must match
+/// the shape's padded layout exactly, every cell must carry a 32-bit pattern,
+/// and the unused trailing padding bits of every inner row are zeroed so the
+/// pad-zero invariant holds from construction on.
+///
+/// # Safety
+///
+/// `words` and `shape` are live runtime list handles for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_from_words(
+    arena: *const Arena,
+    words: *mut List,
+    shape: *mut List,
+    width: i64,
+    signed: i32,
+) -> i64 {
+    // SAFETY: live shape list handle for the call.
+    let shape = unsafe { packed_shape(shape) };
+    let (signed, width) = packed_width(signed, width);
+    let layout = packed_layout(&shape, width, signed);
+    // SAFETY: live word list handle for the call.
+    let cells = unsafe { cells_of(words) };
+    if cells.len() != layout.words {
+        exit_trap(PACKED_WORDS_LENGTH_MISMATCH, TrapKind::ProgramLogic);
+    }
+    let mut image = Vec::with_capacity(layout.words);
+    for &(_, bits) in &cells {
+        let word = u32::try_from(bits).unwrap_or_else(|_| {
+            exit_trap(
+                trap_text::TENSOR_STORE_ELEMENT_RANGE,
+                TrapKind::ProgramLogic,
+            )
+        });
+        image.push(word);
+    }
+    let packed = PackedTensor {
+        shape: collect(unsafe { allocator(arena) }, shape),
+        storage: PackedStorage::from_image(
+            unsafe { allocator(arena) },
+            layout,
+            width,
+            signed,
+            &image,
+        ),
+    };
+    // SAFETY: live arena for the call.
+    unsafe { register_packed(arena, packed, &[]) }
+}
+
+/// Copy a packed tensor's row-padded 32-bit words into a fresh `list<b32>`, in
+/// logical row order, with every row's trailing padding bits zero: the word
+/// export invariant.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` names a registered packed tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_to_words(
+    arena: *const Arena,
+    handle: i64,
+) -> *mut List {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let packed = unsafe { host(arena) }.get_packed(handle);
+    let cells: Vec<(i32, i64)> = packed
+        .storage
+        .words
+        .iter()
+        .map(|&word| (TAG_B32, i64::from(word)))
+        .collect();
+    list_new_from(arena, &cells)
+}
+
+/// Build a packed tensor from a byte stream: (byte list, shape list, element
+/// width, signed flag, big-endian flag) -> handle. The byte count must be
+/// `4 * word_count` exactly, every cell must carry a byte, and each word is
+/// decoded in the hinted byte order before the row padding is zeroed.
+///
+/// # Safety
+///
+/// `bytes` and `shape` are live runtime list handles for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_from_bytes(
+    arena: *const Arena,
+    bytes: *mut List,
+    shape: *mut List,
+    width: i64,
+    signed: i32,
+    big_endian: i32,
+) -> i64 {
+    // SAFETY: live shape list handle for the call.
+    let shape = unsafe { packed_shape(shape) };
+    let (signed, width) = packed_width(signed, width);
+    let layout = packed_layout(&shape, width, signed);
+    // SAFETY: live byte list handle for the call.
+    let cells = unsafe { cells_of(bytes) };
+    if cells.len() != layout.words * 4 {
+        exit_trap(BYTES_TENSOR_LENGTH_MISMATCH, TrapKind::ProgramLogic);
+    }
+    let big_endian = big_endian != 0;
+    let mut image = Vec::with_capacity(layout.words);
+    for chunk in cells.chunks_exact(4) {
+        let mut encoded = [0u8; 4];
+        for (slot, &(_, bits)) in encoded.iter_mut().zip(chunk) {
+            *slot = u8::try_from(bits).unwrap_or_else(|_| {
+                exit_trap(trap_text::BYTES_ELEMENT_NOT_A_BYTE, TrapKind::ProgramLogic)
+            });
+        }
+        let word = if big_endian {
+            u32::from_be_bytes(encoded)
+        } else {
+            u32::from_le_bytes(encoded)
+        };
+        image.push(word);
+    }
+    let packed = PackedTensor {
+        shape: collect(unsafe { allocator(arena) }, shape),
+        storage: PackedStorage::from_image(
+            unsafe { allocator(arena) },
+            layout,
+            width,
+            signed,
+            &image,
+        ),
+    };
+    // SAFETY: live arena for the call.
+    unsafe { register_packed(arena, packed, &[]) }
+}
+
+/// Copy a packed tensor's row-padded words into a fresh `list<b8>`, each word
+/// encoded in the hinted byte order: the endian-byte export.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` names a registered packed tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_to_bytes(
+    arena: *const Arena,
+    handle: i64,
+    big_endian: i32,
+) -> *mut List {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let packed = unsafe { host(arena) }.get_packed(handle);
+    let big_endian = big_endian != 0;
+    let mut cells = Vec::with_capacity(packed.storage.words.len() * 4);
+    for &word in packed.storage.words.iter() {
+        let encoded = if big_endian {
+            word.to_be_bytes()
+        } else {
+            word.to_le_bytes()
+        };
+        for byte in encoded {
+            cells.push((TAG_B8, i64::from(byte)));
+        }
+    }
+    list_new_from(arena, &cells)
 }
 
 /// Copy a tensor's cells into another's existing storage.

@@ -2394,6 +2394,57 @@ pub mod device {
         params: &[I64, I64, I32, I64],
         ret: None,
     };
+    /// Build a packed tensor from a flat list of element cells: (flat list, shape
+    /// list of `TAG_INT` cells, element width, signed flag) -> handle. The list
+    /// must fill the shape exactly (a count mismatch ends the run with the Rust
+    /// carrier's count text), and every cell must carry an in-range element in the
+    /// packed store's carrier form, or the run ends as a rejected store does.
+    pub const PACKED_TENSOR_FROM_FLAT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_from_flat",
+        params: &[Ptr, Ptr, I64, I32],
+        ret: Some(I64),
+    };
+    /// Copy a packed tensor's logical elements into a fresh list tagged as the
+    /// call names, row-major over every axis: (handle, tag) -> list handle.
+    pub const PACKED_TENSOR_FLATTEN: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_flatten",
+        params: &[I64, I32],
+        ret: Some(Ptr),
+    };
+    /// Build a packed tensor from a row-padded `list<b32>` word stream: (word
+    /// list, shape list of `TAG_INT` cells, element width, signed flag) -> handle.
+    /// The word count must match the shape's padded layout exactly, and the
+    /// trailing padding bits of every inner row are zeroed on import.
+    pub const PACKED_TENSOR_FROM_WORDS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_from_words",
+        params: &[Ptr, Ptr, I64, I32],
+        ret: Some(I64),
+    };
+    /// Copy a packed tensor's row-padded 32-bit words into a fresh `list<b32>`,
+    /// logical row order, every row's trailing padding bits zero: (handle) ->
+    /// list handle.
+    pub const PACKED_TENSOR_TO_WORDS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_to_words",
+        params: &[I64],
+        ret: Some(Ptr),
+    };
+    /// Build a packed tensor from a byte stream: (byte list, shape list of
+    /// `TAG_INT` cells, element width, signed flag, big-endian flag) -> handle.
+    /// The byte count must be `4 * word_count` exactly and each word is decoded
+    /// in the hinted byte order; the row padding is zeroed on import.
+    pub const PACKED_TENSOR_FROM_BYTES: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_from_bytes",
+        params: &[Ptr, Ptr, I64, I32, I32],
+        ret: Some(I64),
+    };
+    /// Copy a packed tensor's row-padded words into a fresh `list<b8>`, each
+    /// word encoded in the hinted byte order: (handle, big-endian flag) -> list
+    /// handle.
+    pub const PACKED_TENSOR_TO_BYTES: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_to_bytes",
+        params: &[I64, I32],
+        ret: Some(Ptr),
+    };
 
     /// Decode fixed-layout little-endian record rows: (byte list, shape list, semantic element type id).
     pub const TENSOR_FROM_RECORD_BYTES: RuntimeSymbol = RuntimeSymbol {
@@ -3561,6 +3612,12 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::PACKED_TENSOR_INDEX,
     device::PACKED_TENSOR_SET,
     device::PACKED_TENSOR_SET_INDEX,
+    device::PACKED_TENSOR_FROM_FLAT,
+    device::PACKED_TENSOR_FLATTEN,
+    device::PACKED_TENSOR_FROM_WORDS,
+    device::PACKED_TENSOR_TO_WORDS,
+    device::PACKED_TENSOR_FROM_BYTES,
+    device::PACKED_TENSOR_TO_BYTES,
     device::FRAME_ENTER,
     device::FRAME_LEAVE,
     device::TENSOR_PIN,
