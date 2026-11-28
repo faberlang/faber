@@ -1,0 +1,471 @@
+//! Conservative admission query for host `thread` (la `filum`) iteration.
+//!
+//! This is a pure structural check over one typed HIR loop and its matching type arena. It does
+//! not rewrite the loop, prove runtime bounds, choose a worker count, or authorize an emitter.
+
+use radix_hir::{
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirIteraMode, HirLiteral, HirStatement,
+    HirStatementKind,
+};
+use radix_intrinsics::{IntrinsicMirKind, lookup_method_for_type_id};
+use radix_lexer::Interner;
+use radix_types::{MirCollectionOp, Primitive, Type, TypeId, TypeTable};
+
+const GRAIN_NS: u64 = radix_runtime_contract::host_chunks::GRAIN;
+const STATIC_OP_NS: u64 = 100;
+
+/// A reason a host lane loop is not in the supported parallel subset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostLaneReason {
+    /// The expression is not an authored `itera ex … thread lane` loop.
+    NotHostLaneIteration,
+    /// The lane input is not a list or dense tensor.
+    UnsupportedIterationSource,
+    /// Exactly one `apud` lane coordinate is required.
+    InvalidLaneCoordinate,
+    /// More than one distinct root is written.
+    MultipleWrittenRoots,
+    /// A root store does not use the lane coordinate as its sole index.
+    NonLaneLinearStore,
+    /// A loop-local value is not scalar.
+    NonScalarLocal,
+    /// A root store value is not scalar.
+    NonScalarValue,
+    /// An allocation-bearing expression is outside the subset.
+    Allocation,
+    /// Throwing or catching is outside the subset.
+    ThrowOrCatch,
+    /// A call is not one of the admitted scalar intrinsics.
+    CallOutsideScalarAllowlist,
+    /// Printing or another effectful operation is outside the subset.
+    EffectfulOperation,
+    /// The expression or statement shape is outside the subset.
+    UnsupportedBody,
+    /// A type needed for a positive proof is missing.
+    MissingType,
+}
+
+/// Parallel admission result for one typed host lane loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostLanePlan {
+    /// The loop is lane-linear and may be considered for worker-pool execution.
+    Parallel {
+        /// The single list/tensor root written by the loop.
+        written_root: DefId,
+        /// Minimum lane count recommended before considering parallel dispatch.
+        min_parallel_lanes: u64,
+    },
+    /// Keep this loop sequential for the named reason.
+    Sequential(HostLaneReason),
+}
+
+/// Classify one typed `itera ex … thread lane` loop for host worker-pool execution.
+///
+/// `types` and `interner` must belong to the same successful analysis as `loop_expr`. Only an
+/// `Ex` lane loop over a list or dense tensor, with one lane-indexed collection output, scalar
+/// locals, counted inner loops, root reads, and the scalar intrinsic allowlist is admitted.
+#[must_use]
+pub fn host_lane_plan(
+    loop_expr: &HirExpression,
+    types: &TypeTable,
+    interner: &Interner,
+) -> HostLanePlan {
+    let HirExpressionKind::Itera {
+        mode: HirIteraMode::Ex,
+        filum: Some(_),
+        coordinates,
+        binding,
+        binding_ty,
+        iter,
+        body,
+        ..
+    } = &loop_expr.kind
+    else {
+        return HostLanePlan::Sequential(HostLaneReason::NotHostLaneIteration);
+    };
+    if coordinates.len() != 1 {
+        return HostLanePlan::Sequential(HostLaneReason::InvalidLaneCoordinate);
+    }
+    let Some(iter_type) = iter.ty else {
+        return HostLanePlan::Sequential(HostLaneReason::MissingType);
+    };
+    if !is_lane_collection(Some(iter_type), types) {
+        return HostLanePlan::Sequential(HostLaneReason::UnsupportedIterationSource);
+    }
+    if !is_scalar(*binding_ty, types) {
+        return HostLanePlan::Sequential(if binding_ty.is_some() {
+            HostLaneReason::NonScalarLocal
+        } else {
+            HostLaneReason::MissingType
+        });
+    }
+    let lane_coordinate = coordinates[0].0;
+    let mut state = ScanState {
+        types,
+        interner,
+        lane_coordinate,
+        locals: vec![*binding, lane_coordinate],
+        written_root: None,
+        root_reads: Vec::new(),
+        operations: 0,
+        has_inner_loop: false,
+        refusal: None,
+    };
+    if !state.block(body) {
+        return HostLanePlan::Sequential(state.refusal.unwrap_or(HostLaneReason::UnsupportedBody));
+    }
+    let Some(written_root) = state.written_root else {
+        return HostLanePlan::Sequential(HostLaneReason::NonLaneLinearStore);
+    };
+    if state
+        .root_reads
+        .iter()
+        .any(|(root, lane_linear)| *root == written_root && !lane_linear)
+    {
+        return HostLanePlan::Sequential(HostLaneReason::NonLaneLinearStore);
+    }
+    let min_parallel_lanes = if state.has_inner_loop {
+        2
+    } else {
+        (GRAIN_NS / state.operations.max(1).saturating_mul(STATIC_OP_NS)).max(1)
+    };
+    HostLanePlan::Parallel {
+        written_root,
+        min_parallel_lanes,
+    }
+}
+
+struct ScanState<'a> {
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    lane_coordinate: DefId,
+    locals: Vec<DefId>,
+    written_root: Option<DefId>,
+    root_reads: Vec<(DefId, bool)>,
+    operations: u64,
+    has_inner_loop: bool,
+    refusal: Option<HostLaneReason>,
+}
+
+impl ScanState<'_> {
+    fn block(&mut self, block: &HirBlock) -> bool {
+        for statement in &block.statements {
+            if !self.statement(statement) {
+                return false;
+            }
+        }
+        block
+            .expr
+            .as_deref()
+            .is_none_or(|expr| self.expression(expr))
+    }
+
+    fn statement(&mut self, statement: &HirStatement) -> bool {
+        match &statement.kind {
+            HirStatementKind::Local(local) => {
+                if local.runtime_provided
+                    || local.is_await
+                    || !is_scalar(
+                        local
+                            .ty
+                            .or_else(|| local.init.as_ref().and_then(|expr| expr.ty)),
+                        self.types,
+                    )
+                {
+                    return self.refuse(HostLaneReason::NonScalarLocal);
+                }
+                self.locals.push(local.def_id);
+                if let Some(init) = &local.init {
+                    if !self.expression(init) {
+                        return false;
+                    }
+                    if !is_scalar(init.ty, self.types) {
+                        return self.refuse(HostLaneReason::NonScalarLocal);
+                    }
+                }
+                true
+            }
+            HirStatementKind::Expr(expr) => self.expression(expr),
+            HirStatementKind::Tacet => true,
+            HirStatementKind::ReddeFilum(_)
+            | HirStatementKind::Redde(_)
+            | HirStatementKind::ReduceNext(_)
+            | HirStatementKind::ReduceStop
+            | HirStatementKind::Rumpe
+            | HirStatementKind::Perge
+            | HirStatementKind::IncDec(_)
+            | HirStatementKind::Custodi(_) => self.refuse(HostLaneReason::UnsupportedBody),
+        }
+    }
+
+    fn expression(&mut self, expr: &HirExpression) -> bool {
+        self.operations = self.operations.saturating_add(1);
+        match &expr.kind {
+            HirExpressionKind::Literal(
+                HirLiteral::Int(_)
+                | HirLiteral::Float(_)
+                | HirLiteral::FloatText { .. }
+                | HirLiteral::Ascii(_)
+                | HirLiteral::Bool(_)
+                | HirLiteral::Nil,
+            )
+            | HirExpressionKind::Vacua => true,
+            HirExpressionKind::Literal(
+                HirLiteral::String(_)
+                | HirLiteral::Octeti(_)
+                | HirLiteral::JsonValor(_)
+                | HirLiteral::Regex(..),
+            ) => self.refuse(HostLaneReason::Allocation),
+            HirExpressionKind::Literal(_) => self.refuse(HostLaneReason::UnsupportedBody),
+            HirExpressionKind::Path(def_id) => {
+                if expr.ty.is_none() {
+                    return self.refuse(HostLaneReason::MissingType);
+                }
+                if self.written_root == Some(*def_id) {
+                    self.refuse(HostLaneReason::NonLaneLinearStore)
+                } else {
+                    if expr
+                        .ty
+                        .is_some_and(|ty| is_collection(Some(ty), self.types))
+                    {
+                        self.root_reads.push((*def_id, false));
+                    }
+                    true
+                }
+            }
+            HirExpressionKind::Binary(_, lhs, rhs) => {
+                if !is_numeric_scalar(expr.ty, self.types)
+                    || !is_numeric_scalar(lhs.ty, self.types)
+                    || !is_numeric_scalar(rhs.ty, self.types)
+                {
+                    return self.refuse(HostLaneReason::UnsupportedBody);
+                }
+                self.expression(lhs) && self.expression(rhs)
+            }
+            HirExpressionKind::Unary(_, operand) => {
+                if !is_numeric_scalar(expr.ty, self.types)
+                    || !is_numeric_scalar(operand.ty, self.types)
+                {
+                    return self.refuse(HostLaneReason::UnsupportedBody);
+                }
+                self.expression(operand)
+            }
+            HirExpressionKind::Index(object, index) => {
+                if let HirExpressionKind::Path(root) = object.kind {
+                    let lane_linear = matches!(index.kind, HirExpressionKind::Path(id) if id == self.lane_coordinate);
+                    self.root_reads.push((root, lane_linear));
+                    if self.written_root == Some(root) {
+                        return self.lane_index(root, index);
+                    }
+                    return self.expression(index);
+                }
+                self.expression(object) && self.expression(index)
+            }
+            HirExpressionKind::Assign(target, value) => {
+                if let HirExpressionKind::Index(object, index) = &target.kind {
+                    if let HirExpressionKind::Path(root) = object.kind {
+                        if !self.lane_index(root, index) {
+                            return false;
+                        }
+                        if self.written_root.is_some_and(|written| written != root) {
+                            return self.refuse(HostLaneReason::MultipleWrittenRoots);
+                        }
+                        let Some(root_type) = object.ty else {
+                            return self.refuse(HostLaneReason::MissingType);
+                        };
+                        if !is_lane_collection(Some(root_type), self.types) {
+                            return self.refuse(HostLaneReason::NonLaneLinearStore);
+                        }
+                        self.written_root = Some(root);
+                        if !self.expression(value) {
+                            return false;
+                        }
+                        if !is_scalar(value.ty, self.types) {
+                            return self.refuse(HostLaneReason::NonScalarValue);
+                        }
+                        return true;
+                    }
+                }
+                if matches!(target.kind, HirExpressionKind::Path(def_id) if self.locals.contains(&def_id))
+                {
+                    if !self.expression(value) {
+                        return false;
+                    }
+                    if !is_scalar(value.ty, self.types) {
+                        return self.refuse(HostLaneReason::NonScalarValue);
+                    }
+                    true
+                } else {
+                    self.refuse(HostLaneReason::NonLaneLinearStore)
+                }
+            }
+            HirExpressionKind::Itera {
+                mode: HirIteraMode::Ab,
+                filum: None,
+                coordinates,
+                binding,
+                iter,
+                body,
+                ..
+            } => {
+                if !self.counted_source(iter) {
+                    return false;
+                }
+                self.has_inner_loop = true;
+                self.locals.push(*binding);
+                self.locals.extend(coordinates.iter().map(|(id, _)| *id));
+                self.block(body)
+            }
+            HirExpressionKind::IteraRange {
+                ranges,
+                bindings,
+                body,
+                ..
+            } => {
+                if !ranges.iter().all(|range| self.counted_source(range)) {
+                    return false;
+                }
+                self.has_inner_loop = true;
+                self.locals.extend(bindings.iter().map(|(id, _)| *id));
+                self.block(body)
+            }
+            HirExpressionKind::MethodCall(receiver, name, type_args, args, error_conversion) => {
+                let name = self.interner.resolve(*name);
+                let Some(receiver_type) = receiver.ty else {
+                    return self.refuse(HostLaneReason::MissingType);
+                };
+                let intrinsic =
+                    lookup_method_for_type_id(receiver_type, self.types, name, args.len());
+                if !type_args.is_empty()
+                    || error_conversion.is_some()
+                    || args.iter().any(|arg| arg.spread)
+                    || !is_numeric_scalar(Some(receiver_type), self.types)
+                    || !is_numeric_scalar(expr.ty, self.types)
+                    || args
+                        .iter()
+                        .any(|arg| !is_numeric_scalar(arg.expr.ty, self.types))
+                    || !intrinsic.is_some_and(|row| {
+                        !row.failable
+                            && matches!(
+                                row.mir_kind,
+                                IntrinsicMirKind::Collection(
+                                    MirCollectionOp::Absolute | MirCollectionOp::ScalarMath(_)
+                                )
+                            )
+                    })
+                {
+                    return self.refuse(HostLaneReason::CallOutsideScalarAllowlist);
+                }
+                self.expression(receiver) && args.iter().all(|arg| self.expression(&arg.expr))
+            }
+            HirExpressionKind::Call(..) => self.refuse(HostLaneReason::CallOutsideScalarAllowlist),
+            HirExpressionKind::Array(_)
+            | HirExpressionKind::Struct(..)
+            | HirExpressionKind::Tuple(..)
+            | HirExpressionKind::Verte { .. }
+            | HirExpressionKind::Ad { .. }
+            | HirExpressionKind::Clausura(..)
+            | HirExpressionKind::Scriptum(..) => self.refuse(HostLaneReason::Allocation),
+            HirExpressionKind::Throw(_)
+            | HirExpressionKind::Panic(_)
+            | HirExpressionKind::Handled { .. }
+            | HirExpressionKind::Trap(_)
+            | HirExpressionKind::CallDefault { .. } => self.refuse(HostLaneReason::ThrowOrCatch),
+            HirExpressionKind::Scribe(..)
+            | HirExpressionKind::ReadLine(_)
+            | HirExpressionKind::Insere(_)
+            | HirExpressionKind::SinkInto { .. }
+            | HirExpressionKind::CopyInto { .. } => self.refuse(HostLaneReason::EffectfulOperation),
+            _ => self.refuse(HostLaneReason::UnsupportedBody),
+        }
+    }
+
+    fn counted_source(&mut self, expr: &HirExpression) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Intervallum {
+                start, end, step, ..
+            } => {
+                self.expression(start)
+                    && self.expression(end)
+                    && step.as_deref().is_none_or(|step| self.expression(step))
+            }
+            _ if is_numeric_scalar(expr.ty, self.types) => self.expression(expr),
+            _ => self.refuse(HostLaneReason::UnsupportedBody),
+        }
+    }
+
+    fn lane_index(&mut self, root: DefId, index: &HirExpression) -> bool {
+        if !matches!(index.kind, HirExpressionKind::Path(id) if id == self.lane_coordinate) {
+            return self.refuse(HostLaneReason::NonLaneLinearStore);
+        }
+        if self.written_root.is_some_and(|written| written != root) {
+            return self.refuse(HostLaneReason::MultipleWrittenRoots);
+        }
+        true
+    }
+
+    fn refuse(&mut self, reason: HostLaneReason) -> bool {
+        self.refusal = Some(reason);
+        false
+    }
+}
+
+fn resolved_type(types: &TypeTable, mut ty: TypeId) -> &Type {
+    while let Type::Alias(_, inner) = types.get(ty) {
+        ty = *inner;
+    }
+    types.get(ty)
+}
+
+fn is_collection(ty: Option<TypeId>, types: &TypeTable) -> bool {
+    ty.is_some_and(|id| {
+        matches!(
+            resolved_type(types, id),
+            Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::Tensor(..)
+        )
+    })
+}
+
+fn is_lane_collection(ty: Option<TypeId>, types: &TypeTable) -> bool {
+    ty.is_some_and(|id| match resolved_type(types, id) {
+        Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
+        | Type::Tensor(element, _) => is_scalar(Some(*element), types),
+        _ => false,
+    })
+}
+
+fn is_scalar(ty: Option<TypeId>, types: &TypeTable) -> bool {
+    ty.is_some_and(|id| {
+        matches!(
+            resolved_type(types, id),
+            Type::Primitive(
+                Primitive::Ascii
+                    | Primitive::Textus
+                    | Primitive::Numerus
+                    | Primitive::Fractus
+                    | Primitive::Bivalens
+                    | Primitive::Nihil
+                    | Primitive::Instans
+                    | Primitive::Littera,
+            )
+        )
+    })
+}
+
+fn is_numeric_scalar(ty: Option<TypeId>, types: &TypeTable) -> bool {
+    ty.is_some_and(|id| {
+        matches!(
+            resolved_type(types, id),
+            Type::Primitive(Primitive::Numerus | Primitive::Fractus | Primitive::Bivalens)
+        )
+    })
+}
+
+#[cfg(test)]
+#[path = "host_lane_test.rs"]
+mod tests;

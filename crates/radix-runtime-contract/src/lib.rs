@@ -50,6 +50,8 @@ pub mod display_tokens;
 pub mod fault_codes;
 /// Lifecycle statuses of a `sermo` (conversation) frame.
 pub mod frame;
+/// Pure host-lane runtime chunk policy.
+pub mod host_chunks;
 /// The `instans` point-in-time carrier: parse, compare, truncate, emit.
 pub mod instans;
 /// Sparse-tensor (`sparsa`) operation error text.

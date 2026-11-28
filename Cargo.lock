@@ -1188,6 +1188,7 @@ dependencies = [
  "handroll",
  "radix-diagnostics",
  "radix-hir",
+ "radix-intrinsics",
  "radix-lexer",
  "radix-runtime-contract",
  "radix-target",

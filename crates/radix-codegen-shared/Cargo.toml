@@ -10,6 +10,7 @@ publish = false
 handroll = { path = "../handroll" }
 radix-diagnostics = { path = "../radix-diagnostics" }
 radix-hir = { path = "../radix-hir" }
+radix-intrinsics = { path = "../radix-intrinsics" }
 radix-lexer = { path = "../radix-lexer" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-target = { path = "../radix-target" }

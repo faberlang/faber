@@ -44,6 +44,8 @@ pub mod frame;
 pub mod hints;
 /// Target-neutral host-emission policy and worker counts.
 pub mod host_emission;
+/// Conservative admission query for shared host lane-loop execution.
+pub mod host_lane;
 /// Target-neutral policy for emitted host-program worker counts.
 pub mod host_worker_count;
 /// Compiler-inserted spellings and per-function temporary allocation.
