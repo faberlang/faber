@@ -1445,6 +1445,12 @@ impl TypeChecker<'_> {
                 if !lockstep.is_empty()
                     && !matches!(source.kind, HirExpressionKind::Intervallum { .. })
                 {
+                    // Keep the refusal, but diagnose each source in the enclosing scope
+                    // before returning. No reduction binder is in scope here.
+                    self.check_expr(source);
+                    for extra in lockstep.iter_mut() {
+                        self.check_expr_allowing_direct_intervallum_step(&mut extra.source);
+                    }
                     self.error_issue(
                         SemanticErrorKind::LoweringError,
                         "reducta_lockstep_unsupported",

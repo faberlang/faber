@@ -275,3 +275,58 @@ fn range_lockstep_extra_binder_proves_index_and_does_not_escape() {
     );
     assert!(checker.range_flow.get(DefId(602)).is_none());
 }
+
+#[test]
+fn refused_non_range_lockstep_checks_sources_before_binders() {
+    use radix_hir::HirReductionLockstep;
+    use radix_lexer::Symbol;
+    use radix_target::Target;
+
+    let resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let binder = DefId(801);
+    let mut reduction = expr(HirExpressionKind::Reduction {
+        op: HirReductionOp::Sum,
+        source: Box::new(expr(HirExpressionKind::Literal(HirLiteral::Bool(true)))),
+        lockstep: vec![
+            HirReductionLockstep {
+                source: range(3, HirRangeKind::Exclusive, true),
+                binding: (binder, Symbol(1)),
+            },
+            HirReductionLockstep {
+                source: expr(HirExpressionKind::Path(binder)),
+                binding: (DefId(802), Symbol(2)),
+            },
+        ],
+        coordinates: vec![],
+        walk_coordinates: vec![],
+        group: None,
+        filum: false,
+        binding: Some((DefId(800), Symbol(0))),
+        filter: None,
+        body: None,
+        identity: None,
+        mutable: false,
+    });
+    checker.check_expr(&mut reduction);
+    let HirExpressionKind::Reduction {
+        source, lockstep, ..
+    } = &reduction.kind
+    else {
+        panic!()
+    };
+    assert!(source.ty.is_some());
+    assert!(lockstep.iter().all(|extra| extra.source.ty.is_some()));
+    assert!(
+        checker
+            .errors
+            .iter()
+            .any(|e| e.issue() == Some("reducta_lockstep_unsupported"))
+    );
+    assert!(
+        checker.errors.len() >= 2,
+        "binder is not in scope in a later source: {:?}",
+        checker.errors
+    );
+}
